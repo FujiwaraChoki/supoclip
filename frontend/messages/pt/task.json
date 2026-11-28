@@ -329,6 +329,7 @@
     "stop": "Parar",
     "stopped": "Corte ao vivo parado",
     "stopFailed": "Não foi possível parar o corte ao vivo. Tente de novo.",
-    "partsLabel": "Partes desta live"
+    "partsLabel": "Partes desta live",
+    "partsSoFar": "Partes até agora:"
   }
 }

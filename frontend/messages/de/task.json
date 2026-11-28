@@ -329,6 +329,7 @@
     "stop": "Stoppen",
     "stopped": "Live-Schnitt gestoppt",
     "stopFailed": "Live-Schnitt konnte nicht gestoppt werden. Versuch es noch einmal.",
-    "partsLabel": "Teile dieses Streams"
+    "partsLabel": "Teile dieses Streams",
+    "partsSoFar": "Bisherige Teile:"
   }
 }

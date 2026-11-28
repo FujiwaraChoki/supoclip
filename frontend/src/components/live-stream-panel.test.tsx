@@ -16,20 +16,18 @@ const OFFER: LiveOffer = {
   followIntervalSeconds: 1800,
 };
 
-function Harness({ offer = OFFER, onSubmit = vi.fn(), onUpgrade = vi.fn(), onChange }: {
+function Harness({ offer = OFFER, onUpgrade = vi.fn(), onChange, initial }: {
   offer?: LiveOffer;
-  onSubmit?: () => void;
+  initial?: LiveChoice;
   onUpgrade?: () => void;
   onChange?: (choice: LiveChoice) => void;
 }) {
-  const [choice, setChoice] = useState(defaultLiveChoice(offer));
+  const [choice, setChoice] = useState(initial ?? defaultLiveChoice(offer));
   return (
     <LiveStreamPanel
       offer={offer}
       choice={choice}
       onChoiceChange={(next) => { setChoice(next); onChange?.(next); }}
-      onSubmit={onSubmit}
-      onCancel={vi.fn()}
       onUpgrade={onUpgrade}
       busy={false}
     />
@@ -37,41 +35,32 @@ function Harness({ offer = OFFER, onSubmit = vi.fn(), onUpgrade = vi.fn(), onCha
 }
 
 describe("LiveStreamPanel", () => {
-  it("says who is live and for how long, and offers the newest parts", () => {
+  it("says who is live and labels every choice", () => {
     render(<Harness />);
     const panel = screen.getByTestId("live-stream-panel");
-    expect(within(panel).getByRole("heading")).toHaveTextContent("SomeStreamer is live1:32:00");
-    const windows = within(panel).getByRole("radiogroup", { name: "How much to clip" });
-    expect(within(windows).getAllByRole("radio").map((pick) => pick.textContent)).toEqual(["15 min", "30 min", "1 h", "All"]);
-    expect(within(windows).getByRole("radio", { name: "30 min" })).toHaveAttribute("aria-checked", "true");
-    expect(within(panel).getByRole("switch", { name: "Keep clipping every 30 min" })).not.toBeChecked();
-    expect(within(panel).getByRole("button", { name: "Clip last 30 min" })).toBeEnabled();
+    expect(panel).toHaveTextContent("SomeStreamer is live · live for 1:32:00");
+    expect(within(panel).getByRole("combobox", { name: "Clip the last" })).toHaveTextContent("30 minutes");
+    expect(within(panel).getByRole("switch", { name: "Keep clipping until it ends" })).not.toBeChecked();
   });
 
-  it("keeps clipping when the switch is on", () => {
-    const onSubmit = vi.fn();
+  it("turns on keep clipping with the switch", () => {
     const onChange = vi.fn();
-    render(<Harness onSubmit={onSubmit} onChange={onChange} />);
-    fireEvent.click(screen.getByRole("radio", { name: "15 min" }));
-    fireEvent.click(screen.getByRole("switch", { name: "Keep clipping every 30 min" }));
-    expect(onChange).toHaveBeenLastCalledWith({ windowSeconds: 900, follow: true });
-    fireEvent.click(screen.getByRole("button", { name: "Start live clipping" }));
-    expect(onSubmit).toHaveBeenCalledOnce();
+    render(<Harness onChange={onChange} />);
+    fireEvent.click(screen.getByRole("switch", { name: "Keep clipping until it ends" }));
+    expect(onChange).toHaveBeenLastCalledWith({ windowSeconds: 1800, follow: true });
   });
 
-  it("clips everything so far when the stream is shorter than a pick", () => {
-    render(<Harness offer={{ ...OFFER, elapsedSeconds: 40 * 60 }} />);
-    fireEvent.click(screen.getByRole("radio", { name: "All" }));
-    expect(screen.getByRole("button", { name: "Clip it all" })).toBeEnabled();
+  it("names everything so far when that is the choice", () => {
+    render(<Harness offer={{ ...OFFER, elapsedSeconds: 40 * 60 }} initial={{ windowSeconds: 3600, follow: false }} />);
+    expect(screen.getByRole("combobox", { name: "Clip the last" })).toHaveTextContent("Everything so far");
   });
 
-  it("shows other plans one line about Creator instead of the controls", () => {
+  it("tells other plans in one line, with a way to see Creator", () => {
     const onUpgrade = vi.fn();
     render(<Harness offer={{ ...OFFER, canClipLive: false }} onUpgrade={onUpgrade} />);
     const panel = screen.getByTestId("live-stream-panel");
-    expect(panel).toHaveTextContent("Clipping live streams is part of Creator.");
-    expect(within(panel).queryByRole("radio")).not.toBeInTheDocument();
-    expect(within(panel).queryByRole("switch")).not.toBeInTheDocument();
+    expect(panel).toHaveTextContent("Clipping live streams is part of the Creator plan.");
+    expect(within(panel).queryByRole("combobox")).not.toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("button", { name: "See Creator" }));
     expect(onUpgrade).toHaveBeenCalledOnce();
   });
@@ -79,7 +68,7 @@ describe("LiveStreamPanel", () => {
   it("asks to wait when the stream is younger than a minute", () => {
     render(<Harness offer={{ ...OFFER, elapsedSeconds: 20 }} />);
     expect(screen.getByTestId("live-stream-panel")).toHaveTextContent("This stream just started.");
-    expect(screen.queryByRole("button", { name: /Clip/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 
   it("formats the time on air", () => {

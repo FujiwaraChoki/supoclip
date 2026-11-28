@@ -329,6 +329,7 @@
     "stop": "Detener",
     "stopped": "Recorte en directo detenido",
     "stopFailed": "No se pudo detener el recorte en directo. Inténtalo de nuevo.",
-    "partsLabel": "Partes de este directo"
+    "partsLabel": "Partes de este directo",
+    "partsSoFar": "Partes hasta ahora:"
   }
 }

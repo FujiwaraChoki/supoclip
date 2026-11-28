@@ -111,7 +111,9 @@ export function LiveSessionPanel({ taskId, session: initial, readOnly }: {
         )}
       </div>
       {parts.length > 1 && (
-        <ol aria-label={t("partsLabel")} className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 pl-4 text-muted-foreground">
+        <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 pl-4 text-muted-foreground">
+        <span>{t("partsSoFar")}</span>
+        <ol aria-label={t("partsLabel")} className="contents">
           {parts.map((part) => {
             const label = t("part", { number: part.part_number });
             const current = part.task_id === taskId;
@@ -124,6 +126,7 @@ export function LiveSessionPanel({ taskId, session: initial, readOnly }: {
             );
           })}
         </ol>
+        </div>
       )}
     </section>
   );

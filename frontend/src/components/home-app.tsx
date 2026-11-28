@@ -24,7 +24,7 @@ import { AppShell } from "@/components/app/app-shell";
 import { GenerationCard } from "@/components/app/generation-card";
 import { VideoDownloadStatus } from "@/components/app/video-download-status";
 import { SourceRangePicker } from "@/components/source-range-picker";
-import { LiveStreamPanel } from "@/components/live-stream-panel";
+import { LiveStreamPanel, useLiveSubmitLabel } from "@/components/live-stream-panel";
 import { defaultLiveChoice, LIVE_REQUIRES_CREATOR, liveOfferFromError, liveSourceFields, type LiveChoice, type LiveOffer } from "@/lib/live-clipping";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -310,6 +310,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const [liveOffer, setLiveOffer] = useState<LiveOffer | null>(null);
   const [liveChoice, setLiveChoice] = useState<LiveChoice | null>(null);
   const livePanelRef = useRef<HTMLElement | null>(null);
+  const liveSubmitLabel = useLiveSubmitLabel(liveOffer, liveChoice);
   // Creator accounts (with live clipping on) learn they can paste a channel that is live.
   const liveClippingOn = useFeatureFlag("live_clipping", Boolean(session?.user?.id));
   // A refusal that a part of the video can't fix (a livestream, an unknown length): said plainly.
@@ -1250,6 +1251,20 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               )}
             </div>
 
+            {liveOffer && liveChoice && (
+              <div ref={(node) => { livePanelRef.current = node; }} className="relative flex items-start gap-2 pb-3 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
+                <SourceBranch continues={activeWorkflow === "topic" || (instructionsOffered && instructionsOpen)} />
+                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><span aria-hidden className="size-2 rounded-full bg-red-500" /></span>
+                <LiveStreamPanel
+                  offer={liveOffer}
+                  choice={liveChoice}
+                  onChoiceChange={setLiveChoice}
+                  onUpgrade={() => openUpgrade({ kind: "live" })}
+                  busy={isLoading}
+                />
+              </div>
+            )}
+
             {activeWorkflow === "topic" && (
               <div className="relative flex items-start gap-2 pb-2 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
                 <SourceBranch continues={instructionsOffered && instructionsOpen} />
@@ -1614,7 +1629,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   type="submit"
                   size="icon"
                   data-tour="composer-generate"
-                  aria-label={t(`generateByWorkflow.${activeWorkflow}`)}
+                  aria-label={liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}
+                  title={liveSubmitLabel ?? undefined}
                   disabled={!hasSource || isLoading || lengthLoading || awaitingWorkflows || awaitingEditStyles || topicProblem !== null || instructionsTooLong || advancedProblem !== null}
                   className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                 >
@@ -1674,19 +1690,6 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               onCancel={() => { setUrl(""); attachFile(null); }}
               busy={isLoading}
               problem={rangeProblem}
-            />
-          )}
-
-          {liveOffer && liveChoice && (
-            <LiveStreamPanel
-              ref={livePanelRef}
-              offer={liveOffer}
-              choice={liveChoice}
-              onChoiceChange={setLiveChoice}
-              onSubmit={() => void handleSubmit()}
-              onCancel={() => setUrl("")}
-              onUpgrade={() => openUpgrade({ kind: "live" })}
-              busy={isLoading}
             />
           )}
 

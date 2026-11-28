@@ -329,6 +329,7 @@
     "stop": "停止",
     "stopped": "直播剪辑已停止",
     "stopFailed": "无法停止直播剪辑，请重试。",
-    "partsLabel": "这场直播的各部分"
+    "partsLabel": "这场直播的各部分",
+    "partsSoFar": "目前的部分："
   }
 }

@@ -26,6 +26,7 @@ describe("LiveSessionPanel", () => {
     render(<LiveSessionPanel taskId="task-2" session={SESSION} />);
     const panel = screen.getByTestId("live-session-panel");
     expect(panel).toHaveTextContent("Clipping SomeStreamer live · next part soon");
+    expect(panel).toHaveTextContent("Parts so far:");
     const parts = within(panel).getByRole("list", { name: "Parts of this stream" });
     expect(within(parts).getByRole("link", { name: "Part 1" })).toHaveAttribute("href", "/tasks/task-1");
     expect(within(parts).getByText("Part 2")).toHaveAttribute("aria-current", "page");

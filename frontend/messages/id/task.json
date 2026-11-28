@@ -329,6 +329,7 @@
     "stop": "Hentikan",
     "stopped": "Klip live dihentikan",
     "stopFailed": "Tidak bisa menghentikan klip live. Coba lagi.",
-    "partsLabel": "Bagian stream ini"
+    "partsLabel": "Bagian stream ini",
+    "partsSoFar": "Bagian sejauh ini:"
   }
 }
