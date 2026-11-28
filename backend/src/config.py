@@ -423,12 +423,7 @@ class Config:
         # (an answer without its question, "he" with nobody named, a setup without its payoff) and may move
         # an edge by a few sentences. Code validates every move. Off keeps the rule-based edges only.
         self.clip_edge_review = self._get_bool_env("CLIP_EDGE_REVIEW", True)
-        # The model for that check. A few hundred tokens per clip, so the strongest model is cheap here and
-        # it is the one that decides whether a clip stands on its own: Claude Sonnet when an Anthropic key is
-        # set, else the rerank model, else LLM.
-        self.clip_edge_llm = self._get_optional_env("CLIP_EDGE_LLM") or (
-            "anthropic:claude-sonnet-5-5" if self.anthropic_api_key else None
-        )
+        self.clip_edge_llm = self._get_optional_env("CLIP_EDGE_LLM") or self.rerank_llm
         # The local speech recogniser listens to the few seconds around each cut and corrects word times and
         # sentence ends the transcript has wrong there (media/edge_listen.py). auto: only when the model
         # file is already on the machine (the image bakes it in); on: load it, downloading if needed; off.
