@@ -19,11 +19,12 @@ import secrets
 import time
 
 from arq.constants import in_progress_key_prefix, job_key_prefix
+from arq.jobs import Job
 from sqlalchemy import text
 
 from ..config import get_config
 from ..repositories.task_repository import TaskRepository
-from .job_queue import DEFAULT_QUEUE_NAME, JobQueue
+from .job_queue import DEFAULT_QUEUE_NAME, DuplicateJobError, JobQueue
 
 logger = logging.getLogger(__name__)
 
@@ -303,6 +304,19 @@ async def _drop_job(job_id: str) -> None:
         logger.exception("Could not drop deferred video job %s", job_id)
 
 
+async def _is_this_deferral(job_id: str, job_args: tuple) -> bool:
+    pool = await JobQueue.get_pool()
+    info = await Job(
+        job_id, pool, _queue_name=DEFAULT_QUEUE_NAME, _deserializer=pool.job_deserializer
+    ).info()
+    return bool(
+        info
+        and info.function == "process_video_task"
+        and tuple(info.args) == tuple(job_args)
+        and not info.kwargs
+    )
+
+
 async def admit_video_job(
     ctx, db, *, task_id: str, user_id: str, job_args: tuple, url: str | None = None
 ) -> str:
@@ -364,13 +378,25 @@ async def admit_video_job(
 async def defer_video_job(db, task_id: str, job_args: tuple, seconds: int) -> None:
     """Queue one later attempt of this job. The current attempt must then return."""
     new_job_id = f"{task_id}:{secrets.token_hex(16)}"
-    await JobQueue.enqueue_job(
-        "process_video_task",
-        *job_args,
-        _job_id=new_job_id,
-        _queue_name=DEFAULT_QUEUE_NAME,
-        _defer_by=seconds,
-    )
+    try:
+        await JobQueue.enqueue_job(
+            "process_video_task",
+            *job_args,
+            _job_id=new_job_id,
+            _queue_name=DEFAULT_QUEUE_NAME,
+            _defer_by=seconds,
+        )
+    except DuplicateJobError:
+        # The id is fresh, so a job already under it is the one this call
+        # wrote when Redis ran the enqueue but the reply was lost. Anything
+        # else under that id is not ours.
+        if not await _is_this_deferral(new_job_id, job_args):
+            raise
+        logger.warning(
+            "Deferred job %s for task %s was queued though Redis lost the reply",
+            new_job_id,
+            task_id,
+        )
     try:
         await TaskRepository.save_source_metadata(
             db, task_id, {"processing_job_id": new_job_id}
