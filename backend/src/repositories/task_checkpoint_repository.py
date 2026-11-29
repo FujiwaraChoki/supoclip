@@ -2,12 +2,17 @@
 
 import hashlib
 import json
-from typing import Any
+import logging
+from typing import Any, Callable
 
+from asyncpg.exceptions import InterfaceError, InternalClientError, PostgresConnectionError
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .edit_transaction import TaskCancelled, commit_unless_editing
+
+logger = logging.getLogger(__name__)
 
 
 def checkpoint_input_key(url: str, source_type: str, processing_mode: str,
@@ -22,6 +27,23 @@ def checkpoint_input_key(url: str, source_type: str, processing_mode: str,
         "whisper_model": getattr(config, "whisper_model", ""),
     }
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def _connection_lost(exc: BaseException) -> bool:
+    """Whether the write failed because its connection was gone, not because of the write.
+
+    PostgreSQL ends idle connections. If asyncpg has read the termination notice but not yet the
+    socket's close, the pool's pre-ping fails with a raw ``InternalClientError`` ("cannot switch to
+    state 15; another operation (2) is in progress") that SQLAlchemy doesn't count as a disconnect.
+    It does discard that connection, so a second attempt gets a new one.
+    """
+    while exc is not None:
+        if isinstance(exc, DBAPIError) and exc.connection_invalidated:
+            return True
+        if isinstance(exc, (InterfaceError, InternalClientError, PostgresConnectionError, ConnectionError)):
+            return True
+        exc = getattr(exc, "orig", None) or exc.__cause__
+    return False
 
 
 class TaskCheckpointRepository:
@@ -50,6 +72,24 @@ class TaskCheckpointRepository:
         if result.scalar_one_or_none() is None:
             raise TaskCancelled()
         await commit_unless_editing(db)
+
+    @classmethod
+    async def save_in_own_transaction(cls, sessions: Callable[[], AsyncSession], task_id: str,
+                                      input_key: str, patch: dict[str, Any]) -> None:
+        """``save`` on a short session of its own, retried once on a fresh connection.
+
+        Merging the same patch twice leaves the same row, so a retry after a lost commit is safe.
+        """
+        try:
+            async with sessions() as db:
+                await cls.save(db, task_id, input_key, patch)
+            return
+        except Exception as exc:
+            if not _connection_lost(exc):
+                raise
+            logger.warning("Checkpoint write for task %s lost its connection; retrying once: %s", task_id, exc)
+        async with sessions() as db:
+            await cls.save(db, task_id, input_key, patch)
 
     @staticmethod
     async def forget_completed_positions(db: AsyncSession, task_id: str) -> None:

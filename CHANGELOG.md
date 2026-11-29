@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-11-29
+
+- **Fixed:** A video no longer fails right after its clips are picked because the database had closed an idle connection. Progress saved between processing steps now goes through a short database connection of its own, and it is tried once more on a fresh connection if the first one turns out to be closed. (PR link pending)
+
 ## 2026-11-28
 
 - **Improved:** The Black Friday sale covers both billing periods: 40% off the first year on yearly Pro and Creator, and 40% off the first 3 months on monthly. Pricing opens on yearly while the sale runs. ([#602](https://github.com/FujiwaraChoki/supoclip/pull/602), [#603](https://github.com/FujiwaraChoki/supoclip/pull/603))

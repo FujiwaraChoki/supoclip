@@ -659,8 +659,18 @@ class TaskService(ClipEditingMixin):
                 and (checkpoint.get("analysis") or checkpoint.get("workflow_final") or cached_analysis_json)
             )
 
-            async def save_checkpoint(patch: Dict[str, Any]) -> None:
-                await self.checkpoint_repo.save(self.db, task_id, input_key, patch)
+            async def save_checkpoint(patch: Dict[str, Any], db: Optional[AsyncSession] = None) -> None:
+                if db is None:
+                    # A short transaction on a session of its own: the pipeline calls this between long
+                    # downloads and model calls, and the task's session also carries progress updates.
+                    from ..database import AsyncSessionLocal
+
+                    await self.checkpoint_repo.save_in_own_transaction(
+                        AsyncSessionLocal, task_id, input_key, patch
+                    )
+                else:
+                    # Inside the task's processing transaction: commits with the clips it records.
+                    await self.checkpoint_repo.save(db, task_id, input_key, patch)
                 checkpoint.update(patch)
 
             await self.task_repo.update_task_runtime_metadata(
@@ -850,7 +860,7 @@ class TaskService(ClipEditingMixin):
                 # clips. Track completed plan positions separately and commit
                 # them atomically with each newly created clip.
                 completed_positions = set(checkpoint.get("completed_positions", clip_ids_by_order))
-                await save_checkpoint({"completed_positions": sorted(completed_positions)})
+                await save_checkpoint({"completed_positions": sorted(completed_positions)}, self.db)
                 await self.task_repo.update_task_clips(
                     self.db, task_id, [clip_ids_by_order[order] for order in sorted(clip_ids_by_order)]
                 )
@@ -1057,7 +1067,9 @@ class TaskService(ClipEditingMixin):
                             await self.task_repo.update_task_clips(
                                 self.db, task_id, [next_clip_ids[order] for order in sorted(next_clip_ids)]
                             )
-                            await save_checkpoint({"completed_positions": sorted(completed_positions | {i + 1})})
+                            await save_checkpoint(
+                                {"completed_positions": sorted(completed_positions | {i + 1})}, self.db
+                            )
                             if preview_index is not None and user_id:
                                 # The free preview is used up by the clip it gives, in the same commit: a preview
                                 # cancelled or failing after this keeps its clip, and mustn't leave another free one.
