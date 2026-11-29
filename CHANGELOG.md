@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-29
 
-- **Fixed:** A video no longer fails right after its clips are picked because the database had closed an idle connection. Progress saved between processing steps now goes through a short database connection of its own, and it is tried once more on a fresh connection if the first one turns out to be closed. (PR link pending)
+- **Fixed:** A video no longer fails right after its clips are picked because the database had closed an idle connection. Progress saved between processing steps now goes through a short database connection of its own, and it is tried once more on a fresh connection if the first one turns out to be closed. ([#610](https://github.com/FujiwaraChoki/supoclip/pull/610))
 
 ## 2026-11-28
 
