@@ -84,11 +84,12 @@ async def test_template_is_an_automatic_email_with_one_button_and_link_fallback(
     await service.send_verification_email(user, url)
     _, content = service.email_service.send_email.call_args.args
     notice = (
-        "This is an automatic email. Please do not reply: click the button above "
+        "This is an automatic email. Please do not reply: click the {} above "
         "to verify. The link is valid for 1 hour."
     )
+    assert notice.format("button") in content.html
+    assert notice.format("link") in content.text
     for body in (content.html, content.text):
-        assert notice in body
         assert "Need a new link? Sign in and choose Resend verification email." in body
         assert "For problems with your account, contact support@supoclip.com." in body
     assert content.html.count("Verify email address</a>") == 1

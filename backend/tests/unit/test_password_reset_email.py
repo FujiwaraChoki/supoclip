@@ -41,6 +41,8 @@ def test_reset_email_says_not_to_reply_and_names_support():
 
     content = service._build_reset_email(user, url)
 
+    assert "click the button above to reset your password" in content.html
+    assert "click the link above to reset your password" in content.text
     for body in (content.html, content.text):
         assert "This is an automatic email. Please do not reply" in body
         assert "The link is valid for 1 hour." in body

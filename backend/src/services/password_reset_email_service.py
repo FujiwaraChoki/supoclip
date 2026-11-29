@@ -28,6 +28,7 @@ class PasswordResetEmailService:
         first_name = first_name_for(first_name=user.first_name, full_name=user.name)
         footer_html, footer_text = automatic_email_footer(
             action="click the button above to reset your password",
+            text_action="click the link above to reset your password",
             lifetime="1 hour",
             new_link="Need a new link? Open the sign-in page and choose Forgot password?",
         )

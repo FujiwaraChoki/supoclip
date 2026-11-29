@@ -22,6 +22,7 @@ class VerificationEmailService:
         name = first_name_for(first_name=user.first_name, full_name=user.name)
         footer_html, footer_text = automatic_email_footer(
             action="click the button above to verify",
+            text_action="click the link above to verify",
             lifetime=LINK_LIFETIME,
             new_link=NEW_LINK_LINE,
         )
