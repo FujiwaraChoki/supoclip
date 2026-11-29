@@ -389,9 +389,11 @@ async def test_process_task_sends_completion_email_when_enabled(monkeypatch):
 
     assert result["clips_count"] == 1
     send_task_completed_email.assert_awaited_once()
-    service.task_repo.mark_completion_notification_sent.assert_awaited_once_with(
-        service.db, "task-1"
-    )
+    service.task_repo.mark_completion_notification_sent.assert_awaited_once()
+    stamp_session, stamped_task = service.task_repo.mark_completion_notification_sent.call_args.args
+    assert stamped_task == "task-1"
+    # Stamped on a short session of its own, never the task's.
+    assert stamp_session is not service.db
 
 
 def stub_completion_email(monkeypatch, service):

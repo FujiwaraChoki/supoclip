@@ -1305,7 +1305,15 @@ class TaskService(ClipEditingMixin):
         url: Optional[str] = None,
         clip_previews: tuple[ClipPreview, ...] = (),
     ) -> None:
-        context = await self.task_repo.get_task_notification_context(self.db, task_id)
+        from ..database import AsyncSessionLocal
+
+        # Short sessions of their own, closed before and opened after the
+        # preview and SES calls: a read on the task's session would hold a
+        # transaction open across them, long enough for
+        # idle_in_transaction_session_timeout to close the connection before
+        # the stamp, leaving a sent email unmarked.
+        async with AsyncSessionLocal() as session:
+            context = await self.task_repo.get_task_notification_context(session, task_id)
         if not context:
             logger.warning("Task %s missing notification context; skipping email", task_id)
             return
@@ -1358,9 +1366,18 @@ class TaskService(ClipEditingMixin):
                 topic=topic,
                 previews=previews,
             )
-            stamped = await self.task_repo.mark_completion_notification_sent(
-                self.db, task_id
+        except Exception:
+            logger.exception(
+                "Failed to send completion notification for task %s",
+                task_id,
             )
+            return
+
+        try:
+            async with AsyncSessionLocal() as session:
+                stamped = await self.task_repo.mark_completion_notification_sent(
+                    session, task_id
+                )
             if not stamped:
                 logger.info(
                     "Completion notification stamp already existed for task %s",
@@ -1368,7 +1385,7 @@ class TaskService(ClipEditingMixin):
                 )
         except Exception:
             logger.exception(
-                "Failed to send completion notification for task %s",
+                "Sent the completion notification for task %s but could not mark it sent",
                 task_id,
             )
 
