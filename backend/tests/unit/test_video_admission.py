@@ -7,8 +7,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 import redis.asyncio as redis_asyncio
+from arq.jobs import Job
 
-from src.workers.job_queue import DEFAULT_QUEUE_NAME, JobQueue
+from src.workers.job_queue import DEFAULT_QUEUE_NAME, DuplicateJobError, JobQueue
 from src.workers import video_admission
 from src.workers.video_admission import (
     acquire_video_slot,
@@ -449,3 +450,96 @@ async def test_an_upload_hold_hands_its_slot_to_the_next_task(monkeypatch):
         assert await account.admit(t2) == "run"
     finally:
         await account.cleanup()
+
+
+def _lose_the_next_exec_reply(monkeypatch):
+    """Redis runs the next MULTI/EXEC, then the reply times out on the way back."""
+    from redis.asyncio.client import Pipeline
+    from redis.exceptions import TimeoutError as RedisTimeoutError
+
+    real = Pipeline.parse_response
+    calls = {"lost": 0}
+
+    async def reply_lost(self, connection, command_name, **options):
+        if command_name == "_" and calls["lost"] == 0:
+            calls["lost"] += 1
+            await real(self, connection, command_name, **options)
+            raise RedisTimeoutError("Timeout reading from socket")
+        return await real(self, connection, command_name, **options)
+
+    monkeypatch.setattr(Pipeline, "parse_response", reply_lost)
+    return calls
+
+
+async def _queued_jobs_for(pool, task_id):
+    job_ids = [j.decode() for j in await pool.zrange(DEFAULT_QUEUE_NAME, 0, -1)]
+    return [j for j in job_ids if j.startswith(f"{task_id}:")]
+
+
+async def _drop_jobs(pool, job_ids):
+    from arq.constants import job_key_prefix
+
+    for job_id in job_ids:
+        await pool.delete(job_key_prefix + job_id)
+        await pool.zrem(DEFAULT_QUEUE_NAME, job_id)
+
+
+@pytest.mark.asyncio
+async def test_a_deferral_whose_enqueue_reply_was_lost_still_saves_its_job(monkeypatch):
+    """Redis queues the deferred job but the reply times out. That job is the
+    one this deferral made, so the attempt must not fail as a duplicate."""
+    task_id = f"defer-reply-lost-{secrets.token_hex(4)}"
+    job_args = (task_id, "https://example.test/v")
+    saved = []
+
+    async def save(_db, saved_task_id, metadata):
+        saved.append((saved_task_id, metadata))
+
+    monkeypatch.setattr(video_admission.TaskRepository, "save_source_metadata", save)
+    monkeypatch.setattr(JobQueue, "_pool", None)
+    pool = await JobQueue.get_pool()
+    try:
+        calls = _lose_the_next_exec_reply(monkeypatch)
+        await video_admission.defer_video_job(object(), task_id, job_args, 20)
+        assert calls["lost"] == 1
+        jobs = await _queued_jobs_for(pool, task_id)
+        assert len(jobs) == 1
+        assert saved == [(task_id, {"processing_job_id": jobs[0]})]
+        info = await Job(jobs[0], pool, _queue_name=DEFAULT_QUEUE_NAME).info()
+        assert info.function == "process_video_task"
+        assert tuple(info.args) == job_args
+        assert info.score > time.time() * 1000
+    finally:
+        await _drop_jobs(pool, await _queued_jobs_for(pool, task_id))
+        await pool.aclose()
+        monkeypatch.setattr(JobQueue, "_pool", None)
+
+
+@pytest.mark.asyncio
+async def test_a_deferral_id_held_by_another_job_is_still_a_duplicate(monkeypatch):
+    task_id = f"defer-conflict-{secrets.token_hex(4)}"
+    saved = []
+
+    async def save(_db, saved_task_id, metadata):
+        saved.append(metadata)
+
+    monkeypatch.setattr(video_admission.TaskRepository, "save_source_metadata", save)
+    monkeypatch.setattr(video_admission.secrets, "token_hex", lambda _n: "fixed")
+    monkeypatch.setattr(JobQueue, "_pool", None)
+    pool = await JobQueue.get_pool()
+    conflicting_id = f"{task_id}:fixed"
+    try:
+        await pool.enqueue_job(
+            "process_video_task", "another-task", _job_id=conflicting_id,
+            _queue_name=DEFAULT_QUEUE_NAME, _defer_by=20,
+        )
+        with pytest.raises(DuplicateJobError):
+            await video_admission.defer_video_job(
+                object(), task_id, (task_id, "https://example.test/v"), 20
+            )
+        assert saved == []
+        assert await _queued_jobs_for(pool, task_id) == [conflicting_id]
+    finally:
+        await _drop_jobs(pool, [conflicting_id])
+        await pool.aclose()
+        monkeypatch.setattr(JobQueue, "_pool", None)
