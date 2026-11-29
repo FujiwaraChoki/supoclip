@@ -5,7 +5,7 @@ from typing import Optional
 
 from ..config import Config
 from ..models import User
-from .email_layout import email_button
+from .email_layout import automatic_email_footer, email_button
 from .email_service import EmailContent, SesEmailService, first_name_for
 
 
@@ -26,6 +26,11 @@ class PasswordResetEmailService:
 
     def _build_reset_email(self, user: User, reset_url: str) -> EmailContent:
         first_name = first_name_for(first_name=user.first_name, full_name=user.name)
+        footer_html, footer_text = automatic_email_footer(
+            action="click the button above to reset your password",
+            lifetime="1 hour",
+            new_link="Need a new link? Open the sign-in page and choose Forgot password?",
+        )
 
         return EmailContent(
             subject="Reset your SupoClip password",
@@ -33,7 +38,10 @@ class PasswordResetEmailService:
                 f"<p>Hi {escape(first_name)},</p>"
                 "<p>We received a request to reset the password for your SupoClip account.</p>"
                 + email_button(reset_url, "Reset your password")
-                + "<p>This link expires in 1 hour. If you did not request a password reset, "
+                + "<p>Button not working? Copy this link into your browser:<br>"
+                f'<a href="{escape(reset_url, quote=True)}">{escape(reset_url)}</a></p>'
+                + footer_html
+                + "<p>If you did not request a password reset, "
                 "you can ignore this email; your password will not change.</p>"
                 "<p>Team SupoClip</p>"
             ),
@@ -41,7 +49,8 @@ class PasswordResetEmailService:
                 f"Hi {first_name},\n\n"
                 "We received a request to reset the password for your SupoClip account.\n\n"
                 f"Reset your password: {reset_url}\n\n"
-                "This link expires in 1 hour. If you did not request a password reset, "
+                f"{footer_text}\n\n"
+                "If you did not request a password reset, "
                 "you can ignore this email; your password will not change.\n\n"
                 "Team SupoClip"
             ),

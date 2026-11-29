@@ -52,6 +52,28 @@ def email_button(url: str, label: str) -> str:
     )
 
 
+SUPPORT_EMAIL = "support@supoclip.com"
+AUTOMATIC_NOTICE = "This is an automatic email. Please do not reply"
+SUPPORT_LINE = f"For problems with your account, contact {SUPPORT_EMAIL}."
+
+
+def automatic_email_footer(
+    *, action: str | None = None, lifetime: str | None = None, new_link: str | None = None
+) -> tuple[str, str]:
+    """(html, text) closing lines for automatic emails people tend to answer.
+
+    ``action`` names what to do instead of replying ("click the button above to
+    verify"), ``lifetime`` is the real link validity, ``new_link`` how to get
+    another one. Replies still reach support: Reply-To is left alone.
+    """
+    notice = AUTOMATIC_NOTICE + (f": {action}" if action else "") + "."
+    if lifetime:
+        notice += f" The link is valid for {lifetime}."
+    lines = [notice] + ([new_link] if new_link else []) + [SUPPORT_LINE]
+    html = "".join(f"<p>{escape(line)}</p>" for line in lines)
+    return html, "\n\n".join(lines)
+
+
 def _asset_base(site: str) -> str | None:
     # Mail clients won't load images or fonts from localhost or plain-http hosts;
     # those emails fall back to a text wordmark and system fonts.

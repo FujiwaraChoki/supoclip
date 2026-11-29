@@ -34,6 +34,21 @@ def test_reset_email_contains_link_and_escapes_html():
     assert '"y"' not in content.html
 
 
+def test_reset_email_says_not_to_reply_and_names_support():
+    service = configured_service()
+    user = SimpleNamespace(email="user@example.com", first_name="Ada", name=None)
+    url = "https://app.example.com/reset?token=tok"
+
+    content = service._build_reset_email(user, url)
+
+    for body in (content.html, content.text):
+        assert "This is an automatic email. Please do not reply" in body
+        assert "The link is valid for 1 hour." in body
+        assert "choose Forgot password?" in body
+        assert "contact support@supoclip.com." in body
+    assert f">{url}</a>" in content.html
+
+
 @pytest.fixture
 async def client(monkeypatch):
     user = SimpleNamespace(

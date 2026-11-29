@@ -74,3 +74,24 @@ async def test_template_escapes_html_and_preserves_link():
     assert "&lt;Ada&gt;" in content.html
     assert "&quot;quoted&quot;" in content.html
     assert url in content.text
+
+
+async def test_template_is_an_automatic_email_with_one_button_and_link_fallback():
+    service = VerificationEmailService(SimpleNamespace(aws_region="us-east-1", aws_access_key_id="test", aws_secret_access_key="test", ses_from_email="support@example.com"))
+    service.email_service.send_email = AsyncMock()
+    user = SimpleNamespace(email="owner@example.com", first_name="Ada", name="Ada")
+    url = "https://example.com/verify?token=test"
+    await service.send_verification_email(user, url)
+    _, content = service.email_service.send_email.call_args.args
+    notice = (
+        "This is an automatic email. Please do not reply: click the button above "
+        "to verify. The link is valid for 1 hour."
+    )
+    for body in (content.html, content.text):
+        assert notice in body
+        assert "Need a new link? Sign in and choose Resend verification email." in body
+        assert "For problems with your account, contact support@supoclip.com." in body
+    assert content.html.count("Verify email address</a>") == 1
+    assert f'>{url}</a>' in content.html
+    assert content.text.count(url) == 1
+    assert not content.reply_to
