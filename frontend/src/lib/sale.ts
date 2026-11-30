@@ -36,8 +36,8 @@ export const BLACK_FRIDAY_2026: Sale = {
   percentOff: 40,
   intervals: ["month", "year"],
   startsAt: new Date("2026-11-27T00:00:00Z"),
-  // Sunday 6 December 2026, end of day Pacific time.
-  endsAt: new Date("2026-12-07T08:00:00Z"),
+  // Sunday 29 November 2026, end of day Pacific time.
+  endsAt: new Date("2026-11-30T08:00:00Z"),
   media: {
     poster: `${SALE_MEDIA_BASE}/black-friday-2026/black-friday-studio.webp`,
     webm: `${SALE_MEDIA_BASE}/black-friday-2026/black-friday-studio.webm`,
