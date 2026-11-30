@@ -19,7 +19,7 @@ function at(iso: string, reducedMotion = false) {
 }
 
 const DURING = "2026-11-28T12:00:00Z";
-const AFTER = "2026-11-30T08:00:00Z";
+const AFTER = "2026-12-07T08:00:00Z";
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -46,14 +46,14 @@ describe("Black Friday on the landing page", () => {
     const band = await screen.findByTestId("sale-band");
     const link = band.querySelector("a");
     expect(link).toHaveAttribute("href", "#pricing");
-    expect(link).toHaveAccessibleName("Black Friday: 40% off Pro and Creator until Nov 29");
+    expect(link).toHaveAccessibleName("Black Friday: 40% off Pro and Creator until Dec 6");
     expect([...band.querySelectorAll("video source")].map((s) => s.getAttribute("src"))).toEqual([
       expect.stringMatching(/black-friday-studio\.webm$/),
       expect.stringMatching(/black-friday-studio\.mp4$/),
     ]);
     const note = await screen.findByTestId("sale-note");
     expect(note).toHaveTextContent("40% off Pro and Creator");
-    expect(note).toHaveTextContent("Black Friday, until Nov 29. See pricing");
+    expect(note).toHaveTextContent("Black Friday, until Dec 6. See pricing");
     expect(note.querySelector("video source")?.getAttribute("src")).toMatch(/black-friday-scene\.webm$/);
   });
 
