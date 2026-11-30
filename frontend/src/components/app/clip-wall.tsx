@@ -200,7 +200,13 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
   useEffect(() => {
     if (!clip) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement | null)?.closest("input, textarea")) return;
+      if (document.querySelector("[data-slot=sheet-content]")) return;
+      if (
+        (event.target as HTMLElement | null)?.closest(
+          "input, textarea, select, [contenteditable=true], [role=listbox], [role=combobox], [role=checkbox], [role=switch], [role=slider]",
+        )
+      )
+        return;
       if (event.key === "ArrowRight" || event.key === "j") { event.preventDefault(); onNavigate(1); }
       if (event.key === "ArrowLeft" || event.key === "k") { event.preventDefault(); onNavigate(-1); }
     };

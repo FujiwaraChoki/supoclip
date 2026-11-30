@@ -46,6 +46,7 @@ import {
   type EditorState,
 } from "@/lib/editor/document";
 import {
+  applyCaptionDraftToDoc,
   drawEditorFrame,
   loadEditorFont,
   loadEditorFxResources,
@@ -165,6 +166,8 @@ interface Props {
   footer?: React.ReactNode;
   /** Dynamic-edit sound for the preview (lib/fx/audio-preview). */
   fxAudio?: PreviewFxAudioFactory;
+  /** Optional ref populated with a pause function that also stops warped freeze playback. */
+  pauseRef?: React.MutableRefObject<(() => void) | null>;
 }
 export function Preview({
   doc,
@@ -181,6 +184,7 @@ export function Preview({
   videoRef,
   footer,
   fxAudio,
+  pauseRef,
 }: Props) {
   const t = useTranslations("editor");
   const stageRef = useRef<HTMLDivElement>(null);
@@ -218,15 +222,45 @@ export function Preview({
   useEffect(() => setMatteReady(false), [matteUrl]);
   useEffect(() => setReadyReactions((ready) => ready.filter((id) => reactionKey.split("\u0000").includes(id))), [reactionKey]);
   // The warped clock (final time F) and the dynamic-edit audio controller.
-  const warpState = useRef({ playing: false, o: 0, last: 0, internalPause: false });
+  const warpState = useRef({ playing: false, o: 0, last: 0, internalPause: false, ended: false });
   const fxAudioRef = useRef<PreviewFxAudio | null>(null);
   const audioClock = useRef<{ o: number; at: number; rate: number } | null>(null);
+  const [previewTextDraft, setPreviewTextDraft] = useState<TextDraft>();
+  const activeTextDraft = previewTextDraft ?? textDraft;
+  const renderDoc = useMemo(
+    () => (activeTextDraft?.captionWordIds?.length ? applyCaptionDraftToDoc(doc, activeTextDraft, asset.duration) : doc),
+    [doc, activeTextDraft, asset.duration],
+  );
+  const [warpDisplayTime, setWarpDisplayTime] = useState<number | null>(null);
+  const lastDisplayUpdate = useRef(0);
   const [playing, setPlaying] = useState(false),
     [loop, setLoop] = useState(true),
     [guides, setGuides] = useState(false),
     [rate, setRate] = useState(1),
     [mediaError, setMediaError] = useState(false),
     [fontError, setFontError] = useState(false);
+
+  const stopFxAudio = useCallback(() => {
+    fxAudioRef.current?.stop();
+    audioClock.current = null;
+  }, []);
+
+  const pausePlayback = useCallback(() => {
+    warpState.current.playing = false;
+    warpState.current.internalPause = false;
+    setWarpDisplayTime(null);
+    stopFxAudio();
+    videoRef.current?.pause();
+    setPlaying(false);
+  }, [stopFxAudio, videoRef]);
+
+  useEffect(() => {
+    if (!pauseRef) return;
+    pauseRef.current = pausePlayback;
+    return () => {
+      pauseRef.current = null;
+    };
+  }, [pauseRef, pausePlayback]);
   const drag = useRef<{
     x: number;
     y: number;
@@ -255,9 +289,7 @@ export function Preview({
     const warp = fxWarp(doc);
     const warped = isNontrivial(warp);
     if (warped ? warpState.current.playing : !video.paused) {
-      warpState.current.playing = false;
-      video.pause();
-      setPlaying(false);
+      pausePlayback();
       return;
     }
     if (!audioRef.current && asset.hasAudio) {
@@ -285,24 +317,32 @@ export function Preview({
         doc,
       );
     }
-    const s = doc.segments[segmentIndex];
+    const s = doc.segments[segmentIndex] ?? doc.segments[0];
+    if (!s) return;
     if (warped) {
       const at = editTimeAt(doc, segmentIndex, video.currentTime);
       let o = toOutput(warp, at);
-      if (o >= warp.outDuration - FRAME) {
+      if (warpState.current.ended || o >= warp.outDuration - FRAME || at >= editDuration(doc) - FRAME) {
         o = 0;
         video.currentTime = doc.segments[0].start;
         select(0);
       }
-      warpState.current = { playing: true, o, last: performance.now(), internalPause: false };
+      warpState.current = { playing: true, o, last: performance.now(), internalPause: false, ended: false };
       setPlaying(true);
-      if (pieceAt(warp, o)?.rate !== 0) await video.play().catch(() => setMediaError(true));
+      if (pieceAt(warp, o)?.rate !== 0) {
+        await playPreview(video, () => {
+          warpState.current.playing = false;
+          stopFxAudio();
+          setPlaying(false);
+          setMediaError(true);
+        });
+      }
       return;
     }
     if (video.currentTime < s.start || video.currentTime >= s.end - 0.01)
       video.currentTime = s.start;
     await playPreview(video, () => setMediaError(true));
-  }, [asset.hasAudio, doc, fxAudio, segmentIndex, select, videoRef]);
+  }, [asset.hasAudio, doc, fxAudio, pausePlayback, segmentIndex, select, stopFxAudio, videoRef]);
   useEffect(() => {
     if (!needsFx) return;
     void loadEditorFxResources(doc).catch(() => {});
@@ -310,9 +350,20 @@ export function Preview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsFx, doc.captions.font]);
   useEffect(() => {
+    if (fxAudio && !fxAudioRef.current && needsFx && playing && audioRef.current) {
+      fxAudioRef.current = fxAudio(
+        { context: audioRef.current.context, destination: audioRef.current.context.destination, voice: audioRef.current.gain },
+        doc,
+      );
+    }
+    if (!needsFx) {
+      stopFxAudio();
+      return;
+    }
     fxAudioRef.current?.setDocument(doc);
-    audioClock.current = null;
-  }, [doc]);
+    // Stop active FX audio so it never keeps playing if a doc change accompanies a pause.
+    stopFxAudio();
+  }, [doc, fxAudio, needsFx, playing, stopFxAudio]);
   useEffect(() => () => {
     fxAudioRef.current?.dispose();
     fxAudioRef.current = null;
@@ -326,22 +377,25 @@ export function Preview({
     const video = videoRef.current;
     if (video) {
       video.muted = doc.muted;
+      video.defaultPlaybackRate = rate;
       video.playbackRate = rate;
     }
     if (audioRef.current)
       audioRef.current.gain.gain.value = doc.muted ? 0 : doc.volume;
-  }, [doc.volume, doc.muted, rate, videoRef]);
+  }, [base, doc.volume, doc.muted, rate, videoRef]);
   useEffect(() => {
     const video = videoRef.current;
     if (video) {
       video.currentTime = seekRequest.time;
       onTime(seekRequest.time);
+      warpState.current.ended = false;
+      setWarpDisplayTime(null);
       // A jump while the warped clock runs restarts it from the new place.
       if (warpState.current.playing) {
         warpState.current.o = toOutput(fxWarp(doc), editTimeAt(doc, segmentIndex, seekRequest.time));
         warpState.current.last = performance.now();
       }
-      audioClock.current = null;
+      stopFxAudio();
     }
     // Only an explicit seek request moves the playhead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -356,13 +410,18 @@ export function Preview({
     let frame: number;
     const warp = fxWarp(doc);
     const warped = isNontrivial(warp);
-    if (!warped && warpState.current.playing) warpState.current.playing = false;
+    if (!warped && warpState.current.playing) {
+      warpState.current.playing = false;
+      setWarpDisplayTime(null);
+      stopFxAudio();
+      if (videoRef.current?.paused) setPlaying(false);
+    }
     const draw = () => {
       const canvas = canvasRef.current,
         video = videoRef.current;
       if (canvas && video && video.readyState >= 2) {
         const segment = doc.segments[segmentIndex] ?? doc.segments[0];
-        let index = Math.min(segmentIndex, doc.segments.length - 1);
+        let index = Math.min(segmentIndex, Math.max(0, doc.segments.length - 1));
         let o: number | undefined;
         const state = warpState.current;
         if (warped && state.playing) {
@@ -373,19 +432,24 @@ export function Preview({
           if (tick.ended) {
             if (loop) {
               state.o = 0;
+              state.ended = false;
               video.currentTime = doc.segments[0].start;
               index = 0;
               if (segmentIndex !== 0) select(0);
-              audioClock.current = null;
+              stopFxAudio();
             } else {
               state.playing = false;
+              state.ended = true;
               state.internalPause = !video.paused;
               video.pause();
+              stopFxAudio();
               setPlaying(false);
               state.o = warp.outDuration;
+              setWarpDisplayTime(warp.outDuration);
             }
           } else {
             state.o = tick.o;
+            state.ended = false;
             if (tick.index !== index) {
               index = tick.index;
               select(tick.index);
@@ -396,7 +460,12 @@ export function Preview({
                 state.internalPause = true;
                 video.pause();
               }
+              if (now - lastDisplayUpdate.current >= 50) {
+                lastDisplayUpdate.current = now;
+                setWarpDisplayTime(tick.o);
+              }
             } else {
+              setWarpDisplayTime(null);
               video.playbackRate = clamp(tick.rate * rate, 0.0625, 16);
               video.preservesPitch = true;
               // An ended video would restart from 0 on play(): let the clock run out the last frames instead.
@@ -404,13 +473,15 @@ export function Preview({
             }
           }
           o = state.o;
-        } else if (!video.paused && video.currentTime >= segment.end - 0.012) {
+        } else if (segment && !video.paused && video.currentTime >= segment.end - 0.012) {
           const next = segmentIndex + 1;
           if (next < doc.segments.length) {
             video.currentTime = doc.segments[next].start;
+            index = next;
             select(next);
           } else if (loop) {
             video.currentTime = doc.segments[0].start;
+            index = 0;
             select(0);
           } else {
             video.pause();
@@ -429,7 +500,7 @@ export function Preview({
           }
           const wanted = active.offset + sourceTime - active.start;
           // Paused scrubbing seeks precisely; playback only corrects real drift.
-          if (Math.abs(player.currentTime - wanted) > (video.paused ? 0.04 : 0.3))
+          if (!player.seeking && Math.abs(player.currentTime - wanted) > (video.paused ? 0.04 : 0.3))
             player.currentTime = wanted;
           player.playbackRate = video.playbackRate;
           if (!video.paused && player.paused) void player.play().catch(() => {});
@@ -443,25 +514,26 @@ export function Preview({
             };
         }
         const time = outputTime(doc, index, video.currentTime);
+        const editClock = warped && o !== undefined ? toEdit(warp, Math.min(o, warp.outDuration - 1e-6)) : time;
         const fxFrame: EditorFxFrame | undefined = needsFx ? {
           o: warped ? o ?? toOutput(warp, time) : undefined,
           session,
           matte: syncMatte(matteRef.current, video),
-          reaction: (cue) => syncReaction(reactionPlayers.current.get(storedCueId(cue.id)), cue, time, video),
+          reaction: (cue) => syncReaction(reactionPlayers.current.get(storedCueId(cue.id)), cue, editClock, video),
         } : undefined;
         if (needsFx) {
           for (const [id, player] of reactionPlayers.current)
-            if (!mapped.some((cue) => cue.kind === "reaction" && storedCueId(cue.id) === id && time >= cue.start && time <= cue.end) && !player.paused)
+            if (!mapped.some((cue) => cue.kind === "reaction" && storedCueId(cue.id) === id && editClock >= cue.start && editClock <= cue.end) && !player.paused)
               player.pause();
           syncFxAudio(warped && state.playing ? state.o : toOutput(warp, time), warped ? state.playing : !video.paused);
         }
         if (context)
           drawEditorFrame(
             context,
-            doc,
+            renderDoc,
             video.videoWidth || asset.width,
             video.videoHeight || asset.height,
-            warped && o !== undefined ? toEdit(warp, Math.min(o, warp.outDuration - 1e-6)) : time,
+            editClock,
             (rect, target) =>
               target.drawImage(video, rect.x, rect.y, rect.width, rect.height),
             asset.captionLooks,
@@ -496,6 +568,7 @@ export function Preview({
     asset.height,
     asset.width,
     doc,
+    renderDoc,
     loop,
     mapped,
     needsFx,
@@ -503,18 +576,20 @@ export function Preview({
     segmentIndex,
     select,
     session,
+    stopFxAudio,
     videoRef,
   ]);
   const step = (direction: number) => {
     const video = videoRef.current;
     if (!video) return;
-    video.pause();
-    video.currentTime = clamp(
+    pausePlayback();
+    const next = clamp(
       video.currentTime + direction / asset.fps,
       0,
       asset.duration,
     );
-    onTime(video.currentTime);
+    video.currentTime = next;
+    onTime(next);
   };
   const hint = fontError
     ? t("preview.fontError")
@@ -567,13 +642,16 @@ export function Preview({
           <video
             ref={videoRef}
             crossOrigin="anonymous"
-            src={`${endpoint}/media/${asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical" ? "layout" : "clean"}.mp4`}
+            src={`${endpoint}/media/${base}.mp4${asset.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""}`}
             preload="auto"
             playsInline
             className="hidden"
             onLoadedMetadata={() => {
-              if (videoRef.current)
+              if (videoRef.current) {
+                videoRef.current.defaultPlaybackRate = rate;
+                videoRef.current.playbackRate = rate;
                 videoRef.current.currentTime = Math.min(videoRef.current.duration, Math.max(0, time));
+              }
             }}
             onTimeUpdate={(e) => {
               // Changing between the generated composition and raw landscape
@@ -674,10 +752,11 @@ export function Preview({
               const box = e.currentTarget.getBoundingClientRect(),
                 deltaX = e.clientX - drag.current.x,
                 deltaY = e.clientY - drag.current.y;
+                const video = videoRef.current;
                 const rect = frameRect(
                   doc.framing,
-                  asset.width,
-                  asset.height,
+                  video?.videoWidth || (base === "layout" ? size.width : asset.width),
+                  video?.videoHeight || (base === "layout" ? size.height : asset.height),
                   box.width,
                   box.height,
                 );
@@ -709,7 +788,7 @@ export function Preview({
               drag.current = null;
             }}
           />
-          <TextLayers doc={doc} asset={asset} time={time} index={segmentIndex} videoRef={videoRef} update={update} resolution={resolution} timelineDraft={textDraft} fxSession={session} />
+          <TextLayers doc={doc} asset={asset} time={time} index={segmentIndex} videoRef={videoRef} update={update} resolution={resolution} timelineDraft={textDraft} fxSession={session} pause={pausePlayback} onPreviewDraft={setPreviewTextDraft} />
           {guides && (
             <div className="pointer-events-none absolute inset-x-[8%] top-[10%] bottom-[20%] rounded-lg border border-dashed border-white/60">
               <span className="absolute -top-5 text-[10px] text-white/70">
@@ -813,9 +892,9 @@ export function Preview({
           <span className="whitespace-nowrap font-mono text-[13px] font-medium">
             {timecode(
               clamp(
-                toOutput(fxWarp(doc), outputTime(
+                warpDisplayTime ?? toOutput(fxWarp(doc), outputTime(
                   doc,
-                  Math.min(segmentIndex, doc.segments.length - 1),
+                  Math.min(segmentIndex, Math.max(0, doc.segments.length - 1)),
                   time,
                 )),
                 0,
@@ -850,7 +929,9 @@ function syncMatte(matte: HTMLVideoElement | null, video: HTMLVideoElement): Edi
 function syncReaction(player: HTMLVideoElement | undefined, cue: ReactionCue, time: number, video: HTMLVideoElement): EditorMediaFrame | null {
   if (!player) return null;
   const length = Number.isFinite(player.duration) && player.duration > 0 ? player.duration : Infinity;
-  const wanted = (time - cue.start) % length;
+  const elapsed = Math.max(0, time - cue.start);
+  const wanted = Number.isFinite(length) ? elapsed % length : elapsed;
+  player.playbackRate = video.playbackRate;
   if (Math.abs(player.currentTime - wanted) > (video.paused ? 0.04 : 0.3) && !player.seeking) player.currentTime = wanted;
   if (!video.paused && player.paused) void player.play().catch(() => {});
   if (video.paused && !player.paused) player.pause();

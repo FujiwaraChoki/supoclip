@@ -192,6 +192,9 @@ export interface ExportJob {
   status: "queued" | "rendering" | "completed" | "failed" | "cancelled";
   progress: number;
   error?: string;
+  applied?: boolean;
+  filename?: string;
+  duration?: number;
 }
 export interface AIEditUsage {
   plan: string;
@@ -239,6 +242,12 @@ export interface EditorState {
   faceTrack?: SessionFaceTrack | null;
   /** Set once the person matte (matte.mp4) is in storage; changes when it is rebuilt. */
   matteVersion?: string | null;
+  /** Base video the person matte was computed from (`layout` or `clean`). */
+  matteBase?: "layout" | "clean" | null;
+  /** Last face/matte analysis status reported by the server. */
+  fxAnalysis?: { status?: string; base?: string; startedAt?: number; face?: boolean; matte?: boolean } | null;
+  /** Draft revision last applied (saved) back to the published clip video. */
+  appliedRevision?: number | null;
   /** The prepared layout bakes a Ken Burns zoom (no baseline pushes are added on top). */
   layoutHasZoompan?: boolean;
 }
@@ -286,10 +295,12 @@ export const uid = () => crypto.randomUUID();
 export function outputSize(doc: EditDocument, width: number, height: number) {
   if (doc.framing.aspect === "vertical") return { width: 1080, height: 1920 };
   if (doc.framing.aspect === "square") return { width: 1080, height: 1080 };
-  const scale = Math.min(1, 1920 / Math.max(width, height));
+  const safeW = Number.isFinite(width) && width > 0 ? width : 1080;
+  const safeH = Number.isFinite(height) && height > 0 ? height : 1920;
+  const scale = Math.min(1, 1920 / Math.max(safeW, safeH));
   return {
-    width: Math.max(2, Math.floor((width * scale) / 2) * 2),
-    height: Math.max(2, Math.floor((height * scale) / 2) * 2),
+    width: Math.max(2, Math.floor((safeW * scale) / 2) * 2),
+    height: Math.max(2, Math.floor((safeH * scale) / 2) * 2),
   };
 }
 export function frameRect(
@@ -299,11 +310,13 @@ export function frameRect(
   width: number,
   height: number,
 ) {
+  const safeSw = Number.isFinite(sw) && sw > 0 ? sw : Math.max(1, width);
+  const safeSh = Number.isFinite(sh) && sh > 0 ? sh : Math.max(1, height);
   const scale =
-    (frame.fit === "cover" ? Math.max : Math.min)(width / sw, height / sh) *
+    (frame.fit === "cover" ? Math.max : Math.min)(width / safeSw, height / safeSh) *
     frame.zoom;
-  const w = Math.round((sw * scale) / 2) * 2,
-    h = Math.round((sh * scale) / 2) * 2;
+  const w = Math.round((safeSw * scale) / 2) * 2,
+    h = Math.round((safeSh * scale) / 2) * 2;
   return {
     x: (width - w) * frame.x,
     y: (height - h) * frame.y,
@@ -347,19 +360,21 @@ export function mappedWords(doc: EditDocument): CaptionWord[] {
 }
 /** Fixed-size word groups, chunked exactly as the generation renderer does. */
 export function captionGroups(words: CaptionWord[], count: number) {
+  const size = Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
   const groups: CaptionWord[][] = [];
-  for (let i = 0; i < words.length; i += count)
-    groups.push(words.slice(i, i + count));
+  for (let i = 0; i < words.length; i += size)
+    groups.push(words.slice(i, i + size));
   return groups;
 }
 /** A source-continuous run survives a split; repeated footage has its own ID. */
 export function captionKey(doc: EditDocument, group: CaptionWord[]): string {
+  const runs = renderSegments(doc.segments);
   let cursor = 0;
-  for (const segment of renderSegments(doc.segments)) {
+  for (const segment of runs) {
     cursor += segment.end - segment.start;
     if (group[0].start < cursor - 1e-9) return JSON.stringify([segment.id, group[0].id]);
   }
-  return JSON.stringify([doc.segments.at(-1)?.id, group[0].id]);
+  return JSON.stringify([(runs.at(-1) ?? doc.segments.at(-1))?.id, group[0].id]);
 }
 export function captionTransform(doc: EditDocument, group: CaptionWord[]): CaptionTransform {
   return doc.captionTransforms?.[captionKey(doc, group)] ?? textTransform(doc, "captions");
@@ -400,12 +415,15 @@ export function outputTime(
   segmentIndex: number,
   sourceTime: number,
 ) {
+  if (!doc.segments.length) return 0;
+  const idx = Math.max(0, Math.min(segmentIndex, doc.segments.length - 1));
+  const safeSource = Number.isFinite(sourceTime) ? sourceTime : doc.segments[idx].start;
   return (
     doc.segments
-      .slice(0, segmentIndex)
+      .slice(0, idx)
       .reduce((sum, s) => sum + s.end - s.start, 0) +
-    sourceTime -
-    doc.segments[segmentIndex].start
+    safeSource -
+    doc.segments[idx].start
   );
 }
 export function splitSegment(
@@ -454,6 +472,7 @@ export function replaceWords(
     else j++;
   }
   anchors.push([words.length, tokens.length]);
+  const safeDuration = Math.max(0.01, Number.isFinite(duration) ? duration : 0.01);
   const result: CaptionWord[] = [];
   for (let k = 1; k < anchors.length; k++) {
     const [prevI, prevJ] = anchors[k - 1],
@@ -464,17 +483,18 @@ export function replaceWords(
     const end =
       nextI > prevI + 1
         ? words[nextI - 1].end
-        : (words[nextI]?.start ?? duration);
+        : (words[nextI]?.start ?? safeDuration);
     for (let n = 0; n < count; n++) {
       const from = start + (Math.max(0.01, end - start) * n) / count;
+      const clampedStart = clamp(from, 0, Math.max(0, safeDuration - 0.01));
       result.push({
         id: uid(),
         text: tokens[prevJ + n + 1].slice(0, 120),
-        start: clamp(from, 0, duration - 0.01),
+        start: clampedStart,
         end: clamp(
           start + (Math.max(0.01, end - start) * (n + 1)) / count,
-          from + 0.001,
-          duration,
+          Math.min(safeDuration, clampedStart + 0.001),
+          safeDuration,
         ),
         highlight: false,
       });
@@ -486,21 +506,45 @@ export function replaceWords(
 
 /** Replace one displayed phrase using original source timings, including after cuts. */
 export function replaceCaptionGroup(doc: EditDocument, ids: string[], text: string, duration: number): EditDocument {
-  const selected = new Set(ids);
   const byId = new Map(doc.words.map(word => [word.id, word]));
+  const displayed = ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+  if (!displayed.length) return doc;
+  const normalizedInput = text.trim().replace(/\s+/g, " ");
+  const normalizedDisplayed = displayed.map(w => w.text).join(" ").trim().replace(/\s+/g, " ");
+  if (normalizedInput === normalizedDisplayed) return doc;
+
+  const selected = new Set(ids);
   const words = [...selected].flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
   if (!words.length) return doc;
+  const runs = renderSegments(doc.segments);
+  const sameRun = (a: CaptionWord, b: CaptionWord) =>
+    runs.some((seg) => a.start < seg.end && a.end > seg.start && b.start < seg.end && b.end > seg.start);
+  const contiguousForward =
+    ids.length === words.length &&
+    words.every((word, index) => !index || (word.start >= words[index - 1].start && sameRun(words[index - 1], word)));
+
   let replacement: CaptionWord[];
-  if (words.every((word, index) => !index || word.start >= words[index - 1].start)) {
+  if (contiguousForward) {
     replacement = replaceWords(words, text, duration);
   } else {
-    // A phrase may cross reordered segments. Align the typed words in display
-    // order, then put each result back inside its original source-word slot.
-    const slots = words.map((word, index) => ({ ...word, start: index, end: index + 1 }));
-    replacement = replaceWords(slots, text, slots.length).map(word => {
-      const index = Math.min(words.length - 1, Math.floor((word.start + word.end) / 2));
-      const source = words[index], span = source.end - source.start, minimum = Math.min(0.001, span / 2);
-      const start = source.start + clamp(word.start - index, 0, 1 - minimum / span) * span;
+    // A phrase may cross cut-out gaps, reordered segments, or duplicated segments.
+    // Align the typed words in display order, then map each word back inside its source slot.
+    const slotSources = ids.length !== words.length ? words : displayed;
+    const alignText =
+      ids.length !== words.length
+        ? normalizedInput.split(" ").filter(Boolean).slice(0, Math.max(words.length, Math.ceil(normalizedInput.split(" ").filter(Boolean).length / Math.max(1, ids.length / words.length)))).join(" ")
+        : text;
+    const slots = slotSources.map((word, index) => ({ ...word, start: index, end: index + 1 }));
+    replacement = replaceWords(slots, alignText, slots.length).map(word => {
+      const index = Math.min(slotSources.length - 1, Math.max(0, Math.floor((word.start + word.end) / 2)));
+      const source = slotSources[index];
+      const span = Math.max(0, source.end - source.start);
+      if (span <= 1e-6) {
+        const start = clamp(source.start, 0, Math.max(0, duration - 0.01));
+        return { ...word, start, end: Math.min(duration, start + 0.01) };
+      }
+      const minimum = Math.min(0.001, span / 2);
+      const start = source.start + clamp(word.start - index, 0, Math.max(0, 1 - minimum / span)) * span;
       return { ...word, start, end: Math.max(start + minimum, source.start + clamp(word.end - index, 0, 1) * span) };
     });
   }
@@ -591,32 +635,48 @@ export function placeBroll(
   start: number,
   end: number,
   duration: number,
+  edge?: "start" | "end" | "move",
 ): EditDocument {
   const clip = brollOf(doc).find((b) => b.id === id);
-  if (!clip) return doc;
+  if (!clip || !Number.isFinite(start) || !Number.isFinite(end)) return doc;
   const others = brollOf(doc).filter((b) => b.id !== id);
   const before = Math.max(0, ...others.filter((b) => b.end <= clip.start + 1e-6).map((b) => b.end));
   const after = Math.min(duration, ...others.filter((b) => b.start >= clip.end - 1e-6).map((b) => b.start));
   const minimum = brollMinimum(clip);
   const maxLength = Math.max(minimum, clip.footage.duration - clip.offset);
-  let nextStart = clamp(start, before, after - minimum);
-  let nextEnd = clamp(end, nextStart + minimum, Math.min(after, nextStart + maxLength));
-  if (Math.abs(end - start - (clip.end - clip.start)) < 1e-6) {
+  let nextStart: number;
+  let nextEnd: number;
+  let nextOffset = clip.offset;
+  if (edge === "start") {
+    // Head trimming keeps the right edge fixed and adjusts footage offset in step.
+    const minStart = Math.max(before, clip.end - clip.footage.duration, clip.start - clip.offset);
+    nextStart = clamp(start, minStart, clip.end - minimum);
+    nextEnd = clip.end;
+    nextOffset = Math.max(0, clip.offset + (nextStart - clip.start));
+  } else if (edge === "end") {
+    nextStart = clip.start;
+    nextEnd = clamp(end, nextStart + minimum, Math.min(after, nextStart + maxLength));
+  } else if (edge === "move" || Math.abs(end - start - (clip.end - clip.start)) < 1e-6) {
     // A move keeps the length; clamping one edge shifts the other.
     const length = Math.min(clip.end - clip.start, after - before);
     nextStart = clamp(start, before, after - length);
     nextEnd = nextStart + length;
+  } else {
+    nextStart = clamp(start, before, after - minimum);
+    nextEnd = clamp(end, nextStart + minimum, Math.min(after, nextStart + maxLength));
   }
   return {
     ...doc,
-    broll: brollOf(doc).map((b) => (b.id === id ? { ...b, start: nextStart, end: nextEnd } : b)),
+    broll: brollOf(doc).map((b) => (b.id === id ? { ...b, start: nextStart, end: nextEnd, offset: nextOffset } : b)),
   };
 }
 
 /** Map a track edge back to source time; a right edge belongs to the preceding segment. */
 function sourceAtTrackTime(doc: EditDocument, time: number, edge: "start" | "end") {
   const items = sequence(doc);
-  const at = clamp(time, 0, editDuration(doc));
+  if (!items.length) return { source: 0, segment: { id: "", start: 0, end: 0 } };
+  const safeTime = Number.isFinite(time) ? time : 0;
+  const at = clamp(safeTime, 0, editDuration(doc));
   const index = items.findIndex(item => at >= item.start && (edge === "end" ? at <= item.end : at < item.end));
   const i = index < 0 ? items.length - 1 : index, item = items[i];
   // A split with no source-time jump is still continuous footage. Clamp to
@@ -642,10 +702,14 @@ export function placeBrollOnTimeline(
   const visible = Math.min(piece.end - piece.start, target.segment.end - target.segment.start);
   const destination = mode === "move" ? clamp(target.source, target.segment.start, target.segment.end - visible) : target.source;
   const shift = destination - origin;
-  const placed = placeBroll(doc, id, clip.start + (mode === "end" ? 0 : shift), clip.end + (mode === "start" ? 0 : shift), duration);
-  if (mode !== "start") return placed;
-  // Head trimming keeps the remaining stock frames in place.
-  return { ...placed, broll: brollOf(placed).map(b => b.id === id ? { ...b, offset: Math.max(0, clip.offset + b.start - clip.start) } : b) };
+  return placeBroll(
+    doc,
+    id,
+    clip.start + (mode === "end" ? 0 : shift),
+    clip.end + (mode === "start" ? 0 : shift),
+    duration,
+    mode,
+  );
 }
 
 /** B-roll pieces on the output timeline, mirroring the server's mapped_broll. */
@@ -696,8 +760,10 @@ export function sequence(doc: EditDocument) {
 /** The segment and source time playing at an edit (output) time. */
 export function locate(doc: EditDocument, time: number) {
   const items = sequence(doc);
-  const total = items.length ? items[items.length - 1].end : 0;
-  const at = clamp(time, 0, Math.max(0, total - 0.001));
+  if (!items.length) return { index: 0, source: 0 };
+  const total = items[items.length - 1].end;
+  const safeTime = Number.isFinite(time) ? time : 0;
+  const at = clamp(safeTime, 0, Math.max(0, total - 0.001));
   const item = items.find((i) => at >= i.start && at < i.end) ?? items[items.length - 1];
   return { index: item.index, source: item.segment.start + at - item.start };
 }

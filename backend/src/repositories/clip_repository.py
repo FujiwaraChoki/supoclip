@@ -98,6 +98,9 @@ def _clip_selects(where: str) -> List[str]:
     ]
 
 
+_UNSET = object()
+
+
 class ClipRepository:
     """Repository for clip-related database operations."""
 
@@ -412,6 +415,7 @@ class ClipRepository:
         text: str,
         workflow_meta: Optional[Dict[str, Any]] = None,
         fx_meta: Optional[Dict[str, Any]] = None,
+        hook_title: Any = _UNSET,
     ) -> None:
         """Update core clip metadata and file path.
 
@@ -419,6 +423,7 @@ class ClipRepository:
         (a split narrows a planned clip's ranges to the half it kept).
         ``fx_meta``, when given, replaces the clip's dynamic-edits metadata (an
         edited FX clip keeps it non-null).
+        ``hook_title``, when given (including None), updates the clip's headline.
         """
         rows = await db.execute(sa_text(
             "SELECT id, task_id, filename, file_path FROM generated_clips WHERE id = :clip_id"
@@ -429,7 +434,7 @@ class ClipRepository:
         file_path = await persist_clip(db, file_path, previous["task_id"])
         if previous["file_path"] != file_path:
             await queue_clip_delete(db, previous)
-        params = {
+        params: Dict[str, Any] = {
             "clip_id": clip_id,
             "filename": filename,
             "file_path": file_path,
@@ -449,24 +454,28 @@ class ClipRepository:
                     updated_at = NOW()
                 WHERE id = :clip_id
                 """
-        attempts = [(statement.format(meta=""), params)]
+        optional_columns: List[Tuple[str, str, Any]] = []
+        if hook_title is not _UNSET:
+            optional_columns.append(("hook_title", "\n                    hook_title = :hook_title,", hook_title))
         if workflow_meta is not None:
-            attempts.insert(0, (
-                statement.format(meta="\n                    workflow_meta = CAST(:workflow_meta AS JSONB),"),
-                {**params, "workflow_meta": json.dumps(workflow_meta)},
+            optional_columns.append((
+                "workflow_meta",
+                "\n                    workflow_meta = CAST(:workflow_meta AS JSONB),",
+                json.dumps(workflow_meta),
             ))
-        if fx_meta:
-            fx_fragment = "\n                    fx_meta = CAST(:fx_meta AS JSONB),"
-            fx_params = {**params, "fx_meta": json.dumps(fx_meta)}
-            if workflow_meta is not None:
-                attempts.insert(0, (
-                    statement.format(
-                        meta="\n                    workflow_meta = CAST(:workflow_meta AS JSONB)," + fx_fragment
-                    ),
-                    {**fx_params, "workflow_meta": json.dumps(workflow_meta)},
-                ))
-            else:
-                attempts.insert(0, (statement.format(meta=fx_fragment), fx_params))
+        if fx_meta is not None:
+            optional_columns.append((
+                "fx_meta",
+                "\n                    fx_meta = CAST(:fx_meta AS JSONB),",
+                json.dumps(fx_meta),
+            ))
+        # Build progressive fallback statements from newest schema down to base columns.
+        attempts: List[Tuple[str, Dict[str, Any]]] = []
+        for count in range(len(optional_columns), -1, -1):
+            subset = optional_columns[:count]
+            meta_sql = "".join(frag for _, frag, _ in subset)
+            attempt_params = {**params, **{name: val for name, _, val in subset}}
+            attempts.append((statement.format(meta=meta_sql), attempt_params))
         await _execute_newest_supported(db, attempts)
         await commit_unless_editing(db)
 

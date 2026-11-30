@@ -1,6 +1,6 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import {
   AlertCircle,
@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Redo2,
   RotateCcw,
+  Save,
   Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -45,10 +46,13 @@ import { downloadBlob } from "@/lib/clip-actions";
 import {
   clamp,
   outputTime,
+  remapCaptionTransforms,
   splitSegment,
   timecode,
   type CaptionStyle,
+  type EditDocument,
 } from "@/lib/editor/document";
+import { DEFAULT_EDIT_STYLE, isFxTemplate } from "@/lib/fx/core/types";
 import { cn } from "@/lib/utils";
 import type { TextDraft } from "@/lib/editor/render";
 import { editorRequest, useEditor } from "./use-editor";
@@ -64,9 +68,10 @@ import {
   SourceIncompleteAlert,
   downloadPreviousDraft,
 } from "./editor-recovery";
-import { draftCacheKey, pruneDrafts } from "@/lib/editor/draft-cache";
+import { draftCacheKey, pruneDrafts, removeDraft } from "@/lib/editor/draft-cache";
 import { createPreviewFxAudio } from "@/lib/fx/audio-preview";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { taskDetailKeys } from "@/lib/queries/task-detail";
 import { FeatureTourHost } from "@/components/feature-tour";
 import { FX_LANE_HEIGHT, removeFxCue } from "./fx-track";
 import { MUSIC_LANE_HEIGHT } from "./music-track";
@@ -92,8 +97,24 @@ export const SHORTCUTS: [string[], string][] = [
 // Widgets that own these keys natively; the editor shortcuts must not steal them.
 const WIDGET_KEYS: Record<string, string[]> = {
   "[role=tab],[role=radio]": ["arrowleft", "arrowright", " "],
+  "[role=slider],[role=listbox],[role=combobox]": ["arrowleft", "arrowright"],
   "[role=switch],[role=checkbox]": [" "],
 };
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /** "Part 2 · The bank calls back" for series parts, else the hook title, else "Clip n". */
 export function clipPickerLabel(t: ReturnType<typeof useTranslations<"editor">>, clip: ClipSummary) {
@@ -122,6 +143,8 @@ export function EditorWorkspace({
 }: Props) {
   // The studio hosts its own tour: it never leaves this page, so there is nowhere to navigate to.
   const tourPathname = usePathname() ?? "";
+  const router = useRouter();
+  const queryClient = useContext(QueryClientContext);
   const tourNavigate = useCallback(() => {}, []);
   const t = useTranslations("editor");
   const endpoint = `/api/tasks/${taskId}/clips/${clip.id}/editor`;
@@ -140,11 +163,23 @@ export function EditorWorkspace({
     [reloadOpen, setReloadOpen] = useState(false),
     [rebuildOpen, setRebuildOpen] = useState(false),
     [backupsOpen, setBackupsOpen] = useState(false);
+  const [savingClip, setSavingClip] = useState<{ progress: number } | null>(null);
+  const backWarnedRef = useRef(false);
+  const saveClipControlRef = useRef<AbortController | null>(null);
+  const combineControlRef = useRef<AbortController | null>(null);
+  const applyAllControlRef = useRef<AbortController | null>(null);
+  const pauseRef = useRef<(() => void) | null>(null);
+  const initializedTimeRef = useRef<string | null>(null);
   // Older releases kept every opened clip's full undo history in this
   // browser. Shrink those copies; unsaved changes always stay.
   useEffect(() => {
     pruneDrafts({ keep: draftCacheKey(endpoint) });
   }, [endpoint]);
+  useEffect(() => () => {
+    saveClipControlRef.current?.abort();
+    combineControlRef.current?.abort();
+    applyAllControlRef.current?.abort();
+  }, []);
   const [selected, setSelected] = useState<string[]>([]),
     [combining, setCombining] = useState(false);
   const [brollId, setBrollId] = useState<string | null>(null);
@@ -153,16 +188,34 @@ export function EditorWorkspace({
   const fxCueId = selectedCue && doc?.fx?.cues.some((cue) => cue.id === selectedCue) ? selectedCue : null;
   const [clipsOpen, setClipsOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const index = doc ? Math.min(segmentIndex, doc.segments.length - 1) : 0;
+  const index = doc ? Math.min(segmentIndex, Math.max(0, doc.segments.length - 1)) : 0;
   // "Analyse face" finished: pick up the new face track and matte so the preview draws them (the draft is kept).
-  const { refreshAsset } = editor;
+  const { refreshAsset, adoptBasis } = editor;
   const refreshFxAnalysis = useCallback(() => {
     void refreshAsset().catch(() => {});
   }, [refreshAsset]);
+  const pausePreview = useCallback(() => {
+    if (pauseRef.current) pauseRef.current();
+    else videoRef.current?.pause();
+  }, []);
   const seek = useCallback((value: number) => {
     setTime(value);
     setSeekRequest({ time: value, nonce: Date.now() });
   }, []);
+  // Start the playhead on the first kept segment once a clip's draft loads (e.g. trimmed intros).
+  useEffect(() => {
+    if (!doc || initializedTimeRef.current === endpoint) return;
+    initializedTimeRef.current = endpoint;
+    const first = doc.segments[0];
+    if (first && first.start > 0) {
+      setTime(first.start);
+      setSeekRequest({ time: first.start, nonce: Date.now() });
+    }
+  }, [doc, endpoint]);
+  // Reset back-button warning whenever the draft becomes saved or changes.
+  useEffect(() => {
+    backWarnedRef.current = false;
+  }, [doc, editor.status]);
   // Jump to a source time from B-roll, playing it in the segment that contains it.
   const seekSource = useCallback(
     (value: number) => {
@@ -192,8 +245,108 @@ export function EditorWorkspace({
   const openInspectorTab = useCallback((id: string) => {
     if (isInspectorTab(id)) setTab(id);
   }, []);
+  const handleClipApplied = useCallback(
+    async (appliedClipId: string, filename: string) => {
+      if (appliedClipId === clip.id) {
+        adoptBasis(filename);
+      }
+      void queryClient?.invalidateQueries({ queryKey: taskDetailKeys.detail(taskId) });
+      try {
+        await refreshClips();
+      } catch {
+        /* Task clip list refreshes next time the page loads too. */
+      }
+    },
+    [adoptBasis, clip.id, queryClient, refreshClips, taskId],
+  );
+  const handleBack = async () => {
+    try {
+      await editor.save();
+    } catch {
+      if (!backWarnedRef.current) {
+        backWarnedRef.current = true;
+        toast.error(t("workspace.saveBeforeLeave"));
+        return;
+      }
+    }
+    void queryClient?.invalidateQueries({ queryKey: taskDetailKeys.detail(taskId) });
+    router.push(`/tasks/${taskId}`);
+  };
+  const saveToClip = async () => {
+    if (!doc || !asset || savingClip) return;
+    saveClipControlRef.current?.abort();
+    const control = new AbortController();
+    saveClipControlRef.current = control;
+    setSavingClip({ progress: 0 });
+    try {
+      await editor.save();
+      control.signal.throwIfAborted();
+      const startedJob = await editorRequest<{ id: string }>(
+        `${endpoint}/exports`,
+        "POST",
+        {
+          basis: asset.basis,
+          preset: "tiktok",
+          document: doc,
+          apply_to_clip: true,
+        },
+        control.signal,
+      );
+      const startedAt = Date.now();
+      for (;;) {
+        control.signal.throwIfAborted();
+        const job = await editorRequest<{
+          status: string;
+          progress?: number;
+          filename?: string;
+          applied?: boolean;
+          error?: string;
+        }>(
+          `${endpoint}/exports/${startedJob.id}`,
+          "GET",
+          undefined,
+          control.signal,
+        );
+        if (job.status === "failed" || job.status === "cancelled") {
+          throw new Error(job.error || "Export failed");
+        }
+        if (job.status === "completed") {
+          if (job.filename) {
+            await handleClipApplied(clip.id, job.filename);
+          } else {
+            // Fallback: explicitly apply if the worker completed before applying.
+            const applied = await editorRequest<{ filename: string }>(
+              `${endpoint}/exports/${startedJob.id}/apply`,
+              "POST",
+              undefined,
+              control.signal,
+            );
+            await handleClipApplied(clip.id, applied.filename);
+          }
+          toast.success(t("workspace.clipSaved"));
+          break;
+        }
+        if (typeof job.progress === "number") {
+          setSavingClip({ progress: job.progress });
+        }
+        if (Date.now() - startedAt > 600_000) {
+          throw new Error("Export failed");
+        }
+        await abortableDelay(1500, control.signal);
+      }
+    } catch (e) {
+      if (!control.signal.aborted) {
+        toast.error(editorMessage(t, (e as Error).message));
+      }
+    } finally {
+      if (saveClipControlRef.current === control) {
+        saveClipControlRef.current = null;
+        setSavingClip(null);
+      }
+    }
+  };
   const switchClip = async (id: string) => {
-    if (id === clip.id) return;
+    if (id === clip.id || combining) return;
     try {
       await editor.save();
     } catch {
@@ -203,42 +356,86 @@ export function EditorWorkspace({
     onSelect(id);
   };
   const applyAll = async (style: CaptionStyle) => {
+    applyAllControlRef.current?.abort();
+    const control = new AbortController();
+    applyAllControlRef.current = control;
     try {
       await editor.save();
+      control.signal.throwIfAborted();
       for (const c of clips) {
         if (c.id === clip.id) continue;
-        const url = `/api/tasks/${taskId}/clips/${c.id}/editor`,
-          state = await readyEditor(url);
-        await editorRequest(url, "PATCH", {
-          basis: state.basis,
-          revision: state.draft.revision,
-          document: { ...state.draft.document, captions: style },
+        control.signal.throwIfAborted();
+        const url = `/api/tasks/${taskId}/clips/${c.id}/editor`;
+        const state = await readyEditor(url, control.signal);
+        control.signal.throwIfAborted();
+        const baseDoc = state.draft.document;
+        let nextDoc: EditDocument = remapCaptionTransforms(baseDoc, {
+          ...baseDoc,
+          captions: style,
         });
+        // Resolve FX caption templates on the server when applying an animated template to another clip.
+        if (isFxTemplate(style.template) || nextDoc.fx) {
+          try {
+            const resolved = await editorRequest<{ document: EditDocument }>(
+              `${url}/fx/resolve`,
+              "POST",
+              { document: nextDoc, style: nextDoc.fx?.style ?? DEFAULT_EDIT_STYLE },
+              control.signal,
+            );
+            nextDoc = resolved.document;
+          } catch {
+            if (control.signal.aborted) throw control.signal.reason;
+            /* Fall back to saving the caption style directly when FX isn't planned or enabled on that clip. */
+          }
+        }
+        await editorRequest(
+          url,
+          "PATCH",
+          {
+            basis: state.basis,
+            revision: state.draft.revision,
+            document: nextDoc,
+          },
+          control.signal,
+        );
+        // Drop any stale browser cache for the updated clip so opening it loads the applied style.
+        removeDraft(draftCacheKey(url));
       }
-      toast.success(t("workspace.styleApplied"));
+      if (!control.signal.aborted) toast.success(t("workspace.styleApplied"));
     } catch (e) {
-      toast.error(editorMessage(t, (e as Error).message));
+      if (!control.signal.aborted) toast.error(editorMessage(t, (e as Error).message));
+    } finally {
+      if (applyAllControlRef.current === control) applyAllControlRef.current = null;
     }
   };
   const combine = async () => {
+    combineControlRef.current?.abort();
+    const control = new AbortController();
+    combineControlRef.current = control;
     setCombining(true);
     try {
       await editor.save();
+      control.signal.throwIfAborted();
       for (const id of selected)
-        await readyEditor(`/api/tasks/${taskId}/clips/${id}/editor`);
+        await readyEditor(`/api/tasks/${taskId}/clips/${id}/editor`, control.signal);
+      control.signal.throwIfAborted();
       const result = await editorRequest<{
         id: string;
         anchor_clip_id: string;
-      }>(`/api/tasks/${taskId}/editor/combine`, "POST", { clip_ids: selected });
+      }>(`/api/tasks/${taskId}/editor/combine`, "POST", { clip_ids: selected }, control.signal);
       const started = Date.now();
       let combinedId = "";
       while (!combinedId) {
+        control.signal.throwIfAborted();
         const job = await editorRequest<{
           status: string;
           clip_id?: string;
           error?: string;
         }>(
           `/api/tasks/${taskId}/clips/${result.anchor_clip_id}/editor/exports/${result.id}`,
+          "GET",
+          undefined,
+          control.signal,
         );
         if (job.status === "failed" || job.status === "cancelled")
           throw new Error(job.error || "Combine cancelled");
@@ -248,14 +445,15 @@ export function EditorWorkspace({
             throw new Error(
               "The combine is still running in the export queue. Refresh your clips when it completes.",
             );
-          await new Promise((r) => setTimeout(r, 1500));
+          await abortableDelay(1500, control.signal);
         }
       }
       await refreshClips(combinedId);
       toast.success(t("workspace.combined"));
     } catch (e) {
-      toast.error(editorMessage(t, (e as Error).message));
+      if (!control.signal.aborted) toast.error(editorMessage(t, (e as Error).message));
     } finally {
+      if (combineControlRef.current === control) combineControlRef.current = null;
       setCombining(false);
     }
   };
@@ -263,40 +461,46 @@ export function EditorWorkspace({
     const handle = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const key = event.key.toLowerCase();
-      if (
-        target.closest(
-          "input,textarea,select,[contenteditable=true],[role=dialog],[role=slider],[role=listbox],[role=combobox]",
-        ) ||
-        Object.entries(WIDGET_KEYS).some(
-          ([selector, keys]) => target.closest(selector) && keys.includes(key),
-        ) ||
+      const modalOpen =
         helpOpen ||
         exportOpen ||
         restoreOpen ||
         reloadOpen ||
         rebuildOpen ||
         backupsOpen ||
-        !doc ||
-        !asset
-      )
-        return;
+        Boolean(target.closest("[role=dialog]"));
+      if (modalOpen || !doc || !asset) return;
       if (event.metaKey || event.ctrlKey) {
+        if (key === "s") {
+          event.preventDefault();
+          void editor.save().catch(() => {});
+          return;
+        }
+        // Keep native undo/redo inside text fields and menus, but allow editor undo/redo from sliders, tabs, and selects.
+        if (target.closest("input,textarea,[contenteditable=true],[role=menu],[role=menuitem]")) return;
         if (key === "z") {
           event.preventDefault();
           if (event.shiftKey) editor.redo();
           else editor.undo();
+          return;
         }
         if (key === "y") {
           event.preventDefault();
           editor.redo();
-        }
-        if (key === "s") {
-          event.preventDefault();
-          void editor.save().catch(() => {});
+          return;
         }
         return;
       }
+      if (
+        clipsOpen ||
+        target.closest("input,textarea,select,[contenteditable=true],[role=menu],[role=menuitem]") ||
+        Object.entries(WIDGET_KEYS).some(
+          ([selector, keys]) => target.closest(selector) && keys.includes(key),
+        )
+      )
+        return;
       const segment = doc.segments[index];
+      if (!segment) return;
       if (event.code === "Space") {
         event.preventDefault();
         // The transport shows Play or Pause. Ask the button, not the video: during a freeze the video is paused
@@ -309,16 +513,20 @@ export function EditorWorkspace({
       }
       if (key === "arrowleft" || key === "arrowright") {
         event.preventDefault();
-        videoRef.current?.pause();
-        seek(
-          clamp(
-            time +
-              (key === "arrowleft" ? -1 : 1) *
-                (event.shiftKey ? 1 : 1 / asset.fps),
-            0,
-            asset.duration,
-          ),
-        );
+        pausePreview();
+        const step = (key === "arrowleft" ? -1 : 1) * (event.shiftKey ? 1 : 1 / Math.max(1, asset.fps));
+        const next = time + step;
+        if (next < segment.start && index > 0) {
+          const prevSeg = doc.segments[index - 1];
+          setSegmentIndex(index - 1);
+          seek(clamp(prevSeg.end + (next - segment.start), prevSeg.start, prevSeg.end));
+        } else if (next > segment.end && index + 1 < doc.segments.length) {
+          const nextSeg = doc.segments[index + 1];
+          setSegmentIndex(index + 1);
+          seek(clamp(nextSeg.start + (next - segment.end), nextSeg.start, nextSeg.end));
+        } else {
+          seek(clamp(next, segment.start, segment.end));
+        }
       }
       if (key === "i") {
         event.preventDefault();
@@ -326,7 +534,7 @@ export function EditorWorkspace({
           ...d,
           segments: d.segments.map((s, i) =>
             i === index
-              ? { ...s, start: clamp(time, 0, segment.end - 0.04) }
+              ? { ...s, start: clamp(time, 0, Math.max(0, s.end - 0.04)) }
               : s,
           ),
         }));
@@ -337,7 +545,7 @@ export function EditorWorkspace({
           ...d,
           segments: d.segments.map((s, i) =>
             i === index
-              ? { ...s, end: clamp(time, segment.start + 0.04, asset.duration) }
+              ? { ...s, end: clamp(time, Math.min(asset.duration, s.start + 0.04), asset.duration) }
               : s,
           ),
         }));
@@ -369,6 +577,8 @@ export function EditorWorkspace({
     index,
     time,
     seek,
+    pausePreview,
+    clipsOpen,
     helpOpen,
     exportOpen,
     restoreOpen,
@@ -385,10 +595,14 @@ export function EditorWorkspace({
     // data-editor-studio hides the app's floating feedback button, which would cover the timeline.
     <div data-editor-studio="" className="flex min-h-dvh flex-col bg-stone-100 lg:h-dvh lg:overflow-hidden dark:bg-stone-950">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 lg:h-14 lg:flex-nowrap lg:py-0">
-        <Button variant="ghost" size="icon" className="rounded-full" asChild>
-          <Link href={`/tasks/${taskId}`} aria-label={t("editPage.back")}>
-            <ArrowLeft />
-          </Link>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="rounded-full"
+          aria-label={t("editPage.back")}
+          onClick={() => void handleBack()}
+        >
+          <ArrowLeft />
         </Button>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
@@ -400,7 +614,7 @@ export function EditorWorkspace({
                   aria-hidden
                   className="h-5 w-3 shrink-0 rounded-[2px] bg-muted"
                   style={{
-                    backgroundImage: `url(${endpoint}/media/thumbnails.jpg)`,
+                    backgroundImage: `url(${endpoint}/media/thumbnails.jpg${asset?.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""})`,
                     backgroundSize: "auto 100%",
                   }}
                 />
@@ -436,7 +650,8 @@ export function EditorWorkspace({
                         }}
                       />
                       <button
-                        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50"
+                        disabled={combining}
+                        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
                         onClick={() => {
                           setClipsOpen(false);
                           void switchClip(c.id);
@@ -563,10 +778,38 @@ export function EditorWorkspace({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <Button className="rounded-full px-4" disabled={!doc} onClick={() => setExportOpen(true)}>
-          <Download />
-          {t("workspace.export")}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            className="rounded-full px-4"
+            variant={editor.hasUnappliedEdits ? "default" : "outline"}
+            disabled={!doc || Boolean(savingClip) || Boolean(editor.error)}
+            onClick={() => void saveToClip()}
+          >
+            {savingClip ? (
+              <Loader2 className="animate-spin" />
+            ) : !editor.hasUnappliedEdits ? (
+              <Check />
+            ) : (
+              <Save />
+            )}
+            {savingClip
+              ? savingClip.progress > 0
+                ? t("workspace.savingClipProgress", { progress: savingClip.progress })
+                : t("workspace.savingClip")
+              : editor.hasUnappliedEdits
+                ? t("workspace.saveClip")
+                : t("workspace.clipUpToDate")}
+          </Button>
+          <Button
+            className="rounded-full px-4"
+            variant={editor.hasUnappliedEdits ? "outline" : "default"}
+            disabled={!doc || Boolean(savingClip)}
+            onClick={() => setExportOpen(true)}
+          >
+            <Download />
+            {t("workspace.export")}
+          </Button>
+        </div>
       </header>
       {(editor.error || editor.storageError || asset?.sourceIncomplete) && (
         <div className="shrink-0 space-y-2 border-b px-3 py-2 sm:px-4">
@@ -665,6 +908,7 @@ export function EditorWorkspace({
                 tab={tab}
                 update={editor.update}
                 videoRef={videoRef}
+                pauseRef={pauseRef}
                 fxAudio={createPreviewFxAudio}
                 footer={
                   asset.aiEditing ? (
@@ -698,6 +942,7 @@ export function EditorWorkspace({
                 brollId={brollId}
                 selectBroll={selectBroll}
                 onFxAnalysisReady={refreshFxAnalysis}
+                save={editor.save}
               />
             </div>
           </>
@@ -742,7 +987,7 @@ export function EditorWorkspace({
           }
         >
           <Timeline
-            pause={() => videoRef.current?.pause()}
+            pause={pausePreview}
             doc={doc}
             asset={asset}
             endpoint={endpoint}
@@ -772,6 +1017,7 @@ export function EditorWorkspace({
           doc={doc}
           asset={asset}
           save={editor.save}
+          onClipApplied={handleClipApplied}
         />
       )}
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
@@ -806,7 +1052,7 @@ export function EditorWorkspace({
           seek(0);
         }}
       />
-      <BrowserBackupsDialog open={backupsOpen} onOpenChange={setBackupsOpen} />
+      <BrowserBackupsDialog open={backupsOpen} onOpenChange={setBackupsOpen} onCleared={editor.recache} />
       <FeatureTourHost
         enabled={Boolean(doc && asset?.status === "ready")}
         pathname={tourPathname}

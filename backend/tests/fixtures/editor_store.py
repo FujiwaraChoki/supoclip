@@ -69,11 +69,15 @@ class MemoryEditorStore:
             row["original"] = copy.deepcopy(document)
         self._touch(key)
 
-    async def fail_prepare(self, key, task_id, clip_id, filename, error, *, only_stale=False):
+    async def fail_prepare(self, key, task_id, clip_id, filename, error, *, only_stale=False, expected_job=None, min_idle_seconds=None):
         row = self.sessions.get(key)
         if row and row["asset"]:
             status = row["asset"]["status"]
             if status == "ready" or (only_stale and status != "preparing"):
+                return
+            if only_stale and expected_job is not None and (row["asset"].get("job") or "") != expected_job:
+                return
+            if only_stale and min_idle_seconds is not None and (time.time() - row["updated"]) <= min_idle_seconds:
                 return
         self._upsert(key, task_id, clip_id, filename)["asset"] = {"status": "failed", "error": error}
         self._touch(key)
@@ -117,7 +121,40 @@ class MemoryEditorStore:
         for job_id in [j for j, job in self.jobs_by_id.items() if job["session_id"] == key]:
             del self.jobs_by_id[job_id]
 
+    async def clone_session(self, old_key, new_key, task_id, clip_id, new_filename, *, applied_revision=None):
+        row = self.sessions.get(old_key)
+        if row is None:
+            return False
+        cloned = copy.deepcopy(row)
+        cloned["task_id"] = task_id
+        cloned["clip_id"] = clip_id
+        cloned["filename"] = new_filename
+        if applied_revision is not None:
+            cloned["asset"]["appliedRevision"] = int(applied_revision)
+        cloned["updated"] = time.time()
+        self.sessions[new_key] = cloned
+        return True
+
+    async def unapplied_clip_ids(self, task_id, clip_filenames):
+        unapplied = set()
+        for row in self.sessions.values():
+            if row["task_id"] != task_id or (row["asset"] or {}).get("status") != "ready":
+                continue
+            cid = row["clip_id"]
+            if clip_filenames.get(cid) != row["filename"]:
+                continue
+            if row["draft"] is None or row["original"] is None or row["draft"] == row["original"]:
+                continue
+            applied_rev = (row["asset"] or {}).get("appliedRevision")
+            if applied_rev is not None and int(applied_rev) == int(row["revision"] or 0):
+                continue
+            unapplied.add(cid)
+        return unapplied
+
     async def create_job(self, key, job_id, kind, request, *, limit=MAX_ACTIVE_JOBS):
+        row = self.sessions.get(key)
+        if row is not None and (row["asset"] or {}).get("status") != "ready":
+            return False
         active = [j for j in self.jobs_by_id.values() if j["session_id"] == key and j["status"] in {"queued", "rendering"}]
         if len(active) >= limit:
             return False
@@ -132,6 +169,20 @@ class MemoryEditorStore:
     async def job(self, key, job_id):
         job = self.jobs_by_id.get(job_id)
         return present_job(job) if job and job["session_id"] == key else None
+
+    async def job_with_request(self, key, job_id):
+        job = self.jobs_by_id.get(job_id)
+        if not job or job["session_id"] != key:
+            return None
+        return {**present_job(job), "kind": job["kind"], "request": copy.deepcopy(job.get("request") or {})}
+
+    async def update_job_result(self, key, job_id, result):
+        job = self.jobs_by_id.get(job_id)
+        if not job or job["session_id"] != key or job["status"] != "completed":
+            return False
+        job["result"] = copy.deepcopy(result)
+        job["updated"] = time.time()
+        return True
 
     async def jobs(self, key, limit=20):
         rows = sorted(
@@ -148,9 +199,11 @@ class MemoryEditorStore:
             if j["session_id"] == key and j["status"] in {"queued", "rendering"}
         ]
 
-    async def fail_job(self, job_id, error, *, expected):
+    async def fail_job(self, job_id, error, *, expected, min_idle_seconds=None):
         job = self.jobs_by_id.get(job_id)
         if not job or job["status"] != expected:
+            return False
+        if min_idle_seconds is not None and (time.time() - job["updated"]) <= min_idle_seconds:
             return False
         job.update(status="failed", progress=0, error=error, updated=time.time())
         return True

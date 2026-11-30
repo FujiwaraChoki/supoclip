@@ -1,5 +1,28 @@
 "use client";
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+
+/** Map a caret index from raw input onto formatted text without jumping across collapsed whitespace. */
+function mapCaret(raw: string, formatted: string, offset: number): number {
+  const before = raw.slice(0, offset);
+  const trailingSpace = /\s$/.test(before) && /\S/.test(before);
+  const nonSpaceBefore = before.replace(/\s+/g, "").length;
+  if (nonSpaceBefore === 0) return 0;
+  let seen = 0;
+  for (let i = 0; i < formatted.length; i++) {
+    if (!/\s/.test(formatted[i])) {
+      seen++;
+      if (seen === nonSpaceBefore) {
+        // Only step past a following space if it's an actual inline space (not a newline),
+        // and only when the raw text did not already have whitespace after the caret.
+        const nextChar = formatted[i + 1];
+        const rawAfter = raw[offset] ?? "";
+        if (trailingSpace && nextChar === " " && !/\s/.test(rawAfter)) return i + 2;
+        return i + 1;
+      }
+    }
+  }
+  return formatted.length;
+}
 
 /** Edit a text layer in its own bounds. Enter/blur commits; Escape cancels. */
 export function InlineText({ value, label, buttonLabel = value, title, onCommit, onBegin, onEditing, onDraft, formatValue, editorStyle, onMoveStart, onMove, onNudge, className, style, children, multiline = false, maxLength }: {
@@ -25,11 +48,29 @@ export function InlineText({ value, label, buttonLabel = value, title, onCommit,
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(value);
   const finished = useRef(false);
+  const editingRef = useRef(false);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const onDraftRef = useRef(onDraft);
+  onDraftRef.current = onDraft;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const dragged = useRef(false);
+  // If this layer unmounts mid-edit (e.g. clicking the timeline ruler seeks away before blur),
+  // commit pending text and always clear any canvas preview draft so it never sticks.
+  useEffect(() => () => {
+    if (editingRef.current && !finished.current) {
+      finished.current = true;
+      editingRef.current = false;
+      onCommitRef.current(textRef.current.trim().replace(/\s+/g, " "));
+      onDraftRef.current?.(null);
+    }
+  }, []);
   const finish = (commit: boolean) => {
     if (finished.current) return;
     finished.current = true;
+    editingRef.current = false;
     if (commit) onCommit(text.trim().replace(/\s+/g, " "));
     onDraft?.(null);
     setEditing(false);
@@ -45,7 +86,7 @@ export function InlineText({ value, label, buttonLabel = value, title, onCommit,
         onNudge(event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0, event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0);
       }}
       onPointerDown={event => {
-        if (!onMove) return;
+        if (!onMove || event.button !== 0) return;
         dragged.current = false;
         drag.current = { x: event.clientX, y: event.clientY, moved: false };
         onMoveStart?.();
@@ -58,13 +99,25 @@ export function InlineText({ value, label, buttonLabel = value, title, onCommit,
         if (Math.hypot(dx, dy) > 3) from.moved = true;
         if (from.moved) onMove?.(dx, dy);
       }}
-      onPointerUp={() => { dragged.current = drag.current?.moved ?? false; drag.current = null; }}
-      onPointerCancel={() => { drag.current = null; }}
+      onPointerUp={() => {
+        const moved = drag.current?.moved ?? false;
+        drag.current = null;
+        if (moved) {
+          dragged.current = true;
+          // Clear after the pointerup's click turn so a drag ending outside the button
+          // never swallows a later keyboard Enter/Space activation.
+          queueMicrotask(() => { dragged.current = false; });
+        }
+      }}
+      onPointerCancel={() => { drag.current = null; dragged.current = false; }}
+      onLostPointerCapture={() => { drag.current = null; }}
       onClick={() => {
       if (dragged.current) { dragged.current = false; return; }
       finished.current = false;
+      editingRef.current = true;
       const initial = formatValue?.(value) ?? value;
       setText(initial);
+      textRef.current = initial;
       setEditing(true);
       onEditing?.(true);
       onBegin?.();
@@ -82,9 +135,11 @@ export function InlineText({ value, label, buttonLabel = value, title, onCommit,
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const input = event.target, raw = input.value;
       const formatted = (event.nativeEvent as InputEvent).isComposing ? raw : formatValue?.(raw) ?? raw;
-      const start = raw.slice(0, input.selectionStart ?? raw.length).replace(/\s+/g, " ").trimStart().length;
-      const end = raw.slice(0, input.selectionEnd ?? raw.length).replace(/\s+/g, " ").trimStart().length;
-      setText(formatted); onDraft?.(formatted);
+      const start = mapCaret(raw, formatted, input.selectionStart ?? raw.length);
+      const end = mapCaret(raw, formatted, input.selectionEnd ?? raw.length);
+      setText(formatted);
+      textRef.current = formatted;
+      onDraft?.(formatted);
       if (formatted !== raw) requestAnimationFrame(() => {
         if (document.activeElement === input) input.setSelectionRange(start, end);
       });

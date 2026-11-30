@@ -1299,10 +1299,28 @@ async def get_task_clips(
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
 
+        clips = task.get("clips", [])
+        if clips:
+            try:
+                from ...editor_state import get_store
+
+                await db.close()
+                unapplied = await get_store().unapplied_clip_ids(
+                    task_id,
+                    {c["id"]: c["filename"] for c in clips if c.get("id") and c.get("filename")},
+                )
+                if unapplied:
+                    clips = [
+                        {**c, "has_unapplied_edits": True} if c.get("id") in unapplied else c
+                        for c in clips
+                    ]
+            except Exception:
+                logger.debug("Could not check unapplied editor edits for task %s", task_id, exc_info=True)
+
         return {
             "task_id": task_id,
-            "clips": task.get("clips", []),
-            "total_clips": len(task.get("clips", [])),
+            "clips": clips,
+            "total_clips": len(clips),
         }
 
     except HTTPException:
