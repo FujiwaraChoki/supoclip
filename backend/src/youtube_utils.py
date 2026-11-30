@@ -154,6 +154,7 @@ def _empty_video_info(video_id: Optional[str] = None) -> Dict[str, Any]:
         "fps": None,
         "filesize": None,
         "age_restricted": False,
+        "live_status": None,
     }
 
 
@@ -318,6 +319,18 @@ def validate_youtube_url(url: str) -> bool:
     return video_id is not None
 
 
+# The Data API's liveBroadcastContent, as yt-dlp's live_status. "none" is a finished
+# video or a past broadcast; the API has no word for "ended, still processing".
+_DATA_API_LIVE_STATUS = {"live": "is_live", "upcoming": "is_upcoming"}
+
+
+def _ytdlp_live_status(info: Dict[str, Any]) -> Optional[str]:
+    status = info.get("live_status")
+    if isinstance(status, str) and status:
+        return status
+    return "is_live" if info.get("is_live") is True else None
+
+
 def _fetch_video_info_with_ytdlp(
     url: str, task_id: Optional[str] = None, *,
     budget: Optional[ByteBudget] = None, deadline: Optional[float] = None,
@@ -356,6 +369,7 @@ def _fetch_video_info_with_ytdlp(
         "fps": info.get("fps"),
         "filesize": info.get("filesize"),
         "age_restricted": (_parse_optional_int(info.get("age_limit")) or 0) >= 18,
+        "live_status": _ytdlp_live_status(info),
     }
 
 
@@ -387,7 +401,7 @@ def _fetch_video_info_with_youtube_data_api(
             "key": api_key,
             "fields": (
                 "items(id,"
-                "snippet(title,description,channelTitle,publishedAt,"
+                "snippet(title,description,channelTitle,publishedAt,liveBroadcastContent,"
                 "thumbnails(default(url),medium(url),high(url),standard(url),maxres(url))),"
                 "contentDetails(duration,contentRating(ytRating)),"
                 "statistics(viewCount,likeCount))"
@@ -421,6 +435,7 @@ def _fetch_video_info_with_youtube_data_api(
             "like_count": _parse_optional_int(statistics.get("likeCount")),
             "thumbnail": _pick_best_thumbnail(snippet.get("thumbnails")),
             "age_restricted": yt_rating == "ytAgeRestricted",
+            "live_status": _DATA_API_LIVE_STATUS.get(str(snippet.get("liveBroadcastContent") or "").lower()),
         }
     )
     return normalized
@@ -504,7 +519,9 @@ def get_youtube_video_info(
                     provider,
                     video_id,
                 )
-                incomplete = incomplete or video_info
+                # Keep the answer that says why there's no length (live, upcoming).
+                if not incomplete or (not incomplete.get("live_status") and (video_info or {}).get("live_status")):
+                    incomplete = video_info
                 continue
             if index == 0:
                 logger.info(

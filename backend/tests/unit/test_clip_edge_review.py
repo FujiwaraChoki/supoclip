@@ -137,14 +137,15 @@ async def test_each_clip_is_reviewed_in_its_own_call_and_bad_answers_are_dropped
 
 
 def test_the_review_uses_its_own_model_setting(monkeypatch):
-    # The strongest model is cheap for a few hundred tokens per clip: Claude Sonnet when a key is set.
     from src.config import Config
 
-    for name in ("CLIP_EDGE_LLM", "ANTHROPIC_API_KEY", "RERANK_LLM", "CLIP_EDGE_LISTEN", "CLIP_EDGE_LISTEN_MODEL"):
+    for name in ("CLIP_EDGE_LLM", "RERANK_LLM", "CLIP_EDGE_LISTEN", "CLIP_EDGE_LISTEN_MODEL"):
         monkeypatch.delenv(name, raising=False)
-    assert Config().clip_edge_llm is None                       # falls back to RERANK_LLM, then LLM
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    assert Config().clip_edge_llm == "anthropic:claude-sonnet-5-5"
+    monkeypatch.setenv("LLM", "openai-responses:example-model")
+    assert Config().clip_edge_llm == "openai-responses:example-model"
+    monkeypatch.setenv("RERANK_LLM", "openai-responses:example-ranker")
+    assert Config().clip_edge_llm == "openai-responses:example-ranker"
     monkeypatch.setenv("CLIP_EDGE_LLM", "openrouter:anthropic/claude-sonnet-5.5")
     assert Config().clip_edge_llm == "openrouter:anthropic/claude-sonnet-5.5"
     assert Config().clip_edge_listen == "auto" and Config().clip_edge_listen_model == "small"

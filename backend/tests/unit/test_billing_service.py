@@ -235,6 +235,8 @@ async def test_billing_summary_exposes_enforced_duration_limit(plan, status, pro
     assert summary["max_upload_duration_seconds"] == expected
     # The size cap follows the plan too, so the length limit is the one people meet.
     assert summary["max_upload_bytes"] == expected_bytes
+    # Every plan's cap, whatever this account has: web and iOS upgrade offers quote it.
+    assert summary["plan_max_duration_seconds"] == {"pro": 7200, "scale": 10800}
 
 
 @pytest.mark.asyncio
@@ -253,6 +255,8 @@ async def test_billing_summary_has_no_duration_limit_when_self_hosted():
     assert summary["max_youtube_duration_seconds"] is None
     assert summary["max_upload_duration_seconds"] is None
     assert summary["max_upload_bytes"] == 4_000_000_000
+    # No paid plans to compare on a self-hosted install; clients treat the field as optional.
+    assert "plan_max_duration_seconds" not in summary
 
 
 @pytest.mark.parametrize(

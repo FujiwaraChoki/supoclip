@@ -393,13 +393,22 @@
           "start": 9.9
         }
       ],
-      "version": 1
+      "version": 1,
+      "vertical_layout": {
+        "duration": 9.0,
+        "height": 1080,
+        "kind": "speaker",
+        "mode": "vf",
+        "video_filter": "crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1",
+        "width": 1920
+      }
     },
     "sidecar_keys": [
       "caption_settings",
       "output_offsets",
       "source_ranges",
-      "version"
+      "version",
+      "vertical_layout"
     ]
   },
   "original_no_subtitles": {
