@@ -11,6 +11,10 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **Fixed:** Extra rendering capacity now comes online during busy periods even while our main render server is briefly unresponsive, instead of being turned away and paused for half an hour, so clips wait less in the queue. ([#596](https://github.com/FujiwaraChoki/supoclip/pull/596))
 - **Improved:** The Black Friday sale has ended. New monthly and yearly Pro and Creator checkouts show regular pricing. Existing Black Friday discounts continue for the original term. ([#616](https://github.com/FujiwaraChoki/supoclip/pull/616))
 
+## 2026-11-29
+
+- **Fixed:** Clip boundary review follows the configured clip-ranking model by default. ([#604](https://github.com/FujiwaraChoki/supoclip/pull/604))
+
 ## 2026-11-28
 
 - **Improved:** The Black Friday sale covers both billing periods: 40% off the first year on yearly Pro and Creator, and 40% off the first 3 months on monthly. Pricing opens on yearly while the sale runs. ([#602](https://github.com/FujiwaraChoki/supoclip/pull/602), [#603](https://github.com/FujiwaraChoki/supoclip/pull/603))
