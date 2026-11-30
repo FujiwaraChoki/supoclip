@@ -28,8 +28,9 @@ export function useGenerations(userId: string | undefined) {
 }
 
 /**
- * The whole library, one page at a time (`fetchNextPage` loads older ones). A refetch
- * reloads every loaded page in order, so new or deleted tasks never leave a gap.
+ * The whole library, one page at a time (`fetchNextPage` loads older ones). Pages are
+ * offsets: a task deleted elsewhere while paging can skip one task until the next refetch,
+ * which reloads every loaded page in order from the start.
  */
 export function useGenerationLibrary(userId: string | undefined) {
   return useInfiniteQuery({

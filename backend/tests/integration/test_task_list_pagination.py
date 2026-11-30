@@ -124,3 +124,23 @@ async def test_invalid_paging_parameters_are_rejected(client, auth_headers, quer
     response = await client.get(f"/tasks/?{query}", headers=auth_headers)
 
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_list_still_works_when_the_count_fails(client, db_session, auth_headers, monkeypatch):
+    from src.services.task_service import TaskService
+
+    await create_user(db_session, user_id="user-1", email="owner@example.com")
+    newest_first = await _seed_library(db_session, 3)
+
+    async def broken_count(*_args, **_kwargs):
+        raise RuntimeError("count unavailable")
+
+    monkeypatch.setattr(TaskService, "count_user_tasks", broken_count)
+    payload = (await client.get("/tasks/?limit=2", headers=auth_headers)).json()
+
+    assert [task["id"] for task in payload["tasks"]] == newest_first[:2]
+    assert payload["total"] == 2
+    assert payload["total_count"] is None
+    assert payload["has_more"] is True
+    assert payload["next_offset"] == 2

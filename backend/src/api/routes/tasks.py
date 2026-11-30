@@ -673,10 +673,19 @@ async def list_tasks(
         tasks = await task_service.get_user_tasks(
             auth_ctx.user_id, limit, team_id=auth_ctx.team_id, offset=offset
         )
-        total_count = await task_service.count_user_tasks(
-            auth_ctx.user_id, team_id=auth_ctx.team_id
+        # The count only adds paging metadata; the list must not fail without it.
+        try:
+            total_count: Optional[int] = await task_service.count_user_tasks(
+                auth_ctx.user_id, team_id=auth_ctx.team_id
+            )
+        except Exception as e:
+            logger.warning(f"Could not count user tasks: {e}")
+            total_count = None
+        has_more = (
+            offset + len(tasks) < total_count
+            if total_count is not None
+            else 0 < limit == len(tasks)
         )
-        has_more = offset + len(tasks) < total_count
 
         return {
             "tasks": tasks,
