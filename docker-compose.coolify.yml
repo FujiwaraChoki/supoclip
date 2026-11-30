@@ -559,21 +559,12 @@ services:
     image: redis:7-alpine
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Set Redis password}
-    command:
-      [
-        "sh",
-        "-c",
-        "if [ -n \"${REDIS_PASSWORD}\" ]; then exec docker-entrypoint.sh redis-server --appendonly yes --requirepass \"${REDIS_PASSWORD:-}\"; fi; exec docker-entrypoint.sh redis-server --appendonly yes",
-      ]
+    command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD}\""]
     volumes:
       - redis_data:/data
     restart: unless-stopped
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "if [ -n \"${REDIS_PASSWORD}\" ]; then redis-cli -a \"${REDIS_PASSWORD}\" ping; else redis-cli ping; fi",
-        ]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping"]
       interval: 30s
       timeout: 10s
       retries: 3
