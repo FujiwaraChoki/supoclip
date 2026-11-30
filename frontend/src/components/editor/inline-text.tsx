@@ -104,9 +104,9 @@ export function InlineText({ value, label, buttonLabel = value, title, onCommit,
         drag.current = null;
         if (moved) {
           dragged.current = true;
-          // Clear after the pointerup's click turn so a drag ending outside the button
-          // never swallows a later keyboard Enter/Space activation.
-          queueMicrotask(() => { dragged.current = false; });
+          // Clear after the browser dispatches the pointerup's click event so moving a layer
+          // never opens inline editing, while a later keyboard Enter/Space still works.
+          setTimeout(() => { dragged.current = false; }, 0);
         }
       }}
       onPointerCancel={() => { drag.current = null; dragged.current = false; }}

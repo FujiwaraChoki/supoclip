@@ -246,9 +246,9 @@ export function EditorWorkspace({
     if (isInspectorTab(id)) setTab(id);
   }, []);
   const handleClipApplied = useCallback(
-    async (appliedClipId: string, filename: string) => {
+    async (appliedClipId: string, filename: string, appliedRevision?: number | null) => {
       if (appliedClipId === clip.id) {
-        adoptBasis(filename);
+        adoptBasis(filename, appliedRevision);
       }
       void queryClient?.invalidateQueries({ queryKey: taskDetailKeys.detail(taskId) });
       try {
@@ -300,6 +300,7 @@ export function EditorWorkspace({
           progress?: number;
           filename?: string;
           applied?: boolean;
+          applied_revision?: number | null;
           error?: string;
         }>(
           `${endpoint}/exports/${startedJob.id}`,
@@ -312,16 +313,45 @@ export function EditorWorkspace({
         }
         if (job.status === "completed") {
           if (job.filename) {
-            await handleClipApplied(clip.id, job.filename);
+            await handleClipApplied(clip.id, job.filename, job.applied_revision ?? null);
           } else {
-            // Fallback: explicitly apply if the worker completed before applying.
-            const applied = await editorRequest<{ filename: string }>(
+            // Fallback: queue apply if the worker completed before applying.
+            const applyResp = await editorRequest<{
+              id?: string;
+              applied?: boolean;
+              filename?: string;
+              applied_revision?: number | null;
+            }>(
               `${endpoint}/exports/${startedJob.id}/apply`,
               "POST",
               undefined,
               control.signal,
             );
-            await handleClipApplied(clip.id, applied.filename);
+            let appliedFilename = applyResp.filename;
+            let appliedRevision = applyResp.applied_revision ?? null;
+            if (!applyResp.applied && applyResp.id) {
+              for (;;) {
+                control.signal.throwIfAborted();
+                const status = await editorRequest<{
+                  status: string;
+                  filename?: string;
+                  applied_revision?: number | null;
+                  error?: string;
+                }>(`${endpoint}/exports/${applyResp.id}`, "GET", undefined, control.signal);
+                if (status.status === "failed" || status.status === "cancelled") {
+                  throw new Error(status.error || "Export failed");
+                }
+                if (status.status === "completed") {
+                  appliedFilename = status.filename;
+                  appliedRevision = status.applied_revision ?? null;
+                  break;
+                }
+                await abortableDelay(1500, control.signal);
+              }
+            }
+            if (appliedFilename) {
+              await handleClipApplied(clip.id, appliedFilename, appliedRevision);
+            }
           }
           toast.success(t("workspace.clipSaved"));
           break;

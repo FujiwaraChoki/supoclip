@@ -334,6 +334,13 @@ async def prepare(
     return {"status": "preparing"}
 
 
+def _basis_matches(basis: object, clip_filename: str, state: dict) -> bool:
+    """Accept the clip's current filename or a recently saved predecessor of a cloned session."""
+    if basis == clip_filename:
+        return True
+    return isinstance(basis, str) and basis in (state.get("previousBases") or [])
+
+
 @router.patch("/{task_id}/clips/{clip_id}/editor")
 async def save(
     task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
@@ -341,16 +348,16 @@ async def save(
     payload = await _read_json_object(request)
     actor, task, clip, session = await acting_context(request, db, task_id, clip_id)
     try:
-        # Drafts have their own revision check. They do not mutate task/clip
-        # rows, so renders must not block autosave.
-        if payload.get("basis") != clip["filename"]:
-            raise HTTPException(
-                409, "The original clip changed. Reopen the editor."
-            )
         state = await session.state()
         if state["status"] != "ready":
             raise HTTPException(
                 409, "Wait for the editor preview to finish preparing"
+            )
+        # Drafts have their own revision check. Accept a predecessor basis from a just-cloned
+        # Save-clip session so concurrent autosaves never fail with a spurious 409.
+        if not _basis_matches(payload.get("basis"), clip["filename"], state):
+            raise HTTPException(
+                409, "The original clip changed. Reopen the editor."
             )
         revision = payload.get("revision")
         if (
@@ -373,7 +380,7 @@ async def save(
             raise RevisionConflict(
                 "This clip was edited in another tab. Reload the saved draft before continuing."
             )
-        return {"revision": saved, "document": document.model_dump()}
+        return {"revision": saved, "basis": clip["filename"], "document": document.model_dump()}
     except RevisionConflict as exc:
         raise HTTPException(409, str(exc))
     except (ValueError, ValidationError) as exc:
@@ -433,7 +440,7 @@ async def start_export(
     state = await session.state()
     if state["status"] != "ready":
         raise HTTPException(409, "Prepare the editor preview before exporting")
-    if payload.get("basis") != clip["filename"]:
+    if not _basis_matches(payload.get("basis"), clip["filename"], state):
         raise HTTPException(409, "The original clip changed. Reopen the editor.")
     preset = payload.get("preset", "tiktok")
     if preset not in {"tiktok", "reels", "shorts"}:
@@ -452,13 +459,13 @@ async def start_export(
     # A render whose worker died must not count against the limit.
     await reap_jobs(session.key)
     job_id = new_job_id()
-    # The job keeps the exact document it renders; later saves do not change it.
+    # The job keeps the exact document and revision it renders; later saves do not change it.
     job_request: dict = {"document": document.model_dump(), "preset": preset}
+    draft_revision = (state.get("draft") or {}).get("revision")
+    if isinstance(draft_revision, int):
+        job_request["draft_revision"] = draft_revision
     if apply_to_clip:
         job_request["apply_to_clip"] = True
-        draft_revision = (state.get("draft") or {}).get("revision")
-        if isinstance(draft_revision, int):
-            job_request["draft_revision"] = draft_revision
     if not await store.create_job(session.key, job_id, "export", job_request):
         raise HTTPException(429, "Three exports are already running for this clip")
     try:
@@ -474,7 +481,6 @@ async def start_export(
 
 
 @router.post("/{task_id}/clips/{clip_id}/editor/exports/{job_id}/apply")
-@media_work
 async def apply_export(
     task_id: str,
     clip_id: str,
@@ -482,8 +488,12 @@ async def apply_export(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Apply an already-completed background export back to the clip so publishing and downloads use it."""
-    from ...services.editor_service import apply_rendered_export_to_clip, restore_session_media
+    """Apply an already-completed background export back to the clip so publishing and downloads use it.
+
+    Returns 200 immediately if the export was already applied; otherwise queues an ``apply_editor_export``
+    worker job and returns 202 so large media copies never hit HTTP proxy timeouts.
+    """
+    from fastapi.responses import JSONResponse
 
     if not re.fullmatch(r"[a-f0-9]{32}", job_id):
         raise HTTPException(404, "Export not found")
@@ -503,54 +513,36 @@ async def apply_export(
             "filename": job["filename"],
             "clip_id": clip_id,
             "duration": job.get("duration"),
+            **({"applied_revision": job["applied_revision"]} if job.get("applied_revision") is not None else {}),
         }
     req = job.get("request") or {}
     raw_doc = req.get("document")
     if not isinstance(raw_doc, dict):
         raise HTTPException(400, "Export metadata is incomplete; run a new save")
     try:
-        document = EditDocument.model_validate(raw_doc)
+        EditDocument.model_validate(raw_doc)
     except (ValueError, ValidationError) as exc:
         raise HTTPException(400, str(exc))
-    storage = MediaStorage()
-    output = session.directory / f"export-{job_id}.mp4"
+    await reap_jobs(session.key)
+    apply_job_id = new_job_id()
+    if not await store.create_job(session.key, apply_job_id, "apply", {"source_job_id": job_id}):
+        raise HTTPException(429, "Three exports are already running for this clip")
     try:
-        await restore_session_media(
-            storage,
-            session.directory,
-            has_layout=bool(state.get("hasLayout")),
-            version=state.get("mediaVersion"),
-        )
-    except FileNotFoundError:
-        raise HTTPException(409, "The editor's source video is no longer available; reopen the editor.") from None
-    if not output.exists():
-        if storage.enabled or storage.bucket:
-            ref = storage.editor_reference(session.directory, output.name)
-            try:
-                downloaded = await run_in_thread(storage.local_path, ref)
-                output = Path(downloaded)
-            except STORAGE_ERRORS:
-                raise HTTPException(503, "Media storage is temporarily unavailable") from None
-            except Exception:
-                pass
-        if not output.exists():
-            raise HTTPException(409, "Export file is no longer available; run a new save")
-    draft_revision = (state.get("draft") or {}).get("revision")
-    try:
-        applied = await apply_rendered_export_to_clip(
+        await JobQueue.enqueue_job(
+            "apply_editor_export",
             task_id,
             clip_id,
             clip["filename"],
-            session.directory,
-            output,
-            document,
-            applied_revision=draft_revision if isinstance(draft_revision, int) else None,
-            storage=storage,
+            job_id,
+            apply_job_id,
+            _job_id=render_job_id(apply_job_id),
         )
-    except ValueError as exc:
-        raise HTTPException(409, str(exc))
-    await store.update_job_result(session.key, job_id, applied)
-    return applied
+    except Exception:
+        await store.fail_job(apply_job_id, "The rendering worker is unavailable.", expected="queued")
+        raise HTTPException(
+            503, "The rendering worker is unavailable. Your draft is safe."
+        )
+    return JSONResponse(status_code=202, content={"id": apply_job_id, "status": "queued", "progress": 0})
 
 
 @router.get("/{task_id}/clips/{clip_id}/editor/exports/{job_id}")
@@ -928,7 +920,7 @@ async def start_ai_edit(
     return {"id": job_id, "status": "queued", "usage": usage}
 
 
-AI_EDIT_STALE_SECONDS = 300
+AI_EDIT_STALE_SECONDS = 480
 
 
 @router.get("/{task_id}/clips/{clip_id}/editor/ai/{job_id}")
@@ -939,7 +931,7 @@ async def ai_edit_status(
     request: Request,
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
-    from ...services.ai_edit_service import AI_EDIT_RESULT_TTL_SECONDS, result_key
+    from ...services.ai_edit_service import AI_EDIT_RESULT_TTL_SECONDS, result_key, terminal_key
 
     if not re.fullmatch(r"[a-f0-9]{32}", job_id):
         raise HTTPException(404, "AI edit not found")
@@ -961,8 +953,12 @@ async def ai_edit_status(
     if owner_id != f"{task_id}:{clip_id}":
         raise HTTPException(404, "AI edit not found")
     result = await pool.get(result_key(job_id))
-    if not result:
-        if isinstance(queued_at, (int, float)) and time.time() - float(queued_at) > AI_EDIT_STALE_SECONDS:
+    parsed = json.loads(result) if result else None
+    is_stale = isinstance(queued_at, (int, float)) and time.time() - float(queued_at) > AI_EDIT_STALE_SECONDS
+    if (parsed is None or parsed.get("status") == "running") and is_stale:
+        # Claim terminal ownership atomically so a racing worker never grants a free edit or double-refunds.
+        claimed = await pool.set(terminal_key(job_id), "1", ex=AI_EDIT_RESULT_TTL_SECONDS, nx=True)
+        if claimed:
             try:
                 await refund_ai_edit_usage(job_id)
             except Exception:
@@ -979,8 +975,12 @@ async def ai_edit_status(
             finally:
                 await db.close()
             return {"id": job_id, **timeout_payload}
+        # Worker just finalized; fall through and return its result.
+        result = await pool.get(result_key(job_id))
+        parsed = json.loads(result) if result else None
+    if parsed is None:
         return {"id": job_id, "status": "queued"}
-    payload = json.loads(result)
+    payload = parsed
     if payload.get("status") in {"completed", "failed"}:
         try:
             payload["usage"] = await AIEditAllowanceService(db).summary(

@@ -673,21 +673,29 @@ export function Inspector({
                             update(
                               (d) => ({
                                 ...d,
-                                words: d.words
-                                  .map((w) =>
-                                    w.id === word.id
-                                      ? {
-                                          ...w,
-                                          start: clamp(
-                                            value,
-                                            0,
-                                            Math.max(0, w.end - 0.01),
-                                          ),
-                                        }
-                                      : w,
-                                  )
-                                  .sort((a, b) => a.start - b.start),
+                                words: d.words.map((w) =>
+                                  w.id === word.id
+                                    ? {
+                                        ...w,
+                                        start: clamp(
+                                          value,
+                                          0,
+                                          Math.max(0, w.end - 0.01),
+                                        ),
+                                      }
+                                    : w,
+                                ),
                               }),
+                              `timing-${word.id}`,
+                            );
+                          }}
+                          onBlur={() => {
+                            update(
+                              (d) => {
+                                const sorted = [...d.words].sort((a, b) => a.start - b.start);
+                                const changed = sorted.some((w, idx) => w.id !== d.words[idx]?.id);
+                                return changed ? { ...d, words: sorted } : d;
+                              },
                               `timing-${word.id}`,
                             );
                           }}

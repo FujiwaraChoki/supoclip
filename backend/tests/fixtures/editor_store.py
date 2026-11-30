@@ -121,7 +121,19 @@ class MemoryEditorStore:
         for job_id in [j for j, job in self.jobs_by_id.items() if job["session_id"] == key]:
             del self.jobs_by_id[job_id]
 
-    async def clone_session(self, old_key, new_key, task_id, clip_id, new_filename, *, applied_revision=None):
+    async def clone_session(
+        self,
+        old_key,
+        new_key,
+        task_id,
+        clip_id,
+        new_filename,
+        *,
+        applied_revision=None,
+        previous_basis=None,
+        source_ranges=None,
+        source_offsets=None,
+    ):
         row = self.sessions.get(old_key)
         if row is None:
             return False
@@ -131,9 +143,25 @@ class MemoryEditorStore:
         cloned["filename"] = new_filename
         if applied_revision is not None:
             cloned["asset"]["appliedRevision"] = int(applied_revision)
+        if previous_basis:
+            prev = [b for b in (cloned["asset"].get("previousBases") or []) if isinstance(b, str) and b != previous_basis]
+            prev.append(previous_basis)
+            cloned["asset"]["previousBases"] = prev[-5:]
+        if source_ranges is not None and "sourceRanges" not in cloned["asset"]:
+            cloned["asset"]["sourceRanges"] = copy.deepcopy(source_ranges)
+        if source_offsets is not None and "sourceOffsets" not in cloned["asset"]:
+            cloned["asset"]["sourceOffsets"] = copy.deepcopy(source_offsets)
         cloned["updated"] = time.time()
         self.sessions[new_key] = cloned
         return True
+
+    async def migrate_jobs(self, old_key, new_key, *, db=None):
+        count = 0
+        for job in self.jobs_by_id.values():
+            if job["session_id"] == old_key:
+                job["session_id"] = new_key
+                count += 1
+        return count
 
     async def unapplied_clip_ids(self, task_id, clip_filenames):
         unapplied = set()
@@ -143,12 +171,14 @@ class MemoryEditorStore:
             cid = row["clip_id"]
             if clip_filenames.get(cid) != row["filename"]:
                 continue
-            if row["draft"] is None or row["original"] is None or row["draft"] == row["original"]:
+            if row["draft"] is None or row["original"] is None:
                 continue
             applied_rev = (row["asset"] or {}).get("appliedRevision")
-            if applied_rev is not None and int(applied_rev) == int(row["revision"] or 0):
-                continue
-            unapplied.add(cid)
+            if applied_rev is not None:
+                if int(applied_rev) != int(row["revision"] or 0):
+                    unapplied.add(cid)
+            elif row["draft"] != row["original"]:
+                unapplied.add(cid)
         return unapplied
 
     async def create_job(self, key, job_id, kind, request, *, limit=MAX_ACTIVE_JOBS):
@@ -186,7 +216,7 @@ class MemoryEditorStore:
 
     async def jobs(self, key, limit=20):
         rows = sorted(
-            (j for j in self.jobs_by_id.values() if j["session_id"] == key),
+            (j for j in self.jobs_by_id.values() if j["session_id"] == key and j.get("kind") != "apply"),
             key=lambda j: j["created"], reverse=True,
         )
         return [present_job(job) for job in rows[:limit]]

@@ -361,8 +361,8 @@ export function Preview({
       return;
     }
     fxAudioRef.current?.setDocument(doc);
-    // Stop active FX audio so it never keeps playing if a doc change accompanies a pause.
-    stopFxAudio();
+    // Stop active FX audio only when paused so editing while playing doesn't stutter audio.
+    if (!playing) stopFxAudio();
   }, [doc, fxAudio, needsFx, playing, stopFxAudio]);
   useEffect(() => () => {
     fxAudioRef.current?.dispose();

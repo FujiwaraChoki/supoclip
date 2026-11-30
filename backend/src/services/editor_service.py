@@ -1080,6 +1080,9 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 raise EditorPrepareError(SOURCE_INCOMPLETE)
             metadata["mediaVersion"] = uuid.uuid4().hex
             metadata["expectedDuration"] = round(expected, 3)
+            metadata["sourceRanges"] = [[round(float(a), 6), round(float(b), 6)] for a, b in local_ranges]
+            if source_offsets is not None:
+                metadata["sourceOffsets"] = [round(float(o), 6) for o in source_offsets]
             if (directory / "layout.mp4").exists():
                 metadata["hasLayout"] = True
                 metadata.update(json.loads((directory / "layout.json").read_text()))
@@ -1192,6 +1195,7 @@ async def apply_rendered_export_to_clip(
     output_path: Path,
     document: EditDocument,
     *,
+    job_id: str | None = None,
     broll_files: dict[str, Path] | None = None,
     fx_outcome=None,
     applied_revision: int | None = None,
@@ -1202,8 +1206,8 @@ async def apply_rendered_export_to_clip(
     Updates the clip's file, transcript, hook title, duration, and metadata so
     task playback, downloads, share links, and social publishing all use the
     edited clip—while cloning the non-destructive editor session (``clean.mp4``,
-    draft, original baseline) under the new filename so the user can keep
-    editing or restore the original at any time.
+    draft, original baseline) and migrating its job rows atomically under the
+    new filename so polling, downloads, and further editing keep working.
     """
     import shutil
     from ..broll import editor_piece_to_placement
@@ -1219,6 +1223,7 @@ async def apply_rendered_export_to_clip(
     from ..database import AsyncSessionLocal
     from ..editor_document import document_needs_fx, edit_duration, mapped_broll, mapped_words
     from ..media.ffmpeg import ffprobe_duration
+    from ..media_storage import STORAGE_ERRORS
     from ..repositories.edit_transaction import task_edit_transaction
     from ..repositories.media_repository import queue_delete
     from .task_service import TaskService
@@ -1232,6 +1237,7 @@ async def apply_rendered_export_to_clip(
     new_dir = editor_dir(temp_dir, task_id, clip_id, new_filename)
     new_key = editor_key(task_id, clip_id, new_filename)
     committed = False
+    reference: str | None = None
 
     try:
         try:
@@ -1248,18 +1254,38 @@ async def apply_rendered_export_to_clip(
         clip_path.parent.mkdir(parents=True, exist_ok=True)
         await run_in_thread(shutil.copy2, output_path, clip_path)
 
-        # Preserve sliced source ranges & sidecars so downstream restyles/rebuilds stay accurate.
-        async with AsyncSessionLocal() as db:
-            service = TaskService(db)
-            current_clip = await service.clip_repo.get_clip_by_id(db, clip_id)
-            if not current_clip or current_clip["task_id"] != task_id or current_clip["filename"] != filename:
-                raise ValueError("The original clip changed while saving")
-            try:
-                old_ranges = await run_in_thread(service._get_clip_source_ranges, current_clip)
-                meta_path = await run_in_thread(storage.local_path, current_clip["file_path"], metadata_only=True)
-                old_offsets = await run_in_thread(load_clip_output_offsets, meta_path, old_ranges)
-            except Exception:
-                old_ranges, old_offsets = [], []
+        # Slice source ranges from the session's immutable base timeline (S0, stored at prepare time
+        # and carried forward by clone_session) so a 2nd/3rd save never slices an already-edited timeline.
+        session_state = await store.load(old_key)
+        session_asset = (session_state or {}).get("asset") or {}
+        stored_ranges = session_asset.get("sourceRanges")
+        stored_offsets = session_asset.get("sourceOffsets")
+        old_ranges: list[tuple[float, float]] = []
+        old_offsets: list[float] | None = None
+
+        if isinstance(stored_ranges, list) and stored_ranges:
+            old_ranges = [(float(pair[0]), float(pair[1])) for pair in stored_ranges if len(pair) == 2]
+            if isinstance(stored_offsets, list) and len(stored_offsets) == len(old_ranges):
+                old_offsets = [float(v) for v in stored_offsets]
+        else:
+            async with AsyncSessionLocal() as db:
+                service = TaskService(db)
+                current_clip = await service.clip_repo.get_clip_by_id(db, clip_id)
+                if not current_clip or current_clip["task_id"] != task_id or current_clip["filename"] != filename:
+                    raise ValueError("The original clip changed while saving")
+                try:
+                    raw_ranges = await run_in_thread(service._get_clip_source_ranges, current_clip)
+                    old_ranges = [(float(a), float(b)) for a, b in (raw_ranges or [])]
+                    meta_path = await run_in_thread(storage.local_path, current_clip["file_path"], metadata_only=True)
+                    old_offsets = await run_in_thread(load_clip_output_offsets, meta_path, old_ranges)
+                except STORAGE_ERRORS:
+                    # Never silently commit a clip with missing source ranges during a storage outage.
+                    raise
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "Could not read legacy source ranges for clip %s", clip_id, exc_info=True
+                    )
+                    old_ranges, old_offsets = [], None
 
         if old_ranges:
             sliced_all: list = []
@@ -1296,21 +1322,10 @@ async def apply_rendered_export_to_clip(
         # Persist the rendered clip MP4 + sidecars to durable media storage (returning the stored file_path / S3 key).
         reference = await run_in_thread(storage.persist_clip, str(clip_path), task_id)
 
-        # Clone session media & DB row under the new filename BEFORE updating generated_clips,
-        # because ClipRepository.update_clip queues deletion of the old filename's editor_dir.
-        def _copy_session_media() -> None:
-            new_dir.mkdir(parents=True, exist_ok=True)
-            for name in (*EDITOR_MEDIA_NAMES, "matte.mp4", ".matte-version"):
-                src = directory / name
-                if src.is_file():
-                    shutil.copy2(src, new_dir / name)
-
-        await run_in_thread(_copy_session_media)
-        await run_in_thread(
-            storage.publish_editor_media,
-            new_dir,
-            ("clean.mp4", "layout.mp4", "thumbnails.jpg", "matte.mp4"),
-        )
+        # Carry all session media (including thumbnails.jpg, matte.mp4, and this export file) to the
+        # new prefix BEFORE updating generated_clips (which queues deletion of the old editor prefix).
+        extra_names = (f"export-{job_id}.mp4",) if job_id else ()
+        await run_in_thread(storage.copy_editor_media, directory, new_dir, extra_names=extra_names)
         await store.clone_session(
             old_key,
             new_key,
@@ -1318,6 +1333,9 @@ async def apply_rendered_export_to_clip(
             clip_id,
             new_filename,
             applied_revision=applied_revision,
+            previous_basis=filename,
+            source_ranges=[[round(a, 6), round(b, 6)] for a, b in old_ranges] if old_ranges else None,
+            source_offsets=[round(float(v), 6) for v in old_offsets] if old_offsets else None,
         )
 
         fx_meta = (
@@ -1351,21 +1369,28 @@ async def apply_rendered_export_to_clip(
                     fx_meta=fx_meta,
                     hook_title=hook_title,
                 )
+                # Move job rows atomically in the same transaction so polling/downloads never 404.
+                await store.migrate_jobs(old_key, new_key, db=db)
+                if reference != str(clip_path):
+                    await queue_delete(db, str(clip_path))
             committed = True
 
-        return {
+        result: dict = {
             "applied": True,
             "filename": new_filename,
             "clip_id": clip_id,
             "duration": round(rendered_duration, 3),
         }
+        if applied_revision is not None:
+            result["applied_revision"] = int(applied_revision)
+        return result
     finally:
         if not committed:
             try:
                 async with AsyncSessionLocal() as db:
                     for path, prefix in [
                         (str(clip_path), False),
-                        (locals().get("reference") if locals().get("reference") != str(clip_path) else None, False),
+                        (reference if reference and reference != str(clip_path) else None, False),
                         (str(new_dir), True),
                         (storage.editor_reference(new_dir) if storage.enabled else None, True),
                     ]:
@@ -1384,6 +1409,7 @@ async def apply_rendered_export_to_clip(
 async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: str):
     from ..config import get_config
     from ..database import AsyncSessionLocal
+    from ..editor_document import document_needs_fx, fx_render_outcome
     from ..repositories.media_repository import queue_delete
     from .task_service import TaskService
 
@@ -1396,6 +1422,7 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
     storage = MediaStorage()
     output = directory / f"export-{job_id}.mp4"
     closed = False
+    applied_result: dict | None = None
     try:
         session = await store.load(key)
         if not session or session["asset"].get("status") != "ready":
@@ -1408,7 +1435,10 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
         payload = job["request"]
         document = EditDocument.model_validate(payload["document"])
         apply_to_clip = bool(payload.get("apply_to_clip"))
+        draft_revision = payload.get("draft_revision")
         job_result: dict = {}
+        if isinstance(draft_revision, int):
+            job_result["draft_revision"] = draft_revision
         async with tracked_render(job) as render:
             await restore_session_media(
                 storage, directory,
@@ -1427,44 +1457,160 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                     should_cancel=render.stop.is_set,
                     on_progress=render.report,
                 )
+            if document_needs_fx(document):
+                fx_level, applied_warp = fx_render_outcome(outcome)
+                job_result["fx_outcome"] = {"level": fx_level, "applied_warp": applied_warp}
             await cap_export_for_plan(task_id, output)
             await run_in_thread(storage.persist_editor_export, directory, job_id)
             if apply_to_clip:
                 if render.stop.is_set():
                     raise InterruptedError()
-                job_result = await apply_rendered_export_to_clip(
+                applied = await apply_rendered_export_to_clip(
                     task_id,
                     clip_id,
                     filename,
                     directory,
                     output,
                     document,
+                    job_id=job_id,
                     broll_files=broll_files,
                     fx_outcome=outcome,
-                    applied_revision=payload.get("draft_revision"),
+                    applied_revision=draft_revision if isinstance(draft_revision, int) else None,
                     storage=storage,
                 )
+                job_result.update(applied)
+                applied_result = dict(job_result)
         finished = await store.finish_job(job_id, job["claim"], "completed", result=job_result)
         closed = True
-        if not finished and storage.enabled:
+        if not finished and applied_result is None and storage.enabled:
             # Cancelled or timed out while the file uploaded. Nothing links to it.
             async with AsyncSessionLocal() as db:
                 await queue_delete(db, storage.editor_reference(directory, output.name))
                 await db.commit()
     except InterruptedError:
         closed = True
-        await store.finish_job(job_id, job["claim"], "cancelled")
+        if applied_result is not None:
+            await store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+        else:
+            await store.finish_job(job_id, job["claim"], "cancelled")
     except Exception:
         closed = True
-        logging.getLogger(__name__).exception("Editor export failed")
-        await store.finish_job(
-            job_id, job["claim"], "failed", error="Export failed. Your draft is safe; retry the export."
-        )
+        if applied_result is not None:
+            logging.getLogger(__name__).warning("Post-commit error finishing applied export %s", job_id, exc_info=True)
+            await store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+        else:
+            logging.getLogger(__name__).exception("Editor export failed")
+            await store.finish_job(
+                job_id, job["claim"], "failed", error="Export failed. Your draft is safe; retry the export."
+            )
     finally:
         if not closed:
-            await release_job(job)
+            if applied_result is not None:
+                await store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+            else:
+                await release_job(job)
         if storage.enabled:
             # The download comes from object storage; this copy was scratch.
+            output.unlink(missing_ok=True)
+
+
+@media_work
+async def apply_editor_export(
+    ctx, task_id: str, clip_id: str, filename: str, source_job_id: str, apply_job_id: str
+):
+    """Apply an already-completed export file back to ``generated_clips`` on the video worker."""
+    from ..config import get_config
+
+    job = await claim_job(task_id, clip_id, filename, apply_job_id)
+    if job is None:
+        return
+    key = editor_key(task_id, clip_id, filename)
+    directory = editor_dir(get_config().temp_dir, task_id, clip_id, filename)
+    store = get_store()
+    storage = MediaStorage()
+    output = directory / f"export-{source_job_id}.mp4"
+    downloaded_scratch = False
+    closed = False
+    applied_result: dict | None = None
+    try:
+        source_job = await store.job_with_request(key, source_job_id)
+        if source_job is None or source_job["status"] != "completed":
+            raise ValueError("Export is not available to apply")
+        if source_job.get("applied") and source_job.get("filename"):
+            already = {
+                "applied": True,
+                "filename": source_job["filename"],
+                "clip_id": clip_id,
+                "duration": source_job.get("duration"),
+                **({"applied_revision": source_job["applied_revision"]} if source_job.get("applied_revision") is not None else {}),
+            }
+            await store.finish_job(apply_job_id, job["claim"], "completed", result=already)
+            closed = True
+            return
+        req = source_job.get("request") or {}
+        document = EditDocument.model_validate(req["document"])
+        draft_revision = source_job.get("draft_revision")
+        if not isinstance(draft_revision, int):
+            draft_revision = req.get("draft_revision") if isinstance(req.get("draft_revision"), int) else None
+        fx_outcome = source_job.get("fx_outcome")
+
+        async with tracked_render(job) as render:
+            if not output.exists():
+                if storage.enabled or storage.bucket:
+                    ref = storage.editor_reference(directory, output.name)
+                    ok = await run_in_thread(storage.fetch, ref, output)
+                    if ok:
+                        downloaded_scratch = True
+            if not output.exists():
+                raise ValueError("Export file is no longer available; run a new save")
+            if render.stop.is_set():
+                raise InterruptedError()
+            applied_result = await apply_rendered_export_to_clip(
+                task_id,
+                clip_id,
+                filename,
+                directory,
+                output,
+                document,
+                job_id=source_job_id,
+                fx_outcome=fx_outcome,
+                applied_revision=draft_revision,
+                storage=storage,
+            )
+            new_key = editor_key(task_id, clip_id, applied_result["filename"])
+            updated_source_result = {
+                **({"fx_outcome": fx_outcome} if fx_outcome else {}),
+                **({"draft_revision": draft_revision} if draft_revision is not None else {}),
+                **applied_result,
+            }
+            await store.update_job_result(new_key, source_job_id, updated_source_result)
+        await store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+        closed = True
+    except InterruptedError:
+        closed = True
+        if applied_result is not None:
+            await store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+        else:
+            await store.finish_job(apply_job_id, job["claim"], "cancelled")
+    except Exception as exc:
+        closed = True
+        if applied_result is not None:
+            await store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+        else:
+            logging.getLogger(__name__).exception("Applying editor export failed")
+            await store.finish_job(
+                apply_job_id,
+                job["claim"],
+                "failed",
+                error=str(exc) if isinstance(exc, ValueError) else "Could not save export to clip. Try again.",
+            )
+    finally:
+        if not closed:
+            if applied_result is not None:
+                await store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+            else:
+                await release_job(job)
+        if downloaded_scratch and storage.enabled:
             output.unlink(missing_ok=True)
 
 
@@ -1632,15 +1778,23 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
         cursor = 0.0
         first_doc = EditDocument.model_validate(entries[0]["document"])
         first_dir = editor_dir(get_config().temp_dir, task_id, entries[0]["id"], entries[0]["filename"])
-        first_uses_layout = (
-            bool((entries[0].get("state") or {}).get("hasLayout"))
-            and first_doc.framing.fit == "auto"
-            and first_doc.framing.aspect == "vertical"
-            and (first_dir / "layout.mp4").exists()
-        )
-        if first_uses_layout:
+
+        def _entry_has_layout(entry: dict) -> bool:
+            entry_doc = EditDocument.model_validate(entry["document"])
+            entry_dir = editor_dir(get_config().temp_dir, task_id, entry["id"], entry["filename"])
+            return (
+                bool((entry.get("state") or {}).get("hasLayout"))
+                and entry_doc.framing.fit == "auto"
+                and entry_doc.framing.aspect == "vertical"
+                and (entry_dir / "layout.mp4").exists()
+            )
+
+        # Only use layout.mp4 when every combined clip has one; mixing a 9:16 layout with a
+        # 16:9 clean source would letterbox the landscape entry and drop its crop.
+        all_use_layout = all(_entry_has_layout(entry) for entry in entries)
+        if all_use_layout:
             from ..clip_editor import _ffprobe_size
-            width, height = _ffprobe_size(first_dir / "layout.mp4")
+            width, height = await run_in_thread(_ffprobe_size, first_dir / "layout.mp4")
         else:
             width, height = entries[0]["state"]["width"], entries[0]["state"]["height"]
         scale = min(1, 1920 / max(width, height))
@@ -1651,13 +1805,7 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                 get_config().temp_dir, task_id, entry["id"], entry["filename"]
             )
             document = EditDocument.model_validate(entry["document"])
-            use_layout = (
-                bool((entry.get("state") or {}).get("hasLayout"))
-                and document.framing.fit == "auto"
-                and document.framing.aspect == "vertical"
-                and (source_dir / "layout.mp4").exists()
-            )
-            commands += ["-i", str(source_dir / ("layout.mp4" if use_layout else "clean.mp4"))]
+            commands += ["-i", str(source_dir / ("layout.mp4" if all_use_layout else "clean.mp4"))]
             # Each draft's B-roll stays editable in the combined clip.
             all_broll += rebased_broll(document, cursor)
             # And its interview caption rows, where they place its captions.

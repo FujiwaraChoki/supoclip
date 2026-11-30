@@ -14,6 +14,7 @@ import pytest
 
 from src.api.routes import editor
 from src.clip_editor import _caption_words_with_timings
+from src.clip_source_map import load_clip_source_ranges
 from src.database import get_db
 from src.edit_fx.contracts import EditStyle, FreezeCue
 from src.editor_document import (
@@ -28,6 +29,7 @@ from src.editor_document import (
 )
 from src.editor_fx_render import _head_without_broll
 from src.editor_state import editor_key
+from src.media_storage import STORAGE_ERRORS
 from src.services import editor_service
 
 
@@ -60,7 +62,7 @@ async def api_client(tmp_path, monkeypatch, editor_store):
     }
     service = SimpleNamespace(
         task_repo=SimpleNamespace(get_task_by_id=AsyncMock(return_value=task)),
-        clip_repo=SimpleNamespace(get_clip_by_id=AsyncMock(return_value=clip)),
+        clip_repo=SimpleNamespace(get_clip_by_id=AsyncMock(side_effect=lambda db, cid: dict(clip))),
         config=SimpleNamespace(temp_dir=str(tmp_path)),
     )
     monkeypatch.setattr(editor, "TaskService", lambda db: service)
@@ -78,50 +80,28 @@ async def api_client(tmp_path, monkeypatch, editor_store):
     directory = editor_dir(str(tmp_path), "task-1", "clip-1", "clip.mp4")
     directory.mkdir(parents=True, exist_ok=True)
     doc = _sample_doc()
-    editor_store.put_ready("task-1", "clip-1", "clip.mp4", {"duration": 4.0}, doc)
+    editor_store.put_ready(
+        "task-1",
+        "clip-1",
+        "clip.mp4",
+        {"duration": 4.0, "sourceRanges": [[10.0, 14.0]], "sourceOffsets": [0.0]},
+        doc,
+    )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
-        yield http, service, clip, doc, directory, editor_store
+        yield http, service, clip, doc, directory, editor_store, tmp_path
 
 
-async def test_apply_rendered_export_to_clip_updates_clip_and_clones_session(
-    tmp_path, monkeypatch, editor_store
-):
-    task_id, clip_id = "task-1", "clip-1"
-    old_filename = "clip.mp4"
-    old_key = editor_key(task_id, clip_id, old_filename)
-    old_dir = editor_dir(str(tmp_path), task_id, clip_id, old_filename)
-    old_dir.mkdir(parents=True, exist_ok=True)
-    (old_dir / "clean.mp4").write_bytes(b"clean-video")
-    (old_dir / "thumbnails.jpg").write_bytes(b"thumbs")
-
-    rendered = old_dir / "export-job123.mp4"
-    rendered.write_bytes(b"rendered-mp4-bytes")
-
-    original = _sample_doc(hookTitle="Original hook")
-    edited = _sample_doc(hookTitle="New hook", segments=[{"id": "s1", "start": 0.0, "end": 3.0}])
-    editor_store.put_ready(task_id, clip_id, old_filename, {"duration": 4.0}, original)
-    saved_rev = await editor_store.save_draft(old_key, edited, 0)
-    assert saved_rev == 1
-
-    # Before applying, the clip is flagged as having unapplied edits.
-    unapplied = await editor_store.unapplied_clip_ids(task_id, {clip_id: old_filename})
-    assert clip_id in unapplied
-
-    updated_calls: list[dict] = []
-
+def _install_fake_apply_runtime(tmp_path, monkeypatch, clip_state, updated_calls, published_files, copied_media):
     class FakeClipRepo:
         async def get_clip_by_id(self, db, cid):
-            return {
-                "id": cid,
-                "task_id": task_id,
-                "filename": old_filename,
-                "file_path": str(tmp_path / task_id / "clips" / old_filename),
-                "start_time": "00:00",
-                "duration": 4.0,
-                "hook_title": "Original hook",
-            }
+            return dict(clip_state)
 
         async def update_clip(self, db, cid, filename, file_path, start_time, end_time, duration, text, **kwargs):
+            clip_state["filename"] = filename
+            clip_state["file_path"] = file_path
+            clip_state["duration"] = duration
+            clip_state["text"] = text
+            clip_state["hook_title"] = kwargs.get("hook_title")
             updated_calls.append(
                 {
                     "clip_id": cid,
@@ -134,7 +114,7 @@ async def test_apply_rendered_export_to_clip_updates_clip_and_clones_session(
                     **kwargs,
                 }
             )
-            return {"id": cid, "filename": filename}
+            return dict(clip_state)
 
     class FakeTaskService:
         def __init__(self, db):
@@ -143,6 +123,9 @@ async def test_apply_rendered_export_to_clip_updates_clip_and_clones_session(
         def _seconds_to_mmss(self, sec):
             m, s = divmod(int(round(sec)), 60)
             return f"{m:02d}:{s:02d}"
+
+        def _get_clip_source_ranges(self, clip):
+            return [(10.0, 14.0)]
 
     class _Tx:
         async def __aenter__(self):
@@ -158,110 +141,237 @@ async def test_apply_rendered_export_to_clip_updates_clip_and_clones_session(
         async def __aexit__(self, *args):
             return False
 
+    class FakeStorage:
+        enabled = False
+        bucket = ""
+
+        def persist_clip(self, path, tid):
+            published_files.append((str(path), tid))
+            return str(path)
+
+        def copy_editor_media(self, old_dir, new_dir, *, extra_names=()):
+            import shutil
+
+            Path(new_dir).mkdir(parents=True, exist_ok=True)
+            for name in ("clean.mp4", "layout.mp4", "thumbnails.jpg", "matte.mp4", *extra_names):
+                src = Path(old_dir) / name
+                if src.is_file():
+                    shutil.copy2(src, Path(new_dir) / name)
+            copied_media.append((str(old_dir), str(new_dir), tuple(extra_names)))
+
+        def local_path(self, path, metadata_only=False):
+            return Path(path)
+
     monkeypatch.setattr("src.database.AsyncSessionLocal", lambda: _DbCtx())
     monkeypatch.setattr("src.services.task_service.TaskService", FakeTaskService)
     monkeypatch.setattr("src.repositories.edit_transaction.task_edit_transaction", lambda db, tid: _Tx())
     monkeypatch.setattr("src.config.get_config", lambda: SimpleNamespace(temp_dir=str(tmp_path)))
     monkeypatch.setattr("src.media.ffmpeg.ffprobe_duration", lambda path: 3.0)
     monkeypatch.setattr("src.clip_source_map.load_clip_output_offsets", lambda *a, **kw: None)
-    published_files: list[str] = []
-    published_dirs: list[str] = []
-
-    class FakeStorage:
-        enabled = False
-
-        def persist_clip(self, path, tid):
-            published_files.append((str(path), tid))
-            return f"media/{tid}/{Path(path).name}"
-
-        def publish_editor_media(self, path, names):
-            published_dirs.append(str(path))
-
-        def local_path(self, path, metadata_only=False):
-            return path
-
     monkeypatch.setattr("src.media_storage.MediaStorage", FakeStorage)
+    return FakeStorage()
 
-    result = await editor_service.apply_rendered_export_to_clip(
-        task_id,
-        clip_id,
-        old_filename,
-        old_dir,
-        rendered,
-        EditDocument.model_validate(edited),
-        applied_revision=1,
-        storage=FakeStorage(),
+
+async def test_save_clip_end_to_end_poll_download_concurrent_patch_and_second_save(api_client, monkeypatch):
+    """Un-mocked C1 + H1 + H2 verification: after filename flips, job status/file/jobs work,
+    concurrent PATCH with old basis succeeds and returns new basis, and a 2nd save slices S0 ranges."""
+    http, service, clip, doc, directory, store, tmp_path = api_client
+    old_filename = clip["filename"]
+    old_key = editor_key("task-1", "clip-1", old_filename)
+    (directory / "clean.mp4").write_bytes(b"clean-video")
+    (directory / "thumbnails.jpg").write_bytes(b"thumbs")
+
+    edited_v1 = _sample_doc(hookTitle="First save", segments=[{"id": "s1", "start": 1.0, "end": 4.0}])
+    rev1 = await store.save_draft(old_key, edited_v1, 0)
+    assert rev1 == 1
+    assert "clip-1" in await store.unapplied_clip_ids("task-1", {"clip-1": old_filename})
+
+    # Queue apply-to-clip export via HTTP route.
+    start_resp = await http.post(
+        "/tasks/task-1/clips/clip-1/editor/exports",
+        json={"basis": old_filename, "preset": "tiktok", "document": edited_v1, "apply_to_clip": True},
+    )
+    assert start_resp.status_code == 202
+    job_id = start_resp.json()["id"]
+
+    # Simulate worker finishing render and applying to clip (flipping clip["filename"]!).
+    started = await store.start_job(job_id)
+    assert started is not None
+    rendered = directory / f"export-{job_id}.mp4"
+    rendered.write_bytes(b"rendered-v1-mp4")
+
+    updated_calls: list[dict] = []
+    published_files: list = []
+    copied_media: list = []
+    fake_storage = _install_fake_apply_runtime(
+        tmp_path, monkeypatch, clip, updated_calls, published_files, copied_media
     )
 
-    new_filename = result["filename"]
-    assert new_filename.startswith("edited_") and new_filename.endswith(".mp4")
-    assert result["applied"] is True
-    assert result["duration"] == pytest.approx(3.0)
-    assert len(updated_calls) == 1
-    assert updated_calls[0]["filename"] == new_filename
-    assert updated_calls[0]["hook_title"] == "New hook"
-    assert updated_calls[0]["text"] == "Hello world"
-    assert updated_calls[0]["end_time"] == "00:03"
+    applied_v1 = await editor_service.apply_rendered_export_to_clip(
+        "task-1",
+        "clip-1",
+        old_filename,
+        directory,
+        rendered,
+        EditDocument.model_validate(edited_v1),
+        job_id=job_id,
+        applied_revision=rev1,
+        storage=fake_storage,
+    )
+    await store.finish_job(job_id, started["claim"], "completed", result=applied_v1)
 
-    # Cloned session exists under the new filename with appliedRevision == 1 and copied clean.mp4.
-    new_key = editor_key(task_id, clip_id, new_filename)
-    cloned = await editor_store.load(new_key)
-    assert cloned is not None
-    assert cloned["asset"]["appliedRevision"] == 1
-    assert cloned["draft"]["revision"] == 1
-    new_dir = editor_dir(str(tmp_path), task_id, clip_id, new_filename)
-    assert (new_dir / "clean.mp4").read_bytes() == b"clean-video"
+    new_filename_v1 = applied_v1["filename"]
+    assert clip["filename"] == new_filename_v1
+    assert applied_v1["applied_revision"] == 1
     assert published_files
-    assert published_dirs
+    assert copied_media[0][2] == (f"export-{job_id}.mp4",)
 
-    # After applying, the clip is no longer flagged as having unapplied edits.
-    assert await editor_store.unapplied_clip_ids(task_id, {clip_id: new_filename}) == set()
+    # C1: Polling status, downloading export file, and listing state.jobs MUST work after filename changed!
+    status_resp = await http.get(f"/tasks/task-1/clips/clip-1/editor/exports/{job_id}")
+    assert status_resp.status_code == 200
+    status_body = status_resp.json()
+    assert status_body["status"] == "completed"
+    assert status_body["applied"] is True
+    assert status_body["filename"] == new_filename_v1
+    assert status_body["applied_revision"] == 1
+
+    file_resp = await http.get(f"/tasks/task-1/clips/clip-1/editor/exports/{job_id}/file")
+    assert file_resp.status_code == 200
+    assert file_resp.content == b"rendered-v1-mp4"
+
+    editor_resp = await http.get("/tasks/task-1/clips/clip-1/editor")
+    assert editor_resp.status_code == 200
+    assert any(j["id"] == job_id and j["applied"] is True for j in editor_resp.json()["jobs"])
+
+    # Unapplied warning is cleared after save!
+    assert await store.unapplied_clip_ids("task-1", {"clip-1": new_filename_v1}) == set()
+
+    # H2: Concurrent autosave still carrying old_filename as basis MUST succeed and return the new basis!
+    edited_v2 = _sample_doc(hookTitle="Second save", segments=[{"id": "s1", "start": 0.5, "end": 2.5}])
+    patch_resp = await http.patch(
+        "/tasks/task-1/clips/clip-1/editor",
+        json={"basis": old_filename, "revision": 1, "document": edited_v2},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["revision"] == 2
+    assert patch_resp.json()["basis"] == new_filename_v1
+    assert "clip-1" in await store.unapplied_clip_ids("task-1", {"clip-1": new_filename_v1})
+
+    # H1: A second save slices from the immutable S0 sourceRanges [10.0, 14.0] -> [10.5, 12.5],
+    # NOT from the first save's edited clip ranges [11.0, 14.0]!
+    dir_v1 = editor_dir(str(tmp_path), "task-1", "clip-1", new_filename_v1)
+    rendered_v2 = dir_v1 / "export-job2.mp4"
+    rendered_v2.write_bytes(b"rendered-v2-mp4")
+    applied_v2 = await editor_service.apply_rendered_export_to_clip(
+        "task-1",
+        "clip-1",
+        new_filename_v1,
+        dir_v1,
+        rendered_v2,
+        EditDocument.model_validate(edited_v2),
+        job_id="job2",
+        applied_revision=2,
+        storage=fake_storage,
+    )
+    saved_v2_path = Path(tmp_path) / "clips" / applied_v2["filename"]
+    ranges_v2 = load_clip_source_ranges(saved_v2_path)
+    assert ranges_v2 == [(10.5, 12.5)]
 
 
-async def test_export_route_supports_apply_to_clip_and_apply_endpoint(api_client, monkeypatch):
-    http, service, clip, doc, directory, store = api_client
-    key = editor_key("task-1", "clip-1", "clip.mp4")
+async def test_apply_export_queues_worker_job_and_is_idempotent(api_client, monkeypatch):
+    """M2: POST .../exports/{id}/apply queues apply_editor_export (202), excludes apply jobs from state.jobs,
+    runs apply_editor_export cleanly, and returns 200 idempotently on repeat calls under the new filename."""
+    http, service, clip, doc, directory, store, tmp_path = api_client
+    (directory / "clean.mp4").write_bytes(b"clean")
+    (directory / "thumbnails.jpg").write_bytes(b"thumbs")
 
     resp = await http.post(
         "/tasks/task-1/clips/clip-1/editor/exports",
-        json={"basis": "clip.mp4", "preset": "tiktok", "document": doc, "apply_to_clip": True},
+        json={"basis": "clip.mp4", "preset": "tiktok", "document": doc, "apply_to_clip": False},
     )
     assert resp.status_code == 202
     job_id = resp.json()["id"]
-    job_with_req = await store.job_with_request(key, job_id)
-    assert job_with_req is not None
-    assert job_with_req["request"]["apply_to_clip"] is True
 
-    # Simulate completed export that wasn't applied yet, then apply via POST .../apply.
-    (directory / "clean.mp4").write_bytes(b"clean")
-    (directory / "thumbnails.jpg").write_bytes(b"thumbs")
-    rendered = directory / f"export-{job_id}.mp4"
-    rendered.write_bytes(b"mp4-data")
+    # Complete the export with fx_outcome + draft_revision stored in result.
     started = await store.start_job(job_id)
     assert started is not None
-    await store.finish_job(job_id, started["claim"], "completed", result={"applied": False})
-
-    apply_mock = AsyncMock(
-        return_value={"filename": "edited_abc.mp4", "duration": 4.0, "applied": True}
+    (directory / f"export-{job_id}.mp4").write_bytes(b"mp4-data")
+    await store.finish_job(
+        job_id,
+        started["claim"],
+        "completed",
+        result={"draft_revision": 0, "fx_outcome": {"level": "full", "applied_warp": []}},
     )
-    monkeypatch.setattr(editor_service, "apply_rendered_export_to_clip", apply_mock)
 
     apply_resp = await http.post(f"/tasks/task-1/clips/clip-1/editor/exports/{job_id}/apply")
-    assert apply_resp.status_code == 200
-    assert apply_resp.json()["filename"] == "edited_abc.mp4"
-    assert apply_mock.await_count == 1
+    assert apply_resp.status_code == 202
+    apply_job_id = apply_resp.json()["id"]
 
-    # Second apply is idempotent and does not re-apply.
+    # Apply job is hidden from GET .../editor state.jobs (no bogus Download row).
+    state_resp = await http.get("/tasks/task-1/clips/clip-1/editor")
+    assert all(j["id"] != apply_job_id for j in state_resp.json()["jobs"])
+
+    # Run the apply worker job end-to-end.
+    updated_calls: list[dict] = []
+    published_files: list = []
+    copied_media: list = []
+    _install_fake_apply_runtime(tmp_path, monkeypatch, clip, updated_calls, published_files, copied_media)
+    await editor_service.apply_editor_export({}, "task-1", "clip-1", "clip.mp4", job_id, apply_job_id)
+
+    poll_apply = await http.get(f"/tasks/task-1/clips/clip-1/editor/exports/{apply_job_id}")
+    assert poll_apply.status_code == 200
+    assert poll_apply.json()["status"] == "completed"
+    new_filename = poll_apply.json()["filename"]
+    assert clip["filename"] == new_filename
+
+    # Repeat POST .../apply on the migrated source job returns 200 immediately without re-queuing.
     second = await http.post(f"/tasks/task-1/clips/clip-1/editor/exports/{job_id}/apply")
     assert second.status_code == 200
-    assert second.json()["filename"] == "edited_abc.mp4"
-    assert apply_mock.await_count == 1
+    assert second.json()["applied"] is True
+    assert second.json()["filename"] == new_filename
+
+
+async def test_apply_aborts_on_storage_error_for_legacy_source_ranges(tmp_path, monkeypatch, editor_store):
+    """H1: A storage error reading legacy source ranges must abort apply rather than commit empty ranges."""
+    task_id, clip_id, filename = "task-1", "clip-1", "clip.mp4"
+    old_dir = editor_dir(str(tmp_path), task_id, clip_id, filename)
+    old_dir.mkdir(parents=True, exist_ok=True)
+    rendered = old_dir / "export-j1.mp4"
+    rendered.write_bytes(b"mp4")
+    doc = _sample_doc()
+    # Legacy session has no sourceRanges in asset.
+    editor_store.put_ready(task_id, clip_id, filename, {"duration": 4.0}, doc)
+
+    clip_state = {
+        "id": clip_id,
+        "task_id": task_id,
+        "filename": filename,
+        "file_path": "s3://bucket/clips/clip.mp4",
+    }
+    _install_fake_apply_runtime(tmp_path, monkeypatch, clip_state, [], [], [])
+
+    class FailingStorage:
+        enabled = False
+        bucket = ""
+
+        def local_path(self, path, metadata_only=False):
+            raise STORAGE_ERRORS[0]("bucket offline")
+
+    with pytest.raises(STORAGE_ERRORS):
+        await editor_service.apply_rendered_export_to_clip(
+            task_id,
+            clip_id,
+            filename,
+            old_dir,
+            rendered,
+            EditDocument.model_validate(doc),
+            storage=FailingStorage(),
+        )
 
 
 async def test_start_export_enforces_fx_hold_budget(api_client, monkeypatch):
-    http, service, clip, doc, directory, store = api_client
+    http, service, clip, doc, directory, store, _ = api_client
     monkeypatch.setattr(editor, "_fx_flag", AsyncMock(return_value=True))
-    # 4s clip has a 0.16s freeze budget; a 2.0s freeze exceeds it.
     over_budget = _sample_doc(
         fx=DocFx(
             cues=[FreezeCue(id="u1", start=1.0, end=1.0, hold=2.0, label="WAIT", origin="user")]
@@ -276,8 +386,7 @@ async def test_start_export_enforces_fx_hold_budget(api_client, monkeypatch):
 
 
 async def test_fx_flag_uses_actor_user_id_not_task_owner(api_client, monkeypatch):
-    http, service, clip, doc, directory, store = api_client
-    # Team member editing another owner's task.
+    http, service, clip, doc, directory, store, _ = api_client
     task = {"id": "task-1", "user_id": "owner-1", "status": "completed"}
     monkeypatch.setattr(
         editor,
@@ -300,19 +409,21 @@ async def test_fx_flag_uses_actor_user_id_not_task_owner(api_client, monkeypatch
     assert seen_users == ["member-2"]
 
 
-async def test_ai_edit_status_refunds_stale_queued_job(api_client, monkeypatch):
-    http, service, clip, doc, directory, store = api_client
+async def test_ai_edit_status_atomic_stale_refund_and_no_double_refund(api_client, monkeypatch):
+    http, service, clip, doc, directory, store, _ = api_client
     job_id = "a" * 32
     old_ts = int(time.time()) - editor.AI_EDIT_STALE_SECONDS - 60
     owner_payload = json.dumps({"owner": "task-1:clip-1", "queued_at": old_ts})
+    kv: dict[str, str] = {f"ai_edit:owner:{job_id}": owner_payload}
 
     class FakePool:
         async def get(self, key):
-            if key == f"ai_edit:owner:{job_id}":
-                return owner_payload
-            return None
+            return kv.get(key)
 
-        async def set(self, *args, **kwargs):
+        async def set(self, key, value, ex=None, nx=False):
+            if nx and key in kv:
+                return False
+            kv[key] = value
             return True
 
     monkeypatch.setattr(editor.JobQueue, "get_pool", AsyncMock(return_value=FakePool()))
@@ -324,11 +435,17 @@ async def test_ai_edit_status_refunds_stale_queued_job(api_client, monkeypatch):
         lambda db: SimpleNamespace(summary=AsyncMock(return_value={"used": 0, "limit": 10, "allowed": True})),
     )
 
+    # First poll claims terminal lock atomically and refunds once.
     resp = await http.get(f"/tasks/task-1/clips/clip-1/editor/ai/{job_id}")
     assert resp.status_code == 200
-    body = resp.json()
-    assert body["status"] == "failed"
+    assert resp.json()["status"] == "failed"
     refund.assert_awaited_once_with(job_id)
+
+    # Second poll sees already-stored failed result and never refunds again.
+    resp2 = await http.get(f"/tasks/task-1/clips/clip-1/editor/ai/{job_id}")
+    assert resp2.status_code == 200
+    assert resp2.json()["status"] == "failed"
+    assert refund.await_count == 1
 
 
 def test_caption_words_with_timings_handles_empty_words():
@@ -346,7 +463,6 @@ def test_resolve_document_fx_style_only_preserves_unplanned_mood():
     resolved = resolve_document_fx(doc, EditStyle(intensity="off"), seed=1, layout_has_zoompan=False)
     assert resolved.fx is not None
     assert resolved.fx.mood is None
-    # Turning on active intensity later must still request a plan instead of skipping with mood="hype".
     with pytest.raises(NeedsPlan):
         resolve_document_fx(resolved, EditStyle(intensity="bold"), seed=1, layout_has_zoompan=False)
 
@@ -371,7 +487,6 @@ def test_rebased_broll_drops_fade_out_when_shorter_than_min_seconds():
         fadeIn=True,
         fadeOut=True,
     )
-    # Segment trims < 20ms from each end so both fades stay eligible while duration drops to 0.19s (< BROLL_MIN_SECONDS).
     doc = EditDocument.model_validate(
         {"segments": [{"id": "s1", "start": 0.005, "end": 0.195}], "broll": [clip.model_dump()]}
     )
@@ -418,7 +533,6 @@ async def test_store_create_job_rejects_non_ready_and_stale_reap_guards(editor_s
     created = await editor_store.create_job(key, "job-1", "export", {"preset": "tiktok"})
     assert created is False
 
-    # A fresh preparing job must NOT be killed by fail_prepare with only_stale=True and min_idle_seconds=60.
     await editor_store.fail_prepare(
         key,
         "task-1",
@@ -432,3 +546,16 @@ async def test_store_create_job_rejects_non_ready_and_stale_reap_guards(editor_s
     state = await editor_store.load(key)
     assert state is not None
     assert state["asset"]["status"] == "preparing"
+
+
+async def test_unapplied_clip_ids_flags_restore_to_original_after_apply(editor_store):
+    """Low #1: restoring original draft after an earlier apply must still warn until re-saved."""
+    key = editor_key("task-1", "clip-1", "edited_1.mp4")
+    original = _sample_doc(hookTitle="Original")
+    edited = _sample_doc(hookTitle="Edited")
+    editor_store.put_ready("task-1", "clip-1", "edited_1.mp4", {"duration": 4.0, "appliedRevision": 1}, original)
+    await editor_store.save_draft(key, edited, 0)
+    assert await editor_store.unapplied_clip_ids("task-1", {"clip-1": "edited_1.mp4"}) == set()
+    # Now user restores original (rev 2 != appliedRevision 1): still unapplied!
+    await editor_store.save_draft(key, original, 1)
+    assert await editor_store.unapplied_clip_ids("task-1", {"clip-1": "edited_1.mp4"}) == {"clip-1"}

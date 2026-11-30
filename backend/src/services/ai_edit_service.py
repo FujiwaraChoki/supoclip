@@ -1170,17 +1170,32 @@ def result_key(job_id: str) -> str:
     return f"ai_edit:result:{job_id}"
 
 
+def terminal_key(job_id: str) -> str:
+    return f"ai_edit:terminal:{job_id}"
+
+
 async def ai_edit_job(ctx: dict, job_id: str) -> None:
     """Plan and apply one AI edit; the result is read back by the editor."""
     redis = ctx["redis"]
 
     async def publish(payload: dict) -> None:
-        if payload.get("status") == "failed":
-            try:
-                await refund_ai_edit_usage(job_id)
-            except Exception:
-                logger.exception("Could not refund failed AI edit %s", job_id)
-        await redis.set(result_key(job_id), json.dumps(payload), ex=AI_EDIT_RESULT_TTL_SECONDS)
+        status = payload.get("status")
+        if status in {"completed", "failed"}:
+            # Coordinate atomically with API stale-timeout handling so a late worker never
+            # overwrites an already-refunded timeout failure (nor double-refunds).
+            claimed = await redis.set(terminal_key(job_id), "1", ex=AI_EDIT_RESULT_TTL_SECONDS, nx=True)
+            if not claimed:
+                logger.info("AI edit %s already finalized (timed out); skipping late %s result", job_id, status)
+                return
+            if status == "failed":
+                try:
+                    await refund_ai_edit_usage(job_id)
+                except Exception:
+                    logger.exception("Could not refund failed AI edit %s", job_id)
+            await redis.set(result_key(job_id), json.dumps(payload), ex=AI_EDIT_RESULT_TTL_SECONDS)
+            return
+        # Non-terminal ("running"): only write if not already finalized.
+        await redis.set(result_key(job_id), json.dumps(payload), ex=AI_EDIT_RESULT_TTL_SECONDS, nx=True)
 
     raw = await redis.get(request_key(job_id))
     if not raw:

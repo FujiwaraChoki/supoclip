@@ -178,7 +178,7 @@ export function useEditor(endpoint: string) {
       if (mounted.current) setStatus("Saving…");
       const operation = (async () => {
         try {
-          const result = await editorRequest<{ revision: number }>(
+          const result = await editorRequest<{ revision: number; basis?: string }>(
             endpoint,
             "PATCH",
             { basis: a.basis, revision: revision.current, document },
@@ -186,6 +186,10 @@ export function useEditor(endpoint: string) {
           revision.current = result.revision;
           saved.current = docKey;
           conflictRef.current = false;
+          if (result.basis && assetRef.current && result.basis !== assetRef.current.basis) {
+            assetRef.current = { ...assetRef.current, basis: result.basis };
+            if (mounted.current) setAsset(assetRef.current);
+          }
           // Persist the updated revision locally even if the user navigated away while the save was in flight.
           if (historyRef.current) cache(historyRef.current);
           if (mounted.current) {
@@ -361,17 +365,20 @@ export function useEditor(endpoint: string) {
    * draft, undo history, and revision intact without forcing a full editor reload.
    */
   const adoptBasis = useCallback(
-    (newBasis: string, appliedRevision?: number) => {
+    (newBasis: string, appliedRevision?: number | null) => {
       const current = assetRef.current;
       if (!current) return;
-      const nextApplied = appliedRevision ?? revision.current;
       const next: EditorState = {
         ...current,
         basis: newBasis,
-        appliedRevision: nextApplied,
+        appliedRevision: typeof appliedRevision === "number" ? appliedRevision : current.appliedRevision,
       };
       assetRef.current = next;
-      if (mounted.current) setAsset(next);
+      if (mounted.current) {
+        setAsset(next);
+        // Clear any transient basis-mismatch error that raced with the clip filename flip.
+        if (!conflictRef.current) setError(null);
+      }
       if (historyRef.current) cache(historyRef.current);
     },
     [cache],

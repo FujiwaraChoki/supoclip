@@ -29,6 +29,11 @@ vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: { user: { id: "user-1" } }, isPending: false }),
 }));
 
+vi.mock("mediabunny", () => ({
+  canEncodeVideo: vi.fn(async () => false),
+  canEncodeAudio: vi.fn(async () => false),
+}));
+
 const readyAsset: EditorState = {
   status: "ready",
   basis: "clip.mp4",
@@ -201,9 +206,16 @@ describe("useEditor stableStringify and adoptBasis", () => {
     expect(result.current.hasUnappliedEdits).toBe(true);
 
     act(() => {
-      result.current.adoptBasis("edited_new.mp4", 2);
+      result.current.adoptBasis("edited_new.mp4", 1);
     });
+    // Revision 1 was applied while draft is at revision 2: edits remain unapplied!
     expect(result.current.asset?.basis).toBe("edited_new.mp4");
+    expect(result.current.hasUnappliedEdits).toBe(true);
+
+    act(() => {
+      result.current.adoptBasis("edited_v2.mp4", 2);
+    });
+    expect(result.current.asset?.basis).toBe("edited_v2.mp4");
     expect(result.current.hasUnappliedEdits).toBe(false);
     vi.unstubAllGlobals();
   });
@@ -227,13 +239,26 @@ describe("ExportPanel save-to-clip and queue merge", () => {
     video_url: "/clips/clip2.mp4",
   };
 
-  it("renders Save to clip on completed unapplied exports and calls /apply", async () => {
+  it("renders Save to clip on completed unapplied exports and polls queued /apply job", async () => {
     const onClipApplied = vi.fn();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/exports/j1/apply") && init?.method === "POST") {
         return new Response(
-          JSON.stringify({ filename: "edited_j1.mp4", duration: 4, applied: true }),
+          JSON.stringify({ id: "apply1", status: "queued", progress: 0 }),
+          { status: 202, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/exports/apply1")) {
+        return new Response(
+          JSON.stringify({
+            id: "apply1",
+            status: "completed",
+            progress: 100,
+            applied: true,
+            filename: "edited_j1.mp4",
+            applied_revision: 3,
+          }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
@@ -264,10 +289,10 @@ describe("ExportPanel save-to-clip and queue merge", () => {
     const saveBtn = await screen.findByRole("button", { name: /save to clip/i });
     fireEvent.click(saveBtn);
 
-    await waitFor(() => expect(onClipApplied).toHaveBeenCalledWith("c1", "edited_j1.mp4"));
+    await waitFor(() => expect(onClipApplied).toHaveBeenCalledWith("c1", "edited_j1.mp4", 3));
     expect(await screen.findByText(/saved to clip/i)).toBeInTheDocument();
     vi.unstubAllGlobals();
-  });
+  }, 15_000);
 
   it("preserves jobs for a clip whose poll transiently fails", async () => {
     let c2Calls = 0;

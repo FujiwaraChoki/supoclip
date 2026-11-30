@@ -28,6 +28,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-11-29
 
 - **Fixed:** Clip boundary review follows the configured clip-ranking model by default. ([#604](https://github.com/FujiwaraChoki/supoclip/pull/604))
+
 ## 2026-11-28
 
 - **New:** Creator can clip YouTube, Twitch and Kick streams while they're still live: paste the channel or live link, clip the newest 15 minutes to 2 hours, or keep clipping until the stream ends with a new batch of clips every 30 minutes. Each batch uses only its new minutes and can be stopped from the project. Rolling out gradually. ([#606](https://github.com/FujiwaraChoki/supoclip/pull/606))

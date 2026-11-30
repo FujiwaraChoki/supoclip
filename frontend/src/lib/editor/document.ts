@@ -195,6 +195,7 @@ export interface ExportJob {
   applied?: boolean;
   filename?: string;
   duration?: number;
+  applied_revision?: number | null;
 }
 export interface AIEditUsage {
   plan: string;
@@ -530,12 +531,8 @@ export function replaceCaptionGroup(doc: EditDocument, ids: string[], text: stri
     // A phrase may cross cut-out gaps, reordered segments, or duplicated segments.
     // Align the typed words in display order, then map each word back inside its source slot.
     const slotSources = ids.length !== words.length ? words : displayed;
-    const alignText =
-      ids.length !== words.length
-        ? normalizedInput.split(" ").filter(Boolean).slice(0, Math.max(words.length, Math.ceil(normalizedInput.split(" ").filter(Boolean).length / Math.max(1, ids.length / words.length)))).join(" ")
-        : text;
     const slots = slotSources.map((word, index) => ({ ...word, start: index, end: index + 1 }));
-    replacement = replaceWords(slots, alignText, slots.length).map(word => {
+    replacement = replaceWords(slots, text, slots.length).map(word => {
       const index = Math.min(slotSources.length - 1, Math.max(0, Math.floor((word.start + word.end) / 2)));
       const source = slotSources[index];
       const span = Math.max(0, source.end - source.start);

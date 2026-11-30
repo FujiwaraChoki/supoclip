@@ -747,6 +747,78 @@ class MediaStorage:
             self.upload_file(path, self.parse(self.editor_reference(directory, path.name)))
             self._stamp_editor_file(directory, self._editor_stamps(directory), path)
 
+    def copy_editor_media(
+        self,
+        old_directory: Path,
+        new_directory: Path,
+        *,
+        extra_names: tuple[str, ...] = (),
+    ) -> None:
+        """Carry a prepared session's media (and optional export files) to a new session prefix.
+
+        Works across local disk, single-bucket S3 (server-side copy_object), and replicated
+        dual-bucket S3 (download missing objects + upload_file so both buckets stay replicated).
+        """
+        import shutil
+        from .media_replication import ReplicatedMediaClient
+
+        old_directory = Path(old_directory)
+        new_directory = Path(new_directory)
+        new_directory.mkdir(parents=True, exist_ok=True)
+
+        local_only = ("layout.json", ".media-version", MATTE_VERSION_MARKER)
+        media_names = tuple(dict.fromkeys(("clean.mp4", "layout.mp4", "thumbnails.jpg", "matte.mp4", *extra_names)))
+
+        for name in (*local_only, *media_names):
+            src = old_directory / name
+            dst = new_directory / name
+            if src.is_file() and not dst.is_file():
+                shutil.copy2(src, dst)
+
+        if not self.enabled:
+            return
+
+        can_server_copy = (
+            not isinstance(self.client, ReplicatedMediaClient)
+            and hasattr(self.client, "copy_object")
+        )
+        with (new_directory / ".sync").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            stamps = self._editor_stamps(new_directory)
+            for name in media_names:
+                src_key = self.parse(self.editor_reference(old_directory, name))
+                dst_key = self.parse(self.editor_reference(new_directory, name))
+                local_dst = new_directory / name
+                required = name == "clean.mp4"
+                if can_server_copy:
+                    try:
+                        self.client.copy_object(
+                            Bucket=self.bucket,
+                            CopySource={"Bucket": self.bucket, "Key": src_key},
+                            Key=dst_key,
+                        )
+                        if local_dst.is_file():
+                            self._stamp_editor_file(new_directory, stamps, local_dst)
+                        continue
+                    except ClientError as exc:
+                        code = exc.response.get("Error", {}).get("Code")
+                        if code in {"404", "NoSuchKey", "NotFound"}:
+                            if local_dst.is_file():
+                                self.upload_file(local_dst, dst_key)
+                                self._stamp_editor_file(new_directory, stamps, local_dst)
+                            elif required:
+                                raise
+                            continue
+                        raise
+                # ReplicatedMediaClient (or clients without copy_object): ensure file is local, then upload_file
+                # so the replication ledger mirrors it to both primary and fallback buckets.
+                if not local_dst.is_file():
+                    downloaded = self._download(src_key, local_dst, optional=not required)
+                    if not downloaded:
+                        continue
+                self.upload_file(local_dst, dst_key)
+                self._stamp_editor_file(new_directory, stamps, local_dst)
+
     def restore_editor_media(self, directory: Path, *, has_layout=False, version: str | None = None,
                              matte_version: str | None = None):
         """Put the session's source video into this machine's scratch directory.

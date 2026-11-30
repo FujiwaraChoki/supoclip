@@ -84,7 +84,11 @@ interface Props {
   asset: EditorState;
   save: () => Promise<void>;
   /** Called once an export is saved back to a clip (updating its filename / published video). */
-  onClipApplied?: (clipId: string, filename: string) => void | Promise<void>;
+  onClipApplied?: (
+    clipId: string,
+    filename: string,
+    appliedRevision?: number | null,
+  ) => void | Promise<void>;
 }
 
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -138,7 +142,7 @@ export function ExportPanel({
   const userId = useSession().data?.user?.id;
   const [preset, setPreset] = useState("tiktok"),
     [mode, setMode] = useState("server"),
-    [applyToClip, setApplyToClip] = useState(true),
+    [applyToClip, setApplyToClip] = useState(false),
     [applyingJobId, setApplyingJobId] = useState<string | null>(null),
     [progress, setProgress] = useState<number | null>(null),
     [busy, setBusy] = useState(false),
@@ -240,7 +244,7 @@ export function ExportPanel({
           !notifiedApplied.current.has(job.id)
         ) {
           notifiedApplied.current.add(job.id);
-          void onClipAppliedRef.current?.(job.clipId, job.filename);
+          void onClipAppliedRef.current?.(job.clipId, job.filename, job.applied_revision ?? null);
         }
       }
     }
@@ -301,7 +305,8 @@ export function ExportPanel({
               basis: state.basis,
               preset,
               document: c.id === clip.id ? doc : state.draft.document,
-              apply_to_clip: applyToClip,
+              // Only overwrite the active clip when explicitly requested; batch exports never overwrite other clips.
+              apply_to_clip: !batch && applyToClip,
             },
             control.signal,
           );
@@ -363,28 +368,69 @@ export function ExportPanel({
       disabled: busy || !!refusal || !browserSupport?.supported,
     },
   ];
+  const applyControl = useRef<AbortController | null>(null);
+  useEffect(() => () => applyControl.current?.abort(), []);
   const applyJob = async (job: Job) => {
+    applyControl.current?.abort();
+    const control = new AbortController();
+    applyControl.current = control;
     setApplyingJobId(job.id);
     setError(null);
     try {
-      const result = await editorRequest<{ filename: string }>(
-        `${job.endpoint}/exports/${job.id}/apply`,
-        "POST",
-      );
+      const response = await editorRequest<{
+        id?: string;
+        status?: string;
+        applied?: boolean;
+        filename?: string;
+        applied_revision?: number | null;
+        error?: string;
+      }>(`${job.endpoint}/exports/${job.id}/apply`, "POST", undefined, control.signal);
+      let appliedFilename = response.filename;
+      let appliedRevision = response.applied_revision ?? null;
+      if (!response.applied && response.id) {
+        const startedAt = Date.now();
+        for (;;) {
+          control.signal.throwIfAborted();
+          const status = await editorRequest<{
+            status: string;
+            filename?: string;
+            applied_revision?: number | null;
+            error?: string;
+          }>(`${job.endpoint}/exports/${response.id}`, "GET", undefined, control.signal);
+          if (status.status === "failed" || status.status === "cancelled") {
+            throw new Error(status.error || "Could not save export to clip.");
+          }
+          if (status.status === "completed") {
+            appliedFilename = status.filename;
+            appliedRevision = status.applied_revision ?? null;
+            break;
+          }
+          if (Date.now() - startedAt > 600_000) {
+            throw new Error("Saving to clip is taking longer than expected. Refresh to check status.");
+          }
+          await abortableSleep(1500, control.signal);
+        }
+      }
+      if (!appliedFilename) throw new Error("Could not save export to clip.");
       notifiedApplied.current.add(job.id);
       setJobs((prev) =>
         prev.map((j) =>
           j.id === job.id && j.endpoint === job.endpoint
-            ? { ...j, applied: true, filename: result.filename }
+            ? { ...j, applied: true, filename: appliedFilename, applied_revision: appliedRevision }
             : j,
         ),
       );
-      await onClipAppliedRef.current?.(job.clipId, result.filename);
+      await onClipAppliedRef.current?.(job.clipId, appliedFilename, appliedRevision);
       toast.success(t("export.clipSaved"));
     } catch (e) {
-      setError(editorMessage(t, (e as Error).message));
+      if (!control.signal.aborted) {
+        setError(editorMessage(t, (e as Error).message));
+      }
     } finally {
-      setApplyingJobId(null);
+      if (applyControl.current === control) {
+        applyControl.current = null;
+        setApplyingJobId(null);
+      }
     }
   };
   return (

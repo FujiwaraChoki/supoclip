@@ -263,6 +263,9 @@ class EditorStore:
         new_filename: str,
         *,
         applied_revision: int | None = None,
+        previous_basis: str | None = None,
+        source_ranges: list | None = None,
+        source_offsets: list[float] | None = None,
     ) -> bool:
         """Carry a ready session forward when an editor render updates the clip's file."""
         async with self._session() as db:
@@ -275,6 +278,14 @@ class EditorStore:
             asset = dict(_json(row["asset"]) or {})
             if applied_revision is not None:
                 asset["appliedRevision"] = int(applied_revision)
+            if previous_basis:
+                prev = [b for b in (asset.get("previousBases") or []) if isinstance(b, str) and b != previous_basis]
+                prev.append(previous_basis)
+                asset["previousBases"] = prev[-5:]
+            if source_ranges is not None and "sourceRanges" not in asset:
+                asset["sourceRanges"] = source_ranges
+            if source_offsets is not None and "sourceOffsets" not in asset:
+                asset["sourceOffsets"] = source_offsets
             await db.execute(text("""
                 INSERT INTO editor_sessions (
                     id, task_id, clip_id, filename, asset, draft, draft_revision, original, draft_backup
@@ -304,31 +315,42 @@ class EditorStore:
             await db.commit()
         return True
 
+    async def migrate_jobs(self, old_key: str, new_key: str, *, db=None) -> int:
+        """Move export/apply job rows from ``old_key`` to ``new_key`` so polling stays valid after filename updates."""
+        query = text("UPDATE editor_jobs SET session_id = :new_key WHERE session_id = :old_key")
+        params = {"old_key": old_key, "new_key": new_key}
+        if db is not None:
+            result = await db.execute(query, params)
+            return int(result.rowcount or 0)
+        async with self._session() as own_db:
+            result = await own_db.execute(query, params)
+            await own_db.commit()
+            return int(result.rowcount or 0)
+
     async def unapplied_clip_ids(self, task_id: str, clip_filenames: dict[str, str]) -> set[str]:
         """Clip IDs whose active studio session has saved edits not yet applied to the clip video."""
         if not clip_filenames:
             return set()
         async with self._session() as db:
             rows = (await db.execute(text("""
-                SELECT clip_id, filename, draft, original, draft_revision, asset
+                SELECT clip_id, filename
                 FROM editor_sessions
-                WHERE task_id = :task_id AND asset->>'status' = 'ready'
+                WHERE task_id = :task_id
+                  AND asset->>'status' = 'ready'
+                  AND draft IS NOT NULL
+                  AND original IS NOT NULL
+                  AND (
+                    (asset->>'appliedRevision' IS NOT NULL
+                     AND (asset->>'appliedRevision')::int <> draft_revision)
+                    OR (asset->>'appliedRevision' IS NULL
+                        AND draft IS DISTINCT FROM original)
+                  )
             """), {"task_id": task_id})).mappings().all()
-        unapplied: set[str] = set()
-        for row in rows:
-            cid = row["clip_id"]
-            if clip_filenames.get(cid) != row["filename"]:
-                continue
-            draft = _json(row["draft"])
-            original = _json(row["original"])
-            asset = _json(row["asset"]) or {}
-            if draft is None or original is None or draft == original:
-                continue
-            applied_rev = asset.get("appliedRevision")
-            if applied_rev is not None and int(applied_rev) == int(row["draft_revision"] or 0):
-                continue
-            unapplied.add(cid)
-        return unapplied
+        return {
+            row["clip_id"]
+            for row in rows
+            if clip_filenames.get(row["clip_id"]) == row["filename"]
+        }
 
     async def create_job(self, key: str, job_id: str, kind: str, request: dict, *, limit: int = MAX_ACTIVE_JOBS) -> bool:
         """False when the session is no longer ready or already has ``limit`` jobs queued or rendering."""
@@ -384,7 +406,7 @@ class EditorStore:
         async with self._session() as db:
             rows = (await db.execute(text("""
                 SELECT id, status, progress, error, result FROM editor_jobs
-                WHERE session_id = :key ORDER BY created_at DESC, id LIMIT :limit
+                WHERE session_id = :key AND kind <> 'apply' ORDER BY created_at DESC, id LIMIT :limit
             """), {"key": key, "limit": limit})).mappings().all()
         return [present_job(row) for row in rows]
 
