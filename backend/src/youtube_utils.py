@@ -1,3 +1,4 @@
+import pathlib
 """
 Utility functions for YouTube-related operations.
 Optimized for free yt-dlp downloads with optional Apify fallback.
@@ -71,6 +72,7 @@ class YouTubeDownloader:
         output_path = self.temp_dir / f"{video_id}.%(ext)s"
 
         opts = {
+            "cookiefile": "/app/cookies.txt",
             "outtmpl": str(output_path),
             # Cap at 1080p. Vertical clips are 1080x1920, and a 4K source
             # multiplies bandwidth without improving the export.
@@ -112,6 +114,7 @@ class YouTubeDownloader:
 
 def _build_info_options(task_id: Optional[str] = None) -> Dict[str, Any]:
     ydl_opts = {
+        "cookiefile": "/app/cookies.txt",
         "quiet": True,
         "no_warnings": True,
         "extractaudio": False,
@@ -135,6 +138,7 @@ def _build_info_options(task_id: Optional[str] = None) -> Dict[str, Any]:
         ydl_opts.update(base_proxy_params(task_id))
         ydl_opts["skip_download"] = True
         ydl_opts["quiet"] = True
+    ydl_opts["cookiefile"] = "/app/cookies.txt"
     return ydl_opts
 
 
@@ -338,6 +342,7 @@ def _fetch_video_info_with_ytdlp(
             ydl_opts["_youtube_deadline"] = deadline
             info = extract_video_info(url, ydl_opts)
         else:
+            ydl_opts["cookiefile"] = "/app/cookies.txt"
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
 
@@ -604,6 +609,8 @@ def download_youtube_video_with_apify(
     video_id: str,
     quality: Optional[str] = None,
 ) -> Path:
+    # SKIP_APIFY
+    return None
     config = get_config()
     downloader = YouTubeDownloader()
     quality = _resolve_apify_quality(url, quality)
@@ -652,6 +659,7 @@ def _download_youtube_video_with_ytdlp(
                 video_id, int(quality) if quality else None
             )
 
+            ydl_opts["cookiefile"] = "/app/cookies.txt"
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([url])
 
@@ -781,6 +789,23 @@ def download_youtube_video(
 
     downloader = YouTubeDownloader()
     _remove_cached_downloads(downloader.temp_dir, video_id)
+    # DIRECT_YTDLP_COOKIE_BYPASS
+    try:
+        import subprocess
+        out_path = pathlib.Path(downloader.temp_dir) / f"{video_id}.mp4"
+        cmd = [
+            "yt-dlp", "--cookies", "/app/cookies.txt",
+            "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*+ba/b",
+            "--merge-output-format", "mp4",
+            "-o", str(out_path), url,
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode == 0 and out_path.exists() and out_path.stat().st_size > 0:
+            logger.info("Direct yt-dlp cookie download succeeded: %s", out_path)
+            return out_path
+        logger.warning("Direct yt-dlp failed (rc=%s): %s", res.returncode, res.stderr[-300:])
+    except Exception as _e:
+        logger.warning("Direct yt-dlp exception: %s", _e)
 
     config = get_config()
     job_budget = budget or ByteBudget(getattr(config, "youtube_download_max_bytes", 2_000_000_000))
