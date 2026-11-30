@@ -24,7 +24,7 @@ describe("/api/tasks", () => {
   it("returns 401 when unauthenticated", async () => {
     vi.mocked(getServerSession).mockResolvedValue(null);
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/tasks"));
 
     expect(response.status).toBe(401);
   });
@@ -44,7 +44,7 @@ describe("/api/tasks", () => {
       }),
     );
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/tasks"));
 
     expect(fetchBackend).toHaveBeenCalledWith(
       "/tasks/",
@@ -55,5 +55,18 @@ describe("/api/tasks", () => {
     );
     expect(response.headers.get("x-trace-id")).toBe("trace-1");
     await expect(response.json()).resolves.toEqual({ tasks: [] });
+  });
+
+  it("forwards only valid paging parameters", async () => {
+    vi.mocked(getServerSession).mockResolvedValue({ user: { id: "user-1" } } as never);
+    vi.mocked(fetchBackend).mockResolvedValue(Response.json({ tasks: [] }));
+
+    await GET(new Request("http://localhost/api/tasks?limit=50&offset=100&team_id=x"));
+    await GET(new Request("http://localhost/api/tasks?limit=-1&offset=abc"));
+
+    expect(vi.mocked(fetchBackend).mock.calls.map(([path]) => path)).toEqual([
+      "/tasks/?limit=50&offset=100",
+      "/tasks/",
+    ]);
   });
 });
