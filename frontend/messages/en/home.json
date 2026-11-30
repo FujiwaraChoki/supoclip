@@ -534,5 +534,26 @@
   "creatorTag": "Creator",
   "agentLapsed": "Your Agent chats are saved.",
   "agentTrialEnded": "You've used your free Agent messages.",
-  "agentBackWithCreator": "Keep going with Creator"
+  "agentBackWithCreator": "Keep going with Creator",
+  "livePanel": {
+    "title": "{channel} is live",
+    "elapsed": "live for {time}",
+    "windowLabel": "Clip the last",
+    "minutes": "{count, plural, one {# minute} other {# minutes}}",
+    "hours": "{count, plural, one {# hour} other {# hours}}",
+    "wholeStream": "Everything so far",
+    "follow": "Keep clipping until it ends",
+    "locked": "Clipping live streams is part of the Creator plan.",
+    "seeCreator": "See Creator",
+    "submitOnce": "Clip last {duration}",
+    "submitAll": "Clip everything so far",
+    "submitFollow": "Start live clipping",
+    "tooNew": "This stream just started. Try again in a minute.",
+    "platforms": {
+      "youtube": "This YouTube stream",
+      "twitch": "This Twitch stream",
+      "kick": "This Kick stream"
+    }
+  },
+  "liveHint": "Streaming right now? Paste your channel link to clip it while it's live."
 }

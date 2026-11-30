@@ -534,5 +534,26 @@
   "creatorTag": "Creator",
   "agentLapsed": "Obrolan Agent-mu tersimpan.",
   "agentTrialEnded": "Pesan Agent gratismu sudah habis.",
-  "agentBackWithCreator": "Lanjutkan dengan Creator"
+  "agentBackWithCreator": "Lanjutkan dengan Creator",
+  "livePanel": {
+    "title": "{channel} sedang live",
+    "elapsed": "sudah live {time}",
+    "windowLabel": "Klip terakhir",
+    "minutes": "{count, plural, other {# menit}}",
+    "hours": "{count, plural, other {# jam}}",
+    "wholeStream": "Semua sejauh ini",
+    "follow": "Terus klip sampai selesai",
+    "locked": "Mengklip livestream adalah bagian dari paket Creator.",
+    "seeCreator": "Lihat Creator",
+    "submitOnce": "Klip {duration} terakhir",
+    "submitAll": "Klip semua sejauh ini",
+    "submitFollow": "Mulai klip live",
+    "tooNew": "Stream ini baru mulai. Coba lagi sebentar lagi.",
+    "platforms": {
+      "youtube": "Stream YouTube ini",
+      "twitch": "Stream Twitch ini",
+      "kick": "Stream Kick ini"
+    }
+  },
+  "liveHint": "Sedang live? Tempel tautan channel-mu untuk mengklipnya selagi live."
 }
