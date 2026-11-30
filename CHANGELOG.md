@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-30
 
+- **Fixed:** The library shows every generation, not just the newest 50. It loads 50 at a time with a **Load more** button at the bottom, and the header counts all of them. ([#622](https://github.com/FujiwaraChoki/supoclip/pull/622))
 - **Improved:** Accounts can process three videos at once (up from two), and team workspaces four, so fewer videos wait in the queue. ([#593](https://github.com/FujiwaraChoki/supoclip/pull/593))
 - **Fixed:** New clips start promptly even when a connection between our servers stops answering. Before, the worker could wait several minutes on one silent connection before it picked up the next video, so clips sat in the queue. It now gives up on that connection after 20 seconds, reconnects and carries on, and a video it was about to start is never lost or made twice. ([#592](https://github.com/FujiwaraChoki/supoclip/pull/592))
 - **Fixed:** Extra rendering capacity now comes online during busy periods even while our main render server is briefly unresponsive, instead of being turned away and paused for half an hour, so clips wait less in the queue. ([#596](https://github.com/FujiwaraChoki/supoclip/pull/596))
