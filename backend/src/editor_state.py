@@ -393,6 +393,35 @@ class EditorStore:
             return None
         return {**present_job(row), "kind": row["kind"], "request": _json(row["request"]) or {}}
 
+    async def job_with_request_for_clip(self, task_id: str, clip_id: str, job_id: str) -> dict | None:
+        """Look up a job across sessions belonging to ``(task_id, clip_id)`` (survives filename migration)."""
+        async with self._session() as db:
+            row = (await db.execute(text("""
+                SELECT j.id, j.session_id, j.kind, j.status, j.progress, j.error, j.result, j.request
+                FROM editor_jobs j
+                JOIN editor_sessions s ON s.id = j.session_id
+                WHERE j.id = :id AND s.task_id = :task_id AND s.clip_id = :clip_id
+            """), {"id": job_id, "task_id": task_id, "clip_id": clip_id})).mappings().first()
+        if not row:
+            return None
+        return {
+            **present_job(row),
+            "session_id": row["session_id"],
+            "kind": row["kind"],
+            "request": _json(row["request"]) or {},
+        }
+
+    async def job_session(self, job_id: str) -> dict | None:
+        """Return the current session id and filename owning ``job_id``."""
+        async with self._session() as db:
+            row = (await db.execute(text("""
+                SELECT j.session_id, s.filename
+                FROM editor_jobs j
+                JOIN editor_sessions s ON s.id = j.session_id
+                WHERE j.id = :id
+            """), {"id": job_id})).mappings().first()
+        return {"session_id": row["session_id"], "filename": row["filename"]} if row else None
+
     async def update_job_result(self, key: str, job_id: str, result: dict) -> bool:
         async with self._session() as db:
             updated = (await db.execute(text("""

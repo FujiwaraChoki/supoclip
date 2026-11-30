@@ -1080,7 +1080,9 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 raise EditorPrepareError(SOURCE_INCOMPLETE)
             metadata["mediaVersion"] = uuid.uuid4().hex
             metadata["expectedDuration"] = round(expected, 3)
-            metadata["sourceRanges"] = [[round(float(a), 6), round(float(b), 6)] for a, b in local_ranges]
+            # Store original-video source ranges (not partial-download local_ranges) so subsequent
+            # saves slice from the original video timeline matching sourceOffsets and clip sidecars.
+            metadata["sourceRanges"] = [[round(float(a), 6), round(float(b), 6)] for a, b in ranges]
             if source_offsets is not None:
                 metadata["sourceOffsets"] = [round(float(o), 6) for o in source_offsets]
             if (directory / "layout.mp4").exists():
@@ -1416,11 +1418,18 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
     job = await claim_job(task_id, clip_id, filename, job_id)
     if job is None:
         return
-    key = editor_key(task_id, clip_id, filename)
-    directory = editor_dir(get_config().temp_dir, task_id, clip_id, filename)
     store = get_store()
     storage = MediaStorage()
+    temp_dir = get_config().temp_dir
+    key = editor_key(task_id, clip_id, filename)
+    if job.get("session_id") and job["session_id"] != key:
+        moved = await store.job_session(job_id)
+        if moved:
+            key = moved["session_id"]
+            filename = moved["filename"]
+    directory = editor_dir(temp_dir, task_id, clip_id, filename)
     output = directory / f"export-{job_id}.mp4"
+    persist_dir = directory
     closed = False
     applied_result: dict | None = None
     try:
@@ -1461,7 +1470,16 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                 fx_level, applied_warp = fx_render_outcome(outcome)
                 job_result["fx_outcome"] = {"level": fx_level, "applied_warp": applied_warp}
             await cap_export_for_plan(task_id, output)
-            await run_in_thread(storage.persist_editor_export, directory, job_id)
+            # If another Save clip migrated this job to a newer session while we rendered,
+            # persist the export file under the session that currently owns this job row.
+            current_owner = await store.job_session(job_id)
+            if current_owner and current_owner["filename"] != filename:
+                import shutil
+
+                persist_dir = editor_dir(temp_dir, task_id, clip_id, current_owner["filename"])
+                persist_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(output, persist_dir / output.name)
+            await run_in_thread(storage.persist_editor_export, persist_dir, job_id)
             if apply_to_clip:
                 if render.stop.is_set():
                     raise InterruptedError()
@@ -1485,19 +1503,29 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
         if not finished and applied_result is None and storage.enabled:
             # Cancelled or timed out while the file uploaded. Nothing links to it.
             async with AsyncSessionLocal() as db:
-                await queue_delete(db, storage.editor_reference(directory, output.name))
+                await queue_delete(db, storage.editor_reference(persist_dir, output.name))
                 await db.commit()
     except InterruptedError:
         closed = True
         if applied_result is not None:
-            await store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+            try:
+                await asyncio.shield(
+                    store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+                )
+            except BaseException:
+                logging.getLogger(__name__).warning("Could not close applied export job %s", job_id, exc_info=True)
         else:
             await store.finish_job(job_id, job["claim"], "cancelled")
     except Exception:
         closed = True
         if applied_result is not None:
             logging.getLogger(__name__).warning("Post-commit error finishing applied export %s", job_id, exc_info=True)
-            await store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+            try:
+                await asyncio.shield(
+                    store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+                )
+            except BaseException:
+                logging.getLogger(__name__).warning("Could not close applied export job %s", job_id, exc_info=True)
         else:
             logging.getLogger(__name__).exception("Editor export failed")
             await store.finish_job(
@@ -1506,12 +1534,19 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
     finally:
         if not closed:
             if applied_result is not None:
-                await store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+                try:
+                    await asyncio.shield(
+                        store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+                    )
+                except BaseException:
+                    logging.getLogger(__name__).warning("Could not close applied export job %s", job_id, exc_info=True)
             else:
                 await release_job(job)
         if storage.enabled:
             # The download comes from object storage; this copy was scratch.
             output.unlink(missing_ok=True)
+            if persist_dir != directory:
+                (persist_dir / output.name).unlink(missing_ok=True)
 
 
 @media_work
@@ -1533,7 +1568,7 @@ async def apply_editor_export(
     closed = False
     applied_result: dict | None = None
     try:
-        source_job = await store.job_with_request(key, source_job_id)
+        source_job = await store.job_with_request_for_clip(task_id, clip_id, source_job_id)
         if source_job is None or source_job["status"] != "completed":
             raise ValueError("Export is not available to apply")
         if source_job.get("applied") and source_job.get("filename"):
@@ -1589,13 +1624,23 @@ async def apply_editor_export(
     except InterruptedError:
         closed = True
         if applied_result is not None:
-            await store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+            try:
+                await asyncio.shield(
+                    store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+                )
+            except BaseException:
+                logging.getLogger(__name__).warning("Could not close apply job %s", apply_job_id, exc_info=True)
         else:
             await store.finish_job(apply_job_id, job["claim"], "cancelled")
     except Exception as exc:
         closed = True
         if applied_result is not None:
-            await store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+            try:
+                await asyncio.shield(
+                    store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+                )
+            except BaseException:
+                logging.getLogger(__name__).warning("Could not close apply job %s", apply_job_id, exc_info=True)
         else:
             logging.getLogger(__name__).exception("Applying editor export failed")
             await store.finish_job(
@@ -1607,7 +1652,12 @@ async def apply_editor_export(
     finally:
         if not closed:
             if applied_result is not None:
-                await store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+                try:
+                    await asyncio.shield(
+                        store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+                    )
+                except BaseException:
+                    logging.getLogger(__name__).warning("Could not close apply job %s", apply_job_id, exc_info=True)
             else:
                 await release_job(job)
         if downloaded_scratch and storage.enabled:

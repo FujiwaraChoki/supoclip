@@ -217,6 +217,16 @@ describe("useEditor stableStringify and adoptBasis", () => {
     });
     expect(result.current.asset?.basis).toBe("edited_v2.mp4");
     expect(result.current.hasUnappliedEdits).toBe(false);
+
+    // Legacy export (null appliedRevision) still marks the current revision applied.
+    act(() => {
+      result.current.adoptBasis("edited_legacy.mp4", 1);
+    });
+    expect(result.current.hasUnappliedEdits).toBe(true);
+    act(() => {
+      result.current.adoptBasis("edited_legacy2.mp4", null);
+    });
+    expect(result.current.hasUnappliedEdits).toBe(false);
     vi.unstubAllGlobals();
   });
 });

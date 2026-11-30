@@ -776,6 +776,12 @@ class MediaStorage:
                 shutil.copy2(src, dst)
 
         if not self.enabled:
+            if self.bucket:
+                for name in media_names:
+                    local_dst = new_directory / name
+                    if not local_dst.is_file():
+                        src_key = self.parse(self.editor_reference(old_directory, name))
+                        self._download(src_key, local_dst, optional=(name != "clean.mp4"))
             return
 
         can_server_copy = (

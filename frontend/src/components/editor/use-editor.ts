@@ -371,7 +371,8 @@ export function useEditor(endpoint: string) {
       const next: EditorState = {
         ...current,
         basis: newBasis,
-        appliedRevision: typeof appliedRevision === "number" ? appliedRevision : current.appliedRevision,
+        appliedRevision:
+          typeof appliedRevision === "number" ? appliedRevision : revision.current,
       };
       assetRef.current = next;
       if (mounted.current) {

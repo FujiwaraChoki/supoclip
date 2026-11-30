@@ -206,6 +206,29 @@ class MemoryEditorStore:
             return None
         return {**present_job(job), "kind": job["kind"], "request": copy.deepcopy(job.get("request") or {})}
 
+    async def job_with_request_for_clip(self, task_id, clip_id, job_id):
+        job = self.jobs_by_id.get(job_id)
+        if not job:
+            return None
+        session = self.sessions.get(job["session_id"])
+        if not session or session["task_id"] != task_id or session["clip_id"] != clip_id:
+            return None
+        return {
+            **present_job(job),
+            "session_id": job["session_id"],
+            "kind": job["kind"],
+            "request": copy.deepcopy(job.get("request") or {}),
+        }
+
+    async def job_session(self, job_id):
+        job = self.jobs_by_id.get(job_id)
+        if not job:
+            return None
+        session = self.sessions.get(job["session_id"])
+        if not session:
+            return None
+        return {"session_id": job["session_id"], "filename": session["filename"]}
+
     async def update_job_result(self, key, job_id, result):
         job = self.jobs_by_id.get(job_id)
         if not job or job["session_id"] != key or job["status"] != "completed":

@@ -559,3 +559,249 @@ async def test_unapplied_clip_ids_flags_restore_to_original_after_apply(editor_s
     # Now user restores original (rev 2 != appliedRevision 1): still unapplied!
     await editor_store.save_draft(key, original, 1)
     assert await editor_store.unapplied_clip_ids("task-1", {"clip-1": "edited_1.mp4"}) == {"clip-1"}
+
+
+async def test_prepare_editor_partial_download_stores_original_source_ranges(tmp_path, monkeypatch, editor_store):
+    """H1 regression: prepare_editor on a partial YouTube download must record original-video
+    sourceRanges (not local_ranges), so Save clip writes original-video source_map ranges."""
+    task = {
+        "id": "task-partial",
+        "user_id": "owner-1",
+        "source_url": "https://youtube.com/watch?v=abc123",
+        "source_type": "youtube",
+        "processing_mode": "standard",
+        "source_duration_seconds": 3600.0,
+    }
+    clip_path = tmp_path / "clips" / "clip_partial.mp4"
+    clip_path.parent.mkdir(parents=True, exist_ok=True)
+    clip_path.write_bytes(b"clip")
+    clip = {
+        "id": "clip-partial",
+        "task_id": "task-partial",
+        "filename": "clip_partial.mp4",
+        "file_path": str(clip_path),
+        "start_time": "20:03",
+        "end_time": "20:18",
+        "duration": 15.0,
+        "text": "Hello world",
+    }
+    original_ranges = [(1203.0, 1218.0)]
+    local_ranges = [(3.0, 18.0)]  # Partial proxy download starts at 1200s!
+    partial_source = tmp_path / "partial_source.mp4"
+    partial_source.write_bytes(b"source")
+
+    class FakeTaskService:
+        def __init__(self, db):
+            self.config = SimpleNamespace(default_processing_mode="standard", temp_dir=str(tmp_path))
+            self.task_repo = SimpleNamespace(get_task_by_id=AsyncMock(return_value=task))
+            self.clip_repo = SimpleNamespace(get_clip_by_id=AsyncMock(return_value=clip))
+            self.cache_repo = SimpleNamespace(get_cache=AsyncMock(return_value=None))
+
+        def _get_clip_source_ranges(self, c):
+            return list(original_ranges)
+
+        async def _media_limits(self, user_id, team_id=None):
+            return "1080p", 1080
+
+        def _build_cache_key(self, *a):
+            return "cache-key"
+
+        async def _load_task_source_settings(self, tid):
+            return {"output_format": "original"}
+
+        def _cleanup_source_video(self, *a):
+            pass
+
+    class _DbCtx:
+        async def __aenter__(self):
+            return SimpleNamespace(close=AsyncMock())
+
+        async def __aexit__(self, *args):
+            return False
+
+    class FakeStorage:
+        enabled = False
+        bucket = ""
+
+        def local_path(self, path, metadata_only=False):
+            return Path(path)
+
+        def publish_editor_media(self, directory):
+            pass
+
+        def save_source_metadata(self, source):
+            pass
+
+    def fake_create_clip(src, start, end, out, **kw):
+        Path(out).write_bytes(b"clean")
+        return True
+
+    monkeypatch.setattr("src.database.AsyncSessionLocal", lambda: _DbCtx())
+    monkeypatch.setattr("src.services.task_service.TaskService", FakeTaskService)
+    monkeypatch.setattr("src.config.get_config", lambda: SimpleNamespace(temp_dir=str(tmp_path)))
+    monkeypatch.setattr(editor_service, "MediaStorage", FakeStorage)
+    monkeypatch.setattr(
+        editor_service,
+        "_editor_source",
+        AsyncMock(return_value=(partial_source, None, local_ranges)),
+    )
+    monkeypatch.setattr("src.video_utils.create_optimized_clip", fake_create_clip)
+    monkeypatch.setattr(
+        editor_service,
+        "make_assets",
+        lambda d: {"status": "ready", "duration": 15.0, "width": 1080, "height": 1920, "fps": 30.0},
+    )
+    monkeypatch.setattr("src.video_utils.load_cached_transcript_data", lambda s: None)
+    monkeypatch.setattr(editor_service, "range_transcript", AsyncMock(return_value=None))
+    monkeypatch.setattr("src.clip_source_map.load_clip_caption_settings", lambda p: {})
+    monkeypatch.setattr("src.clip_source_map.load_clip_broll", lambda p: None)
+    monkeypatch.setattr("src.clip_source_map.load_clip_edit_fx", lambda p: None)
+
+    await editor_service.prepare_editor({}, "task-partial", "clip-partial", "clip_partial.mp4")
+
+    key = editor_key("task-partial", "clip-partial", "clip_partial.mp4")
+    state = await editor_store.load(key)
+    assert state is not None
+    assert state["asset"]["status"] == "ready"
+    # Must store original-video coordinates (1203..1218), NOT partial-file local_ranges (3..18)!
+    assert state["asset"]["sourceRanges"] == [[1203.0, 1218.0]]
+
+    # Saving a trimmed segment [2.0, 10.0] of the clip must map to [1205.0, 1213.0] in the original video.
+    edited = _sample_doc(segments=[{"id": "s1", "start": 2.0, "end": 10.0}])
+    directory = editor_dir(str(tmp_path), "task-partial", "clip-partial", "clip_partial.mp4")
+    rendered = directory / "export-partial.mp4"
+    rendered.write_bytes(b"rendered-partial")
+
+    updated_calls: list[dict] = []
+    published_files: list = []
+    copied_media: list = []
+    fake_apply_storage = _install_fake_apply_runtime(
+        tmp_path, monkeypatch, clip, updated_calls, published_files, copied_media
+    )
+    applied = await editor_service.apply_rendered_export_to_clip(
+        "task-partial",
+        "clip-partial",
+        "clip_partial.mp4",
+        directory,
+        rendered,
+        EditDocument.model_validate(edited),
+        applied_revision=1,
+        storage=fake_apply_storage,
+    )
+    saved_ranges = load_clip_source_ranges(Path(updated_calls[-1]["file_path"]))
+    assert saved_ranges == [(1205.0, 1213.0)]
+    assert applied["filename"] == clip["filename"]
+
+
+async def test_concurrent_export_persists_to_migrated_session_prefix(api_client, monkeypatch):
+    """M-a: if a Save clip migrates the session while another export is rendering,
+    the concurrent export persists its file under the new session directory so /file succeeds."""
+    http, service, clip, doc, directory, store, tmp_path = api_client
+    old_filename = clip["filename"]
+    old_key = editor_key("task-1", "clip-1", old_filename)
+    (directory / "clean.mp4").write_bytes(b"clean")
+
+    # Queue an independent download export (apply_to_clip=False).
+    job_id = "c" * 32
+    created = await store.create_job(
+        old_key,
+        job_id,
+        "export",
+        {"preset": "tiktok", "document": doc, "apply_to_clip": False, "draft_revision": 0},
+    )
+    assert created
+
+    new_filename = "edited_migrated.mp4"
+    new_key = editor_key("task-1", "clip-1", new_filename)
+    persisted_dirs: list[Path] = []
+
+    class FakeStorage:
+        enabled = False
+        bucket = ""
+
+        def persist_editor_export(self, d, jid):
+            persisted_dirs.append(Path(d))
+
+    class FakeTaskService:
+        def __init__(self, db):
+            self.clip_repo = SimpleNamespace(get_clip_by_id=AsyncMock(return_value=dict(clip)))
+
+    class _DbCtx:
+        async def __aenter__(self):
+            return SimpleNamespace(commit=AsyncMock())
+
+        async def __aexit__(self, *args):
+            return False
+
+    def fake_render(d, jid, document, preset, broll, **kw):
+        (Path(d) / f"export-{jid}.mp4").write_bytes(b"concurrent-mp4")
+        # Simulate another Save clip committing and migrating the session mid-render!
+        store.sessions[new_key] = {**store.sessions[old_key], "filename": new_filename}
+        store.jobs_by_id[jid]["session_id"] = new_key
+        clip["filename"] = new_filename
+        return None
+
+    monkeypatch.setattr("src.database.AsyncSessionLocal", lambda: _DbCtx())
+    monkeypatch.setattr("src.services.task_service.TaskService", FakeTaskService)
+    monkeypatch.setattr("src.config.get_config", lambda: SimpleNamespace(temp_dir=str(tmp_path)))
+    monkeypatch.setattr(editor_service, "MediaStorage", FakeStorage)
+    monkeypatch.setattr(editor_service, "restore_session_media", AsyncMock())
+    monkeypatch.setattr(editor_service, "document_footage", AsyncMock(return_value={}))
+    monkeypatch.setattr(editor_service, "render_document", fake_render)
+    monkeypatch.setattr(editor_service, "cap_export_for_plan", AsyncMock())
+
+    await editor_service.export_editor({}, "task-1", "clip-1", old_filename, job_id)
+
+    new_dir = editor_dir(str(tmp_path), "task-1", "clip-1", new_filename)
+    assert persisted_dirs == [new_dir]
+    assert (new_dir / f"export-{job_id}.mp4").read_bytes() == b"concurrent-mp4"
+
+    file_resp = await http.get(f"/tasks/task-1/clips/clip-1/editor/exports/{job_id}/file")
+    assert file_resp.status_code == 200
+    assert file_resp.content == b"concurrent-mp4"
+
+
+async def test_duplicate_apply_job_succeeds_idempotently_after_migration(api_client, monkeypatch):
+    """M-b: a second apply_editor_export for an already-applied export finds the migrated
+    source job by (task_id, clip_id, job_id) and completes idempotently instead of failing."""
+    http, service, clip, doc, directory, store, tmp_path = api_client
+    old_filename = clip["filename"]
+    old_key = editor_key("task-1", "clip-1", old_filename)
+    (directory / "clean.mp4").write_bytes(b"clean")
+
+    # Source export completed under old_key.
+    await store.create_job(
+        old_key,
+        "src-exp-1",
+        "export",
+        {"preset": "tiktok", "document": doc, "apply_to_clip": False, "draft_revision": 0},
+    )
+    started = await store.start_job("src-exp-1")
+    assert started is not None
+    (directory / "export-src-exp-1.mp4").write_bytes(b"exported-video")
+    await store.finish_job("src-exp-1", started["claim"], "completed", result={"draft_revision": 0})
+
+    # Two apply jobs queued before either runs (double-click / race).
+    assert await store.create_job(old_key, "apply-job-1", "apply", {"source_job_id": "src-exp-1"})
+    assert await store.create_job(old_key, "apply-job-2", "apply", {"source_job_id": "src-exp-1"})
+
+    updated_calls: list[dict] = []
+    published_files: list = []
+    copied_media: list = []
+    _install_fake_apply_runtime(tmp_path, monkeypatch, clip, updated_calls, published_files, copied_media)
+
+    await editor_service.apply_editor_export({}, "task-1", "clip-1", old_filename, "src-exp-1", "apply-job-1")
+    first_filename = clip["filename"]
+    assert first_filename != old_filename
+    assert len(updated_calls) == 1
+
+    # Second apply job runs after src-exp-1 was already migrated and marked applied.
+    await editor_service.apply_editor_export({}, "task-1", "clip-1", old_filename, "src-exp-1", "apply-job-2")
+    assert len(updated_calls) == 1  # Did not re-apply!
+
+    new_key = editor_key("task-1", "clip-1", first_filename)
+    job2 = await store.job(new_key, "apply-job-2")
+    assert job2 is not None
+    assert job2["status"] == "completed"
+    assert job2["applied"] is True
+    assert job2["filename"] == first_filename
