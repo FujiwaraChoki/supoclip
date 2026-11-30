@@ -574,7 +574,12 @@
       "youtube": "Stream YouTube ini",
       "twitch": "Stream Twitch ini",
       "kick": "Stream Kick ini"
-    }
+    },
+    "upsellBody": "{plan} memotong siaran saat masih live: 15 menit hingga 2 jam terakhir, atau terus memotong sampai siaran selesai.",
+    "upgradeLive": "Upgrade ke {plan} untuk memotong {channel} secara live",
+    "pastBroadcasts": "Atau potong siaran sebelumnya",
+    "prorated": "Beralih ke {plan} dikenakan {amount} untuk sisa periode tagihan ini. Kamu mengonfirmasinya di halaman berikutnya.",
+    "checkoutFailed": "Checkout tidak terbuka. Coba lagi sebentar lagi."
   },
   "liveHint": "Sedang live? Tempel tautan channel-mu untuk mengklipnya selagi live.",
   "resume": {
@@ -586,6 +591,7 @@
     "readyUpload": "Tambahkan {file} lagi untuk memotong semuanya.",
     "pendingTitle": "Upgrade-mu masih diproses",
     "pendingBody": "Stripe belum mengonfirmasinya. Muat ulang halaman ini sebentar lagi.",
-    "dismiss": "Tutup"
+    "dismiss": "Tutup",
+    "readyLive": "Tautan siaranmu sudah kembali di kotak. Pilih berapa banyak yang dipotong lalu tekan Buat."
   }
 }

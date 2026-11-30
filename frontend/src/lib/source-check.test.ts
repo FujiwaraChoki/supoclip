@@ -1,6 +1,7 @@
 import {
   checkableLink,
   fetchSourceCheck,
+  isLiveOnlyLink,
   lengthProblemForError,
   liveChannelVideosUrl,
   rangeOfferForCheck,
@@ -30,11 +31,25 @@ describe("checkableLink", () => {
   it.each([
     "",
     "not a link",
-    "https://www.twitch.tv/somechannel",
     "https://example.com/video.mp4",
     "https://youtu.be/abcdefghijk make a series",
   ])("leaves %s alone", (url) => {
     expect(checkableLink(url)).toBe(false);
+  });
+});
+
+describe("live links", () => {
+  const live = ["https://www.twitch.tv/somechannel", "https://kick.com/some-channel", "https://www.youtube.com/@somechannel/live"];
+
+  it.each(live)("checks %s only with live clipping on", (url) => {
+    expect(isLiveOnlyLink(url)).toBe(true);
+    expect(checkableLink(url)).toBe(false);
+    expect(checkableLink(url, { live: true })).toBe(true);
+  });
+
+  it("keeps checking recordings either way", () => {
+    expect(isLiveOnlyLink("https://www.twitch.tv/videos/123456")).toBe(false);
+    expect(checkableLink("https://www.twitch.tv/videos/123456", { live: true })).toBe(true);
   });
 });
 
@@ -48,6 +63,7 @@ describe("liveChannelVideosUrl", () => {
     "https://www.twitch.tv/videos/123456",
     "https://www.twitch.tv/directory",
     "https://www.youtube.com/watch?v=abcdefghijk",
+    "https://www.youtube.com/@somechannel/live",
     "nonsense",
   ])("is null for %s", (url) => {
     expect(liveChannelVideosUrl(url)).toBeNull();

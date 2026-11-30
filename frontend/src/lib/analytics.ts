@@ -36,7 +36,9 @@ export type ProductEvents = {
   /** A link that isn't a finished recording yet (a livestream, a channel page, a recording still processing). */
   source_not_recording_shown: { source_kind: SourceKind | "unknown"; state: "live" | "upcoming" | "processing" | "channel"; detected_on: "paste" | "generate" };
   /** Back on Home from checkout with the link that sent them there put back in the form. */
-  pending_generation_restored: { outcome: "success" | "upgraded" | "cancelled" | "returned"; has_link: boolean };
+  pending_generation_restored: { outcome: "success" | "upgraded" | "cancelled" | "returned"; has_link: boolean; live: boolean };
+  /** "Upgrade to Creator to clip … live" in the live panel, before checkout opens. */
+  live_upgrade_clicked: { platform: "youtube" | "twitch" | "kick"; plan: string; price_shown: boolean };
   /** A task was created for a part of a video that was over the limit. */
   source_range_chosen: { source_kind: SourceKind | "unknown"; plan: string; range_minutes: number; start_minutes: number; duration_minutes: number };
   /** The pasted link was a stream that is live right now (the live panel opened). */

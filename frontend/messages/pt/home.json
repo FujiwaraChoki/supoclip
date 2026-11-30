@@ -574,7 +574,12 @@
       "youtube": "Esta live do YouTube",
       "twitch": "Esta live da Twitch",
       "kick": "Esta live da Kick"
-    }
+    },
+    "upsellBody": "O {plan} corta transmissões enquanto estão ao vivo: dos últimos 15 minutos a 2 horas, ou continua cortando até a transmissão acabar.",
+    "upgradeLive": "Fazer upgrade para {plan} e cortar {channel} ao vivo",
+    "pastBroadcasts": "Ou corte uma transmissão anterior",
+    "prorated": "Mudar para o {plan} custa {amount} pelo restante deste período de cobrança. Você confirma na próxima página.",
+    "checkoutFailed": "O pagamento não abriu. Tente de novo em instantes."
   },
   "liveHint": "Está ao vivo agora? Cole o link do seu canal para cortar a live enquanto acontece.",
   "resume": {
@@ -586,6 +591,7 @@
     "readyUpload": "Adicione {file} de novo para cortar tudo.",
     "pendingTitle": "Seu upgrade ainda está sendo processado",
     "pendingBody": "A Stripe ainda não confirmou. Recarregue esta página em um minuto.",
-    "dismiss": "Fechar"
+    "dismiss": "Fechar",
+    "readyLive": "O link da sua transmissão voltou para a caixa. Escolha quanto cortar e toque em Gerar."
   }
 }

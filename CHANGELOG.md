@@ -7,7 +7,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-11-30
 
 - **Improved:** Paste a link to a long stream or VOD and SupoClip checks its length right away, before you press Generate. If it's over your plan's per-video limit you can pick a part to clip, or, when Creator takes the whole video, upgrade and see what the switch costs for the rest of your billing period. After checkout you're back on Home with your link still in the box, ready to clip all of it. ([#617](https://github.com/FujiwaraChoki/supoclip/pull/617))
-- **Improved:** A stream that is still live, hasn't started yet, or whose recording is still being processed now says so and what to do, instead of "we couldn't read this video's length". A Twitch or Kick channel link points you to the channel's past broadcasts. A Twitch or Kick VOD of a stream that is still running is no longer accepted half-finished. ([#617](https://github.com/FujiwaraChoki/supoclip/pull/617))
+- **Improved:** Paste a live stream link and SupoClip says so right away. On Creator the live options appear before you press Generate. On Pro you get an "Upgrade to Creator to clip … live" button with the price of the switch for the rest of your billing period, and after checkout you're back on Home with the stream link in the box and the live options unlocked. Where live clipping isn't available yet, a stream that is still live, hasn't started, or is still being processed says so and what to do instead of "we couldn't read this video's length", a Twitch or Kick channel link points you to the channel's past broadcasts, and a Twitch or Kick VOD of a stream that is still running is no longer accepted half-finished. ([#617](https://github.com/FujiwaraChoki/supoclip/pull/617))
 
 ## 2026-11-28
 

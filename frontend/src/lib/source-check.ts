@@ -30,12 +30,23 @@ export const SOURCE_CHECK_DELAY_MS = 600;
 
 const CHANNEL_VIDEOS = /^https:\/\/(?:www\.twitch\.tv|kick\.com)\/[A-Za-z0-9_-]+\/videos$/;
 
-/** A link the server can measure: a recognised YouTube, Twitch or Kick video. */
-export function checkableLink(url: string): boolean {
+/**
+ * A link the server can measure: a recognised YouTube, Twitch or Kick video. A link that can
+ * only be live (a Twitch/Kick channel, a YouTube channel's /live page) is checked too when
+ * live clipping is on, so the live panel or its Creator offer shows on paste.
+ */
+export function checkableLink(url: string, { live = false }: { live?: boolean } = {}): boolean {
   const value = url.trim();
   if (!value || /\s/.test(value)) return false;
-  const { source, error } = validateVideoSourceUrl(value);
-  return !error && (source === "youtube" || source === "twitch" || source === "kick");
+  const validation = validateVideoSourceUrl(value);
+  if (validation.error || !validation.source) return false;
+  return live || !validation.live;
+}
+
+/** A link that can only be a live stream (channel page, YouTube /live page), without asking the server. */
+export function isLiveOnlyLink(url: string): boolean {
+  const value = url.trim();
+  return Boolean(value) && !/\s/.test(value) && validateVideoSourceUrl(value).live === true;
 }
 
 /** A bare Twitch or Kick channel page plays the live stream; its past broadcasts are under /videos. */
@@ -49,8 +60,7 @@ export function liveChannelVideosUrl(url: string): string | null {
   if (!["http:", "https:"].includes(parsed.protocol)) return null;
   const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
   const path = parsed.pathname.replace(/\/$/, "");
-  const { error } = validateVideoSourceUrl(url);
-  if (!error || !/^Live streams/.test(error)) return null;
+  if (!isLiveOnlyLink(url)) return null;
   const channel = path.slice(1);
   if (["twitch.tv", "m.twitch.tv", "go.twitch.tv"].includes(host) && /^[A-Za-z0-9_]+$/.test(channel)) {
     return `https://www.twitch.tv/${channel}/videos`;

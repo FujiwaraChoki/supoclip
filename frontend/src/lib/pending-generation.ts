@@ -21,6 +21,8 @@ export type PendingGeneration = {
   /** The upload's file name, to say which file to add again. */
   fileName: string | null;
   durationSeconds: number | null;
+  /** A live stream: once the plan is in effect the live panel unlocks instead of a whole video. */
+  live: boolean;
   /** The plan the user went to buy. */
   plan: BillingPlanId;
   savedAt: number;
@@ -74,6 +76,7 @@ export function readPendingGeneration(now = Date.now()): PendingGeneration | nul
       url,
       fileName,
       durationSeconds: Number.isFinite(duration) && duration > 0 ? duration : null,
+      live: value.live === true,
       plan: value.plan,
       savedAt: value.savedAt as number,
     };

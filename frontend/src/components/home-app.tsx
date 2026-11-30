@@ -24,7 +24,7 @@ import { AppShell } from "@/components/app/app-shell";
 import { GenerationCard } from "@/components/app/generation-card";
 import { VideoDownloadStatus } from "@/components/app/video-download-status";
 import { SourceRangePicker } from "@/components/source-range-picker";
-import { LiveStreamPanel, useLiveSubmitLabel } from "@/components/live-stream-panel";
+import { LiveStreamPanel, useLiveSubmitLabel, type LiveUpgrade } from "@/components/live-stream-panel";
 import { defaultLiveChoice, LIVE_REQUIRES_CREATOR, liveOfferFromError, liveSourceFields, type LiveChoice, type LiveOffer } from "@/lib/live-clipping";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,9 +65,10 @@ import {
 import { detectWorkflowIntent, looksLikeInstruction, splitSourceAndInstructions, type WorkflowIntent } from "@/lib/workflow-intent";
 import { cn } from "@/lib/utils";
 import { DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
-import { checkableLink, fetchSourceCheck, lengthProblemForError, liveChannelVideosUrl, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem } from "@/lib/source-check";
+import { checkableLink, fetchSourceCheck, isLiveOnlyLink, lengthProblemForError, liveChannelVideosUrl, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem } from "@/lib/source-check";
 import { checkoutOutcome, clearPendingGeneration, coversWholeVideo, planCoversPending, readPendingGeneration, RESUME_RETURN_PATH, savePendingGeneration, type CheckoutOutcome, type PendingGeneration } from "@/lib/pending-generation";
 import { useAwaitPlanChange } from "@/lib/queries/settings-preferences";
+import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { DEFAULT_EDIT_STYLE, isFxTemplate, type EditStyle } from "@/lib/fx/core/types";
 import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate } from "@/lib/fx/edit-style-request";
@@ -341,6 +342,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   latestWorkflow.current = activeWorkflow;
   const latestRangeOffer = useRef(rangeOffer);
   latestRangeOffer.current = rangeOffer;
+  const latestPlan = useRef("unknown");
+  latestPlan.current = billingSummary?.plan ?? "unknown";
   const canCheckSources = Boolean(
     session?.user?.id && billingSummary && !preview?.active
       && (!billingSummary.monetization_enabled || billingSummary.can_create_task),
@@ -348,18 +351,29 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   useEffect(() => {
     if (file || !canCheckSources) return;
     const link = url.trim();
-    const channelVideos = liveChannelVideosUrl(link);
+    // Without live clipping a channel page can only be refused: say where its recordings are.
+    const channelVideos = liveClippingOn ? null : liveChannelVideosUrl(link);
     if (channelVideos) {
       lengthDetectedOn.current = "paste";
       setLengthError({ kind: "live", platform: channelVideos.includes("kick.com") ? "Kick" : "Twitch", upcoming: false, videosUrl: channelVideos });
       return;
     }
-    if (!checkableLink(link)) return;
+    if (!checkableLink(link, { live: liveClippingOn })) return;
+    // The flag can arrive after the paste: drop the refusal shown before it did.
+    if (liveClippingOn && isLiveOnlyLink(link)) setLengthError(null);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void fetchSourceCheck(link, controller.signal).then((result) => {
         if (controller.signal.aborted || !result) return;
         if (!result.ok) {
+          // Live: the live panel (Creator) or the offer to clip it live, before Generate.
+          const live = liveOfferFromError(result.info);
+          if (live) {
+            setLiveOffer(live);
+            setLiveChoice((current) => (live.canClipLive && current ? current : defaultLiveChoice(live)));
+            trackEvent("live_stream_detected", { platform: live.platform, can_clip_live: live.canClipLive, plan: latestPlan.current });
+            return;
+          }
           const problem = lengthProblemForError(result.info);
           if (problem) {
             lengthDetectedOn.current = "paste";
@@ -386,7 +400,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [url, file, canCheckSources, sourceCheckRun, offerRange]);
+  }, [url, file, canCheckSources, sourceCheckRun, offerRange, liveClippingOn]);
 
   // Back from checkout (`/?resume=generation`): put the link that sent them there back in the form.
   const queryClient = useQueryClient();
@@ -401,7 +415,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     if (!pending) return;
     if (pending.url) setUrl(pending.url);
     setResumed({ pending, outcome });
-    trackEvent("pending_generation_restored", { outcome: outcome ?? "returned", has_link: Boolean(pending.url) });
+    trackEvent("pending_generation_restored", { outcome: outcome ?? "returned", has_link: Boolean(pending.url), live: pending.live });
     // Once, when the address carries it; the replace above removes it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumeParam]);
@@ -869,6 +883,27 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   // A team workspace's limits come from the team, so it never gets a personal plan offer.
   const tooLongUpgradePlan = rangeOffer && !billingTeamId && upgradeState?.nextPlan && nextPlanMaxSeconds !== null && nextPlanMaxSeconds > rangeOffer.maxSeconds
     ? upgradeState.nextPlan
+    : null;
+  // Clipping live is Creator's: straight to checkout from the live panel, coming back to this link.
+  // App Store subscribers and team workspaces get the plans dialog instead.
+  const creatorName = tCommon(`plans.${billingPlanMessageKey("scale")}`);
+  const liveUpgrade: LiveUpgrade | null = liveOffer && !liveOffer.canClipLive && billingSummary?.monetization_enabled
+    && !billingTeamId && !upgradeState?.managedByAppStore && !upgradeState?.needsPayment && billingSummary.plan !== "scale"
+    ? {
+        plan: "scale",
+        planName: creatorName,
+        showProratedPrice: Boolean(upgradeState?.isPaid && billingSummary.subscription_provider === "stripe"),
+        start: async (priceShown) => {
+          trackEvent("live_upgrade_clicked", { platform: liveOffer.platform, plan: billingSummary.plan ?? "unknown", price_shown: priceShown });
+          savePendingGeneration({ url: url.trim(), fileName: null, durationSeconds: null, live: true, plan: "scale" });
+          try {
+            await startUpgrade("scale", "live_stream", billingSummary.billing_interval ?? "month", RESUME_RETURN_PATH);
+          } catch (upgradeError) {
+            clearPendingGeneration();
+            throw upgradeError;
+          }
+        },
+      }
     : null;
   const analyticsSourceKind = () => (file ? "upload" as const : validateVideoSourceUrl(url).source ?? "unknown");
   useEffect(() => {
@@ -1377,6 +1412,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   choice={liveChoice}
                   onChoiceChange={setLiveChoice}
                   onUpgrade={() => openUpgrade({ kind: "live" })}
+                  upgrade={liveUpgrade}
+                  pastBroadcastsUrl={liveChannelVideosUrl(url)}
                   busy={isLoading}
                 />
               </div>
@@ -1819,6 +1856,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   url: file ? null : url.trim(),
                   fileName: file?.name ?? null,
                   durationSeconds: rangeOffer.durationSeconds,
+                  live: false,
                   plan: nextPlan.id,
                 });
                 try {
@@ -1879,6 +1917,13 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         reason={upgradeReason ?? lastUpgradeReason}
         billing={billingSummary}
         source="home"
+        // From a live link: checkout comes back here with the link, like the live panel's own button.
+        returnTo={(upgradeReason ?? lastUpgradeReason).kind === "live" && url.trim() ? RESUME_RETURN_PATH : undefined}
+        onCheckoutStart={(plan) => {
+          if ((upgradeReason ?? lastUpgradeReason).kind !== "live" || !url.trim()) return;
+          savePendingGeneration({ url: url.trim(), fileName: null, durationSeconds: null, live: true, plan });
+        }}
+        onCheckoutFailed={clearPendingGeneration}
       />
     </AppShell>
   );
@@ -1968,42 +2013,6 @@ function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxS
   );
 }
 
-type ProratedUpgradePrice = { prorated_amount: number; currency: string };
-
-/** What a plan change costs for the rest of this billing period, from Stripe's preview; null until known or when unknown. */
-function useProratedUpgradePrice(plan: string | null): ProratedUpgradePrice | null {
-  const query = useQuery({
-    queryKey: ["billing", "upgrade-preview", plan],
-    enabled: plan !== null,
-    staleTime: 60_000,
-    retry: false,
-    queryFn: async (): Promise<ProratedUpgradePrice | null> => {
-      const response = await fetch("/api/billing/upgrade-preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan }),
-      });
-      if (!response.ok) return null;
-      const data = (await response.json()) as { preview?: ProratedUpgradePrice | null };
-      const preview = data.preview;
-      return preview && Number.isFinite(preview.prorated_amount) && preview.prorated_amount > 0 && typeof preview.currency === "string"
-        ? preview
-        : null;
-    },
-  });
-  return plan === null ? null : query.data ?? null;
-}
-
-function formatMoney(minorUnits: number, currency: string, locale: string): string | null {
-  try {
-    const format = new Intl.NumberFormat(locale, { style: "currency", currency: currency.toUpperCase() });
-    const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
-    return format.format(minorUnits / 10 ** digits);
-  } catch {
-    return null;
-  }
-}
-
 /** A link that can't be clipped as it is, and what to do instead. */
 function LengthProblemAlert({ problem }: { problem: LengthProblem }) {
   const t = useTranslations("home.lengthErrors");
@@ -2050,7 +2059,8 @@ function ResumeBanner({ state, pending, coversWhole, onDismiss }: {
     file: pending.fileName ?? "",
   };
   const body = state === "ready"
-    ? pending.url ? (coversWhole && pending.durationSeconds ? t("readyLink", values) : t("readyLinkNoRuntime", values)) : t("readyUpload", values)
+    ? pending.live ? t("readyLive", values)
+      : pending.url ? (coversWhole && pending.durationSeconds ? t("readyLink", values) : t("readyLinkNoRuntime", values)) : t("readyUpload", values)
     : state === "waiting" ? t("waitingBody", values) : t("pendingBody", values);
   return (
     <div role="status" data-testid="resume-banner" data-state={state} className="mt-4 flex items-start gap-3 rounded-2xl border bg-background p-4 shadow-sm">

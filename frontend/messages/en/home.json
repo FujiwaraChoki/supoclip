@@ -574,7 +574,12 @@
       "youtube": "This YouTube stream",
       "twitch": "This Twitch stream",
       "kick": "This Kick stream"
-    }
+    },
+    "upsellBody": "{plan} clips streams while they're live: the last 15 minutes to 2 hours, or keep clipping until the stream ends.",
+    "upgradeLive": "Upgrade to {plan} to clip {channel} live",
+    "pastBroadcasts": "Or clip a past broadcast",
+    "prorated": "Switching to {plan} costs {amount} for the rest of this billing period. You confirm it on the next page.",
+    "checkoutFailed": "Checkout didn't open. Try again in a moment."
   },
   "liveHint": "Streaming right now? Paste your channel link to clip it while it's live.",
   "resume": {
@@ -586,6 +591,7 @@
     "readyUpload": "Add {file} again to clip all of it.",
     "pendingTitle": "Your upgrade is still going through",
     "pendingBody": "Stripe hasn't confirmed it yet. Refresh this page in a minute.",
-    "dismiss": "Dismiss"
+    "dismiss": "Dismiss",
+    "readyLive": "Your stream link is back in the box. Choose how much of it to clip and press Generate."
   }
 }

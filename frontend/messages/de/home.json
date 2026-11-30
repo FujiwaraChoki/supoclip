@@ -574,7 +574,12 @@
       "youtube": "Dieser YouTube-Stream",
       "twitch": "Dieser Twitch-Stream",
       "kick": "Dieser Kick-Stream"
-    }
+    },
+    "upsellBody": "{plan} clippt Streams, während sie live sind: die letzten 15 Minuten bis 2 Stunden, oder fortlaufend bis zum Ende des Streams.",
+    "upgradeLive": "Auf {plan} upgraden und {channel} live clippen",
+    "pastBroadcasts": "Oder eine vergangene Übertragung clippen",
+    "prorated": "Der Wechsel zu {plan} kostet {amount} für den Rest dieses Abrechnungszeitraums. Du bestätigst ihn auf der nächsten Seite.",
+    "checkoutFailed": "Der Checkout hat sich nicht geöffnet. Versuch es gleich noch einmal."
   },
   "liveHint": "Gerade live? Füge deinen Kanal-Link ein, um den Stream zu schneiden, während er läuft.",
   "resume": {
@@ -586,6 +591,7 @@
     "readyUpload": "Füge {file} noch einmal hinzu, um alles zu clippen.",
     "pendingTitle": "Dein Upgrade wird noch bearbeitet",
     "pendingBody": "Stripe hat es noch nicht bestätigt. Lade die Seite in einer Minute neu.",
-    "dismiss": "Schließen"
+    "dismiss": "Schließen",
+    "readyLive": "Dein Stream-Link ist wieder im Feld. Wähle, wie viel du clippen willst, und klicke auf Generieren."
   }
 }

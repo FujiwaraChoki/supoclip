@@ -1254,6 +1254,83 @@ describe("a video over the per-video limit", () => {
     expect(within(panel).getByTestId("too-long-upgrade")).toHaveTextContent(/Upgrade to Creator and clip all/);
   });
 
+  describe("a live stream pasted with live clipping on", () => {
+    const CHANNEL = "https://www.twitch.tv/demochannel";
+    const flagsOn = () => Response.json({ flags: { live_clipping: true } });
+    const liveDetected = (canClipLive: boolean) => () => Response.json({
+      detail: {
+        code: "LIVE_STREAM_DETECTED", message: "DemoChannel is live right now.",
+        live: { platform: "twitch", channel: "DemoChannel", channel_url: CHANNEL, title: "Demo stream", elapsed_seconds: 5400 },
+        can_clip_live: canClipLive, max_window_seconds: canClipLive ? 10_800 : 7200, default_window_seconds: 1800, follow_interval_seconds: 1800,
+      },
+    }, { status: 422 });
+    async function pasteLive() {
+      await waitFor(() => expect(callsTo("/api/feature-flags").length).toBeGreaterThan(0));
+      await act(async () => {});
+      fireEvent.change(urlInput(), { target: { value: CHANNEL } });
+    }
+
+    it("offers a Pro subscriber Creator for it, priced, and keeps the link for the way back", async () => {
+      summaryResponse = { ...billingSummary, subscription_provider: "stripe", billing_interval: "year" };
+      let checkoutBody: Record<string, unknown> | null = null;
+      respond({
+        "/api/feature-flags": flagsOn,
+        "/api/tasks/source-check": liveDetected(false),
+        "/api/billing/upgrade-preview": () => Response.json({ preview: { plan: "scale", interval: "year", prorated_amount: 1403, currency: "usd" } }),
+        "/api/billing/checkout": (init) => {
+          checkoutBody = JSON.parse(String(init?.body));
+          return Response.json({ url: "https://checkout.example/creator" });
+        },
+      });
+      await renderHome();
+      await pasteLive();
+
+      const upsell = await screen.findByTestId("live-upsell");
+      expect(within(screen.getByTestId("live-stream-panel")).getByText(/DemoChannel is live/)).toBeVisible();
+      expect(await within(upsell).findByTestId("live-prorated")).toHaveTextContent("$14.03");
+      expect(within(upsell).getByRole("link", { name: /Or clip a past broadcast/ })).toHaveAttribute("href", "https://www.twitch.tv/demochannel/videos");
+      expect(screen.queryByTestId("length-error")).toBeNull();
+
+      fireEvent.click(within(upsell).getByRole("button", { name: "Upgrade to Creator to clip DemoChannel live" }));
+      await waitFor(() => expect(checkoutBody).not.toBeNull());
+      expect(checkoutBody).toMatchObject({ plan: "scale", interval: "year", return_to: "/?resume=generation" });
+      expect(JSON.parse(storage.get("supoclip:pending-generation")!)).toMatchObject({ url: CHANNEL, live: true, plan: "scale" });
+      expect(eventsNamed("live_upgrade_clicked")[0][1]).toEqual({ platform: "twitch", plan: "pro", price_shown: true });
+      expect(created).toHaveLength(0);
+    });
+
+    it("shows a Creator the live controls as soon as the link is in", async () => {
+      summaryResponse = { ...billingSummary, plan: "scale", max_youtube_duration_seconds: 10_800 };
+      respond({ "/api/feature-flags": flagsOn, "/api/tasks/source-check": liveDetected(true) });
+      await renderHome();
+      await pasteLive();
+
+      const panel = await screen.findByTestId("live-stream-panel");
+      expect(within(panel).getByRole("combobox", { name: "Clip the last" })).toBeVisible();
+      expect(within(panel).getByRole("switch", { name: "Keep clipping until it ends" })).toBeVisible();
+      expect(screen.queryByTestId("live-upsell")).toBeNull();
+      expect(created).toHaveLength(0);
+    });
+
+    it("comes back from checkout with the live panel unlocked", async () => {
+      storage.set("supoclip:pending-generation", JSON.stringify({
+        url: CHANNEL, fileName: null, durationSeconds: null, live: true, plan: "scale", savedAt: Date.now(),
+      }));
+      navigation.params = new URLSearchParams("resume=generation&billing=upgraded");
+      summaryResponse = { ...billingSummary, plan: "scale", max_youtube_duration_seconds: 10_800 };
+      respond({ "/api/feature-flags": flagsOn, "/api/tasks/source-check": liveDetected(true) });
+      await renderHome();
+
+      expect(urlInput().value).toBe(CHANNEL);
+      const banner = await screen.findByTestId("resume-banner");
+      expect(banner).toHaveAttribute("data-state", "ready");
+      expect(banner).toHaveTextContent("Your stream link is back in the box");
+      const panel = await screen.findByTestId("live-stream-panel");
+      expect(within(panel).getByRole("combobox", { name: "Clip the last" })).toBeVisible();
+      expect(eventsNamed("pending_generation_restored")[0][1]).toEqual({ outcome: "upgraded", has_link: true, live: true });
+    });
+  });
+
   describe("back from checkout", () => {
     function cameBack(billing: string, pending: Record<string, unknown> = {}) {
       storage.set("supoclip:pending-generation", JSON.stringify({
@@ -1274,7 +1351,7 @@ describe("a video over the per-video limit", () => {
       expect(banner).toHaveTextContent("You're on Creator");
       expect(navigation.replace).toHaveBeenCalledWith("/", { scroll: false });
       expect(storage.get("supoclip:pending-generation")).toBeUndefined();
-      expect(eventsNamed("pending_generation_restored")[0][1]).toEqual({ outcome: "upgraded", has_link: true });
+      expect(eventsNamed("pending_generation_restored")[0][1]).toEqual({ outcome: "upgraded", has_link: true, live: false });
       expect(screen.queryByTestId("source-range-panel")).toBeNull();
     });
 
@@ -1292,7 +1369,7 @@ describe("a video over the per-video limit", () => {
       await renderHome();
       expect(urlInput().value).toBe(LINK);
       expect(screen.queryByTestId("resume-banner")).toBeNull();
-      expect(eventsNamed("pending_generation_restored")[0][1]).toEqual({ outcome: "cancelled", has_link: true });
+      expect(eventsNamed("pending_generation_restored")[0][1]).toEqual({ outcome: "cancelled", has_link: true, live: false });
     });
 
     it("asks for an upload again by name", async () => {

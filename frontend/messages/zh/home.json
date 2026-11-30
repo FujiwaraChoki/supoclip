@@ -574,7 +574,12 @@
       "youtube": "这场 YouTube 直播",
       "twitch": "这场 Twitch 直播",
       "kick": "这场 Kick 直播"
-    }
+    },
+    "upsellBody": "{plan} 可以在直播进行中剪辑:最近 15 分钟到 2 小时,或一直剪到直播结束。",
+    "upgradeLive": "升级到 {plan},直播中剪辑 {channel}",
+    "pastBroadcasts": "或剪辑往期直播",
+    "prorated": "切换到 {plan} 本计费周期剩余时间需支付 {amount}。你会在下一页确认。",
+    "checkoutFailed": "结账页面没有打开。请稍后再试。"
   },
   "liveHint": "正在直播？粘贴你的频道链接，边直播边剪辑。",
   "resume": {
@@ -586,6 +591,7 @@
     "readyUpload": "再次添加 {file} 即可完整剪辑。",
     "pendingTitle": "升级仍在处理中",
     "pendingBody": "Stripe 还没有确认。请一分钟后刷新此页面。",
-    "dismiss": "关闭"
+    "dismiss": "关闭",
+    "readyLive": "直播链接已放回输入框。选择要剪辑的时长,然后点击生成。"
   }
 }

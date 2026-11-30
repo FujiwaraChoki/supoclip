@@ -574,7 +574,12 @@
       "youtube": "Este directo de YouTube",
       "twitch": "Este directo de Twitch",
       "kick": "Este directo de Kick"
-    }
+    },
+    "upsellBody": "{plan} recorta transmisiones mientras están en directo: los últimos 15 minutos a 2 horas, o sigue recortando hasta que termine.",
+    "upgradeLive": "Mejorar a {plan} para recortar a {channel} en directo",
+    "pastBroadcasts": "O recorta una emisión anterior",
+    "prorated": "Cambiar a {plan} cuesta {amount} por lo que queda de este periodo de facturación. Lo confirmas en la página siguiente.",
+    "checkoutFailed": "No se abrió el pago. Inténtalo de nuevo en un momento."
   },
   "liveHint": "¿Estás en directo? Pega el enlace de tu canal para recortarlo mientras dura.",
   "resume": {
@@ -586,6 +591,7 @@
     "readyUpload": "Vuelve a añadir {file} para recortarlo entero.",
     "pendingTitle": "Tu mejora todavía se está procesando",
     "pendingBody": "Stripe aún no la ha confirmado. Recarga esta página en un minuto.",
-    "dismiss": "Cerrar"
+    "dismiss": "Cerrar",
+    "readyLive": "El enlace de tu transmisión está de vuelta en el cuadro. Elige cuánto recortar y pulsa Generar."
   }
 }

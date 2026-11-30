@@ -10,7 +10,7 @@ import {
 } from "@/lib/pending-generation";
 
 const NOW = 1_800_000_000_000;
-const link = { url: "https://youtu.be/abcdefghijk", fileName: null, durationSeconds: 10_020, plan: "scale" as const };
+const link = { url: "https://youtu.be/abcdefghijk", fileName: null, durationSeconds: 10_020, live: false, plan: "scale" as const };
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -39,8 +39,21 @@ describe("pending generation", () => {
   });
 
   it("keeps an upload's file name", () => {
-    savePendingGeneration({ url: null, fileName: "stream.mp4", durationSeconds: 9_000, plan: "scale" }, NOW);
+    savePendingGeneration({ url: null, fileName: "stream.mp4", durationSeconds: 9_000, live: false, plan: "scale" }, NOW);
     expect(readPendingGeneration(NOW)).toMatchObject({ url: null, fileName: "stream.mp4" });
+  });
+
+  it("keeps a live stream link, which waits for the plan rather than a length", () => {
+    savePendingGeneration({ url: "https://www.twitch.tv/demochannel", fileName: null, durationSeconds: null, live: true, plan: "scale" }, NOW);
+    const pending = readPendingGeneration(NOW)!;
+    expect(pending).toMatchObject({ url: "https://www.twitch.tv/demochannel", live: true, durationSeconds: null });
+    expect(planCoversPending(pending, { plan: "pro", max_youtube_duration_seconds: 7_200 })).toBe(false);
+    expect(planCoversPending(pending, { plan: "scale", max_youtube_duration_seconds: 10_800 })).toBe(true);
+  });
+
+  it("reads a draft saved before live links as a video", () => {
+    window.localStorage.setItem(PENDING_GENERATION_KEY, JSON.stringify({ url: link.url, fileName: null, durationSeconds: 60, plan: "scale", savedAt: NOW }));
+    expect(readPendingGeneration(NOW)).toMatchObject({ live: false });
   });
 
   it("drops a stale draft", () => {

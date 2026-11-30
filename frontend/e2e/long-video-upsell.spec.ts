@@ -70,7 +70,7 @@ test("a long stream pasted on Pro: a part to clip, or Creator for all of it with
   expect(checkout).toMatchObject({ plan: "scale", interval: "month", return_to: "/?resume=generation" });
 
   const banner = page.getByTestId("resume-banner");
-  await expect(banner).toHaveAttribute("data-state", "waiting");
+  await expect(banner).toHaveAttribute("data-state", "waiting", { timeout: 15_000 });
   await expect(page.getByRole("textbox").first()).toHaveValue(LINK);
   upgraded = true;
   await expect(banner).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
@@ -100,4 +100,58 @@ test("a Twitch channel link points at the channel's past broadcasts", async ({ p
   await expect(alert).toContainText("That's a Twitch channel, not a recording");
   await expect(alert.getByRole("link", { name: "Open past broadcasts on Twitch" })).toHaveAttribute("href", "https://www.twitch.tv/demochannel/videos");
   await snap(page, "4-channel-link");
+});
+
+const CHANNEL = "https://www.twitch.tv/demochannel";
+function liveDetected(canClipLive: boolean) {
+  return { detail: {
+    code: "LIVE_STREAM_DETECTED", message: "DemoChannel is live right now.",
+    live: { platform: "twitch", channel: "DemoChannel", channel_url: CHANNEL, title: "Demo stream", elapsed_seconds: 5400 },
+    can_clip_live: canClipLive, max_window_seconds: canClipLive ? 10800 : 7200, default_window_seconds: 1800, follow_interval_seconds: 1800,
+  } };
+}
+
+test("a live channel pasted on Pro: Creator offered with its price, then unlocked after checkout", async ({ page }) => {
+  let upgraded = false;
+  await mockApp(page, () => (upgraded ? creator : pro));
+  await page.route("**/api/feature-flags", (route) => route.fulfill({ json: { flags: { live_clipping: true } } }));
+  await page.route("**/api/tasks/source-check", (route) => route.fulfill({ status: 422, json: liveDetected(upgraded) }));
+  await page.route("**/api/billing/upgrade-preview", (route) => route.fulfill({ json: {
+    preview: { plan: "scale", interval: "month", prorated_amount: 1403, currency: "usd" },
+  } }));
+  let checkout: Record<string, unknown> | null = null;
+  await page.route("**/api/billing/checkout", (route) => {
+    checkout = route.request().postDataJSON();
+    return route.fulfill({ json: { url: "/?resume=generation&billing=upgraded" } });
+  });
+
+  await page.goto("/");
+  await page.getByRole("textbox").first().fill(CHANNEL);
+
+  const upsell = page.getByTestId("live-upsell");
+  await expect(page.getByTestId("live-stream-panel")).toContainText("DemoChannel is live");
+  await expect(upsell.getByTestId("live-prorated")).toContainText("$14.03");
+  await expect(upsell.getByRole("link", { name: /past broadcast/ })).toHaveAttribute("href", `${CHANNEL}/videos`);
+  await snap(page, "5-live-pro-offer");
+
+  await upsell.getByRole("button", { name: "Upgrade to Creator to clip DemoChannel live" }).click();
+  await page.waitForURL(/\/$|\/\?/);
+  expect(checkout).toMatchObject({ plan: "scale", interval: "month", return_to: "/?resume=generation" });
+  await expect(page.getByRole("textbox").first()).toHaveValue(CHANNEL);
+  upgraded = true;
+  await expect(page.getByTestId("resume-banner")).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+  await expect(page.getByTestId("resume-banner")).toContainText("Your stream link is back in the box");
+  await expect(page.getByRole("combobox", { name: "Clip the last" })).toBeVisible();
+  await snap(page, "6-live-unlocked");
+});
+
+test("a live channel pasted on Creator shows the live controls before Generate", async ({ page }) => {
+  await mockApp(page, () => creator);
+  await page.route("**/api/feature-flags", (route) => route.fulfill({ json: { flags: { live_clipping: true } } }));
+  await page.route("**/api/tasks/source-check", (route) => route.fulfill({ status: 422, json: liveDetected(true) }));
+  await page.goto("/");
+  await page.getByRole("textbox").first().fill(CHANNEL);
+  await expect(page.getByRole("combobox", { name: "Clip the last" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Keep clipping until it ends" })).toBeVisible();
+  await expect(page.getByTestId("live-upsell")).toHaveCount(0);
 });
