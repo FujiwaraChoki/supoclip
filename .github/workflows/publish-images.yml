@@ -65,6 +65,22 @@ jobs:
       - name: Offline effects renderer self-test
         if: matrix.service == 'backend'
         run: docker run --rm --network none "$IMAGE:$GITHUB_SHA" .venv/bin/python -m src.media.fx_selftest
+      - name: Smoke-test PostgreSQL initialization and privilege drop
+        if: matrix.service == 'postgres'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=supoclip-postgres-smoke
+          trap 'docker logs "$name" || true; docker rm -fv "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" -e POSTGRES_USER=supoclip -e POSTGRES_DB=supoclip -e POSTGRES_PASSWORD=synthetic_ci_only "$IMAGE:$GITHUB_SHA"
+          for attempt in $(seq 1 60); do
+            if docker exec "$name" sh -ec 'PGPASSWORD=synthetic_ci_only psql -h 127.0.0.1 -U supoclip -d supoclip -Atqc "SELECT to_regclass('\''public.users'\'') IS NOT NULL"' | grep -qx t; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then exit 1; fi
+            sleep 2
+          done
+          docker exec "$name" sh -ec 'test "$(stat -c %u /proc/1)" = "$(id -u postgres)"'
       - name: Reject fixable critical vulnerabilities
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.76.1 image \
