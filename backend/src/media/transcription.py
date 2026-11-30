@@ -1140,6 +1140,38 @@ def _word_field(word: Any, field: str, default: Any = None) -> Any:
     return getattr(word, field, default)
 
 
+# A line that reaches its word limit inside a sentence runs on to the end of that sentence, for at most
+# this many more words. Past that the sentence is a run-on and the line is cut at a clause (see below).
+ANALYSIS_LINE_SENTENCE_OVERRUN_WORDS = 16
+# A pause at least this long inside a run-on sentence is a place to end a line when no comma is.
+ANALYSIS_LINE_CLAUSE_PAUSE_MS = 300
+_SENTENCE_END_CLOSERS = "\"'”’»)]}"
+_CLAUSE_END_MARKS = (",", ";", ":", "—", "–")
+
+
+def _ends_sentence_for_analysis(text: str) -> bool:
+    return text.rstrip(_SENTENCE_END_CLOSERS).endswith((".", "!", "?", "…", "。", "！", "？"))
+
+
+def _clause_break(words: List[Any], min_words: int) -> Optional[int]:
+    """How many of ``words`` to put on a line that must end inside a sentence, or None for all of them.
+
+    The latest comma (or dash, colon) that leaves at least ``min_words`` on the line, else the longest
+    pause of ``ANALYSIS_LINE_CLAUSE_PAUSE_MS`` or more. The words after it open the next line.
+    """
+    last = len(words) - 1
+    for position in range(last - 1, min_words - 2, -1):
+        if str(_word_field(words[position], "text", "")).rstrip(_SENTENCE_END_CLOSERS).endswith(_CLAUSE_END_MARKS):
+            return position + 1
+    best, best_gap = None, ANALYSIS_LINE_CLAUSE_PAUSE_MS
+    for position in range(max(0, min_words - 1), last):
+        word_end = int(_word_field(words[position], "end", 0))
+        gap = int(_word_field(words[position + 1], "start", word_end)) - word_end
+        if gap >= best_gap:
+            best, best_gap = position + 1, gap
+    return best
+
+
 def _format_words_for_analysis(
     words: List[Any],
     speaker: Optional[str] = None,
@@ -1148,54 +1180,49 @@ def _format_words_for_analysis(
     max_words_per_segment: int = ANALYSIS_SEGMENT_MAX_WORDS,
     max_duration_ms: int = ANALYSIS_SEGMENT_MAX_DURATION_MS,
 ) -> List[str]:
+    """Timestamped lines for the analysis, each ending where a sentence does when it can.
+
+    The model picks clips by line, so a line that stops inside a sentence offers it a cut inside that
+    sentence. A line closes on the first sentence end once it holds ``min_words_per_segment``. One that
+    reaches ``max_words_per_segment`` (or ``max_duration_ms``) first runs on to the end of its sentence;
+    a sentence still unfinished ``ANALYSIS_LINE_SENTENCE_OVERRUN_WORDS`` words (or half the duration
+    again) later is cut at its latest comma or longest pause instead of wherever the count ran out.
+    """
     if not words:
         return []
 
     formatted_lines: List[str] = []
     current_words: List[Any] = []
-    current_start: Optional[int] = None
+    hard_max_words = max_words_per_segment + ANALYSIS_LINE_SENTENCE_OVERRUN_WORDS
+    hard_max_duration_ms = max_duration_ms + max_duration_ms // 2
 
-    def flush_segment() -> None:
-        nonlocal current_words, current_start
-        if not current_words:
+    def flush_segment(count: Optional[int] = None) -> None:
+        nonlocal current_words
+        line_words = current_words if count is None else current_words[:count]
+        current_words = [] if count is None else current_words[count:]
+        if not line_words:
             return
-        start_time = format_ms_to_timestamp(int(_word_field(current_words[0], "start", 0)))
-        end_time = format_ms_to_timestamp(int(_word_field(current_words[-1], "end", 0)))
-        text = _join_transcript_tokens([str(_word_field(word, "text", "")) for word in current_words])
+        start_time = format_ms_to_timestamp(int(_word_field(line_words[0], "start", 0)))
+        end_time = format_ms_to_timestamp(int(_word_field(line_words[-1], "end", 0)))
+        text = _join_transcript_tokens([str(_word_field(word, "text", "")) for word in line_words])
         if text:
             speaker_prefix = f"Speaker {speaker}: " if speaker else ""
             formatted_lines.append(f"[{start_time} - {end_time}] {speaker_prefix}{text}")
-        current_words = []
-        current_start = None
 
     for word in words:
         word_start = int(_word_field(word, "start", 0))
         word_end = int(_word_field(word, "end", word_start))
         word_text = str(_word_field(word, "text", ""))
-        if current_start is None:
-            current_start = word_start
 
         current_words.append(word)
-        duration_ms = word_end - current_start
+        duration_ms = word_end - int(_word_field(current_words[0], "start", word_start))
         segment_word_count = len(current_words)
-        ends_sentence = word_text.endswith((".", "!", "?"))
-
-        should_flush = False
-        if segment_word_count >= max_words_per_segment:
-            should_flush = True
-        elif (
-            ends_sentence
-            and segment_word_count >= min_words_per_segment
-        ):
-            should_flush = True
-        elif (
-            duration_ms >= max_duration_ms
-            and segment_word_count >= min_words_per_segment
-        ):
-            should_flush = True
-
-        if should_flush:
+        if segment_word_count < min_words_per_segment:
+            continue
+        if _ends_sentence_for_analysis(word_text):
             flush_segment()
+        elif segment_word_count >= hard_max_words or duration_ms >= hard_max_duration_ms:
+            flush_segment(_clause_break(current_words, min_words_per_segment))
 
     flush_segment()
     return formatted_lines
@@ -1265,7 +1292,12 @@ def format_transcript_for_analysis(transcript) -> List[str]:
         return formatted_lines
 
     logger.info(f"Processing {len(words)} words with precise timing")
-    return _format_words_for_analysis(words)
+    # One stretch of words with no speaker turns is a long turn: the same room to finish a sentence.
+    return _format_words_for_analysis(
+        words,
+        max_words_per_segment=ANALYSIS_LONG_UTTERANCE_MAX_WORDS,
+        max_duration_ms=ANALYSIS_LONG_UTTERANCE_MAX_DURATION_MS,
+    )
 
 
 def format_ms_to_timestamp(ms: int) -> str:

@@ -1,8 +1,10 @@
 """Where a highlight opens and closes: always on a sentence, in any language.
 
 The analysis picks a moment with whole-second labels, read off transcript
-lines that are not sentences (a long speaker turn is cut into 24-word lines).
-Rendering those labels as they are opens clips on "de feria es muy común
+lines. Those lines end on sentences where they can (``media.transcription``),
+but a label is a whole second, a line may hold several sentences, a run-on is
+still cut at a clause, and transcripts stored earlier were cut every 24 words.
+Rendering the labels as they are opens clips on "de feria es muy común
 que..." and closes them wherever the second ran out. This module turns the
 labels into a first and a last *sentence unit* (``workflows.units``: split on
 punctuation of every script, on speaker changes and on real pauses, with
