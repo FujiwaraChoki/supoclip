@@ -79,10 +79,13 @@ from ...youtube_utils import async_get_youtube_video_info, canonical_youtube_url
 from ...youtube_proxy import YouTubeAgeRestrictedError, YouTubeGeoRestrictedError
 from ...stream_source import (
     PREFLIGHT_DEADLINE_SECONDS as STREAM_PREFLIGHT_DEADLINE_SECONDS,
+    LiveChannelError,
     StreamDurationUnavailableError,
+    StreamLiveError,
     StreamSourceError,
     fetch_stream_info,
 )
+from ...source_status import detail_for_state, live_source_detail, live_state
 from ...font_registry import is_font_accessible
 from ...clip_duration import normalize_clip_length, validate_clip_length
 from ...clip_cleanup import (
@@ -109,6 +112,7 @@ from ...clip_editor import export_with_preset, EXPORT_PRESETS
 
 from ...source_range import (
     METADATA_KEY as SOURCE_RANGE_KEY,
+    MIN_SOURCE_RANGE_SECONDS,
     RequestedRange,
     SourceRangeError,
     parse_requested_range,
@@ -152,6 +156,23 @@ def _reactions_available() -> bool:
 
 class _DurationUnavailable(Exception):
     """Metadata came back, but with no positive length."""
+
+
+class _NotARecording(Exception):
+    """Metadata says the stream is live, upcoming or still being processed."""
+
+    def __init__(self, state: str):
+        super().__init__(state)
+        self.state = state
+
+
+def _source_type_error(exc: ValueError) -> HTTPException:
+    """422 for a link that isn't a clippable video; channel links say where the recordings are."""
+    if isinstance(exc, LiveChannelError):
+        return HTTPException(status_code=422, detail=live_source_detail(
+            exc.source.title(), channel=exc.channel, videos_url=exc.videos_url,
+        ))
+    return HTTPException(status_code=422, detail=str(exc))
 
 
 def _duration_unavailable_error(platform: str) -> HTTPException:
@@ -346,9 +367,13 @@ async def _preflight_youtube_source(url: str, duration_limit: Optional[int]) -> 
             raise ValueError("No metadata provider answered")
         if metadata.get("age_restricted"):
             raise YouTubeAgeRestrictedError()
+        if state := live_state(metadata):
+            raise _NotARecording(state)
         if not has_verified_duration(metadata):
             raise _DurationUnavailable()
         duration = metadata["duration"]
+    except _NotARecording as exc:
+        raise HTTPException(status_code=422, detail=detail_for_state("YouTube", exc.state)) from None
     except _DurationUnavailable:
         raise _duration_unavailable_error("YouTube") from None
     except YouTubeGeoRestrictedError as exc:
@@ -412,6 +437,8 @@ async def _preflight_stream_source(url: str, source: str, duration_limit: Option
         duration = metadata["duration"]
     except (StreamDurationUnavailableError, _DurationUnavailable):
         raise _duration_unavailable_error(source.title()) from None
+    except StreamLiveError:
+        raise HTTPException(status_code=422, detail=live_source_detail(source.title())) from None
     except StreamSourceError as exc:
         raise HTTPException(status_code=422, detail={"code": "VIDEO_UNAVAILABLE", "message": str(exc)}) from None
     except Exception:
@@ -1136,7 +1163,7 @@ async def _create_task(
             # Local paths and other non-URL sources keep the historic 404.
             if not str(raw_source["url"]).strip().lower().startswith(("http://", "https://")):
                 raise
-            raise HTTPException(status_code=422, detail=str(exc)) from None
+            raise _source_type_error(exc) from None
         if source_type == "youtube":
             # Shorts, live, share and embed links all become watch?v=ID, so the
             # stored source, downloads and caches see one form per video.
@@ -1383,6 +1410,120 @@ async def _create_task(
     except Exception as e:
         logger.error(f"Error creating task: {e}")
         raise HTTPException(status_code=500, detail=f"Error creating task: {str(e)}")
+
+
+SOURCE_CHECKS_PER_MINUTE = 30
+SOURCE_CHECK_CACHE_SECONDS = 600
+SOURCE_CHECK_URL_MAX_CHARS = 2048
+
+
+def _source_check_redis():
+    runtime_config = get_config()
+    return redis.Redis(
+        host=runtime_config.redis_host,
+        port=runtime_config.redis_port,
+        password=runtime_config.redis_password,
+        decode_responses=True,
+    )
+
+
+async def _admit_source_check(user_id: str) -> None:
+    """At most a few dozen checks a minute per account; Redis trouble never blocks the form."""
+    client = _source_check_redis()
+    try:
+        key = f"source_check:rate:{user_id}:{int(time.time() // 60)}"
+        count = await client.incr(key)
+        if count == 1:
+            await client.expire(key, 90)
+    except Exception as exc:
+        logger.debug("Source check rate limit unavailable: %s", exc)
+        return
+    finally:
+        await client.aclose()
+    if count > SOURCE_CHECKS_PER_MINUTE:
+        raise HTTPException(status_code=429, detail={
+            "code": "TOO_MANY_SOURCE_CHECKS",
+            "message": "Too many links checked in a minute. Wait a moment, or press Generate.",
+        })
+
+
+def _source_check_cache_key(url: str) -> str:
+    return f"source_check:meta:{hashlib.sha256(url.encode()).hexdigest()}"
+
+
+async def _cached_source_facts(url: str) -> Optional[Dict[str, Any]]:
+    client = _source_check_redis()
+    try:
+        payload = await client.get(_source_check_cache_key(url))
+        return json.loads(payload) if payload else None
+    except Exception:
+        return None
+    finally:
+        await client.aclose()
+
+
+async def _cache_source_facts(url: str, facts: Dict[str, Any]) -> None:
+    client = _source_check_redis()
+    try:
+        await client.set(_source_check_cache_key(url), json.dumps(facts), ex=SOURCE_CHECK_CACHE_SECONDS)
+    except Exception:
+        pass
+    finally:
+        await client.aclose()
+
+
+@router.post("/source-check")
+async def check_source(request: Request, db: AsyncSession = Depends(get_db)):
+    """Length of a pasted link and whether the plan takes it whole, before anything is charged.
+
+    The home form asks as soon as a link is pasted, so a video over the plan's
+    per-video limit offers a part to clip (or the plan that takes it) before
+    the rest of the form is set up, and a livestream says so up front. These
+    are the same checks task creation runs; nothing is stored or charged, and
+    creating the task checks again.
+    """
+    data = await _read_json_object(request)
+    url = data.get("url")
+    if not isinstance(url, str) or not url.strip() or len(url) > SOURCE_CHECK_URL_MAX_CHARS:
+        raise HTTPException(status_code=400, detail="A video link is required")
+    url = url.strip()
+    if not url.lower().startswith(("http://", "https://")):
+        # Uploads are measured in the browser before they are sent.
+        raise HTTPException(status_code=422, detail="Only video links can be checked")
+    auth_ctx = await _get_auth_context(request, db)
+    try:
+        source_type = VideoService.determine_source_type(url)
+    except ValueError as exc:
+        raise _source_type_error(exc) from None
+    if source_type not in {"youtube", "twitch", "kick"}:
+        raise HTTPException(status_code=422, detail="Only video links can be checked")
+    if source_type == "youtube":
+        url = canonical_youtube_url(url) or url
+
+    summary = await BillingService(db).get_usage_summary(auth_ctx.user_id, team_id=auth_ctx.team_id)
+    limit = summary.get("max_youtube_duration_seconds")
+
+    facts = await _cached_source_facts(url)
+    if facts is None:
+        await _admit_source_check(auth_ctx.user_id)
+        if source_type == "youtube":
+            metadata = await _preflight_youtube_source(url, None)
+        else:
+            metadata = await _preflight_stream_source(url, source_type, None)
+        facts = {
+            "source_type": source_type,
+            "title": metadata.get("title"),
+            "duration_seconds": float(metadata["duration"]),
+        }
+        await _cache_source_facts(url, facts)
+
+    duration = float(facts["duration_seconds"])
+    return {
+        **facts,
+        "max_duration_seconds": limit,
+        "fits": not limit or duration <= limit,
+        "min_range_seconds": MIN_SOURCE_RANGE_SECONDS,
+    }
 
 
 @router.get("/billing/summary")

@@ -134,6 +134,33 @@ class StreamDurationUnavailableError(StreamSourceError):
     """
 
 
+class StreamLiveError(StreamSourceError):
+    """Metadata says the VOD is still being recorded (an ongoing broadcast)."""
+
+    def __init__(self, source: str):
+        super().__init__(LIVE_MESSAGE)
+        self.source = source
+
+
+class LiveChannelError(ValueError):
+    """A channel link, which plays the live stream rather than a recording.
+
+    A ValueError like every other rejected URL, so existing callers keep
+    working; the API reads ``source``/``channel`` to point at the channel's videos.
+    """
+
+    def __init__(self, source: str, channel: str):
+        super().__init__(LIVE_MESSAGE)
+        self.source = source
+        self.channel = channel
+
+    @property
+    def videos_url(self) -> str:
+        if self.source == "twitch":
+            return f"https://www.twitch.tv/{self.channel}/videos"
+        return f"https://kick.com/{self.channel}/videos"
+
+
 class _NoDuration(RuntimeError):
     pass
 
@@ -180,7 +207,7 @@ def detect_stream_source(url: str) -> tuple[str, str, str]:
         if m := _TWITCH_CHANNEL_CLIP.fullmatch(path):
             return "twitch", "clip", m.group("id")
         if path != "/" and _TWITCH_CHANNEL.fullmatch(path) and path.lower() not in {"/videos", "/directory", "/search", "/settings"}:
-            raise ValueError(LIVE_MESSAGE)
+            raise LiveChannelError("twitch", path.strip("/").split("/")[0])
         raise ValueError(TWITCH_UNSUPPORTED_MESSAGE)
     if host == "clips.twitch.tv":
         if m := _TWITCH_CLIP.fullmatch(path):
@@ -196,7 +223,7 @@ def detect_stream_source(url: str) -> tuple[str, str, str]:
             if re.fullmatch(r"clip_[A-Za-z0-9_-]+", clip):
                 return "kick", "clip", clip
             if path.lower() not in {"/video", "/videos", "/categories", "/browse", "/search"}:
-                raise ValueError(LIVE_MESSAGE)
+                raise LiveChannelError("kick", path.strip("/").split("/")[0])
         raise ValueError(KICK_UNSUPPORTED_MESSAGE)
     raise ValueError(UNSUPPORTED_SOURCE_MESSAGE)
 
@@ -264,6 +291,11 @@ def _reject_unavailable(info: dict) -> None:
         raise StreamSourceError(PRIVATE_VOD_MESSAGE)
     if availability in _REGION_AVAILABILITY:
         raise StreamSourceError(REGION_VOD_MESSAGE)
+
+
+def _still_recording(info: dict) -> bool:
+    status = str(info.get("live_status") or "").lower()
+    return info.get("is_live") is True or status in {"is_live", "is_upcoming"}
 
 
 def transfer_budget_seconds(duration: Optional[float], *, ranges=None, audio: bool = False) -> float:
@@ -1216,6 +1248,11 @@ def fetch_stream_info(url: str, *, deadline_seconds: float = PREFLIGHT_DEADLINE_
             else:
                 info = _extract(url, provider, session=f"preflight{source_id}", deadline=deadline)
             _reject_unavailable(info)
+            if _still_recording(info):
+                # An ongoing broadcast's VOD reports its length so far; clipping it
+                # would charge for, and cut, a recording that isn't finished.
+                _log_stream(logging.INFO, "metadata_live", provider=provider, source=source, kind=kind, host=host)
+                raise StreamLiveError(source)
             duration = _number(info.get("duration"))
             if not duration or duration <= 0:
                 raise _NoDuration("provider returned no duration")

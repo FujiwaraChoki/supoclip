@@ -163,8 +163,39 @@ A source longer than the plan's per-video limit is rejected with 422
 `max_duration_seconds`, `range_allowed: true` and `min_range_seconds`, for
 YouTube, Twitch, Kick and uploads alike. A video whose length can't be read
 fails with `VIDEO_DURATION_UNAVAILABLE` instead (no range can be picked without
-a length). A stream that is still live is clipped as described under "Live
-streams" below, or fails like that when live clipping is off.
+a length).
+
+A stream that is still live is clipped as described under "Live streams"
+below. When live clipping is off for the caller, streams that aren't a finished
+recording yet get their own 422 before any task or charge, with `message`,
+`platform` and `live_status`:
+
+- `SOURCE_IS_LIVE`: the metadata says the stream is on air (`live_status:
+  "is_live"`) or hasn't started (`"is_upcoming"`), including a Twitch or Kick VOD
+  of a broadcast that is still running. A bare Twitch or Kick channel link (which
+  plays the live stream) also gets this code, with `channel` and `videos_url`
+  (the channel's past broadcasts).
+- `SOURCE_PROCESSING`: a YouTube stream that ended but whose recording YouTube
+  is still processing (`live_status: "post_live"`).
+
+#### Checking a link first
+
+`POST /tasks/source-check` with `{"url": "..."}` measures a YouTube, Twitch or
+Kick link without creating or charging anything, so a client can offer a part
+(or a bigger plan) before the user submits:
+
+```json
+{"source_type": "youtube", "title": "...", "duration_seconds": 10020.0,
+ "max_duration_seconds": 7200, "fits": false, "min_range_seconds": 60}
+```
+
+`max_duration_seconds` is the caller's per-video limit (`null`: none). It runs
+the same metadata checks as task creation, so a live stream, a processing
+recording, a channel link or an unavailable video answers with the same 422
+codes. Lengths are cached for 10 minutes per link; an account can check about
+30 new links a minute (429 `TOO_MANY_SOURCE_CHECKS`). Creating the task checks
+again. `GET /tasks/billing/summary` also carries `plan_max_duration_seconds`
+(`{"pro": ..., "scale": ...}`), each paid plan's per-video limit.
 
 Pick one part with `source.start_seconds` and `source.end_seconds` (seconds into
 the video). Either may be left out: start defaults to 0, end to the video's end.

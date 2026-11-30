@@ -1,9 +1,10 @@
 """Task creation when a source's length can't be verified.
 
 An in-progress livestream reports a length of 0 (YouTube P0D) or none at all
-(Twitch/Kick VODs of a running stream). The preflight doesn't try to detect
-live streams: after the bounded metadata fallback, a zero or missing length
-gets a 422 saying the video *may* be a livestream in progress. Provider and
+(Twitch/Kick VODs of a running stream). When the metadata also says the stream
+is live, the preflight says so (``SOURCE_IS_LIVE``, see test_source_status.py).
+Without that signal, after the bounded metadata fallback, a zero or missing
+length gets a 422 saying the video *may* be a livestream in progress. Provider and
 network failures keep their own errors. Either way no task is created and no
 minutes are charged.
 """
@@ -150,8 +151,8 @@ def test_youtube_all_providers_failing_still_returns_none(youtube_config, monkey
 
 
 @pytest.mark.asyncio
-async def test_youtube_active_live_stream_gets_maybe_live_message(youtube_config, monkeypatch, creation):
-    """The incident: yt-dlp gives no length, the Data API reports P0D."""
+async def test_youtube_active_live_stream_says_it_is_live(youtube_config, monkeypatch, creation):
+    """The incident: yt-dlp gives no length, the Data API reports P0D and that it is live."""
     youtube_config.youtube_metadata_provider = YOUTUBE_METADATA_PROVIDER_YTDLP
     monkeypatch.setattr(youtube_utils, "_fetch_video_info_with_ytdlp", lambda _url, **_k: {"duration": None})
     monkeypatch.setattr(
@@ -166,7 +167,8 @@ async def test_youtube_active_live_stream_gets_maybe_live_message(youtube_config
     with pytest.raises(HTTPException) as error:
         await tasks.create_task(creation.request, db=None)
     assert error.value.status_code == 422
-    assert_maybe_live_message(error.value.detail, "YouTube")
+    assert error.value.detail["code"] == "SOURCE_IS_LIVE"
+    assert "still live" in error.value.detail["message"]
     assert_nothing_charged(creation)
 
 
