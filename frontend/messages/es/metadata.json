@@ -1,8 +1,8 @@
 {
-  "title": "SupoClip – Recortador de vídeo con IA de código abierto",
+  "title": "SupoClip – Convierte videos largos en Shorts y TikToks con subtítulos",
   "titleTemplate": "%s | SupoClip",
-  "description": "Convierte vídeos largos en clips cortos con subtítulos usando recorte con IA de código abierto, puntuación de viralidad y recortes verticales centrados en el rostro.",
-  "openGraphDescription": "Convierte vídeos largos en clips cortos con subtítulos usando recorte con IA de código abierto.",
-  "twitterDescription": "Recorte con IA de código abierto, puntuación de viralidad, subtítulos y recortes verticales centrados en el rostro.",
+  "description": "Pega un enlace de YouTube, Twitch o Kick o sube un video. SupoClip corta clips verticales 9:16 siguiendo a quien habla, con subtítulos palabra por palabra y sin marcas de agua. Primer clip gratis.",
+  "openGraphDescription": "Convierte videos largos de YouTube, VODs de Twitch o Kick y archivos propios en clips 9:16 con subtítulos y sin marca de agua. Primer clip gratis o autoalójalo con Docker.",
+  "twitterDescription": "Convierte videos largos en Shorts y TikToks 9:16 con subtítulos y sin marca de agua. Primer clip gratis o autoalojado con Docker.",
   "category": "software de vídeo"
 }
