@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-30
 
-- **Fixed:** Vertical clips keep moving gameplay large when chat appears in a corner, follow speakers through faster movements, and keep more desktop borders out of stacked views. ([Framing pull request](https://github.com/FujiwaraChoki/supoclip/pulls?q=is%3Apr+head%3Afix%2Fvertical-letterbox-framing))
+- **Fixed:** Vertical clips keep moving gameplay large when chat appears in a corner, follow speakers through faster movements, and keep more desktop borders out of stacked views. ([#624](https://github.com/FujiwaraChoki/supoclip/pull/624))
 - **Fixed:** The library shows every generation, not just the newest 50. It loads 50 at a time with a **Load more** button at the bottom, and the header counts all of them. ([#622](https://github.com/FujiwaraChoki/supoclip/pull/622))
 - **Fixed:** Videos no longer sit at "Creating clip" or "Downloading selected segments" for minutes while other clips are being made. Finding the clean start and end of each clip used to pause all of a render server's work, including picking up new videos and showing progress; it now runs alongside it. ([#621](https://github.com/FujiwaraChoki/supoclip/pull/621))
 - **Improved:** Accounts can process three videos at once (up from two), and team workspaces four, so fewer videos wait in the queue. ([#593](https://github.com/FujiwaraChoki/supoclip/pull/593))
