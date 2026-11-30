@@ -1,11 +1,11 @@
 import { activeSale, BLACK_FRIDAY_2026, saleApplies, salePrice } from "@/lib/sale";
 
 describe("sale", () => {
-  it("runs from its start until the end of Sunday 29 November, Pacific time", () => {
+  it("runs from its start until the end of Sunday 6 December, Pacific time", () => {
     expect(activeSale(new Date("2026-11-26T23:59:59Z"))).toBeNull();
     expect(activeSale(new Date("2026-11-27T00:00:00Z"))).toBe(BLACK_FRIDAY_2026);
-    expect(activeSale(new Date("2026-11-30T07:59:59Z"))).toBe(BLACK_FRIDAY_2026);
-    expect(activeSale(new Date("2026-11-30T08:00:00Z"))).toBeNull();
+    expect(activeSale(new Date("2026-12-07T07:59:59Z"))).toBe(BLACK_FRIDAY_2026);
+    expect(activeSale(new Date("2026-12-07T08:00:00Z"))).toBeNull();
   });
 
   it.each([
