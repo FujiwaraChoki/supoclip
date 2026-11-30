@@ -12,6 +12,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-11-27
 
 - **New:** Black Friday sale: 40% off Pro and Creator until Sunday, December 6. Monthly plans are 40% off for the first 3 months and yearly plans for the first year. The discount is applied automatically at checkout, and the landing page shows the sale prices and a Black Friday animation. ([#594](https://github.com/FujiwaraChoki/supoclip/pull/594))
+- **Improved:** Accounts can process three videos at once (up from two), and team workspaces four, so fewer videos wait in the queue. ([#593](https://github.com/FujiwaraChoki/supoclip/pull/593))
 
 ## 2026-11-26
 
