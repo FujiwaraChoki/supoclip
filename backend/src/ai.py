@@ -29,6 +29,7 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 from .config import Config, get_config
 from .clip_duration import clip_duration
 from .runtime_settings import apply_settings_to_process_env
+from .workflows.language import SENTENCE_END_RE
 from .workflows.prompts import instructions_block
 
 logger = logging.getLogger(__name__)
@@ -1377,7 +1378,20 @@ def _choose_repaired_bounds(
             <= min(target_end, end_seconds)
         ]
         if candidate_ends:
-            return start_seconds, max(candidate_ends)
+            # Prefer a line that ends a sentence, so the shortened pick still
+            # closes on a finished thought, unless that gives up too much of it.
+            sentence_ends = {
+                span["end"]
+                for span in transcript_spans
+                if SENTENCE_END_RE.search(str(span.get("text") or "").strip())
+            }
+            finished = [
+                candidate
+                for candidate in candidate_ends
+                if candidate in sentence_ends
+                and candidate >= start_seconds + bounds.ideal_minimum
+            ]
+            return start_seconds, max(finished or candidate_ends)
         if start_seconds + bounds.minimum <= target_end:
             return start_seconds, target_end
         return None

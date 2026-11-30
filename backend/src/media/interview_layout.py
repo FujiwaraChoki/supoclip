@@ -55,6 +55,7 @@ import numpy as np
 
 from .common import HOOK_TITLE_SECONDS, UPSCALE_SHARPEN_FILTER, logger
 from .ffmpeg import clamp_even, round_to_even
+from .framing_report import foreground
 from .scene_context import COVER_MIN_CAMERA_MOTION, content_reason
 
 Box = Tuple[float, float, float, float]
@@ -229,6 +230,7 @@ class Segment:
     members: List[List[Dict[float, Box]]] = field(default_factory=list)
     # A single crop ``_settle_pair`` cut out of a two-shot: its panels were checked and must not come back.
     settled: bool = False
+    protected: List[float] = field(default_factory=list)
 
 
 def _median_box(boxes: Sequence[Box]) -> Box:
@@ -1004,12 +1006,13 @@ def _segments(
     def content(segment: Segment, found: Sequence[Any], x: float) -> Optional[str]:
         found = list(found) or between(segment.start, segment.end)
         return content_reason(
-            found, "", segment.start, segment.end, x, crop_w / max(width, 1), read_words, known)
+            found, "", segment.start, segment.end, x, crop_w / max(width, 1), read_words, known, segment.protected)
 
-    def confirmed_graphic(a: float, b: float, part: Sequence[FaceFrame]) -> bool:
+    def confirmed_graphic(segment: Segment, part: Sequence[FaceFrame]) -> bool:
+        a, b = segment.start, segment.end
         found = evidence(part) or between(a, b)
         x = _cover_centre(_clusters(part, width, height), found, width) if part else 0.5
-        return content(Segment(a, b), found, x) is not None
+        return content(segment, found, x) is not None
 
     def signage(part: Sequence[FaceFrame]) -> bool:
         # A paragraph in a handheld shot of people is a sign or a menu behind
@@ -1033,7 +1036,8 @@ def _segments(
         graphic = [blocks.get(round(float(t), 3), False) for t, _ in shot]
         for a, b, is_graphic in _graphic_spans(times, graphic, start, end):
             part = [(t, faces) for t, faces in shot if a <= t < b]
-            if is_graphic and (signage(part) or not confirmed_graphic(a, b, part)):
+            graphic_span = Segment(a, b)
+            if is_graphic and (signage(part) or not confirmed_graphic(graphic_span, part)):
                 is_graphic = False
             pieces = (
                 [(a, b, None)] if is_graphic or not part else
@@ -1042,7 +1046,7 @@ def _segments(
             first = len(segments)
             for c, d, _ in pieces:
                 sub = [(t, faces) for t, faces in part if c <= t < d]
-                segment = Segment(c, d, graphic=bool(is_graphic) and bool(sub))
+                segment = Segment(c, d, graphic=bool(is_graphic) and bool(sub), protected=list(graphic_span.protected))
                 if sub:
                     classified = _classify(
                         segment, sub, width, height, crop_w, evidence(sub), facing=facing, content=content)
@@ -1186,7 +1190,7 @@ def _hold_content(segments: List[Segment]) -> List[Segment]:
         while stop + 1 < len(segments) and segments[stop + 1].kind != "fit":
             stop += 1
         between = 0 < index and stop + 1 < len(segments)
-        if between and segments[stop].end - segments[index].start < CONTENT_HOLD_SECONDS:
+        if between and all(s.kind != "cover" for s in segments[index:stop + 1]) and segments[stop].end - segments[index].start < CONTENT_HOLD_SECONDS:
             reason = segments[index - 1].reason
             for segment in segments[index:stop + 1]:
                 segment.kind, segment.reason = "fit", reason
@@ -1237,7 +1241,7 @@ def _merge_neighbours(segments: List[Segment]) -> List[Segment]:
     merged: List[Segment] = []
     for segment in segments:
         last = merged[-1] if merged else None
-        if last is not None and last.kind == segment.kind == "fit":
+        if last is not None and last.kind == segment.kind == "fit" and last.protected == segment.protected:
             last.end = segment.end
             last.times = last.times + segment.times
             continue
@@ -1335,7 +1339,7 @@ def _panel_size(box: Box, other: Box, width: int, height: int) -> Tuple[int, int
     return min(round_to_even(width), round_to_even(int(panel_h * 9 / 8))), panel_h
 
 
-def _crop(segment: Segment, index: int, size: Tuple[int, int], face_y: float, width: int, height: int) -> Tuple[str, float]:
+def _crop(segment: Segment, index: int, size: Tuple[int, int], face_y: float, width: int, height: int, windows=None) -> Tuple[str, float]:
     """``crop`` filter following person ``index``; returns it and the face bottom (0-1)."""
     w, h = size
     track = segment.tracks[index] if index < len(segment.tracks) else {}
@@ -1351,6 +1355,8 @@ def _crop(segment: Segment, index: int, size: Tuple[int, int], face_y: float, wi
     still_y = _vertical_offset(box, h, face_y)
     x = _axis(segment, xs, w, max(0, width - w), still_x)
     y = _axis(segment, ys, h, max(0, height - h), still_y)
+    if windows is not None:
+        windows.append([int(x) if x.isdigit() else x, int(y) if y.isdigit() else y, w, h])
     bottom = (box[1] + box[3] - clamp_even(int(still_y), 0, max(0, height - h))) / h
     return f"crop={w}:{h}:x={x}:y={y}", bottom
 
@@ -1362,31 +1368,33 @@ def _single_placement(box: Box, width: int, height: int) -> Tuple[float, float]:
     return (_centre(box)[1] - top) / max(h, 1), OUT_H / max(h, 1)
 
 
-def _single_chain(segment: Segment, width: int, height: int) -> Tuple[str, float]:
+def _single_chain(segment: Segment, width: int, height: int, windows=None) -> Tuple[str, float]:
     size = _single_size(segment.people[0], width, height)
-    crop, bottom = _crop(segment, 0, size, SINGLE_FACE_Y, width, height)
+    crop, bottom = _crop(segment, 0, size, SINGLE_FACE_Y, width, height, windows)
     return f"{crop},scale={OUT_W}:{OUT_H}:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1", bottom
 
 
-def _cover_chain(segment: Segment, width: int, height: int) -> str:
+def _cover_chain(segment: Segment, width: int, height: int, windows=None) -> str:
     """Still full-height 9:16 crop centred on ``segment.cover_x``."""
     from .reframing import compute_vertical_crop_dims
 
     crop_w, crop_h = compute_vertical_crop_dims(width, height)
     x = clamp_even(int(segment.cover_x * width - crop_w / 2), 0, max(0, width - crop_w))
     y = clamp_even(int((height - crop_h) / 2), 0, max(0, height - crop_h))
+    if windows is not None:
+        windows.append([x, y, crop_w, crop_h])
     return f"crop={crop_w}:{crop_h}:{x}:{y},scale={OUT_W}:{OUT_H}:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1"
 
 
-def _pair_chain(segment: Segment, width: int, height: int, label: str) -> Tuple[str, float]:
+def _pair_chain(segment: Segment, width: int, height: int, label: str, windows=None) -> Tuple[str, float]:
     """Two stacked panels, left-hand person on top; returns the lower face bottom."""
     order = sorted(range(2), key=lambda i: _centre(segment.people[i])[0])
     top, bottom = order
     scale = f"scale={OUT_W}:{PANEL_H}:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1"
     top_size = _panel_size(segment.people[top], segment.people[bottom], width, height)
     bottom_size = _panel_size(segment.people[bottom], segment.people[top], width, height)
-    top_crop, _ = _crop(segment, top, top_size, TOP_PANEL_FACE_Y, width, height)
-    bottom_crop, face_bottom = _crop(segment, bottom, bottom_size, BOTTOM_PANEL_FACE_Y, width, height)
+    top_crop, _ = _crop(segment, top, top_size, TOP_PANEL_FACE_Y, width, height, windows)
+    bottom_crop, face_bottom = _crop(segment, bottom, bottom_size, BOTTOM_PANEL_FACE_Y, width, height, windows)
     chain = (
         f"split=2[{label}t][{label}b];"
         f"[{label}t]{top_crop},{scale}[{label}tp];"
@@ -1394,6 +1402,17 @@ def _pair_chain(segment: Segment, width: int, height: int, label: str) -> Tuple[
         f"[{label}tp][{label}bp]vstack=inputs=2"
     )
     return chain, 0.5 + face_bottom * 0.5
+
+
+def _readable_crop(segment: Segment, width: int, height: int):
+    if not segment.protected:
+        return None
+    from .common import FIT_DETAIL_MARGIN_FRAC
+    left, right = segment.protected
+    cw = clamp_even(int(np.ceil(width * (right - left + 2 * FIT_DETAIL_MARGIN_FRAC))),
+                    min(round_to_even(int(height * 9 / 16)), width), width)
+    x = clamp_even(int((left + right) * width / 2 - cw / 2), 0, width - cw)
+    return [x, 0, cw, height]
 
 
 def _fit_chain(label: str, blur_sigma: int = 14) -> str:
@@ -1409,7 +1428,7 @@ def _fit_chain(label: str, blur_sigma: int = 14) -> str:
 
 
 def build_interview_filter(
-    segments: Sequence[Segment], width: int, height: int
+    segments: Sequence[Segment], width: int, height: int, *, geometry=None
 ) -> Tuple[str, float]:
     """One-decode filter_complex producing [vout], and the lowest face bottom."""
     count = len(segments)
@@ -1426,16 +1445,28 @@ def build_interview_filter(
             trim = f"trim=end={segment.end:.3f},"
         else:
             trim = f"trim=start={segment.start:.3f}:end={segment.end:.3f},"
+        windows = []
         if segment.kind == "single":
-            chain, bottom = _single_chain(segment, width, height)
+            chain, bottom = _single_chain(segment, width, height, windows)
             lowest = max(lowest, bottom)
         elif segment.kind == "pair":
-            chain, bottom = _pair_chain(segment, width, height, f"c{i}")
+            chain, bottom = _pair_chain(segment, width, height, f"c{i}", windows)
             lowest = max(lowest, bottom)
         elif segment.kind == "cover":
-            chain = _cover_chain(segment, width, height)
+            chain = _cover_chain(segment, width, height, windows)
         else:
-            chain = _fit_chain(f"c{i}")
+            window = _readable_crop(segment, width, height)
+            prefix = f"crop={window[2]}:{height}:{window[0]}:0," if window else ""
+            chain = prefix + _fit_chain(f"c{i}")
+            windows.append(window or [0, 0, width, height])
+        if geometry is not None:
+            sharp = OUT_W * height / windows[0][2] if segment.kind == "fit" else OUT_H
+            row = foreground(segment.start, segment.end, segment.kind, segment.reason, sharp)
+            if len(windows) == 1:
+                row["crop"] = windows[0]
+            else:
+                row["panels"] = windows
+            geometry.append(row)
         parts.append(f"{source}{trim}{chain},format=yuv420p,setpts=PTS-STARTPTS[v{i}]")
     if count > 1:
         parts.append("".join(f"[v{i}]" for i in range(count)) + f"concat=n={count}:v=1:a=0[vout]")
@@ -1599,7 +1630,8 @@ def plan_solo_layout(
     if face_y > SOLO_MAX_FACE_Y or upscale > SOLO_MAX_UPSCALE:
         logger.info("Solo crop refused: face at %.2f, upscale %.2fx", face_y, upscale)
         return None
-    video_filter, lowest = build_interview_filter(segments, width, height)
+    geometry = []
+    video_filter, lowest = build_interview_filter(segments, width, height, geometry=geometry)
     summary = [
         {"start": round(s.start, 3), "end": round(s.end, 3), "kind": s.kind, "reason": s.reason}
         for s in segments
@@ -1607,6 +1639,7 @@ def plan_solo_layout(
     logger.info("Solo layout: %s", summary)
     return {
         "kind": "solo",
+        "foregrounds": geometry,
         "video_filter": video_filter,
         "segments": summary,
         "face_bottom": lowest,
@@ -1712,10 +1745,12 @@ def plan_interview_layout(
     _pool_setups(segments, width)
     segments = _merge_neighbours(_still_where_the_person_is_lost(_merge_neighbours(segments), width, height))
     segments = _merge_neighbours(_hold_content(segments))
-    video_filter, lowest = build_interview_filter(segments, width, height)
+    geometry = []
+    video_filter, lowest = build_interview_filter(segments, width, height, geometry=geometry)
     summary = [_reported(s) for s in segments]
     logger.info("Interview layout: %s", summary)
     result = {
+        "foregrounds": geometry,
         "kind": "interview",
         "video_filter": video_filter,
         "segments": summary,

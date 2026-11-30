@@ -118,8 +118,8 @@ test("a too-long video offers a part of it and the Creator plan instead of a dea
   await page.route("**/api/billing/checkout", (route) => route.fulfill({ json: { url: "https://checkout.example/creator" } }));
   await page.route("https://checkout.example/creator", (route) => route.fulfill({ contentType: "text/html", body: "Demo Checkout transport" }));
   const checkout = page.waitForRequest((request) => request.url().endsWith("/api/billing/checkout") && request.method() === "POST");
-  await panel.getByRole("button", { name: "Upgrade to Creator (up to 180 min per video)" }).click();
-  expect((await checkout).postDataJSON()).toMatchObject({ plan: "scale", interval: "month" });
+  await panel.getByRole("button", { name: "Upgrade to Creator and clip all 2 h" }).click();
+  expect((await checkout).postDataJSON()).toMatchObject({ plan: "scale", interval: "month", return_to: "/?resume=generation" });
   await expect(page).toHaveURL("https://checkout.example/creator");
 });
 

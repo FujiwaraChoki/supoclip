@@ -166,8 +166,12 @@ def extend_keep_ranges_to_sentence_boundary(
         # only a short tail after a sentence that already landed, drop the tail
         # ("...payoff. Before we started recording") instead of keeping a fragment.
         trimmed = _drop_dangling_tail(normalized, transcript_data)
-        if trimmed[-1][1] < last_end - 0.05:
+        if _played_seconds(trimmed) < _played_seconds(normalized) - 0.05:
             return trimmed
+        # Playing more of a sentence that still does not finish only moves the
+        # cut deeper into it, and the window's edge can fall inside a word. The
+        # clip keeps its end, on a whole word.
+        extended_end = _whole_word_end(nearby_words, transcript_data, last_end, padding_seconds)
 
     if extended_end <= last_end:
         return normalized
@@ -181,6 +185,51 @@ def extend_keep_ranges_to_sentence_boundary(
     return [*normalized[:-1], (last_start, extended_end)]
 
 
+def _played_seconds(keep_ranges: List[Tuple[float, float]]) -> float:
+    return sum(end - start for start, end in keep_ranges)
+
+
+def _whole_word_end(
+    nearby_words: List[Dict[str, Any]],
+    transcript_data: Dict,
+    last_end: float,
+    padding_seconds: float,
+) -> float:
+    """Where a clip that cannot finish its sentence ends: after the word being said at ``last_end``.
+
+    A whole-second label often lands inside a word. That word is finished (with
+    the usual tail, clear of the next word); an end that already sits between
+    two words stays where it is.
+    """
+    for word in nearby_words:
+        if float(word["start"]) < last_end - 0.02 and float(word["end"]) > last_end + 0.001:
+            return _padded_clip_end(
+                float(word["end"]),
+                _next_word_start(transcript_data, float(word["start"])),
+                padding_seconds,
+            )
+    return last_end
+
+
+def _words_said_between(transcript_data: Dict, start: float, end: float) -> int:
+    """How many words are said, by their middle, between two source times."""
+    if end <= start:
+        return 0
+    start_ms, end_ms = start * 1000.0, end * 1000.0
+    return sum(
+        1
+        for word in repair_word_timings((transcript_data or {}).get("words") or [])
+        if start_ms < (int(word["start"]) + int(word["end"])) / 2.0 < end_ms
+    )
+
+
+# A fragment after the last finished sentence is dropped when it is at most this long.
+DANGLING_TAIL_MAX_WORDS = 12
+DANGLING_TAIL_MAX_SECONDS = 4.0
+# A clip that plays at least this long is not shortened below it to drop a fragment.
+DANGLING_TAIL_MIN_CLIP_SECONDS = 8.0
+
+
 def _drop_dangling_tail(
     keep_ranges: List[Tuple[float, float]],
     transcript_data: Dict,
@@ -190,44 +239,72 @@ def _drop_dangling_tail(
     Extending forward cannot always reach the next period. A leftover like
     "Before we started recording" after the payoff is the next thought's
     opening, not part of this clip.
+
+    Pause cleanup splits a clip into several kept ranges, usually right
+    between two sentences, so the finished sentence is often in the range
+    before the fragment. The ranges are read back from the end until that
+    sentence is found.
+
+    Cleanup cuts a silence or a filler between two ranges. Words skipped there
+    count towards the fragment, so a range from elsewhere in the source (a
+    clip merged in, a separate moment of a recap) is never read as a tail.
     """
     if not keep_ranges:
         return keep_ranges
-    last_start, last_end = keep_ranges[-1]
-    words = get_absolute_words_in_range(
-        transcript_data, max(0.0, last_start), last_end + 0.05
-    )
-    if not words:
-        return keep_ranges
-    last_complete = None
-    for word in words:
-        if float(word["end"]) > last_end + 0.05:
-            break
-        if word_ends_sentence(str(word.get("text", ""))):
-            last_complete = word
-    if last_complete is None:
-        return keep_ranges
-    # Only words that are actually heard count; even a fraction of the next
-    # sentence's first word ("...won't. All right, it's") reads as a fragment.
-    dangling = [
-        word
-        for word in words
-        if float(word["start"]) >= float(last_complete["end"]) - 0.02
-        and float(word["start"]) < last_end - 0.02
-    ]
-    if not dangling or len(dangling) > 12:
-        return keep_ranges
-    if last_end - float(dangling[0]["start"]) > 4.0:
-        return keep_ranges
-    trimmed_end = min(
-        last_end,
-        _padded_clip_end(float(last_complete["end"]), float(dangling[0]["start"])),
-    )
-    # A real clip should stay long enough to stand alone. Ranges that were
-    # already short (or a unit-test fixture) can still drop the fragment.
-    if last_end - last_start >= 8.0 and trimmed_end - last_start < 8.0:
-        return keep_ranges
-    return [*keep_ranges[:-1], (last_start, trimmed_end)]
+    dangling_words = 0
+    dangling_seconds = 0.0
+    for index in range(len(keep_ranges) - 1, -1, -1):
+        range_start, range_end = keep_ranges[index]
+        if index + 1 < len(keep_ranges):
+            following_range_start = keep_ranges[index + 1][0]
+            if range_start > following_range_start:
+                # Played out of source order (a hook teaser): not this clip's tail any more.
+                return keep_ranges
+            dangling_words += _words_said_between(transcript_data, range_end, following_range_start)
+        words = get_absolute_words_in_range(
+            transcript_data, max(0.0, range_start), range_end + 0.05
+        )
+        last_complete = None
+        for word in words:
+            if float(word["end"]) > range_end + 0.05:
+                break
+            if word_ends_sentence(str(word.get("text", ""))):
+                last_complete = word
+        # Only words that are actually heard count; even a fraction of the next
+        # sentence's first word ("...won't. All right, it's") reads as a fragment.
+        dangling = [
+            word
+            for word in words
+            if (last_complete is None or float(word["start"]) >= float(last_complete["end"]) - 0.02)
+            and float(word["start"]) < range_end - 0.02
+        ]
+        dangling_words += len(dangling)
+        if last_complete is None:
+            dangling_seconds += range_end - range_start
+        elif dangling:
+            dangling_seconds += range_end - float(dangling[0]["start"])
+        if dangling_words > DANGLING_TAIL_MAX_WORDS or dangling_seconds > DANGLING_TAIL_MAX_SECONDS:
+            return keep_ranges
+        if last_complete is None:
+            continue
+        if not dangling_words:
+            return keep_ranges
+        following_start = (
+            float(dangling[0]["start"])
+            if dangling
+            else _next_word_start(transcript_data, float(last_complete["start"]))
+        )
+        trimmed_end = min(range_end, _padded_clip_end(float(last_complete["end"]), following_start))
+        trimmed = [*keep_ranges[:index], (range_start, trimmed_end)]
+        # A real clip should stay long enough to stand alone. Ranges that were
+        # already short (or a unit-test fixture) can still drop the fragment.
+        if (
+            _played_seconds(keep_ranges) >= DANGLING_TAIL_MIN_CLIP_SECONDS
+            and _played_seconds(trimmed) < DANGLING_TAIL_MIN_CLIP_SECONDS
+        ):
+            return keep_ranges
+        return trimmed
+    return keep_ranges
 
 
 def clamp_keep_ranges_to_max_duration(
@@ -249,63 +326,86 @@ def clamp_keep_ranges_to_max_duration(
         return ranges
 
     budget = max_seconds
-    trimmed: List[Tuple[float, float]] = []
-    for index, (start, end) in enumerate(ranges):
+    kept: List[Tuple[float, float]] = []
+    for start, end in ranges:
         length = end - start
         if length <= budget + 0.001:
-            trimmed.append((start, end))
+            kept.append((start, end))
             budget -= length
             continue
-        cut = start + max(0.0, budget)
         # Whichever range the cap lands in, end on a word, not mid-syllable.
-        cut = _end_at_cap(
+        capped = _end_ranges_at_cap(
             video_path,
-            start,
-            cut,
+            [*kept, (start, start + max(0.0, budget))],
             max(3.0, max_seconds * CLIP_CAP_SENTENCE_BACKOFF_FRACTION),
         )
-        if cut - start >= 0.5:
-            trimmed.append((start, cut))
-        break
-    return trimmed or ranges
+        return capped or ranges
+    return kept or ranges
 
 
-def _end_at_cap(
+def _end_ranges_at_cap(
     video_path: Path,
-    range_start: float,
-    cut: float,
+    ranges: List[Tuple[float, float]],
     max_backoff_seconds: float = 3.0,
-) -> float:
+) -> List[Tuple[float, float]]:
     """Land the cap on the last sentence end before it, otherwise on the last word.
 
-    A 60s cap that falls in "...when you want to be asleep and when you want"
-    backs off to the previous full stop when it is within
-    ``max_backoff_seconds``; an unfinished thought is worse than a shorter clip.
+    ``ranges`` are the kept ranges with the last one already cut where the cap
+    falls. A 60s cap that falls in "...when you want to be asleep and when you
+    want" backs off to the previous full stop when that is within
+    ``max_backoff_seconds`` of playing time; an unfinished thought is worse
+    than a shorter clip.
+
+    The full stop is looked for across the kept ranges, not only in the one
+    the cap lands in: pause cleanup starts a new range between two sentences,
+    and a cap that falls a word or two into it would otherwise leave "...that
+    I saw. The" at the end of the clip.
     """
+    cap_start, cut = ranges[-1]
     transcript_data = load_cached_transcript_data(video_path)
     if not transcript_data:
-        return cut
-    # Read past the cap so a word it splits keeps its real end and is not
-    # mistaken for one that fits.
-    words = get_absolute_words_in_range(transcript_data, range_start, cut + 5.0)
-    fitting = [word for word in words if float(word["end"]) <= cut + 0.05]
-    if not fitting:
-        return cut
-    chosen = fitting[-1]
-    for word in reversed(fitting):
-        if cut - float(word["end"]) > max_backoff_seconds:
-            break
-        if word_ends_sentence(str(word.get("text", ""))):
-            chosen = word
-            break
-    padded = min(
-        cut,
-        _padded_clip_end(
-            float(chosen["end"]),
-            _next_word_start(transcript_data, float(chosen["start"])),
-        ),
-    )
-    return max(range_start + 0.5, padded)
+        return ranges if cut - cap_start >= 0.5 else ranges[:-1]
+
+    def ending_on(index: int, word: Dict[str, Any]) -> List[Tuple[float, float]]:
+        range_start, range_end = ranges[index]
+        end = min(
+            range_end,
+            _padded_clip_end(
+                float(word["end"]),
+                _next_word_start(transcript_data, float(word["start"])),
+            ),
+        )
+        if index == len(ranges) - 1:
+            end = max(range_start + 0.5, end)
+        return [*ranges[:index], (range_start, end)]
+
+    last_word: Optional[Tuple[int, Dict[str, Any]]] = None
+    behind = 0.0  # playing time between this range's end and the cap
+    for index in range(len(ranges) - 1, -1, -1):
+        range_start, range_end = ranges[index]
+        # Read past the end so a word the cut splits keeps its real end and is
+        # not mistaken for one that fits.
+        words = get_absolute_words_in_range(transcript_data, range_start, range_end + 5.0)
+        fitting = [word for word in words if float(word["end"]) <= range_end + 0.05]
+        if index == len(ranges) - 1 and fitting:
+            last_word = (index, fitting[-1])
+        for word in reversed(fitting):
+            if behind + range_end - float(word["end"]) > max_backoff_seconds:
+                break
+            if word_ends_sentence(str(word.get("text", ""))):
+                return ending_on(index, word)
+        else:
+            behind += range_end - range_start
+            if behind <= max_backoff_seconds:
+                continue
+        break
+    if last_word is not None:
+        return ending_on(*last_word)
+    # No whole word fits in the range the cap lands in. With ranges before it,
+    # the clip ends where the last of them does; a lone range keeps the cut.
+    if len(ranges) > 1 or cut - cap_start < 0.5:
+        return ranges[:-1]
+    return ranges
 
 
 def _word_starts_sentence(
@@ -313,13 +413,65 @@ def _word_starts_sentence(
     index: int,
     pause_seconds: float = SENTENCE_PAUSE_BOUNDARY_SECONDS,
 ) -> bool:
-    """Whether ``words[index]`` opens a sentence (punctuation or a clear pause)."""
+    """Whether ``words[index]`` opens a sentence (punctuation or a clear pause).
+
+    A pause alone is the only sign of a new sentence in speech transcribed
+    without punctuation. Where the transcript does write sentences, a
+    lower-case word after a short pause is the speaker carrying on after a
+    breath ("the thing is ... that nobody checks"), not a new sentence.
+    """
     if index <= 0:
         return True
     previous = words[index - 1]
-    return word_ends_sentence(str(previous.get("text", ""))) or (
-        float(words[index]["start"]) - float(previous["end"]) >= pause_seconds
-    )
+    if word_ends_sentence(str(previous.get("text", ""))):
+        return True
+    gap = float(words[index]["start"]) - float(previous["end"])
+    if gap < pause_seconds:
+        return False
+    if gap < SENTENCE_CONTINUATION_PAUSE_SECONDS and _carries_on_in_lower_case(words, index):
+        return False
+    return True
+
+
+# As media.sentence_bounds.CONTINUATION_PAUSE_SECONDS: a longer silence is a new start even in lower case.
+SENTENCE_CONTINUATION_PAUSE_SECONDS = 2.5
+
+
+def _carries_on_in_lower_case(words: List[Dict[str, Any]], index: int) -> bool:
+    """A lower-case word in a stretch of transcript that marks its sentence ends."""
+    from ..workflows.language import starts_lowercase
+
+    if not starts_lowercase(str(words[index].get("text", ""))):
+        return False
+    nearby = words[max(0, index - 40):index + 20]
+    return any(word_ends_sentence(str(word.get("text", ""))) for word in nearby)
+
+
+# When the start label falls inside a sentence that began longer ago than the
+# snap window, the clip opens on that sentence's first word if it is this
+# close, else on the next sentence if that starts this soon (the distances
+# media.sentence_bounds uses). Only when neither holds does it open mid-sentence.
+CLIP_START_SENTENCE_BACK_SECONDS = 6.0
+CLIP_START_SENTENCE_FORWARD_SECONDS = 4.0
+
+
+def _nearest_sentence_start(
+    words: List[Dict[str, Any]], index: int, position: float
+) -> int:
+    """A sentence-opening word near the mid-sentence word ``index``, or ``index`` when none is close."""
+    back = index
+    while back > 0 and not _word_starts_sentence(words, back):
+        back -= 1
+    # Word 0 only opens a sentence when it is the transcript's first word; the
+    # distance check keeps the edge of the loaded window from passing as one.
+    if _word_starts_sentence(words, back) and position - float(words[back]["start"]) <= CLIP_START_SENTENCE_BACK_SECONDS:
+        return back
+    for ahead in range(index + 1, len(words)):
+        if float(words[ahead]["start"]) - position > CLIP_START_SENTENCE_FORWARD_SECONDS:
+            break
+        if _word_starts_sentence(words, ahead):
+            return ahead
+    return index
 
 
 def _sentence_start_word_index(
@@ -525,7 +677,9 @@ def snap_keep_ranges_to_sentence_start(
     range_start, range_end = normalized[body_index]
     # Load extra context so sentence boundaries before the window are visible.
     words = _words_near(
-        transcript_data, range_start - window_seconds - 10.0, range_start + window_seconds + 1.0
+        transcript_data,
+        range_start - window_seconds - 10.0,
+        range_start + max(window_seconds, CLIP_START_SENTENCE_FORWARD_SECONDS) + 1.0,
     )
     if not words:
         return normalized
@@ -533,6 +687,10 @@ def snap_keep_ranges_to_sentence_start(
     index = _sentence_start_word_index(words, range_start, window_seconds)
     if index is None:
         return normalized
+    if not _word_starts_sentence(words, index):
+        # The sentence began before the snap window: a clip that opens inside
+        # it is the worst choice, so look a little further both ways.
+        index = _nearest_sentence_start(words, index, range_start)
     index = _prefer_self_contained_start(words, index, range_start)
     snapped_start = _start_before_word(words, index, lead_in_seconds)
     if abs(snapped_start - range_start) < 0.01 or range_end - snapped_start < 0.5:

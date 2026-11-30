@@ -135,8 +135,16 @@ async def test_create_single_clip_without_fx_is_untouched(render_spy, template, 
     assert "template_override" not in ass and "caption_words" not in ass
     payload = json.loads(clip_source_map_path(Path(info["path"])).read_text())
     assert not set(payload) & set(FX_SIDECAR_KEYS)
-    # vertical_layout is written by create_single_clip only on the FX path (the batch path always wrote it).
-    assert "vertical_layout" not in payload
+    # The plan the clip was rendered with is recorded, as the batch path always did: the studio replays the
+    # clip's framing, and the framing report says how large each shot is. It is not an FX key.
+    if output_format == "vertical":
+        layout = payload["vertical_layout"]
+        assert (layout["kind"], layout["mode"], layout["video_filter"]) == (
+            "crop", "vf", "crop=608:1080:656:0,zoompan=z=1")
+        assert layout["framing"]["output_format"] == "vertical"
+        assert layout["framing"]["tiny_foreground_seconds"] == 0
+    else:
+        assert "vertical_layout" not in payload
 
 
 async def test_create_video_clips_without_fx_jobs(monkeypatch, tmp_path):
