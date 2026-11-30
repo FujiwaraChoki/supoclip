@@ -534,5 +534,26 @@
   "creatorTag": "Creator",
   "agentLapsed": "你的 Agent 对话都已保存。",
   "agentTrialEnded": "你的免费 Agent 消息已用完。",
-  "agentBackWithCreator": "升级 Creator 继续使用"
+  "agentBackWithCreator": "升级 Creator 继续使用",
+  "livePanel": {
+    "title": "{channel} 正在直播",
+    "elapsed": "已直播 {time}",
+    "windowLabel": "剪最近的",
+    "minutes": "{count, plural, other {# 分钟}}",
+    "hours": "{count, plural, other {# 小时}}",
+    "wholeStream": "从开播到现在",
+    "follow": "持续剪辑直到直播结束",
+    "locked": "剪辑直播是 Creator 方案的功能。",
+    "seeCreator": "了解 Creator",
+    "submitOnce": "剪最近 {duration}",
+    "submitAll": "剪辑开播到现在的全部内容",
+    "submitFollow": "开始直播剪辑",
+    "tooNew": "这场直播刚开始，请一分钟后再试。",
+    "platforms": {
+      "youtube": "这场 YouTube 直播",
+      "twitch": "这场 Twitch 直播",
+      "kick": "这场 Kick 直播"
+    }
+  },
+  "liveHint": "正在直播？粘贴你的频道链接，边直播边剪辑。"
 }
