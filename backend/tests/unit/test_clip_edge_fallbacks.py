@@ -169,6 +169,39 @@ def test_a_long_stretch_after_a_pause_cut_is_not_a_fragment(tmp_path):
     assert extended[-1][1] <= ranges[-1][1] + 0.4
 
 
+def test_a_short_range_from_elsewhere_in_the_source_is_not_a_tail(tmp_path):
+    # Two clips merged by hand: the second is six words of a long sentence, three sentences on from the
+    # first. Speech was skipped between them, so it is a chosen piece and not the first clip's leftover.
+    words = _sentences([(10, 0.0)] * 6 + [(40, 0.0)] + [(10, 0.0)])
+    video = _video(tmp_path, words)
+    ranges = [
+        (0.0, _word(words, "s3w10.")[1] + 0.02),
+        (_word(words, "S7w1")[0], _word(words, "s7w6")[1] + 0.02),
+    ]
+
+    extended = timeline.extend_keep_ranges_to_sentence_boundary(video, ranges)
+
+    assert extended[0] == ranges[0]
+    assert len(extended) == 2
+    assert _spoken(video, extended)[-1] == "s7w6"
+    assert extended[-1][1] <= ranges[-1][1] + 0.4
+
+
+def test_a_fragment_after_a_cut_filler_is_still_dropped(tmp_path):
+    # Cleanup removed "um," between the finished sentence and three words of the next one. A filler in
+    # the cut is still a cleanup cut.
+    words = _sentences([(10, 0.0)] * 5 + [(1, 0.0)] + [(40, 0.0)] + [(10, 0.0)])
+    filler = next(word for word in words if word["text"] == "S6w1.")
+    filler["text"] = "um,"
+    video = _video(tmp_path, words)
+    ranges = [(0.0, filler["start"] / 1000), (filler["end"] / 1000, _word(words, "s7w3")[1] + 0.05)]
+
+    extended = timeline.extend_keep_ranges_to_sentence_boundary(video, ranges)
+
+    assert len(extended) == 1
+    assert _spoken(video, extended)[-1] == "s5w10."
+
+
 def test_a_teaser_played_first_is_never_read_as_the_tail(tmp_path):
     words = _sentences([(10, 0.0)] * 3 + [(40, 0.0)])
     video = _video(tmp_path, words)

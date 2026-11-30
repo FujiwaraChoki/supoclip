@@ -211,6 +211,18 @@ def _whole_word_end(
     return last_end
 
 
+def _words_said_between(transcript_data: Dict, start: float, end: float) -> int:
+    """How many words are said, by their middle, between two source times."""
+    if end <= start:
+        return 0
+    start_ms, end_ms = start * 1000.0, end * 1000.0
+    return sum(
+        1
+        for word in repair_word_timings((transcript_data or {}).get("words") or [])
+        if start_ms < (int(word["start"]) + int(word["end"])) / 2.0 < end_ms
+    )
+
+
 # A fragment after the last finished sentence is dropped when it is at most this long.
 DANGLING_TAIL_MAX_WORDS = 12
 DANGLING_TAIL_MAX_SECONDS = 4.0
@@ -232,6 +244,10 @@ def _drop_dangling_tail(
     between two sentences, so the finished sentence is often in the range
     before the fragment. The ranges are read back from the end until that
     sentence is found.
+
+    Cleanup cuts a silence or a filler between two ranges. Words skipped there
+    count towards the fragment, so a range from elsewhere in the source (a
+    clip merged in, a separate moment of a recap) is never read as a tail.
     """
     if not keep_ranges:
         return keep_ranges
@@ -239,9 +255,12 @@ def _drop_dangling_tail(
     dangling_seconds = 0.0
     for index in range(len(keep_ranges) - 1, -1, -1):
         range_start, range_end = keep_ranges[index]
-        if index + 1 < len(keep_ranges) and range_start > keep_ranges[index + 1][0]:
-            # Played out of source order (a hook teaser): not this clip's tail any more.
-            return keep_ranges
+        if index + 1 < len(keep_ranges):
+            following_range_start = keep_ranges[index + 1][0]
+            if range_start > following_range_start:
+                # Played out of source order (a hook teaser): not this clip's tail any more.
+                return keep_ranges
+            dangling_words += _words_said_between(transcript_data, range_end, following_range_start)
         words = get_absolute_words_in_range(
             transcript_data, max(0.0, range_start), range_end + 0.05
         )
