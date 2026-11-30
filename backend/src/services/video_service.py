@@ -784,6 +784,9 @@ class VideoService:
         list is re-sorted so the demoted clip no longer leads.
         """
         min_duration = clip_duration(clip_length).minimum
+        # "Mas...", "Pero...", "Dar..." lean on the line before as "But..." does.
+        language = (transcript_data or {}).get("language_code") if isinstance(transcript_data, dict) else None
+        language = language if isinstance(language, str) else None
         penalised = False
         for segment in segments:
             # Cached analyses were reviewed when first stored; a second pass
@@ -801,14 +804,14 @@ class VideoService:
             # Earlier words show where the opening sentence really starts.
             words = VideoService._segment_words(transcript_data, start - OPENING_CONTEXT_SECONDS, end)
             if words:
-                review = review_opening(words, start, end, min_duration)
+                review = review_opening(words, start, end, min_duration, language=language)
                 issue, should_penalise = review.issue, review.penalise
                 if review.start is not None and review.start <= start:
                     # The trim target is not after the stored start, so the
                     # opening stays as it is; rank it like an untrimmable one.
                     should_penalise = True
             else:
-                issue = opening_text_issue(str(segment.get("text") or ""))
+                issue = opening_text_issue(str(segment.get("text") or ""), language)
                 review = None
                 should_penalise = issue is not None
             if review is not None and review.start is not None and review.start > start:
