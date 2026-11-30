@@ -207,7 +207,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 - `POST /tasks/source-check` — Length of a pasted link vs. the plan's per-video limit, nothing charged (home form asks on paste); live/processing streams answer 422 `SOURCE_IS_LIVE`/`SOURCE_PROCESSING`
 - `GET /tasks/workflows` — What the user can make on this platform (workflows flag, env gate, limits)
 - `GET /feature-flags` — Feature flags evaluated for the caller and platform
-- `GET /tasks/` — List user tasks
+- `GET /tasks/` — List user tasks, newest first; `limit` (default 50) + `offset` page it, `total_count`/`next_offset` say what is left (`total` stays the page size)
 - `GET /tasks/{id}` — Get task with clips
 - `GET /tasks/{id}/progress` — SSE real-time progress stream
 - `POST /tasks/{id}/cancel` — Cancel processing

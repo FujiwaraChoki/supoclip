@@ -2,7 +2,7 @@
 Task API routes using refactored architecture.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -901,20 +901,48 @@ def _build_public_task(task: Dict[str, Any], share_token: str) -> Dict[str, Any]
 
 @router.get("/")
 async def list_tasks(
-    request: Request, db: AsyncSession = Depends(get_db), limit: int = 50
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(50, ge=0),
+    offset: int = Query(0, ge=0),
 ):
     """
-    Get all tasks for the authenticated user's active workspace (personal or team).
+    One page of the authenticated user's active workspace (personal or team), newest first.
+
+    ``total`` is the number of tasks in this response, as it always was; ``total_count``
+    is every task in the workspace and ``next_offset`` the next page (null on the last).
     """
     auth_ctx = await _get_auth_context(request, db)
 
     try:
         task_service = TaskService(db)
         tasks = await task_service.get_user_tasks(
-            auth_ctx.user_id, limit, team_id=auth_ctx.team_id
+            auth_ctx.user_id, limit, team_id=auth_ctx.team_id, offset=offset
+        )
+        # The count only adds paging metadata; the list must not fail without it.
+        try:
+            total_count: Optional[int] = await task_service.count_user_tasks(
+                auth_ctx.user_id, team_id=auth_ctx.team_id
+            )
+        except Exception as e:
+            logger.warning(f"Could not count user tasks: {e}")
+            total_count = None
+        has_more = (
+            offset + len(tasks) < total_count
+            if total_count is not None
+            else 0 < limit == len(tasks)
         )
 
-        return {"tasks": tasks, "total": len(tasks), "team_id": auth_ctx.team_id}
+        return {
+            "tasks": tasks,
+            "total": len(tasks),
+            "team_id": auth_ctx.team_id,
+            "total_count": total_count,
+            "limit": limit,
+            "offset": offset,
+            "has_more": has_more,
+            "next_offset": offset + len(tasks) if has_more and tasks else None,
+        }
 
     except Exception as e:
         logger.error(f"Error retrieving user tasks: {e}")

@@ -8,6 +8,16 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 - **Improved:** Paste a link to a long stream or VOD and SupoClip checks its length right away, before you press Generate. If it's over your plan's per-video limit you can pick a part to clip, or, when Creator takes the whole video, upgrade and see what the switch costs for the rest of your billing period. After checkout you're back on Home with your link still in the box, ready to clip all of it. ([#617](https://github.com/FujiwaraChoki/supoclip/pull/617))
 - **Improved:** Paste a live stream link and SupoClip says so right away. On Creator the live options appear before you press Generate. On Pro you get an "Upgrade to Creator to clip … live" button with the price of the switch for the rest of your billing period, and after checkout you're back on Home with the stream link in the box and the live options unlocked. Where live clipping isn't available yet, a stream that is still live, hasn't started, or is still being processed says so and what to do instead of "we couldn't read this video's length", a Twitch or Kick channel link points you to the channel's past broadcasts, and a Twitch or Kick VOD of a stream that is still running is no longer accepted half-finished. ([#617](https://github.com/FujiwaraChoki/supoclip/pull/617))
+- **Fixed:** The library shows every generation, not just the newest 50. It loads 50 at a time with a **Load more** button at the bottom, and the header counts all of them. ([#622](https://github.com/FujiwaraChoki/supoclip/pull/622))
+- **Fixed:** Videos no longer sit at "Creating clip" or "Downloading selected segments" for minutes while other clips are being made. Finding the clean start and end of each clip used to pause all of a render server's work, including picking up new videos and showing progress; it now runs alongside it. ([#621](https://github.com/FujiwaraChoki/supoclip/pull/621))
+- **Improved:** Accounts can process three videos at once (up from two), and team workspaces four, so fewer videos wait in the queue. ([#593](https://github.com/FujiwaraChoki/supoclip/pull/593))
+- **Fixed:** New clips start promptly even when a connection between our servers stops answering. Before, the worker could wait several minutes on one silent connection before it picked up the next video, so clips sat in the queue. It now gives up on that connection after 20 seconds, reconnects and carries on, and a video it was about to start is never lost or made twice. ([#592](https://github.com/FujiwaraChoki/supoclip/pull/592))
+- **Fixed:** Extra rendering capacity now comes online during busy periods even while our main render server is briefly unresponsive, instead of being turned away and paused for half an hour, so clips wait less in the queue. ([#596](https://github.com/FujiwaraChoki/supoclip/pull/596))
+- **Fixed:** The Black Friday sale runs until the end of Sunday, December 6, as announced. It had ended early on November 30; 40% off Pro and Creator applies again automatically at checkout. ([#619](https://github.com/FujiwaraChoki/supoclip/pull/619))
+
+## 2026-11-29
+
+- **Fixed:** Clip boundary review follows the configured clip-ranking model by default. ([#604](https://github.com/FujiwaraChoki/supoclip/pull/604))
 
 ## 2026-11-28
 

@@ -1732,8 +1732,11 @@ class VideoService:
                 f"{unique_suffix}.mp4"
             )
             clip_path = output_dir / clip_filename
-            resolved = resolve_render_ranges(
-                video_path, segment, cleanup_settings, max_clip_seconds
+            # Sentence edges can run ffmpeg and the local speech recogniser (media.edge_listen), which
+            # waits on a lock shared with every other render: on the event loop that froze the whole
+            # worker (polling, heartbeats, progress) for minutes.
+            resolved = await run_in_thread(
+                resolve_render_ranges, video_path, segment, cleanup_settings, max_clip_seconds
             )
             keep_ranges = resolved.keep_ranges
             output_offsets = resolved.output_offsets
