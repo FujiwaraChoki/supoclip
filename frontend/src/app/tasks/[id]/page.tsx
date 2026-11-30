@@ -138,6 +138,8 @@ interface Clip extends WorkflowClipFields {
   hook_title: string | null;
   /** Dynamic edits on this clip (only present when it has them): render level, caption timing, intensity, template. */
   fx_meta?: ClipFxMeta | null;
+  /** True when the clip has editor draft changes that haven't been saved back to the clip yet. */
+  has_unapplied_edits?: boolean;
 }
 
 type ClipFxMeta = { fx_level?: string | null; timing?: string | null; intensity?: string | null; template?: string | null };
@@ -886,7 +888,7 @@ export default function TaskPage() {
     : sortable && sortBy === "score"
       ? [...clips].sort((a, b) => (b.virality_score ?? 0) - (a.virality_score ?? 0) || a.clip_order - b.clip_order)
       : clips;
-  const focusedClip = focusIndex !== null ? sortedClips[focusIndex] : null;
+  const focusedClip = focusIndex !== null ? (sortedClips[focusIndex] ?? null) : null;
   const bestScore = SCORED.has(workflow) ? clips.reduce((best, clip) => Math.max(best, clip.virality_score || 0), 0) : 0;
   const totalSeconds = clips.reduce((sum, clip) => sum + (clip.duration || 0), 0);
   const partTotal = isSeries ? seriesPartTotal(plan, clips) : undefined;
@@ -945,6 +947,7 @@ export default function TaskPage() {
 
   const publishButton = (clip: Clip) => task?.status === "completed" && !renderingClip(clip) ? (
     <ClipPublishButton
+      key={clip.id}
       taskId={task.id}
       clip={clip}
       connections={socialConnections}
@@ -1107,9 +1110,15 @@ export default function TaskPage() {
                   <span className="max-sm:sr-only">{shareState === "copying" ? t("creatingLink") : shareState === "copied" ? t("linkCopied") : t("copyShare")}</span>
                 </Button>
                 {!lockedPreview && (
-                  <Button size="sm" asChild>
-                    <Link href={`/tasks/${task.id}/edit`}><Clapperboard className="size-4" />{t("openEditor")}</Link>
-                  </Button>
+                  clipJobActive ? (
+                    <Button size="sm" disabled>
+                      <Clapperboard className="size-4" />{t("openEditor")}
+                    </Button>
+                  ) : (
+                    <Button size="sm" asChild>
+                      <Link href={`/tasks/${task.id}/edit`}><Clapperboard className="size-4" />{t("openEditor")}</Link>
+                    </Button>
+                  )
                 )}
               </>
             )}

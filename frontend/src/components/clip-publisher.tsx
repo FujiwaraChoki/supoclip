@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   Clock,
   ExternalLink,
@@ -69,6 +70,7 @@ interface PublishableClip extends WorkflowClipFields {
   clip_order: number;
   hook_title: string | null;
   text: string | null;
+  has_unapplied_edits?: boolean;
 }
 
 interface ClipPublishButtonProps {
@@ -566,6 +568,24 @@ export function ClipPublishButton({
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
                 <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+
+            {clip.has_unapplied_edits && (
+              <Alert className="border-amber-500/30 bg-amber-500/5">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>
+                  {t.rich("unappliedEditsWarning", {
+                    link: (chunks) => (
+                      <Link
+                        href={`/tasks/${taskId}/edit?clip=${clip.id}`}
+                        className="font-medium text-foreground underline underline-offset-4"
+                      >
+                        {chunks}
+                      </Link>
+                    ),
+                  })}
+                </AlertDescription>
               </Alert>
             )}
 

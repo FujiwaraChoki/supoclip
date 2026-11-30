@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Download, Loader2, Scissors } from "lucide-react";
 import { sourceTimestamp, type WallClip } from "@/components/app/clip-wall";
@@ -96,6 +96,9 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
   const playing = activeMoment(moments, time);
   const title = clip.hook_title || plan?.title || t(`workflowBadge.${workflow}`);
   const src = getClipUrl(clip.video_url, clip.filename);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   const seek = (seconds: number) => {
     const video = videoRef.current;

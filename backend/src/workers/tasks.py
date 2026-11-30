@@ -402,7 +402,7 @@ async def on_worker_shutdown(ctx: Dict[str, Any]) -> None:
             pass
 
 
-from ..services.editor_service import prepare_editor, export_editor, combine_editor
+from ..services.editor_service import prepare_editor, export_editor, apply_editor_export, combine_editor
 from ..services.editor_fx_analysis import ANALYSIS_JOB_TIMEOUT_SECONDS, editor_fx_analysis
 from ..services.fx_clip_jobs import FX_CLIP_JOB_TIMEOUT_SECONDS, fx_clip_job
 from ..services.clip_export_service import (
@@ -438,6 +438,7 @@ class WorkerSettings:
         process_video_task,
         prepare_editor,
         export_editor,
+        apply_editor_export,
         combine_editor,
         # Studio face track and person matte (dynamic edits). Idempotent per media version, so a retry is safe.
         func(editor_fx_analysis, timeout=ANALYSIS_JOB_TIMEOUT_SECONDS, max_tries=2),

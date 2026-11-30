@@ -264,7 +264,13 @@
       "reaction": "Los GIF de reacción se renderizan en el servidor. Usa la exportación en segundo plano.",
       "behind": "El texto detrás de la persona se renderiza en el servidor. Usa la exportación en segundo plano."
     },
-    "editAudio": "Efectos de sonido y música"
+    "editAudio": "Efectos de sonido y música",
+    "applyToClip": "Guardar cambios en el clip",
+    "applyToClipHint": "Actualiza el video del clip usado para publicar y descargar.",
+    "saveToClip": "Guardar en el clip",
+    "savingToClip": "Guardando…",
+    "savedToClip": "Guardado en el clip",
+    "clipSaved": "Clip actualizado: listo para publicar"
   },
   "workspace": {
     "keepLocal": "Tu borrador se quedó en este dispositivo. Guárdalo antes de cambiar de clip.",
@@ -309,7 +315,13 @@
     "loadSaved": "Cargar versión guardada",
     "switchClip": "Cambiar de clip",
     "clipOf": "de {count}",
-    "more": "Más"
+    "more": "Más",
+    "saveClip": "Guardar clip",
+    "savingClip": "Guardando clip…",
+    "savingClipProgress": "Guardando clip {progress}%",
+    "clipSaved": "Clip guardado: listo para publicar",
+    "clipUpToDate": "Clip guardado",
+    "saveBeforeLeave": "No se pudo guardar tu borrador. Haz clic en Atrás de nuevo para salir de todos modos."
   },
   "shortcuts": {
     "playPause": "Reproducir / pausar",

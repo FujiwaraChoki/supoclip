@@ -869,6 +869,12 @@ async def apply_plan(
             return
         doc["segments"] = segments
 
+    initial_fx_snapshot = (
+        doc["captions"]["template"],
+        copy.deepcopy(doc.get("fx")),
+        "fx" in doc,
+    )
+    segments_changed = False
     for op in plan.operations:
         if isinstance(op, KeepRanges):
             ranges = [
@@ -880,11 +886,13 @@ async def apply_plan(
                 if b - a >= 0.04 - TIME_EPSILON
             ]
             keep_cuts(segments, "Keep ranges")
+            segments_changed = True
         elif isinstance(op, CutRanges):
             cuts = _merge(
                 [(_clamp(r.start, 0, duration), _clamp(r.end, 0, duration)) for r in op.ranges if r.end > r.start]
             )
             keep_cuts(_subtract(doc["segments"], cuts), "Cut")
+            segments_changed = True
         elif isinstance(op, RemoveWords):
             # Cut each word to the start of the next one, so no stray syllable
             # or breath is left, merging neighbours into one cut.
@@ -898,6 +906,7 @@ async def apply_plan(
                 notes.append("Remove words: none of those words exist")
                 continue
             keep_cuts(_subtract(doc["segments"], _merge(cuts)), "Remove words")
+            segments_changed = True
         elif isinstance(op, RemovePauses):
             min_gap = _clamp(op.min_gap, 0.3, 3.0)
             keep = _clamp(op.keep, 0.05, 0.5)
@@ -908,6 +917,7 @@ async def apply_plan(
                 if b[0] - a[1] > max(min_gap, keep)
             ]
             keep_cuts(_subtract(doc["segments"], cuts), "Remove pauses")
+            segments_changed = True
         elif isinstance(op, (SetValue, SetValueFx)):
             if fx_allowed:
                 before = (doc["captions"]["template"], (doc.get("fx") or {}).get("style"))
@@ -1016,6 +1026,22 @@ async def apply_plan(
             ).validate_duration(duration)
         except NeedsPlan:
             notes.append("Press Plan edits to tag beats first")
+    if segments_changed and result.fx is not None:
+        from ..editor_document import _within_hold_budget, edit_duration, fx_hold_budget, mapped_hold_total
+
+        # Segment cuts or repeats can push existing freezes past the hold budget;
+        # trim excess auto freezes (and user freezes only if still over budget) so
+        # autosave PATCH does not fail with 422 FX_HOLD_BUDGET.
+        result = _within_hold_budget(result)
+        budget = fx_hold_budget(edit_duration(result)) + 1e-6
+        if mapped_hold_total(result) > budget:
+            cues = list(result.fx.cues)
+            while mapped_hold_total(result) > budget:
+                freezes = [c for c in cues if c.kind == "freeze"]
+                if not freezes:
+                    break
+                cues.remove(max(freezes, key=lambda c: (c.start, c.id)))
+                result = result.model_copy(update={"fx": result.fx.model_copy(update={"cues": list(cues)})})
     return result, notes
 
 
@@ -1144,17 +1170,32 @@ def result_key(job_id: str) -> str:
     return f"ai_edit:result:{job_id}"
 
 
+def terminal_key(job_id: str) -> str:
+    return f"ai_edit:terminal:{job_id}"
+
+
 async def ai_edit_job(ctx: dict, job_id: str) -> None:
     """Plan and apply one AI edit; the result is read back by the editor."""
     redis = ctx["redis"]
 
     async def publish(payload: dict) -> None:
-        if payload.get("status") == "failed":
-            try:
-                await refund_ai_edit_usage(job_id)
-            except Exception:
-                logger.exception("Could not refund failed AI edit %s", job_id)
-        await redis.set(result_key(job_id), json.dumps(payload), ex=AI_EDIT_RESULT_TTL_SECONDS)
+        status = payload.get("status")
+        if status in {"completed", "failed"}:
+            # Coordinate atomically with API stale-timeout handling so a late worker never
+            # overwrites an already-refunded timeout failure (nor double-refunds).
+            claimed = await redis.set(terminal_key(job_id), "1", ex=AI_EDIT_RESULT_TTL_SECONDS, nx=True)
+            if not claimed:
+                logger.info("AI edit %s already finalized (timed out); skipping late %s result", job_id, status)
+                return
+            if status == "failed":
+                try:
+                    await refund_ai_edit_usage(job_id)
+                except Exception:
+                    logger.exception("Could not refund failed AI edit %s", job_id)
+            await redis.set(result_key(job_id), json.dumps(payload), ex=AI_EDIT_RESULT_TTL_SECONDS)
+            return
+        # Non-terminal ("running"): only write if not already finalized.
+        await redis.set(result_key(job_id), json.dumps(payload), ex=AI_EDIT_RESULT_TTL_SECONDS, nx=True)
 
     raw = await redis.get(request_key(job_id))
     if not raw:
