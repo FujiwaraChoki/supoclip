@@ -5,7 +5,7 @@ import { useState, useRef, useEffect, useCallback, useMemo, useId } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
   Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
@@ -24,7 +24,7 @@ import { AppShell } from "@/components/app/app-shell";
 import { GenerationCard } from "@/components/app/generation-card";
 import { VideoDownloadStatus } from "@/components/app/video-download-status";
 import { SourceRangePicker } from "@/components/source-range-picker";
-import { LiveStreamPanel, useLiveSubmitLabel } from "@/components/live-stream-panel";
+import { LiveStreamPanel, useLiveSubmitLabel, type LiveUpgrade } from "@/components/live-stream-panel";
 import { defaultLiveChoice, LIVE_REQUIRES_CREATOR, liveOfferFromError, liveSourceFields, type LiveChoice, type LiveOffer } from "@/lib/live-clipping";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +42,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
 import { useSession } from "@/lib/auth-client";
-import { useBillingSummary, type BillingSummary } from "@/hooks/use-billing-summary";
+import { billingSummaryKey, useBillingSummary, type BillingSummary } from "@/hooks/use-billing-summary";
 import { useTeamRole, type TeamRole } from "@/hooks/use-workspace";
 import { workspaceAllowance } from "@/lib/workspace-usage";
 import { billingPlanMessageKey } from "@/lib/billing-plans";
@@ -65,6 +65,10 @@ import {
 import { detectWorkflowIntent, looksLikeInstruction, splitSourceAndInstructions, type WorkflowIntent } from "@/lib/workflow-intent";
 import { cn } from "@/lib/utils";
 import { DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
+import { checkableLink, fetchSourceCheck, isLiveOnlyLink, lengthProblemForError, liveChannelVideosUrl, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem } from "@/lib/source-check";
+import { checkoutOutcome, clearPendingGeneration, coversWholeVideo, planCoversPending, readPendingGeneration, RESUME_RETURN_PATH, savePendingGeneration, type CheckoutOutcome, type PendingGeneration } from "@/lib/pending-generation";
+import { useAwaitPlanChange } from "@/lib/queries/settings-preferences";
+import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { DEFAULT_EDIT_STYLE, isFxTemplate, type EditStyle } from "@/lib/fx/core/types";
 import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate } from "@/lib/fx/edit-style-request";
@@ -301,6 +305,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const [rangeOffer, setRangeOffer] = useState<{ durationSeconds: number; maxSeconds: number; minSeconds: number; uploadedUrl?: string } | null>(null);
   const [sourceRange, setSourceRange] = useState<SourceRange | null>(null);
   const rangePanelRef = useRef<HTMLElement | null>(null);
+  // Whether the limit was found when the link was pasted or only on Generate (analytics).
+  const lengthDetectedOn = useRef<"paste" | "generate">("generate");
   const offerRange = useCallback((offer: NonNullable<typeof rangeOffer>) => {
     setRangeOffer(offer);
     setSourceRange(defaultSourceRange(offer));
@@ -314,7 +320,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   // Creator accounts (with live clipping on) learn they can paste a channel that is live.
   const liveClippingOn = useFeatureFlag("live_clipping", Boolean(session?.user?.id));
   // A refusal that a part of the video can't fix (a livestream, an unknown length): said plainly.
-  const [lengthError, setLengthError] = useState<{ kind: "durationUnavailable" } | { kind: "tooLongNoRange"; minutes: number } | null>(null);
+  const [lengthError, setLengthError] = useState<LengthProblem | null>(null);
   useEffect(() => {
     // A different link or file starts over.
     setRangeOffer(null);
@@ -326,6 +332,113 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const uploadLimitBytes = billingSummary?.max_upload_bytes && billingSummary.max_upload_bytes > 0
     ? billingSummary.max_upload_bytes
     : maxVideoUploadBytes();
+
+  // A pasted link is measured once typing stops, so a video over the plan's limit offers a part
+  // (or the plan that takes it) and a livestream says so before the rest of the form is set up.
+  // Nothing is charged; Generate checks again. Bumping `sourceCheckRun` measures the same link
+  // again, e.g. once a new plan is in effect.
+  const [sourceCheckRun, setSourceCheckRun] = useState(0);
+  const latestWorkflow = useRef(activeWorkflow);
+  latestWorkflow.current = activeWorkflow;
+  const latestRangeOffer = useRef(rangeOffer);
+  latestRangeOffer.current = rangeOffer;
+  const latestPlan = useRef("unknown");
+  latestPlan.current = billingSummary?.plan ?? "unknown";
+  const canCheckSources = Boolean(
+    session?.user?.id && billingSummary && !preview?.active
+      && (!billingSummary.monetization_enabled || billingSummary.can_create_task),
+  );
+  useEffect(() => {
+    if (file || !canCheckSources) return;
+    const link = url.trim();
+    // Without live clipping a channel page can only be refused: say where its recordings are.
+    const channelVideos = liveClippingOn ? null : liveChannelVideosUrl(link);
+    if (channelVideos) {
+      lengthDetectedOn.current = "paste";
+      setLengthError({ kind: "live", platform: channelVideos.includes("kick.com") ? "Kick" : "Twitch", upcoming: false, videosUrl: channelVideos });
+      return;
+    }
+    if (!checkableLink(link, { live: liveClippingOn })) return;
+    // The flag can arrive after the paste: drop the refusal shown before it did.
+    if (liveClippingOn && isLiveOnlyLink(link)) setLengthError(null);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void fetchSourceCheck(link, controller.signal).then((result) => {
+        if (controller.signal.aborted || !result) return;
+        if (!result.ok) {
+          // Live: the live panel (Creator) or the offer to clip it live, before Generate.
+          const live = liveOfferFromError(result.info);
+          if (live) {
+            setLiveOffer(live);
+            setLiveChoice((current) => (live.canClipLive && current ? current : defaultLiveChoice(live)));
+            trackEvent("live_stream_detected", { platform: live.platform, can_clip_live: live.canClipLive, plan: latestPlan.current });
+            return;
+          }
+          const problem = lengthProblemForError(result.info);
+          if (problem) {
+            lengthDetectedOn.current = "paste";
+            setLengthError(problem);
+          }
+          return;
+        }
+        const offer = rangeOfferForCheck(result.check);
+        if (!offer) {
+          // The plan takes it whole now (say, right after an upgrade): nothing to pick.
+          setRangeOffer(null);
+          setSourceRange(null);
+          setLengthError(null);
+          return;
+        }
+        // Generate already got the same answer and the picker is open: leave the user's part alone.
+        if (latestRangeOffer.current) return;
+        lengthDetectedOn.current = "paste";
+        if (latestWorkflow.current === "highlights") offerRange(offer);
+        else setLengthError({ kind: "tooLongNoRange", minutes: Math.round(offer.maxSeconds / 60) });
+      });
+    }, SOURCE_CHECK_DELAY_MS);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [url, file, canCheckSources, sourceCheckRun, offerRange, liveClippingOn]);
+
+  // Back from checkout (`/?resume=generation`): put the link that sent them there back in the form.
+  const queryClient = useQueryClient();
+  const [resumed, setResumed] = useState<{ pending: PendingGeneration; outcome: CheckoutOutcome | null } | null>(null);
+  const resumeParam = searchParams.get("resume");
+  useEffect(() => {
+    if (resumeParam !== "generation") return;
+    const outcome = checkoutOutcome(searchParams);
+    const pending = readPendingGeneration();
+    clearPendingGeneration();
+    router.replace("/", { scroll: false });
+    if (!pending) return;
+    if (pending.url) setUrl(pending.url);
+    setResumed({ pending, outcome });
+    trackEvent("pending_generation_restored", { outcome: outcome ?? "returned", has_link: Boolean(pending.url), live: pending.live });
+    // Once, when the address carries it; the replace above removes it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumeParam]);
+  const upgradedBack = resumed !== null && (resumed.outcome === "success" || resumed.outcome === "upgraded");
+  const resumeReady = upgradedBack && planCoversPending(resumed.pending, billingSummary);
+  const planChangePoll = useAwaitPlanChange(
+    upgradedBack && billingSummary !== null && !resumeReady,
+    (summary) => (resumed ? planCoversPending(resumed.pending, summary) : false),
+  );
+  useEffect(() => {
+    const polled = planChangePoll.data;
+    if (!resumed || !polled || !planCoversPending(resumed.pending, polled)) return;
+    // Everything showing the plan picks it up, and the link is measured against it.
+    queryClient.setQueryData(billingSummaryKey, polled);
+  }, [planChangePoll.data, resumed, queryClient]);
+  const wasReady = useRef(false);
+  useEffect(() => {
+    if (resumeReady && !wasReady.current) setSourceCheckRun((run) => run + 1);
+    wasReady.current = resumeReady;
+  }, [resumeReady]);
+  const resumeState: "waiting" | "ready" | "pending" | null = !upgradedBack
+    ? null
+    : resumeReady ? "ready" : planChangePoll.exhausted ? "pending" : "waiting";
 
   // Product funnel: once per distinct link or file. The key stays in this tab; only the kind is sent.
   const enteredSource = useRef<string | null>(null);
@@ -433,7 +546,6 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     });
   }
 
-  const queryClient = useQueryClient();
   const fontsQuery = useQuery({ queryKey: createOptionKeys.fonts, queryFn: fetchFonts });
   const availableFonts = fontsQuery.data ?? NO_FONTS;
   const fontLoadError = fontsQuery.isError && !fontsQuery.isFetching ? t("errors.fonts") : null;
@@ -764,9 +876,34 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     offerRange({ durationSeconds: sourceSeconds, maxSeconds: uploadMaxSeconds, minSeconds: DEFAULT_MIN_RANGE_SECONDS });
   }, [sourceType, sourceSeconds, uploadMaxSeconds, rangeOffer, offerRange]);
   const rangeProblem = rangeOffer && sourceRange ? sourceRangeProblem(sourceRange, rangeOffer) : null;
+  // The next plan's per-video cap as the server states it; the build-time copy only when it doesn't say.
+  const nextPlanMaxSeconds = upgradeState?.nextPlan
+    ? billingSummary?.plan_max_duration_seconds?.[upgradeState.nextPlan.id as "pro" | "scale"] ?? upgradeState.nextPlan.youtubeMaxMinutes * 60
+    : null;
   // A team workspace's limits come from the team, so it never gets a personal plan offer.
-  const tooLongUpgradePlan = rangeOffer && !billingTeamId && upgradeState?.nextPlan && upgradeState.nextPlan.youtubeMaxMinutes * 60 > rangeOffer.maxSeconds
+  const tooLongUpgradePlan = rangeOffer && !billingTeamId && upgradeState?.nextPlan && nextPlanMaxSeconds !== null && nextPlanMaxSeconds > rangeOffer.maxSeconds
     ? upgradeState.nextPlan
+    : null;
+  // Clipping live is Creator's: straight to checkout from the live panel, coming back to this link.
+  // App Store subscribers and team workspaces get the plans dialog instead.
+  const creatorName = tCommon(`plans.${billingPlanMessageKey("scale")}`);
+  const liveUpgrade: LiveUpgrade | null = liveOffer && !liveOffer.canClipLive && billingSummary?.monetization_enabled
+    && !billingTeamId && !upgradeState?.managedByAppStore && !upgradeState?.needsPayment && billingSummary.plan !== "scale"
+    ? {
+        plan: "scale",
+        planName: creatorName,
+        showProratedPrice: Boolean(upgradeState?.isPaid && billingSummary.subscription_provider === "stripe"),
+        start: async (priceShown) => {
+          trackEvent("live_upgrade_clicked", { platform: liveOffer.platform, plan: billingSummary.plan ?? "unknown", price_shown: priceShown });
+          savePendingGeneration({ url: url.trim(), fileName: null, durationSeconds: null, live: true, plan: "scale" });
+          try {
+            await startUpgrade("scale", "live_stream", billingSummary.billing_interval ?? "month", RESUME_RETURN_PATH);
+          } catch (upgradeError) {
+            clearPendingGeneration();
+            throw upgradeError;
+          }
+        },
+      }
     : null;
   const analyticsSourceKind = () => (file ? "upload" as const : validateVideoSourceUrl(url).source ?? "unknown");
   useEffect(() => {
@@ -779,10 +916,21 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
       max_minutes: rangeOffer ? Math.round(rangeOffer.maxSeconds / 60) : lengthError?.kind === "tooLongNoRange" ? lengthError.minutes : 0,
       range_offered: Boolean(rangeOffer),
       upgrade_offered: Boolean(tooLongUpgradePlan),
+      detected_on: lengthDetectedOn.current,
     });
     // Once per refusal; the plan and source are read as they were then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rangeOffer, lengthError]);
+  useEffect(() => {
+    if (lengthError?.kind !== "live" && lengthError?.kind !== "processing") return;
+    trackEvent("source_not_recording_shown", {
+      source_kind: analyticsSourceKind(),
+      state: lengthError.kind === "processing" ? "processing" : lengthError.videosUrl ? "channel" : lengthError.upcoming ? "upcoming" : "live",
+      detected_on: lengthDetectedOn.current,
+    });
+    // Once per refusal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lengthError]);
   const sourceTooShort = activeWorkflow !== "highlights" && sourceType === "upload" && sourceSeconds !== null && sourceSeconds < minSourceSeconds;
   // An explicit part count needs room for every part at its shortest (backend: D ≥ N · min · 1.25).
   const partRange = workflowsInfo?.workflows.find((entry) => entry.id === "series")?.lengths?.[workflowLengths.series ?? "auto"];
@@ -1033,26 +1181,30 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
           setStatusMessage("");
           return;
         }
-        if (info.code === "VIDEO_DURATION_UNAVAILABLE") {
-          setLengthError({ kind: "durationUnavailable" });
+        const lengthProblem = lengthProblemForError(info);
+        if (lengthProblem) {
+          lengthDetectedOn.current = "generate";
+          setLengthError(lengthProblem);
           setIsLoading(false);
           setStatusMessage("");
           return;
         }
         const tooLong = tooLongRangeOffer(info);
         if (!tooLong && info.code === "VIDEO_TOO_LONG" && (info.detail as Record<string, unknown> | undefined)?.range_allowed === false) {
+          lengthDetectedOn.current = "generate";
           setLengthError({ kind: "tooLongNoRange", minutes: Math.round(Number((info.detail as Record<string, unknown>).max_duration_seconds) / 60) || 0 });
           setIsLoading(false);
           setStatusMessage("");
           return;
         }
         if (tooLong) {
+          lengthDetectedOn.current = "generate";
           offerRange({ ...tooLong, ...(sourceType === "upload" ? { uploadedUrl: videoUrl } : {}) });
           setIsLoading(false);
           setStatusMessage("");
           return;
         }
-        const upgradeForError = upgradeReasonForError(info.code, info.detail, upgradeState?.nextPlan?.youtubeMaxMinutes);
+        const upgradeForError = upgradeReasonForError(info.code, info.detail, nextPlanMaxSeconds !== null ? nextPlanMaxSeconds / 60 : undefined);
         if (upgradeForError) {
           openUpgrade(upgradeForError);
           setIsLoading(false);
@@ -1260,6 +1412,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   choice={liveChoice}
                   onChoiceChange={setLiveChoice}
                   onUpgrade={() => openUpgrade({ kind: "live" })}
+                  upgrade={liveUpgrade}
+                  pastBroadcastsUrl={liveChannelVideosUrl(url)}
                   busy={isLoading}
                 />
               </div>
@@ -1670,6 +1824,15 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
           {isLoading && statusMessage && <p role="status" className="mt-3 text-center text-sm text-muted-foreground sm:hidden">{statusMessage}</p>}
 
+          {resumed && resumeState && (
+            <ResumeBanner
+              state={resumeState}
+              pending={resumed.pending}
+              coversWhole={coversWholeVideo(resumed.pending, billingSummary)}
+              onDismiss={() => setResumed(null)}
+            />
+          )}
+
           {rangeOffer && sourceRange && (
             <TooLongPanel
               ref={rangePanelRef}
@@ -1677,14 +1840,31 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               range={sourceRange}
               onRangeChange={setSourceRange}
               nextPlan={tooLongUpgradePlan}
-              onUpgrade={async (nextPlan) => {
+              nextPlanMaxSeconds={nextPlanMaxSeconds}
+              // Only an existing Stripe subscription changes plans with a prorated difference to show.
+              showProratedPrice={Boolean(upgradeState?.isPaid && billingSummary?.subscription_provider === "stripe")}
+              onUpgrade={async (nextPlan, priceShown) => {
                 trackEvent("video_too_long_upgrade_clicked", {
                   plan: billingSummary?.plan ?? "unknown",
                   target_plan: nextPlan.id,
                   duration_minutes: Math.round(rangeOffer.durationSeconds / 60),
+                  covers_whole_video: nextPlanMaxSeconds !== null && rangeOffer.durationSeconds <= nextPlanMaxSeconds,
+                  price_shown: priceShown,
                 });
-                // Straight to checkout: the prompt already says what the plan adds.
-                await startUpgrade(nextPlan.id, "video_too_long");
+                // Checkout comes back here with this link in the form, on the same billing period.
+                savePendingGeneration({
+                  url: file ? null : url.trim(),
+                  fileName: file?.name ?? null,
+                  durationSeconds: rangeOffer.durationSeconds,
+                  live: false,
+                  plan: nextPlan.id,
+                });
+                try {
+                  await startUpgrade(nextPlan.id, "video_too_long", billingSummary?.billing_interval ?? "month", RESUME_RETURN_PATH);
+                } catch (upgradeError) {
+                  clearPendingGeneration();
+                  throw upgradeError;
+                }
               }}
               onSubmit={() => void handleSubmit()}
               onCancel={() => { setUrl(""); attachFile(null); }}
@@ -1693,19 +1873,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
             />
           )}
 
-          {lengthError && (
-            <Alert role="alert" data-testid="length-error" className="mt-4">
-              <AlertCircle className="h-4 w-4" />
-              <AlertDescription className="text-sm">
-                <p className="font-medium text-foreground">
-                  {lengthError.kind === "tooLongNoRange"
-                    ? t("lengthErrors.tooLongNoRange.title", { minutes: lengthError.minutes })
-                    : t("lengthErrors.durationUnavailable.title")}
-                </p>
-                <p className="mt-1 text-muted-foreground">{t(`lengthErrors.${lengthError.kind}.body`)}</p>
-              </AlertDescription>
-            </Alert>
-          )}
+          {lengthError && <LengthProblemAlert problem={lengthError} />}
 
           {error && (
             <Alert className="mt-4 border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
@@ -1749,19 +1917,30 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         reason={upgradeReason ?? lastUpgradeReason}
         billing={billingSummary}
         source="home"
+        // From a live link: checkout comes back here with the link, like the live panel's own button.
+        returnTo={(upgradeReason ?? lastUpgradeReason).kind === "live" && url.trim() ? RESUME_RETURN_PATH : undefined}
+        onCheckoutStart={(plan) => {
+          if ((upgradeReason ?? lastUpgradeReason).kind !== "live" || !url.trim()) return;
+          savePendingGeneration({ url: url.trim(), fileName: null, durationSeconds: null, live: true, plan });
+        }}
+        onCheckoutFailed={clearPendingGeneration}
       />
     </AppShell>
   );
 }
 
 /** Shown when a source is over the plan's per-video limit: pick a part of it to clip, or compare plans. */
-function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, onUpgrade, onSubmit, onCancel, busy, problem }: {
+function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxSeconds, showProratedPrice, onUpgrade, onSubmit, onCancel, busy, problem }: {
   ref: React.Ref<HTMLElement>;
   offer: { durationSeconds: number; maxSeconds: number; minSeconds: number };
   range: SourceRange;
   onRangeChange: (range: SourceRange) => void;
   nextPlan: PublicBillingPlan | null;
-  onUpgrade: (plan: PublicBillingPlan) => Promise<void>;
+  /** The next plan's per-video cap in seconds, as the server states it. */
+  nextPlanMaxSeconds: number | null;
+  /** Ask Stripe what the plan change costs for the rest of this billing period. */
+  showProratedPrice: boolean;
+  onUpgrade: (plan: PublicBillingPlan, priceShown: boolean) => Promise<void>;
   onSubmit: () => void;
   onCancel: () => void;
   busy: boolean;
@@ -1769,30 +1948,36 @@ function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, onUpgrade, o
 }) {
   const t = useTranslations("home.tooLongPanel");
   const plans = useBillingPlanText();
+  const locale = useLocale();
   const headingId = useId();
   const [upgrading, setUpgrading] = useState(false);
   const [upgradeFailed, setUpgradeFailed] = useState(false);
+  const prorated = useProratedUpgradePrice(nextPlan && showProratedPrice ? nextPlan.id : null);
   const upgrade = async (plan: PublicBillingPlan) => {
     setUpgrading(true);
     setUpgradeFailed(false);
     try {
-      await onUpgrade(plan);
+      await onUpgrade(plan, prorated !== null);
     } catch {
       setUpgradeFailed(true);
       setUpgrading(false);
     }
   };
+  const nextMinutes = nextPlanMaxSeconds !== null ? Math.round(nextPlanMaxSeconds / 60) : nextPlan?.youtubeMaxMinutes ?? 0;
+  // The next plan takes this whole video: say so, it's the reason to upgrade.
+  const coversWhole = Boolean(nextPlan && nextPlanMaxSeconds !== null && offer.durationSeconds <= nextPlanMaxSeconds);
   const values = {
     runtime: plans.formatRuntime(offer.durationSeconds),
     minutes: Math.round(offer.maxSeconds / 60),
     plan: nextPlan ? plans.planName(nextPlan.id) : "",
-    nextMinutes: nextPlan?.youtubeMaxMinutes ?? 0,
+    nextMinutes,
   };
+  const price = prorated ? formatMoney(prorated.prorated_amount, prorated.currency, locale) : null;
   return (
     <section ref={ref} aria-labelledby={headingId} data-testid="source-range-panel" className="mt-4 rounded-2xl border bg-background p-4 shadow-sm sm:p-5">
       <h2 id={headingId} className="font-display text-base font-bold tracking-tight">{t("title", values)}</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        {nextPlan ? t("bodyUpgrade", values) : t("body", values)}
+        {nextPlan ? t(coversWhole ? "bodyUpgradeWhole" : "bodyUpgrade", values) : t("body", values)}
       </p>
       <SourceRangePicker
         className="mt-4"
@@ -1806,9 +1991,11 @@ function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, onUpgrade, o
       <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
         <Button type="button" variant="ghost" onClick={onCancel} disabled={busy} className="sm:mr-auto">{t("cancel")}</Button>
         {nextPlan && (
-          <Button type="button" variant="outline" onClick={() => void upgrade(nextPlan)} disabled={busy || upgrading} className="h-auto min-h-9 whitespace-normal py-2 text-center">
+          <Button type="button" variant="outline" onClick={() => void upgrade(nextPlan)} disabled={busy || upgrading} className="h-auto min-h-9 whitespace-normal py-2 text-center" data-testid="too-long-upgrade">
             {upgrading ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-            {t("upgradeTo", { plan: plans.planName(nextPlan.id), minutes: nextPlan.youtubeMaxMinutes })}
+            {coversWhole
+              ? t("upgradeWhole", { plan: plans.planName(nextPlan.id), runtime: values.runtime })
+              : t("upgradeTo", { plan: plans.planName(nextPlan.id), minutes: nextMinutes })}
           </Button>
         )}
         <Button type="button" onClick={onSubmit} disabled={busy || problem !== null} className="bg-brand text-brand-foreground hover:bg-brand/90">
@@ -1816,8 +2003,78 @@ function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, onUpgrade, o
           {t("submit")}
         </Button>
       </div>
+      {nextPlan && price && (
+        <p data-testid="too-long-prorated" className="mt-2 text-right text-xs text-muted-foreground">
+          {t("prorated", { amount: price, plan: plans.planName(nextPlan.id) })}
+        </p>
+      )}
       {upgradeFailed && <p role="alert" className="mt-2 text-right text-xs text-red-600 dark:text-red-400">{t("checkoutFailed")}</p>}
     </section>
+  );
+}
+
+/** A link that can't be clipped as it is, and what to do instead. */
+function LengthProblemAlert({ problem }: { problem: LengthProblem }) {
+  const t = useTranslations("home.lengthErrors");
+  const platform = "platform" in problem && problem.platform ? problem.platform : t("thePlatform");
+  const key = problem.kind === "live"
+    ? problem.videosUrl ? "liveChannel" : problem.upcoming ? "upcoming" : "live"
+    : problem.kind;
+  return (
+    <Alert role="alert" data-testid="length-error" data-kind={key} className="mt-4">
+      <AlertCircle className="h-4 w-4" />
+      <AlertDescription className="text-sm">
+        <p className="font-medium text-foreground">
+          {problem.kind === "tooLongNoRange" ? t("tooLongNoRange.title", { minutes: problem.minutes }) : t(`${key}.title`, { platform })}
+        </p>
+        <p className="mt-1 text-muted-foreground">{t(`${key}.body`, { platform })}</p>
+        {problem.kind === "live" && problem.videosUrl && (
+          <a
+            href={problem.videosUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+          >
+            {t("liveChannel.open", { platform })} <ArrowRight className="size-3.5" />
+          </a>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** Back from checkout with the link that sent them there: waiting for the plan, then ready to clip it whole. */
+function ResumeBanner({ state, pending, coversWhole, onDismiss }: {
+  state: "waiting" | "ready" | "pending";
+  pending: PendingGeneration;
+  /** The plan now takes the whole video; otherwise the part picker below takes over. */
+  coversWhole: boolean;
+  onDismiss: () => void;
+}) {
+  const t = useTranslations("home.resume");
+  const plans = useBillingPlanText();
+  const values = {
+    plan: plans.planName(pending.plan),
+    runtime: pending.durationSeconds ? plans.formatRuntime(pending.durationSeconds) : "",
+    file: pending.fileName ?? "",
+  };
+  const body = state === "ready"
+    ? pending.live ? t("readyLive", values)
+      : pending.url ? (coversWhole && pending.durationSeconds ? t("readyLink", values) : t("readyLinkNoRuntime", values)) : t("readyUpload", values)
+    : state === "waiting" ? t("waitingBody", values) : t("pendingBody", values);
+  return (
+    <div role="status" data-testid="resume-banner" data-state={state} className="mt-4 flex items-start gap-3 rounded-2xl border bg-background p-4 shadow-sm">
+      {state === "waiting"
+        ? <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground" />
+        : <Check className="mt-0.5 size-4 shrink-0 text-brand" />}
+      <div className="min-w-0 flex-1 text-sm">
+        <p className="font-medium">{state === "ready" ? t("readyTitle", values) : state === "waiting" ? t("waitingTitle", values) : t("pendingTitle", values)}</p>
+        <p className="mt-0.5 text-muted-foreground">{body}</p>
+      </div>
+      <button type="button" onClick={onDismiss} className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("dismiss")}>
+        <X className="size-4" />
+      </button>
+    </div>
   );
 }
 

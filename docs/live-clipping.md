@@ -73,8 +73,21 @@ checks in a row. Parts already created keep processing and keep their clips.
 | `LIVE_PLATFORM_UNAVAILABLE` (422) | The platform is left out of `LIVE_CLIPPING_PLATFORMS`. |
 | `LIVE_UNAVAILABLE` (503) | The platform couldn't be reached. |
 
-With the flag off, live links are refused exactly as before ("Live streams aren't
-supported" for channel links, `VIDEO_DURATION_UNAVAILABLE` for a live YouTube video).
+With the flag off, live links are refused with `SOURCE_IS_LIVE` (a channel link also
+carries the channel's past-broadcasts `videos_url`), or `SOURCE_PROCESSING` for a
+YouTube recording that has no length yet; see `docs/api-reference.md`.
+
+### On paste, and the Creator offer
+
+`POST /tasks/source-check` (the home form calls it once a link is pasted) gives a live
+link the same `LIVE_STREAM_DETECTED` answer, so the live panel shows before Generate.
+With `can_clip_live: false` the panel is the Creator offer: "Upgrade to Creator to clip
+<channel> live", the prorated price of the switch for Stripe subscribers
+(`/api/billing/upgrade-preview`), and the channel's past broadcasts as the other way.
+Checkout keeps the billing period and returns to `/?resume=generation`; the link waits
+in this browser (`lib/pending-generation.ts`) and comes back in the box, and the panel
+unlocks once Creator is in effect. A Twitch or Kick VOD that is still recording is
+offered through its channel.
 
 ## Cost
 

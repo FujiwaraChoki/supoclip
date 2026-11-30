@@ -321,9 +321,12 @@ interface UpgradeDialogProps {
   source: string;
   /** A page on this site checkout returns to (a free preview project); Settings otherwise. */
   returnTo?: string;
+  /** Runs right before checkout opens (e.g. to keep the pasted link for the way back); undone by `onCheckoutFailed`. */
+  onCheckoutStart?: (plan: BillingPlanId) => void;
+  onCheckoutFailed?: () => void;
 }
 
-export function UpgradeDialog({ open, onOpenChange, reason, billing, source, returnTo }: UpgradeDialogProps) {
+export function UpgradeDialog({ open, onOpenChange, reason, billing, source, returnTo, onCheckoutStart, onCheckoutFailed }: UpgradeDialogProps) {
   const text = useBillingPlanText();
   const settings = useTranslations("settings");
   const state = getUpgradeState(billing);
@@ -364,8 +367,10 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
     if (!target) return;
     setIsRedirecting(true);
     try {
+      onCheckoutStart?.(target.id);
       await startUpgrade(target.id, `${source}:${reason.kind}`, billingInterval, returnTo);
     } catch (error) {
+      onCheckoutFailed?.();
       toast.error(error instanceof Error ? error.message : text.t("checkoutError"));
       setIsRedirecting(false);
     }
