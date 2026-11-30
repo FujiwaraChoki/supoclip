@@ -36,9 +36,10 @@
     "**/*.ts",
     "**/*.tsx",
     ".next-polish/types/**/*.ts",
+    ".next-wp17/types/**/*.ts",
     ".next/types/**/*.ts",
     "next-env.d.ts",
-    ".next-wp17/types/**/*.ts"
+    ".next-vod-tmp/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

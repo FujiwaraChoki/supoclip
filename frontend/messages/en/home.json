@@ -518,7 +518,10 @@
     "cancel": "Choose another video",
     "label": "Part of the video to clip",
     "upgradeTo": "Upgrade to {plan} (up to {minutes} min per video)",
-    "checkoutFailed": "Checkout didn't open. Try again in a moment."
+    "checkoutFailed": "Checkout didn't open. Try again in a moment.",
+    "bodyUpgradeWhole": "{plan} takes videos up to {nextMinutes} minutes, so this whole one goes through. Or pick a part up to {minutes} minutes to clip on your current plan. Only the part you pick counts toward your minutes.",
+    "upgradeWhole": "Upgrade to {plan} and clip all {runtime}",
+    "prorated": "Switching to {plan} costs {amount} for the rest of this billing period. You confirm it on the next page."
   },
   "lengthErrors": {
     "durationUnavailable": {
@@ -528,6 +531,24 @@
     "tooLongNoRange": {
       "title": "This video is over your {minutes}-minute limit",
       "body": "It's longer than your plan allows, and part of it can't be picked here. Try the finished recording or a shorter video. No minutes were used."
+    },
+    "thePlatform": "the platform",
+    "live": {
+      "title": "This stream is still live",
+      "body": "A stream that's still going has no finished recording to clip yet. Paste the link again once it ends and {platform} has saved the recording. No minutes were used."
+    },
+    "upcoming": {
+      "title": "This stream hasn't started yet",
+      "body": "There's nothing to clip until it has aired. Paste the link again after the stream ends. No minutes were used."
+    },
+    "liveChannel": {
+      "title": "That's a {platform} channel, not a recording",
+      "body": "A channel link plays whatever is live right now. Open the channel's past broadcasts, copy the link to the one you want and paste it here. No minutes were used.",
+      "open": "Open past broadcasts on {platform}"
+    },
+    "processing": {
+      "title": "{platform} is still processing this recording",
+      "body": "The stream has ended, but its recording isn't ready yet. Long streams can take a few hours. Try again once it's done. No minutes were used."
     }
   },
   "askAgentInstead": "Ask the agent instead",
@@ -555,5 +576,16 @@
       "kick": "This Kick stream"
     }
   },
-  "liveHint": "Streaming right now? Paste your channel link to clip it while it's live."
+  "liveHint": "Streaming right now? Paste your channel link to clip it while it's live.",
+  "resume": {
+    "waitingTitle": "Finishing your upgrade…",
+    "waitingBody": "This takes a few seconds.",
+    "readyTitle": "You're on {plan}",
+    "readyLink": "Your link is back in the box. Press Generate to clip all {runtime}.",
+    "readyLinkNoRuntime": "Your link is back in the box. Press Generate to clip it.",
+    "readyUpload": "Add {file} again to clip all of it.",
+    "pendingTitle": "Your upgrade is still going through",
+    "pendingBody": "Stripe hasn't confirmed it yet. Refresh this page in a minute.",
+    "dismiss": "Dismiss"
+  }
 }

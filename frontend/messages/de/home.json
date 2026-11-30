@@ -518,7 +518,10 @@
     "cancel": "Anderes Video wählen",
     "label": "Teil des Videos zum Clippen",
     "upgradeTo": "Auf {plan} upgraden (bis {minutes} Min. pro Video)",
-    "checkoutFailed": "Der Checkout hat sich nicht geöffnet. Versuch es gleich noch einmal."
+    "checkoutFailed": "Der Checkout hat sich nicht geöffnet. Versuch es gleich noch einmal.",
+    "bodyUpgradeWhole": "{plan} nimmt Videos bis {nextMinutes} Minuten, also geht dieses ganz durch. Oder wähle einen Teil bis {minutes} Minuten, um ihn mit deinem jetzigen Plan zu clippen. Nur der gewählte Teil zählt für deine Minuten.",
+    "upgradeWhole": "Auf {plan} upgraden und alle {runtime} clippen",
+    "prorated": "Der Wechsel zu {plan} kostet {amount} für den Rest dieses Abrechnungszeitraums. Du bestätigst ihn auf der nächsten Seite."
   },
   "lengthErrors": {
     "durationUnavailable": {
@@ -528,6 +531,24 @@
     "tooLongNoRange": {
       "title": "Dieses Video ist länger als dein Limit von {minutes} Minuten",
       "body": "Es ist länger, als dein Tarif erlaubt, und hier lässt sich kein Teil davon wählen. Nimm die fertige Aufzeichnung oder ein kürzeres Video. Es wurden keine Minuten verbraucht."
+    },
+    "thePlatform": "die Plattform",
+    "live": {
+      "title": "Dieser Stream läuft noch",
+      "body": "Ein laufender Stream hat noch keine fertige Aufzeichnung zum Clippen. Füge den Link wieder ein, sobald er vorbei ist und {platform} die Aufzeichnung gespeichert hat. Es wurden keine Minuten verbraucht."
+    },
+    "upcoming": {
+      "title": "Dieser Stream hat noch nicht begonnen",
+      "body": "Es gibt nichts zu clippen, bevor er gesendet wurde. Füge den Link nach dem Stream wieder ein. Es wurden keine Minuten verbraucht."
+    },
+    "liveChannel": {
+      "title": "Das ist ein {platform}-Kanal, keine Aufzeichnung",
+      "body": "Ein Kanal-Link zeigt, was gerade live ist. Öffne die vergangenen Übertragungen des Kanals, kopiere den Link zur gewünschten und füge ihn hier ein. Es wurden keine Minuten verbraucht.",
+      "open": "Vergangene Übertragungen auf {platform} öffnen"
+    },
+    "processing": {
+      "title": "{platform} verarbeitet diese Aufzeichnung noch",
+      "body": "Der Stream ist vorbei, aber die Aufzeichnung ist noch nicht fertig. Lange Streams können ein paar Stunden dauern. Versuch es noch einmal, wenn sie fertig ist. Es wurden keine Minuten verbraucht."
     }
   },
   "askAgentInstead": "Lieber den Agenten fragen",
@@ -555,5 +576,16 @@
       "kick": "Dieser Kick-Stream"
     }
   },
-  "liveHint": "Gerade live? Füge deinen Kanal-Link ein, um den Stream zu schneiden, während er läuft."
+  "liveHint": "Gerade live? Füge deinen Kanal-Link ein, um den Stream zu schneiden, während er läuft.",
+  "resume": {
+    "waitingTitle": "Dein Upgrade wird abgeschlossen…",
+    "waitingBody": "Das dauert ein paar Sekunden.",
+    "readyTitle": "Du hast jetzt {plan}",
+    "readyLink": "Dein Link ist wieder im Feld. Klicke auf Generieren, um alle {runtime} zu clippen.",
+    "readyLinkNoRuntime": "Dein Link ist wieder im Feld. Klicke auf Generieren, um ihn zu clippen.",
+    "readyUpload": "Füge {file} noch einmal hinzu, um alles zu clippen.",
+    "pendingTitle": "Dein Upgrade wird noch bearbeitet",
+    "pendingBody": "Stripe hat es noch nicht bestätigt. Lade die Seite in einer Minute neu.",
+    "dismiss": "Schließen"
+  }
 }

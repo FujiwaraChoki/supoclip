@@ -518,7 +518,10 @@
     "cancel": "Escolher outro vídeo",
     "label": "Parte do vídeo para cortar",
     "upgradeTo": "Mude para o {plan} (até {minutes} min por vídeo)",
-    "checkoutFailed": "O checkout não abriu. Tente de novo em instantes."
+    "checkoutFailed": "O checkout não abriu. Tente de novo em instantes.",
+    "bodyUpgradeWhole": "O {plan} aceita vídeos de até {nextMinutes} minutos, então este passa inteiro. Ou escolha uma parte de até {minutes} minutos para cortar no seu plano atual. Só a parte escolhida conta nos seus minutos.",
+    "upgradeWhole": "Fazer upgrade para {plan} e cortar os {runtime}",
+    "prorated": "Mudar para o {plan} custa {amount} pelo restante deste período de cobrança. Você confirma na próxima página."
   },
   "lengthErrors": {
     "durationUnavailable": {
@@ -528,6 +531,24 @@
     "tooLongNoRange": {
       "title": "Este vídeo passa do seu limite de {minutes} minutos",
       "body": "Ele é mais longo do que seu plano permite e não dá para escolher uma parte aqui. Use a gravação final ou um vídeo mais curto. Nenhum minuto foi usado."
+    },
+    "thePlatform": "a plataforma",
+    "live": {
+      "title": "Esta transmissão ainda está ao vivo",
+      "body": "Uma transmissão em andamento ainda não tem uma gravação pronta para cortar. Cole o link de novo quando ela terminar e a {platform} tiver salvado a gravação. Nenhum minuto foi usado."
+    },
+    "upcoming": {
+      "title": "Esta transmissão ainda não começou",
+      "body": "Não há nada para cortar até ela ir ao ar. Cole o link de novo depois que ela terminar. Nenhum minuto foi usado."
+    },
+    "liveChannel": {
+      "title": "Isso é um canal da {platform}, não uma gravação",
+      "body": "Um link de canal mostra o que está ao vivo agora. Abra as transmissões anteriores do canal, copie o link da que você quer e cole aqui. Nenhum minuto foi usado.",
+      "open": "Abrir transmissões anteriores na {platform}"
+    },
+    "processing": {
+      "title": "A {platform} ainda está processando esta gravação",
+      "body": "A transmissão terminou, mas a gravação ainda não está pronta. Transmissões longas podem levar algumas horas. Tente de novo quando estiver pronta. Nenhum minuto foi usado."
     }
   },
   "askAgentInstead": "Pedir ao agente",
@@ -555,5 +576,16 @@
       "kick": "Esta live da Kick"
     }
   },
-  "liveHint": "Está ao vivo agora? Cole o link do seu canal para cortar a live enquanto acontece."
+  "liveHint": "Está ao vivo agora? Cole o link do seu canal para cortar a live enquanto acontece.",
+  "resume": {
+    "waitingTitle": "Concluindo seu upgrade…",
+    "waitingBody": "Isso leva alguns segundos.",
+    "readyTitle": "Você está no {plan}",
+    "readyLink": "Seu link voltou para a caixa. Toque em Gerar para cortar os {runtime}.",
+    "readyLinkNoRuntime": "Seu link voltou para a caixa. Toque em Gerar para cortá-lo.",
+    "readyUpload": "Adicione {file} de novo para cortar tudo.",
+    "pendingTitle": "Seu upgrade ainda está sendo processado",
+    "pendingBody": "A Stripe ainda não confirmou. Recarregue esta página em um minuto.",
+    "dismiss": "Fechar"
+  }
 }
