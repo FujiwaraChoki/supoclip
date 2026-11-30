@@ -176,7 +176,14 @@ recording yet get their own 422 before any task or charge, with `message`,
   plays the live stream) also gets this code, with `channel` and `videos_url`
   (the channel's past broadcasts).
 - `SOURCE_PROCESSING`: a YouTube stream that ended but whose recording YouTube
-  is still processing (`live_status: "post_live"`).
+  is still processing (`live_status: "post_live"`) and has no length yet. Once
+  it has one it is clipped like any video (through its DVR, see
+  `docs/live-clipping.md`).
+
+With live clipping on, a live YouTube video and a Twitch or Kick VOD that is
+still recording answer `LIVE_STREAM_DETECTED` instead (the VOD through its
+channel). A stream that hasn't started, or isn't live after all, keeps the codes
+above.
 
 #### Checking a link first
 
@@ -192,7 +199,11 @@ Kick link without creating or charging anything, so a client can offer a part
 `max_duration_seconds` is the caller's per-video limit (`null`: none). It runs
 the same metadata checks as task creation, so a live stream, a processing
 recording, a channel link or an unavailable video answers with the same 422
-codes. Lengths are cached for 10 minutes per link; an account can check about
+codes. With live clipping on for the caller, a live link (a channel, a YouTube
+`/live` page, a live video, a VOD still recording) answers 422
+`LIVE_STREAM_DETECTED` with the same detail task creation gives, including
+`can_clip_live`, so a client can show the live options or the Creator offer
+before anything is submitted. Lengths are cached for 10 minutes per link; an account can check about
 30 new links a minute (429 `TOO_MANY_SOURCE_CHECKS`). Creating the task checks
 again. `GET /tasks/billing/summary` also carries `plan_max_duration_seconds`
 (`{"pro": ..., "scale": ...}`), each paid plan's per-video limit.

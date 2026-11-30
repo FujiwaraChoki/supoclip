@@ -135,11 +135,16 @@ class StreamDurationUnavailableError(StreamSourceError):
 
 
 class StreamLiveError(StreamSourceError):
-    """Metadata says the VOD is still being recorded (an ongoing broadcast)."""
+    """Metadata says the VOD is still being recorded (an ongoing broadcast).
 
-    def __init__(self, source: str):
+    ``channel_url`` is the channel that is live, when known, so a caller with
+    live clipping on can offer to clip the stream instead (live_source.py).
+    """
+
+    def __init__(self, source: str, channel_url: Optional[str] = None):
         super().__init__(LIVE_MESSAGE)
         self.source = source
+        self.channel_url = channel_url
 
 
 class LiveChannelError(ValueError):
@@ -291,6 +296,21 @@ def _reject_unavailable(info: dict) -> None:
         raise StreamSourceError(PRIVATE_VOD_MESSAGE)
     if availability in _REGION_AVAILABILITY:
         raise StreamSourceError(REGION_VOD_MESSAGE)
+
+
+_CHANNEL_LOGIN = re.compile(r"^[A-Za-z0-9_-]{2,40}$")
+
+
+def _live_channel_url(source: str, url: str, info: dict) -> Optional[str]:
+    """The channel page of a VOD that is still recording: Kick has it in the link, Twitch in the metadata."""
+    if source == "kick":
+        path = (urlparse(str(url)).path or "").strip("/").split("/")
+        login = path[0] if len(path) >= 3 and path[1] == "videos" else None
+        return f"https://kick.com/{login.lower()}" if login and _CHANNEL_LOGIN.fullmatch(login) else None
+    login = info.get("uploader_id") or info.get("channel_id") or info.get("uploader")
+    if isinstance(login, str) and _CHANNEL_LOGIN.fullmatch(login) and "-" not in login:
+        return f"https://www.twitch.tv/{login.lower()}"
+    return None
 
 
 def _still_recording(info: dict) -> bool:
@@ -1252,7 +1272,7 @@ def fetch_stream_info(url: str, *, deadline_seconds: float = PREFLIGHT_DEADLINE_
                 # An ongoing broadcast's VOD reports its length so far; clipping it
                 # would charge for, and cut, a recording that isn't finished.
                 _log_stream(logging.INFO, "metadata_live", provider=provider, source=source, kind=kind, host=host)
-                raise StreamLiveError(source)
+                raise StreamLiveError(source, _live_channel_url(source, url, info))
             duration = _number(info.get("duration"))
             if not duration or duration <= 0:
                 raise _NoDuration("provider returned no duration")

@@ -85,7 +85,7 @@ from ...stream_source import (
     StreamSourceError,
     fetch_stream_info,
 )
-from ...source_status import detail_for_state, live_source_detail, live_state
+from ...source_status import POST_LIVE, detail_for_state, live_source_detail, live_state
 from ...font_registry import is_font_accessible
 from ...clip_duration import normalize_clip_length, validate_clip_length
 from ...clip_cleanup import (
@@ -337,6 +337,26 @@ async def _capture_live(
     )
 
 
+# Preflight answers that may mean "this is live": with live clipping on, offer to clip it instead.
+_MAYBE_LIVE_CODES = frozenset({"VIDEO_DURATION_UNAVAILABLE", "SOURCE_IS_LIVE", "SOURCE_PROCESSING"})
+
+
+async def _offer_live_instead(
+    request: Request, db, user_id: str, team_id: Optional[str], url: str, exc: HTTPException,
+) -> None:
+    """Raise ``LIVE_STREAM_DETECTED`` when a refused source is a live stream this caller may see offered.
+
+    A YouTube video with no length (or one its metadata calls live) is checked as
+    itself; a Twitch or Kick VOD that is still recording is checked through its channel.
+    Returns quietly when it isn't live, live clipping is off, or the stream can't be read,
+    so the caller re-raises the original refusal.
+    """
+    detail = exc.detail if isinstance(exc.detail, dict) else {}
+    if detail.get("code") not in _MAYBE_LIVE_CODES:
+        return
+    await _detected_if_live(request, db, user_id, team_id, detail.get("channel_url") or url)
+
+
 async def _detected_if_live(request: Request, db, user_id: str, team_id: Optional[str], url: str) -> None:
     """A YouTube video with no length may be live: say so instead of "couldn't verify"."""
     if not await _live_enabled(db, request, user_id):
@@ -367,7 +387,11 @@ async def _preflight_youtube_source(url: str, duration_limit: Optional[int]) -> 
             raise ValueError("No metadata provider answered")
         if metadata.get("age_restricted"):
             raise YouTubeAgeRestrictedError()
-        if state := live_state(metadata):
+        state = live_state(metadata)
+        # An ended stream YouTube is still processing downloads through its DVR once
+        # it has a length (youtube_proxy.live_dvr_fragments); without one there is
+        # nothing to measure or charge yet.
+        if state and not (state == POST_LIVE and has_verified_duration(metadata)):
             raise _NotARecording(state)
         if not has_verified_duration(metadata):
             raise _DurationUnavailable()
@@ -437,8 +461,12 @@ async def _preflight_stream_source(url: str, source: str, duration_limit: Option
         duration = metadata["duration"]
     except (StreamDurationUnavailableError, _DurationUnavailable):
         raise _duration_unavailable_error(source.title()) from None
-    except StreamLiveError:
-        raise HTTPException(status_code=422, detail=live_source_detail(source.title())) from None
+    except StreamLiveError as exc:
+        detail = live_source_detail(source.title())
+        if exc.channel_url:
+            # Not shown to people: lets a caller with live clipping on offer the live stream.
+            detail["channel_url"] = exc.channel_url
+        raise HTTPException(status_code=422, detail=detail) from None
     except StreamSourceError as exc:
         raise HTTPException(status_code=422, detail={"code": "VIDEO_UNAVAILABLE", "message": str(exc)}) from None
     except Exception:
@@ -1185,13 +1213,16 @@ async def _create_task(
             try:
                 metadata = await _preflight_youtube_source(raw_source["url"], whole_video_limit)
             except HTTPException as exc:
-                if isinstance(exc.detail, dict) and exc.detail.get("code") == "VIDEO_DURATION_UNAVAILABLE":
-                    await _detected_if_live(request, db, user_id, team_id, raw_source["url"])
+                await _offer_live_instead(request, db, user_id, team_id, raw_source["url"], exc)
                 raise
             source_title = source_title or metadata.get("title") or "YouTube Video"
             duration_seconds = float(metadata["duration"])
         elif source_type in {"twitch", "kick"}:
-            stream_metadata = await _preflight_stream_source(raw_source["url"], source_type, whole_video_limit)
+            try:
+                stream_metadata = await _preflight_stream_source(raw_source["url"], source_type, whole_video_limit)
+            except HTTPException as exc:
+                await _offer_live_instead(request, db, user_id, team_id, raw_source["url"], exc)
+                raise
             source_title = source_title or stream_metadata.get("title") or f"{source_type.title()} Video"
             duration_seconds = float(stream_metadata["duration"])
         else:
@@ -1491,6 +1522,17 @@ async def check_source(request: Request, db: AsyncSession = Depends(get_db)):
         # Uploads are measured in the browser before they are sent.
         raise HTTPException(status_code=422, detail="Only video links can be checked")
     auth_ctx = await _get_auth_context(request, db)
+    user_id, team_id = auth_ctx.user_id, auth_ctx.team_id
+    # A channel page or a YouTube /live page can only be live. With live clipping on it
+    # gets the same LIVE_STREAM_DETECTED offer task creation gives, before Generate.
+    if live_channel_url(url) is not None and await _live_enabled(db, request, user_id):
+        await _admit_source_check(user_id)
+        try:
+            stream = await run_in_thread(resolve_live_stream, url)
+        except LiveSourceError as exc:
+            raise _live_error(exc) from None
+        allowed, live_summary = await live_clipping_allowed(db, user_id, team_id)
+        raise _live_detected(stream, allowed, live_summary.get("max_youtube_duration_seconds") or None)
     try:
         source_type = VideoService.determine_source_type(url)
     except ValueError as exc:
@@ -1500,16 +1542,21 @@ async def check_source(request: Request, db: AsyncSession = Depends(get_db)):
     if source_type == "youtube":
         url = canonical_youtube_url(url) or url
 
-    summary = await BillingService(db).get_usage_summary(auth_ctx.user_id, team_id=auth_ctx.team_id)
+    summary = await BillingService(db).get_usage_summary(user_id, team_id=team_id)
     limit = summary.get("max_youtube_duration_seconds")
 
     facts = await _cached_source_facts(url)
     if facts is None:
-        await _admit_source_check(auth_ctx.user_id)
-        if source_type == "youtube":
-            metadata = await _preflight_youtube_source(url, None)
-        else:
-            metadata = await _preflight_stream_source(url, source_type, None)
+        await _admit_source_check(user_id)
+        try:
+            if source_type == "youtube":
+                metadata = await _preflight_youtube_source(url, None)
+            else:
+                metadata = await _preflight_stream_source(url, source_type, None)
+        except HTTPException as exc:
+            # A live video or a VOD still recording: offer the live stream when that's on.
+            await _offer_live_instead(request, db, user_id, team_id, url, exc)
+            raise
         facts = {
             "source_type": source_type,
             "title": metadata.get("title"),

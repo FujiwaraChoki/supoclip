@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from src import stream_source, youtube_utils
 from src.api.routes import tasks
 from src.config import Config, set_config_override
+from src.live_source import LiveSourceError, LiveStream
 from src.source_status import detail_for_state, live_source_detail, live_state
 
 YOUTUBE_URL = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -107,8 +108,8 @@ def test_ytdlp_reports_live_status(youtube_config, monkeypatch, raw, expected):
     [
         ({"duration": 0, "live_status": "is_live"}, "SOURCE_IS_LIVE"),
         ({"duration": None, "live_status": "is_upcoming"}, "SOURCE_IS_LIVE"),
-        # Ended, still processing: the length can already be there, the recording isn't.
-        ({"duration": 7200, "live_status": "post_live"}, "SOURCE_PROCESSING"),
+        # Ended, still processing, and no length yet: nothing to measure or charge.
+        ({"duration": None, "live_status": "post_live"}, "SOURCE_PROCESSING"),
     ],
 )
 async def test_youtube_preflight_names_live_and_processing_streams(monkeypatch, metadata, code):
@@ -117,6 +118,14 @@ async def test_youtube_preflight_names_live_and_processing_streams(monkeypatch, 
         await tasks._preflight_youtube_source(YOUTUBE_URL, 7200)
     assert error.value.status_code == 422
     assert error.value.detail["code"] == code
+
+
+@pytest.mark.asyncio
+async def test_youtube_preflight_takes_a_processing_stream_that_has_a_length(monkeypatch):
+    # Its DVR is downloadable (youtube_proxy.live_dvr_fragments), so it is clipped like any video.
+    metadata = {"duration": 7200, "live_status": "post_live"}
+    monkeypatch.setattr(tasks, "async_get_youtube_video_info", AsyncMock(return_value=metadata))
+    assert await tasks._preflight_youtube_source(YOUTUBE_URL, 7200) == metadata
 
 
 @pytest.mark.asyncio
@@ -152,9 +161,40 @@ def test_vod_of_running_broadcast_is_live(stream_env, info):
         stream_source.fetch_stream_info(TWITCH_VOD)
 
 
+def test_running_twitch_vod_names_its_channel(stream_env):
+    stream_env.extract = {"proxy": {"duration": 900, "is_live": True, "uploader_id": "DemoChannel"}}
+    with pytest.raises(stream_source.StreamLiveError) as error:
+        stream_source.fetch_stream_info(TWITCH_VOD)
+    assert error.value.channel_url == "https://www.twitch.tv/demochannel"
+
+
+@pytest.mark.parametrize(
+    "source, url, info, expected",
+    [
+        ("kick", "https://kick.com/some-channel/videos/12345678-1234-1234-1234-123456789abc", {}, "https://kick.com/some-channel"),
+        ("twitch", TWITCH_VOD, {"uploader_id": "demo_channel"}, "https://www.twitch.tv/demo_channel"),
+        ("twitch", TWITCH_VOD, {"uploader": "Not a login!"}, None),
+        ("twitch", TWITCH_VOD, {}, None),
+    ],
+)
+def test_live_channel_url_of_a_recording_vod(source, url, info, expected):
+    assert stream_source._live_channel_url(source, url, info) == expected
+
+
 def test_finished_vod_passes(stream_env):
     stream_env.extract = {"proxy": {"duration": 5400, "is_live": False, "title": "VOD"}}
     assert stream_source.fetch_stream_info(TWITCH_VOD)["duration"] == 5400
+
+
+@pytest.mark.asyncio
+async def test_stream_preflight_passes_the_live_channel_along(monkeypatch):
+    def fetch_stream_info(*_args, **_kwargs):
+        raise stream_source.StreamLiveError("twitch", "https://www.twitch.tv/demochannel")
+
+    monkeypatch.setattr(tasks, "fetch_stream_info", fetch_stream_info)
+    with pytest.raises(HTTPException) as error:
+        await tasks._preflight_stream_source(TWITCH_VOD, "twitch", 7200)
+    assert error.value.detail["channel_url"] == "https://www.twitch.tv/demochannel"
 
 
 @pytest.mark.asyncio
@@ -355,3 +395,131 @@ async def test_source_check_rate_limit_never_blocks_without_redis(monkeypatch):
 
     monkeypatch.setattr(tasks, "_source_check_redis", lambda: BrokenRedis())
     await tasks._admit_source_check("user-1")
+
+
+# ------------------------------------------------- with live clipping on
+
+
+def _live_stream(platform: str = "twitch") -> LiveStream:
+    return LiveStream(
+        platform=platform, channel_url="https://www.twitch.tv/demochannel", channel="DemoChannel",
+        recording_url="https://www.twitch.tv/videos/1", recording_id="1", recorded_seconds=5400.0,
+        title="Demo stream",
+    )
+
+
+@pytest.fixture
+def live_on(monkeypatch):
+    """live_clipping on for the caller; the stream resolves, Creator decides whether it may be clipped."""
+    env = SimpleNamespace(allowed=False, resolved=[], stream=_live_stream(), error=None)
+
+    def resolve(url, **_kwargs):
+        env.resolved.append(url)
+        if env.error is not None:
+            raise env.error
+        return env.stream
+
+    monkeypatch.setattr(tasks, "_live_enabled", AsyncMock(return_value=True))
+    monkeypatch.setattr(tasks, "resolve_live_stream", resolve)
+    monkeypatch.setattr(
+        tasks, "live_clipping_allowed",
+        AsyncMock(side_effect=lambda *_a, **_k: (env.allowed, {"max_youtube_duration_seconds": 10800 if env.allowed else 7200})),
+    )
+    return env
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_source_check_offers_a_live_channel_on_paste(check, live_on, allowed):
+    live_on.allowed = allowed
+    check.body = {"url": "https://www.twitch.tv/demochannel"}
+    with pytest.raises(HTTPException) as error:
+        await tasks.check_source(check.request, db=None)
+    detail = error.value.detail
+    assert detail["code"] == "LIVE_STREAM_DETECTED"
+    assert detail["can_clip_live"] is allowed
+    assert detail["live"]["channel"] == "DemoChannel" and detail["live"]["elapsed_seconds"] == 5400
+    assert detail["default_window_seconds"] and detail["follow_interval_seconds"]
+    assert live_on.resolved == ["https://www.twitch.tv/demochannel"]
+
+
+@pytest.mark.asyncio
+async def test_source_check_says_a_channel_is_offline(check, live_on):
+    live_on.error = LiveSourceError("STREAM_NOT_LIVE", "DemoChannel isn't live right now.", platform="twitch")
+    check.body = {"url": "https://www.twitch.tv/demochannel"}
+    with pytest.raises(HTTPException) as error:
+        await tasks.check_source(check.request, db=None)
+    assert error.value.detail["code"] == "STREAM_NOT_LIVE"
+
+
+@pytest.mark.asyncio
+async def test_source_check_offers_a_live_youtube_video(monkeypatch, check, live_on):
+    live_on.stream = _live_stream("youtube")
+    monkeypatch.setattr(
+        tasks, "async_get_youtube_video_info", AsyncMock(return_value={"duration": 0, "live_status": "is_live"}),
+    )
+    with pytest.raises(HTTPException) as error:
+        await tasks.check_source(check.request, db=None)
+    assert error.value.detail["code"] == "LIVE_STREAM_DETECTED"
+    assert live_on.resolved == [YOUTUBE_URL]
+
+
+@pytest.mark.asyncio
+async def test_source_check_offers_the_channel_of_a_recording_vod(monkeypatch, check, live_on):
+    def fetch_stream_info(*_args, **_kwargs):
+        raise stream_source.StreamLiveError("twitch", "https://www.twitch.tv/demochannel")
+
+    monkeypatch.setattr(tasks, "fetch_stream_info", fetch_stream_info)
+    check.body = {"url": TWITCH_VOD}
+    with pytest.raises(HTTPException) as error:
+        await tasks.check_source(check.request, db=None)
+    assert error.value.detail["code"] == "LIVE_STREAM_DETECTED"
+    assert live_on.resolved == ["https://www.twitch.tv/demochannel"]
+
+
+@pytest.mark.asyncio
+async def test_upcoming_stream_keeps_its_message_with_live_clipping_on(monkeypatch, check, live_on):
+    live_on.error = LiveSourceError("STREAM_NOT_LIVE", "not live", platform="youtube")
+    monkeypatch.setattr(
+        tasks, "async_get_youtube_video_info", AsyncMock(return_value={"duration": None, "live_status": "is_upcoming"}),
+    )
+    with pytest.raises(HTTPException) as error:
+        await tasks.check_source(check.request, db=None)
+    assert error.value.detail["code"] == "SOURCE_IS_LIVE"
+    assert error.value.detail["live_status"] == "is_upcoming"
+
+
+@pytest.mark.asyncio
+async def test_processing_stream_keeps_its_message_with_live_clipping_on(monkeypatch, check, live_on):
+    live_on.error = LiveSourceError("STREAM_NOT_LIVE", "not live", platform="youtube")
+    monkeypatch.setattr(
+        tasks, "async_get_youtube_video_info", AsyncMock(return_value={"duration": None, "live_status": "post_live"}),
+    )
+    with pytest.raises(HTTPException) as error:
+        await tasks.check_source(check.request, db=None)
+    assert error.value.detail["code"] == "SOURCE_PROCESSING"
+
+
+@pytest.mark.asyncio
+async def test_other_refusals_are_not_offered_as_live(live_on):
+    refusal = HTTPException(status_code=422, detail={"code": "VIDEO_UNAVAILABLE", "message": "private"})
+    await tasks._offer_live_instead(SimpleNamespace(), None, "user-1", None, TWITCH_VOD, refusal)
+    assert live_on.resolved == []
+
+
+@pytest.mark.asyncio
+async def test_task_creation_offers_a_recording_vod_live(monkeypatch, live_on):
+    """Generate on a running Twitch VOD with live clipping on: the same offer as the paste check."""
+    billing = {"max_youtube_duration_seconds": 7200, "max_upload_duration_seconds": 7200}
+    monkeypatch.setattr(tasks.BillingService, "assert_can_create_task", AsyncMock(return_value=billing))
+    monkeypatch.setattr(tasks, "_get_user_id_from_headers", AsyncMock(return_value="user-1"))
+
+    def fetch_stream_info(*_args, **_kwargs):
+        raise stream_source.StreamLiveError("twitch", "https://www.twitch.tv/demochannel")
+
+    monkeypatch.setattr(tasks, "fetch_stream_info", fetch_stream_info)
+    body = {"source": {"url": TWITCH_VOD}}
+    request = SimpleNamespace(json=AsyncMock(side_effect=lambda: body), app=SimpleNamespace(state=SimpleNamespace()))
+    with pytest.raises(HTTPException) as error:
+        await tasks.create_task(request, db=None)
+    assert error.value.detail["code"] == "LIVE_STREAM_DETECTED"
