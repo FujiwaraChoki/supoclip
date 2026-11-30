@@ -83,6 +83,7 @@ from ...stream_source import (
     StreamDurationUnavailableError,
     StreamLiveError,
     StreamSourceError,
+    detect_stream_source,
     fetch_stream_info,
 )
 from ...source_status import POST_LIVE, detail_for_state, live_source_detail, live_state
@@ -288,6 +289,30 @@ def _live_detected(stream: LiveStream, allowed: bool, max_seconds: Optional[floa
     )
 
 
+async def _recording_channel_url(url: str) -> Optional[str]:
+    """The live channel behind a Twitch or Kick VOD that is still being recorded, else None.
+
+    ``LIVE_STREAM_DETECTED`` is offered for such a VOD link (``_offer_live_instead``), so
+    the request that answers it arrives with ``source.live`` on that same link.
+    """
+    try:
+        _source, kind, _source_id = detect_stream_source(url)
+    except ValueError:
+        return None
+    if kind != "vod":
+        return None
+    try:
+        await asyncio.wait_for(
+            run_in_thread(fetch_stream_info, url, deadline_seconds=STREAM_PREFLIGHT_DEADLINE_SECONDS),
+            timeout=STREAM_PREFLIGHT_DEADLINE_SECONDS + 5,
+        )
+    except StreamLiveError as exc:
+        return exc.channel_url
+    except Exception:  # noqa: BLE001 - an unreadable VOD is refused below, like any link that isn't live
+        return None
+    return None
+
+
 async def _capture_live(
     request: Request, db, *, user_id: str, team_id: Optional[str], url: str,
     live_request: Optional[Dict[str, Any]], live_part: Optional[LivePart], workflow: str, preview: bool,
@@ -308,8 +333,12 @@ async def _capture_live(
     if live_part is not None:
         stream = live_part.stream
     else:
+        live_url = url
+        if live_request is not None and live_channel_url(url) is None:
+            # The VOD of a stream that is still running stands for its channel.
+            live_url = await _recording_channel_url(url) or url
         try:
-            stream = await run_in_thread(resolve_live_stream, url)
+            stream = await run_in_thread(resolve_live_stream, live_url)
         except LiveSourceError as exc:
             if exc.code == "STREAM_NOT_LIVE" and live_request is None and live_channel_url(url) is None:
                 return None
