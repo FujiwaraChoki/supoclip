@@ -9,6 +9,8 @@ Synthetic transcripts only.
 import re
 from types import SimpleNamespace
 
+import pytest
+
 from src.media.common import (
     ANALYSIS_LONG_UTTERANCE_MAX_DURATION_MS,
     ANALYSIS_LONG_UTTERANCE_MAX_WORDS,
@@ -129,6 +131,27 @@ def test_a_full_stop_inside_a_closing_quote_ends_the_line():
     texts = _texts(_format_words_for_analysis(words))
 
     assert [text.split()[-1] for text in texts] == ['s1w9."', "s2w9?”", "s3w9."]
+
+
+@pytest.mark.parametrize("mark", ["।", "۔", "؟", "։", "。", "。」", "？」", "!）"])
+def test_a_sentence_end_of_any_script_ends_the_line(mark):
+    # Hindi and Bengali close a sentence with a danda, Urdu and Arabic with their own marks, Japanese
+    # inside a closing bracket. Read as no sentence end, every line ran to the limit and stopped mid-sentence.
+    words = _words([(14, {14: mark}, 0)] * 6)
+
+    texts = _texts(_format_words_for_analysis(words, None, **LONG_TURN))
+
+    assert [text.split()[-1] for text in texts] == [f"s{number}w14{mark}" for number in range(1, 7)]
+
+
+@pytest.mark.parametrize("comma", ["，", "、", "،"])
+def test_a_run_on_sentence_is_cut_at_a_comma_of_any_script(comma):
+    words = _words([(90, {position: comma for position in range(9, 90, 9)}, 0)])
+
+    texts = _texts(_format_words_for_analysis(words, None, **LONG_TURN))
+
+    assert all(text.endswith(comma) for text in texts[:-1])
+    assert " ".join(texts).split() == [word.text for word in words]
 
 
 def test_a_long_speaker_turn_is_formatted_into_sentence_lines_with_its_speaker():

@@ -30,7 +30,7 @@ from .ffmpeg import (
     run_ffmpeg_command,
     select_audio_stream_index,
 )
-from ..workflows.language import is_no_space
+from ..workflows.language import CLAUSE_MARK_RE, SENTENCE_END_RE, is_no_space
 
 SONIOX_POLLING_INTERVAL_SECONDS = 2.0
 SONIOX_MIN_WORD_DURATION_MS = 180
@@ -1145,12 +1145,11 @@ def _word_field(word: Any, field: str, default: Any = None) -> Any:
 ANALYSIS_LINE_SENTENCE_OVERRUN_WORDS = 16
 # A pause at least this long inside a run-on sentence is a place to end a line when no comma is.
 ANALYSIS_LINE_CLAUSE_PAUSE_MS = 300
-_SENTENCE_END_CLOSERS = "\"'”’»)]}"
-_CLAUSE_END_MARKS = (",", ";", ":", "—", "–")
 
 
 def _ends_sentence_for_analysis(text: str) -> bool:
-    return text.rstrip(_SENTENCE_END_CLOSERS).endswith((".", "!", "?", "…", "。", "！", "？"))
+    # The marks of every script the sentence units read ("。", "।", "؟", "۔"), with their closing quotes.
+    return bool(SENTENCE_END_RE.search((text or "").strip()))
 
 
 def _clause_break(words: List[Any], min_words: int) -> Optional[int]:
@@ -1161,7 +1160,7 @@ def _clause_break(words: List[Any], min_words: int) -> Optional[int]:
     """
     last = len(words) - 1
     for position in range(last - 1, min_words - 2, -1):
-        if str(_word_field(words[position], "text", "")).rstrip(_SENTENCE_END_CLOSERS).endswith(_CLAUSE_END_MARKS):
+        if CLAUSE_MARK_RE.search(str(_word_field(words[position], "text", "")).strip()):
             return position + 1
     best, best_gap = None, ANALYSIS_LINE_CLAUSE_PAUSE_MS
     for position in range(max(0, min_words - 1), last):
