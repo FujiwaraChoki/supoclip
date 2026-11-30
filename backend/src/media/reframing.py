@@ -1102,10 +1102,11 @@ def build_crop_trajectory(
             box_w = face_widths.get(moment)
             if center is None or not box_w:
                 continue
-            # Keep the whole detected face and breathing room. A face wider
-            # than the window gets centred, the best a full-height crop can do.
-            room = max(0.0, (crop_w - box_w) / 2 - 0.06 * crop_w)
-            target = center - crop_w / 2
+            # Keep the whole detected face and breathing room. The filtered position is used, so one
+            # sample on another face does not pull the crop there and back. A face about as wide as
+            # the window leaves no room: it keeps the deadzone, or detector noise would shake the crop.
+            room = max(deadzone, (crop_w - box_w) / 2 - 0.06 * crop_w)
+            target = desired[index]
             eased[index] = float(np.clip(np.clip(eased[index], target - room, target + room), 0, max_x))
 
     # Keep keyframes fine enough that linear interpolation tracks the smooth

@@ -1046,7 +1046,10 @@ def build_speaker_filter_plan(
             if any(a <= mid < b for a, b in overlaps):
                 row = dict(foreground(start, end, "pair", "speaker_overlap", 1920), panels=panels)
             else:
-                a, b, x0, x1 = next((p for p in pieces if p[0] <= mid < p[1]))
+                piece = next((p for p in pieces if p[0] <= mid < p[1]), None)
+                if piece is None:
+                    continue  # a sliver between two pieces
+                a, b, x0, x1 = piece
                 left, right = np.interp([start, end], [a, b], [x0, x1]).round().astype(int).tolist()
                 row = foreground(start, end, "speaker", "speaker_crop", 1920, [left, 0, crop_w, crop_h])
                 if left != right:

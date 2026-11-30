@@ -37,22 +37,37 @@ def _pair_layout(width, height, samples, duration):
             "mode": "complex", "crop": [x, 0, cw, height]}
 
 
-def _add_layer(base, layout, index, intervals, local_time):
+# A layer whose shot starts late still shows the overlay a frame this often before it (seconds).
+PREROLL_STEP = 0.25
+
+
+def _add_layer(base, layout, index, intervals, local_time, duration):
     """Namespace the imported filter and preserve absolute timestamps at the overlay."""
     prefix = f"shot{index}_"
     graph = layout["video_filter"]
     if layout.get("mode") == "vf":
         graph = f"[0:v]{graph}[vout]"
     graph = re.sub(r"\[([a-zA-Z0-9_]+)\]", lambda match: f"[{prefix}{match[1]}]", graph)
+
+    def shown(start, end):
+        # The last shot stays on to the final frame even if the stream runs past the probed duration.
+        return f"gte(t,{start:.6f})" + ("" if end >= duration - 0.05 else f"*lt(t,{end:.6f})")
+
     if local_time:
         (start, end), = intervals
-        source = f"[0:v]trim=start={start:.6f}:end={end:.6f},settb=AVTB,setpts=PTS-{start:.6f}/TB[{prefix}input]"
+        # The overlay holds every base frame until its layer has a frame at or after it. A layer cut to
+        # its shot has none before the shot, so ffmpeg would keep the whole clip up to there in memory.
+        # A frame every PREROLL_STEP seconds bounds that wait. Those frames are never shown.
+        lead = (f"select='gte(t,{start:.6f})+isnan(prev_selected_t)+gte(t-prev_selected_t,{PREROLL_STEP})',"
+                if start > 0 else "")
+        tail = "" if end >= duration - 0.05 else f"trim=end={end:.6f},"
+        source = f"[0:v]{lead}{tail}settb=AVTB,setpts=PTS-{start:.6f}/TB[{prefix}input]"
         graph = source + ";" + graph.replace("[0:v]", f"[{prefix}input]")
         graph += f";[{prefix}vout]setpts=PTS+{start:.6f}/TB[{prefix}timed]"
         foreground = f"[{prefix}timed]"
     else:
         foreground = f"[{prefix}vout]"
-    enable = "+".join(f"gte(t,{a:.6f})*lt(t,{b:.6f})" for a, b in intervals)
+    enable = "+".join(shown(a, b) for a, b in intervals)
     return (base + ";" + graph + f";[{prefix}base]{foreground}overlay=eof_action=pass:"
             f"enable='{enable}'[vout]")
 
@@ -99,7 +114,9 @@ def compose_mixed_shots(base, path, width, height, plan, cuts, duration, faces, 
                 layout = {"kind": "speaker", "mode": mapped[1], "video_filter": mapped[0],
                           "foregrounds": speaker_report["foregrounds"]}
                 local = False
-            else:
+            elif shot.get("reason") != "confident_subject":
+                # The scene plan found one subject there: a face on a poster or a passer-by behind
+                # them is not a second person, and the tracked crop stays.
                 layout = _pair_layout(width, height, samples, end - start)
         elif auto_game and shot["kind"] == "cover" and shot.get("reason") in {
                 "no_face", "no_reliable_close_subject", "peripheral_presenter", "distributed_action"}:
@@ -125,7 +142,7 @@ def compose_mixed_shots(base, path, width, height, plan, cuts, duration, faces, 
         imports.append((mapped_ranges, speaker, False))
     for index, (intervals, layout, local) in enumerate(imports):
         base_graph = graph.removesuffix("[vout]") + f"[shot{index}_base]"
-        graph = _add_layer(base_graph, layout, index, intervals, local)
+        graph = _add_layer(base_graph, layout, index, intervals, local, duration)
     result.update(kind="compositor", mode="complex", video_filter=graph)
     # Split base records on exactly the same boundaries as the overlay. Caption
     # placement and the recorded foreground must describe the winning layer.

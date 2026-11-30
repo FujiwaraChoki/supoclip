@@ -688,10 +688,10 @@ def content_reason(
         # Once text is confirmed as the subject, keep numeric labels as well.
         words = [word for read in reads for word in read]
         x0, x1 = min(w.left for w in words), max(w.right for w in words)
-        if result == "page":
-            # A slide can put a chart beside its words. Keep its other visible detail.
-            x0 = min(x0, min(s.detail_left for s in shot))
-            x1 = max(x1, max(s.detail_right for s in shot))
+        # A slide or a card can put a chart, a diagram or a photo beside its words. Keep all measured
+        # detail: unmeasured evidence spans the whole width, so it never permits a zoom.
+        x0 = min(x0, min(s.detail_left for s in shot))
+        x1 = max(x1, max(s.detail_right for s in shot))
         faces = [s.face_bounds for s in shot if s.face_bounds]
         protected.extend((min([x0] + [f[0] for f in faces]), max([x1] + [f[1] for f in faces])))
     return result

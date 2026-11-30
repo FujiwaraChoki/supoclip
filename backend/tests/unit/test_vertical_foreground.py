@@ -20,16 +20,54 @@ def chat_words():
 
 
 def test_same_words_in_a_corner_on_live_gameplay_and_a_still_card():
-    def plan(quadrants):
-        evidence = [SceneEvidence(i / 3, text_block_lines=4, cut_text_lines=1, motion_quadrants=quadrants)
-                    for i in range(18)]
+    def plan(quadrants, **measured):
+        evidence = [SceneEvidence(i / 3, text_block_lines=4, cut_text_lines=1, motion_quadrants=quadrants,
+                                  **measured) for i in range(18)]
         return build_context_layout_plan(evidence, [], 6, .316, lambda _: chat_words())
     assert plan((.04, .08, .17, .12))[0]["kind"] == "cover"
-    card, = plan((0, 0, 0, 0))
+    # A still card too wide for a full-height crop: its words on the left, its picture up to the middle,
+    # and nothing measured beyond it. The window holds both and leaves the empty half out.
+    card, = plan((0, 0, 0, 0), detail_left=.03, detail_right=.5)
     assert card["reason"] == "card"
     (a, b, cw, x), = reframing.plan_fit_windows([card], [], 1920, 1080)
     assert (a, b) == (0, 6) and cw < 0.6 * 1920
     assert all(x <= w.left * 1920 and w.right * 1920 <= x + cw for w in chat_words())
+    assert x + cw >= .5 * 1920
+
+
+def test_a_card_or_slide_keeps_the_picture_beside_its_words():
+    from src.media.scene_context import content_reason
+
+    # Three short lines on the left of a still slide, a diagram on the right. The lines alone are a
+    # card; a window around them would cut the diagram, which the measured detail covers.
+    lines = [ScreenWord(word, .08 + .07 * j, .3 + .08 * i, .14 + .07 * j, .35 + .08 * i, 95)
+             for i in range(3) for j, word in enumerate(("costs", "fell", "every", "year"))]
+    slide = [SceneEvidence(t / 3, text_block_lines=3, detail_left=.05, detail_right=.95) for t in range(18)]
+    protected = []
+    assert content_reason(slide, "", 0, 6, .5, .316, lambda _: lines, protected=protected) == "card"
+    assert protected == [.05, .95]
+    shot = {"start": 0, "end": 6, "kind": "fit", "reason": "card", "protected": protected}
+    assert reframing.plan_fit_windows([shot], slide, 1920, 1080) == []
+    # Nothing measured beside the words: the picture is not assumed empty, the whole frame stays.
+    unmeasured = [SceneEvidence(t / 3, text_block_lines=3) for t in range(18)]
+    protected = []
+    assert content_reason(unmeasured, "", 0, 6, .5, .316, lambda _: lines, protected=protected) == "card"
+    assert protected == [0, 1]
+
+
+def test_detector_noise_and_a_stray_face_do_not_move_the_crop():
+    times = [i / 3 for i in range(60)]
+    # A close-up almost as wide as the window: the box wobbles a few pixels from sample to sample.
+    wobble = [960 + offset for offset in (4, -6, 2, 7, -3, -7, 5, 0, -5, 6) * 6]
+    keys = reframing.build_crop_trajectory([(t, x, .2) for t, x in zip(times, wobble)], 1920, 606,
+                                           face_widths=dict.fromkeys(times, 560))
+    assert not reframing.trajectory_has_movement(keys, 606)
+    # One sample lands on a face at the other side of the frame.
+    centers = [700.0] * 60
+    centers[30] = 1500.0
+    keys = reframing.build_crop_trajectory([(t, x, .05) for t, x in zip(times, centers)], 1920, 606,
+                                           face_widths=dict.fromkeys(times, 200))
+    assert {x for _, x in keys} == {397}
 
 
 def test_fast_visible_face_stays_inside_sampled_crop():
@@ -124,6 +162,11 @@ def test_mixed_people_and_game_select_independently(monkeypatch):
     assert [s["kind"] for s in planned["foregrounds"]] == ["stack", "cover", "stack"]
     assert report(planned["foregrounds"], "vertical")["tiny_foreground_seconds"] == 0
     assert planned["video_filter"].endswith("[vout]")
+    # The second stack starts at 4 s. Its layer hands the overlay a frame now and then before that, or
+    # ffmpeg holds every frame of the clip up to there in memory. The last shot has no end.
+    late, = [part for part in planned["video_filter"].split(";") if "prev_selected_t" in part]
+    assert late.startswith("[0:v]select='gte(t,4.000000)") and "trim" not in late
+    assert "trim=end=2.000000" in planned["video_filter"] and "lt(t,6" not in planned["video_filter"]
 
     # Look at decoded pixels on both sides of the cuts. The green centre strip
     # only fills the canvas during the insert. Both speakers occupy the stack.
@@ -177,6 +220,21 @@ def test_mixed_gaming_auto_uses_only_the_action_interval(monkeypatch):
     assert len(layout["foregrounds"][1]["panels"]) == 2
     metrics = report(layout["foregrounds"], "vertical")
     assert metrics["tiny_seconds_by_reason"] == {"page": 3}
+
+
+def test_a_small_face_behind_a_confident_subject_keeps_the_tracked_crop(monkeypatch):
+    speaker, poster = (800, 250, 260, 320), (1250, 200, 70, 85)
+    faces = [(i / 3, [speaker, poster] if i < 15 else []) for i in range(24)]
+    scene = [{"start": 0, "end": 5, "kind": "face", "reason": "confident_subject"},
+             {"start": 5, "end": 8, "kind": "cover", "reason": "no_face", "x": .5}]
+    base = {"kind": "compositor", "mode": "vf", "video_filter": "scale=1080:1920",
+            "foregrounds": [foreground(s["start"], s["end"], s["kind"], s["reason"], 1920) for s in scene]}
+    monkeypatch.setenv("GAMING_LAYOUT", "off")
+    assert mixed_layout.compose_mixed_shots(base, Path("unused"), 1920, 1080, scene, [5], 8, faces, [], []) is base
+    # The same two faces in a shot the plan could not crop to one subject share a window.
+    scene[0].update(kind="cover", reason="interaction_exceeds_crop", x=.5)
+    shared = mixed_layout.compose_mixed_shots(base, Path("unused"), 1920, 1080, scene, [5], 8, faces, [], [])
+    assert shared["foregrounds"][0]["kind"] == "shared"
 
 
 def test_pair_of_different_sizes_shares_a_wider_window():
