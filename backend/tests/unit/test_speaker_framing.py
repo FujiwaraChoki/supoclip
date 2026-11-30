@@ -427,10 +427,13 @@ def test_wide_shot_from_another_angle_gets_its_own_face_crop(monkeypatch, tmp_pa
         {"speaker": "B", "start": 8.0, "end": 20.0},
     ]
 
+    report = {}
     chain, mode = speaker_framing.build_speaker_filter_plan(
-        tmp_path / "clip.mp4", 1920, 1080, 606, 1080, 20.0, turns, []
+        tmp_path / "clip.mp4", 1920, 1080, 606, 1080, 20.0, turns, [], report=report
     )
 
+    assert report["mapped_ranges"] == [(0, 16)]
+    assert [row["crop"][0] for row in report["foregrounds"]] == [36, 1196, 1314]
     assert seen_wide == [(0.0, 16.0)]
     # A on the left (x=36), B on the right (x=1196), then the shifted shot
     # centres its largest face (x=1755 -> clamped to 1314) instead of reusing

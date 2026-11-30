@@ -429,6 +429,8 @@ def optimized(source_video, tmp_path, monkeypatch, norm):
     """create_optimized_clip with every stage recorded; returns (run, calls)."""
     calls: dict = {}
     state = {"band": None, "fail_broll": False}
+    monkeypatch.setattr(video_utils.framing_report, "worker_revision", lambda: "fixture")
+    monkeypatch.setenv("GAMING_LAYOUT", "off")
 
     def record(name, result):
         def spy(*args, **kwargs):
@@ -537,6 +539,16 @@ OPTIMIZED_CASES = {
 }
 
 
+def test_explicit_fit_records_the_requested_mode_and_sharp_picture(optimized):
+    result = optimized(9.9, 28.9, False, None, None, None, "default", "vertical_fit", RANGES, None,
+                       extend_to_sentence=False)
+    assert result["ok"]
+    framing = result["layout_report"]["vertical_layout"]["framing"]
+    assert framing["output_format"] == "vertical_fit"
+    assert framing["tiny_seconds_by_reason"] == {"explicit_fit": 18.4}
+    assert framing["shots"][0]["foreground_share"] == pytest.approx(.316, abs=.001)
+
+
 @pytest.mark.parametrize("case", sorted(OPTIMIZED_CASES))
 def test_create_optimized_clip_calls(optimized, case):
     args, kwargs = OPTIMIZED_CASES[case]
@@ -619,7 +631,9 @@ SINGLE_CLIP_CASES = {
     "highlight_plain": (HIGHLIGHT_SEGMENT, {}, {}),
     "highlight_styled_caption_y": (
         HIGHLIGHT_SEGMENT,
-        {"caption_y": 0.71, "broll_applied": False, "vertical_layout": {"kind": "speaker"}},
+        {"caption_y": 0.71, "broll_applied": False, "vertical_layout": {
+            "kind": "speaker", "video_filter": VF_PLAN[0], "mode": VF_PLAN[1],
+            "width": 1920, "height": 1080, "duration": 9.0}},
         {"font_family": "Poppins-ExtraBold", "font_size": 40, "font_color": "#FFEEDD",
          "caption_template": "hormozi", "output_format": "vertical", "add_subtitles": True,
          "max_clip_seconds": 45.0},

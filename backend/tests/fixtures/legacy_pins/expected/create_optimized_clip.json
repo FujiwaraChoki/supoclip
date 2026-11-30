@@ -27,6 +27,27 @@
               "caption_y": 0.71,
               "vertical_layout": {
                 "duration": 18.4,
+                "framing": {
+                  "canvas": [
+                    1080,
+                    1920
+                  ],
+                  "gaming_mode": "off",
+                  "output_format": "vertical",
+                  "shots": [
+                    {
+                      "end": 18.4,
+                      "foreground_height": 1920,
+                      "foreground_share": 1.0,
+                      "kind": "speaker",
+                      "reason": "speaker",
+                      "start": 0
+                    }
+                  ],
+                  "tiny_foreground_seconds": 0,
+                  "tiny_seconds_by_reason": {},
+                  "worker_revision": "fixture"
+                },
                 "height": 1080,
                 "kind": "speaker",
                 "mode": "vf",
@@ -145,6 +166,27 @@
       "caption_y": 0.71,
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",
@@ -328,6 +370,27 @@
               "caption_y": 0.71,
               "vertical_layout": {
                 "duration": 18.4,
+                "framing": {
+                  "canvas": [
+                    1080,
+                    1920
+                  ],
+                  "gaming_mode": "off",
+                  "output_format": "vertical",
+                  "shots": [
+                    {
+                      "end": 18.4,
+                      "foreground_height": 1920,
+                      "foreground_share": 1.0,
+                      "kind": "speaker",
+                      "reason": "speaker",
+                      "start": 0
+                    }
+                  ],
+                  "tiny_foreground_seconds": 0,
+                  "tiny_seconds_by_reason": {},
+                  "worker_revision": "fixture"
+                },
                 "height": 1080,
                 "kind": "speaker",
                 "mode": "vf",
@@ -485,6 +548,27 @@
       "caption_y": 0.71,
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",
@@ -535,6 +619,27 @@
               "source_captions": "avoid",
               "vertical_layout": {
                 "duration": 18.4,
+                "framing": {
+                  "canvas": [
+                    1080,
+                    1920
+                  ],
+                  "gaming_mode": "off",
+                  "output_format": "vertical",
+                  "shots": [
+                    {
+                      "end": 18.4,
+                      "foreground_height": 1920,
+                      "foreground_share": 1.0,
+                      "kind": "speaker",
+                      "reason": "speaker",
+                      "start": 0
+                    }
+                  ],
+                  "tiny_foreground_seconds": 0,
+                  "tiny_seconds_by_reason": {},
+                  "worker_revision": "fixture"
+                },
                 "height": 1080,
                 "kind": "speaker",
                 "mode": "vf",
@@ -673,6 +778,27 @@
       "source_captions": "avoid",
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",
@@ -798,6 +924,27 @@
       "caption_y": 0.71,
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",
@@ -840,6 +987,27 @@
               "caption_y": 0.71,
               "vertical_layout": {
                 "duration": 18.4,
+                "framing": {
+                  "canvas": [
+                    1080,
+                    1920
+                  ],
+                  "gaming_mode": "off",
+                  "output_format": "vertical",
+                  "shots": [
+                    {
+                      "end": 18.4,
+                      "foreground_height": 1920,
+                      "foreground_share": 1.0,
+                      "kind": "speaker",
+                      "reason": "speaker",
+                      "start": 0
+                    }
+                  ],
+                  "tiny_foreground_seconds": 0,
+                  "tiny_seconds_by_reason": {},
+                  "worker_revision": "fixture"
+                },
                 "height": 1080,
                 "kind": "speaker",
                 "mode": "vf",
@@ -990,6 +1158,27 @@
       "caption_y": 0.71,
       "vertical_layout": {
         "duration": 18.4,
+        "framing": {
+          "canvas": [
+            1080,
+            1920
+          ],
+          "gaming_mode": "off",
+          "output_format": "vertical",
+          "shots": [
+            {
+              "end": 18.4,
+              "foreground_height": 1920,
+              "foreground_share": 1.0,
+              "kind": "speaker",
+              "reason": "speaker",
+              "start": 0
+            }
+          ],
+          "tiny_foreground_seconds": 0,
+          "tiny_seconds_by_reason": {},
+          "worker_revision": "fixture"
+        },
         "height": 1080,
         "kind": "speaker",
         "mode": "vf",

@@ -205,6 +205,7 @@ def _stack_plan(width: int, height: int, left: Box, right: Box) -> Dict[str, Any
     upscale = OUT_W / max(left_crop[2], 1)
     return {
         "kind": "stack",
+        "panels": [list(left_crop), list(right_crop)],
         "video_filter": video_filter,
         "caption_y": round(STACK_CAPTION_Y, 4),
         "upscale": upscale,
@@ -323,4 +324,5 @@ def _solo_plan(
         "face_y": solo["face_y"],
         "video_bottom": 1.0,
         "segments": solo["segments"],
+        "foregrounds": solo.get("foregrounds", []),
     }

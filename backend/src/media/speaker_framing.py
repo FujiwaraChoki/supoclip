@@ -552,15 +552,17 @@ def shot_trajectory_pieces(
 
     start, end = shot
     track: List[Tuple[float, Optional[float], float]] = []
+    widths = {}
     for t, faces in face_samples:
         if not start <= t < end:
             continue
         if faces:
             x, _, w, h = max(faces, key=lambda f: f[2] * f[3])
+            widths[t] = w
             track.append((t, x + w / 2, (w * h) / float(max(1, width * height))))
         else:
             track.append((t, None, 0.0))
-    keys = build_crop_trajectory(track, width, crop_w) if len(track) >= 3 else []
+    keys = build_crop_trajectory(track, width, crop_w, face_widths=widths) if len(track) >= 3 else []
     if not keys or not trajectory_has_movement(keys, crop_w):
         return None
     keys = [(min(max(t, start), end), x) for t, x in keys]
@@ -869,6 +871,7 @@ def build_stacked_overlap_filter(
     height: int,
     clusters: Sequence[Dict[str, float]],
     overlaps: Sequence[Tuple[float, float]],
+    panels=None,
 ) -> str:
     """Full-bleed 1080x1920: two independent 1080x960 crops during overlap."""
     branches = [f"[0:v]split=3[solo_src][top_src][bottom_src];[solo_src]{crop_chain}[solo]"]
@@ -880,6 +883,8 @@ def build_stacked_overlap_filter(
         panel_h = min(round_to_even(height), round_to_even(int(panel_w * 8 / 9)))
         x = clamp_even(int(face["cx"] - panel_w / 2), 0, width - panel_w)
         y = clamp_even(int(face["cy"] - panel_h * 0.4), 0, height - panel_h)
+        if panels is not None:
+            panels.append([x, y, panel_w, panel_h])
         branches.append(
             f"[{label}_src]crop={panel_w}:{panel_h}:{x}:{y},"
             f"scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[{label}]"
@@ -906,10 +911,11 @@ def build_speaker_filter_plan(
     duration: float,
     turns: Sequence[Dict[str, Any]],
     words: Sequence[Dict[str, Any]],
+    *, report=None,
 ) -> Optional[Tuple[str, str]]:
     """Return (filter, vf/complex), or None to use the default face layout.
 
-    The caller only invokes this for clips without content shots.
+    The optional report exposes the validated time ranges for reuse in mixed clips.
     """
     labelled = {str(w["speaker"]) for w in words if w.get("speaker") is not None}
     if (len(turns) < 2 and len(labelled) < 2) or crop_w >= width or duration <= 0:
@@ -1026,7 +1032,28 @@ def build_speaker_filter_plan(
         f"crop={crop_w}:{crop_h}:x='{build_crop_x_expression(pieces)}':y=0,"
         f"{VERTICAL_SCALE_CHAIN}"
     )
+    panels = []
+    result = (crop_chain, "vf")
     if overlaps:
         logger.info("Speaker framing: %d stacked overlap section(s)", len(overlaps))
-        return build_stacked_overlap_filter(crop_chain, width, height, overlap_clusters, overlaps), "complex"
-    return crop_chain, "vf"
+        result = (build_stacked_overlap_filter(crop_chain, width, height, overlap_clusters, overlaps, panels), "complex")
+    if report is not None:
+        from .framing_report import foreground
+        bounds = sorted({t for a, b, *_ in pieces for t in (a, b)} | {t for a, b in overlaps for t in (a, b)})
+        rows = []
+        for start, end in zip(bounds, bounds[1:]):
+            mid = (start + end) / 2
+            if any(a <= mid < b for a, b in overlaps):
+                row = dict(foreground(start, end, "pair", "speaker_overlap", 1920), panels=panels)
+            else:
+                piece = next((p for p in pieces if p[0] <= mid < p[1]), None)
+                if piece is None:
+                    continue  # a sliver between two pieces
+                a, b, x0, x1 = piece
+                left, right = np.interp([start, end], [a, b], [x0, x1]).round().astype(int).tolist()
+                row = foreground(start, end, "speaker", "speaker_crop", 1920, [left, 0, crop_w, crop_h])
+                if left != right:
+                    row["end_x"] = right
+            rows.append(row)
+        report.update(foregrounds=rows, mapped_ranges=wide_shots + overlaps)
+    return result

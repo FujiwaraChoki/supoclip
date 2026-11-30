@@ -233,6 +233,9 @@ def test_the_vertical_plan_is_reported_for_the_editor(video_path, tmp_path, rend
         video_path, 19.9, 31.95, tmp_path / "out.mp4", True, None, None, None, "default", "vertical",
         RANGES, "A hook", extend_to_sentence=False, layout_report=report,
     )
+    framing = report["vertical_layout"].pop("framing")
+    assert framing["worker_revision"] and framing["output_format"] == "vertical"
+    assert framing["tiny_foreground_seconds"] == 0
     assert report["vertical_layout"] == {
         "kind": "speaker",
         "video_filter": "crop=606:1080:10:0,scale=1080:1920",
