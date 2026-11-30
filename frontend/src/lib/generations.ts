@@ -22,6 +22,28 @@ export async function fetchGenerations(): Promise<GenerationSummary[]> {
   return (data.tasks || []) as GenerationSummary[];
 }
 
+export interface GenerationPage {
+  generations: GenerationSummary[];
+  /** Every generation in the workspace, not just this page. */
+  totalCount: number;
+  /** Where the next page starts; null on the last page. */
+  nextOffset: number | null;
+}
+
+export const GENERATION_PAGE_SIZE = 50;
+
+export async function fetchGenerationPage(offset: number, limit = GENERATION_PAGE_SIZE): Promise<GenerationPage> {
+  const response = await fetch(`/api/tasks/?limit=${limit}&offset=${offset}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Failed to fetch tasks: ${response.status}`);
+  const data = await response.json();
+  const generations = (data.tasks || []) as GenerationSummary[];
+  return {
+    generations,
+    totalCount: typeof data.total_count === "number" ? data.total_count : offset + generations.length,
+    nextOffset: typeof data.next_offset === "number" ? data.next_offset : null,
+  };
+}
+
 export function coverClipUrl(generation: Pick<GenerationSummary, "id" | "cover_clip_id">) {
   return generation.cover_clip_id ? `/api/tasks/${generation.id}/clips/${generation.cover_clip_id}/file` : null;
 }

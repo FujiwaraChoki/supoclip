@@ -722,6 +722,10 @@ async def supoclip_list_tasks(
         int,
         Field(default=50, description="Maximum number of tasks to return.", ge=1, le=200),
     ] = 50,
+    offset: Annotated[
+        int,
+        Field(default=0, description="Tasks to skip; pass the previous page's next_offset.", ge=0),
+    ] = 0,
 ) -> str:
     """List the authenticated user's clipping tasks, newest first.
 
@@ -729,11 +733,15 @@ async def supoclip_list_tasks(
 
     Args:
         limit: Maximum tasks to return (1-200, default 50).
+        offset: Tasks to skip (default 0). Use ``next_offset`` from the previous page.
 
     Returns:
-        str: JSON ``{"tasks": [{"id", "status", "progress", "title", ...}], "total": int}``.
+        str: JSON ``{"tasks": [{"id", "status", "progress", "title", ...}], "total": int,
+        "total_count": int, "has_more": bool, "next_offset": int | null}``. ``total`` counts
+        this page; ``total_count`` every task.
     """
-    data = await _client().request("GET", "/tasks/", params={"limit": limit})
+    params = {"limit": limit, **({"offset": offset} if offset else {})}
+    data = await _client().request("GET", "/tasks/", params=params)
     return _json(data)
 
 
