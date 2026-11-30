@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-11-30
+
+- **Improved:** The Black Friday sale has ended. New monthly and yearly Pro and Creator checkouts show regular pricing. Existing Black Friday discounts continue for the original term. ([#616](https://github.com/FujiwaraChoki/supoclip/pull/616))
+
 ## 2026-11-28
 
 - **Improved:** The Black Friday sale covers both billing periods: 40% off the first year on yearly Pro and Creator, and 40% off the first 3 months on monthly. Pricing opens on yearly while the sale runs. ([#602](https://github.com/FujiwaraChoki/supoclip/pull/602), [#603](https://github.com/FujiwaraChoki/supoclip/pull/603))
