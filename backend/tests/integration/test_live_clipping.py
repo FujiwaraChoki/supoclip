@@ -114,6 +114,34 @@ async def test_last_30_minutes_becomes_a_part_of_the_recording(client, app, db_s
 
 
 @pytest.mark.asyncio
+async def test_the_vod_of_a_running_stream_is_clipped_live_through_its_channel(client, db_session, live_user, monkeypatch):
+    """The live offer is made for a VOD link that is still recording; answering it sends that same link."""
+    from src.stream_source import StreamLiveError
+
+    resolved: list[str] = []
+
+    def still_recording(_url, **_kwargs):
+        raise StreamLiveError("twitch", CHANNEL)
+
+    def resolve(url, **_kwargs):
+        resolved.append(url)
+        return _stream(5400.0)
+
+    monkeypatch.setattr("src.api.routes.tasks.fetch_stream_info", still_recording)
+    monkeypatch.setattr("src.api.routes.tasks.resolve_live_stream", resolve)
+    response = await client.post(
+        "/tasks/",
+        json={"source": {"url": VOD, "live": {"window_seconds": 1800}}, "caption_template": "default"},
+        headers=headers_for(live_user["id"]),
+    )
+    assert response.status_code == 200, response.text
+    assert resolved == [CHANNEL]
+    assert response.json()["live"]["end_seconds"] == 5390.0
+    metadata = await _metadata(db_session, response.json()["task_id"])
+    assert metadata["url"] == VOD and metadata["source_range"]["live"] is True
+
+
+@pytest.mark.asyncio
 async def test_pro_accounts_are_told_live_clipping_is_creator(client, db_session, feature_flag, monkeypatch, app):
     await feature_flag("live_clipping", web_enabled=True)
     app.state.config.monetization_enabled = True
@@ -133,13 +161,16 @@ async def test_pro_accounts_are_told_live_clipping_is_creator(client, db_session
 
 
 @pytest.mark.asyncio
-async def test_with_the_flag_off_a_channel_url_is_refused_as_before(client, db_session, feature_flag, monkeypatch):
+async def test_with_the_flag_off_a_channel_url_is_refused_as_live(client, db_session, feature_flag, monkeypatch):
     await feature_flag("live_clipping", web_enabled=False, admins_bypass=False)
     user = await create_user(db_session, user_id=str(uuid4()))
     _resolve(monkeypatch, AssertionError("must not resolve"))
     response = await client.post("/tasks/", json={"source": {"url": CHANNEL}}, headers=headers_for(user["id"]))
     assert response.status_code == 422
-    assert "Live streams aren't supported" in str(response.json()["detail"])
+    detail = response.json()["detail"]
+    # Refused as a live stream, with where the channel's recordings are (source_status.py).
+    assert detail["code"] == "SOURCE_IS_LIVE"
+    assert detail["videos_url"].endswith("/videos")
 
 
 @pytest.mark.asyncio
@@ -245,3 +276,43 @@ async def test_running_out_of_minutes_stops_the_session(db_session, live_user, m
     row = (await db_session.execute(text("SELECT status, stop_reason, last_error FROM live_sessions WHERE id = :id"), {"id": session_id})).fetchone()
     assert (row.status, row.stop_reason) == ("stopped", "minutes")
     assert "minutes" in row.last_error
+
+
+@pytest.mark.asyncio
+async def test_a_pasted_live_channel_is_offered_before_generate(client, db_session, live_user, monkeypatch):
+    """The paste-time check gives the same offer as task creation, and creates nothing."""
+    _resolve(monkeypatch, _stream(5400.0))
+    response = await client.post("/tasks/source-check", json={"url": CHANNEL}, headers=headers_for(live_user["id"]))
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "LIVE_STREAM_DETECTED"
+    assert detail["can_clip_live"] is True
+    assert detail["live"]["elapsed_seconds"] == 5400
+    count = await db_session.execute(text("SELECT count(*) FROM tasks WHERE user_id = :u"), {"u": live_user["id"]})
+    assert count.scalar() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_pasted_live_channel_offers_pro_the_creator_plan(client, db_session, feature_flag, monkeypatch, app):
+    await feature_flag("live_clipping", web_enabled=True)
+    app.state.config.monetization_enabled = True
+    user = await create_user(db_session, user_id=str(uuid4()), plan="pro", subscription_status="active")
+    _resolve(monkeypatch, _stream(5400.0))
+    monkeypatch.setattr("src.live_sessions.get_config", lambda: app.state.config)
+    try:
+        response = await client.post("/tasks/source-check", json={"url": CHANNEL}, headers=headers_for(user["id"]))
+        assert response.json()["detail"]["code"] == "LIVE_STREAM_DETECTED"
+        assert response.json()["detail"]["can_clip_live"] is False
+    finally:
+        app.state.config.monetization_enabled = False
+
+
+@pytest.mark.asyncio
+async def test_with_the_flag_off_a_pasted_channel_points_at_its_recordings(client, db_session, feature_flag, monkeypatch):
+    await feature_flag("live_clipping", web_enabled=False, admins_bypass=False)
+    user = await create_user(db_session, user_id=str(uuid4()))
+    _resolve(monkeypatch, AssertionError("must not resolve"))
+    response = await client.post("/tasks/source-check", json={"url": CHANNEL}, headers=headers_for(user["id"]))
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "SOURCE_IS_LIVE"
+    assert response.json()["detail"]["videos_url"] == f"{CHANNEL}/videos"

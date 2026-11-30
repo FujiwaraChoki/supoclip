@@ -163,8 +163,84 @@ A source longer than the plan's per-video limit is rejected with 422
 `max_duration_seconds`, `range_allowed: true` and `min_range_seconds`, for
 YouTube, Twitch, Kick and uploads alike. A video whose length can't be read
 fails with `VIDEO_DURATION_UNAVAILABLE` instead (no range can be picked without
-a length). A stream that is still live is clipped as described under "Live
-streams" below, or fails like that when live clipping is off.
+a length).
+
+A stream that is still live is clipped as described under "Live streams"
+below. When live clipping is off for the caller, streams that aren't a finished
+recording yet get their own 422 before any task or charge, with `message`,
+`platform` and `live_status`:
+
+- `SOURCE_IS_LIVE`: the metadata says the stream is on air (`live_status:
+  "is_live"`) or hasn't started (`"is_upcoming"`), including a Twitch or Kick VOD
+  of a broadcast that is still running. A bare Twitch or Kick channel link (which
+  plays the live stream) also gets this code, with `channel` and `videos_url`
+  (the channel's past broadcasts).
+- `SOURCE_PROCESSING`: a YouTube stream that ended but whose recording YouTube
+  is still processing (`live_status: "post_live"`) and has no length yet. Once
+  it has one it is clipped like any video (through its DVR, see
+  `docs/live-clipping.md`).
+
+With live clipping on, a live YouTube video and a Twitch or Kick VOD that is
+still recording answer `LIVE_STREAM_DETECTED` instead (the VOD through its
+channel). A stream that hasn't started, or isn't live after all, keeps the codes
+above.
+
+#### Checking a link first
+
+`POST /tasks/source-check` with `{"url": "..."}` measures a YouTube, Twitch or
+Kick link without creating or charging anything, so a client can offer a part,
+a bigger plan or the live options before the user submits. Same authentication
+as `POST /tasks/` (session headers, API key, iOS); the `live_clipping` flag is
+read for the caller's platform (`x-supoclip-client`). Uploads aren't checked
+here; measure the file on the device.
+
+**200**: the link is a finished video.
+
+```json
+{"source_type": "youtube", "title": "...", "duration_seconds": 10020.0,
+ "max_duration_seconds": 7200, "fits": false, "min_range_seconds": 60}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `source_type` | `youtube`, `twitch` or `kick` |
+| `title` | Video title, or `null` |
+| `duration_seconds` | The whole video's length |
+| `max_duration_seconds` | The caller's per-video limit; `null` when there is none (self-hosted) |
+| `fits` | `true` when the plan takes the whole video. When `false`, offer a part (`source.start_seconds`/`end_seconds`, at most `max_duration_seconds` and at least `min_range_seconds` long) or a plan whose limit covers `duration_seconds` |
+| `min_range_seconds` | Shortest part that can be picked |
+
+**Errors**: the same codes task creation answers, before anything is charged:
+
+| Status / `detail.code` | When |
+| --- | --- |
+| 422 `LIVE_STREAM_DETECTED` | Live clipping is on for the caller and the link is live: a channel page, a YouTube `/live` page, a live YouTube video, or a Twitch/Kick VOD still recording (offered through its channel). Same detail as task creation (`live`, `can_clip_live`, `max_window_seconds`, `default_window_seconds`, `follow_interval_seconds`); `can_clip_live: false` is the place to offer Creator. |
+| 422 `SOURCE_IS_LIVE` | Live clipping is off, or the stream hasn't started (`live_status: "is_upcoming"`). A channel link also carries `channel` and `videos_url` (its past broadcasts). |
+| 422 `SOURCE_PROCESSING` | A YouTube recording still processing, with no length yet. |
+| 422 `STREAM_NOT_LIVE`, `LIVE_NO_RECORDING`, `LIVE_TOO_SHORT`, `LIVE_PLATFORM_UNAVAILABLE`; 503 `LIVE_UNAVAILABLE` | Live clipping on, but the live link can't be clipped (`docs/live-clipping.md`). |
+| 422 `VIDEO_DURATION_UNAVAILABLE`, `VIDEO_UNAVAILABLE`, `YOUTUBE_GEO_RESTRICTED`, `YOUTUBE_AGE_RESTRICTED` | As for task creation. |
+| 503 `VIDEO_METADATA_UNAVAILABLE` / `VIDEO_METADATA_TIMEOUT` | The platform didn't answer; treat as "unknown" and let Generate check again. |
+| 429 `TOO_MANY_SOURCE_CHECKS` | About 30 new links a minute per account. Skip the check; Generate still works. |
+
+Every refusal carries a user-facing `message`. Lengths of finished videos are
+cached for 10 minutes per link (the plan fields are read per call, so the same
+link answers `fits: true` right after an upgrade). Creating the task checks
+everything again.
+
+**Plan limits**: `GET /tasks/billing/summary` also carries
+`plan_max_duration_seconds`, each paid plan's per-video limit in seconds
+(`{"pro": 7200, "scale": 10800}`), so an upgrade offer can say whether the next
+plan takes the whole video. Absent on self-hosted installs; treat it as optional.
+
+**Compatibility with existing clients**: everything above is additive (a new
+route, a new summary field, new codes). `VIDEO_TOO_LONG` and
+`VIDEO_DURATION_UNAVAILABLE` keep their fields. Codes a client doesn't know
+should be shown by their `message`. One change: with live clipping off, a Twitch
+or Kick channel link used to get a plain-string `detail`; it is now an object
+(`SOURCE_IS_LIVE`) whose `message` explains it. The 402 `LIVE_REQUIRES_CREATOR`
+and `LIVE_STREAM_DETECTED` contracts are unchanged from live clipping. The
+prorated price on the web (`/api/billing/upgrade-preview`) is Stripe-only; App
+Store subscribers see Apple's own price sheet.
 
 Pick one part with `source.start_seconds` and `source.end_seconds` (seconds into
 the video). Either may be left out: start defaults to 0, end to the video's end.

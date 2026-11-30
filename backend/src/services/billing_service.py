@@ -464,6 +464,11 @@ class BillingService:
             "max_youtube_duration_seconds": max_duration,
             # One per-video cap for links and uploads alike.
             "max_upload_duration_seconds": max_duration,
+            # Each paid plan's cap, so an upgrade offer quotes the server's limit, not a build-time copy.
+            "plan_max_duration_seconds": {
+                "pro": self.config.pro_youtube_max_video_duration,
+                "scale": self.config.scale_youtube_max_video_duration,
+            },
             "max_upload_bytes": self.config.max_upload_bytes_for_plan(plan, status, provider),
             "subscription_status": status,
             "subscription_provider": row.get("subscription_provider"),

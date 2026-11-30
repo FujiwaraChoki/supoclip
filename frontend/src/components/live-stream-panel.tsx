@@ -1,7 +1,10 @@
 "use client";
 
-import { useId } from "react";
-import { useTranslations } from "next-intl";
+import { useId, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { ArrowRight, Loader2, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { liveWindowOptions, type LiveChoice, type LiveOffer } from "@/lib/live-clipping";
@@ -30,15 +33,33 @@ export function useLiveSubmitLabel(offer: LiveOffer | null, choice: LiveChoice |
   return selected?.wholeStream ? t("submitAll") : t("submitOnce", { duration: durationText(t, choice.windowSeconds) });
 }
 
+/** Straight to checkout for the plan that clips live (Creator), from the locked panel. */
+export type LiveUpgrade = {
+  /** Plan id checkout opens (Creator's is `scale`) and its display name. */
+  plan: string;
+  planName: string;
+  /** An existing Stripe subscription: show what the switch costs for the rest of this period. */
+  showProratedPrice: boolean;
+  /** Opens checkout; rejects when it couldn't. `priceShown` is for analytics. */
+  start: (priceShown: boolean) => Promise<void>;
+};
+
 /**
  * A row in the composer, under the pasted link, once the server says it is live: how much of it
  * to clip and whether to keep clipping, each with its own label. The composer's button submits.
+ *
+ * Without Creator it is the offer instead: what Creator does with this stream, the price of the
+ * switch for Stripe subscribers, and a way to the channel's past broadcasts for those who'd rather not.
  */
-export function LiveStreamPanel({ offer, choice, onChoiceChange, onUpgrade, busy }: {
+export function LiveStreamPanel({ offer, choice, onChoiceChange, onUpgrade, upgrade, pastBroadcastsUrl, busy }: {
   offer: LiveOffer;
   choice: LiveChoice;
   onChoiceChange: (choice: LiveChoice) => void;
+  /** Compare plans (the dialog); used when checkout can't open from here (App Store, teams). */
   onUpgrade: () => void;
+  upgrade?: LiveUpgrade | null;
+  /** A Twitch or Kick channel's past broadcasts, offered next to the upgrade. */
+  pastBroadcastsUrl?: string | null;
   busy: boolean;
 }) {
   const t = useTranslations("home.livePanel");
@@ -57,10 +78,14 @@ export function LiveStreamPanel({ offer, choice, onChoiceChange, onUpgrade, busy
       </p>
 
       {!offer.canClipLive ? (
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t("locked")}{" "}
-          <button type="button" onClick={onUpgrade} className="font-medium text-foreground underline-offset-2 hover:underline">{t("seeCreator")}</button>
-        </p>
+        upgrade ? (
+          <LiveUpsell channel={channel} upgrade={upgrade} pastBroadcastsUrl={pastBroadcastsUrl ?? null} busy={busy} />
+        ) : (
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("locked")}{" "}
+            <button type="button" onClick={onUpgrade} className="font-medium text-foreground underline-offset-2 hover:underline">{t("seeCreator")}</button>
+          </p>
+        )
       ) : options.length === 0 ? (
         <p className="mt-1 text-sm text-muted-foreground">{t("tooNew")}</p>
       ) : (
@@ -90,6 +115,48 @@ export function LiveStreamPanel({ offer, choice, onChoiceChange, onUpgrade, busy
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function LiveUpsell({ channel, upgrade, pastBroadcastsUrl, busy }: {
+  channel: string;
+  upgrade: LiveUpgrade;
+  pastBroadcastsUrl: string | null;
+  busy: boolean;
+}) {
+  const t = useTranslations("home.livePanel");
+  const locale = useLocale();
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const prorated = useProratedUpgradePrice(upgrade.showProratedPrice ? upgrade.plan : null);
+  const price = prorated ? formatMoney(prorated.prorated_amount, prorated.currency, locale) : null;
+  const start = async () => {
+    setOpening(true);
+    setFailed(false);
+    try {
+      await upgrade.start(price !== null);
+    } catch {
+      setFailed(true);
+      setOpening(false);
+    }
+  };
+  return (
+    <div data-testid="live-upsell" className="mt-1.5 text-sm">
+      <p className="text-muted-foreground">{t("upsellBody", { plan: upgrade.planName })}</p>
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Button type="button" size="sm" onClick={() => void start()} disabled={busy || opening} className="h-auto min-h-8 whitespace-normal bg-brand py-1.5 text-brand-foreground hover:bg-brand/90" data-testid="live-upgrade">
+          {opening ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+          {t("upgradeLive", { plan: upgrade.planName, channel })}
+        </Button>
+        {pastBroadcastsUrl && (
+          <a href={pastBroadcastsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+            {t("pastBroadcasts")} <ArrowRight className="size-3.5" />
+          </a>
+        )}
+      </div>
+      {price && <p data-testid="live-prorated" className="mt-2 text-xs text-muted-foreground">{t("prorated", { amount: price, plan: upgrade.planName })}</p>}
+      {failed && <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">{t("checkoutFailed")}</p>}
     </div>
   );
 }

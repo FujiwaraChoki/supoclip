@@ -33,6 +33,8 @@ export interface BillingSummary {
   reason: string | null;
   max_youtube_duration_seconds?: number | null;
   max_upload_duration_seconds?: number | null;
+  /** Each paid plan's per-video cap in seconds, from the server (preferred over the build-time copy). */
+  plan_max_duration_seconds?: Partial<Record<"pro" | "scale", number>> | null;
   /** Configured upload size cap in bytes. */
   max_upload_bytes?: number;
   /** Workspace scope ("personal" or "team") and team metadata when active. */

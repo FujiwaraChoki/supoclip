@@ -65,3 +65,18 @@ export function useAwaitPaidPlan(enabled: boolean, isPaid: (summary: BillingSumm
     intervalMs: 1500,
   });
 }
+
+/**
+ * After a plan change from Home, wait (as Settings does) until the summary shows
+ * the new plan in effect, e.g. a per-video cap that covers the video in the form.
+ */
+export function useAwaitPlanChange(enabled: boolean, done: (summary: BillingSummary) => boolean) {
+  return usePollUntil({
+    queryKey: ["billing-summary", "await-plan-change"],
+    queryFn: fetchBillingSummaryOrNull,
+    enabled,
+    done,
+    attempts: 12,
+    intervalMs: 1500,
+  });
+}
