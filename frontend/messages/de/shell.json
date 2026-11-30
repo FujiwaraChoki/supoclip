@@ -2,6 +2,8 @@
   "nav": {
     "create": "Erstellen",
     "library": "Mediathek",
+    "appearance": "Darstellung",
+    "watermarks": "Wasserzeichen",
     "social": "Social",
     "analytics": "Analysen",
     "agents": "Agenten & API",

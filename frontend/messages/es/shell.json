@@ -2,6 +2,8 @@
   "nav": {
     "create": "Crear",
     "library": "Biblioteca",
+    "appearance": "Apariencia",
+    "watermarks": "Marcas de agua",
     "social": "Redes",
     "analytics": "Analíticas",
     "agents": "Agentes y API",

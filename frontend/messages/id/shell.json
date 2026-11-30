@@ -2,6 +2,8 @@
   "nav": {
     "create": "Buat",
     "library": "Pustaka",
+    "appearance": "Tampilan",
+    "watermarks": "Watermark",
     "social": "Sosial",
     "analytics": "Analitik",
     "agents": "Agen & API",

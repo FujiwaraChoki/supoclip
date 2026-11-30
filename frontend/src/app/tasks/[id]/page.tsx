@@ -29,6 +29,15 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
   Sheet,
   SheetContent,
   SheetHeader,
@@ -117,6 +126,15 @@ interface Clip extends WorkflowClipFields {
   hook_type: string | null;
   hook_title: string | null;
 }
+
+/** One saved appearance overlay, as the download picker lists it. */
+type DownloadOverlay = {
+  id: string;
+  name: string;
+  position: string;
+  width_percent: number;
+  opacity: number;
+};
 
 interface TaskDetails extends WorkflowTaskFields {
   id: string;
@@ -239,6 +257,11 @@ export default function TaskPage() {
   const [projectFilteredWords, setProjectFilteredWords] = useState("");
   const [isApplyingSettings, setIsApplyingSettings] = useState(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
+  const [downloadClip, setDownloadClip] = useState<Clip | null>(null);
+  const [downloadOverlays, setDownloadOverlays] = useState<DownloadOverlay[] | null>(null);
+  const [selectedOverlayIds, setSelectedOverlayIds] = useState<string[]>([]);
+  const [loadingOverlays, setLoadingOverlays] = useState(false);
+  const overlayRequest = useRef<Promise<DownloadOverlay[]> | null>(null);
   const [availableFonts, setAvailableFonts] = useState<FontOption[]>([]);
   const [deletingFontName, setDeletingFontName] = useState<string | null>(null);
   const [availableTemplates, setAvailableTemplates] = useState<
@@ -619,7 +642,7 @@ export default function TaskPage() {
     }
   };
 
-  const handleExportClip = async (clipId: string, fallbackFilename: string) => {
+  const handleExportClip = async (clipId: string, fallbackFilename: string, overlayIds: string[] = []) => {
     if (!session?.user?.id || !task?.id) return;
 
     const taskId = task.id;
@@ -627,7 +650,7 @@ export default function TaskPage() {
       start: () => fetch(`${taskApiUrl}/${taskId}/clips/${clipId}/exports`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preset: exportPreset }),
+        body: JSON.stringify({ preset: exportPreset, overlay_ids: overlayIds }),
         cache: "no-store",
       }),
       status: (exportId) => fetch(`${taskApiUrl}/${taskId}/clips/${clipId}/exports/${exportId}`, {
@@ -655,12 +678,70 @@ export default function TaskPage() {
     if (session?.user?.id) void trackClipExport({ userId: session.user.id, surface: "task", format: "original" });
   };
 
+  const loadDownloadOverlays = (): Promise<DownloadOverlay[]> => {
+    if (downloadOverlays !== null) return Promise.resolve(downloadOverlays);
+    if (overlayRequest.current) return overlayRequest.current;
+    setLoadingOverlays(true);
+    const request = (async () => {
+      try {
+        const response = await fetch("/api/appearance", { cache: "no-store" });
+        if (!response.ok) throw new Error(t("downloadOverlaysFailed"));
+        const payload = (await response.json()) as {
+          settings?: { overlays?: DownloadOverlay[] };
+        };
+        const items = payload.settings?.overlays ?? [];
+        setDownloadOverlays(items);
+        return items;
+      } catch {
+        setDownloadOverlays([]);
+        return [];
+      } finally {
+        setLoadingOverlays(false);
+      }
+    })();
+    overlayRequest.current = request;
+    void request.finally(() => {
+      overlayRequest.current = null;
+    });
+    return request;
+  };
+
+  const toggleDownloadOverlay = (overlayId: string) => {
+    setSelectedOverlayIds((current) =>
+      current.includes(overlayId)
+        ? current.filter((item) => item !== overlayId)
+        : [...current, overlayId]
+    );
+  };
+
   const handleDownloadClip = (clip: Clip) => {
-    if (exportPreset === "original") {
+    // Overlays are optional: with an empty library the download starts right
+    // away, whatever the preset. Only a non-empty library asks for a choice.
+    void loadDownloadOverlays().then((items) => {
+      if (items.length === 0) {
+        if (exportPreset === "original") {
+          downloadOriginal(clip);
+          return;
+        }
+        void runAction(clip.id, () => handleExportClip(clip.id, clip.filename, []));
+        return;
+      }
+      setSelectedOverlayIds([]);
+      setDownloadClip(clip);
+    });
+  };
+
+  const confirmDownloadClip = () => {
+    if (!downloadClip) return;
+    const clip = downloadClip;
+    const overlayIds = [...selectedOverlayIds];
+    setDownloadClip(null);
+    // No overlays and the untouched file requested: skip the re-encode.
+    if (exportPreset === "original" && overlayIds.length === 0) {
       downloadOriginal(clip);
       return;
     }
-    void runAction(clip.id, () => handleExportClip(clip.id, clip.filename));
+    void runAction(clip.id, () => handleExportClip(clip.id, clip.filename, overlayIds));
   };
 
   const handleDownloadAll = async () => {
@@ -1131,6 +1212,76 @@ export default function TaskPage() {
           />
         )}
       </ClipFocus>
+
+      <Dialog open={downloadClip !== null} onOpenChange={(open) => { if (!open) setDownloadClip(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("downloadOverlaysTitle")}</DialogTitle>
+            <DialogDescription>{t("downloadOverlaysBody")}</DialogDescription>
+          </DialogHeader>
+          {loadingOverlays ? (
+            <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> {t("downloadOverlaysLoading")}
+            </div>
+          ) : downloadOverlays && downloadOverlays.length > 0 ? (
+            <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+              {downloadOverlays.map((overlay) => {
+                const checked = selectedOverlayIds.includes(overlay.id);
+                return (
+                  <label
+                    key={overlay.id}
+                    className={cn(
+                      "flex cursor-pointer items-center gap-3 rounded-lg border p-2 transition-colors",
+                      checked ? "border-foreground/50 bg-muted/60" : "hover:bg-muted/30"
+                    )}
+                  >
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={() => toggleDownloadOverlay(overlay.id)}
+                      aria-label={overlay.name}
+                    />
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`/api/appearance/overlays/${overlay.id}`}
+                      alt=""
+                      className="size-10 shrink-0 rounded border bg-muted object-contain p-0.5"
+                    />
+                    <span className="min-w-0 flex-1 truncate text-sm">{overlay.name}</span>
+                    <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                      {Math.round(overlay.width_percent)}%
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="py-2 text-sm text-muted-foreground">{t("downloadOverlaysEmpty")}</p>
+          )}
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setDownloadClip(null);
+                router.push("/settings/watermarks");
+              }}
+            >
+              {t("downloadOverlaysManage")}
+            </Button>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={() => setDownloadClip(null)}>
+                {t("cancel")}
+              </Button>
+              <Button type="button" onClick={confirmDownloadClip} disabled={loadingOverlays}>
+                {selectedOverlayIds.length > 0
+                  ? t("downloadWithOverlays", { count: selectedOverlayIds.length })
+                  : t("downloadWithoutOverlays")}
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Sheet open={settingsSheetOpen} onOpenChange={setSettingsSheetOpen}>
         <SheetContent side="right" className="overflow-y-auto sm:max-w-md">

@@ -39,6 +39,9 @@ EXPORT_PRESETS = {
     "tiktok": ExportPreset("tiktok", 1080, 1920, "10M", "192k"),
     "reels": ExportPreset("reels", 1080, 1920, "12M", "192k"),
     "shorts": ExportPreset("shorts", 1080, 1920, "10M", "192k"),
+    # Preserve the rendered clip's own size; used when overlays are burned into
+    # a download that would otherwise be the untouched file.
+    "original": ExportPreset("original", 0, 0, "24M", "192k"),
 }
 
 
@@ -487,12 +490,49 @@ def _export_with_progress(
         )
 
 
+def _overlay_xy(overlay: dict, width: int, height: int) -> tuple[str, str]:
+    """Overlay coordinates as ffmpeg expressions on the main frame.
+
+    Watermarks carry free ``x_percent`` / ``y_percent`` coordinates for the
+    image centre. Older libraries only have one of the nine fixed positions,
+    which keep their margin-based placement.
+    """
+    raw_x = overlay.get("x_percent")
+    raw_y = overlay.get("y_percent")
+    if isinstance(raw_x, (int, float)) and isinstance(raw_y, (int, float)):
+        x_percent = min(100.0, max(0.0, float(raw_x)))
+        y_percent = min(100.0, max(0.0, float(raw_y)))
+        return (
+            f"W*{x_percent:.4f}/100-overlay_w/2",
+            f"H*{y_percent:.4f}/100-overlay_h/2",
+        )
+    position = str(overlay.get("position") or "top_right")
+    margin_x = "W*0.04"
+    margin_top = "H*0.04"
+    bottom = "H-overlay_h-H*0.08"
+    right = "W-overlay_w-W*0.04"
+    centre_x = "(W-overlay_w)/2"
+    centre_y = "(H-overlay_h)/2"
+    return {
+        "top_left": (margin_x, margin_top),
+        "top_center": (centre_x, margin_top),
+        "top_right": (right, margin_top),
+        "middle_left": (margin_x, centre_y),
+        "center": (centre_x, centre_y),
+        "middle_right": (right, centre_y),
+        "bottom_left": (margin_x, bottom),
+        "bottom_center": (centre_x, bottom),
+        "bottom_right": (right, bottom),
+    }.get(position, (right, margin_top))
+
+
 def export_with_preset(
     input_path: Path,
     output_dir: Path,
     preset_name: str,
     *,
     output_path: Optional[Path] = None,
+    overlays: Optional[list[dict]] = None,
     on_progress: Optional[Callable[[int], None]] = None,
     should_stop: Optional[Callable[[], bool]] = None,
 ) -> Path:
@@ -503,22 +543,68 @@ def export_with_preset(
 
     destination = output_path or (output_dir / _safe_name(preset.name))
     destination.parent.mkdir(parents=True, exist_ok=True)
+    width, height = preset.width, preset.height
+    if width <= 0 or height <= 0:
+        geometry = probe_video_geometry(input_path)
+        if geometry is not None:
+            width = max(2, int(round(geometry.width / 2.0)) * 2)
+            height = max(2, int(round(geometry.height / 2.0)) * 2)
+        else:
+            width, height = 1080, 1920
     scale_filter = (
-        f"scale={preset.width}:{preset.height}:"
+        f"scale={width}:{height}:"
         "force_original_aspect_ratio=decrease:flags=lanczos,"
-        f"pad={preset.width}:{preset.height}:(ow-iw)/2:(oh-ih)/2,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,"
         "setsar=1"
     )
     geometry = probe_video_geometry(input_path)
     if geometry and geometry.fps is not None and geometry.fps > MAX_OUTPUT_FPS + FPS_EPSILON:
         scale_filter = f"fps={MAX_OUTPUT_FPS},{scale_filter}"
-    command = [
-        "ffmpeg",
-        "-y",
-        "-i",
-        str(input_path),
-        "-vf",
-        scale_filter,
+
+    placed = [overlay for overlay in (overlays or []) if overlay.get("path")]
+    if placed:
+        # Burn the chosen appearance overlays in the same encode. Each image is
+        # one input, scaled to its width share and composited in order.
+        command = ["ffmpeg", "-y", "-i", str(input_path)]
+        for overlay in placed:
+            command += ["-i", str(overlay["path"])]
+        parts = [f"[0:v]{scale_filter}[base0]"]
+        last = "base0"
+        for index, overlay in enumerate(placed, start=1):
+            overlay_width = max(
+                2,
+                int(round(width * float(overlay.get("width_percent") or 20) / 100)),
+            )
+            opacity = min(1.0, max(0.1, float(overlay.get("opacity") or 1.0)))
+            rotation = min(
+                180.0, max(-180.0, float(overlay.get("rotation") or 0.0))
+            )
+            rotate = (
+                f",rotate={rotation:.4f}*PI/180:"
+                "ow=rotw(iw):oh=roth(ih):c=none"
+                if abs(rotation) > 0.01
+                else ""
+            )
+            x, y = _overlay_xy(overlay, width, height)
+            parts.append(
+                f"[{index}:v]scale={overlay_width}:-2,format=rgba{rotate},"
+                f"colorchannelmixer=aa={opacity:.2f}[ov{index}]"
+            )
+            parts.append(
+                f"[{last}][ov{index}]overlay=x='{x}':y='{y}':format=auto[stage{index}]"
+            )
+            last = f"stage{index}"
+        command += [
+            "-filter_complex",
+            ";".join(parts),
+            "-map",
+            f"[{last}]",
+            "-map",
+            "0:a?",
+        ]
+    else:
+        command = ["ffmpeg", "-y", "-i", str(input_path), "-vf", scale_filter]
+    command += [
         "-c:v",
         "libx264",
         "-preset",

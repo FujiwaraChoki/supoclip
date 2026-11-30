@@ -27,6 +27,76 @@ def test_export_options_hash_changes_when_the_source_file_changes():
     assert first != other_preset
 
 
+def test_export_options_hash_includes_the_chosen_overlays_in_any_order():
+    source = "s3://bucket/media/clips/a.mp4"
+    none = export_options_hash("tiktok", source)
+    one = export_options_hash("tiktok", source, [{"id": "a"}])
+    swapped = export_options_hash("tiktok", source, [{"id": "b"}, {"id": "a"}])
+    same_set = export_options_hash("tiktok", source, [{"id": "a"}, {"id": "b"}])
+
+    assert none != one
+    assert one != swapped
+    assert swapped == same_set
+
+
+def test_export_options_hash_changes_when_a_watermark_moves_or_resizes():
+    source = "s3://bucket/media/clips/a.mp4"
+    base = {"id": "a", "x_percent": 50, "y_percent": 50, "width_percent": 20, "opacity": 1, "rotation": 0}
+    moved = {**base, "x_percent": 75}
+    bigger = {**base, "width_percent": 40}
+    rotated = {**base, "rotation": 30}
+
+    original = export_options_hash("tiktok", source, [base])
+    assert original != export_options_hash("tiktok", source, [moved])
+    assert original != export_options_hash("tiktok", source, [bigger])
+    assert original != export_options_hash("tiktok", source, [rotated])
+    assert original == export_options_hash("tiktok", source, [{**base}])
+
+
+def test_export_with_overlays_composites_each_image_before_encoding(tmp_path, monkeypatch):
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"clip")
+    overlay = tmp_path / "badge.png"
+    overlay.write_bytes(b"png")
+    commands = []
+
+    monkeypatch.setattr("src.clip_editor.probe_video_geometry", lambda _path: None)
+    monkeypatch.setattr(
+        "src.clip_editor.subprocess.run",
+        lambda command, **kwargs: commands.append(command),
+    )
+
+    export_with_preset(
+        source,
+        tmp_path,
+        "tiktok",
+        output_path=tmp_path / "export.mp4",
+        overlays=[
+            {
+                "path": str(overlay),
+                "position": "top_right",
+                "x_percent": 72.5,
+                "y_percent": 18.0,
+                "width_percent": 15,
+                "opacity": 0.8,
+                "rotation": 12.5,
+            }
+        ],
+    )
+
+    command = commands[0]
+    graph = command[command.index("-filter_complex") + 1]
+    assert "[0:v]scale=" in graph
+    assert "[1:v]scale=" in graph
+    assert "overlay=" in graph
+    assert "W*72.5000/100-overlay_w/2" in graph
+    assert "H*18.0000/100-overlay_h/2" in graph
+    assert "rotate=12.5000*PI/180" in graph
+    assert "colorchannelmixer=aa=0.80" in graph
+    maps = [command[index + 1] for index, token in enumerate(command) if token == "-map"]
+    assert maps == ["[stage1]", "0:a?"]
+
+
 def test_download_filename_matches_the_preset_and_drops_header_breaks():
     assert export_download_filename("My Clip.mp4", "tiktok") == "My Clip_tiktok.mp4"
     assert export_download_filename('bad"name\n.mp4', "reels") == "badname_reels.mp4"
@@ -98,6 +168,29 @@ def test_progress_export_reports_percent_without_changing_the_sync_command(tmp_p
     export_with_preset(source, tmp_path, "tiktok", output_path=destination, on_progress=percents.append)
 
     assert percents == [50, 99]
+
+
+def test_original_preset_keeps_the_source_geometry(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"clip")
+    commands = []
+
+    monkeypatch.setattr(
+        "src.clip_editor.probe_video_geometry",
+        lambda _path: SimpleNamespace(width=720, height=1280, fps=None),
+    )
+    monkeypatch.setattr(
+        "src.clip_editor.subprocess.run",
+        lambda command, **kwargs: commands.append(command),
+    )
+
+    export_with_preset(source, tmp_path, "original", output_path=tmp_path / "export.mp4")
+
+    vf = commands[0][commands[0].index("-vf") + 1]
+    assert "scale=720:1280" in vf
+    assert "pad=720:1280" in vf
 
 
 def test_progress_export_stops_when_cancelled(tmp_path, monkeypatch):

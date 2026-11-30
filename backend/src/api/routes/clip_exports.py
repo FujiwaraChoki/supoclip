@@ -42,8 +42,12 @@ def _preset_name(value: str) -> str:
     return preset_name
 
 
-async def _preset_from_request(request: Request, preset: str) -> str:
+async def _export_options_from_request(
+    request: Request, preset: str
+) -> tuple[str, list[str]]:
+    """Preset and the appearance overlays chosen for this download."""
     selected = preset
+    overlay_ids: list[str] = []
     content_type = request.headers.get("content-type", "")
     if "application/json" in content_type.lower():
         raw = await request.body()
@@ -58,7 +62,16 @@ async def _preset_from_request(request: Request, preset: str) -> str:
                 if not isinstance(payload["preset"], str):
                     raise HTTPException(status_code=400, detail="preset must be a string")
                 selected = payload["preset"]
-    return _preset_name(selected)
+            raw_ids = payload.get("overlay_ids")
+            if raw_ids is not None:
+                if not isinstance(raw_ids, list) or not all(
+                    isinstance(item, str) for item in raw_ids
+                ):
+                    raise HTTPException(
+                        status_code=400, detail="overlay_ids must be a list of strings"
+                    )
+                overlay_ids = [item for item in raw_ids if item][:100]
+    return _preset_name(selected), overlay_ids
 
 
 async def _owned_clip(request: Request, db: AsyncSession, task_id: str, clip_id: str):
@@ -86,8 +99,23 @@ async def start_clip_export(
     task, clip = await _owned_clip(request, db, task_id, clip_id)
     # Don't hold a connection while the body uploads or storage answers.
     await db.close()
-    preset_name = await _preset_from_request(request, preset)
-    artifacts = await check_finished_export(db, clip=clip, preset=preset_name)
+    preset_name, overlay_ids = await _export_options_from_request(request, preset)
+    overlays: list[dict] = []
+    if overlay_ids:
+        from ...appearance import AppearanceError, load_appearance, select_overlays
+
+        try:
+            overlays = select_overlays(
+                await load_appearance(db, task["user_id"]), overlay_ids
+            )
+        except AppearanceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    artifacts = await check_finished_export(
+        db,
+        clip=clip,
+        preset=preset_name,
+        overlays=overlays,
+    )
     # An edit (a regeneration) may replace this clip. Hold edits off until the
     # export row is committed, and read the clip again under that lock.
     try:
@@ -104,7 +132,13 @@ async def start_clip_export(
         queue = JobQueue
     try:
         return await start_export(
-            db, task=task, clip=clip, preset=preset_name, queue=queue, artifacts=artifacts
+            db,
+            task=task,
+            clip=clip,
+            preset=preset_name,
+            queue=queue,
+            artifacts=artifacts,
+            overlays=overlays,
         )
     except ExportWorkerUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None

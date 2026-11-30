@@ -2,6 +2,8 @@
   "nav": {
     "create": "创建",
     "library": "素材库",
+    "appearance": "外观",
+    "watermarks": "水印",
     "social": "社交",
     "analytics": "数据分析",
     "agents": "智能体与 API",

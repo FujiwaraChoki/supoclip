@@ -43,6 +43,14 @@ CREATE TABLE users (
     pending_plan_invoice_id VARCHAR(255)
 );
 
+-- Per-user clip appearance: style, cam/game split, overlays.
+CREATE TABLE IF NOT EXISTS appearance_settings (
+    user_id VARCHAR(36) PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Idempotency-Key for task creation. A key names one create request for its
 -- user, and a repeat within the retention window returns the task it made
 -- instead of a second charged one. The row is inserted in the task's own

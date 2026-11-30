@@ -18,6 +18,7 @@ Typical workflow:
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import json
 import os
@@ -25,6 +26,7 @@ import re
 import time
 import unicodedata
 from dataclasses import replace
+from pathlib import Path
 from typing import Annotated, Awaitable, Callable, Optional
 
 from mcp.server.fastmcp import Context, FastMCP
@@ -356,6 +358,167 @@ async def supoclip_list_fonts() -> str:
     """
     data = await _client().request("GET", "/fonts")
     return _json(data)
+
+
+@mcp.tool(
+    name="supoclip_list_watermarks",
+    annotations={
+        "title": "List Watermarks",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    },
+)
+@tool_errors
+async def supoclip_list_watermarks() -> str:
+    """List the account's watermark library.
+
+    Watermarks are images burned into clip downloads. Each entry has an
+    ``id`` that can be passed to ``supoclip_export_clip`` as
+    ``watermark_ids``. Requires authentication.
+
+    Returns:
+        str: JSON ``{"count": int, "watermarks": [...]}``.
+    """
+    document = await _client().request("GET", "/appearance")
+    settings = document.get("settings") if isinstance(document, dict) else {}
+    overlays = settings.get("overlays") if isinstance(settings, dict) else []
+    overlays = overlays if isinstance(overlays, list) else []
+    return _json({"count": len(overlays), "watermarks": overlays})
+
+
+@mcp.tool(
+    name="supoclip_upload_watermark",
+    annotations={
+        "title": "Upload Watermark",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": True,
+    },
+)
+@tool_errors
+async def supoclip_upload_watermark(
+    path: Annotated[
+        str,
+        Field(
+            description="Local PNG, JPEG, or WebP file to add to the watermark library.",
+            min_length=1,
+        ),
+    ],
+    name: Annotated[
+        str,
+        Field(default="", description="Display name. Defaults to the file name.", max_length=80),
+    ] = "",
+    x_percent: Annotated[
+        float,
+        Field(default=50.0, description="Centre X, 0-100% of the frame width.", ge=0, le=100),
+    ] = 50.0,
+    y_percent: Annotated[
+        float,
+        Field(default=50.0, description="Centre Y, 0-100% of the frame height.", ge=0, le=100),
+    ] = 50.0,
+    width_percent: Annotated[
+        float,
+        Field(default=25.0, description="Image width, 2-100% of the frame width.", ge=2, le=100),
+    ] = 25.0,
+    opacity: Annotated[
+        float,
+        Field(default=1.0, description="Opacity, 0.1-1.0.", ge=0.1, le=1.0),
+    ] = 1.0,
+    rotation: Annotated[
+        float,
+        Field(default=0.0, description="Clockwise rotation in degrees, -180 to 180.", ge=-180, le=180),
+    ] = 0.0,
+) -> str:
+    """Add an image to the watermark library.
+
+    The watermark is stored once and can be reused on every download. Pass its
+    ``id`` to ``supoclip_export_clip`` to burn it into a clip. Requires
+    authentication.
+
+    Args:
+        path: Local PNG, JPEG, or WebP file, up to 3 MB.
+        name: Display name; defaults to the file name.
+        x_percent: Centre X as a percentage of the frame width.
+        y_percent: Centre Y as a percentage of the frame height.
+        width_percent: Image width as a percentage of the frame width.
+        opacity: 0.1-1.0.
+        rotation: Clockwise rotation in degrees.
+
+    Returns:
+        str: JSON ``{"watermark": {...}, "count": int}``.
+    """
+    source = Path(path).expanduser()
+    if not source.is_file():
+        raise SupoClipError(f"Watermark image not found: {source}")
+    mime = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    }.get(source.suffix.lower())
+    if mime is None:
+        raise SupoClipError("Watermark must be a PNG, JPEG, or WebP image.")
+    payload = source.read_bytes()
+    if not payload:
+        raise SupoClipError("Watermark image is empty.")
+    if len(payload) > 3 * 1024 * 1024:
+        raise SupoClipError("Watermark image is larger than 3 MB.")
+
+    document = await _client().request("GET", "/appearance")
+    settings = document.get("settings") if isinstance(document, dict) else None
+    if not isinstance(settings, dict):
+        raise SupoClipError("The API returned an unexpected appearance document.")
+    overlays = list(settings.get("overlays") or [])
+    overlays.append(
+        {
+            "name": name.strip() or source.stem,
+            "data_url": f"data:{mime};base64,{base64.b64encode(payload).decode('ascii')}",
+            "position": "center",
+            "x_percent": x_percent,
+            "y_percent": y_percent,
+            "width_percent": width_percent,
+            "opacity": opacity,
+            "rotation": rotation,
+        }
+    )
+    settings["overlays"] = overlays
+    saved = await _client().request("PUT", "/appearance", json_body=settings)
+    stored = (saved.get("settings") or {}).get("overlays") or []
+    return _json({"watermark": stored[-1] if stored else None, "count": len(stored)})
+
+
+@mcp.tool(
+    name="supoclip_delete_watermark",
+    annotations={
+        "title": "Delete Watermark",
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    },
+)
+@tool_errors
+async def supoclip_delete_watermark(
+    watermark_id: Annotated[
+        str, Field(description="The watermark id from supoclip_list_watermarks.", min_length=1)
+    ],
+) -> str:
+    """Remove a watermark from the library and delete its image.
+
+    Downloads that already used it are not changed. Requires authentication.
+
+    Args:
+        watermark_id: The watermark id to remove.
+
+    Returns:
+        str: JSON ``{"removed": str, "count": int}``.
+    """
+    saved = await _client().request("DELETE", f"/appearance/overlays/{watermark_id}")
+    stored = (saved.get("settings") or {}).get("overlays") or []
+    return _json({"removed": watermark_id, "count": len(stored)})
 
 
 @mcp.tool(
@@ -800,6 +963,14 @@ async def supoclip_export_clip(
         ExportPreset,
         Field(default="tiktok", description="Export preset: 'tiktok', 'reels' or 'shorts'."),
     ] = "tiktok",
+    watermark_ids: Annotated[
+        Optional[list[str]],
+        Field(
+            default=None,
+            description="Watermark ids from supoclip_list_watermarks to burn into the download.",
+            max_length=100,
+        ),
+    ] = None,
     filename: Annotated[
         Optional[str],
         Field(default=None, description="Optional output filename; '.mp4' is enforced.", max_length=200),
@@ -808,23 +979,28 @@ async def supoclip_export_clip(
     """Export a clip re-encoded for a social platform and save the MP4 locally.
 
     Presets (tiktok/reels/shorts) produce 1080x1920 H.264 with platform-tuned
-    bitrates. Saved under ``SUPOCLIP_DOWNLOAD_DIR``. Requires authentication.
+    bitrates. Selected watermarks are burned in for the whole video. Saved
+    under ``SUPOCLIP_DOWNLOAD_DIR``. Requires authentication.
 
     Args:
         task_id: The owning task id.
         clip_id: The clip id to export.
         preset: 'tiktok' | 'reels' | 'shorts'.
+        watermark_ids: Watermark ids to burn in, from supoclip_list_watermarks.
         filename: Optional output filename.
 
     Returns:
         str: JSON ``{"path": str, "filename": str, "bytes": int}``.
     """
     out_name = _safe_filename(filename or "", default=f"clip_{clip_id}_{preset}.mp4")
+    params: dict[str, str] = {"preset": preset}
+    if watermark_ids:
+        params["overlay_ids"] = ",".join(watermark_ids[:100])
     result = await _client().download(
         f"/tasks/{task_id}/clips/{clip_id}/export",
         SETTINGS.download_dir,
         out_name,
-        params={"preset": preset},
+        params=params,
     )
     return _json(result)
 

@@ -2,6 +2,8 @@
   "nav": {
     "create": "Create",
     "library": "Library",
+    "appearance": "Appearance",
+    "watermarks": "Watermarks",
     "social": "Social",
     "analytics": "Analytics",
     "agents": "Agents & API",

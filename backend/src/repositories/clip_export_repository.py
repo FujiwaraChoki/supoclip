@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Optional
 
 from sqlalchemy import text
@@ -81,16 +82,17 @@ class ClipExportRepository:
         source_file_path: str,
         download_filename: str,
         ttl_seconds: int,
+        overlays: Optional[list] = None,
     ) -> Dict[str, Any]:
         result = await db.execute(
             text(
                 """
                 INSERT INTO clip_exports (
                     id, task_id, clip_id, user_id, preset, options_hash, source_file_path,
-                    status, progress, download_filename, created_at, updated_at, expires_at
+                    status, progress, download_filename, overlays, created_at, updated_at, expires_at
                 ) VALUES (
                     :id, :task_id, :clip_id, :user_id, :preset, :options_hash, :source_file_path,
-                    'queued', 0, :download_filename, NOW(), NOW(),
+                    'queued', 0, :download_filename, CAST(:overlays AS jsonb), NOW(), NOW(),
                     NOW() + make_interval(secs => :ttl_seconds)
                 )
                 RETURNING *
@@ -106,6 +108,7 @@ class ClipExportRepository:
                 "source_file_path": source_file_path,
                 "download_filename": download_filename,
                 "ttl_seconds": ttl_seconds,
+                "overlays": json.dumps(overlays or []),
             },
         )
         row = _row(result)

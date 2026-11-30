@@ -15,6 +15,7 @@ import shutil
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Sequence
 from uuid import uuid4
 
 from arq.constants import in_progress_key_prefix, job_key_prefix
@@ -57,10 +58,37 @@ class ExportWorkerUnavailable(RuntimeError):
     pass
 
 
-def export_options_hash(preset: str, source_file_path: str) -> str:
-    """Identity of one export. A regenerated clip has a new source path."""
+def export_options_hash(
+    preset: str, source_file_path: str, overlays: Sequence[dict] = ()
+) -> str:
+    """Identity of one export. A regenerated clip has a new source path.
+
+    The selected overlays and their placement are part of the identity: the
+    same clip with a different overlay set, size, or position is a different
+    file, and must not reuse the first export's row.
+    """
+    signature = []
+    for overlay in overlays:
+        if not isinstance(overlay, dict):
+            signature.append([str(overlay)])
+            continue
+        signature.append(
+            [
+                str(overlay.get("id") or ""),
+                round(float(overlay.get("x_percent") or 0.0), 2),
+                round(float(overlay.get("y_percent") or 0.0), 2),
+                round(float(overlay.get("width_percent") or 0.0), 1),
+                round(float(overlay.get("opacity") or 0.0), 2),
+                round(float(overlay.get("rotation") or 0.0), 1),
+                str(overlay.get("position") or ""),
+            ]
+        )
     payload = json.dumps(
-        {"preset": preset, "source_file_path": source_file_path},
+        {
+            "preset": preset,
+            "source_file_path": source_file_path,
+            "overlays": sorted(json.dumps(item, separators=(",", ":")) for item in signature),
+        },
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -286,7 +314,9 @@ async def present_export(db: AsyncSession, row: dict, *, artifact: str | None = 
     return serialize_export(row, download_url)
 
 
-async def check_finished_export(db: AsyncSession, *, clip: dict, preset: str) -> dict[str, str]:
+async def check_finished_export(
+    db: AsyncSession, *, clip: dict, preset: str, overlays: Sequence[dict] = ()
+) -> dict[str, str]:
     """Storage state of the clip's finished export, read with no transaction open.
 
     ``start_export`` holds the options lock, the row and the task's edit
@@ -294,7 +324,9 @@ async def check_finished_export(db: AsyncSession, *, clip: dict, preset: str) ->
     passed in. Returns ``{export_id: state}``, or ``{}`` when nothing finished.
     """
     existing = await ClipExportRepository.get_live(
-        db, clip["id"], export_options_hash(preset, clip["file_path"])
+        db,
+        clip["id"],
+        export_options_hash(preset, clip["file_path"], overlays),
     )
     await db.commit()
     if not existing or existing["status"] != "succeeded":
@@ -311,13 +343,16 @@ async def start_export(
     preset: str,
     queue,
     artifacts: dict[str, str] | None = None,
+    overlays: Sequence[dict] | None = None,
 ) -> dict:
     """Reuse or queue an export. ``artifacts`` comes from ``check_finished_export``.
 
     No storage I/O happens under the locks. A row that finished after that
     check counts as present here; ``present_export`` checks it after commit.
+    ``overlays`` are the appearance images to burn in for this download.
     """
-    options_hash = export_options_hash(preset, clip["file_path"])
+    overlays = list(overlays or [])
+    options_hash = export_options_hash(preset, clip["file_path"], overlays)
     await ClipExportRepository.lock_options(db, clip["id"], options_hash)
     await reap_stale_exports(db, clip_id=clip["id"], options_hash=options_hash)
     existing = await ClipExportRepository.get_live(
@@ -351,6 +386,7 @@ async def start_export(
         source_file_path=clip["file_path"],
         download_filename=export_download_filename(clip["filename"], preset),
         ttl_seconds=CLIP_EXPORT_TTL_SECONDS,
+        overlays=overlays,
     )
     await db.commit()
     try:
@@ -445,6 +481,15 @@ async def export_clip_preset(ctx, export_id: str) -> dict:
             return {"export_id": export_id, "status": "failed"}
 
         source = await run_in_thread(storage.local_path, clip["file_path"])
+        from ..appearance import overlay_file_path
+
+        overlays = []
+        for overlay in row.get("overlays") or []:
+            path = overlay_file_path(overlay)
+            if path is not None:
+                overlays.append({**overlay, "path": str(path)})
+        if overlays and len(overlays) != len(row.get("overlays") or []):
+            logger.warning("Clip export %s is missing an overlay file", export_id)
         pump = asyncio.create_task(_pump_progress(export_id, progress, stop))
         try:
             await run_in_thread(
@@ -453,6 +498,7 @@ async def export_clip_preset(ctx, export_id: str) -> dict:
                 directory,
                 row["preset"],
                 output_path=output_path,
+                overlays=overlays,
                 on_progress=lambda percent: progress.__setitem__("value", percent),
                 should_stop=stop.is_set,
             )

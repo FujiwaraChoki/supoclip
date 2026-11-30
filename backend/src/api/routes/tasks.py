@@ -1618,6 +1618,7 @@ async def export_clip(
     clip_id: str,
     request: Request,
     preset: str = "tiktok",
+    overlay_ids: str = "",
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Export clip with a social platform preset."""
@@ -1634,6 +1635,27 @@ async def export_clip(
         clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
         if not clip or clip.get("task_id") != task_id:
             raise HTTPException(status_code=404, detail="Clip not found")
+
+        from ...appearance import (
+            AppearanceError,
+            load_appearance,
+            overlay_file_path,
+            select_overlays,
+        )
+
+        overlays: list[dict] = []
+        requested = [item for item in overlay_ids.split(",") if item][:100]
+        if requested:
+            try:
+                chosen = select_overlays(
+                    await load_appearance(db, task["user_id"]), requested
+                )
+            except AppearanceError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            for overlay in chosen:
+                path = overlay_file_path(overlay)
+                if path is not None:
+                    overlays.append({**overlay, "path": str(path)})
 
         from pathlib import Path
 
