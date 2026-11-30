@@ -4,6 +4,11 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-11-30
+
+- **Improved:** Paste a link to a long stream or VOD and SupoClip checks its length right away, before you press Generate. If it's over your plan's per-video limit you can pick a part to clip, or, when Creator takes the whole video, upgrade and see what the switch costs for the rest of your billing period. After checkout you're back on Home with your link still in the box, ready to clip all of it. ([#617](https://github.com/FujiwaraChoki/supoclip/pull/617))
+- **Improved:** A stream that is still live, hasn't started yet, or whose recording is still being processed now says so and what to do, instead of "we couldn't read this video's length". A Twitch or Kick channel link points you to the channel's past broadcasts. A Twitch or Kick VOD of a stream that is still running is no longer accepted half-finished. ([#617](https://github.com/FujiwaraChoki/supoclip/pull/617))
+
 ## 2026-11-28
 
 - **New:** Creator can clip YouTube, Twitch and Kick streams while they're still live: paste the channel or live link, clip the newest 15 minutes to 2 hours, or keep clipping until the stream ends with a new batch of clips every 30 minutes. Each batch uses only its new minutes and can be stopped from the project. Rolling out gradually. ([#606](https://github.com/FujiwaraChoki/supoclip/pull/606))
