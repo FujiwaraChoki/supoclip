@@ -9,7 +9,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **Improved:** Accounts can process three videos at once (up from two), and team workspaces four, so fewer videos wait in the queue. ([#593](https://github.com/FujiwaraChoki/supoclip/pull/593))
 - **Fixed:** New clips start promptly even when a connection between our servers stops answering. Before, the worker could wait several minutes on one silent connection before it picked up the next video, so clips sat in the queue. It now gives up on that connection after 20 seconds, reconnects and carries on, and a video it was about to start is never lost or made twice. ([#592](https://github.com/FujiwaraChoki/supoclip/pull/592))
 - **Fixed:** Extra rendering capacity now comes online during busy periods even while our main render server is briefly unresponsive, instead of being turned away and paused for half an hour, so clips wait less in the queue. ([#596](https://github.com/FujiwaraChoki/supoclip/pull/596))
-- **Improved:** The Black Friday sale has ended. New monthly and yearly Pro and Creator checkouts show regular pricing. Existing Black Friday discounts continue for the original term. ([#616](https://github.com/FujiwaraChoki/supoclip/pull/616))
+- **Fixed:** The Black Friday sale runs until the end of Sunday, December 6, as announced. It had ended early on November 30; 40% off Pro and Creator applies again automatically at checkout. ([#PRNUM](https://github.com/FujiwaraChoki/supoclip/pull/PRNUM))
 
 ## 2026-11-29
 
