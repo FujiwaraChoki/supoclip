@@ -90,6 +90,7 @@ from ..media.common import hook_title_window
 from ..media.fx_chain import FxRenderInput
 from ..broll import BRollSession, broll_configured, broll_overlays_for, plan_clip_broll
 from ..clip_source_map import (
+    save_clip_vertical_layout,
     normalize_source_ranges,
     save_clip_broll,
     save_clip_source_ranges,
@@ -1860,6 +1861,8 @@ class VideoService:
                     report=render_report,
                     template=caption_template,
                 )
+            elif render_report.get("vertical_layout"):
+                save_clip_vertical_layout(clip_path, render_report["vertical_layout"])
             # Store what plays, after crossfades and the resolution cap.
             cleaned_duration = await run_in_thread(
                 rendered_clip_duration, clip_path, keep_ranges, output_offsets

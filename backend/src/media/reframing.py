@@ -35,6 +35,7 @@ from .common import (
     VERTICAL_SCALE_CHAIN,
     logger,
 )
+from .framing_report import foreground, scene_foregrounds
 from .face_detection import open_haar_cascade, open_yunet_detector
 from .scene_context import (
     ContextAnalyzer,
@@ -1006,6 +1007,7 @@ def build_crop_trajectory(
     width: int,
     crop_w: int,
     *,
+    face_widths: Optional[Dict[float, float]] = None,
     deadzone_frac: float = 0.05,
     smooth_time: float = 0.9,
     max_pan_speed_frac: float = 0.4,
@@ -1094,6 +1096,17 @@ def build_crop_trajectory(
     # Final low-pass pass: removes residual velocity steps so the piecewise-
     # linear keyframes read as continuous, fluid motion.
     eased = smooth_values(eased, window=5)
+
+    if face_widths:
+        for index, (moment, center, _) in enumerate(track):
+            box_w = face_widths.get(moment)
+            if center is None or not box_w:
+                continue
+            # Keep the whole detected face and breathing room. A face wider
+            # than the window gets centred, the best a full-height crop can do.
+            room = max(0.0, (crop_w - box_w) / 2 - 0.06 * crop_w)
+            target = center - crop_w / 2
+            eased[index] = float(np.clip(np.clip(eased[index], target - room, target + room), 0, max_x))
 
     # Keep keyframes fine enough that linear interpolation tracks the smooth
     # curve without visible faceting.
@@ -1234,13 +1247,14 @@ def build_scene_crop_expression(
     duration: float,
     width: int,
     crop_w: int,
+    face_widths: Optional[Dict[float, float]] = None,
 ) -> str:
     """Track each camera shot independently, with a hard reset at every cut."""
     boundaries = [0.0, *sorted({c for c in scene_cuts if 0 < c < duration}), duration]
     shots = []
     for start, end in zip(boundaries, boundaries[1:]):
         shot_track = [(t, x, area) for t, x, area in track if start <= t < end]
-        keys = build_crop_trajectory(shot_track, width, crop_w)
+        keys = build_crop_trajectory(shot_track, width, crop_w, face_widths=face_widths)
         if keys:
             # Hold the first/last detected positions to the shot boundaries;
             # never extrapolate an initial movement backwards over a cut.
@@ -1332,6 +1346,16 @@ def plan_fit_windows(
 
     for shot in plan:
         if shot["kind"] != "fit":
+            continue
+        if shot.get("protected"):
+            left, right = shot["protected"]
+            left, right = max(0.0, left - FIT_DETAIL_MARGIN_FRAC), min(1.0, right + FIT_DETAIL_MARGIN_FRAC)
+            level = max(right - left, min(1.0, height * 9 / (16 * width)))
+            # Confirmed OCR bounds are stable for this shot. Quantize upward to avoid
+            # changing zoom for a few pixels of OCR jitter between camera angles.
+            level = min(1.0, math.ceil(level * 20) / 20)
+            runs.append({"start": shot["start"], "end": shot["end"], "left": left, "right": right,
+                         "level": level, "settled": True})
             continue
         cut_text = shot.get("reason") == "text_cut_by_crop"
         inside = [s for s in samples if shot["start"] <= s.time < shot["end"]]
@@ -1709,6 +1733,8 @@ def build_vertical_filter_plan(
     )
     if report is not None:
         report["kind"] = described["kind"]
+        if described.get("foregrounds"):
+            report["foregrounds"] = described["foregrounds"]
         if "kenburns_eligible" in described:
             report["kenburns_eligible"] = described["kenburns_eligible"]
         if described.get("hook_center_y") is not None:
@@ -1852,6 +1878,8 @@ def _describe_vertical_layout(
         if gaming.get("hook_center_y") is not None:
             result["hook_center_y"] = gaming["hook_center_y"]
         result["gaming"] = gaming["gaming"]
+        if gaming.get("foregrounds"):
+            result["foregrounds"] = gaming["foregrounds"]
         if gaming.get("camera_boxes"):
             result["camera_boxes"] = gaming["camera_boxes"]
         return result
@@ -1896,6 +1924,17 @@ def _describe_vertical_layout(
         logger.info("Readable fit windows (start, end, crop_w, x): %s", fit_windows)
     fit_intervals = [(s["start"], s["end"]) for s in plan if s["kind"] in ("fit", "cover")]
 
+    def mixed(result):
+        from .mixed_layout import compose_mixed_shots
+        try:
+            return compose_mixed_shots(result, input_path, width, height, plan, scene_cuts, duration,
+                                       face_samples, speaker_turns, speaker_words)
+        except Exception as exc:
+            logger.warning("Shot-local layout unavailable (%s); using the scene plan", exc)
+            return result
+
+    face_crop = None
+
     def with_shots(result: Dict[str, Any]) -> Dict[str, Any]:
         # A clip that switches between frame-filling crops and fitted content gets its shots, in the interview
         # layout's terms (crop or cover = "single", fit = "fit"), so the look captions sit at mid-chest on a crop
@@ -1905,8 +1944,12 @@ def _describe_vertical_layout(
                 {"start": float(s["start"]), "end": float(s["end"]), "kind": "fit" if s["kind"] == "fit" else "single"}
                 for s in plan
             ]
+        result["foregrounds"] = scene_foregrounds(plan, fit_windows, width, height)
+        for row in result["foregrounds"]:
+            if row["kind"] == "face" and face_crop is not None:
+                row["crop"] = face_crop
         result["crop_windows"] = crop_windows(plan, crop_w / width)
-        return result
+        return mixed(result)
     # Two people who cannot share a 9:16 crop are not slide or sports content.
     # Call/stage layouts and speaker framing still apply; if both decline, that
     # shot keeps the full frame instead of a dominant-face crop.
@@ -1949,6 +1992,8 @@ def _describe_vertical_layout(
     if reaction:
         logger.info("Reaction layout: inset %s, %d source sections", reaction['inset'], len(reaction['source_runs']))
         result = described("reaction", reaction["video_filter"], "complex", reaction["caption_y"])
+        if reaction.get("foregrounds"):
+            result["foregrounds"] = reaction["foregrounds"]
         if reaction.get("camera_boxes"):
             result["camera_boxes"] = reaction["camera_boxes"]
         return result
@@ -1960,7 +2005,10 @@ def _describe_vertical_layout(
 
     call = choose_call_split_layout(input_path, width, height, duration, face_samples)
     if call:
-        return described("stack", call["video_filter"], "complex", call["caption_y"])
+        result = described("stack", call["video_filter"], "complex", call["caption_y"])
+        result["foregrounds"] = [dict(foreground(0, duration, "stack", "call_seam", 1920),
+                                      panels=call.get("crops", []))]
+        return result
 
     # A sit-down interview (a two-shot, usually cut with close-ups) is composed
     # shot by shot: both people stacked, one person cropped tight, graphics
@@ -1986,7 +2034,8 @@ def _describe_vertical_layout(
             result["panel_windows"] = pairs
         if interview.get("segments"):
             result["interview_segments"] = [dict(s) for s in interview["segments"]]
-        return result
+        result["foregrounds"] = interview.get("foregrounds", [])
+        return mixed(result)
 
     if all(s["kind"] in ("fit", "cover") for s in plan) and content_fits:
         if all(s["kind"] == "cover" for s in plan):
@@ -1994,7 +2043,7 @@ def _describe_vertical_layout(
         if covers:
             return with_shots(described(
                 "compositor", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
-        return described("fit", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80)
+        return with_shots(described("fit", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
 
     # choose_talking_head_layout already refuses cut-heavy clips (more than
     # four cuts). One jump cut must not drop stage, stack, or gallery layouts.
@@ -2008,10 +2057,11 @@ def _describe_vertical_layout(
         # and other content shots keep the compositor below.
         from .speaker_framing import build_speaker_filter_plan
 
+        speaker_report = {}
         try:
             speaker_plan = build_speaker_filter_plan(
                 input_path, width, height, crop_w, crop_h, duration,
-                speaker_turns or [], speaker_words,
+                speaker_turns or [], speaker_words, report=speaker_report,
             )
         except Exception as exc:
             logger.warning("Speaker framing failed (%s); tracking dominant face", exc)
@@ -2023,26 +2073,36 @@ def _describe_vertical_layout(
                 # like a call. Put captions between the two faces.
                 caption_y = 0.5 if speaker_mode == "complex" else bleed_caption(face_samples)
                 kind = "overlap" if speaker_mode == "complex" else "speaker"
-                return described(kind, speaker_filter, speaker_mode, caption_y)
+                return {**described(kind, speaker_filter, speaker_mode, caption_y),
+                        "foregrounds": speaker_report.get("foregrounds", [])}
     if talking:
         logger.info(
             "Face-aware vertical layout: %s (upscale %.2fx, caption_y %.2f)",
             talking["kind"], talking["upscale"], talking["caption_y"],
         )
-        return described(
+        result = described(
             talking["kind"], talking["video_filter"], "complex", talking["caption_y"]
         )
+        if talking["kind"] == "fit":
+            result["foregrounds"] = [foreground(0, duration, "fit", "gallery", 1080 * height / width, [0, 0, width, height])]
+        elif talking["kind"] == "stack":
+            result["foregrounds"] = [dict(foreground(0, duration, "stack", "webcam_pair", 1600),
+                                          panels=talking.get("panels", []))]
+        elif talking.get("foregrounds"):
+            result["foregrounds"] = talking["foregrounds"]
+        return result
     if all(s["kind"] == "fit" for s in plan):
-        return described("fit", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80)
+        return with_shots(described("fit", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
 
-    keys = build_crop_trajectory(track, width, crop_w) if track else []
+    face_widths = {t: max(boxes, key=lambda box: box[2] * box[3])[2] for t, boxes in face_samples if boxes}
+    keys = build_crop_trajectory(track, width, crop_w, face_widths=face_widths) if track else []
     # A cut by itself is not camera motion. Ken Burns stays available unless
     # the face trajectory actually pans. Real pans still reset at each cut.
     moving = bool(keys and trajectory_has_movement(keys, crop_w))
     static_x = 0
     if moving:
         x_expr = (
-            build_scene_crop_expression(track, scene_cuts, duration, width, crop_w)
+            build_scene_crop_expression(track, scene_cuts, duration, width, crop_w, face_widths)
             if scene_cuts else build_smooth_pan_expression(keys)
         )
         crop_chain = f"crop={crop_w}:{crop_h}:x='{x_expr}':y=0,{VERTICAL_SCALE_CHAIN}"
@@ -2056,12 +2116,15 @@ def _describe_vertical_layout(
             static_x = clamp_even(sx, 0, max(0, width - crop_w))
         crop_chain = f"crop={crop_w}:{crop_h}:{static_x}:0,{VERTICAL_SCALE_CHAIN}"
 
+    face_crop = [x_expr if moving else static_x, 0, crop_w, crop_h]
+    face_shots = [foreground(s["start"], s["end"], "face", s.get("reason", "face"), 1920, face_crop)
+                  for s in plan if s["kind"] == "face"]
     if not fit_intervals:
         # Static, all-face clip: add the slow Ken Burns punch-in. (The moving
         # tracked crop and the compositor path keep the plain chain — they
         # already have motion, and zoompan's re-timing would fight overlays.)
         if not moving:
-            still = {"crop_windows": [(0.0, float(duration), static_x / width, (static_x + crop_w) / width)]}
+            still = {"foregrounds": face_shots, "crop_windows": [(0.0, float(duration), static_x / width, (static_x + crop_w) / width)]}
             zoom = kenburns_zoom_fragment(duration)
             if not allow_kenburns:
                 return {**described("crop", crop_chain, "vf", bleed_caption(face_samples), zoom is not None),
@@ -2074,7 +2137,7 @@ def _describe_vertical_layout(
                     bleed_caption(face_samples),
                 ), **still}
             return {**described("crop", crop_chain, "vf", bleed_caption(face_samples)), **still}
-        return described("crop", crop_chain, "vf", bleed_caption(face_samples))
+        return {**described("crop", crop_chain, "vf", bleed_caption(face_samples)), "foregrounds": face_shots}
 
     face_intervals = [(s["start"], s["end"]) for s in plan if s["kind"] == "face"]
     logger.info(

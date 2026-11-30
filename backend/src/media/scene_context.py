@@ -131,6 +131,10 @@ class SceneEvidence:
     # Centre (0-1 of the width) of the full-height 9:16 window holding the most detail and colour: the dish in a
     # food insert, the object in a product shot. The middle when unmeasured.
     focus_center: float = 0.5
+    # Changed pixel fraction in each quadrant, in reading order, after camera compensation.
+    motion_quadrants: Tuple[float, ...] = ()
+    action_x: Optional[float] = None
+    face_bounds: Optional[Tuple[float, float]] = None
 
 
 class ContextAnalyzer:
@@ -332,6 +336,8 @@ class ContextAnalyzer:
         hist = cv2.calcHist([frame], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3)
         cv2.normalize(hist, hist)
         motion = outside = spread = camera = 0.0
+        quadrants = ()
+        action_x = None
         delta = 0.0
         cut = False
         if self.previous is not None:
@@ -383,8 +389,14 @@ class ContextAnalyzer:
                 active = ((diff > 22) & (valid_pixels > 0)).astype(np.float32)
                 active[:int(h * 0.08)] = 0  # scoreboards / broadcast overlays
                 active[int(h * 0.92):] = 0
+                quadrants = tuple(float(part.mean()) for row in np.array_split(active, 2)
+                                  for part in np.array_split(row, 2, axis=1) if part.size)
                 motion = float(active.mean())
                 total = float(active.sum())
+                # Follow localized action in HUD-less inserts. Broad pans have no unique subject.
+                energy = active.sum(axis=0)
+                if motion >= COVER_MIN_MOTION and np.count_nonzero(energy > h * 0.035) < w * 0.5:
+                    action_x = float(np.dot(energy, np.arange(w)) / (max(total, 1) * w))
                 outside = float((active[:, :left].sum() + active[:, right:].sum()) / max(1, total))
                 columns = np.array_split(active, 6, axis=1)
                 spread = sum(float(column.mean()) > 0.035 for column in columns) / 6
@@ -423,6 +435,9 @@ class ContextAnalyzer:
             detail_left=detail_left, detail_right=detail_right,
             protect_left=max(0.0, protect_left), protect_right=min(1.0, protect_right),
             cut_text_lines=cut_lines, text_block_lines=block, focus_center=focus,
+            motion_quadrants=quadrants, action_x=action_x,
+            face_bounds=(min(b[0] for b in significant) / w, max(b[0] + b[2] for b in significant) / w)
+            if significant else None,
         )
 
 
@@ -494,6 +509,9 @@ def fill_x(shot: Sequence[SceneEvidence]) -> float:
     faces = [s.face_center for s in shot if s.face_count >= 1 and s.face_area > 0]
     if len(faces) / len(shot) >= FILL_FACE_RATE:
         return float(np.median(faces))
+    action = [s.action_x for s in shot if s.action_x is not None]
+    if len(action) >= len(shot) * 0.5:
+        return float(np.median(action))
     return float(np.median([(s.detail_left + s.detail_right) / 2 for s in shot]))
 
 
@@ -613,6 +631,7 @@ def _content_without_reading(shot: Sequence[SceneEvidence], reason: str) -> Opti
 def content_reason(
     shot: Sequence[SceneEvidence], reason: str, start: float, end: float, x: float, crop_fraction: float,
     read_words: Optional[WordReader] = None, known: Optional[set] = None,
+    protected: Optional[List[float]] = None,
 ) -> Optional[str]:
     """Why a shot keeps the whole frame, or None when it fills it.
 
@@ -638,13 +657,59 @@ def content_reason(
         return _content_without_reading(shot, reason)
     half = crop_fraction / 2
     centre = min(max(x, half), 1 - half)
-    return content_from_words(reads, centre - half, centre + half, known)
+    # A compact column of chat in a corner is incidental when the picture away
+    # from it moves throughout the shot. A page or slide at rest keeps its words.
+    from .screen_text import content_tokens, text_lines
+    for corner in range(4):
+        def in_corner(word):
+            return ((word.left >= 0.54 if corner % 2 else word.right <= 0.46)
+                    and (word.top >= 0.52 if corner >= 2 else word.bottom <= 0.48))
+
+        def action_elsewhere(sample):
+            return any(q != corner and changed >= 0.035 for q, changed in enumerate(sample.motion_quadrants))
+
+        if _rate(shot, action_elsewhere) < 0.5:
+            continue
+        peripheral = [[w for w in _letter_words(read) if in_corner(w)] for read in reads]
+        # Wide slide lines can start in a corner. Only remove a separate
+        # column whose own lines end there, leaving central text and HUD labels.
+        if known and any(len(content_tokens(read) & known) >= SAME_CARD_WORDS for read in peripheral):
+            continue
+        def has_block(read):
+            lines = [line for line in text_lines(_letter_words(read))
+                     if len(line) >= BLOCK_LINE_MIN_WORDS and all(in_corner(w) for w in line)]
+            return any(len(block) >= CARD_MIN_LINES for block in text_blocks(lines))
+
+        if sum(has_block(read) for read in reads) * 2 > len(reads):
+            reads = [[w for w in read if not in_corner(w)] for read in reads]
+
+    result = content_from_words(reads, centre - half, centre + half, known)
+    if result and protected is not None:
+        # Once text is confirmed as the subject, keep numeric labels as well.
+        words = [word for read in reads for word in read]
+        x0, x1 = min(w.left for w in words), max(w.right for w in words)
+        if result == "page":
+            # A slide can put a chart beside its words. Keep its other visible detail.
+            x0 = min(x0, min(s.detail_left for s in shot))
+            x1 = max(x1, max(s.detail_right for s in shot))
+        faces = [s.face_bounds for s in shot if s.face_bounds]
+        protected.extend((min([x0] + [f[0] for f in faces]), max([x1] + [f[1] for f in faces])))
+    return result
 
 
 def _same_layout(a: dict, b: dict) -> bool:
     if a["kind"] != b["kind"] or a["reason"] != b["reason"]:
         return False
+    if bool(a.get("protected")) != bool(b.get("protected")):
+        return False
     return a["kind"] != "cover" or abs(a["x"] - b["x"]) <= COVER_SAME_X
+
+
+def _extend(last: dict, entry: dict) -> None:
+    last["end"] = entry["end"]
+    if last.get("protected") and entry.get("protected"):
+        last["protected"] = [min(last["protected"][0], entry["protected"][0]),
+                             max(last["protected"][1], entry["protected"][1])]
 
 
 def _merged(plan: List[dict]) -> List[dict]:
@@ -652,7 +717,7 @@ def _merged(plan: List[dict]) -> List[dict]:
     for entry in plan[1:]:
         last = merged[-1]
         if _same_layout(entry, last):
-            last["end"] = entry["end"]
+            _extend(last, entry)
         else:
             merged.append(dict(entry))
     return merged
@@ -698,6 +763,7 @@ def stabilize_layout_plan(plan: list[dict]) -> list[dict]:
         a, b, fitted = short
         for entry in plan[a:b]:
             if fitted:
+                entry.pop("protected", None)
                 entry.update(kind="cover", reason="brief_content", x=float(entry.get("fill_x", 0.5)))
             else:
                 neighbour = plan[a - 1]
@@ -749,14 +815,17 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
         for entry in shots:
             if entry["content"] or not entry["shot"] or not (entry["risky"] or again):
                 continue
+            entry["protected"] = []
             entry["content"] = content_reason(
                 entry["shot"], entry["reason"], entry["start"], entry["end"], entry["x"], crop_fraction,
-                read_words, known)
+                read_words, known, entry["protected"])
     plan: List[dict] = []
     for item in shots:
         start, end, x = item["start"], item["end"], item["x"]
         if item["content"]:
             entry = {"start": start, "end": end, "kind": "fit", "reason": item["content"]}
+            if item["protected"]:
+                entry["protected"] = item["protected"]
         elif not item["shot"]:
             entry = {"start": start, "end": end, "kind": "cover", "reason": "analysis_unavailable", "x": x}
         elif not item["risky"]:
@@ -769,7 +838,7 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
             entry = {"start": start, "end": end, "kind": "cover", "reason": item["reason"], "x": x}
         entry["fill_x"] = x
         if plan and _same_layout(plan[-1], entry):
-            plan[-1]["end"] = end
+            _extend(plan[-1], entry)
         else:
             plan.append(entry)
     try:
