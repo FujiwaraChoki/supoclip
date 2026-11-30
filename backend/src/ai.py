@@ -11,8 +11,9 @@ import random
 import re
 
 import httpx
-from pydantic_ai import Agent, NativeOutput
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai import Agent, NativeOutput, capture_run_messages
+from pydantic_ai.exceptions import ContentFilterError, ModelHTTPError, UnexpectedModelBehavior
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.ollama import OllamaModel
@@ -38,6 +39,14 @@ MAX_ACCEPTED_CLIP_SECONDS = 60
 TRANSCRIPT_ANALYSIS_CACHE_VERSION = "windowed-rerank-v6"
 TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS = 3
 TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS = 600
+# An answer cut off mid-JSON gets one more run with a larger output cap (never
+# above this, nor lowered) and one output retry instead of the agent's default.
+TRUNCATED_OUTPUT_RETRY_MAX_TOKENS = 16384
+TRUNCATED_OUTPUT_RETRY_OUTPUT_RETRIES = 1
+TRUNCATED_OUTPUT_RETRY_NOTE = (
+    "\n\nYour previous answer was cut off before its JSON was complete. Answer again with "
+    "complete, valid JSON: return fewer items (only the strongest) and keep explanations brief."
+)
 # Long transcripts are analysed in overlapping windows so every part of the
 # source gets the model's full attention; candidates are then reranked together.
 ANALYSIS_WINDOW_SECONDS = 12 * 60
@@ -1434,6 +1443,149 @@ def _is_transient_model_error(error: Exception) -> bool:
     return False
 
 
+class AnalysisOutputError(UnexpectedModelBehavior):
+    """The model's structured answer was unusable. Worded for the task page.
+
+    ``code`` is ``analysis_incomplete_output`` (cut off before the JSON ended)
+    or ``analysis_invalid_output`` (complete, but never matched the schema).
+    The message and the exception chain never carry transcript or model text.
+    """
+
+    def __init__(self, message: str, code: str = "analysis_invalid_output"):
+        super().__init__(message)
+        self.code = code
+
+    def __reduce__(self) -> tuple[type, tuple[Any, ...]]:
+        return self.__class__, (self.message, self.code)
+
+
+ANALYSIS_INCOMPLETE_OUTPUT_ERROR = (
+    "The AI analysis was cut off before it finished choosing clips. "
+    "Retry generation to try again."
+)
+ANALYSIS_INVALID_OUTPUT_ERROR = (
+    "The AI analysis returned an answer we couldn't read. Retry generation to try again."
+)
+
+
+class _IncompleteOutput(Exception):
+    """Internal: one run ended with structured output cut off."""
+
+
+def _response_output_text(response: ModelResponse) -> str:
+    """The structured answer of ``response``: its text, or its last tool call's arguments."""
+    text = "".join(part.content for part in response.parts if isinstance(part, TextPart))
+    if text.strip():
+        return text
+    calls = [part for part in response.parts if isinstance(part, ToolCallPart)]
+    if calls and isinstance(calls[-1].args, str):
+        return calls[-1].args
+    return text
+
+
+def _json_ends_mid_structure(text: str) -> bool:
+    """True when the first JSON value in ``text`` opens but never closes."""
+    start = next((i for i, char in enumerate(text) if char in "{["), None)
+    if start is None:
+        return False
+    depth = 0
+    in_string = escaped = False
+    for char in text[start:]:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+            if depth == 0:
+                return False
+    return True
+
+
+def _classify_output_failure(
+    error: UnexpectedModelBehavior, messages: List[ModelMessage]
+) -> tuple[str, Dict[str, Any]]:
+    """``refused``, ``incomplete``, ``invalid`` or ``other``, plus text-free diagnostics."""
+    responses = [message for message in messages if isinstance(message, ModelResponse)]
+    last = responses[-1] if responses else None
+    output = _response_output_text(last) if last is not None else ""
+    details = {
+        "model": last.model_name if last is not None else None,
+        "finish_reason": last.finish_reason if last is not None else None,
+        "output_chars": len(output),
+        "responses": len(responses),
+    }
+    if isinstance(error, ContentFilterError) or any(
+        response.finish_reason == "content_filter" for response in responses
+    ):
+        return "refused", details
+    if any(response.finish_reason == "length" for response in responses):
+        return "incomplete", details
+    if "output retries" not in error.message:
+        return "other", details
+    if _json_ends_mid_structure(output):
+        return "incomplete", details
+    return "invalid", details
+
+
+def _truncation_retry_max_tokens(agent: Agent) -> Optional[int]:
+    """A larger output cap for the retry, or None to keep the provider's default."""
+    settings: Dict[str, Any] = {}
+    for source in (getattr(getattr(agent, "model", None), "settings", None), getattr(agent, "model_settings", None)):
+        if isinstance(source, dict):
+            settings.update(source)
+    cap = settings.get("max_tokens")
+    if not isinstance(cap, int) or cap <= 0:
+        return None
+    return max(cap, min(cap * 2, TRUNCATED_OUTPUT_RETRY_MAX_TOKENS))
+
+
+async def _run_agent_checked(agent: Agent, prompt: str, *, compact: bool) -> Any:
+    """One agent run. Output failures become text-free errors; refusals pass through."""
+    with capture_run_messages() as messages:
+        try:
+            if not compact:
+                return await agent.run(prompt)
+            max_tokens = _truncation_retry_max_tokens(agent)
+            return await agent.run(
+                prompt + TRUNCATED_OUTPUT_RETRY_NOTE,
+                model_settings={"max_tokens": max_tokens} if max_tokens else None,
+                retries=TRUNCATED_OUTPUT_RETRY_OUTPUT_RETRIES,
+            )
+        except UnexpectedModelBehavior as error:
+            if isinstance(error, AnalysisOutputError):
+                raise
+            kind, details = _classify_output_failure(error, messages)
+            if kind in ("refused", "other"):
+                raise
+            # Never log the error text: its body and chained validation errors
+            # quote the model output, which quotes the transcript.
+            log_args = (
+                details["model"], details["finish_reason"], details["output_chars"], details["responses"],
+                "compact retry" if compact else "first run",
+            )
+            if kind == "incomplete":
+                logger.warning(
+                    "AI analysis output was cut off (model %s, finish reason %s, %s output chars, "
+                    "%s responses, %s)",
+                    *log_args,
+                )
+                raise _IncompleteOutput() from None
+            logger.error(
+                "AI analysis output never matched the schema (model %s, finish reason %s, "
+                "%s output chars, %s responses, %s)",
+                *log_args,
+            )
+            raise AnalysisOutputError(ANALYSIS_INVALID_OUTPUT_ERROR, "analysis_invalid_output") from None
+
+
 async def _run_transcript_analysis(
     agent: Agent,
     prompt: str,
@@ -1444,17 +1596,28 @@ async def _run_transcript_analysis(
     Agent output retries handle schema repair, not HTTP failures. Retrying only
     the model step preserves completed downloads and transcription. SDK retries
     also count against the wall-clock budget, and cancellation passes through.
+    An answer cut off mid-JSON (output token cap, or the provider stopping
+    early) gets one compact run with a larger cap, inside the same budget.
     """
     if timeout_seconds is None:
         timeout_seconds = TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS
+    compact = False
+    attempt = 1
     try:
         async with asyncio.timeout(timeout_seconds):
-            for attempt in range(1, TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS + 1):
+            while True:
                 try:
-                    result = await agent.run(prompt)
+                    result = await _run_agent_checked(agent, prompt, compact=compact)
                     if hasattr(result, "response"):
                         logger.info("AI analysis completed using model %s", result.response.model_name)
                     return result
+                except _IncompleteOutput:
+                    if compact:
+                        raise AnalysisOutputError(
+                            ANALYSIS_INCOMPLETE_OUTPUT_ERROR, "analysis_incomplete_output"
+                        ) from None
+                    compact = True
+                    continue
                 except Exception as error:
                     if not _is_transient_model_error(error):
                         raise
@@ -1481,6 +1644,7 @@ async def _run_transcript_analysis(
                         TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS,
                         delay,
                     )
+                    attempt += 1
                     await asyncio.sleep(delay)
     except TimeoutError:
         logger.error("AI analysis exceeded the %ss time budget", timeout_seconds)
@@ -2108,6 +2272,12 @@ async def get_most_relevant_parts_by_transcript(
 
         return final_analysis
 
+    except AnalysisOutputError:
+        raise
+    except UnexpectedModelBehavior as e:
+        # Its body and chained validation errors quote the model output.
+        logger.error("Error in transcript analysis (%s: %s)", type(e).__name__, e.message)
+        raise RuntimeError(f"Transcript analysis failed: {e.message}") from None
     except Exception as e:
         logger.error(f"Error in transcript analysis: {e}")
         raise RuntimeError(f"Transcript analysis failed: {str(e)}") from e
