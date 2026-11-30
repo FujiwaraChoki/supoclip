@@ -2,6 +2,12 @@ import { POST } from "./route";
 import { auth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { getStripeClient } from "@/lib/stripe";
+import { runWithStripeAccount } from "@/lib/stripe-accounts";
+import { billingAccountRoute } from "@/server/stripe-account-routing";
+
+vi.mock("@/server/stripe-account-routing", () => ({
+  billingAccountRoute: vi.fn(),
+}));
 
 vi.mock("next/headers", () => ({
   headers: vi.fn().mockResolvedValue(new Headers()),
@@ -65,6 +71,7 @@ describe("/api/billing/upgrade-preview", () => {
     };
     vi.mocked(auth.api.getSession).mockResolvedValue({ user: { id: "user-1" } } as never);
     vi.mocked(prisma.user.findUnique).mockResolvedValue(subscriber as never);
+    vi.mocked(billingAccountRoute).mockImplementation((_userId, _action, callback) => callback());
   });
 
   afterAll(() => {
@@ -109,6 +116,24 @@ describe("/api/billing/upgrade-preview", () => {
 
     expect(body.preview).toMatchObject({ interval: "year", prorated_amount: 9000 });
     expect(stripe.invoices.createPreview.mock.calls[0][0].subscription_details.items[0].price).toBe("price_scale_annual");
+  });
+
+  it("previews with the prices of the Stripe account that bills the subscriber", async () => {
+    process.env.STRIPE_SOURCE_ACCOUNT_ID = "acct_source";
+    process.env.STRIPE_DESTINATION_ACCOUNT_ID = "acct_destination";
+    process.env.STRIPE_DESTINATION_PRO_PRICE_ID = "price_destination_pro";
+    process.env.STRIPE_DESTINATION_SCALE_PRICE_ID = "price_destination_scale";
+    const stripe = stripeMock({ currentPrice: "price_destination_pro", lines: [{ amount: 700, proration: true }] });
+    vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+    // The account is only known inside the route's billing scope, as in production.
+    vi.mocked(billingAccountRoute).mockImplementation((_userId, _action, callback) =>
+      runWithStripeAccount({ accountId: "acct_destination", client: stripe as never }, callback),
+    );
+
+    const body = await (await preview()).json();
+
+    expect(body.preview).toMatchObject({ plan: "scale", prorated_amount: 700 });
+    expect(stripe.invoices.createPreview.mock.calls[0][0].subscription_details.items[0].price).toBe("price_destination_scale");
   });
 
   it.each([
