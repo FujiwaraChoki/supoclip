@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-30
 
-- **Fixed:** When the AI's answer is cut off while choosing clips, it now tries once more with a shorter answer, and if that fails too the task says what happened instead of a generic error. ([#PRNUM](https://github.com/FujiwaraChoki/supoclip/pull/PRNUM))
+- **Fixed:** When the AI's answer is cut off while choosing clips, it now tries once more with a shorter answer, and if that fails too the task says what happened instead of a generic error. ([#615](https://github.com/FujiwaraChoki/supoclip/pull/615))
 
 ## 2026-11-28
 
