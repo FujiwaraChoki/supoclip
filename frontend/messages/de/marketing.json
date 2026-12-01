@@ -444,6 +444,26 @@
       }
     }
   },
+  "live": {
+    "heroPill": "Neu: Livestreams schneiden",
+    "eyebrow": "Live-Schnitt",
+    "title": "Schneide deinen Stream, solange er noch läuft.",
+    "body": "Füge mitten im Stream deinen Kanal-Link ein. SupoClip findet die besten Momente im bisher Gesendeten, damit deine Clips fertig sind, bevor du offline gehst.",
+    "points": {
+      "newest": "Schneidet den neuesten Teil des Streams: die letzten 15 Minuten bis 2 Stunden oder alles bisher",
+      "follow": "Mit „Weiter schneiden“ kommen alle 30 Minuten neue Clips, bis der Stream endet",
+      "platforms": "Für Livestreams auf YouTube, Twitch und Kick",
+      "plan": "In {plan} enthalten. Es zählen nur die Minuten, die du schneidest"
+    },
+    "stage": {
+      "live": "Live",
+      "finding": "Sucht Momente",
+      "found": "Clip gefunden",
+      "clipsSoFar": "Clips bisher",
+      "pause": "Live-Schnitt-Animation pausieren",
+      "play": "Live-Schnitt-Animation abspielen"
+    }
+  },
   "publish": {
     "eyebrow": "Veröffentlichen & Planen",
     "title": "Eine ganze Woche Clips in einer Sitzung planen",
