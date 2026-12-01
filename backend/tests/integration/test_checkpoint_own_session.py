@@ -5,11 +5,13 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.database import configure_database
+from src.repositories import lost_connection
 from src.repositories.edit_transaction import TaskCancelled
 from src.repositories.task_checkpoint_repository import TaskCheckpointRepository, checkpoint_input_key
 from src.repositories.task_repository import TaskRepository
@@ -165,3 +167,130 @@ async def test_a_checkpoint_write_that_fails_for_its_own_reason_is_not_retried(i
     with pytest.raises(TaskCancelled):
         await TaskCheckpointRepository.save_in_own_transaction(counted, str(uuid4()), "input", {"segments": []})
     assert len(opened) == 1
+
+
+class ConnectStall:
+    """The next ``remaining`` connections time out while connecting, as asyncpg does: a bare ``TimeoutError``."""
+
+    def __init__(self):
+        self.remaining = 0
+        self.stalled = 0
+
+    def __call__(self, *_args):
+        if self.remaining:
+            self.remaining -= 1
+            self.stalled += 1
+            raise TimeoutError()
+
+
+@pytest.fixture()
+async def stalling_engine(initialized_database, monkeypatch):
+    monkeypatch.setattr(lost_connection, "RETRY_DELAY_SECONDS", 0)
+    # No pool: every transaction connects, so an armed stall hits the next write, whichever session makes it.
+    engine = create_async_engine(initialized_database.url, poolclass=NullPool)
+    stall = ConnectStall()
+    event.listen(engine.sync_engine, "do_connect", stall)
+    configure_database(engine=engine, session_maker=async_sessionmaker(engine, expire_on_commit=False))
+    try:
+        yield engine, stall
+    finally:
+        configure_database(engine=initialized_database)
+        await engine.dispose()
+
+
+async def run_with_stall(db_session, engine, tmp_path, pipeline_step):
+    task_id, _, original = await make_task(db_session, tmp_path, count=0, status="queued")
+    await db_session.commit()
+    async with async_sessionmaker(engine, expire_on_commit=False)() as worker_db:
+        service, _, _ = setup_worker(worker_db, tmp_path, original)
+
+        async def pipeline(**kwargs):
+            await pipeline_step(task_id, kwargs)
+            return {"video_path": str(original), "segments_to_render": [{}], "segments": SEGMENTS}
+
+        service.video_service.process_video_complete = AsyncMock(side_effect=pipeline)
+        result = await service.process_task(task_id, "upload://input.mp4", "upload")
+    return task_id, service, result
+
+
+async def task_progress(db_session, task_id):
+    row = (await db_session.execute(
+        text("SELECT status, progress, progress_message FROM tasks WHERE id = :id"), {"id": task_id}
+    )).one()
+    await db_session.commit()
+    return tuple(row)
+
+
+async def test_checkpoint_write_survives_a_connect_timeout(db_session, stalling_engine, tmp_path):
+    engine, stall = stalling_engine
+
+    async def step(_task_id, kwargs):
+        stall.remaining = 1
+        await kwargs["checkpoint_callback"]({"segments": SEGMENTS})
+
+    task_id, service, result = await run_with_stall(db_session, engine, tmp_path, step)
+
+    assert stall.stalled == 1
+    assert result["clips_count"] == 1
+    assert (await TaskRepository.get_task_by_id(db_session, task_id))["status"] == "completed"
+    key = checkpoint_input_key("upload://input.mp4", "upload", "fast", "auto", service.config)
+    assert (await TaskCheckpointRepository.get(db_session, task_id, key))["segments"] == SEGMENTS
+
+
+async def test_progress_update_survives_a_connect_timeout(db_session, stalling_engine, tmp_path):
+    engine, stall = stalling_engine
+    seen = []
+
+    async def step(task_id, kwargs):
+        stall.remaining = 1
+        await kwargs["progress_callback"](60, "Downloading the selected segments...")
+        seen.append(await task_progress(db_session, task_id))
+
+    task_id, _, result = await run_with_stall(db_session, engine, tmp_path, step)
+
+    assert stall.stalled == 1
+    # The retry wrote it.
+    assert seen == [("processing", 60, "Downloading the selected segments...")]
+    assert result["clips_count"] == 1
+    assert (await TaskRepository.get_task_by_id(db_session, task_id))["status"] == "completed"
+
+
+async def test_a_progress_update_the_database_never_gets_does_not_fail_the_video(db_session, stalling_engine, tmp_path):
+    engine, stall = stalling_engine
+    seen = []
+
+    async def step(task_id, kwargs):
+        before = await task_progress(db_session, task_id)
+        stall.remaining = 2
+        await kwargs["progress_callback"](60, "Downloading the selected segments...")
+        seen.append((before, await task_progress(db_session, task_id)))
+
+    task_id, _, result = await run_with_stall(db_session, engine, tmp_path, step)
+
+    assert stall.stalled == 2
+    before, after = seen[0]
+    assert after == before
+    assert result["clips_count"] == 1
+    assert (await TaskRepository.get_task_by_id(db_session, task_id))["status"] == "completed"
+
+
+async def test_a_retried_progress_update_never_overwrites_a_cancel(db_session, stalling_engine, tmp_path):
+    engine, stall = stalling_engine
+    tasks = []
+
+    async def step(task_id, kwargs):
+        tasks.append(task_id)
+        await db_session.execute(text("UPDATE tasks SET status = 'cancelled' WHERE id = :id"), {"id": task_id})
+        await db_session.commit()
+        stall.remaining = 1
+        await kwargs["progress_callback"](60, "Downloading the selected segments...")
+        pytest.fail("a cancelled task kept processing")
+
+    with pytest.raises(TaskCancelled):
+        await run_with_stall(db_session, engine, tmp_path, step)
+
+    assert stall.stalled == 1
+    [task_id] = tasks
+    status, _, message = await task_progress(db_session, task_id)
+    assert status == "cancelled"
+    assert message != "Downloading the selected segments..."
