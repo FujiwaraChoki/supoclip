@@ -445,7 +445,6 @@
     }
   },
   "live": {
-    "heroPill": "Neu: Livestreams schneiden",
     "eyebrow": "Live-Schnitt",
     "title": "Schneide deinen Stream, solange er noch läuft.",
     "body": "Füge mitten im Stream deinen Kanal-Link ein. SupoClip findet die besten Momente im bisher Gesendeten, damit deine Clips fertig sind, bevor du offline gehst.",

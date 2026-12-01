@@ -370,21 +370,10 @@ export default function LandingPage() {
         <div className="relative mx-auto max-w-6xl px-6">
           <div className="mx-auto max-w-4xl text-center">
             <div
-              className="mb-8 flex flex-wrap items-center justify-center gap-2"
+              className="mb-8 flex flex-col items-center gap-2"
               style={{ animation: "landing-fade-in-up 0.7s ease-out both" }}
             >
               <SalePill />
-              <a
-                href="#live"
-                className="group flex items-center gap-2 rounded-full border bg-background px-3 py-2 text-sm font-medium transition-colors hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className="relative flex size-2" aria-hidden>
-                  <span className="absolute inline-flex size-full rounded-full bg-red-500 opacity-60 motion-safe:animate-ping" />
-                  <span className="relative inline-flex size-2 rounded-full bg-red-500" />
-                </span>
-                {t("live.heroPill")}
-                <ArrowRight className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
-              </a>
               <Announcements landing />
             </div>
 
