@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-01
 
-- **Fixed:** Long clips that follow a moving speaker through many camera cuts render again. On a long series part, the instructions telling the renderer where to frame each moment grew too large for the video tool to read, so the part failed on every try and the task stopped with "Part 1 couldn't be rendered". Those instructions now stay the same small size however long the clip is, and normal clips are framed exactly as before. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+- **Fixed:** Long clips that follow a moving speaker through many camera cuts render again. On a long series part, the instructions telling the renderer where to frame each moment grew too large for the video tool to read, so the part failed on every try and the task stopped with "Part 1 couldn't be rendered". Those instructions now stay the same small size however long the clip is, and normal clips are framed exactly as before. ([#628](https://github.com/FujiwaraChoki/supoclip/pull/628))
 
 ## 2026-11-30
 
