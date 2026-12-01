@@ -125,6 +125,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # Install OpenSSL (required for Prisma) and curl for healthchecks
 RUN apt-get update && apt-get install -y openssl curl && rm -rf /var/lib/apt/lists/*
 
+# The server is started with node and never calls npm. The npm bundled in the
+# base image carries its own dependency copies (cross-spawn, ...) that the
+# release scan flags and that only the base image's npm release can update.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
 # Create a non-root user
 RUN groupadd --system --gid 1001 nodejs
 RUN useradd --system --uid 1001 --gid nodejs nextjs
