@@ -677,6 +677,26 @@ services:
       retries: 3
       start_period: 60s
 
+  # LongCut: long 16:9 cuts from a long video (longcut/README.md). A CLI, not a
+  # service: docker compose --profile longcut run --rm longcut <link or /in/file>.
+  longcut:
+    build:
+      context: ./longcut
+      args:
+        BASE_IMAGE: supoclip-backend
+    image: supoclip-longcut
+    profiles: ["longcut"]
+    platform: "${BACKEND_PLATFORM:-linux/amd64}"
+    environment: *worker-environment
+    volumes:
+      - ./backend/src:/app/src
+      - ./backend/fonts:/app/fonts
+      - ./longcut/longcut:/app/longcut
+      - ./longcut/tests:/app/longcut_tests
+      - ./longcut/input:/in
+      - ./longcut/output:/out
+      - longcut_cache:/cache
+
   # PO token helper for yt-dlp. Opt-in: COMPOSE_PROFILES=youtube-proxy
   # and YOUTUBE_POT_PROVIDER_URL=http://bgutil:4416. The port stays on the
   # compose network; the provider has no authentication of its own.
@@ -764,6 +784,8 @@ volumes:
   mcp_downloads:
     driver: local
   vector_data:
+    driver: local
+  longcut_cache:
     driver: local
 
 networks:
