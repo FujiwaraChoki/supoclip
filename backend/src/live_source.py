@@ -26,7 +26,7 @@ import logging
 import math
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -462,6 +462,50 @@ def _resolve_youtube(url: str, deadline: float) -> LiveStream:
         channel=details.get("channel") or "", recording_url=f"https://www.youtube.com/watch?v={video_id}",
         recording_id=video_id, recorded_seconds=recorded, title=details.get("title"), started_at=started_at,
     )
+
+
+def measure_recording_edge(stream: LiveStream, *, deadline_seconds: float = RESOLVE_DEADLINE_SECONDS) -> LiveStream:
+    """``stream`` with its YouTube recording measured on the segment timeline the worker reads.
+
+    A YouTube stream's length is estimated from its start time, which is wrong when the
+    segment timeline doesn't run from that start: a 24/7 stream "started" years ago and
+    its segments restart, and a stream that dropped out has gaps. The DVR's newest segment
+    says where the recording really ends (one metadata call and one HEAD request, through
+    the proxy). Used when a part is created, not for the paste check. Any failure keeps the
+    estimate, as before.
+    """
+    if stream.platform != "youtube" or stream.final:
+        return stream
+    try:
+        measured = _youtube_dvr_seconds(stream.recording_id, time.monotonic() + deadline_seconds)
+    except Exception as exc:  # noqa: BLE001 - the estimate still works for most streams
+        logger.info("live_edge_unmeasured video_id=%s error=%s", stream.recording_id, _redact(exc))
+        return stream
+    if measured is None:
+        return stream
+    if abs(measured - float(stream.recorded_seconds)) > 60:
+        logger.info(
+            "live_edge_measured video_id=%s estimated=%.0f measured=%.0f",
+            stream.recording_id, float(stream.recorded_seconds), measured,
+        )
+    return replace(stream, recorded_seconds=measured)
+
+
+def _youtube_dvr_seconds(video_id: str, deadline: float) -> Optional[float]:
+    from .youtube_proxy import (
+        base_proxy_params, dvr_formats, dvr_head_sequence, extract_video_info, pick_audio_format, proxy_configured,
+    )
+
+    if proxy_configured():
+        options = base_proxy_params(None, "live")
+    else:
+        options = {"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 20}
+    options["_youtube_deadline"] = deadline
+    info = extract_video_info(f"https://www.youtube.com/watch?v={video_id}", dict(options, live_from_start=True))
+    fmt = pick_audio_format(dvr_formats(info))
+    if fmt is None:
+        return None
+    return dvr_head_sequence(fmt, options) * float(fmt["target_duration"])
 
 
 def _youtube_data_api_live(video_id: str, deadline: float) -> Optional[dict]:

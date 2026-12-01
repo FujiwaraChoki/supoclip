@@ -64,7 +64,7 @@ export const ptGuideBundle: TranslatedGuideBundle = {
       {
         question: "O SupoClip consegue cortar uma live de GTA 6 enquanto ela ainda está ao vivo?",
         answer:
-          "Não. O SupoClip trabalha com vídeo gravado: um VOD ou clipe da Twitch ou da Kick, um vídeo do YouTube ou um arquivo que você enviar. Faça os cortes do VOD assim que a live terminar.",
+          "No Creator e no Team, sim: cole o link do canal enquanto a live está no ar e corte os últimos 15 minutos a 2 horas, ou continue cortando a cada 30 minutos até ela terminar. Os outros planos trabalham com gravações: um VOD ou clipe da Twitch ou da Kick, um vídeo do YouTube ou um arquivo que você enviar.",
       },
       {
         question: "A IA vai encontrar todos os bons momentos de GTA 6?",
@@ -136,7 +136,7 @@ export const ptGuideBundle: TranslatedGuideBundle = {
       lead: "Veja o processo inteiro de uma vez. A divisão de tarefas importa: o SupoClip faz o trabalho repetitivo (transcrever, sugerir trechos, enquadrar e sincronizar legendas) para que sua atenção fique nas decisões que só você pode tomar.",
       s1Heading: "1. Escolha um VOD que você tenha permissão para cortar",
       s1Body:
-        "Use a sua própria live ou os VODs indicados pela campanha. Espere a transmissão acabar: o SupoClip trabalha com gravações, não com lives em andamento. Cole um link de VOD ou clipe da Twitch ou da Kick, um link do YouTube ou envie o arquivo. Os planos hospedados contam minutos de vídeo original, então um VOD de quatro horas consome 240 minutos, seja para aproveitar três cortes ou dez.",
+        "Use a sua própria live ou os VODs indicados pela campanha. No Creator e no Team você pode cortar a live enquanto ela ainda está no ar; nos outros planos, espere a transmissão acabar. Cole um link de VOD ou clipe da Twitch ou da Kick, um link do YouTube ou envie o arquivo. Os planos hospedados contam minutos de vídeo original, então um VOD de quatro horas consome 240 minutos, seja para aproveitar três cortes ou dez.",
       s2Heading: "2. Deixe o SupoClip montar a pré-seleção e procure o que ele não consegue ouvir",
       s2Body:
         "O SupoClip transcreve a live e propõe momentos com notas de gancho, engajamento, valor e potencial de compartilhamento. Use essas notas para decidir o que assistir primeiro, não como previsão de visualizações. Como a seleção parte da fala, ela manda muito bem em perseguições narradas, reações, opiniões e respostas ao chat, mas não percebe uma manobra silenciosa.",
@@ -385,7 +385,7 @@ export const ptGuideBundle: TranslatedGuideBundle = {
           id: "import",
           heading: "1. Importe uma live já encerrada",
           paragraphs: [
-            "Espere a live terminar e use o link de um VOD ou clipe da Twitch, ou envie a sua própria gravação. O SupoClip aceita essas fontes; ele não corta uma transmissão que ainda está ao vivo. Guarde uma cópia original das gravações que pretende reaproveitar.",
+            "Use o link de um VOD ou clipe da Twitch, ou envie a sua própria gravação. No Creator e no Team você também pode colar o seu canal enquanto ainda está ao vivo e cortar a parte mais recente da live. Guarde uma cópia original das gravações que pretende reaproveitar.",
             "Se um VOD estiver indisponível, restrito ou não puder ser baixado, use uma gravação local que você tenha permissão para editar. Comece por uma gravação de tamanho gerenciável em vez de mandar todo o seu arquivo de uma vez. Confira os limites de envio e duração exibidos no aplicativo para o seu plano ou instalação.",
           ],
         },
@@ -446,7 +446,7 @@ export const ptGuideBundle: TranslatedGuideBundle = {
         {
           question: "O SupoClip consegue cortar minha live da Twitch enquanto estou ao vivo?",
           answer:
-            "Não. Use um VOD ou clipe depois que a transmissão terminar, ou envie sua gravação. O fluxo descrito aqui é para vídeos gravados.",
+            "Sim, no Creator e no Team. Cole o link do seu canal enquanto está ao vivo e corte os últimos 15 minutos a 2 horas, ou continue cortando: um novo lote a cada 30 minutos até a live terminar. Nos outros planos, use um VOD ou clipe depois que a transmissão terminar.",
         },
         {
           question: "A IA detecta todos os melhores momentos de gameplay?",

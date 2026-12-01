@@ -64,7 +64,7 @@ export const esGuideBundle: TranslatedGuideBundle = {
       {
         question: "¿Puede SupoClip recortar un stream de GTA 6 mientras está en vivo?",
         answer:
-          "No. SupoClip trabaja sobre video grabado: un VOD o clip de Twitch o Kick, un video de YouTube o un archivo que subas tú. Recorta el VOD en cuanto termine el directo.",
+          "En Creator y Team, sí: pega el enlace del canal mientras el directo sigue en vivo y recorta los últimos 15 minutos a 2 horas, o sigue recortando cada 30 minutos hasta que termine. Los demás planes trabajan con grabaciones: un VOD o clip de Twitch o Kick, un video de YouTube o un archivo que subas tú.",
       },
       {
         question: "¿La IA va a encontrar todos los buenos momentos de GTA 6?",
@@ -136,7 +136,7 @@ export const esGuideBundle: TranslatedGuideBundle = {
       lead: "Aquí está todo el proceso de un vistazo. La división importa: SupoClip hace la parte repetitiva (transcribir, preseleccionar, reencuadrar y sincronizar subtítulos) para que tú dediques la atención a las decisiones que solo un editor puede tomar.",
       s1Heading: "1. Elige un VOD que tengas permiso para recortar",
       s1Body:
-        "Usa tu propio stream o los VODs que indique la campaña. Espera a que termine la transmisión: SupoClip trabaja con grabaciones, no con directos en curso. Pega un enlace de VOD o clip de Twitch o Kick, un enlace de YouTube o sube el archivo. Los planes alojados se miden en minutos de video original, así que un VOD de cuatro horas consume 240 minutos, te quedes con tres clips o con diez.",
+        "Usa tu propio stream o los VODs que indique la campaña. En Creator y Team puedes recortar el directo mientras sigue en vivo; en los demás planes, espera a que termine la transmisión. Pega un enlace de VOD o clip de Twitch o Kick, un enlace de YouTube o sube el archivo. Los planes alojados se miden en minutos de video original, así que un VOD de cuatro horas consume 240 minutos, te quedes con tres clips o con diez.",
       s2Heading: "2. Deja que SupoClip haga la preselección y busca lo que no puede oír",
       s2Body:
         "SupoClip transcribe el stream y propone momentos, cada uno con puntaje de gancho, interacción, valor y compartibilidad. Usa esos puntajes para decidir qué ver primero, no como pronóstico de vistas. Como la selección nace del audio hablado, destaca en persecuciones narradas, reacciones, opiniones y respuestas al chat, pero no detecta una jugada espectacular en silencio.",
@@ -385,7 +385,7 @@ export const esGuideBundle: TranslatedGuideBundle = {
           id: "import",
           heading: "1. Importa una transmisión terminada",
           paragraphs: [
-            "Espera a que termine el directo y usa un enlace de VOD o clip de Twitch, o sube tu propia grabación. SupoClip acepta esas fuentes; no recorta un stream mientras sigue en vivo. Conserva una copia original de las grabaciones que planeas reutilizar.",
+            "Usa un enlace de VOD o clip de Twitch, o sube tu propia grabación. En Creator y Team también puedes pegar tu canal mientras sigues en directo y recortar la parte más reciente del stream. Conserva una copia original de las grabaciones que planeas reutilizar.",
             "Si un VOD no está disponible, tiene restricciones o no puede descargarse, usa una grabación local que tengas permiso para editar. Empieza con una grabación manejable en lugar de subir todo tu archivo en un solo intento. Revisa los límites de subida y duración que muestra la app para tu despliegue.",
           ],
         },
@@ -446,7 +446,7 @@ export const esGuideBundle: TranslatedGuideBundle = {
         {
           question: "¿Puede SupoClip recortar mi stream de Twitch mientras estoy en directo?",
           answer:
-            "No. Usa un VOD o clip cuando termine la transmisión, o sube tu grabación. El flujo que describimos aquí es para video grabado.",
+            "Sí, en Creator y Team. Pega el enlace de tu canal mientras estás en directo y recorta los últimos 15 minutos a 2 horas, o sigue recortando: una nueva tanda cada 30 minutos hasta que termine el stream. En los demás planes, usa un VOD o clip cuando termine la transmisión.",
         },
         {
           question: "¿La IA detectará todos los momentos destacados de gaming?",

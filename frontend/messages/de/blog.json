@@ -163,7 +163,7 @@
     "choose": {
       "heading": "Welche solltest du wählen?",
       "p1": "Nimm SupoClip für eine Sammlung aus Podcasts, Interviews, Webinaren oder Stream-VODs, die du über eine anpassbare Pipeline weiterverwenden willst. Es verbindet Clip-Suche, Bewertung, Untertitel und vertikalen Ausschnitt und lässt dich die Anwendung ansehen und erweitern.",
-      "p2": "Wenn du eine Sendung noch während sie läuft schneiden und die Ergebnisse automatisch posten musst, prüf den beworbenen Live-Ablauf von supo.live. Der Ablauf von SupoClip für aufgezeichnetes Video ist kein geprüfter Ersatz für diese Funktionen."
+      "p2": "Wenn du eine Sendung noch während sie läuft schneiden musst: Das kann SupoClip in Creator und Team auch. Es clippt den neuesten Teil eines YouTube-, Twitch- oder Kick-Streams oder clippt alle 30 Minuten weiter, bis der Stream endet. Vergleiche das mit dem beworbenen Live-Ablauf von supo.live, bevor du dich entscheidest."
     },
     "start": {
       "heading": "Bau einen Clipping-Ablauf, den du bestimmst",
@@ -188,7 +188,7 @@
       },
       "2": {
         "question": "Kann SupoClip Live-Clipping und automatisches Posten ersetzen?",
-        "answer": "Dieser Vergleich empfiehlt SupoClip für aufgezeichnete Videos und Stream-VODs. Supo.live bewirbt Clipping während Live-Sendungen und geplante Social-Posts; diese Fähigkeiten werden hier nicht als Entsprechung von SupoClip behauptet."
+        "answer": "Weitgehend ja. SupoClip clippt aufgezeichnete Videos und Stream-VODs in jedem Plan, und in Creator und Team clippt es auch YouTube-, Twitch- und Kick-Streams, während sie live sind, und plant Posts für verbundene Konten. Supo.live bewirbt ebenfalls Clipping während Live-Sendungen und geplante Social-Posts; vergleiche die Details, die für dich zählen."
       }
     },
     "closing": "Lies unsere <openSource>Anleitung zum Open-Source-Video-Clipper</openSource> oder den <comparison>Vergleich SupoClip gegen OpusClip</comparison>."

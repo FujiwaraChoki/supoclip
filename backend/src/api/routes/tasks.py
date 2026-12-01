@@ -123,7 +123,9 @@ from ...source_range import (
 )
 from dataclasses import dataclass, replace as dataclass_replace
 from ...feature_flags import LIVE_CLIPPING
-from ...live_source import LiveSourceError, LiveStream, LiveWindow, live_channel_url, resolve_live_stream, window_for
+from ...live_source import (
+    LiveSourceError, LiveStream, LiveWindow, live_channel_url, measure_recording_edge, resolve_live_stream, window_for,
+)
 from ...live_sessions import LivePart, find_active_session, live_clipping_allowed, part_options, start_session
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -352,6 +354,9 @@ async def _capture_live(
             status_code=402,
             detail={"code": "LIVE_REQUIRES_CREATOR", "message": LIVE_REQUIRES_CREATOR_MESSAGE},
         )
+    if live_part is None:
+        # The part is cut from where the recording really ends (YouTube; the cron measures its own).
+        stream = await run_in_thread(measure_recording_edge, stream)
     try:
         if live_part is not None:
             window = window_for(stream, from_seconds=live_part.from_seconds, max_seconds=max_seconds)

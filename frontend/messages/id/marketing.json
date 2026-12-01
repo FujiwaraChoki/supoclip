@@ -577,7 +577,7 @@
     "items": {
       "sources": {
         "question": "Video apa saja yang bisa di-clip?",
-        "answer": "Tempel tautan YouTube, VOD atau klip Twitch dan Kick, atau unggah file video sendiri (hingga 60 GB di Pro dan 90 GB di Creator atau Team). Cocok untuk podcast, wawancara, livestream, vlog, gameplay, dan webinar."
+        "answer": "Tempel tautan YouTube, VOD atau klip Twitch dan Kick, atau unggah file video sendiri (hingga 60 GB di Pro dan 90 GB di Creator atau Team). Di Creator dan Team kamu juga bisa meng-clip stream saat masih live. Cocok untuk podcast, wawancara, livestream, vlog, gameplay, dan webinar."
       },
       "selection": {
         "question": "Bagaimana SupoClip memilih bagian yang dipotong?",

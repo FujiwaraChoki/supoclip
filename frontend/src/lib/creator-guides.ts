@@ -129,7 +129,7 @@ export const creatorGuides: CreatorGuide[] = [
     sections: [
       {
         id: "import", heading: "1. Import a finished broadcast",
-        paragraphs: ["Wait for the stream to finish and use a Twitch VOD or clip link, or upload your own recording. SupoClip accepts those sources; it does not clip an ongoing live stream. Retain an original copy of recordings you plan to reuse.", "If a VOD is unavailable, restricted, or cannot be downloaded, use a local recording you have permission to edit. Start with a manageable recording rather than sending your entire archive in one attempt. Check the upload and duration limits shown by the app for your deployment."],
+        paragraphs: ["Use a Twitch VOD or clip link, or upload your own recording. On Creator and Team you can also paste your channel while you're still live and clip the newest part of the stream. Retain an original copy of recordings you plan to reuse.", "If a VOD is unavailable, restricted, or cannot be downloaded, use a local recording you have permission to edit. Start with a manageable recording rather than sending your entire archive in one attempt. Check the upload and duration limits shown by the app for your deployment."],
       },
       {
         id: "moments", heading: "2. Separate spoken highlights from silent action",
@@ -158,7 +158,7 @@ export const creatorGuides: CreatorGuide[] = [
       },
     ],
     faqs: [
-      { question: "Can SupoClip clip my Twitch stream while I am live?", answer: "No. Use a VOD or clip after the broadcast ends, or upload your recording. The workflow described here is for recorded video." },
+      { question: "Can SupoClip clip my Twitch stream while I am live?", answer: "Yes, on Creator and Team. Paste your channel link while you're live and clip the last 15 minutes to 2 hours, or keep clipping: a new batch every 30 minutes until the stream ends. On other plans, use a VOD or clip after the broadcast ends." },
       { question: "Will AI detect every gaming highlight?", answer: "No. SupoClip uses the transcript to select moments, so important silent gameplay can be missed. Review visual events manually and inspect the final crop." },
       { question: "Does this post clips directly to TikTok?", answer: "This guide uses downloaded TikTok exports. Do not assume direct TikTok publishing is available; check the connected platforms and access shown in your account." },
     ],

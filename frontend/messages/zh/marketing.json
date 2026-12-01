@@ -577,7 +577,7 @@
     "items": {
       "sources": {
         "question": "支持剪辑哪些视频？",
-        "answer": "支持粘贴 YouTube 链接、Twitch 或 Kick 直播回放与片段，或直接上传本地视频（Pro 单文件最高 60 GB，Creator 和 Team 最高 90 GB）。播客、访谈、直播、Vlog、游戏录屏和线上分享都适用。"
+        "answer": "支持粘贴 YouTube 链接、Twitch 或 Kick 直播回放与片段，或直接上传本地视频（Pro 单文件最高 60 GB，Creator 和 Team 最高 90 GB）。Creator 和 Team 方案还能在直播进行中直接剪辑。播客、访谈、直播、Vlog、游戏录屏和线上分享都适用。"
       },
       "selection": {
         "question": "SupoClip 怎么决定从哪里切？",
