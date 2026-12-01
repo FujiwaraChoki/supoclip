@@ -165,7 +165,7 @@ async def test_a_checkpoint_write_that_fails_for_its_own_reason_is_not_retried(i
         return sessions()
 
     with pytest.raises(TaskCancelled):
-        await TaskCheckpointRepository.save_in_own_transaction(counted, str(uuid4()), "input", {"segments": []})
+        await TaskCheckpointRepository().save_in_own_transaction(counted, str(uuid4()), "input", {"segments": []})
     assert len(opened) == 1
 
 

@@ -56,8 +56,7 @@ class TaskCheckpointRepository:
             raise TaskCancelled()
         await commit_unless_editing(db)
 
-    @classmethod
-    async def save_in_own_transaction(cls, sessions: Callable[[], AsyncSession], task_id: str,
+    async def save_in_own_transaction(self, sessions: Callable[[], AsyncSession], task_id: str,
                                       input_key: str, patch: dict[str, Any]) -> None:
         """``save`` on a short session of its own, retried once on a fresh connection.
 
@@ -65,7 +64,7 @@ class TaskCheckpointRepository:
         """
         try:
             async with sessions() as db:
-                await cls.save(db, task_id, input_key, patch)
+                await self.save(db, task_id, input_key, patch)
             return
         except Exception as exc:
             if not lost_connection.connection_lost(exc):
@@ -73,7 +72,7 @@ class TaskCheckpointRepository:
             logger.warning("Checkpoint write for task %s lost its connection; retrying once: %r", task_id, exc)
         await asyncio.sleep(lost_connection.RETRY_DELAY_SECONDS)
         async with sessions() as db:
-            await cls.save(db, task_id, input_key, patch)
+            await self.save(db, task_id, input_key, patch)
 
     @staticmethod
     async def forget_completed_positions(db: AsyncSession, task_id: str) -> None:
