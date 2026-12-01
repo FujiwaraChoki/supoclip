@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-01
+
+- **Improved:** The verification, password reset and API key emails now say they are automatic, show one clear button with a plain link, state how long the link is valid, and say where to get help, so people stop replying to them. ([#611](https://github.com/FujiwaraChoki/supoclip/pull/611))
+
 ## 2026-11-30
 
 - **New:** Clip Studio now lets you save your edited video directly back to a clip with **Save clip** in the header (or by keeping **Save changes to clip** enabled on background exports, or clicking **Save to clip** on any finished export). Your saved edits immediately update the clip used for social publishing, downloads, and playback on the task page. ([#627](https://github.com/FujiwaraChoki/supoclip/pull/627))
