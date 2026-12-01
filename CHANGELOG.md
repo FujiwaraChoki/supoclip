@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-01
+
+- **Fixed:** Long clips that follow a moving speaker through many camera cuts render again. On a long series part, the instructions telling the renderer where to frame each moment grew too large for the video tool to read, so the part failed on every try and the task stopped with "Part 1 couldn't be rendered". Those instructions now stay the same small size however long the clip is, and normal clips are framed exactly as before. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+
 ## 2026-11-30
 
 - **New:** Clip Studio now lets you save your edited video directly back to a clip with **Save clip** in the header (or by keeping **Save changes to clip** enabled on background exports, or clicking **Save to clip** on any finished export). Your saved edits immediately update the clip used for social publishing, downloads, and playback on the task page. ([#627](https://github.com/FujiwaraChoki/supoclip/pull/627))

@@ -35,6 +35,7 @@ from .common import (
     VERTICAL_SCALE_CHAIN,
     logger,
 )
+from .crop_expression import MAX_CROP_PIECES, build_crop_x_expression, pieces_from_keys
 from .framing_report import foreground, scene_foregrounds
 from .face_detection import open_haar_cascade, open_yunet_detector
 from .scene_context import (
@@ -1011,6 +1012,7 @@ def build_crop_trajectory(
     deadzone_frac: float = 0.05,
     smooth_time: float = 0.9,
     max_pan_speed_frac: float = 0.4,
+    max_keys: int = 90,
 ) -> List[Tuple[float, int]]:
     """Turn a raw face-centre track into a smooth, eased crop-x trajectory.
 
@@ -1019,7 +1021,8 @@ def build_crop_trajectory(
     comfort-zone target, which gives natural ease-in/ease-out with no overshoot
     and no mechanical ramp-then-stop feel. A deadzone keeps the frame still for
     small head movements; a median pre-filter removes detection spikes. Returns
-    [] when there isn't enough signal to track.
+    [] when there isn't enough signal to track. At most ``max_keys`` keyframes
+    (at least two) are returned.
     """
     if not track:
         return []
@@ -1122,7 +1125,7 @@ def build_crop_trajectory(
 
     tol = max(1.5, crop_w * 0.006)
     keys = simplify(tol)
-    while len(keys) > 90:
+    while len(keys) > max(2, max_keys):
         tol *= 1.5
         keys = simplify(tol)
 
@@ -1142,22 +1145,16 @@ def trajectory_has_movement(keys: List[Tuple[float, int]], crop_w: int) -> bool:
 def build_smooth_pan_expression(keys: List[Tuple[float, int]]) -> str:
     """Piecewise-linear ffmpeg crop-x expression interpolating the keyframes.
 
-    Commas are escaped for use inside a quoted filtergraph expression. The
-    result is rounded to an even integer for clean chroma subsampling.
+    Holds the last x after the last keyframe. Commas are escaped for use inside
+    a quoted filtergraph expression. The result is rounded to an even integer
+    for clean chroma subsampling. Nesting stays logarithmic in the number of
+    keyframes (see ``crop_expression``).
     """
     if not keys:
         return "0"
     if len(keys) == 1:
         return str(int(keys[0][1]))
-
-    expr = str(int(keys[-1][1]))
-    for i in range(len(keys) - 2, -1, -1):
-        t0, x0 = keys[i]
-        t1, x1 = keys[i + 1]
-        span = max(1e-3, t1 - t0)
-        lerp = f"({int(x0)}+({int(x1) - int(x0)})*(t-{t0:.3f})/{span:.3f})"
-        expr = f"if(lt(t\\,{t1:.3f})\\,{lerp}\\,{expr})"
-    return f"trunc(({expr})/2)*2"
+    return build_crop_x_expression(pieces_from_keys(keys))
 
 
 def build_layout_plan(
@@ -1250,26 +1247,47 @@ def build_scene_crop_expression(
     crop_w: int,
     face_widths: Optional[Dict[float, float]] = None,
 ) -> str:
-    """Track each camera shot independently, with a hard reset at every cut."""
+    """Track each camera shot independently, with a hard reset at every cut.
+
+    All shots share one flat expression of at most about ``MAX_CROP_PIECES``
+    pieces: clips with many shots get fewer keyframes per shot, and past the
+    budget every shot holds its median framing.
+    """
     boundaries = [0.0, *sorted({c for c in scene_cuts if 0 < c < duration}), duration]
+    spans = list(zip(boundaries, boundaries[1:]))
+    max_keys = max(2, min(90, MAX_CROP_PIECES // max(1, len(spans))))
     shots = []
-    for start, end in zip(boundaries, boundaries[1:]):
+    for start, end in spans:
         shot_track = [(t, x, area) for t, x, area in track if start <= t < end]
-        keys = build_crop_trajectory(shot_track, width, crop_w, face_widths=face_widths)
+        keys = build_crop_trajectory(shot_track, width, crop_w, face_widths=face_widths, max_keys=max_keys)
+        centers = [x for _, x, _ in shot_track if x is not None]
+        center = float(np.median(centers)) if centers else width / 2
+        still = clamp_even(int(center - crop_w / 2), 0, width - crop_w)
         if keys:
             # Hold the first/last detected positions to the shot boundaries;
             # never extrapolate an initial movement backwards over a cut.
             keys = [(start, keys[0][1]), *[(t, x) for t, x in keys if start < t < end], (end, keys[-1][1])]
-            expression = build_smooth_pan_expression(keys)
-        else:
-            centers = [x for _, x, _ in shot_track if x is not None]
-            center = float(np.median(centers)) if centers else width / 2
-            expression = str(clamp_even(int(center - crop_w / 2), 0, width - crop_w))
-        shots.append((end, expression))
-    result = shots[-1][1]
-    for end, expression in reversed(shots[:-1]):
-        result = f"if(lt(t\\,{end:.3f})\\,{expression}\\,{result})"
-    return result
+            still = clamp_even(int(np.median([x for _, x in keys])), 0, width - crop_w)
+        shots.append((start, end, keys, still))
+
+    def pieces(moving: bool) -> List[Tuple[float, float, float, float]]:
+        out: List[Tuple[float, float, float, float]] = []
+        for start, end, keys, still in shots:
+            if moving and keys:
+                out.extend(pieces_from_keys(keys, hold=False))
+            else:
+                out.append((start, end, float(still), float(still)))
+        last_end, last_x = shots[-1][1], out[-1][3]
+        out.append((last_end, last_end, last_x, last_x))
+        return out
+
+    tracked = pieces(moving=True)
+    if len(tracked) > MAX_CROP_PIECES:
+        logger.info("Tracked crop over %d pieces (%d shots); holding each shot still", len(tracked), len(shots))
+        tracked = pieces(moving=False)
+    if len(shots) == 1 and not shots[0][2]:
+        return str(shots[0][3])
+    return build_crop_x_expression(tracked)
 
 
 def kenburns_zoom_fragment(duration: float) -> Optional[str]:
@@ -1587,9 +1605,12 @@ def build_fit_layers(
         if crop_w is None:
             layers.append((FIT_CHAIN, intervals))
             continue
-        x_expr = str(mine[-1][3])
-        for _, end, _, x in reversed(mine[:-1]):
-            x_expr = f"if(lt(t\\,{end:.3f})\\,{x}\\,{x_expr})"
+        # Each x holds from the previous window's end, so the time between
+        # windows (when the layer is hidden) keeps the earlier framing.
+        starts = [0.0, *[end for _, end, _, _ in mine[:-1]]]
+        x_expr = build_crop_x_expression(
+            [(start, end, float(x), float(x)) for start, (_, end, _, x) in zip(starts, mine)]
+        )
         sharpen = f"{UPSCALE_SHARPEN_FILTER}," if crop_w < 1080 else ""
         layers.append((
             f"crop={crop_w}:ih:x='{x_expr}':y=0,scale=1080:-2:flags=lanczos,{sharpen}setsar=1",

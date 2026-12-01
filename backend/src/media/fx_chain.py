@@ -54,7 +54,7 @@ from ..edit_fx.contracts import (
 )
 from ..edit_fx.warp import Warp, build_warp, identity_warp
 from .broll_overlay import broll_overlay_graph
-from .ffmpeg import NO_CHAPTERS, build_final_video_encode_args, select_audio_stream_index, short_side_scale_filter
+from .ffmpeg import NO_CHAPTERS, build_final_video_encode_args, ffmpeg_error_summary, select_audio_stream_index, short_side_scale_filter
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +73,7 @@ POLL_SECONDS = 0.1
 CANCEL_POLL_SECONDS = 0.5
 EXIT_GRACE_SECONDS = 10.0           # after P3 succeeds, how long P1/P2 get to notice the closed pipe and exit
 STDERR_TAIL_CHARS = 4000
+STDERR_HEAD_BYTES = 256 * 1024
 P2_STDERR_LINES = 200
 
 P2_EXIT_STDOUT_CLOSED = 4           # §4.4: "stdout closed early"; success when P3 already exited 0 (AR-m5)
@@ -559,6 +560,16 @@ def _tail(path: Path) -> str:
             return fh.read().decode("utf-8", "replace").strip()
     except OSError:
         return ""
+
+
+def _first_error(path: Path) -> str:
+    """The first ffmpeg error line near the top of a stage's stderr (the tail may only echo a long argument)."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(STDERR_HEAD_BYTES).decode("utf-8", "replace")
+    except OSError:
+        return ""
+    return ffmpeg_error_summary(head)
 
 
 # ----------------------------------------------------------------------------- the audio and analysis stages
@@ -1173,7 +1184,8 @@ def _failure(result: Callable[..., FxResult], error: str, stages: Sequence[_Stag
     else:
         stage = next((s for s in stages if s.name == name), None)
         if stage is not None and stage.stderr_path is not None:
-            detail = f"{error}: {_tail(stage.stderr_path)}"
+            first = _first_error(stage.stderr_path)
+            detail = f"{error}: {first} | {_tail(stage.stderr_path)}" if first else f"{error}: {_tail(stage.stderr_path)}"
     detail = detail[:STDERR_TAIL_CHARS]
     if error == "cancelled":
         logger.info("fx_chain_cancelled")

@@ -316,7 +316,7 @@ def test_zoomed_fit_graph_has_one_branch_per_size():
     windows = [(0.0, 6.0, 1344, 332), (6.0, 12.0, None, 0), (12.0, 20.0, 1344, 300)]
     graph = reframing.build_full_frame_filter(fit_windows=windows)
     assert "split=3[bgsrc][ft0][ft1]" in graph
-    assert "crop=1344:ih:x='if(lt(t\\,6.000)\\,332\\,300)'" in graph
+    assert "crop=1344:ih:x='if(isnan(t)\\,332\\,trunc(((1-gte(t\\,6.000))*332+gte(t\\,6.000)*300)/2)*2)'" in graph
     assert "between(t\\,6.000\\,12.000)" in graph
     assert graph.endswith("[vout]")
     compositor = reframing.build_vertical_compositor_filter(
