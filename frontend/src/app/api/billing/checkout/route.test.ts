@@ -624,6 +624,40 @@ describe("/api/billing/checkout", () => {
       );
     });
 
+    it("returns a plan change to the page it started from", async () => {
+      const stripe = stripeWithSubscription("price_pro");
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      await POST(
+        new Request("http://localhost/api/billing/checkout", {
+          method: "POST",
+          body: JSON.stringify({ plan: "scale", return_to: "/?resume=generation" }),
+        }),
+      );
+
+      const args = stripe.billingPortal.sessions.create.mock.calls[0][0];
+      expect(args.return_url).toBe("http://localhost:3107/?resume=generation");
+      expect(args.flow_data.after_completion.redirect.return_url).toBe(
+        "http://localhost:3107/?resume=generation&billing=upgraded",
+      );
+    });
+
+    it("returns a plan change to Settings by default and ignores outside addresses", async () => {
+      const stripe = stripeWithSubscription("price_pro");
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      await POST(
+        new Request("http://localhost/api/billing/checkout", {
+          method: "POST",
+          body: JSON.stringify({ plan: "scale", return_to: "//evil.example/" }),
+        }),
+      );
+
+      const args = stripe.billingPortal.sessions.create.mock.calls[0][0];
+      expect(args.return_url).toBe("http://localhost:3107/settings");
+      expect(args.flow_data.after_completion.redirect.return_url).toBe("http://localhost:3107/settings?billing=upgraded");
+    });
+
     it("rejects switching to the plan they already have", async () => {
       const stripe = stripeWithSubscription("price_scale");
       vi.mocked(getStripeClient).mockReturnValue(stripe as never);

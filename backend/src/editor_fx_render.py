@@ -849,12 +849,21 @@ def render_document_fx(document, ctx) -> dict:
         def chain(mode: str, req, *, head: str, head_label: str, inputs_args: list[str], ass: Path | None):
             check_cancel()
             temporary.unlink(missing_ok=True)
+            analysis_head = head
+            analysis_head_label = head_label
+            if inputs_args:
+                # Inline face/matte analysis runs on input 0 alone; strip B-roll inputs
+                # so ffmpeg never fails with "Invalid file index 1 in filtergraph".
+                analysis_head, analysis_head_label = _head_without_broll(
+                    document, segments, out_w=out_w, out_h=out_h, source_w=source_w, source_h=source_h
+                )
             return run_fx_chain(
                 input_path=Path(ctx.input_path), output_path=temporary, head=head, head_label=head_label,
                 out_w=out_w, out_h=out_h, broll_overlays=[], broll_inputs=inputs_args, subtitle_ass_path=ass,
                 fonts_dir=fonts_dir, request=req, mode=mode, voice_fragment=getattr(ctx, "voice_fragment", None),
                 scratch_dir=work, encode_args=encode_args, has_audio=has_audio,
                 should_cancel=should_cancel, on_progress=progress,
+                analysis_head=analysis_head, analysis_head_label=analysis_head_label,
             )
 
         head, head_label, head_inputs = ctx.head, ctx.head_label, broll_inputs

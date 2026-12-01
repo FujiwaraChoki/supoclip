@@ -762,9 +762,15 @@ class TaskRepository:
         limit: int = 50,
         *,
         team_id: Optional[str] = None,
+        offset: int = 0,
     ) -> List[Dict[str, Any]]:
-        """Get all tasks for a personal workspace or a team workspace."""
-        params: Dict[str, Any] = {"user_id": user_id, "team_id": team_id, "limit": limit}
+        """One page of a personal or team workspace's tasks, newest first."""
+        params: Dict[str, Any] = {
+            "user_id": user_id,
+            "team_id": team_id,
+            "limit": limit,
+            "offset": offset,
+        }
         where_clause = (
             "t.team_id = :team_id"
             if team_id
@@ -788,8 +794,8 @@ class TaskRepository:
                         LEFT JOIN sources s ON t.source_id = s.id
                         LEFT JOIN users u ON t.user_id = u.id
                         WHERE {where_clause}
-                        ORDER BY t.created_at DESC
-                        LIMIT :limit
+                        ORDER BY t.created_at DESC, t.id DESC
+                        LIMIT :limit OFFSET :offset
                     """),
                     params,
                 )
@@ -807,8 +813,8 @@ class TaskRepository:
                     FROM tasks t
                     LEFT JOIN sources s ON t.source_id = s.id
                     WHERE {fallback_where}
-                    ORDER BY t.created_at DESC
-                    LIMIT :limit
+                    ORDER BY t.created_at DESC, t.id DESC
+                    LIMIT :limit OFFSET :offset
                 """),
                 params,
             )
@@ -845,6 +851,29 @@ class TaskRepository:
             )
 
         return tasks
+
+    @staticmethod
+    async def count_user_tasks(
+        db: AsyncSession, user_id: str, *, team_id: Optional[str] = None
+    ) -> int:
+        """How many tasks the workspace that ``get_user_tasks`` pages through holds."""
+        params: Dict[str, Any] = {"user_id": user_id, "team_id": team_id}
+        where_clause = (
+            "team_id = :team_id" if team_id else "user_id = :user_id AND team_id IS NULL"
+        )
+        try:
+            async with db.begin_nested():
+                result = await db.execute(
+                    text(f"SELECT COUNT(*) FROM tasks WHERE {where_clause}"), params
+                )
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "42703":
+                raise
+            fallback_where = "team_id = :team_id" if team_id else "user_id = :user_id"
+            result = await db.execute(
+                text(f"SELECT COUNT(*) FROM tasks WHERE {fallback_where}"), params
+            )
+        return int(result.scalar_one())
 
     @staticmethod
     async def enable_sharing(

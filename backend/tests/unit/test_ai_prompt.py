@@ -127,6 +127,40 @@ def test_transcript_span_helpers_repair_near_miss_durations():
     assert _choose_repaired_bounds(spans, 0, 80) == (0, 36)
 
 
+def test_an_over_long_pick_is_shortened_to_a_line_that_ends_a_sentence():
+    spans = _parse_transcript_spans(
+        "\n".join(
+            [
+                "[00:00 - 00:12] The setup opens here and it is a full sentence.",
+                "[00:12 - 00:27] Then the claim is made and it lands right here.",
+                "[00:27 - 00:38] That is the proof of it.",
+                "[00:38 - 00:49] And the next thought starts but is still going when",
+                "[00:49 - 01:05] the count ran out, and it ends far too late.",
+                "[01:05 - 01:20] Something else entirely.",
+            ]
+        )
+    )
+
+    # start + 50s allows the line ending at 00:49, which stops inside a sentence.
+    assert _choose_repaired_bounds(spans, 0, 80) == (0, 38)
+
+
+def test_an_over_long_pick_keeps_its_length_when_only_an_early_line_ends_a_sentence():
+    spans = _parse_transcript_spans(
+        "\n".join(
+            [
+                "[00:00 - 00:16] One short sentence.",
+                "[00:16 - 00:33] then a very long thought that keeps on going without",
+                "[00:33 - 00:47] ever reaching its end before the clip must stop and",
+                "[00:47 - 01:30] it carries on for a long while after that.",
+            ]
+        )
+    )
+
+    # The sentence end at 00:16 is under the ideal minimum: the pick is not cut down to it.
+    assert _choose_repaired_bounds(spans, 0, 90) == (0, 47)
+
+
 def test_transcript_segment_normalizes_percent_relevance_score():
     segment = TranscriptSegment(
         start_time="00:00",

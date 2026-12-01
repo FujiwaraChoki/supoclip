@@ -2,6 +2,7 @@ import {
   activeWordIndex,
   captionGroups,
   captionAt,
+  captionKey,
   captionTransform,
   censoredMappedWords,
   documentNeedsFx,
@@ -9,6 +10,7 @@ import {
   hookRange,
   hookTitleSuppressed,
   outputSize,
+  replaceCaptionGroup,
   replaceWords,
   editDuration,
   textTransform,
@@ -28,7 +30,7 @@ import type { EmojiAtlas, FxCanvas, FxContext2D, FxImage } from "@/lib/fx/core/h
 import { rasterize } from "@/lib/fx/core/raster";
 import { renderFrame } from "@/lib/fx/core/render";
 import { prepareScene, type PreparedScene } from "@/lib/fx/core/scene";
-import { isFxTemplate, type ReactionCue } from "@/lib/fx/core/types";
+import { isFxTemplate, isListedFxTemplate, type ReactionCue } from "@/lib/fx/core/types";
 import { toOutput } from "@/lib/fx/core/warp";
 import { studioScene } from "@/lib/fx/studio-scene";
 
@@ -86,7 +88,21 @@ function setAssFont(ctx: CanvasRenderingContext2D, font: string, size: number) {
   return pixels;
 }
 
-export interface TextDraft { hookText?: string; captionWords?: CaptionWord[] }
+export interface TextDraft {
+  hookText?: string;
+  captionWords?: CaptionWord[];
+  /** Key of the caption group being edited, so a draft never bleeds onto another group. */
+  captionKey?: string;
+  /** Raw text and word IDs for applying a live draft onto FX-template renders. */
+  captionText?: string;
+  captionWordIds?: string[];
+}
+
+export function applyCaptionDraftToDoc(doc: EditDocument, draft?: TextDraft, duration?: number): EditDocument {
+  if (!draft?.captionWordIds?.length || draft.captionText === undefined) return doc;
+  const maxEnd = Math.max(duration ?? 0, ...doc.segments.map((s) => s.end), editDuration(doc), 0.1);
+  return replaceCaptionGroup(doc, draft.captionWordIds, draft.captionText, maxEnd);
+}
 
 function wrapCaptionWords(ctx: CanvasRenderingContext2D, words: CaptionWord[], uppercase: boolean | undefined, width: number) {
   const lines: CaptionWord[][] = [];
@@ -127,7 +143,14 @@ export function textEditorLayout(ctx: CanvasRenderingContext2D, doc: EditDocumen
 }
 
 export function prepareTextDraft(doc: EditDocument, time: number, layer: TextLayer, text: string): TextDraft {
-  if (layer === "captions") return { captionWords: replaceWords(captionAt(doc, time) ?? [], text, editDuration(doc)) };
+  if (layer === "captions") {
+    const group = captionAt(doc, time) ?? [];
+    return {
+      captionWords: replaceWords(group, text, editDuration(doc)),
+      ...(group.length ? { captionKey: captionKey(doc, group), captionWordIds: group.map((w) => w.id) } : {}),
+      captionText: text,
+    };
+  }
   return { hookText: text.trim().replace(/\s+/g, " ") };
 }
 export interface TextEditorLayout {
@@ -511,7 +534,9 @@ function drawFxFrame(ctx: CanvasRenderingContext2D, doc: EditDocument, sourceWid
     }
   }
   entry.current = {
-    doc, sourceWidth, sourceHeight, out, draw, broll, effects: effectsFilter(doc, width), reactions,
+    // renderFrame applies a canvas/out scale CTM before setting ctx.filter, so pass out.width
+    // here to avoid double-scaling effects.blur in the preview.
+    doc, sourceWidth, sourceHeight, out, draw, broll, effects: effectsFilter(doc, out.width), reactions,
     matte: fx.session?.matte ? fx.matte ?? null : null,
   };
   ctx.save();
@@ -578,7 +603,7 @@ export function drawEditorTextLayer(
   ctx.scale(width / out.width, height / out.height);
   // FX templates are drawn by fx-core with the picture; only legacy captions are a text layer.
   if (layer !== "hook" && doc.captions.enabled && !isFxTemplate(doc.captions.template))
-    drawCaptions(ctx, doc, out, time, look, draft?.captionWords);
+    drawCaptions(ctx, doc, out, time, look, draft);
   const hookDocument = draft?.hookText === undefined ? doc : { ...doc, hookTitle: draft.hookText };
   const hook = layer !== "captions" && !!hookDocument.hookTitle?.trim() && !hookTitleSuppressed(doc);
   if (hook && !documentNeedsFx(doc)) drawHookTitle(ctx, hookDocument, out, time, look);
@@ -586,7 +611,11 @@ export function drawEditorTextLayer(
   if (hook && documentNeedsFx(doc)) {
     // Dynamic edits: the card fx-core draws on the server (placed clear of faces and captions), from the same code.
     const prepared = editorFxScene(doc, looks, out.width, out.height, sourceWidth, sourceHeight, session);
-    rasterize(ctx as unknown as FxContext2D, hookOps(prepared, time, draft?.hookText), sceneMeasure(),
+    const fxHookText =
+      draft?.hookText !== undefined && doc.captions.uppercase && !isListedFxTemplate(doc.captions.template)
+        ? draft.hookText.toUpperCase()
+        : draft?.hookText;
+    rasterize(ctx as unknown as FxContext2D, hookOps(prepared, time, fxHookText), sceneMeasure(),
       [width / out.width, 0, 0, height / out.height, 0, 0]);
   }
 }
@@ -597,7 +626,7 @@ function drawCaptions(
   { width, height }: { width: number; height: number },
   time: number,
   look: ReturnType<typeof resolveLook>,
-  draftWords?: CaptionWord[],
+  draft?: TextDraft,
 ) {
   let groups = groupCache.get(doc);
   if (!groups) {
@@ -608,8 +637,10 @@ function drawCaptions(
   const original = groups.find(
     (group) => time >= group[0].start && time < group[group.length - 1].end,
   );
-  const group = draftWords ?? original;
-  if (!original || !group?.length) return;
+  if (!original) return;
+  const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
+  const group = draftMatches ? draft.captionWords : original;
+  if (!group?.length) return;
   const transform = captionTransform(doc, original);
   const style = doc.captions,
     size = Math.max(1, Math.round(((transform.size ?? style.size) * width * transform.scale) / 1080)),
@@ -627,8 +658,8 @@ function drawCaptions(
     boxPadding = Math.max(outline + 2, Math.floor(size / 5)),
     linePadding = Math.max(outline, Math.floor(size / 6)),
     centre = Math.round(height * (style.y + transform.y));
-  const t = time - group[0].start,
-    remaining = group[group.length - 1].end - time;
+  const t = time - original[0].start,
+    remaining = original[original.length - 1].end - time;
   let scale = 1,
     alpha = 1;
   if (karaoke && look.wordPop) scale = keyframes(t, [[0, 0.92], [0.14, 1]]);
@@ -668,8 +699,9 @@ function drawCaptions(
       const text = label(word.text),
         textWidth = ctx.measureText(text).width,
         isActive = word === active;
+      const pillColor = look.wordBoxColor ?? style.accent;
       if (isActive && look.wordBox) {
-        ctx.fillStyle = look.wordBoxColor ?? style.accent;
+        ctx.fillStyle = pillColor;
         ctx.beginPath();
         ctx.roundRect(
           x - boxPadding,
@@ -696,7 +728,7 @@ function drawCaptions(
         ctx.restore();
       }
       ctx.fillStyle = isActive
-        ? style.accent
+        ? (look.wordBox && pillColor.toLowerCase() === style.accent.toLowerCase() ? style.color : style.accent)
         : word.highlight
           ? look.emphasisColor
           : style.color;
@@ -828,10 +860,12 @@ export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument
     return { x: x - w / 2, y: top - pad, width: w, height: lines.length * px * 1.2 + pad * 2 };
   }
   if (isFxTemplate(doc.captions.template))
-    return doc.captions.enabled ? fxCaptionBounds(doc, width, height, time, looks) : null;
+    return doc.captions.enabled ? fxCaptionBounds(applyCaptionDraftToDoc(doc, draft), width, height, time, looks) : null;
   const original = captionAt(doc, time);
-  const group = draft?.captionWords ?? original;
-  if (!original || !group?.length || !doc.captions.enabled) return null;
+  if (!original || !doc.captions.enabled) return null;
+  const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
+  const group = draftMatches ? draft.captionWords : original;
+  if (!group?.length) return null;
   const transform = captionTransform(doc, original);
   const px = Math.max(1, Math.round((transform.size ?? doc.captions.size) * width * transform.scale / 1080));
   setAssFont(ctx, doc.captions.font, px);

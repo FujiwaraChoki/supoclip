@@ -518,7 +518,10 @@
     "cancel": "Pilih video lain",
     "label": "Bagian video yang akan dipotong",
     "upgradeTo": "Upgrade ke {plan} (sampai {minutes} menit per video)",
-    "checkoutFailed": "Checkout tidak terbuka. Coba lagi sebentar lagi."
+    "checkoutFailed": "Checkout tidak terbuka. Coba lagi sebentar lagi.",
+    "bodyUpgradeWhole": "{plan} menerima video hingga {nextMinutes} menit, jadi video ini bisa diproses utuh. Atau pilih bagian hingga {minutes} menit untuk dipotong dengan paketmu sekarang. Hanya bagian yang kamu pilih yang dihitung ke menitmu.",
+    "upgradeWhole": "Upgrade ke {plan} dan potong seluruh {runtime}",
+    "prorated": "Beralih ke {plan} dikenakan {amount} untuk sisa periode tagihan ini. Kamu mengonfirmasinya di halaman berikutnya."
   },
   "lengthErrors": {
     "durationUnavailable": {
@@ -528,11 +531,67 @@
     "tooLongNoRange": {
       "title": "Video ini melebihi batas {minutes} menit kamu",
       "body": "Video ini lebih panjang dari yang diizinkan paketmu, dan bagiannya tidak bisa dipilih di sini. Coba rekaman lengkapnya atau video yang lebih pendek. Tidak ada menit yang terpakai."
+    },
+    "thePlatform": "platformnya",
+    "live": {
+      "title": "Siaran ini masih live",
+      "body": "Siaran yang masih berjalan belum punya rekaman jadi untuk dipotong. Tempel tautannya lagi setelah selesai dan {platform} menyimpan rekamannya. Tidak ada menit yang terpakai."
+    },
+    "upcoming": {
+      "title": "Siaran ini belum dimulai",
+      "body": "Belum ada yang bisa dipotong sampai siarannya tayang. Tempel tautannya lagi setelah siaran selesai. Tidak ada menit yang terpakai."
+    },
+    "liveChannel": {
+      "title": "Itu kanal {platform}, bukan rekaman",
+      "body": "Tautan kanal memutar apa pun yang sedang live. Buka siaran sebelumnya di kanal itu, salin tautan yang kamu mau, lalu tempel di sini. Tidak ada menit yang terpakai.",
+      "open": "Buka siaran sebelumnya di {platform}"
+    },
+    "processing": {
+      "title": "{platform} masih memproses rekaman ini",
+      "body": "Siarannya sudah selesai, tapi rekamannya belum siap. Siaran panjang bisa butuh beberapa jam. Coba lagi setelah siap. Tidak ada menit yang terpakai."
     }
   },
   "askAgentInstead": "Tanya agen saja",
   "creatorTag": "Creator",
   "agentLapsed": "Obrolan Agent-mu tersimpan.",
   "agentTrialEnded": "Pesan Agent gratismu sudah habis.",
-  "agentBackWithCreator": "Lanjutkan dengan Creator"
+  "agentBackWithCreator": "Lanjutkan dengan Creator",
+  "livePanel": {
+    "title": "{channel} sedang live",
+    "elapsed": "sudah live {time}",
+    "windowLabel": "Klip terakhir",
+    "minutes": "{count, plural, other {# menit}}",
+    "hours": "{count, plural, other {# jam}}",
+    "wholeStream": "Semua sejauh ini",
+    "follow": "Terus klip sampai selesai",
+    "locked": "Mengklip livestream adalah bagian dari paket Creator.",
+    "seeCreator": "Lihat Creator",
+    "submitOnce": "Klip {duration} terakhir",
+    "submitAll": "Klip semua sejauh ini",
+    "submitFollow": "Mulai klip live",
+    "tooNew": "Stream ini baru mulai. Coba lagi sebentar lagi.",
+    "platforms": {
+      "youtube": "Stream YouTube ini",
+      "twitch": "Stream Twitch ini",
+      "kick": "Stream Kick ini"
+    },
+    "upsellBody": "{plan} memotong siaran saat masih live: 15 menit hingga 2 jam terakhir, atau terus memotong sampai siaran selesai.",
+    "upgradeLive": "Upgrade ke {plan} untuk memotong {channel} secara live",
+    "pastBroadcasts": "Atau potong siaran sebelumnya",
+    "prorated": "Beralih ke {plan} dikenakan {amount} untuk sisa periode tagihan ini. Kamu mengonfirmasinya di halaman berikutnya.",
+    "checkoutFailed": "Checkout tidak terbuka. Coba lagi sebentar lagi."
+  },
+  "liveHint": "Sedang live? Tempel tautan channel-mu untuk mengklipnya selagi live.",
+  "resume": {
+    "waitingTitle": "Menyelesaikan upgrade-mu…",
+    "waitingBody": "Ini butuh beberapa detik.",
+    "readyTitle": "Kamu sekarang di {plan}",
+    "readyLink": "Tautanmu sudah kembali di kotak. Tekan Buat untuk memotong seluruh {runtime}.",
+    "readyLinkNoRuntime": "Tautanmu sudah kembali di kotak. Tekan Buat untuk memotongnya.",
+    "readyUpload": "Tambahkan {file} lagi untuk memotong semuanya.",
+    "pendingTitle": "Upgrade-mu masih diproses",
+    "pendingBody": "Stripe belum mengonfirmasinya. Muat ulang halaman ini sebentar lagi.",
+    "dismiss": "Tutup",
+    "readyLive": "Tautan siaranmu sudah kembali di kotak. Pilih berapa banyak yang dipotong lalu tekan Buat."
+  }
 }

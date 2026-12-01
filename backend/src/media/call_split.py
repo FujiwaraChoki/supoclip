@@ -131,6 +131,41 @@ def find_seam(frames: np.ndarray) -> Optional[int]:
     return column + 1          # the first column of the right-hand picture
 
 
+def _chrome_edge(frames: np.ndarray, fraction: float) -> int:
+    """Depth of a docked panel from the first row. Rows may be transposed for a sidebar.
+
+    Look for a hard boundary across most of the pane, with a flat backing
+    colour behind icons or chat on one side and a changing picture on the other.
+    A floating HUD or a lower-third with no pane-wide edge stays in the picture.
+    """
+    depth = int(frames.shape[1] * fraction)
+    if depth < 3:
+        return 0
+    sample = frames[::max(1, len(frames) // 8)].astype(np.int16)
+    steps = np.abs(np.diff(sample[:, :depth + 1], axis=1))
+    candidates = np.flatnonzero(np.median((steps >= 14).mean(axis=2), axis=0) >= 0.72)
+    for index in reversed(candidates):
+        edge = int(index + 1)
+        if edge < 3:
+            continue
+        band = sample[:, :edge]
+        adjacent = sample[:, edge:edge + max(3, edge // 2)]
+        colour = np.median(band, axis=(1, 2), keepdims=True)
+        if (np.mean(np.abs(band - colour) < 12) >= 0.72
+                and np.mean(np.abs(np.diff(adjacent, axis=0)) > 8) >= 0.035):
+            return edge
+    return 0
+
+
+def chrome_bounds(frames: np.ndarray) -> Rect:
+    """Usable pane after excluding a docked taskbar or side chat."""
+    _, h, w = frames.shape
+    bottom = _chrome_edge(frames[:, ::-1], 0.14)
+    sides = frames[:, :h - bottom].transpose(0, 2, 1)
+    left, right = _chrome_edge(sides, 0.32), _chrome_edge(sides[:, ::-1], 0.32)
+    return left, 0, w - left - right, h - bottom
+
+
 def active_rect(frames: np.ndarray) -> Optional[Rect]:
     """The live part of a pane, (x, y, w, h) in the frames' pixels: dark and flat borders trimmed off.
 
@@ -140,7 +175,8 @@ def active_rect(frames: np.ndarray) -> Optional[Rect]:
     """
     if frames is None or len(frames) < 2:
         return None
-    stack = frames.astype(np.float32)
+    x_offset, _, usable_w, usable_h = chrome_bounds(frames)
+    stack = frames[:, :usable_h, x_offset:x_offset + usable_w].astype(np.float32)
     _count, h, w = stack.shape
     if h < 4 or w < 4:
         return None
@@ -163,7 +199,7 @@ def active_rect(frames: np.ndarray) -> Optional[Rect]:
     x0, x1 = int(keep_cols[0]), int(keep_cols[-1]) + 1
     if (x1 - x0) * (y1 - y0) < ACTIVE_MIN_SHARE * w * h:
         return None
-    return x0, y0, x1 - x0, y1 - y0
+    return x0 + x_offset, y0, x1 - x0, y1 - y0
 
 
 def _to_source(rect: Rect, offset_x: int, scale_x: float, scale_y: float, width: int, height: int) -> Rect:

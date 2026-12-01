@@ -261,6 +261,13 @@ async def dispatch_scheduled_social_posts(ctx: Dict[str, Any]) -> Dict[str, Any]
 UNLOCKS_PER_RUN = 50
 
 
+async def advance_live_sessions(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Cron: add the next part to every continuous live session that is due (live_sessions.py)."""
+    from ..live_sessions import advance_live_sessions as advance
+
+    return await advance()
+
+
 async def unlock_paid_previews(ctx: Dict[str, Any]) -> Dict[str, Any]:
     """Cron: unlock free previews whose owner asked to before checkout, once the plan is active.
 
@@ -395,7 +402,7 @@ async def on_worker_shutdown(ctx: Dict[str, Any]) -> None:
             pass
 
 
-from ..services.editor_service import prepare_editor, export_editor, combine_editor
+from ..services.editor_service import prepare_editor, export_editor, apply_editor_export, combine_editor
 from ..services.editor_fx_analysis import ANALYSIS_JOB_TIMEOUT_SECONDS, editor_fx_analysis
 from ..services.fx_clip_jobs import FX_CLIP_JOB_TIMEOUT_SECONDS, fx_clip_job
 from ..services.clip_export_service import (
@@ -431,6 +438,7 @@ class WorkerSettings:
         process_video_task,
         prepare_editor,
         export_editor,
+        apply_editor_export,
         combine_editor,
         # Studio face track and person matte (dynamic edits). Idempotent per media version, so a retry is safe.
         func(editor_fx_analysis, timeout=ANALYSIS_JOB_TIMEOUT_SECONDS, max_tries=2),

@@ -71,6 +71,7 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import Link from "next/link";
 import { ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
+import { LiveSessionPanel, type LiveSessionInfo, type LiveTaskInfo } from "@/components/app/live-session-panel";
 import { orderedParts, seriesPartTotal, SeriesView, unfinishedSeries } from "@/components/app/series-view";
 import { HeroClipView } from "@/components/app/hero-clip-view";
 import { LockedMomentTile, PreviewBanner, usePreviewUnlock } from "@/components/app/preview-locked";
@@ -137,6 +138,8 @@ interface Clip extends WorkflowClipFields {
   hook_title: string | null;
   /** Dynamic edits on this clip (only present when it has them): render level, caption timing, intensity, template. */
   fx_meta?: ClipFxMeta | null;
+  /** True when the clip has editor draft changes that haven't been saved back to the clip yet. */
+  has_unapplied_edits?: boolean;
 }
 
 type ClipFxMeta = { fx_level?: string | null; timing?: string | null; intensity?: string | null; template?: string | null };
@@ -221,6 +224,10 @@ interface TaskDetails extends WorkflowTaskFields {
   error_code?: string | null;
   /** Dynamic edits as stored (`tasks.edit_style`); null or absent when off. */
   edit_style?: unknown;
+  /** Clipped from a stream that was live at the time (live_source.py). */
+  live?: LiveTaskInfo | null;
+  /** The continuous live session this task is a part of, with its parts so far. */
+  live_session?: LiveSessionInfo | null;
 }
 
 // Params each note needs; a note missing one is not shown rather than shown half-filled.
@@ -881,7 +888,7 @@ export default function TaskPage() {
     : sortable && sortBy === "score"
       ? [...clips].sort((a, b) => (b.virality_score ?? 0) - (a.virality_score ?? 0) || a.clip_order - b.clip_order)
       : clips;
-  const focusedClip = focusIndex !== null ? sortedClips[focusIndex] : null;
+  const focusedClip = focusIndex !== null ? (sortedClips[focusIndex] ?? null) : null;
   const bestScore = SCORED.has(workflow) ? clips.reduce((best, clip) => Math.max(best, clip.virality_score || 0), 0) : 0;
   const totalSeconds = clips.reduce((sum, clip) => sum + (clip.duration || 0), 0);
   const partTotal = isSeries ? seriesPartTotal(plan, clips) : undefined;
@@ -940,6 +947,7 @@ export default function TaskPage() {
 
   const publishButton = (clip: Clip) => task?.status === "completed" && !renderingClip(clip) ? (
     <ClipPublishButton
+      key={clip.id}
       taskId={task.id}
       clip={clip}
       connections={socialConnections}
@@ -1040,6 +1048,12 @@ export default function TaskPage() {
                   {new Date(task.created_at).toLocaleString(intlLocale(locale), { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })}
                 </TooltipContent>
               </Tooltip>
+              {task.live && !task.live_session && (
+                <span className="flex items-center gap-1.5" data-testid="live-source">
+                  <span aria-hidden className="inline-flex size-1.5 rounded-full bg-red-500" />
+                  {task.live.channel ? t("liveFrom", { channel: task.live.channel }) : t("liveSource")}
+                </span>
+              )}
               {task.source_start_seconds != null && task.source_end_seconds != null && (
                 <span className="tabular-nums" data-testid="source-range">
                   {t("sourceRange", { start: formatClock(task.source_start_seconds), end: formatClock(task.source_end_seconds) })}
@@ -1096,9 +1110,15 @@ export default function TaskPage() {
                   <span className="max-sm:sr-only">{shareState === "copying" ? t("creatingLink") : shareState === "copied" ? t("linkCopied") : t("copyShare")}</span>
                 </Button>
                 {!lockedPreview && (
-                  <Button size="sm" asChild>
-                    <Link href={`/tasks/${task.id}/edit`}><Clapperboard className="size-4" />{t("openEditor")}</Link>
-                  </Button>
+                  clipJobActive ? (
+                    <Button size="sm" disabled>
+                      <Clapperboard className="size-4" />{t("openEditor")}
+                    </Button>
+                  ) : (
+                    <Button size="sm" asChild>
+                      <Link href={`/tasks/${task.id}/edit`}><Clapperboard className="size-4" />{t("openEditor")}</Link>
+                    </Button>
+                  )
                 )}
               </>
             )}
@@ -1157,6 +1177,10 @@ export default function TaskPage() {
               {clipJob.progress > 0 && <span className="tabular-nums text-muted-foreground">{Math.round(clipJob.progress * 100)}%</span>}
             </div>
           )
+        )}
+
+        {task?.live_session && (
+          <LiveSessionPanel taskId={task.id} session={task.live_session} readOnly={readOnly} />
         )}
 
         {isActive && task ? (
