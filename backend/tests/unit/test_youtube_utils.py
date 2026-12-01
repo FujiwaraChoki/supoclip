@@ -308,6 +308,7 @@ def test_fetch_video_info_with_youtube_data_api_normalizes_response(monkeypatch)
             "fps": None,
             "filesize": None,
             "age_restricted": False,
+            "live_status": None,
         }
     finally:
         set_config_override(None)

@@ -103,3 +103,38 @@ it("polls while a generation is processing and keeps the list when a refresh fai
     vi.useRealTimers();
   }
 });
+
+it("loads older generations past the first page with Load more", async () => {
+  const [oldest, middle, newest] = tasks;
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const offset = new URL(String(input), "http://localhost").searchParams.get("offset");
+    return Promise.resolve(offset === "2"
+      ? Response.json({ tasks: [oldest], total: 1, total_count: 3, offset: 2, has_more: false, next_offset: null })
+      : Response.json({ tasks: [newest, middle], total: 2, total_count: 3, offset: 0, has_more: true, next_offset: 2 }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<ListPage />);
+
+  expect(await screen.findByRole("link", { name: /Podcast \(recut\)/ })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /^Podcast\b(?! \()/ })).not.toBeInTheDocument();
+  expect(screen.getByText("Showing 2 of 3")).toBeInTheDocument();
+  expect(screen.getByText(/^3 generations/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+  expect(await screen.findByText("Showing 3 of 3")).toBeInTheDocument();
+  const links = screen.getAllByRole("link")
+    .map((link) => link.getAttribute("href"))
+    .filter((href) => href?.startsWith("/tasks/"));
+  expect(links).toEqual(["/tasks/new-cut", "/tasks/standup", "/tasks/old-cut"]);
+  expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain("offset=2");
+});
+
+it("hides Load more when the whole library fits on one page", async () => {
+  render(<ListPage />);
+
+  expect(await screen.findByRole("link", { name: /Podcast \(recut\)/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument();
+});

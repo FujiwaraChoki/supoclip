@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 
 from .clip_source_map import save_clip_broll, save_clip_caption_settings, save_clip_vertical_layout
+from .media import framing_report
 from .media.common import (
     Any,
     Dict,
@@ -455,6 +456,13 @@ def create_optimized_clip(
                 except Exception as exc:
                     logger.warning("Vertical layout planning failed: %s", exc)
                     caption_y = None
+            if layout_report is not None and reframe_format == "vertical_fit":
+                from .media.reframing import build_full_frame_filter
+                vertical_plan = (build_full_frame_filter(), "complex")
+                plan_report["kind"] = "fit"
+                plan_report["foregrounds"] = [framing_report.foreground(
+                    0, ffprobe_duration(source_clip_path), "fit", "explicit_fit",
+                    1080 * src_h / max(1, src_w), [0, 0, src_w, src_h])]
             if layout_report is not None and caption_y is not None:
                 layout_report["caption_y"] = caption_y
             if layout_report is not None and vertical_plan is not None:
@@ -472,6 +480,8 @@ def create_optimized_clip(
                         **({"segments": plan_report["interview_segments"]}
                            if plan_report.get("interview_segments") else {}),
                     }
+                    layout = layout_report["vertical_layout"]
+                    layout["framing"] = framing_report.for_plan(plan_report, layout["duration"], reframe_format)
                 except Exception as exc:
                     logger.warning("Could not record the vertical layout for the editor: %s", exc)
 
@@ -592,6 +602,7 @@ def create_optimized_clip(
                 if not framed_ok:
                     raise RuntimeError("ffmpeg reframe render failed")
                 shutil.move(str(final_clip_path), str(output_path))
+                framing_report.log_render(layout_report)
                 logger.info(f"Successfully created clip with ffmpeg: {output_path}")
                 return True
 
@@ -640,6 +651,7 @@ def create_optimized_clip(
                 raise RuntimeError("ffmpeg reframe render failed")
 
             shutil.move(str(final_clip_path), str(output_path))
+            framing_report.log_render(layout_report)
             logger.info(f"Successfully created clip with ffmpeg: {output_path}")
             return True
 
@@ -1343,6 +1355,7 @@ def _render_fx_ladder(
                         "kind": rebuilt_report.get("kind") or report["vertical_layout"].get("kind"),
                         "video_filter": video_filter,
                         "mode": legacy_mode,
+                        "framing": framing_report.for_plan(rebuilt_report, report["vertical_layout"]["duration"], reframe_format),
                     }
             except Exception as exc:  # noqa: BLE001 - keep the FX-path plan (no Ken Burns) if replanning fails
                 logger.warning("Could not rebuild the Ken Burns layout for the legacy render: %s", exc)

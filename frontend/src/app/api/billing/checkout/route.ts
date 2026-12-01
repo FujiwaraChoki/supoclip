@@ -154,6 +154,7 @@ export async function POST(request: Request) {
         subscriptionId: user.stripe_subscription_id,
         priceId,
         appUrl,
+        returnPath,
       });
       if (planChange.ok) trackCheckout("plan_change");
       return planChange;
@@ -196,6 +197,7 @@ export async function POST(request: Request) {
           subscriptionId: existing.id,
           priceId,
           appUrl,
+          returnPath,
         });
         if (planChange.ok) trackCheckout("plan_change");
         return planChange;
@@ -310,7 +312,8 @@ async function createPlanChangeSession(
     subscriptionId,
     priceId,
     appUrl,
-  }: { customerId: string; subscriptionId: string; priceId: string; appUrl: string }
+    returnPath,
+  }: { customerId: string; subscriptionId: string; priceId: string; appUrl: string; returnPath: string }
 ) {
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
   const item = subscription.items.data[0];
@@ -321,7 +324,8 @@ async function createPlanChangeSession(
     return NextResponse.json({ error: "You're already on this plan" }, { status: 409 });
   }
 
-  const returnUrl = `${appUrl}/settings`;
+  // Back to where the change started (an over-the-limit video on Home), Settings by default.
+  const returnUrl = `${appUrl}${returnPath}`;
   try {
     const portalSession = await stripe.billingPortal.sessions.create({
       ...accountPortalConfiguration(),
@@ -335,7 +339,7 @@ async function createPlanChangeSession(
         },
         after_completion: {
           type: "redirect",
-          redirect: { return_url: `${appUrl}/settings?billing=upgraded` },
+          redirect: { return_url: `${appUrl}${withQuery(returnPath, "billing", "upgraded")}` },
         },
       },
     });

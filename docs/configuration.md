@@ -22,6 +22,26 @@ The Apify runs use small memory limits and charge caps. The final Kick provider 
 a complete 720p file and is therefore intentionally last; its size cap is duration-based,
 at least 100 MB, and never exceeds `APIFY_KICK_MAX_VIDEO_SIZE_MB`.
 
+## Live clipping
+
+Creator and Team accounts can clip a stream that is still live (YouTube, Twitch, Kick):
+the newest part now, or continuously until it ends. It is off until the `live_clipping`
+feature flag is on for the platform (admins bypass it). Design, costs and the rollout
+checklist: `docs/live-clipping.md`.
+
+```env
+LIVE_CLIPPING_PLATFORMS=youtube,twitch,kick   # drop one to refuse its live links
+LIVE_PREFER_DIRECT=true                       # in-progress Twitch/Kick VODs try direct before the proxy
+LIVE_FOLLOW_INTERVAL_SECONDS=1800             # continuous: one part per interval (minimum 600)
+LIVE_FOLLOW_OVERLAP_SECONDS=90                # each part re-reads this much of the last one
+LIVE_FOLLOW_MAX_HOURS=12                      # a session stops after this much stream
+```
+
+YouTube live parts read the live DVR through `YOUTUBE_PROXY_URL` (or directly when no
+proxy is set, for a self-hosted machine on a residential connection). The YouTube Data
+API key (`YOUTUBE_DATA_API_KEY` or `GOOGLE_API_KEY`, when it has the YouTube Data API
+enabled) answers "is it still live?" without proxy traffic.
+
 Task creation runs a metadata preflight with one overall 30-second deadline: `yt-dlp`
 through the proxy, then direct, then (only if both fail) the cheap metadata actor
 (`apify_twitch` or `apify_kick_hls`). The full-video Kick actor never runs during
@@ -80,7 +100,7 @@ In most cases, edit `.env` and then rebuild or restart the stack.
 | Variable | Required | Purpose |
 |---|---|---|
 | `LLM` | Yes | Selects the provider and model, for example `google-gla:gemini-3-flash-preview` |
-| `OPENAI_API_KEY` | If using OpenAI | Required for `openai:*` models |
+| `OPENAI_API_KEY` | If using OpenAI | Required for `openai:*` and `openai-responses:*` models. Use `openai-responses:<model>` for models that support structured output via the OpenAI Responses API. |
 | `GOOGLE_API_KEY` | If using Google | Required for `google-gla:*` models |
 | `ANTHROPIC_API_KEY` | If using Anthropic | Required for `anthropic:*` models |
 | `OPENROUTER_API_KEY` | If using OpenRouter | Required for `openrouter:*` models (see [OpenRouter analysis](openrouter-analysis.md)) |
@@ -164,10 +184,10 @@ These settings affect clip generation speed, throughput, and defaults.
 | `WHISPER_MODEL_SIZE` | `medium` in `.env.example` | Whisper model size when Whisper is used locally |
 | `QUEUED_TASK_TIMEOUT_SECONDS` | `180` | Marks stale queued tasks as failed instead of leaving them stuck forever |
 | `CLIP_EDGE_REVIEW` | `true` | After clips are picked, one small model call per clip (`CLIP_EDGE_LLM`) checks where it opens and closes and may move an edge by a few sentences; code validates every move. `false` keeps the rule-based sentence edges only |
-| `CLIP_EDGE_LLM` | Claude Sonnet 5.5 when `ANTHROPIC_API_KEY` is set, else `RERANK_LLM`, else `LLM` | The model for the edge review. A few hundred tokens per clip, so the strongest model is cheap here, and it is the call that decides whether a clip stands on its own |
+| `CLIP_EDGE_LLM` | `RERANK_LLM`, or `LLM` when reranking has no override | Override the model that reviews where clips open and close |
 | `CLIP_EDGE_LISTEN` | `auto` | The bundled Whisper listens to the four seconds on either side of each cut and corrects word times and a misplaced full stop the transcript has wrong there, so a clip does not end on the first word of the next sentence or lose the start of its first word (`media/edge_listen.py`). Every correction must be confirmed by the audio itself. `auto`: only when the model file is already on the machine (the backend image bakes it in); `on`: load it, downloading if needed; `off`. About 2.5 s of CPU per cut with the default model, and about 1 GB of memory in each process that renders (the model stays loaded). Corrections are held in the process that found them and found again by any other that needs them; nothing is written to the shared transcript |
 | `CLIP_EDGE_LISTEN_MODEL` | `small` | Whisper model for that check (`base` is three times faster and less accurate). Build the image with `--build-arg EDGE_LISTEN_MODEL=<name>` to bake a different one, or empty to leave it out. With `auto`, a model named here that is not the one in the image means the check stays off |
-| `VIDEO_JOB_USER_CONCURRENCY` | `1` | Long video renders one account may run at once. Extra videos from that account wait without taking a worker slot. `1` is the default because a render can occupy a slot for hours; set `2` to allow two at once |
+| `VIDEO_JOB_USER_CONCURRENCY` | `1` | Long video renders one account may run at once. Extra videos from that account wait without taking a worker slot. `1` is the default because a render can occupy a slot for hours; hosted deployments set `3` |
 | `CLIP_RENDER_CONCURRENCY` | `2` | How many clips of a single task render in parallel on one worker (`1`–`8`), while still saving clips in deterministic order |
 | `FINAL_VIDEO_PRESET` | `veryfast` | `libx264` preset for final rendered clips |
 | `INTERMEDIATE_VIDEO_PRESET` | `ultrafast` | `libx264` preset for temporary intermediate cuts (deleted after the final pass) |
@@ -331,7 +351,7 @@ These determine whether the app behaves like an open self-hosted product or a mo
 | `TEAM_EXTRA_SEAT_MINUTE_LIMIT` | `900` | Extra pooled minutes per month added for each seat above `TEAM_PLAN_INCLUDED_SEATS` (+15 hours) |
 | `TEAM_PLAN_AI_EDIT_LIMIT` | `300` | Hosted-mode Team pooled AI edits per month |
 | `TEAM_YOUTUBE_MAX_VIDEO_DURATION` | `10800` | Maximum length of one video (any source) in seconds for Team workspaces (180 minutes; hosted mode only) |
-| `VIDEO_JOB_TEAM_CONCURRENCY` | `3` | Maximum simultaneous video jobs running for a single team workspace |
+| `VIDEO_JOB_TEAM_CONCURRENCY` | `4` | Maximum simultaneous video jobs running for a single team workspace |
 | `NEXT_PUBLIC_PRO_PRICE_MONTHLY` | `9.99` | Frontend display price for the Pro plan |
 | `NEXT_PUBLIC_SCALE_PRICE_MONTHLY` | `24.99` | Frontend display price for the Creator plan |
 | `NEXT_PUBLIC_PRO_PRICE_ANNUAL` | `99.90` | Frontend display price for a year of Pro |
@@ -350,6 +370,7 @@ These determine whether the app behaves like an open self-hosted product or a mo
 | `NEXT_PUBLIC_TEAM_YOUTUBE_MAX_MINUTES` | `180` | Frontend display max YouTube video length (minutes) for Team |
 | `NEXT_PUBLIC_TEAM_AI_EDIT_LIMIT` | `300` | Frontend display pooled monthly AI edits for Team |
 | `NEXT_PUBLIC_SOCIAL_PUBLISHING` | `soon` | How Creator's scheduled posting appears on pricing pages: `soon` ("Coming soon" tag, YouTube and TikTok), `live`, or `off` |
+| `NEXT_PUBLIC_LIVE_CLIPPING` | `off` | `on` lists "Clip streams while they're live" among Creator's features (set it when the `live_clipping` flag is on for everyone) |
 
 Plans are metered in minutes of source video. A video's full length, rounded up
 to the minute, is charged when the task is created (YouTube length comes from

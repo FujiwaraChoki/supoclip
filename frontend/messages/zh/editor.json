@@ -264,7 +264,13 @@
       "reaction": "反应 GIF 在服务器上渲染。请使用后台导出。",
       "behind": "人物身后的文字在服务器上渲染。请使用后台导出。"
     },
-    "editAudio": "音效和音乐"
+    "editAudio": "音效和音乐",
+    "applyToClip": "将更改保存到片段",
+    "applyToClipHint": "更新用于发布和下载的片段视频。",
+    "saveToClip": "保存到片段",
+    "savingToClip": "正在保存…",
+    "savedToClip": "已保存到片段",
+    "clipSaved": "片段已更新，可直接发布"
   },
   "workspace": {
     "keepLocal": "草稿保留在本地。切换片段前请先保存。",
@@ -309,7 +315,13 @@
     "loadSaved": "加载已保存的版本",
     "switchClip": "切换剪辑",
     "clipOf": "共 {count} 个",
-    "more": "更多"
+    "more": "更多",
+    "saveClip": "保存片段",
+    "savingClip": "正在保存片段…",
+    "savingClipProgress": "正在保存片段 {progress}%",
+    "clipSaved": "片段已保存，可直接发布",
+    "clipUpToDate": "片段已保存",
+    "saveBeforeLeave": "无法保存草稿。再次点击返回以强制离开。"
   },
   "shortcuts": {
     "playPause": "播放 / 暂停",

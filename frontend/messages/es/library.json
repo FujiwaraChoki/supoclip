@@ -65,6 +65,10 @@
   "signInBody": "Necesitas iniciar sesión para ver tus generaciones.",
   "signIn": "Iniciar sesión",
   "loadError": "No se pudieron cargar las tareas",
+  "loadMore": "Cargar más",
+  "loadingMore": "Cargando…",
+  "showing": "Mostrando {shown} de {total}",
+  "loadMoreError": "No se pudieron cargar más generaciones. Inténtalo de nuevo.",
   "refreshError": "La acción en lote terminó, pero no se pudo actualizar la lista.",
   "cancel": {
     "empty": "No hay generaciones activas en la selección para cancelar.",

@@ -264,7 +264,13 @@
       "reaction": "Reaktions-GIFs werden auf dem Server gerendert. Nutze den Hintergrund-Export.",
       "behind": "Text hinter der Person wird auf dem Server gerendert. Nutze den Hintergrund-Export."
     },
-    "editAudio": "Soundeffekte und Musik"
+    "editAudio": "Soundeffekte und Musik",
+    "applyToClip": "Änderungen im Clip speichern",
+    "applyToClipHint": "Aktualisiert das Clip-Video für Veröffentlichungen und Downloads.",
+    "saveToClip": "Im Clip speichern",
+    "savingToClip": "Wird gespeichert…",
+    "savedToClip": "Im Clip gespeichert",
+    "clipSaved": "Clip aktualisiert — bereit zum Veröffentlichen"
   },
   "workspace": {
     "keepLocal": "Dein Entwurf bleibt lokal. Speichere ihn, bevor du den Clip wechselst.",
@@ -309,7 +315,13 @@
     "loadSaved": "Gespeicherte Version laden",
     "switchClip": "Clip wechseln",
     "clipOf": "von {count}",
-    "more": "Mehr"
+    "more": "Mehr",
+    "saveClip": "Clip speichern",
+    "savingClip": "Clip wird gespeichert…",
+    "savingClipProgress": "Clip wird gespeichert {progress} %",
+    "clipSaved": "Clip gespeichert — bereit zum Veröffentlichen",
+    "clipUpToDate": "Clip gespeichert",
+    "saveBeforeLeave": "Dein Entwurf konnte nicht gespeichert werden. Klicke erneut auf Zurück, um trotzdem zu verlassen."
   },
   "shortcuts": {
     "playPause": "Wiedergabe / Pause",

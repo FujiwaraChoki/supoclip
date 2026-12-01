@@ -95,6 +95,26 @@ class Config:
         )
         self.twitch_download_providers = os.getenv("TWITCH_DOWNLOAD_PROVIDERS", "proxy,direct,apify_twitch").strip()
         self.kick_download_providers = os.getenv("KICK_DOWNLOAD_PROVIDERS", "proxy,direct_retry,apify_kick_hls,apify_kick_mp4").strip()
+        # Live clipping (live_source.py, docs/live-clipping.md). A live part of a
+        # Twitch/Kick stream reads its in-progress VOD; YouTube reads the live DVR.
+        self.live_clipping_platforms = {
+            item.strip().lower()
+            for item in os.getenv("LIVE_CLIPPING_PLATFORMS", "youtube,twitch,kick").split(",")
+            if item.strip()
+        }
+        # Media of an in-progress Twitch/Kick VOD tries the server's own IP before the
+        # residential proxy: their CDNs serve datacenter IPs, and proxy bytes cost money.
+        self.live_prefer_direct = self._get_bool_env("LIVE_PREFER_DIRECT", True)
+        # Continuous clipping: one part of the stream every LIVE_FOLLOW_INTERVAL_SECONDS,
+        # overlapping the previous part by LIVE_FOLLOW_OVERLAP_SECONDS. A session stops
+        # after LIVE_FOLLOW_MAX_HOURS of stream, or when the account runs out of minutes.
+        self.live_follow_interval_seconds = max(
+            600, self._get_int_env("LIVE_FOLLOW_INTERVAL_SECONDS", 1800)
+        )
+        self.live_follow_overlap_seconds = max(
+            0, min(300, self._get_int_env("LIVE_FOLLOW_OVERLAP_SECONDS", 90))
+        )
+        self.live_follow_max_hours = max(1, self._get_int_env("LIVE_FOLLOW_MAX_HOURS", 12))
         self.apify_twitch_actor = os.getenv("APIFY_TWITCH_ACTOR", "abotapi/twitch-scraper").strip()
         self.apify_kick_hls_actor = os.getenv("APIFY_KICK_HLS_ACTOR", "hipersoft/kick-downloader").strip()
         self.apify_kick_mp4_actor = os.getenv("APIFY_KICK_MP4_ACTOR", "parsebird/kick-video-downloader").strip()
@@ -225,13 +245,13 @@ class Config:
         # One account can hold at most this many video renders at once. The
         # worker has a handful of CPU slots, and one render can run for hours,
         # so the default is 1: a second video from the same account waits
-        # instead of taking another slot. Raise it (for example to 2) to let
-        # an account render two videos at the same time.
+        # instead of taking another slot. Raise it (for example to 3) to let
+        # an account render that many videos at the same time.
         self.video_job_user_concurrency = max(
             1, self._get_int_env("VIDEO_JOB_USER_CONCURRENCY", 1)
         )
         self.video_job_team_concurrency = max(
-            1, self._get_int_env("VIDEO_JOB_TEAM_CONCURRENCY", 3)
+            1, self._get_int_env("VIDEO_JOB_TEAM_CONCURRENCY", 4)
         )
         # How many clips of one task render concurrently on a worker. Keeping this
         # modest (default 2) cuts per-task wait time without oversubscribing multi-job workers.
@@ -423,12 +443,7 @@ class Config:
         # (an answer without its question, "he" with nobody named, a setup without its payoff) and may move
         # an edge by a few sentences. Code validates every move. Off keeps the rule-based edges only.
         self.clip_edge_review = self._get_bool_env("CLIP_EDGE_REVIEW", True)
-        # The model for that check. A few hundred tokens per clip, so the strongest model is cheap here and
-        # it is the one that decides whether a clip stands on its own: Claude Sonnet when an Anthropic key is
-        # set, else the rerank model, else LLM.
-        self.clip_edge_llm = self._get_optional_env("CLIP_EDGE_LLM") or (
-            "anthropic:claude-sonnet-5-5" if self.anthropic_api_key else None
-        )
+        self.clip_edge_llm = self._get_optional_env("CLIP_EDGE_LLM") or self.rerank_llm
         # The local speech recogniser listens to the few seconds around each cut and corrects word times and
         # sentence ends the transcript has wrong there (media/edge_listen.py). auto: only when the model
         # file is already on the machine (the image bakes it in); on: load it, downloading if needed; off.

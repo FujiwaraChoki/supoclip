@@ -26,11 +26,15 @@ export interface BillingSummary {
   legacy_hd?: boolean;
   billing_interval?: "month" | "year";
   can_schedule_posts?: boolean;
+  /** Creator and Team (and self-hosted): clip streams while they are live. */
+  can_clip_live?: boolean;
   can_create_task: boolean;
   upgrade_required: boolean;
   reason: string | null;
   max_youtube_duration_seconds?: number | null;
   max_upload_duration_seconds?: number | null;
+  /** Each paid plan's per-video cap in seconds, from the server (preferred over the build-time copy). */
+  plan_max_duration_seconds?: Partial<Record<"pro" | "scale", number>> | null;
   /** Configured upload size cap in bytes. */
   max_upload_bytes?: number;
   /** Workspace scope ("personal" or "team") and team metadata when active. */

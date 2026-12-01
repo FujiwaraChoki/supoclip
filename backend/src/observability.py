@@ -133,6 +133,11 @@ class JsonLogFormatter(logging.Formatter):
         # YouTube download attempts. These names are stable so Axiom can sum
         # bytes per provider. Proxy URLs are never attached to the record.
         for key in (
+            "framing_output_format",
+            "framing_revision",
+            "framing_gaming_mode",
+            "framing_tiny_seconds",
+            "framing_tiny_by_reason",
             "youtube_provider",
             "youtube_video_id",
             "youtube_download_kind",

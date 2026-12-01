@@ -65,6 +65,10 @@
   "signInBody": "You need to be signed in to view your generations.",
   "signIn": "Sign In",
   "loadError": "Failed to load tasks",
+  "loadMore": "Load more",
+  "loadingMore": "Loading…",
+  "showing": "Showing {shown} of {total}",
+  "loadMoreError": "Couldn't load more generations. Try again.",
   "refreshError": "The batch action finished, but the list could not be refreshed.",
   "cancel": {
     "empty": "No active generations in selection to cancel.",
