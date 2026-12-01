@@ -444,6 +444,26 @@
       }
     }
   },
+  "live": {
+    "heroPill": "Now clipping live streams",
+    "eyebrow": "Live clipping",
+    "title": "Clip your stream while it's still live.",
+    "body": "Paste your channel link mid-stream. SupoClip finds the best moments in what has aired so far, so your clips are ready before you go offline.",
+    "points": {
+      "newest": "Clips the newest part of the stream: the last 15 minutes to 2 hours, or everything so far",
+      "follow": "Turn on keep clipping and a new batch of clips arrives every 30 minutes until the stream ends",
+      "platforms": "Works with live streams on YouTube, Twitch and Kick",
+      "plan": "Included in {plan}. Only the minutes you clip are used"
+    },
+    "stage": {
+      "live": "Live",
+      "finding": "Finding moments",
+      "found": "Clip found",
+      "clipsSoFar": "Clips so far",
+      "pause": "Pause the live clipping animation",
+      "play": "Play the live clipping animation"
+    }
+  },
   "publish": {
     "eyebrow": "Publishing & scheduling",
     "title": "Schedule a week of clips in one sitting",

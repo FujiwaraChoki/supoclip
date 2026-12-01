@@ -444,6 +444,26 @@
       }
     }
   },
+  "live": {
+    "heroPill": "Ya recortamos directos",
+    "eyebrow": "Recorte en directo",
+    "title": "Recorta tu directo mientras sigue en el aire.",
+    "body": "Pega el enlace de tu canal en pleno directo. SupoClip encuentra los mejores momentos de lo emitido hasta ahora, así tus clips están listos antes de que termines.",
+    "points": {
+      "newest": "Recorta la parte más reciente del directo: de los últimos 15 minutos a 2 horas, o todo lo emitido",
+      "follow": "Activa «Seguir recortando» y cada 30 minutos llega una nueva tanda de clips hasta que acabe el directo",
+      "platforms": "Funciona con directos de YouTube, Twitch y Kick",
+      "plan": "Incluido en {plan}. Solo se usan los minutos que recortas"
+    },
+    "stage": {
+      "live": "En directo",
+      "finding": "Buscando momentos",
+      "found": "Clip encontrado",
+      "clipsSoFar": "Clips hasta ahora",
+      "pause": "Pausar la animación del recorte en directo",
+      "play": "Reproducir la animación del recorte en directo"
+    }
+  },
   "publish": {
     "eyebrow": "Publicación y calendario",
     "title": "Programa una semana de clips en una sola sentada",

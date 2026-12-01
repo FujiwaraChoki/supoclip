@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-01
 
+- **New:** The landing page shows live stream clipping: a "Now clipping live streams" pill in the hero and a new section with an animation of a stream being clipped while it is live, in every landing language. ([#630](https://github.com/FujiwaraChoki/supoclip/pull/630))
 - **Improved:** The verification, password reset and API key emails now say they are automatic, show one clear button with a plain link, state how long the link is valid, and say where to get help, so people stop replying to them. ([#611](https://github.com/FujiwaraChoki/supoclip/pull/611))
 
 ## 2026-11-30

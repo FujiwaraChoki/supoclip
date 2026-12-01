@@ -444,6 +444,26 @@
       }
     }
   },
+  "live": {
+    "heroPill": "Agora cortamos lives",
+    "eyebrow": "Corte ao vivo",
+    "title": "Corte sua live enquanto ela ainda está no ar.",
+    "body": "Cole o link do seu canal no meio da live. O SupoClip encontra os melhores momentos do que já foi transmitido, e seus clipes ficam prontos antes de você encerrar.",
+    "points": {
+      "newest": "Corta a parte mais recente da live: dos últimos 15 minutos a 2 horas, ou tudo até agora",
+      "follow": "Ative “Continuar cortando” e um novo lote de clipes chega a cada 30 minutos até a live acabar",
+      "platforms": "Funciona com lives no YouTube, na Twitch e na Kick",
+      "plan": "Incluído no {plan}. Só contam os minutos que você corta"
+    },
+    "stage": {
+      "live": "Ao vivo",
+      "finding": "Buscando momentos",
+      "found": "Clipe encontrado",
+      "clipsSoFar": "Clipes até agora",
+      "pause": "Pausar a animação do corte ao vivo",
+      "play": "Reproduzir a animação do corte ao vivo"
+    }
+  },
   "publish": {
     "eyebrow": "Publicação e agendamento",
     "title": "Agende uma semana de clipes de uma só vez",
