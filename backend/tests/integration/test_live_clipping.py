@@ -316,3 +316,130 @@ async def test_with_the_flag_off_a_pasted_channel_points_at_its_recordings(clien
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "SOURCE_IS_LIVE"
     assert response.json()["detail"]["videos_url"] == f"{CHANNEL}/videos"
+
+
+async def _due_now(db, session_id: str) -> None:
+    await db.execute(
+        text("UPDATE live_sessions SET next_check_at = NOW(), claimed_until = NULL WHERE id = :id"), {"id": session_id},
+    )
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_part_an_interrupted_run_made_is_picked_up_not_refused(client, db_session, live_user, monkeypatch, initialized_database):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    maker = async_sessionmaker(initialized_database, class_=AsyncSession, expire_on_commit=False)
+    _resolve(monkeypatch, _stream(5400.0))
+    started = await client.post(
+        "/tasks/", json={"source": {"url": CHANNEL, "live": {"window_seconds": 1800, "follow": True}}},
+        headers=headers_for(live_user["id"]),
+    )
+    session_id = started.json()["live_session_id"]
+
+    # Part 2's task is created, then the run dies before the session records it.
+    await _due_now(db_session, session_id)
+    _resolve(monkeypatch, _stream(5400.0 + 1860))
+    record_part = live_sessions._record_part
+    monkeypatch.setattr(live_sessions, "_record_part", AsyncMock(side_effect=RuntimeError("cron cancelled")))
+    assert await live_sessions.advance_live_sessions(maker) == {"due": 1, "retry": 1}
+    tasks = (await db_session.execute(
+        text("SELECT id FROM tasks WHERE user_id = :u ORDER BY created_at"), {"u": live_user["id"]},
+    )).scalars().all()
+    assert len(tasks) == 2
+
+    # The next run sees a later live edge, so its request differs. It takes the part already made.
+    monkeypatch.setattr(live_sessions, "_record_part", record_part)
+    await _due_now(db_session, session_id)
+    _resolve(monkeypatch, _stream(5400.0 + 1920))
+    assert await live_sessions.advance_live_sessions(maker) == {"due": 1, "part_created": 1}
+    parts = await live_sessions.session_parts(db_session, session_id)
+    assert [(p["part_number"], p["task_id"]) for p in parts] == [(1, tasks[0]), (2, tasks[1])]
+    assert parts[1]["end_seconds"] == (await _metadata(db_session, tasks[1]))["source_range"]["end_seconds"]
+    count = (await db_session.execute(
+        text("SELECT COUNT(*) FROM tasks WHERE user_id = :u"), {"u": live_user["id"]},
+    )).scalar_one()
+    assert count == 2
+    row = (await db_session.execute(
+        text("SELECT status, covered_until_seconds, consecutive_failures FROM live_sessions WHERE id = :id"),
+        {"id": session_id},
+    )).fetchone()
+    assert row.status == "active" and row.consecutive_failures == 0
+    assert float(row.covered_until_seconds) == parts[1]["end_seconds"]
+
+
+@pytest.mark.asyncio
+async def test_the_hour_limit_counts_from_the_sessions_first_part(client, db_session, live_user, monkeypatch, initialized_database):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    maker = async_sessionmaker(initialized_database, class_=AsyncSession, expire_on_commit=False)
+    # A 24/7 channel: the recording is far past LIVE_FOLLOW_MAX_HOURS before the session starts.
+    recorded = 20 * 3600.0
+    _resolve(monkeypatch, _stream(recorded))
+    started = await client.post(
+        "/tasks/", json={"source": {"url": CHANNEL, "live": {"window_seconds": 1800, "follow": True}}},
+        headers=headers_for(live_user["id"]),
+    )
+    session_id = started.json()["live_session_id"]
+    await _due_now(db_session, session_id)
+    _resolve(monkeypatch, _stream(recorded + 1860))
+    assert await live_sessions.advance_live_sessions(maker) == {"due": 1, "part_created": 1}
+
+    # Twelve hours after the first part, it stops.
+    await db_session.execute(
+        text("UPDATE live_sessions SET covered_until_seconds = covered_until_seconds + 12 * 3600 WHERE id = :id"),
+        {"id": session_id},
+    )
+    await _due_now(db_session, session_id)
+    assert await live_sessions.advance_live_sessions(maker) == {"due": 1, "stopped_max_hours": 1}
+
+
+@pytest.mark.asyncio
+async def test_a_stop_during_the_check_wins_over_the_next_part(client, db_session, live_user, monkeypatch, initialized_database):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    maker = async_sessionmaker(initialized_database, class_=AsyncSession, expire_on_commit=False)
+    _resolve(monkeypatch, _stream(5400.0))
+    started = await client.post(
+        "/tasks/", json={"source": {"url": CHANNEL, "live": {"window_seconds": 1800, "follow": True}}},
+        headers=headers_for(live_user["id"]),
+    )
+    session_id = started.json()["live_session_id"]
+    await _due_now(db_session, session_id)
+
+    _resolve(monkeypatch, _stream(5400.0 + 1860))
+    real_still_active = live_sessions._still_active
+
+    async def stop_then_check(db, sid):
+        # The user presses Stop while the cron is reading the stream.
+        await live_sessions.stop_session(db, sid, "user")
+        return await real_still_active(db, sid)
+
+    monkeypatch.setattr(live_sessions, "_still_active", stop_then_check)
+    assert await live_sessions.advance_live_sessions(maker) == {"due": 1, "stopped": 1}
+    count = (await db_session.execute(
+        text("SELECT COUNT(*) FROM tasks WHERE user_id = :u"), {"u": live_user["id"]},
+    )).scalar_one()
+    assert count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_youtube_part_is_cut_from_where_its_recording_really_ends(client, db_session, live_user, monkeypatch):
+    stream = LiveStream(
+        platform="youtube", channel_url="https://www.youtube.com/watch?v=abcdefghijk", channel="News 24/7",
+        recording_url="https://www.youtube.com/watch?v=abcdefghijk", recording_id="abcdefghijk",
+        recorded_seconds=117_737_125.0, title="News live", started_at=time.time() - 117_737_125.0,
+    )
+    _resolve(monkeypatch, stream)
+    monkeypatch.setattr("src.live_source._youtube_dvr_seconds", lambda video_id, deadline: 10_788_980.0)
+    response = await client.post(
+        "/tasks/",
+        json={"source": {"url": "https://www.youtube.com/@news/live", "live": {"window_seconds": 900}}},
+        headers=headers_for(live_user["id"]),
+    )
+    assert response.status_code == 200, response.text
+    live = response.json()["live"]
+    assert live["end_seconds"] <= 10_788_980.0
+    assert live["start_seconds"] >= 10_788_980.0 - 960
+    metadata = await _metadata(db_session, response.json()["task_id"])
+    assert metadata["source_range"]["end_seconds"] == live["end_seconds"]

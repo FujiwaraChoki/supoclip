@@ -577,7 +577,7 @@
     "items": {
       "sources": {
         "question": "Welche Videos kann ich clippen?",
-        "answer": "Füge jeden YouTube-Link oder Twitch- bzw. Kick-VOD oder Clip ein, oder lade deine eigene Videodatei hoch (bis zu 60 GB in Pro und 90 GB in Creator oder Team). Funktioniert mit Podcasts, Interviews, Livestreams, Vlogs, Gameplay und Webinaren."
+        "answer": "Füge jeden YouTube-Link oder Twitch- bzw. Kick-VOD oder Clip ein, oder lade deine eigene Videodatei hoch (bis zu 60 GB in Pro und 90 GB in Creator oder Team). In Creator und Team clippst du Streams auch, während sie noch live sind. Funktioniert mit Podcasts, Interviews, Livestreams, Vlogs, Gameplay und Webinaren."
       },
       "selection": {
         "question": "Wie entscheidet SupoClip, wo geschnitten wird?",

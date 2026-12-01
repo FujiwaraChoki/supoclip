@@ -128,7 +128,7 @@
       },
       "3": {
         "question": "Sumber video apa yang diterima SupoClip?",
-        "answer": "Video YouTube, VOD dan clip Twitch, VOD dan clip Kick, serta file video yang kamu unggah. Siaran langsung tidak didukung, jadi clip VOD-nya setelah siaran berakhir."
+        "answer": "Video YouTube, VOD dan clip Twitch, VOD dan clip Kick, serta file video yang kamu unggah. Di Creator dan Team kamu juga bisa meng-clip stream YouTube, Twitch, atau Kick saat masih live."
       }
     }
   },

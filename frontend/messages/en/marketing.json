@@ -577,7 +577,7 @@
     "items": {
       "sources": {
         "question": "What videos can I clip?",
-        "answer": "Paste any YouTube link, Twitch or Kick VOD or clip, or upload your own video file (up to 60 GB on Pro and 90 GB on Creator or Team). It works with podcasts, interviews, livestreams, vlogs, gameplay, and webinars."
+        "answer": "Paste any YouTube link, Twitch or Kick VOD or clip, or upload your own video file (up to 60 GB on Pro and 90 GB on Creator or Team). On Creator and Team you can also clip a stream while it's still live. It works with podcasts, interviews, livestreams, vlogs, gameplay, and webinars."
       },
       "selection": {
         "question": "How does SupoClip decide where to cut?",

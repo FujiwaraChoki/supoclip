@@ -577,7 +577,7 @@
     "items": {
       "sources": {
         "question": "¿Qué videos puedo recortar?",
-        "answer": "Pega cualquier enlace de YouTube, VOD o clip de Twitch o Kick, o sube tu propio archivo de video (hasta 60 GB en Pro y 90 GB en Creator o Team). Funciona con pódcasts, entrevistas, directos, vlogs, gameplay y seminarios."
+        "answer": "Pega cualquier enlace de YouTube, VOD o clip de Twitch o Kick, o sube tu propio archivo de video (hasta 60 GB en Pro y 90 GB en Creator o Team). En Creator y Team también puedes recortar un directo mientras sigue en vivo. Funciona con pódcasts, entrevistas, directos, vlogs, gameplay y seminarios."
       },
       "selection": {
         "question": "¿Cómo decide SupoClip dónde cortar?",

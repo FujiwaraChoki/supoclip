@@ -28,7 +28,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_config
-from .live_source import LiveSourceError, LiveStream, resolve_live_stream, resolve_recording_length
+from .live_source import (
+    LiveSourceError, LiveStream, measure_recording_edge, resolve_live_stream, resolve_recording_length,
+)
 from .utils.async_helpers import run_in_thread
 
 logger = logging.getLogger(__name__)
@@ -316,10 +318,46 @@ async def _reschedule(db: AsyncSession, session_id: str, seconds: float, **field
     await db.commit()
 
 
+def _part_key(session, number: int) -> str:
+    return f"live-{session.id}-{number}"
+
+
+async def _part_from_task(db: AsyncSession, task_id: Optional[str]) -> Optional[dict]:
+    """A part's response rebuilt from its task: the range is read from the task, not recomputed."""
+    from .repositories.task_repository import TaskRepository
+    from .source_range import SourceRange
+
+    if not task_id:
+        return None
+    source_range = SourceRange.from_metadata(await TaskRepository.load_source_metadata(db, str(task_id)))
+    if source_range is None:
+        return None
+    return {"task_id": str(task_id), "live": {"start_seconds": source_range.start, "end_seconds": source_range.end}}
+
+
+async def _existing_part(db: AsyncSession, session, number: int) -> Optional[dict]:
+    """The task an earlier run made for this part, when that run stopped before recording it.
+
+    The part's range follows the live edge, so a retry's request differs from the first one
+    and the idempotency key alone would refuse it (409). Its task is the part.
+    """
+    row = (await db.execute(
+        text("SELECT task_id FROM task_idempotency_keys WHERE user_id = :user AND idempotency_key = :key"),
+        {"user": str(session.user_id), "key": _part_key(session, number)},
+    )).first()
+    return await _part_from_task(db, row.task_id) if row is not None else None
+
+
 async def _create_part(db: AsyncSession, session, part: LivePart) -> dict:
-    """Create the part's task through ``POST /tasks/``'s own code."""
+    """Create the part's task through ``POST /tasks/``'s own code, or return the one already made."""
     from .api.routes.tasks import _create_task
     from .auth_headers import AuthContext
+
+    existing = await _existing_part(db, session, part.part_number)
+    if existing is not None:
+        logger.info("live_session_part_adopted session=%s part=%s task=%s",
+                    session.id, part.part_number, existing["task_id"])
+        return existing
 
     title = session.title or f"{session.channel or session.platform.title()} live"
     options = session.options
@@ -328,7 +366,7 @@ async def _create_part(db: AsyncSession, session, part: LivePart) -> dict:
 
         options = json.loads(options or "{}")
     body = {**(options or {}), "source": {"url": session.recording_url, "title": f"{title} · Part {part.part_number}"}}
-    request = _InternalRequest(body, f"live-{session.id}-{part.part_number}")
+    request = _InternalRequest(body, _part_key(session, part.part_number))
     return await _create_task(
         request, db, _NoAttempt(),
         auth_ctx=AuthContext(user_id=str(session.user_id), team_id=session.team_id),
@@ -352,7 +390,7 @@ async def advance_session(db: AsyncSession, session) -> str:
     if not allowed:
         await stop_session(db, str(session.id), "plan")
         return "stopped_plan"
-    if covered >= config.live_follow_max_hours * 3600:
+    if covered - await _session_start(db, str(session.id), covered) >= config.live_follow_max_hours * 3600:
         await stop_session(db, str(session.id), "max_hours")
         return "stopped_max_hours"
 
@@ -363,6 +401,8 @@ async def advance_session(db: AsyncSession, session) -> str:
         if stream.recording_id != session.recording_id:
             # The channel started a new broadcast: this session's recording is over.
             ended, stream = True, None
+        else:
+            stream = await run_in_thread(measure_recording_edge, stream)
     except LiveSourceError as exc:
         if exc.code != "STREAM_NOT_LIVE":
             return await _note_failure(db, session, exc.message)
@@ -376,6 +416,8 @@ async def advance_session(db: AsyncSession, session) -> str:
         await _reschedule(db, str(session.id), interval - new_seconds, consecutive_failures=0)
         return "waiting"
     number = int(session.parts_created or 0) + 1
+    if not await _still_active(db, str(session.id)):
+        return "stopped"
     try:
         response = await _create_part(db, session, LivePart(str(session.id), number, stream, covered))
     except HTTPException as exc:
@@ -384,7 +426,26 @@ async def advance_session(db: AsyncSession, session) -> str:
     return "part_created"
 
 
+async def _session_start(db: AsyncSession, session_id: str, covered: float) -> float:
+    """Where the session's first part starts in the recording (a stream may be hours old)."""
+    start = (await db.execute(
+        text("SELECT MIN(start_seconds) FROM live_session_parts WHERE session_id = :id"), {"id": session_id},
+    )).scalar_one_or_none()
+    return float(start) if start is not None else covered
+
+
+async def _still_active(db: AsyncSession, session_id: str) -> bool:
+    status = (await db.execute(
+        text("SELECT status FROM live_sessions WHERE id = :id"), {"id": session_id},
+    )).scalar_one_or_none()
+    await db.commit()
+    return status == ACTIVE
+
+
 async def _record_part(db: AsyncSession, session, number: int, response: dict, covered: float) -> None:
+    if not response.get("live"):
+        # A replayed request answers without the range: read it from the task.
+        response = await _part_from_task(db, response.get("task_id")) or response
     live = response.get("live") or {}
     end = float(live.get("end_seconds") or covered)
     await _insert_part(db, str(session.id), number, response.get("task_id"), float(live.get("start_seconds") or covered), end)

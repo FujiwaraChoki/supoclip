@@ -128,7 +128,7 @@
       },
       "3": {
         "question": "Quais fontes de vídeo o SupoClip aceita?",
-        "answer": "Vídeos do YouTube, VODs e clipes da Twitch, VODs e clipes da Kick e arquivos de vídeo que você enviar. Transmissões ao vivo não são compatíveis, então corte o VOD quando a transmissão terminar."
+        "answer": "Vídeos do YouTube, VODs e clipes da Twitch, VODs e clipes da Kick e arquivos de vídeo que você enviar. No Creator e no Team você também pode cortar uma live do YouTube, da Twitch ou da Kick enquanto ela ainda está no ar."
       }
     }
   },

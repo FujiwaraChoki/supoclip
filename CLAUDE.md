@@ -431,9 +431,9 @@ switch a feature per platform without a deploy, in the `/admin` "Feature Flags" 
   connect/options/publish/retry return 503 for non-admins, while admins can connect and publish test Reels.
 - **`dynamic_edits`:** seeded off on web and iOS (admins bypass). Off, requests that turn effects on (active
   `edit_style` or an FX caption template) get 403 `DYNAMIC_EDITS_NOT_AVAILABLE` before any charge; stored FX clips keep working.
-- **`live_clipping`:** seeded off on web and iOS (admins bypass) until the YouTube DVR canary passes. Gates live links
+- **`live_clipping`:** seeded off on web and iOS (admins bypass); on for both in production since 2026-12-01, after the YouTube DVR canary. Gates live links
   on `POST /tasks/` (off: refused as before) and the session cron. The plan gate is `can_clip_live` (Creator/Team,
-  self-host) in the billing summary. Pricing lists it only with `NEXT_PUBLIC_LIVE_CLIPPING=on`.
+  self-host) in the billing summary. Pricing lists it with `NEXT_PUBLIC_LIVE_CLIPPING=on` (the Docker build default).
 - Adding a flag: seed it in a migration (and `init.sql`), add its default to `DEFAULT_FLAGS`, check it with
   `feature_flags.is_enabled(db, key, platform=client_platform(request), user_id=...)`.
 

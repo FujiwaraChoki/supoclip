@@ -63,7 +63,7 @@ export const enGta6Copy: Gta6ArticleCopy = {
     {
       question: "Can SupoClip clip a GTA 6 stream while it's live?",
       answer:
-        "No. SupoClip works on recorded video: a Twitch or Kick VOD or clip, a YouTube video, or a file you upload. Clip the VOD once the stream ends.",
+        "On Creator and Team, yes: paste the channel link while the stream is live and clip the newest 15 minutes to 2 hours, or keep clipping every 30 minutes until it ends. Other plans work on recordings: a Twitch or Kick VOD or clip, a YouTube video, or a file you upload.",
     },
     {
       question: "Will the AI find every good GTA 6 moment?",
@@ -135,7 +135,7 @@ export const enGta6Copy: Gta6ArticleCopy = {
     lead: "Here is the whole process at a glance. The split matters: SupoClip does the repetitive work (transcribing, shortlisting, cropping, timing captions) so your attention goes to the decisions only you can make.",
     s1Heading: "1. Pick a VOD you're allowed to clip",
     s1Body:
-      "Use your own stream, or the VODs a campaign names. Wait until the broadcast ends: SupoClip works on recordings, not live streams. Paste a Twitch or Kick VOD or clip link, a YouTube link, or upload the file. Hosted plans are metered in minutes of source video, so a four-hour VOD uses 240 minutes, whether you keep three clips or ten.",
+      "Use your own stream, or the VODs a campaign names. On Creator and Team you can clip the stream while it's still live; on other plans, wait until the broadcast ends. Paste a Twitch or Kick VOD or clip link, a YouTube link, or upload the file. Hosted plans are metered in minutes of source video, so a four-hour VOD uses 240 minutes, whether you keep three clips or ten.",
     s2Heading: "2. Let SupoClip shortlist, then look for what it can't hear",
     s2Body:
       "SupoClip transcribes the stream and proposes moments, each with hook, engagement, value and shareability scores. Use the scores to decide what to watch first, not as a view forecast. Because the shortlist comes from speech, it is strong on narrated chases, reactions, opinions and answers to chat, and blind to a silent near-miss.",

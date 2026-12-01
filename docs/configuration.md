@@ -370,7 +370,7 @@ These determine whether the app behaves like an open self-hosted product or a mo
 | `NEXT_PUBLIC_TEAM_YOUTUBE_MAX_MINUTES` | `180` | Frontend display max YouTube video length (minutes) for Team |
 | `NEXT_PUBLIC_TEAM_AI_EDIT_LIMIT` | `300` | Frontend display pooled monthly AI edits for Team |
 | `NEXT_PUBLIC_SOCIAL_PUBLISHING` | `soon` | How Creator's scheduled posting appears on pricing pages: `soon` ("Coming soon" tag, YouTube and TikTok), `live`, or `off` |
-| `NEXT_PUBLIC_LIVE_CLIPPING` | `off` | `on` lists "Clip streams while they're live" among Creator's features (set it when the `live_clipping` flag is on for everyone) |
+| `NEXT_PUBLIC_LIVE_CLIPPING` | `on` (Docker builds) | Build-time. `on` lists "Clip streams while they're live" among Creator's features; `off` hides it while the `live_clipping` flag is off for everyone |
 
 Plans are metered in minutes of source video. A video's full length, rounded up
 to the minute, is charged when the task is created (YouTube length comes from
