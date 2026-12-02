@@ -23,7 +23,7 @@ import {
 import type Stripe from "stripe";
 import { HOSTED_APP_URL } from "@/lib/site";
 import { pixPaymentMethodOptions } from "@/server/pix-mandate";
-import { checkoutSale } from "@/server/sale-coupon";
+import { checkoutSale, planChangeSale } from "@/server/sale-coupon";
 
 // The Stripe account (Shiori LLC) also sells other products, so SupoClip's look is set per session
 // instead of in the account's branding settings. The icon comes from the hosted site so Stripe can
@@ -155,6 +155,8 @@ export async function POST(request: Request) {
         priceId,
         appUrl,
         returnPath,
+        plan: billingPlan.id,
+        interval,
       });
       if (planChange.ok) trackCheckout("plan_change");
       return planChange;
@@ -198,6 +200,8 @@ export async function POST(request: Request) {
           priceId,
           appUrl,
           returnPath,
+          plan: billingPlan.id,
+          interval,
         });
         if (planChange.ok) trackCheckout("plan_change");
         return planChange;
@@ -313,9 +317,19 @@ async function createPlanChangeSession(
     priceId,
     appUrl,
     returnPath,
-  }: { customerId: string; subscriptionId: string; priceId: string; appUrl: string; returnPath: string }
+    plan,
+    interval,
+  }: {
+    customerId: string;
+    subscriptionId: string;
+    priceId: string;
+    appUrl: string;
+    returnPath: string;
+    plan: string;
+    interval: BillingInterval;
+  }
 ) {
-  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["discounts.source.coupon"] });
   const item = subscription.items.data[0];
   if (!item) {
     return NextResponse.json({ error: "Subscription has no items" }, { status: 500 });
@@ -324,10 +338,13 @@ async function createPlanChangeSession(
     return NextResponse.json({ error: "You're already on this plan" }, { status: 409 });
   }
 
+  // Pro subscribers moving to Creator during a sale get its coupon here, like a new checkout does.
+  const sale = await planChangeSale(stripe, subscription, plan, interval);
+
   // Back to where the change started (an over-the-limit video on Home), Settings by default.
   const returnUrl = `${appUrl}${returnPath}`;
-  try {
-    const portalSession = await stripe.billingPortal.sessions.create({
+  const confirmChange = (discounted: boolean) =>
+    stripe.billingPortal.sessions.create({
       ...accountPortalConfiguration(),
       customer: customerId,
       return_url: returnUrl,
@@ -336,6 +353,7 @@ async function createPlanChangeSession(
         subscription_update_confirm: {
           subscription: subscriptionId,
           items: [{ id: item.id, price: priceId, quantity: 1 }],
+          ...(sale && discounted ? { discounts: [{ coupon: sale.couponId }] } : {}),
         },
         after_completion: {
           type: "redirect",
@@ -343,6 +361,17 @@ async function createPlanChangeSession(
         },
       },
     });
+  try {
+    let portalSession;
+    try {
+      portalSession = await confirmChange(true);
+    } catch (error) {
+      if (!sale) throw error;
+      // The change still goes through at the regular price (Stripe's confirmation page states it)
+      // rather than dropping the customer into the plain portal.
+      console.error("Failed to create plan change portal session with the sale coupon", error);
+      portalSession = await confirmChange(false);
+    }
     return NextResponse.json({ url: portalSession.url });
   } catch (error) {
     // Portal configs without plan switching enabled reject the flow; the plain
