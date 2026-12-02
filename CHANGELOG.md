@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-02
+
+- **New:** Upload reusable campaign logos under Settings → Campaign watermarks with custom corner placement, size, opacity, and edge margins, and automatically burn the selected logo onto generated clips and editor exports. ([#639](https://github.com/FujiwaraChoki/supoclip/pull/639))
+
 ## 2026-11-20
 
 - **Fixed:** Creating an account failed on fresh self-hosted installs with a generic "Failed to create account" because the database setup lagged the app by a few columns and tables. New installs now create the full schema, existing installs can catch up with one command (see the troubleshooting guide), and SupoClip warns at startup when its database is out of date. Sign-in and sign-up also say when the server, not the form, is the problem. ([#481](https://github.com/FujiwaraChoki/supoclip/pull/481))
