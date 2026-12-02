@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
@@ -246,8 +247,69 @@ class FrameReader:
         self._read = read
         self._frames: dict = {}
 
+    @staticmethod
+    def _quantize(moment: float) -> float:
+        return round(round(float(moment) / READ_GRID_SECONDS) * READ_GRID_SECONDS, 3)
+
+    def prefetch(self, moments: Sequence[float]) -> None:
+        """Read multiple moments in parallel, reusing one VideoCapture when possible.
+
+        Preserves grid rounding, the per-clip budget, and first-seen budget
+        allocation order so layout decisions stay identical to serial reads.
+        """
+        if self.budget <= 0 or not moments:
+            return
+        keys: List[float] = []
+        seen: set = set()
+        for moment in moments:
+            key = self._quantize(moment)
+            if key in self._frames or key in seen:
+                continue
+            seen.add(key)
+            keys.append(key)
+            if len(keys) >= self.budget:
+                break
+        if not keys:
+            return
+        self.budget -= len(keys)
+
+        grabbed: dict[float, Optional[np.ndarray]] = {}
+        if self._read is read_frame_words and _frame_png is _ffmpeg_frame_png:
+            try:
+                path = Path(self.video_path)
+                if path.is_file():
+                    capture = cv2.VideoCapture(str(path))
+                    try:
+                        if capture.isOpened():
+                            for key in sorted(keys):
+                                capture.set(cv2.CAP_PROP_POS_MSEC, max(0.0, key) * 1000.0)
+                                ok, frame_bgr = capture.read()
+                                if ok and frame_bgr is not None and frame_bgr.size > 0:
+                                    grabbed[key] = frame_bgr
+                    finally:
+                        capture.release()
+            except Exception as exc:  # noqa: BLE001 - fall back to self._read per frame
+                logger.debug("Batch OpenCV OCR grab failed (%s); falling back per frame", exc)
+                grabbed.clear()
+
+        def _one(key: float) -> Tuple[float, Optional[List[ScreenWord]]]:
+            frame_bgr = grabbed.get(key)
+            if frame_bgr is not None:
+                return key, read_frame_words_from_image(frame_bgr)
+            return key, self._read(self.video_path, key)
+
+        workers = min(6, max(1, os.cpu_count() or 4), len(keys))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for key, words in pool.map(_one, keys):
+                    self._frames[key] = words
+        else:
+            for key in keys:
+                _, words = _one(key)
+                self._frames[key] = words
+
     def __call__(self, moment: float) -> Optional[List[ScreenWord]]:
-        key = round(round(float(moment) / READ_GRID_SECONDS) * READ_GRID_SECONDS, 3)
+        key = self._quantize(moment)
         if key not in self._frames:
             if self.budget <= 0:
                 return None

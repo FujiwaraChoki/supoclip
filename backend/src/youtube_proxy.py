@@ -1709,12 +1709,13 @@ def download_section_file(
     budget: Optional[ByteBudget] = None,
     fallback: Optional[str] = None,
     live: bool = False,
+    section_cache: Optional[dict[Any, Any]] = None,
 ) -> tuple[Path, float, float]:
     counter = budget or ByteBudget(get_config().youtube_download_max_bytes)
     return _with_proxy_retry(
         lambda options: _download_section_attempt(
             url, video_id, start, end, dest, task_id=task_id, budget=counter,
-            fallback=fallback, options=options, live=live,
+            fallback=fallback, options=options, live=live, section_cache=section_cache,
         ),
         task_id=task_id, video_id=video_id, budget=counter,
         cleanup=lambda: dest.unlink(missing_ok=True), allow_direct=live,
@@ -1733,6 +1734,7 @@ def _download_section_attempt(
     fallback: Optional[str],
     options: dict[str, Any],
     live: bool = False,
+    section_cache: Optional[dict[Any, Any]] = None,
 ) -> tuple[Path, float, float]:
     """Download one time window. Returns the file and its original-timeline bounds.
 
@@ -1743,27 +1745,38 @@ def _download_section_attempt(
     counter = budget
     before = counter.snapshot()
     work = dest.parent / f".parts-{dest.stem}"
+    cache_key = (url, options.get("proxy") or "", bool(live))
     try:
-        info = _live_info(url, options)
-        if is_live_info(info) and dvr_formats(info):
-            return _download_live_section(
-                info, url, video_id, start, end, dest, work, options, counter, before, task_id,
-            )
-        formats = info.get("formats") or []
-        source_language = _video_language(info)
-        original_audio = _original_audio_resolution(formats, source_language)
-        video_fmt = pick_video_format(formats)
-        audio_fmt = pick_audio_format(
-            formats,
-            modest=False,
-            source_language=source_language,
-            original_audio=original_audio,
+        cached = (
+            section_cache.get(cache_key)
+            if section_cache is not None and not live
+            else None
         )
-        if not video_fmt or not audio_fmt:
-            raise PartialDownloadUnavailable("No capped video or audio format is available")
-        duration = info.get("duration") or 0
-        video_fmt = expand_hls_format(video_fmt, options, counter, duration)
-        audio_fmt = expand_hls_format(audio_fmt, options, counter, duration)
+        if cached is not None:
+            duration, video_fmt, audio_fmt = cached
+        else:
+            info = _live_info(url, options)
+            if is_live_info(info) and dvr_formats(info):
+                return _download_live_section(
+                    info, url, video_id, start, end, dest, work, options, counter, before, task_id,
+                )
+            formats = info.get("formats") or []
+            source_language = _video_language(info)
+            original_audio = _original_audio_resolution(formats, source_language)
+            video_fmt = pick_video_format(formats)
+            audio_fmt = pick_audio_format(
+                formats,
+                modest=False,
+                source_language=source_language,
+                original_audio=original_audio,
+            )
+            if not video_fmt or not audio_fmt:
+                raise PartialDownloadUnavailable("No capped video or audio format is available")
+            duration = info.get("duration") or 0
+            video_fmt = expand_hls_format(video_fmt, options, counter, duration)
+            audio_fmt = expand_hls_format(audio_fmt, options, counter, duration)
+            if section_cache is not None and not live and not is_live_info(info):
+                section_cache[cache_key] = (duration, video_fmt, audio_fmt)
         window_end = min(end, float(duration)) if duration else end
         video_window = select_window(video_fmt, start, window_end)
         audio_window = select_window(audio_fmt, start, window_end)
@@ -1813,6 +1826,8 @@ def _download_section_attempt(
         )
         return dest, media_start, media_end
     except Exception as exc:
+        if section_cache is not None:
+            section_cache.pop(cache_key, None)
         log_youtube_attempt(
             provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
             video_id=video_id,
