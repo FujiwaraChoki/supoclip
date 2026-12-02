@@ -10,7 +10,7 @@ live:
   clips.
 
 It ships behind the `live_clipping` feature flag (seeded off on web and iOS, admins
-bypass) and `LIVE_CLIPPING_PLATFORMS`.
+bypass; on for both in production since 2026-12-01) and `LIVE_CLIPPING_PLATFORMS`.
 
 ## How it works
 
@@ -58,7 +58,7 @@ handled by the same code as a picked part of a long VOD (`source_range.py`):
 
 A session also stops when the person stops it (`POST /live-sessions/{id}/stop`), the
 account runs out of minutes (402) or loses the plan, the flag is turned off,
-`LIVE_FOLLOW_MAX_HOURS` of stream are covered, or the stream can't be reached six
+`LIVE_FOLLOW_MAX_HOURS` of stream are covered since the session's first part, or the stream can't be reached six
 checks in a row. Parts already created keep processing and keep their clips.
 
 ### Refusals
@@ -131,8 +131,8 @@ by the same minutes. Watch `stream_provider` / `stream_bytes` and
    - stop a session from the task page; let one run until the stream ends.
 3. Check Axiom for which provider served live Twitch/Kick media (direct or proxy) and the
    bytes per part.
-4. Turn `live_clipping` on for web in /admin. Set `NEXT_PUBLIC_LIVE_CLIPPING=on` so pricing
-   lists it, move the `live-clipping` tour's `releasedAt` to that day, and update the copy
+4. Turn `live_clipping` on for web in /admin. Pricing lists it with `NEXT_PUBLIC_LIVE_CLIPPING=on`
+   (the Docker build default; set `off` in the build env to hide it), move the `live-clipping` tour's `releasedAt` to that day, and update the copy
    that still says live streams aren't supported (`frontend/src/lib/seo-pages.ts`,
    `creator-guides.ts`, `localized-guides/*`, `messages/*/seo.json`, `marketing.json`
    `faq.items.sources`, `blog.json`, the README).

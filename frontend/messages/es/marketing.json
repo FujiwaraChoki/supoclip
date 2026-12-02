@@ -444,6 +444,25 @@
       }
     }
   },
+  "live": {
+    "eyebrow": "Recorte en directo",
+    "title": "Recorta tu directo mientras sigue en el aire.",
+    "body": "Pega el enlace de tu canal en pleno directo. SupoClip encuentra los mejores momentos de lo emitido hasta ahora, así tus clips están listos antes de que termines.",
+    "points": {
+      "newest": "Recorta la parte más reciente del directo: de los últimos 15 minutos a 2 horas, o todo lo emitido",
+      "follow": "Activa «Seguir recortando» y cada 30 minutos llega una nueva tanda de clips hasta que acabe el directo",
+      "platforms": "Funciona con directos de YouTube, Twitch y Kick",
+      "plan": "Incluido en {plan}. Solo se usan los minutos que recortas"
+    },
+    "stage": {
+      "live": "En directo",
+      "finding": "Buscando momentos",
+      "found": "Clip encontrado",
+      "clipsSoFar": "Clips hasta ahora",
+      "pause": "Pausar la animación del recorte en directo",
+      "play": "Reproducir la animación del recorte en directo"
+    }
+  },
   "publish": {
     "eyebrow": "Publicación y calendario",
     "title": "Programa una semana de clips en una sola sentada",
@@ -557,7 +576,7 @@
     "items": {
       "sources": {
         "question": "¿Qué videos puedo recortar?",
-        "answer": "Pega cualquier enlace de YouTube, VOD o clip de Twitch o Kick, o sube tu propio archivo de video (hasta 60 GB en Pro y 90 GB en Creator o Team). Funciona con pódcasts, entrevistas, directos, vlogs, gameplay y seminarios."
+        "answer": "Pega cualquier enlace de YouTube, VOD o clip de Twitch o Kick, o sube tu propio archivo de video (hasta 60 GB en Pro y 90 GB en Creator o Team). En Creator y Team también puedes recortar un directo mientras sigue en vivo. Funciona con pódcasts, entrevistas, directos, vlogs, gameplay y seminarios."
       },
       "selection": {
         "question": "¿Cómo decide SupoClip dónde cortar?",
