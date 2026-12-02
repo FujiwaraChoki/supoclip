@@ -189,6 +189,13 @@ def run(args: argparse.Namespace) -> int:
         log.info("\n[%d/%d] %s  (%s)", number, len(cuts), info["title"], clock(length))
         for seg in info["source_ranges"]:
             log.info("   source %s - %s", seg["start_clock"], seg["end_clock"])
+        if info["score"]:
+            score = info["score"]
+            log.info(
+                "   score %d/100 (hook %d, retention %d, value %d, standalone %d)%s",
+                score["total"], score["hook"], score["retention"], score["value"], score["standalone"],
+                f": {score['verdict']}" if score["verdict"] else "",
+            )
         if args.plan_only:
             continue
 

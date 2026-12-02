@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Optional, Sequence
 
-from .plan import Cut
+from .plan import SCORE_PARTS, Cut
 from .timeline import Segment, to_output
 from .units import Unit, clock
 
@@ -66,9 +66,16 @@ def summary(
         ],
         "units": [list(r) for r in cut.ranges],
         "reason": cut.reason,
+        "score": score_summary(cut),
         "notes": cut.notes,
         "files": files,
     }
+
+
+def score_summary(cut: Cut) -> Optional[dict[str, Any]]:
+    if cut.total_score is None:
+        return None
+    return {"total": cut.total_score, **{part: cut.scores.get(part, 0) for part in SCORE_PARTS}, "verdict": cut.verdict}
 
 
 def paste_text(info: dict[str, Any]) -> str:

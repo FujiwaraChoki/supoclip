@@ -8,7 +8,7 @@ whatever is still wrong so the model can be asked once more.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, Sequence
+from typing import Literal, Optional, Sequence
 
 from pydantic import BaseModel, Field
 
@@ -21,6 +21,9 @@ MIN_STITCH_RANGE_SECONDS = 20.0
 MAX_STITCH_RANGES = 8
 # Cuts closer than this to the window are fine (seconds); padding moves edges slightly.
 LENGTH_TOLERANCE_SECONDS = 2.0
+# Evaluation parts, each scored 0-25 by the model; the total (0-100) is their sum.
+SCORE_PARTS = ("hook", "retention", "value", "standalone")
+SCORE_PART_MAX = 25
 
 
 # --- What the model returns. No optional fields: strict JSON schema output.
@@ -36,6 +39,14 @@ class ChapterOut(BaseModel):
     title: str = Field(description="Short chapter title, 2-6 words")
 
 
+class ScoreOut(BaseModel):
+    hook: int = Field(description="0-25: do the first 30 seconds make a new viewer want to keep watching")
+    retention: int = Field(description="0-25: does it hold attention for its whole length (pacing, momentum, no dead stretches)")
+    value: int = Field(description="0-25: insight, story or entertainment the viewer takes away")
+    standalone: int = Field(description="0-25: complete on its own, with a clear start, arc and ending, no missing context")
+    verdict: str = Field(description="1-2 sentences: the cut's main strength and its main weakness")
+
+
 class CutOut(BaseModel):
     title: str = Field(description="YouTube title for this cut, at most 70 characters")
     description: str = Field(description="YouTube description, 2-4 sentences, no hashtags")
@@ -43,6 +54,7 @@ class CutOut(BaseModel):
     chapters: list[ChapterOut] = Field(description="3-8 chapters; the first starts at the cut's first unit")
     thumbnail_unit: int = Field(description="Id of a unit inside the cut that makes a strong thumbnail moment")
     reason: str = Field(description="One sentence on why this cut stands on its own")
+    score: ScoreOut = Field(description="Honest evaluation of this cut as a standalone YouTube video")
 
 
 class PlanOut(BaseModel):
@@ -61,6 +73,13 @@ class Cut:
     thumbnail_unit: int
     reason: str
     notes: list[str] = field(default_factory=list)
+    # Model's evaluation: hook, retention, value, standalone, each 0-25 (see SCORE_PARTS).
+    scores: dict[str, int] = field(default_factory=dict)
+    verdict: str = ""
+
+    @property
+    def total_score(self) -> Optional[int]:
+        return sum(self.scores.get(part, 0) for part in SCORE_PARTS) if self.scores else None
 
     def seconds(self, units: Sequence[Unit]) -> float:
         return sum(span_seconds(units, first, last) for first, last in self.ranges)
@@ -76,6 +95,11 @@ class Window:
     mode: Mode
 
 
+def _scores(score: ScoreOut) -> dict[str, int]:
+    """Clamped to 0-25: the schema has no bounds (strict output), so the code holds them."""
+    return {part: max(0, min(SCORE_PART_MAX, int(getattr(score, part)))) for part in SCORE_PARTS}
+
+
 def from_model(output: PlanOut) -> list[Cut]:
     return [
         Cut(
@@ -85,6 +109,8 @@ def from_model(output: PlanOut) -> list[Cut]:
             chapters=[(c.unit, c.title.strip()) for c in cut.chapters],
             thumbnail_unit=cut.thumbnail_unit,
             reason=cut.reason.strip(),
+            scores=_scores(cut.score),
+            verdict=" ".join(cut.score.verdict.split()),
         )
         for cut in output.cuts
     ]

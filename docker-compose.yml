@@ -679,7 +679,7 @@ services:
 
   # LongCut: long 16:9 cuts from a long video (longcut/README.md). A CLI, not a
   # service: docker compose --profile longcut run --rm longcut <link or /in/file>.
-  longcut:
+  longcut: &longcut
     build:
       context: ./longcut
       args:
@@ -696,6 +696,16 @@ services:
       - ./longcut/input:/in
       - ./longcut/output:/out
       - longcut_cache:/cache
+
+  # LongCut web panel at http://localhost:8077: the same CLI behind a form, with a job
+  # queue, live progress and downloads. docker compose --profile longcut up -d longcut-web
+  longcut-web:
+    <<: *longcut
+    entrypoint: ["/app/.venv/bin/python", "-m", "uvicorn", "longcut.web:app", "--host", "0.0.0.0", "--port", "8077"]
+    command: []
+    ports:
+      - "127.0.0.1:${LONGCUT_WEB_PORT:-8077}:8077"
+    restart: unless-stopped
 
   # PO token helper for yt-dlp. Opt-in: COMPOSE_PROFILES=youtube-proxy
   # and YOUTUBE_POT_PROVIDER_URL=http://bgutil:4416. The port stays on the

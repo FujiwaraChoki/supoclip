@@ -15,6 +15,32 @@ docker compose build backend                   # LongCut's image builds on this 
 docker compose --profile longcut build longcut
 ```
 
+## Web panel
+
+```bash
+docker compose --profile longcut up -d longcut-web   # then open http://localhost:8077
+```
+
+A local page with every CLI option: a YouTube link or a video file (upload it on the page, or drop it in
+`longcut/input/`), how many cuts (or automatic), the length window, continuous or stitched, burned-in
+subtitles, resolution, fill, instructions for the model, and under *Opções avançadas* the title language,
+model, CRF, x264 preset and plan-only. Jobs run one at a time in a queue, with live progress and the log.
+Each finished cut shows a preview, its score (0-100 with the four parts and a verdict), its title and description with copy buttons, and downloads for the
+`.mp4`, `.srt`, thumbnail and `.txt`. Jobs keep their files in `longcut/output/jobs/<id>/` and stay listed
+after a restart. The panel has no login, so it only listens on localhost (`LONGCUT_WEB_PORT` changes the port).
+
+### Scoring cuts made earlier
+
+Cuts made before scoring existed, or straight from the CLI, show up in the panel too (it looks for
+`plan.json` under `longcut/output/`; *Procurar cortes antigos* looks again). *Avaliar cortes* scores every cut
+without a score from its `.srt`, so the source video isn't needed; *Reavaliar* scores them all again. *Ocultar*
+only hides them from the panel; the files stay. From the terminal:
+
+```bash
+docker compose --profile longcut run --rm --entrypoint /app/.venv/bin/python longcut \
+  -m longcut.evaluate /out/<video>/            # add --force to score again
+```
+
 ## Use
 
 ```bash
@@ -67,13 +93,17 @@ Output lands in `longcut/output/<video-title>/`:
    listed. A cut that still doesn't fit is dropped.
 3. Each kept range gets a little padding that never reaches into the neighbouring sentence
    (`timeline.py`). Stitched joins get a 40 ms audio fade.
-4. Chapters are mapped to output time. YouTube needs at least 3, the first at 0:00, each 10 s or longer;
+4. The same call scores every cut as a standalone video: hook (first 30 s), retention, value and
+   standalone, each 0-25, summed to 0-100 in code, plus a one-line verdict. Scores land in `plan.json`,
+   the CLI log and the web panel, which can sort cuts by score. They judge the model's pick, before the
+   edges are repaired.
+5. Chapters are mapped to output time. YouTube needs at least 3, the first at 0:00, each 10 s or longer;
    with fewer, the description leaves them out.
 
 ## Tests
 
 ```bash
-docker compose --profile longcut run --rm --entrypoint /app/.venv/bin/python longcut -m pytest /app/longcut_tests
+docker compose --profile longcut run --rm --entrypoint /app/.venv/bin/python longcut -m pytest /app/longcut_tests   # CLI and web panel
 ```
 
 Licensed under the SupoClip Noncommercial Source License, like the rest of this repository.

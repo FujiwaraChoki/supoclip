@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from longcut import cli, metadata, render, subtitles
-from longcut.plan import Cut, Window, problems, repair
+from longcut.plan import Cut, Window, from_model, problems, repair
 from longcut.timeline import segments_for, to_output, total_duration
 from longcut.units import Unit, Word, build_units, format_units, words_from_transcript
 
@@ -178,3 +178,37 @@ def test_auto_count_scales_with_length():
     assert cli.auto_count(600, 300, 900) == 1
     assert cli.auto_count(3 * 3600, 300, 900) == 5
     assert cli.auto_count(3600, 300, 900) == 2
+
+
+# --- evaluation
+
+
+def test_from_model_clamps_scores_and_sums_total():
+    from longcut.plan import PlanOut
+
+    output = PlanOut.model_validate({"cuts": [{
+        "title": "T", "description": "D", "ranges": [{"first_unit": 1, "last_unit": 5}],
+        "chapters": [{"unit": 1, "title": "Start"}], "thumbnail_unit": 2, "reason": "r",
+        "score": {"hook": 30, "retention": -4, "value": 18, "standalone": 20, "verdict": "  Strong   story. "},
+    }]})
+    (parsed,) = from_model(output)
+    assert parsed.scores == {"hook": 25, "retention": 0, "value": 18, "standalone": 20}
+    assert parsed.total_score == 63 and parsed.verdict == "Strong story."
+
+
+def test_summary_carries_the_score_or_none():
+    units = sentences(10)
+    scored = cut([(1, 5)])
+    scored.scores, scored.verdict = {"hook": 20, "retention": 15, "value": 22, "standalone": 18}, "Good."
+    segs = segments_for(scored.ranges, units, units[-1].end)
+    info = metadata.summary(1, scored, units, segs, total_duration(segs), {})
+    assert info["score"] == {"total": 75, "hook": 20, "retention": 15, "value": 22, "standalone": 18, "verdict": "Good."}
+    assert metadata.summary(1, cut([(1, 5)]), units, segs, 1.0, {})["score"] is None
+
+
+def test_prompt_asks_for_the_evaluation():
+    from longcut.planner import system_prompt
+
+    prompt = system_prompt(Window(300, 900, "continuous"), 3, None)
+    for part in ("hook", "retention", "value", "standalone", "verdict"):
+        assert part in prompt
