@@ -6,6 +6,7 @@ import { monetizationEnabled } from "@/lib/monetization";
 import { getStripeClient } from "@/lib/stripe";
 import { getServerBillingPlan } from "@/server/billing-plans";
 import { billingAccountRoute } from "@/server/stripe-account-routing";
+import { planChangeSale } from "@/server/sale-coupon";
 import type Stripe from "stripe";
 
 const PAID_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"]);
@@ -68,7 +69,7 @@ export async function POST(request: Request) {
 
     try {
       const stripe = getStripeClient();
-      const subscription = await stripe.subscriptions.retrieve(user.stripe_subscription_id);
+      const subscription = await stripe.subscriptions.retrieve(user.stripe_subscription_id, { expand: ["discounts.source.coupon"] });
       const item = subscription.items.data[0];
       // The new plan keeps the subscription's billing period (monthly stays monthly).
       const interval = item?.price.recurring?.interval === "year" ? "year" : "month";
@@ -76,9 +77,13 @@ export async function POST(request: Request) {
       if (!item || !priceId || item.price.id === priceId) {
         return NextResponse.json(NO_PREVIEW);
       }
+      // Proration lines come back already discounted: Stripe prices the remaining time on the new
+      // plan "with 40% off" and credits the unused time on the old one in full.
+      const sale = await planChangeSale(stripe, subscription, plan.id, interval);
       const invoice: Stripe.Invoice = await stripe.invoices.createPreview({
         customer: user.stripe_customer_id,
         subscription: subscription.id,
+        ...(sale ? { discounts: [{ coupon: sale.couponId }] } : {}),
         subscription_details: {
           items: [{ id: item.id, price: priceId, quantity: 1 }],
           proration_behavior: "create_prorations",

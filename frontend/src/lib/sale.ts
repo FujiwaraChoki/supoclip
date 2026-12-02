@@ -3,7 +3,8 @@ import type { BillingInterval } from "@/lib/billing-plans";
 /**
  * A time-boxed sale on the Pro and Creator plans. Checkout applies the coupon
  * automatically while it runs, on the billing intervals the sale covers; the landing
- * page shows the reduced prices.
+ * page shows the reduced prices. A Pro subscriber switching to Creator gets the same coupon
+ * on the plan change (`planChangeSale` in server/sale-coupon.ts).
  *
  * The coupon has the same id in every Stripe account checkout can use:
  * `percent_off` = `percentOff`, `duration: "repeating"`, `duration_in_months` = 3, so on a

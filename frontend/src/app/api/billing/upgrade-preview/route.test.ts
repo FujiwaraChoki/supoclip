@@ -168,6 +168,66 @@ describe("/api/billing/upgrade-preview", () => {
     await expect((await preview()).json()).resolves.toEqual({ preview: null });
   });
 
+  describe("during a sale", () => {
+    const duringSale = new Date("2026-11-28T12:00:00Z");
+    const afterSale = new Date("2026-12-07T08:00:00Z");
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function saleStripe(options: Parameters<typeof stripeMock>[0] = {}) {
+      return {
+        ...stripeMock(options),
+        coupons: { retrieve: vi.fn().mockResolvedValue({ id: "blackfriday-2026", valid: true, percent_off: 40 }) },
+      };
+    }
+
+    it("previews the upgrade with the sale coupon, so the amount matches what the portal charges", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(duringSale);
+      // Stripe prices the remaining Creator time "with 40% off" and credits the unused Pro time in full.
+      const stripe = saleStripe({
+        lines: [
+          { amount: -584, parent: { subscription_item_details: { proration: true } } },
+          { amount: 876, parent: { subscription_item_details: { proration: true } } },
+          { amount: 2499, parent: { subscription_item_details: { proration: false } } },
+        ],
+      });
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+
+      const response = await preview();
+
+      await expect(response.json()).resolves.toEqual({
+        preview: { plan: "scale", interval: "month", prorated_amount: 292, currency: "usd" },
+      });
+      expect(stripe.invoices.createPreview).toHaveBeenCalledWith({
+        customer: "cus_test",
+        subscription: "sub_test",
+        discounts: [{ coupon: "blackfriday-2026" }],
+        subscription_details: {
+          items: [{ id: "si_test", price: "price_scale", quantity: 1 }],
+          proration_behavior: "create_prorations",
+        },
+      });
+    });
+
+    it("previews at full price after the sale and for plan changes the sale does not cover", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(afterSale);
+      const ended = saleStripe({ lines: [{ amount: 877, proration: true }] });
+      vi.mocked(getStripeClient).mockReturnValue(ended as never);
+      await preview();
+      expect(ended.invoices.createPreview.mock.calls[0][0].discounts).toBeUndefined();
+
+      vi.setSystemTime(duringSale);
+      const downgrade = saleStripe({ currentPrice: "price_scale", lines: [{ amount: 877, proration: true }] });
+      vi.mocked(getStripeClient).mockReturnValue(downgrade as never);
+      await preview("pro");
+      expect(downgrade.invoices.createPreview.mock.calls[0][0].discounts).toBeUndefined();
+    });
+  });
+
   it("refuses unknown plans and signed-out callers", async () => {
     expect((await preview("enterprise")).status).toBe(400);
     vi.mocked(auth.api.getSession).mockResolvedValue(null as never);
