@@ -285,3 +285,41 @@ def test_live_range_marks_the_operation_live(monkeypatch):
         "https://www.twitch.tv/videos/1", SourceRange(10, 200.0, 300.0, live=True), "task1", operation="job",
     )
     assert calls[0]["live"] is True
+
+
+def _youtube_stream(recorded: float, **kwargs) -> LiveStream:
+    return LiveStream(
+        platform="youtube", channel_url="https://www.youtube.com/watch?v=abcdefghijk", channel="News",
+        recording_url="https://www.youtube.com/watch?v=abcdefghijk", recording_id="abcdefghijk",
+        recorded_seconds=recorded, **kwargs,
+    )
+
+
+def test_a_24_7_youtube_stream_is_cut_from_its_segment_timeline(monkeypatch):
+    # "Started" 3.7 years ago, but its segments only reach 125 days: parts are cut from those.
+    monkeypatch.setattr(live_source, "_youtube_dvr_seconds", lambda video_id, deadline: 10_788_980.0)
+    stream = live_source.measure_recording_edge(_youtube_stream(117_737_125.0, started_at=1678408632.0))
+    assert stream.recorded_seconds == 10_788_980.0
+    assert stream.started_at == 1678408632.0
+    window = window_for(stream, window_seconds=900)
+    assert window.end <= 10_788_980.0 and window.start >= 10_788_980.0 - 960
+
+
+def test_an_unmeasurable_youtube_edge_keeps_the_estimate(monkeypatch):
+    def fail(video_id, deadline):
+        raise RuntimeError("proxy down")
+
+    monkeypatch.setattr(live_source, "_youtube_dvr_seconds", fail)
+    assert live_source.measure_recording_edge(_youtube_stream(5400.0)).recorded_seconds == 5400.0
+    monkeypatch.setattr(live_source, "_youtube_dvr_seconds", lambda video_id, deadline: None)
+    assert live_source.measure_recording_edge(_youtube_stream(5400.0)).recorded_seconds == 5400.0
+
+
+def test_only_live_youtube_streams_are_measured(monkeypatch):
+    def unexpected(video_id, deadline):
+        raise AssertionError("measured")
+
+    monkeypatch.setattr(live_source, "_youtube_dvr_seconds", unexpected)
+    assert live_source.measure_recording_edge(_stream(5400.0)).recorded_seconds == 5400.0
+    final = _youtube_stream(7200.0, final=True)
+    assert live_source.measure_recording_edge(final) is final

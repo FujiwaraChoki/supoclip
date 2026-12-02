@@ -117,9 +117,9 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
   {
     // Live clipping for Creator plans. The hint it points at renders only for accounts that can
     // clip live (Creator/Team, flag on), so nobody else is toured into an upsell.
-    // Update releasedAt to the day the live_clipping flag opens on web.
+    // Released the day the live_clipping flag opened on web.
     id: "live-clipping",
-    releasedAt: "2026-11-28T00:00:00Z",
+    releasedAt: "2026-12-01T00:00:00Z",
     requiresFlag: "live_clipping",
     steps: [
       { target: "live-hint", message: "intro", side: "bottom", intro: true },

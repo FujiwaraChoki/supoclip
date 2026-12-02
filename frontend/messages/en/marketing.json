@@ -444,6 +444,25 @@
       }
     }
   },
+  "live": {
+    "eyebrow": "Live clipping",
+    "title": "Clip your stream while it's still live.",
+    "body": "Paste your channel link mid-stream. SupoClip finds the best moments in what has aired so far, so your clips are ready before you go offline.",
+    "points": {
+      "newest": "Clips the newest part of the stream: the last 15 minutes to 2 hours, or everything so far",
+      "follow": "Turn on keep clipping and a new batch of clips arrives every 30 minutes until the stream ends",
+      "platforms": "Works with live streams on YouTube, Twitch and Kick",
+      "plan": "Included in {plan}. Only the minutes you clip are used"
+    },
+    "stage": {
+      "live": "Live",
+      "finding": "Finding moments",
+      "found": "Clip found",
+      "clipsSoFar": "Clips so far",
+      "pause": "Pause the live clipping animation",
+      "play": "Play the live clipping animation"
+    }
+  },
   "publish": {
     "eyebrow": "Publishing & scheduling",
     "title": "Schedule a week of clips in one sitting",
@@ -557,7 +576,7 @@
     "items": {
       "sources": {
         "question": "What videos can I clip?",
-        "answer": "Paste any YouTube link, Twitch or Kick VOD or clip, or upload your own video file (up to 60 GB on Pro and 90 GB on Creator or Team). It works with podcasts, interviews, livestreams, vlogs, gameplay, and webinars."
+        "answer": "Paste any YouTube link, Twitch or Kick VOD or clip, or upload your own video file (up to 60 GB on Pro and 90 GB on Creator or Team). On Creator and Team you can also clip a stream while it's still live. It works with podcasts, interviews, livestreams, vlogs, gameplay, and webinars."
       },
       "selection": {
         "question": "How does SupoClip decide where to cut?",

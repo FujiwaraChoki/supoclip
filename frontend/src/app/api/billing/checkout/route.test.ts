@@ -805,6 +805,141 @@ describe("/api/billing/checkout", () => {
       expect(stripe.checkout.sessions.create.mock.calls[0][0].discounts).toBeUndefined();
     });
   });
+
+  describe("plan change during a sale", () => {
+    const duringSale = new Date("2026-11-28T12:00:00Z");
+    const afterSale = new Date("2026-12-07T08:00:00Z");
+    const coupon = { id: "blackfriday-2026", valid: true, percent_off: 40 };
+
+    beforeEach(() => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        stripe_customer_id: "cus_123",
+        stripe_subscription_id: "sub_123",
+        subscription_provider: "stripe",
+        subscription_status: "active",
+      } as never);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function stripeOnPrice(priceId: string, discounts: unknown[] = []) {
+      return {
+        checkout: { sessions: { create: vi.fn() } },
+        coupons: { retrieve: vi.fn().mockResolvedValue(coupon) },
+        subscriptions: {
+          retrieve: vi.fn().mockResolvedValue({ items: { data: [{ id: "si_1", price: { id: priceId } }] }, discounts }),
+        },
+        billingPortal: { sessions: { create: vi.fn().mockResolvedValue({ url: "https://portal.example/upgrade" }) } },
+      };
+    }
+
+    async function change(body: Record<string, unknown>, now: Date, stripe: ReturnType<typeof stripeOnPrice>) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+      const response = await POST(
+        new Request("http://localhost/api/billing/checkout", { method: "POST", body: JSON.stringify(body) }),
+      );
+      expect(response.status).toBe(200);
+      return stripe.billingPortal.sessions.create.mock.calls[0][0].flow_data.subscription_update_confirm;
+    }
+
+    it("puts the sale coupon on a Pro subscriber's switch to Creator", async () => {
+      const stripe = stripeOnPrice("price_pro");
+
+      const update = await change({ plan: "scale" }, duringSale, stripe);
+
+      expect(update).toEqual({
+        subscription: "sub_123",
+        items: [{ id: "si_1", price: "price_scale", quantity: 1 }],
+        discounts: [{ coupon: "blackfriday-2026" }],
+      });
+      expect(stripe.subscriptions.retrieve).toHaveBeenCalledWith("sub_123", { expand: ["discounts.source.coupon"] });
+    });
+
+    it("covers yearly subscribers and the grandfathered Pro price", async () => {
+      process.env.STRIPE_PRO_LEGACY_PRICE_IDS = "price_pro_old";
+      const yearly = await change({ plan: "scale", interval: "year" }, duringSale, stripeOnPrice("price_pro_annual"));
+      expect(yearly.items[0].price).toBe("price_scale_annual");
+      expect(yearly.discounts).toEqual([{ coupon: "blackfriday-2026" }]);
+
+      const legacy = await change({ plan: "scale" }, duringSale, stripeOnPrice("price_pro_old"));
+      expect(legacy.discounts).toEqual([{ coupon: "blackfriday-2026" }]);
+    });
+
+    it("replaces a smaller discount such as a creator code", async () => {
+      const twentyOff = { source: { coupon: { id: "creator-20-3mo", percent_off: 20 } } };
+
+      const update = await change({ plan: "scale" }, duringSale, stripeOnPrice("price_pro", [twentyOff]));
+
+      expect(update.discounts).toEqual([{ coupon: "blackfriday-2026" }]);
+    });
+
+    it("keeps a discount the subscription already has when it is the sale or better", async () => {
+      const sale = { source: { coupon: { id: "blackfriday-2026", percent_off: 40 } } };
+      const deeper = { source: { coupon: { id: "friends", percent_off: 60 } } };
+      const fixed = { source: { coupon: { id: "ten-off", percent_off: null, amount_off: 1000 } } };
+
+      for (const existing of [sale, deeper, fixed]) {
+        const update = await change({ plan: "scale" }, duringSale, stripeOnPrice("price_pro", [existing]));
+        expect(update.discounts).toBeUndefined();
+      }
+    });
+
+    it("gives nothing once the sale has ended", async () => {
+      const stripe = stripeOnPrice("price_pro");
+
+      const update = await change({ plan: "scale" }, afterSale, stripe);
+
+      expect(update.discounts).toBeUndefined();
+      expect(stripe.coupons.retrieve).not.toHaveBeenCalled();
+    });
+
+    it("does not discount other plan changes", async () => {
+      // Downgrade, switching Pro to yearly billing, and Creator to yearly billing.
+      const downgrade = await change({ plan: "pro" }, duringSale, stripeOnPrice("price_scale"));
+      expect(downgrade.discounts).toBeUndefined();
+
+      const yearlyPro = await change({ plan: "pro", interval: "year" }, duringSale, stripeOnPrice("price_pro"));
+      expect(yearlyPro.discounts).toBeUndefined();
+
+      const yearlyCreator = await change({ plan: "scale", interval: "year" }, duringSale, stripeOnPrice("price_scale"));
+      expect(yearlyCreator.discounts).toBeUndefined();
+    });
+
+    it("still opens the plan change at the regular price when the portal rejects the coupon", async () => {
+      const stripe = stripeOnPrice("price_pro");
+      stripe.billingPortal.sessions.create
+        .mockRejectedValueOnce(new Error("coupon cannot be applied"))
+        .mockResolvedValueOnce({ url: "https://portal.example/upgrade" });
+      vi.mocked(getStripeClient).mockReturnValue(stripe as never);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(duringSale);
+
+      const response = await POST(
+        new Request("http://localhost/api/billing/checkout", { method: "POST", body: JSON.stringify({ plan: "scale" }) }),
+      );
+
+      await expect(response.json()).resolves.toEqual({ url: "https://portal.example/upgrade" });
+      const [first, second] = stripe.billingPortal.sessions.create.mock.calls.map((call) => call[0]);
+      expect(first.flow_data.subscription_update_confirm.discounts).toEqual([{ coupon: "blackfriday-2026" }]);
+      expect(second.flow_data.type).toBe("subscription_update_confirm");
+      expect(second.flow_data.subscription_update_confirm.discounts).toBeUndefined();
+    });
+
+    it("switches without the discount when the coupon is missing from the account", async () => {
+      const stripe = stripeOnPrice("price_pro");
+      stripe.coupons.retrieve.mockRejectedValue(new Error("No such coupon"));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const update = await change({ plan: "scale" }, duringSale, stripe);
+
+      expect(update.discounts).toBeUndefined();
+    });
+  });
 });
 
 describe("/api/billing/checkout analytics", () => {

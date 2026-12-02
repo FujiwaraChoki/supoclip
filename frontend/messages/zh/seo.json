@@ -128,7 +128,7 @@
       },
       "3": {
         "question": "SupoClip 支持哪些视频来源？",
-        "answer": "YouTube 视频、Twitch 回放和剪辑、Kick 回放和剪辑，以及你上传的视频文件。不支持直播，请在直播结束后剪辑回放。"
+        "answer": "YouTube 视频、Twitch 回放和剪辑、Kick 回放和剪辑，以及你上传的视频文件。Creator 和 Team 方案还可以在 YouTube、Twitch 或 Kick 直播进行中直接剪辑。"
       }
     }
   },

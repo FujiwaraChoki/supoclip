@@ -444,6 +444,25 @@
       }
     }
   },
+  "live": {
+    "eyebrow": "Klip live",
+    "title": "Klip stream-mu selagi masih live.",
+    "body": "Tempel tautan channel-mu di tengah stream. SupoClip menemukan momen terbaik dari yang sudah tayang, jadi klipmu siap sebelum kamu offline.",
+    "points": {
+      "newest": "Mengklip bagian terbaru stream: 15 menit sampai 2 jam terakhir, atau semua sejauh ini",
+      "follow": "Nyalakan “Terus klip” dan batch klip baru datang setiap 30 menit sampai stream selesai",
+      "platforms": "Bisa untuk live stream di YouTube, Twitch, dan Kick",
+      "plan": "Termasuk di {plan}. Hanya menit yang kamu klip yang terpakai"
+    },
+    "stage": {
+      "live": "Live",
+      "finding": "Mencari momen",
+      "found": "Klip ditemukan",
+      "clipsSoFar": "Klip sejauh ini",
+      "pause": "Jeda animasi klip live",
+      "play": "Putar animasi klip live"
+    }
+  },
   "publish": {
     "eyebrow": "Publikasi & penjadwalan",
     "title": "Jadwalkan klip seminggu dalam sekali duduk",
@@ -557,7 +576,7 @@
     "items": {
       "sources": {
         "question": "Video apa saja yang bisa di-clip?",
-        "answer": "Tempel tautan YouTube, VOD atau klip Twitch dan Kick, atau unggah file video sendiri (hingga 60 GB di Pro dan 90 GB di Creator atau Team). Cocok untuk podcast, wawancara, livestream, vlog, gameplay, dan webinar."
+        "answer": "Tempel tautan YouTube, VOD atau klip Twitch dan Kick, atau unggah file video sendiri (hingga 60 GB di Pro dan 90 GB di Creator atau Team). Di Creator dan Team kamu juga bisa meng-clip stream saat masih live. Cocok untuk podcast, wawancara, livestream, vlog, gameplay, dan webinar."
       },
       "selection": {
         "question": "Bagaimana SupoClip memilih bagian yang dipotong?",

@@ -4,9 +4,18 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-02
+
+- **Fixed:** During the Black Friday sale, a Pro subscriber who upgrades to Creator now gets the sale discount on the plan change: Stripe's confirmation page prices the rest of the period on Creator at 40% off, with the unused Pro time credited in full, and, on monthly billing, the next three invoices are $14.99 instead of $24.99. The upgrade amount shown before you confirm includes the discount. After the sale, and for any other plan change, nothing is discounted; a subscription that already has the sale or a bigger discount keeps it. ([#636](https://github.com/FujiwaraChoki/supoclip/pull/636))
+
 ## 2026-12-01
 
 - **Fixed:** A video no longer fails because the database was briefly slow to connect or had closed an idle connection. Progress saved between processing steps goes through a short database connection of its own, and both that and the progress shown while a video is made are tried once more on a fresh connection. If a progress update still can't get through, the video carries on and the next step reports its progress. ([#610](https://github.com/FujiwaraChoki/supoclip/pull/610))
+- **Improved:** The landing page hero lists its notices one per line, centered on every screen size, and the duplicate "Now clipping live streams" pill is gone from the hero (the live clipping section stays). ([#632](https://github.com/FujiwaraChoki/supoclip/pull/632))
+- **New:** Live clipping is open to everyone on Creator and Team. Paste a YouTube, Twitch or Kick stream while it's live and clip the newest 15 minutes to 2 hours, or keep clipping: a new batch every 30 minutes until the stream ends. Creator's plan features now list it, and the guides and FAQ no longer say live streams aren't supported. ([#631](https://github.com/FujiwaraChoki/supoclip/pull/631))
+- **Fixed:** Clipping a YouTube stream that has been live for a very long time, such as a 24/7 news channel, no longer fails with "the stream may not let viewers rewind that far": the part is now cut from where the stream's recording really ends. Keep clipping also no longer stops after the first part on a stream that has been live for more than 12 hours: the 12-hour limit now counts from when you started clipping. A part that was created while a check was interrupted is picked up instead of failing the session, and pressing Stop while a check is running no longer lets one more part through. ([#631](https://github.com/FujiwaraChoki/supoclip/pull/631))
+- **New:** The landing page shows live stream clipping: a "Now clipping live streams" pill in the hero and a new section with an animation of a stream being clipped while it is live, in every landing language. ([#630](https://github.com/FujiwaraChoki/supoclip/pull/630))
+- **Improved:** The verification, password reset and API key emails now say they are automatic, show one clear button with a plain link, state how long the link is valid, and say where to get help, so people stop replying to them. ([#611](https://github.com/FujiwaraChoki/supoclip/pull/611))
 
 ## 2026-11-30
 
