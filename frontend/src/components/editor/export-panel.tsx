@@ -3,15 +3,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   AlertCircle,
+  Check,
   Cloud,
   Download,
   Loader2,
   Monitor,
+  Save,
   X,
 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
@@ -56,6 +60,8 @@ export interface ClipSummary {
   part_number?: number | null;
   workflow_role?: string | null;
   workflow_meta?: WorkflowMeta;
+  /** True when the clip has editor draft edits that haven't been saved back to the clip yet. */
+  has_unapplied_edits?: boolean;
 }
 /** The draft adds sound of its own (sound effects, bleeps or music) on top of the voice. */
 export function hasEditAudio(doc: EditDocument): boolean {
@@ -65,6 +71,7 @@ export function hasEditAudio(doc: EditDocument): boolean {
 
 interface Job extends ExportJob {
   endpoint: string;
+  clipId: string;
   clipOrder: number;
 }
 interface Props {
@@ -76,14 +83,36 @@ interface Props {
   doc: EditDocument;
   asset: EditorState;
   save: () => Promise<void>;
+  /** Called once an export is saved back to a clip (updating its filename / published video). */
+  onClipApplied?: (
+    clipId: string,
+    filename: string,
+    appliedRevision?: number | null,
+  ) => void | Promise<void>;
 }
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export async function readyEditor(
   endpoint: string,
   signal?: AbortSignal,
 ): Promise<EditorState> {
-  let state = await editorRequest<EditorState>(endpoint);
+  let state = await editorRequest<EditorState>(endpoint, "GET", undefined, signal);
   if (state.status === "unprepared" || state.status === "failed")
-    await editorRequest(`${endpoint}/prepare`, "POST");
+    await editorRequest(`${endpoint}/prepare`, "POST", undefined, signal);
   const started = Date.now();
   while (state.status !== "ready") {
     signal?.throwIfAborted();
@@ -91,8 +120,8 @@ export async function readyEditor(
       throw new Error(
         "Source preparation is taking longer than expected. Reopen the editor to check its status.",
       );
-    await new Promise((r) => setTimeout(r, 1500));
-    state = await editorRequest<EditorState>(endpoint);
+    await abortableSleep(1500, signal);
+    state = await editorRequest<EditorState>(endpoint, "GET", undefined, signal);
     if (state.status === "failed")
       throw new Error(state.error || "Could not prepare clip");
   }
@@ -107,11 +136,14 @@ export function ExportPanel({
   doc,
   asset,
   save,
+  onClipApplied,
 }: Props) {
   const t = useTranslations("editor");
   const userId = useSession().data?.user?.id;
   const [preset, setPreset] = useState("tiktok"),
     [mode, setMode] = useState("server"),
+    [applyToClip, setApplyToClip] = useState(false),
+    [applyingJobId, setApplyingJobId] = useState<string | null>(null),
     [progress, setProgress] = useState<number | null>(null),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
@@ -122,10 +154,14 @@ export function ExportPanel({
   const [jobs, setJobs] = useState<Job[]>([]),
     [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const notifiedApplied = useRef<Set<string>>(new Set());
+  const onClipAppliedRef = useRef(onClipApplied);
+  onClipAppliedRef.current = onClipApplied;
   const endpoint = `/api/tasks/${taskId}/clips/${clip.id}/editor`;
   const size = outputSize(doc, asset.width, asset.height),
     // Speed ramps and freeze frames change the length: show the finished clip's.
     duration = finalDuration(doc);
+  const wantsAudio = asset.hasAudio || hasEditAudio(doc);
   // Dynamic edits only the server renders (speed ramps, freezes, reactions, text behind the speaker).
   const refusal = browserExportRefusal(doc);
   const refusalText = (reason: BrowserExportRefusal) => t(`export.refusal.${reason}`);
@@ -144,7 +180,7 @@ export function ExportPanel({
           height: size.height,
           bitrate: preset === "reels" ? 12_000_000 : 10_000_000,
         });
-        const aac = !asset.hasAudio || (await m.canEncodeAudio("aac"));
+        const aac = !wantsAudio || (await m.canEncodeAudio("aac"));
         const audio = aac || (await m.canEncodeAudio("opus"));
         if (!stopped)
           setBrowserSupport({
@@ -162,7 +198,7 @@ export function ExportPanel({
     return () => {
       stopped = true;
     };
-  }, [open, size.width, size.height, preset, asset.hasAudio]);
+  }, [open, size.width, size.height, preset, wantsAudio]);
   // One refresh is one editor GET per clip. Ticks must not stack up behind a
   // slow response, or each one adds another burst for the backend.
   const [flight] = useState(singleFlight);
@@ -171,19 +207,47 @@ export function ExportPanel({
       clips.map(async (c) => {
         const url = `/api/tasks/${taskId}/clips/${c.id}/editor`;
         const state = await editorRequest<EditorState>(url, "GET", undefined, signal);
-        return (state.jobs || []).map((job) => ({
-          ...job,
-          endpoint: url,
-          clipOrder: c.clip_order,
-        }));
+        return {
+          clipId: c.id,
+          jobs: (state.jobs || []).map((job) => ({
+            ...job,
+            endpoint: url,
+            clipId: c.id,
+            clipOrder: c.clip_order,
+          })),
+        };
       }),
     );
     // Closed or unmounted while this was loading.
     if (signal.aborted) return;
-    const fulfilled = results.filter(
-      (r): r is PromiseFulfilledResult<Job[]> => r.status === "fulfilled",
-    );
-    if (fulfilled.length) setJobs(fulfilled.flatMap((r) => r.value));
+    const byClip = new Map<string, Job[]>();
+    for (const r of results) {
+      if (r.status === "fulfilled") byClip.set(r.value.clipId, r.value.jobs);
+    }
+    if (!byClip.size) return;
+    // Merge fulfilled clips into previous queue so a transient failure on one clip doesn't wipe its jobs.
+    setJobs((previous) => {
+      const merged: Job[] = [];
+      for (const c of clips) {
+        const fresh = byClip.get(c.id);
+        if (fresh !== undefined) merged.push(...fresh);
+        else merged.push(...previous.filter((j) => j.clipId === c.id));
+      }
+      return merged;
+    });
+    for (const clipJobs of byClip.values()) {
+      for (const job of clipJobs) {
+        if (
+          job.status === "completed" &&
+          job.applied &&
+          job.filename &&
+          !notifiedApplied.current.has(job.id)
+        ) {
+          notifiedApplied.current.add(job.id);
+          void onClipAppliedRef.current?.(job.clipId, job.filename, job.applied_revision ?? null);
+        }
+      }
+    }
   }, [clips, taskId]);
   const refresh = useCallback(() => flight(load), [flight, load]);
   useEffect(() => {
@@ -234,11 +298,18 @@ export function ExportPanel({
           const state =
             c.id === clip.id ? asset : await readyEditor(url, control.signal);
           control.signal.throwIfAborted();
-          await editorRequest(`${url}/exports`, "POST", {
-            basis: state.basis,
-            preset,
-            document: c.id === clip.id ? doc : state.draft.document,
-          });
+          await editorRequest(
+            `${url}/exports`,
+            "POST",
+            {
+              basis: state.basis,
+              preset,
+              document: c.id === clip.id ? doc : state.draft.document,
+              // Only overwrite the active clip when explicitly requested; batch exports never overwrite other clips.
+              apply_to_clip: !batch && applyToClip,
+            },
+            control.signal,
+          );
         }
         await refresh();
         toast.success(
@@ -297,8 +368,73 @@ export function ExportPanel({
       disabled: busy || !!refusal || !browserSupport?.supported,
     },
   ];
+  const applyControl = useRef<AbortController | null>(null);
+  useEffect(() => () => applyControl.current?.abort(), []);
+  const applyJob = async (job: Job) => {
+    applyControl.current?.abort();
+    const control = new AbortController();
+    applyControl.current = control;
+    setApplyingJobId(job.id);
+    setError(null);
+    try {
+      const response = await editorRequest<{
+        id?: string;
+        status?: string;
+        applied?: boolean;
+        filename?: string;
+        applied_revision?: number | null;
+        error?: string;
+      }>(`${job.endpoint}/exports/${job.id}/apply`, "POST", undefined, control.signal);
+      let appliedFilename = response.filename;
+      let appliedRevision = response.applied_revision ?? null;
+      if (!response.applied && response.id) {
+        const startedAt = Date.now();
+        for (;;) {
+          control.signal.throwIfAborted();
+          const status = await editorRequest<{
+            status: string;
+            filename?: string;
+            applied_revision?: number | null;
+            error?: string;
+          }>(`${job.endpoint}/exports/${response.id}`, "GET", undefined, control.signal);
+          if (status.status === "failed" || status.status === "cancelled") {
+            throw new Error(status.error || "Could not save export to clip.");
+          }
+          if (status.status === "completed") {
+            appliedFilename = status.filename;
+            appliedRevision = status.applied_revision ?? null;
+            break;
+          }
+          if (Date.now() - startedAt > 600_000) {
+            throw new Error("Saving to clip is taking longer than expected. Refresh to check status.");
+          }
+          await abortableSleep(1500, control.signal);
+        }
+      }
+      if (!appliedFilename) throw new Error("Could not save export to clip.");
+      notifiedApplied.current.add(job.id);
+      setJobs((prev) =>
+        prev.map((j) =>
+          j.id === job.id && j.endpoint === job.endpoint
+            ? { ...j, applied: true, filename: appliedFilename, applied_revision: appliedRevision }
+            : j,
+        ),
+      );
+      await onClipAppliedRef.current?.(job.clipId, appliedFilename, appliedRevision);
+      toast.success(t("export.clipSaved"));
+    } catch (e) {
+      if (!control.signal.aborted) {
+        setError(editorMessage(t, (e as Error).message));
+      }
+    } finally {
+      if (applyControl.current === control) {
+        applyControl.current = null;
+        setApplyingJobId(null);
+      }
+    }
+  };
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
       <DialogContent className="max-h-[90vh] gap-5 overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl">
@@ -364,6 +500,25 @@ export function ExportPanel({
             <p className="text-xs text-muted-foreground">
               {t("export.opusNote")}
             </p>
+          )}
+          {mode === "server" && (
+            <div className="flex items-start gap-2.5 rounded-lg border bg-muted/30 p-3 text-sm">
+              <Checkbox
+                id="export-apply-to-clip"
+                checked={applyToClip}
+                disabled={busy}
+                onCheckedChange={(checked) => setApplyToClip(checked === true)}
+                className="mt-0.5"
+              />
+              <div className="space-y-0.5">
+                <Label htmlFor="export-apply-to-clip" className="cursor-pointer font-medium">
+                  {t("export.applyToClip")}
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  {t("export.applyToClipHint")}
+                </p>
+              </div>
+            </div>
           )}
         </div>
         {error && (
@@ -459,16 +614,40 @@ export function ExportPanel({
                     )}
                   </div>
                   {job.status === "completed" ? (
-                    <Button size="sm" variant="outline" asChild>
-                      <a
-                        href={`${job.endpoint}/exports/${job.id}/file`}
-                        download
-                        onClick={() => { if (userId) void trackClipExport({ userId, surface: "editor_queue", format: "queued_render" }); }}
-                      >
-                        <Download />
-                        {t("export.download")}
-                      </a>
-                    </Button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {job.applied ? (
+                        <Badge variant="secondary" className="gap-1">
+                          <Check className="size-3" />
+                          {t("export.savedToClip")}
+                        </Badge>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={applyingJobId === job.id}
+                          onClick={() => void applyJob(job)}
+                        >
+                          {applyingJobId === job.id ? (
+                            <Loader2 className="animate-spin" />
+                          ) : (
+                            <Save />
+                          )}
+                          {applyingJobId === job.id
+                            ? t("export.savingToClip")
+                            : t("export.saveToClip")}
+                        </Button>
+                      )}
+                      <Button size="sm" variant="outline" asChild>
+                        <a
+                          href={`${job.endpoint}/exports/${job.id}/file`}
+                          download
+                          onClick={() => { if (userId) void trackClipExport({ userId, surface: "editor_queue", format: "queued_render" }); }}
+                        >
+                          <Download />
+                          {t("export.download")}
+                        </a>
+                      </Button>
+                    </div>
                   ) : (
                     (job.status === "queued" || job.status === "rendering") && (
                       <Button

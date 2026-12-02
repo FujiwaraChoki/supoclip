@@ -44,7 +44,8 @@
     "caption_settings",
     "output_offsets",
     "source_ranges",
-    "version"
+    "version",
+    "vertical_layout"
   ],
   "create_single_clip|original_no_subtitles": [
     "output_offsets",

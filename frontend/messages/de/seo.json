@@ -128,7 +128,7 @@
       },
       "3": {
         "question": "Welche Videoquellen unterstützt SupoClip?",
-        "answer": "YouTube-Videos, Twitch-VODs und -Clips, Kick-VODs und -Clips sowie hochgeladene Videodateien. Livestreams werden nicht unterstützt – clippe das VOD, sobald der Stream vorbei ist."
+        "answer": "YouTube-Videos, Twitch-VODs und -Clips, Kick-VODs und -Clips sowie hochgeladene Videodateien. In Creator und Team kannst du YouTube-, Twitch- und Kick-Streams auch clippen, während sie noch live sind."
       }
     }
   },

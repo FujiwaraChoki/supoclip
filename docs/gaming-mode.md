@@ -127,7 +127,7 @@ holds for less than 70% of the clip, the clip is not treated as gameplay.
 ```
 
 The clip's `.source_map.json` stores kind, filter and mode as for every layout, so the studio replays it. The
-`gaming` geometry is in the render report only; `save_clip_vertical_layout` does not persist it yet.
+`gaming` geometry is also kept there, in the framing report (`vertical_layout.framing.gaming`); the studio does not read it yet.
 
 ## Fallbacks
 

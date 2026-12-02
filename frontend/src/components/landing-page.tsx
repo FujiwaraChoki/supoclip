@@ -26,6 +26,7 @@ import { DynamicEditsSection } from "@/components/landing/dynamic-edits-section"
 import { EditorSection } from "@/components/landing/editor-section";
 import { FeatureBento } from "@/components/landing/feature-bento";
 import { HeroStage, SourceStickers } from "@/components/landing/hero-stage";
+import { LiveClippingSection } from "@/components/landing/live-clipping-section";
 import { ProductFilm } from "@/components/landing/product-film";
 import { PublishSection } from "@/components/landing/publish-section";
 import { Reveal, SectionHeading } from "@/components/landing/reveal";
@@ -369,7 +370,7 @@ export default function LandingPage() {
         <div className="relative mx-auto max-w-6xl px-6">
           <div className="mx-auto max-w-4xl text-center">
             <div
-              className="mb-8 flex flex-wrap items-center justify-center gap-2"
+              className="mb-8 flex flex-col items-center gap-2"
               style={{ animation: "landing-fade-in-up 0.7s ease-out both" }}
             >
               <SalePill />
@@ -473,6 +474,8 @@ export default function LandingPage() {
       <DynamicEditsSection />
 
       <EditorSection />
+
+      <LiveClippingSection />
 
       <PublishSection />
 
@@ -889,7 +892,7 @@ export default function LandingPage() {
               </h2>
               <p className="mx-auto mt-6 max-w-xl text-base leading-relaxed text-muted-foreground">{t("cta.body")}</p>
               <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
-                <PrimaryCta authEnabled={authEnabled} label={t("nav.getStarted")} hostedLabel={t("nav.openHosted")} />
+                <PrimaryCta authEnabled={authEnabled} label={t("hero.startClipping")} hostedLabel={t("hero.useHosted")} />
                 <a
                   href={APP_STORE_URL}
                   target="_blank"

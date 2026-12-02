@@ -163,7 +163,7 @@
     "choose": {
       "heading": "你该选哪一个？",
       "p1": "如果你有一批播客、访谈、网络研讨会或直播回放，想用可定制的流水线再利用，选 SupoClip。它把短片发现、评分、字幕和竖屏构图放在一起，并让你查看和扩展应用。",
-      "p2": "如果你的核心需求是在直播进行中剪辑并自动发布结果，请评估 supo.live 所宣传的直播流程。SupoClip 的录像流程不应被当成这些功能已经核实过的替代。"
+      "p2": "如果你的核心需求是在直播进行中剪辑，SupoClip 的 Creator 和 Team 方案也能做到：剪辑 YouTube、Twitch 或 Kick 直播最新的一段，或每 30 分钟持续剪辑直到直播结束。做选择前，可以和 supo.live 宣传的直播流程对比一下。"
     },
     "start": {
       "heading": "开始搭建你能控制的剪辑流程",
@@ -188,7 +188,7 @@
       },
       "2": {
         "question": "SupoClip 能替代直播剪辑和自动发布吗？",
-        "answer": "这篇对比建议把 SupoClip 用于录好的视频和直播回放。supo.live 宣传在直播进行中剪辑以及定时社交发布；这里不把这些能力说成 SupoClip 的对等功能。"
+        "answer": "基本可以。SupoClip 在所有方案中都能剪辑录好的视频和直播回放，Creator 和 Team 方案还能在 YouTube、Twitch 和 Kick 直播进行中剪辑，并定时发布到已连接的账号。supo.live 同样宣传直播中剪辑和定时社交发布；请对比对你重要的细节。"
       }
     },
     "closing": "看看我们的<openSource>开源视频剪辑指南</openSource>，或阅读<comparison>SupoClip 与 OpusClip 的对比</comparison>。"

@@ -361,6 +361,8 @@ def _caption_words_with_timings(
     duration: float,
 ) -> List[Dict[str, Any]]:
     """Apply edited text to source timings, or evenly split when none exist."""
+    if not words:
+        return []
     if timed_words:
         source_count = len(timed_words)
         edited_count = len(words)

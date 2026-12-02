@@ -23,6 +23,7 @@ import subprocess
 import cv2
 import numpy as np
 
+from .framing_report import foreground
 from .common import HOOK_TITLE_SECONDS, UPSCALE_SHARPEN_FILTER
 from .ffmpeg import clamp_even, round_to_even
 
@@ -252,6 +253,7 @@ class GamingProfile:
     sticker_mask: Optional[Tuple[int, int, List[Tuple[int, int, int, int]]]] = field(default=None, repr=False)
     # Seconds in which the screen is split down the middle (reason ``split_screen``): the halves are stacked.
     split_ranges: List[Tuple[float, float]] = field(default_factory=list)
+    split_panes: List[Rect] = field(default_factory=list)
     virtual_camera: bool = False  # the camera has no rectangle (keyed-out streamer); one was drawn around the head
     # Where this layout applies (seconds). Empty: the whole clip.
     active: List[Tuple[float, float]] = field(default_factory=list)
@@ -284,14 +286,16 @@ class GamingProfile:
 # ---------------------------------------------------------------------------
 
 def sample_clip_frames(
-    path: Path, width: int, height: int, duration: float,
+    path: Path, width: int, height: int, duration: float, *, start: Optional[float] = None,
 ) -> Tuple[List[float], np.ndarray]:
     """Evenly spaced BGR frames of the whole clip at PROC_WIDTH, one sequential decode."""
     proc_w = round_to_even(min(PROC_WIDTH, width))
     proc_h = round_to_even(max(2, int(round(proc_w * height / width))))
-    fps = min(MAX_SAMPLE_FPS, MAX_SAMPLES / max(duration, 1e-3))
+    limit = MAX_SAMPLE_FPS if start is None else SEGMENT_MAX_SAMPLE_FPS
+    fps = min(limit, MAX_SAMPLES / max(duration, 1e-3))
+    span = [] if start is None else ["-ss", str(start), "-t", str(duration)]
     result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-an", "-sn", "-i", str(path),
+        ["ffmpeg", "-v", "error", "-an", "-sn", *span, "-i", str(path),
          "-vf", f"fps={fps:.4f},scale={proc_w}:{proc_h}",
          "-pix_fmt", "bgr24", "-f", "rawvideo", "-threads", "0", "-"],
         capture_output=True, timeout=300,
@@ -1610,6 +1614,8 @@ def analyze_gaming_clip(path: Path, width: int, height: int, duration: float) ->
     if whole.is_gaming and whole.fallback_ranges and len(times) > 1:
         whole.fallback_ranges = refine_fallback_ranges(path, whole, duration, times[1] - times[0])
     if whole.split_ranges and len(times) > 1:
+        indices = [i for i, t in enumerate(times) if any(a <= t < b for a, b in whole.split_ranges)]
+        whole.split_panes = _split_panes(frames[indices[::max(1, len(indices) // 12)]], whole)
         whole.split_ranges = refine_split_ranges(path, whole.split_ranges, duration, times[1] - times[0], evidence.shape)
         return [whole]
     del evidence
@@ -1891,6 +1897,7 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
         "facecam_panel": [0, 0, CANVAS_W, cam_h] if cam else None,
         "gameplay": crop.as_list(),
         "gameplay_panel": [0, panel_y, CANVAS_W, panel_h],
+        "foreground_height": cam_h + (fitted[1] if fitted else panel_h),
         "hud": [{"source": item["source"].as_list(), "at": [item["x"], item["y"], item["w"], item["h"]],
                  **({"from": item["from"]} if item["from"] else {})}
                 for item in cutouts],
@@ -1949,6 +1956,38 @@ def _cover_lines(width: int, height: int) -> List[str]:
     ]
 
 
+def _foregrounds(report, width, height, duration):
+    parts = report.get("segments", [report])
+    bounds = {0.0, duration}
+    for part in parts:
+        for a, b in part.get("between", []):
+            bounds.update((a, b))
+    for a, b in report.get("fallback_ranges", []):
+        bounds.update((a, b))
+    if report.get("split"):
+        for a, b in report["split"]["between"]:
+            bounds.update((a, b))
+    intervals = sorted(t for t in bounds if 0 <= t <= duration)
+    shots = []
+    for start, end in zip(intervals, intervals[1:]):
+        mid = (start + end) / 2
+        part = next((p for p in parts if any(a <= mid < b for a, b in p.get("between", [(0, duration)]))), report)
+        if any(a <= mid < b for a, b in report.get("fallback_ranges", [])):
+            cw = clamp_even(round(height * CANVAS_W / CANVAS_H), 2, width)
+            row = foreground(start, end, "cover", "camera_absent", CANVAS_H,
+                             [clamp_even((width - cw) // 2, 0, width - cw), 0, cw, height])
+        elif report.get("split") and any(a <= mid < b for a, b in report["split"]["between"]):
+            row = foreground(start, end, "pair", "game_comparison", CANVAS_H)
+            row["panels"] = [report["split"]["left"], report["split"]["right"]]
+        else:
+            row = foreground(start, end, "gaming", "gameplay", part.get("foreground_height", CANVAS_H), part["gameplay"])
+            row["gameplay_panel"] = part["gameplay_panel"]
+            if part.get("facecam_panel"):
+                row["facecam_panel"] = part["facecam_panel"]
+        shots.append(row)
+    return shots
+
+
 def build_gaming_layout(profile: GamingProfile, duration: float) -> Dict[str, Any]:
     """The filter graph and report for a clip classified as gameplay.
 
@@ -1979,6 +2018,7 @@ def build_gaming_layout(profile: GamingProfile, duration: float) -> Dict[str, An
         "caption_y": choose_caption_y(part["occupied"], part["panel_y"], part["panel_h"]),
         # The hook title sits on the seam under the camera; without a camera it keeps its usual place.
         "hook_center_y": (part["cam_h"] / CANVAS_H) if part["cam_h"] else None,
+        "foregrounds": _foregrounds(report, profile.width, profile.height, duration),
         "gaming": report,
         "camera_boxes": camera_boxes([profile]),
     }
@@ -1997,19 +2037,38 @@ def camera_boxes(profiles: Sequence[GamingProfile]) -> List[List[float]]:
     return boxes
 
 
+def _split_panes(frames: np.ndarray, profile: GamingProfile) -> List[Rect]:
+    from .call_split import chrome_bounds
+
+    if len(frames) < 2:
+        return []
+    gray = np.stack([cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                     for frame in frames[::max(1, len(frames) // 12)]])
+    _, h, w = gray.shape
+    panes = []
+    for left, right in ((0, w // 2), (w // 2, w)):
+        x, y, pw, ph = chrome_bounds(gray[:, :, left:right])
+        sx, sy = profile.width / w, profile.height / h
+        panes.append(Rect(round((left + x) * sx), round(y * sy), round(pw * sx), round(ph * sy)))
+    return panes
+
+
 def build_split_layout(profile: GamingProfile, duration: float) -> Dict[str, Any]:
     """A side-by-side comparison: the left picture over the right one while the screen is split, and the
     full-height middle of the picture in between."""
     width, height = profile.width, profile.height
     gap = clamp_even(int(round(width * SPLIT_GAP)), 2, width // 8)
-    half_w = clamp_even(width // 2 - gap, 2, width // 2)
-    half_h = clamp_even(int(round(half_w * SPLIT_PANEL_H / CANVAS_W)), 2, height)
-    half_w = clamp_even(int(round(half_h * CANVAS_W / SPLIT_PANEL_H)), 2, half_w)
-    # Comparison videos put their title across the top of the divider: the crop sits low to leave it out.
-    y = clamp_even(int(round((height - half_h) * SPLIT_CROP_DOWN)), 0, height - half_h)
-    left = Rect(clamp_even((width // 2 - gap - half_w) // 2, 0, width // 2 - gap - half_w), y, half_w, half_h)
-    right_x0 = width // 2 + gap
-    right = Rect(clamp_even(right_x0 + (width - right_x0 - half_w) // 2, right_x0, width - half_w), y, half_w, half_h)
+    panes = profile.split_panes or [Rect(0, 0, width // 2, height), Rect(width // 2, 0, width - width // 2, height)]
+    crops = []
+    for index, pane in enumerate(panes):
+        x0 = max(pane.x, width // 2 + gap if index else 0)
+        x1 = min(pane.x2, width if index else width // 2 - gap)
+        cw = clamp_even(int(min(x1 - x0, pane.h * CANVAS_W / SPLIT_PANEL_H)), 2, width)
+        ch = clamp_even(round(cw * SPLIT_PANEL_H / CANVAS_W), 2, pane.h)
+        x = clamp_even((x0 + x1 - cw) // 2, x0, x1 - cw)
+        y = clamp_even(int(pane.y + (pane.h - ch) * SPLIT_CROP_DOWN), pane.y, pane.y2 - ch)
+        crops.append(Rect(x, y, cw, ch))
+    left, right = crops
     spans = [(a, 1e6 if b >= duration - 0.05 else b) for a, b in profile.split_ranges if b > a]
     graph = ["[0:v]split=3[gm_fit][sp_l][sp_r]"] + _cover_lines(width, height)
     for tag, r, name in (("sp_l", left, "sp_top"), ("sp_r", right, "sp_bottom")):
@@ -2036,6 +2095,7 @@ def build_split_layout(profile: GamingProfile, duration: float) -> Dict[str, Any
         "mode": "complex",
         "caption_y": CAPTION_CANDIDATES[0],
         "hook_center_y": None,
+        "foregrounds": _foregrounds(report, width, height, duration),
         "gaming": report,
     }
 
@@ -2098,9 +2158,28 @@ def build_camera_layouts(profiles: Sequence[GamingProfile], duration: float) -> 
         "mode": "complex",
         "caption_y": best,
         "hook_center_y": (lead["cam_h"] / CANVAS_H) if lead["cam_h"] else None,
+        "foregrounds": _foregrounds(report, profiles[0].width, profiles[0].height, duration),
         "gaming": report,
         "camera_boxes": camera_boxes([profile for profile, _shown, _part, _out in parts]),
     }
+
+
+def gaming_shot(path: Path, width: int, height: int, start: float, end: float) -> Optional[Dict[str, Any]]:
+    """Classify one insert on its own clock after the clip-wide detector declined."""
+    duration = end - start
+    if duration * SEGMENT_MAX_SAMPLE_FPS < MIN_SAMPLES:
+        return None
+    times, frames = sample_clip_frames(path, width, height, duration, start=start)
+    if len(frames) < MIN_SAMPLES:
+        return None
+    evidence = measure_frames(frames, times)
+    profile = classify_gaming(evidence, detect_faces(frames), width, height, duration)
+    if not profile.is_gaming:
+        return None
+    if profile.split_ranges:
+        profile.split_panes = _split_panes(frames, profile)
+        return build_split_layout(profile, duration)
+    return build_gaming_layout(profile, duration)
 
 
 def choose_gaming_layout(path: Path, width: int, height: int, duration: float) -> Optional[Dict[str, Any]]:

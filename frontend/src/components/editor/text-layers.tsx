@@ -6,7 +6,7 @@ import { drawEditorTextLayer, formatHookEditorText, fxCaptionRowShift, loadEdito
 import { TransformableText } from "./transformable-text";
 
 /** Titles and subtitles remain independent of the decoded picture in the editor. */
-export function TextLayers({ doc, asset, time, index, videoRef, update, resolution, timelineDraft, fxSession }: {
+export function TextLayers({ doc, asset, time, index, videoRef, update, resolution, timelineDraft, fxSession, pause, onPreviewDraft }: {
   doc: EditDocument;
   asset: EditorState;
   time: number;
@@ -17,6 +17,8 @@ export function TextLayers({ doc, asset, time, index, videoRef, update, resoluti
   timelineDraft?: TextDraft;
   /** What the session knows about its media: the hook title card is placed clear of the tracked faces. */
   fxSession?: EditorFxSession;
+  pause?: () => void;
+  onPreviewDraft?: (draft: TextDraft | undefined) => void;
 }) {
   const t = useTranslations("editor");
   const hookCanvas = useRef<HTMLCanvasElement>(null);
@@ -30,19 +32,25 @@ export function TextLayers({ doc, asset, time, index, videoRef, update, resoluti
   const [fxResources, setFxResources] = useState(0);
   useEffect(() => onEditorFxResources(() => setFxResources((value) => value + 1)), []);
   const size = outputSize(doc, asset.width, asset.height);
-  const at = outputTime(doc, Math.min(index, doc.segments.length - 1), time);
+  const at = outputTime(doc, Math.min(index, Math.max(0, doc.segments.length - 1)), time);
   const range = hookRange(doc);
   const group = captionGroups(mappedWords(doc), doc.captions.wordsPerLine)
     .find(words => at >= words[0].start && at < words[words.length - 1].end);
-  const hookFx = useMemo<HookFx>(() => ({ session: fxSession, sourceWidth: asset.width, sourceHeight: asset.height, looks: asset.captionLooks }),
-    [fxSession, asset.width, asset.height, asset.captionLooks]);
+  // When layout.mp4 (9:16) is active, use its actual video dimensions instead of landscape clean.mp4's
+  // asset.width/height so face-avoidance places the FX hook title accurately.
+  const sourceWidth = videoRef.current?.videoWidth || (fxSession?.base === "layout" ? size.width : asset.width);
+  const sourceHeight = videoRef.current?.videoHeight || (fxSession?.base === "layout" ? size.height : asset.height);
+  const hookFx = useMemo<HookFx>(() => ({ session: fxSession, sourceWidth, sourceHeight, looks: asset.captionLooks }),
+    [fxSession, sourceWidth, sourceHeight, asset.captionLooks]);
   const measure = (document: EditDocument, layer: TextLayer) => {
     const ctx = hookCanvas.current?.getContext("2d");
     return ctx ? textLayerBounds(ctx, document, size.width, size.height, at, layer, asset.captionLooks, undefined, hookFx) : null;
   };
   const editDraft = (layer: TextLayer, text: string | null) => {
     const ctx = hookCanvas.current?.getContext("2d");
-    setPreviewDraft(text === null || !ctx ? undefined : prepareTextDraft(doc, at, layer, text));
+    const next = text === null || !ctx ? undefined : prepareTextDraft(doc, at, layer, text);
+    setPreviewDraft(next);
+    onPreviewDraft?.(next);
   };
   useEffect(() => {
     let cancelled = false;
@@ -62,17 +70,20 @@ export function TextLayers({ doc, asset, time, index, videoRef, update, resoluti
   useEffect(() => {
     let frame: number;
     const draw = () => {
-      const at = outputTime(doc, Math.min(index, doc.segments.length - 1), videoRef.current?.currentTime ?? time);
+      const video = videoRef.current;
+      const at = outputTime(doc, Math.min(index, Math.max(0, doc.segments.length - 1)), video?.currentTime ?? time);
+      const sw = video?.videoWidth || (fxSession?.base === "layout" ? size.width : asset.width);
+      const sh = video?.videoHeight || (fxSession?.base === "layout" ? size.height : asset.height);
       for (const [canvas, layer] of [[hookCanvas.current, "hook"], [captionCanvas.current, "captions"]] as const) {
         const ctx = canvas?.getContext("2d");
-        if (ctx) drawEditorTextLayer(ctx, doc, asset.width, asset.height, at, asset.captionLooks, layer, true, draft, fxSession);
+        if (ctx) drawEditorTextLayer(ctx, doc, sw, sh, at, asset.captionLooks, layer, true, draft, fxSession);
       }
       frame = requestAnimationFrame(draw);
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [doc, asset, index, time, videoRef, draft, fxSession]);
-  const shared = { doc, asset, width: size.width, height: size.height, frame: frameRef, pause: () => videoRef.current?.pause(), update };
+  }, [doc, asset, index, time, videoRef, draft, fxSession, size.width, size.height]);
+  const shared = { doc, asset, width: size.width, height: size.height, frame: frameRef, pause: pause ?? (() => videoRef.current?.pause()), update };
   return <div ref={frameRef} className="pointer-events-none absolute inset-0">
     <canvas ref={hookCanvas} aria-label={t("captions.hookTitle")} width={resolution.width} height={resolution.height} className="absolute inset-0 h-full w-full" />
     <canvas ref={captionCanvas} aria-label={t("timeline.tracks.captions")} width={resolution.width} height={resolution.height} className="absolute inset-0 h-full w-full" />

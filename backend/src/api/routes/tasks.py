@@ -2,7 +2,7 @@
 Task API routes using refactored architecture.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -79,10 +79,14 @@ from ...youtube_utils import async_get_youtube_video_info, canonical_youtube_url
 from ...youtube_proxy import YouTubeAgeRestrictedError, YouTubeGeoRestrictedError
 from ...stream_source import (
     PREFLIGHT_DEADLINE_SECONDS as STREAM_PREFLIGHT_DEADLINE_SECONDS,
+    LiveChannelError,
     StreamDurationUnavailableError,
+    StreamLiveError,
     StreamSourceError,
+    detect_stream_source,
     fetch_stream_info,
 )
+from ...source_status import POST_LIVE, detail_for_state, live_source_detail, live_state
 from ...font_registry import is_font_accessible
 from ...clip_duration import normalize_clip_length, validate_clip_length
 from ...clip_cleanup import (
@@ -109,12 +113,20 @@ from ...clip_editor import export_with_preset, EXPORT_PRESETS
 
 from ...source_range import (
     METADATA_KEY as SOURCE_RANGE_KEY,
+    MIN_SOURCE_RANGE_SECONDS,
+    RequestedRange,
     SourceRangeError,
     parse_requested_range,
     resolve_source_range,
     video_too_long_detail,
     workflow_supports_range,
 )
+from dataclasses import dataclass, replace as dataclass_replace
+from ...feature_flags import LIVE_CLIPPING
+from ...live_source import (
+    LiveSourceError, LiveStream, LiveWindow, live_channel_url, measure_recording_edge, resolve_live_stream, window_for,
+)
+from ...live_sessions import LivePart, find_active_session, live_clipping_allowed, part_options, start_session
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -149,6 +161,23 @@ class _DurationUnavailable(Exception):
     """Metadata came back, but with no positive length."""
 
 
+class _NotARecording(Exception):
+    """Metadata says the stream is live, upcoming or still being processed."""
+
+    def __init__(self, state: str):
+        super().__init__(state)
+        self.state = state
+
+
+def _source_type_error(exc: ValueError) -> HTTPException:
+    """422 for a link that isn't a clippable video; channel links say where the recordings are."""
+    if isinstance(exc, LiveChannelError):
+        return HTTPException(status_code=422, detail=live_source_detail(
+            exc.source.title(), channel=exc.channel, videos_url=exc.videos_url,
+        ))
+    return HTTPException(status_code=422, detail=str(exc))
+
+
 def _duration_unavailable_error(platform: str) -> HTTPException:
     # Zero/missing length is what an in-progress livestream reports, but a
     # provider glitch can too, so this says "may be", never "is".
@@ -164,6 +193,214 @@ def _duration_unavailable_error(platform: str) -> HTTPException:
             ),
         },
     )
+
+
+LIVE_WINDOW_DEFAULT_SECONDS = 1800
+LIVE_WINDOW_MAX_SECONDS = 6 * 3600
+LIVE_REQUIRES_CREATOR_MESSAGE = (
+    "Clipping live streams is part of the Creator plan. Upgrade to clip the stream while it's live, "
+    "or clip the recording once it ends."
+)
+
+
+@dataclass
+class _LiveCapture:
+    """A live stream turned into a part of its recording (live_source.py)."""
+
+    stream: LiveStream
+    window: LiveWindow
+    follow: bool
+    part: Optional[LivePart] = None
+
+    def public(self) -> Dict[str, Any]:
+        return {
+            **self.stream.public(),
+            "start_seconds": self.window.start,
+            "end_seconds": self.window.end,
+            **({"session_id": self.part.session_id, "part_number": self.part.part_number} if self.part else {}),
+        }
+
+    def metadata(self) -> Dict[str, Any]:
+        return {
+            "platform": self.stream.platform,
+            "channel": self.stream.channel,
+            "channel_url": self.stream.channel_url,
+            "recording_id": self.stream.recording_id,
+            "started_at": self.stream.started_at,
+            "captured_at": self.stream.checked_at,
+            "final": self.stream.final,
+            **({"session_id": self.part.session_id, "part_number": self.part.part_number} if self.part else {}),
+        }
+
+
+def _parse_live_request(raw_source: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """``source.live``: ``true`` or ``{"window_seconds": 1800, "follow": false}``."""
+    live = raw_source.get("live")
+    if live is None or live is False:
+        return None
+    if live is True:
+        live = {}
+    if not isinstance(live, dict):
+        raise HTTPException(status_code=422, detail="source.live must be true or an object")
+    if raw_source.get("start_seconds") is not None or raw_source.get("end_seconds") is not None:
+        raise HTTPException(
+            status_code=422,
+            detail="Pick either a part of a video (start_seconds/end_seconds) or source.live, not both.",
+        )
+    window = live.get("window_seconds", LIVE_WINDOW_DEFAULT_SECONDS)
+    if isinstance(window, bool) or not isinstance(window, (int, float)) or not math.isfinite(window):
+        raise HTTPException(status_code=422, detail="source.live.window_seconds must be a number of seconds")
+    if not 60 <= window <= LIVE_WINDOW_MAX_SECONDS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"source.live.window_seconds must be between 60 and {LIVE_WINDOW_MAX_SECONDS}",
+        )
+    return {"window_seconds": float(window), "follow": live.get("follow") is True}
+
+
+def _live_error(exc: LiveSourceError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.to_detail())
+
+
+async def _live_enabled(db, request: Request, user_id: str) -> bool:
+    if db is None:
+        return False
+    try:
+        return await feature_enabled(db, LIVE_CLIPPING, platform=client_platform(request), user_id=user_id)
+    except Exception:  # noqa: BLE001 - an unreadable flag keeps live sources off, as before
+        logger.warning("Could not read the live_clipping flag", exc_info=True)
+        return False
+
+
+def _live_detected(stream: LiveStream, allowed: bool, max_seconds: Optional[float]) -> HTTPException:
+    """The source is live and the request didn't say what to clip: the client asks."""
+    return HTTPException(
+        status_code=422,
+        detail={
+            "code": "LIVE_STREAM_DETECTED",
+            "message": (
+                f"{stream.channel or 'This stream'} is live right now. Choose how much of it to clip"
+                + ("." if allowed else ". Clipping live streams is part of the Creator plan.")
+            ),
+            "live": stream.public(),
+            "can_clip_live": allowed,
+            "max_window_seconds": int(min(max_seconds or LIVE_WINDOW_MAX_SECONDS, LIVE_WINDOW_MAX_SECONDS)),
+            "default_window_seconds": LIVE_WINDOW_DEFAULT_SECONDS,
+            "follow_interval_seconds": get_config().live_follow_interval_seconds,
+        },
+    )
+
+
+async def _recording_channel_url(url: str) -> Optional[str]:
+    """The live channel behind a Twitch or Kick VOD that is still being recorded, else None.
+
+    ``LIVE_STREAM_DETECTED`` is offered for such a VOD link (``_offer_live_instead``), so
+    the request that answers it arrives with ``source.live`` on that same link.
+    """
+    try:
+        _source, kind, _source_id = detect_stream_source(url)
+    except ValueError:
+        return None
+    if kind != "vod":
+        return None
+    try:
+        await asyncio.wait_for(
+            run_in_thread(fetch_stream_info, url, deadline_seconds=STREAM_PREFLIGHT_DEADLINE_SECONDS),
+            timeout=STREAM_PREFLIGHT_DEADLINE_SECONDS + 5,
+        )
+    except StreamLiveError as exc:
+        return exc.channel_url
+    except Exception:  # noqa: BLE001 - an unreadable VOD is refused below, like any link that isn't live
+        return None
+    return None
+
+
+async def _capture_live(
+    request: Request, db, *, user_id: str, team_id: Optional[str], url: str,
+    live_request: Optional[Dict[str, Any]], live_part: Optional[LivePart], workflow: str, preview: bool,
+) -> Optional[_LiveCapture]:
+    """Resolve a live source into a part of its recording, or None for a normal source.
+
+    None when live clipping is off for this platform (a live URL then fails as it
+    always did) or a YouTube watch URL turned out not to be live.
+    """
+    if live_part is None and not await _live_enabled(db, request, user_id):
+        return None
+    if preview:
+        raise HTTPException(status_code=422, detail="A free preview makes highlights from a whole video, not a live stream.")
+    if not workflow_supports_range(workflow):
+        raise HTTPException(status_code=422, detail=SourceRangeError(
+            "Live clipping makes highlights. Choose highlights to clip a live stream."
+        ).to_detail())
+    if live_part is not None:
+        stream = live_part.stream
+    else:
+        live_url = url
+        if live_request is not None and live_channel_url(url) is None:
+            # The VOD of a stream that is still running stands for its channel.
+            live_url = await _recording_channel_url(url) or url
+        try:
+            stream = await run_in_thread(resolve_live_stream, live_url)
+        except LiveSourceError as exc:
+            if exc.code == "STREAM_NOT_LIVE" and live_request is None and live_channel_url(url) is None:
+                return None
+            raise _live_error(exc) from None
+    allowed, summary = await live_clipping_allowed(db, user_id, team_id)
+    max_seconds = summary.get("max_youtube_duration_seconds") or None
+    if live_part is None and live_request is None:
+        raise _live_detected(stream, allowed, max_seconds)
+    if not allowed:
+        raise HTTPException(
+            status_code=402,
+            detail={"code": "LIVE_REQUIRES_CREATOR", "message": LIVE_REQUIRES_CREATOR_MESSAGE},
+        )
+    if live_part is None:
+        # The part is cut from where the recording really ends (YouTube; the cron measures its own).
+        stream = await run_in_thread(measure_recording_edge, stream)
+    try:
+        if live_part is not None:
+            window = window_for(stream, from_seconds=live_part.from_seconds, max_seconds=max_seconds)
+        else:
+            window = window_for(stream, window_seconds=live_request["window_seconds"], max_seconds=max_seconds)
+    except LiveSourceError as exc:
+        raise _live_error(exc) from None
+    return _LiveCapture(
+        stream=stream, window=window,
+        follow=bool(live_request and live_request.get("follow")) and live_part is None,
+        part=live_part,
+    )
+
+
+# Preflight answers that may mean "this is live": with live clipping on, offer to clip it instead.
+_MAYBE_LIVE_CODES = frozenset({"VIDEO_DURATION_UNAVAILABLE", "SOURCE_IS_LIVE", "SOURCE_PROCESSING"})
+
+
+async def _offer_live_instead(
+    request: Request, db, user_id: str, team_id: Optional[str], url: str, exc: HTTPException,
+) -> None:
+    """Raise ``LIVE_STREAM_DETECTED`` when a refused source is a live stream this caller may see offered.
+
+    A YouTube video with no length (or one its metadata calls live) is checked as
+    itself; a Twitch or Kick VOD that is still recording is checked through its channel.
+    Returns quietly when it isn't live, live clipping is off, or the stream can't be read,
+    so the caller re-raises the original refusal.
+    """
+    detail = exc.detail if isinstance(exc.detail, dict) else {}
+    if detail.get("code") not in _MAYBE_LIVE_CODES:
+        return
+    await _detected_if_live(request, db, user_id, team_id, detail.get("channel_url") or url)
+
+
+async def _detected_if_live(request: Request, db, user_id: str, team_id: Optional[str], url: str) -> None:
+    """A YouTube video with no length may be live: say so instead of "couldn't verify"."""
+    if not await _live_enabled(db, request, user_id):
+        return
+    try:
+        stream = await run_in_thread(resolve_live_stream, url)
+    except LiveSourceError:
+        return
+    allowed, summary = await live_clipping_allowed(db, user_id, team_id)
+    raise _live_detected(stream, allowed, summary.get("max_youtube_duration_seconds") or None)
 
 
 async def _preflight_youtube_source(url: str, duration_limit: Optional[int]) -> Dict[str, Any]:
@@ -184,9 +421,17 @@ async def _preflight_youtube_source(url: str, duration_limit: Optional[int]) -> 
             raise ValueError("No metadata provider answered")
         if metadata.get("age_restricted"):
             raise YouTubeAgeRestrictedError()
+        state = live_state(metadata)
+        # An ended stream YouTube is still processing downloads through its DVR once
+        # it has a length (youtube_proxy.live_dvr_fragments); without one there is
+        # nothing to measure or charge yet.
+        if state and not (state == POST_LIVE and has_verified_duration(metadata)):
+            raise _NotARecording(state)
         if not has_verified_duration(metadata):
             raise _DurationUnavailable()
         duration = metadata["duration"]
+    except _NotARecording as exc:
+        raise HTTPException(status_code=422, detail=detail_for_state("YouTube", exc.state)) from None
     except _DurationUnavailable:
         raise _duration_unavailable_error("YouTube") from None
     except YouTubeGeoRestrictedError as exc:
@@ -250,6 +495,12 @@ async def _preflight_stream_source(url: str, source: str, duration_limit: Option
         duration = metadata["duration"]
     except (StreamDurationUnavailableError, _DurationUnavailable):
         raise _duration_unavailable_error(source.title()) from None
+    except StreamLiveError as exc:
+        detail = live_source_detail(source.title())
+        if exc.channel_url:
+            # Not shown to people: lets a caller with live clipping on offer the live stream.
+            detail["channel_url"] = exc.channel_url
+        raise HTTPException(status_code=422, detail=detail) from None
     except StreamSourceError as exc:
         raise HTTPException(status_code=422, detail={"code": "VIDEO_UNAVAILABLE", "message": str(exc)}) from None
     except Exception:
@@ -655,20 +906,48 @@ def _build_public_task(task: Dict[str, Any], share_token: str) -> Dict[str, Any]
 
 @router.get("/")
 async def list_tasks(
-    request: Request, db: AsyncSession = Depends(get_db), limit: int = 50
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(50, ge=0),
+    offset: int = Query(0, ge=0),
 ):
     """
-    Get all tasks for the authenticated user's active workspace (personal or team).
+    One page of the authenticated user's active workspace (personal or team), newest first.
+
+    ``total`` is the number of tasks in this response, as it always was; ``total_count``
+    is every task in the workspace and ``next_offset`` the next page (null on the last).
     """
     auth_ctx = await _get_auth_context(request, db)
 
     try:
         task_service = TaskService(db)
         tasks = await task_service.get_user_tasks(
-            auth_ctx.user_id, limit, team_id=auth_ctx.team_id
+            auth_ctx.user_id, limit, team_id=auth_ctx.team_id, offset=offset
+        )
+        # The count only adds paging metadata; the list must not fail without it.
+        try:
+            total_count: Optional[int] = await task_service.count_user_tasks(
+                auth_ctx.user_id, team_id=auth_ctx.team_id
+            )
+        except Exception as e:
+            logger.warning(f"Could not count user tasks: {e}")
+            total_count = None
+        has_more = (
+            offset + len(tasks) < total_count
+            if total_count is not None
+            else 0 < limit == len(tasks)
         )
 
-        return {"tasks": tasks, "total": len(tasks), "team_id": auth_ctx.team_id}
+        return {
+            "tasks": tasks,
+            "total": len(tasks),
+            "team_id": auth_ctx.team_id,
+            "total_count": total_count,
+            "limit": limit,
+            "offset": offset,
+            "has_more": has_more,
+            "next_offset": offset + len(tasks) if has_more and tasks else None,
+        }
 
     except Exception as e:
         logger.error(f"Error retrieving user tasks: {e}")
@@ -762,7 +1041,11 @@ async def create_task(request: Request, db: AsyncSession = Depends(get_db)):
     return response
 
 
-async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttempt):
+async def _create_task(
+    request: Request, db: AsyncSession, attempt: SourceAttempt, *,
+    auth_ctx: Optional[AuthContext] = None, live_part: Optional[LivePart] = None,
+):
+    """``auth_ctx`` and ``live_part`` are only passed by the live-session cron (live_sessions.py)."""
     data = await _read_json_object(request)
 
     raw_source = data.get("source")
@@ -774,7 +1057,9 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
         requested_range = parse_requested_range(raw_source)
     except SourceRangeError as exc:
         raise HTTPException(status_code=422, detail=exc.to_detail()) from None
-    auth_ctx = await _get_auth_context(request, db)
+    live_request = _parse_live_request(raw_source)
+    if auth_ctx is None:
+        auth_ctx = await _get_auth_context(request, db)
     user_id = auth_ctx.user_id
     team_id = auth_ctx.team_id
     attempt.note_user(user_id)
@@ -851,6 +1136,33 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     # if it was made with the same style and caption template. Without them, an
     # in-flight task that renders dynamic edits is never the same job (the lookup skips it).
     edit_identity = {"edit_identity": (edit_style_json, caption_template or "default")} if fx_requested else {}
+    live_capture: Optional[_LiveCapture] = None
+    if live_part is not None or live_request is not None or live_channel_url(raw_source["url"]) is not None:
+        live_capture = await _capture_live(
+            request, db, user_id=user_id, team_id=team_id, url=raw_source["url"].strip(),
+            live_request=live_request, live_part=live_part, workflow=workflow_spec.workflow, preview=preview,
+        )
+    if live_capture is not None:
+        if live_capture.follow:
+            existing_session = await find_active_session(
+                db, user_id, team_id, live_capture.stream.platform, live_capture.stream.recording_id,
+            )
+            if existing_session is not None:
+                from ...live_sessions import session_parts
+
+                parts = [part for part in await session_parts(db, str(existing_session.id)) if part["task_id"]]
+                return {
+                    "task_id": parts[-1]["task_id"] if parts else None,
+                    "live_session_id": str(existing_session.id),
+                    "already_following": True,
+                    "message": "Already clipping this stream",
+                }
+        # From here on this is a part of the recording, like any picked part of a VOD.
+        raw_source["url"] = live_capture.stream.recording_url
+        raw_source["title"] = raw_source.get("title") or live_capture.stream.title or (
+            f"{live_capture.stream.channel} live" if live_capture.stream.channel else None
+        )
+        requested_range = RequestedRange(float(live_capture.window.start), float(live_capture.window.end))
     workflow_options = workflow_spec.options.to_json()
     cleanup_settings = new_task_cleanup_settings(data)
     if not raw_source or not raw_source.get("url"):
@@ -941,7 +1253,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
             # Local paths and other non-URL sources keep the historic 404.
             if not str(raw_source["url"]).strip().lower().startswith(("http://", "https://")):
                 raise
-            raise HTTPException(status_code=422, detail=str(exc)) from None
+            raise _source_type_error(exc) from None
         if source_type == "youtube":
             # Shorts, live, share and embed links all become watch?v=ID, so the
             # stored source, downloads and caches see one form per video.
@@ -955,12 +1267,24 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
         )
         # With a picked part the whole video may be longer than the plan allows.
         whole_video_limit = None if requested_range is not None else duration_limit
-        if source_type == "youtube":
-            metadata = await _preflight_youtube_source(raw_source["url"], whole_video_limit)
+        if live_capture is not None:
+            # The recording is still growing; what exists so far was measured just now.
+            source_title = source_title or f"{source_type.title()} live stream"
+            duration_seconds = float(live_capture.stream.recorded_seconds)
+        elif source_type == "youtube":
+            try:
+                metadata = await _preflight_youtube_source(raw_source["url"], whole_video_limit)
+            except HTTPException as exc:
+                await _offer_live_instead(request, db, user_id, team_id, raw_source["url"], exc)
+                raise
             source_title = source_title or metadata.get("title") or "YouTube Video"
             duration_seconds = float(metadata["duration"])
         elif source_type in {"twitch", "kick"}:
-            stream_metadata = await _preflight_stream_source(raw_source["url"], source_type, whole_video_limit)
+            try:
+                stream_metadata = await _preflight_stream_source(raw_source["url"], source_type, whole_video_limit)
+            except HTTPException as exc:
+                await _offer_live_instead(request, db, user_id, team_id, raw_source["url"], exc)
+                raise
             source_title = source_title or stream_metadata.get("title") or f"{source_type.title()} Video"
             duration_seconds = float(stream_metadata["duration"])
         else:
@@ -971,12 +1295,18 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
             )
 
         try:
-            source_range = resolve_source_range(requested_range, duration_seconds, duration_limit)
+            source_range = resolve_source_range(
+                requested_range, duration_seconds, duration_limit, keep_whole=live_capture is not None,
+            )
         except SourceRangeError as exc:
             raise HTTPException(status_code=422, detail=exc.to_detail()) from None
         # Minutes are charged for the part that is processed, and refunded the same.
         if source_range is not None:
             duration_seconds = source_range.length
+        if live_capture is not None and source_range is not None:
+            source_range = dataclass_replace(source_range, live=True, fresh_after=live_capture.window.fresh_after)
+            # A continuous part overlaps the previous one; only new stream is billed.
+            duration_seconds = max(1.0, min(source_range.length, live_capture.window.billed_seconds))
 
         try:
             check_source_duration(workflow_spec, duration_seconds)
@@ -1073,6 +1403,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                             **({"source_key": source_key} if source_key else {}),
                             **_stream_resolution_metadata(stream_metadata),
                             **({SOURCE_RANGE_KEY: source_range.to_metadata()} if source_range else {}),
+                            **({"live": live_capture.metadata()} if live_capture is not None else {}),
                         },
                         source_url=raw_source["url"],
                         source_type=source_type,
@@ -1122,6 +1453,8 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                     "source_kind": source_kind(source_type, raw_source["url"]),
                     "source_duration_seconds": math.ceil(duration_seconds),
                     **({"source_range": True} if source_range else {}),
+                    **({"live": "part" if live_capture.part else ("follow" if live_capture.follow else "snapshot"),
+                        "live_platform": live_capture.stream.platform} if live_capture is not None else {}),
                     "has_instructions": bool(workflow_spec.options.instructions),
                     "plan": billing.get("plan") if isinstance(billing, dict) else None,
                     "client": request_client(request),
@@ -1133,11 +1466,20 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                 },
             )
 
-            return {
+            response = {
                 "task_id": task_id,
                 "job_id": job_id,
                 "message": "Task created and queued for processing",
             }
+            if live_capture is not None:
+                response["live"] = live_capture.public()
+                if live_capture.follow:
+                    response["live_session_id"] = await start_session(
+                        db, user_id=user_id, team_id=team_id, stream=live_capture.stream,
+                        covered_until=live_capture.window.end, options=part_options(data),
+                        first_task_id=task_id, first_start=live_capture.window.start,
+                    )
+            return response
 
     except GenerationAllowanceBusy as e:
         raise HTTPException(status_code=409, detail=str(e), headers={"Retry-After": "1"})
@@ -1161,6 +1503,136 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     except Exception as e:
         logger.error(f"Error creating task: {e}")
         raise HTTPException(status_code=500, detail=f"Error creating task: {str(e)}")
+
+
+SOURCE_CHECKS_PER_MINUTE = 30
+SOURCE_CHECK_CACHE_SECONDS = 600
+SOURCE_CHECK_URL_MAX_CHARS = 2048
+
+
+def _source_check_redis():
+    runtime_config = get_config()
+    return redis.Redis(
+        host=runtime_config.redis_host,
+        port=runtime_config.redis_port,
+        password=runtime_config.redis_password,
+        decode_responses=True,
+    )
+
+
+async def _admit_source_check(user_id: str) -> None:
+    """At most a few dozen checks a minute per account; Redis trouble never blocks the form."""
+    client = _source_check_redis()
+    try:
+        key = f"source_check:rate:{user_id}:{int(time.time() // 60)}"
+        count = await client.incr(key)
+        if count == 1:
+            await client.expire(key, 90)
+    except Exception as exc:
+        logger.debug("Source check rate limit unavailable: %s", exc)
+        return
+    finally:
+        await client.aclose()
+    if count > SOURCE_CHECKS_PER_MINUTE:
+        raise HTTPException(status_code=429, detail={
+            "code": "TOO_MANY_SOURCE_CHECKS",
+            "message": "Too many links checked in a minute. Wait a moment, or press Generate.",
+        })
+
+
+def _source_check_cache_key(url: str) -> str:
+    return f"source_check:meta:{hashlib.sha256(url.encode()).hexdigest()}"
+
+
+async def _cached_source_facts(url: str) -> Optional[Dict[str, Any]]:
+    client = _source_check_redis()
+    try:
+        payload = await client.get(_source_check_cache_key(url))
+        return json.loads(payload) if payload else None
+    except Exception:
+        return None
+    finally:
+        await client.aclose()
+
+
+async def _cache_source_facts(url: str, facts: Dict[str, Any]) -> None:
+    client = _source_check_redis()
+    try:
+        await client.set(_source_check_cache_key(url), json.dumps(facts), ex=SOURCE_CHECK_CACHE_SECONDS)
+    except Exception:
+        pass
+    finally:
+        await client.aclose()
+
+
+@router.post("/source-check")
+async def check_source(request: Request, db: AsyncSession = Depends(get_db)):
+    """Length of a pasted link and whether the plan takes it whole, before anything is charged.
+
+    The home form asks as soon as a link is pasted, so a video over the plan's
+    per-video limit offers a part to clip (or the plan that takes it) before
+    the rest of the form is set up, and a livestream says so up front. These
+    are the same checks task creation runs; nothing is stored or charged, and
+    creating the task checks again.
+    """
+    data = await _read_json_object(request)
+    url = data.get("url")
+    if not isinstance(url, str) or not url.strip() or len(url) > SOURCE_CHECK_URL_MAX_CHARS:
+        raise HTTPException(status_code=400, detail="A video link is required")
+    url = url.strip()
+    if not url.lower().startswith(("http://", "https://")):
+        # Uploads are measured in the browser before they are sent.
+        raise HTTPException(status_code=422, detail="Only video links can be checked")
+    auth_ctx = await _get_auth_context(request, db)
+    user_id, team_id = auth_ctx.user_id, auth_ctx.team_id
+    # A channel page or a YouTube /live page can only be live. With live clipping on it
+    # gets the same LIVE_STREAM_DETECTED offer task creation gives, before Generate.
+    if live_channel_url(url) is not None and await _live_enabled(db, request, user_id):
+        await _admit_source_check(user_id)
+        try:
+            stream = await run_in_thread(resolve_live_stream, url)
+        except LiveSourceError as exc:
+            raise _live_error(exc) from None
+        allowed, live_summary = await live_clipping_allowed(db, user_id, team_id)
+        raise _live_detected(stream, allowed, live_summary.get("max_youtube_duration_seconds") or None)
+    try:
+        source_type = VideoService.determine_source_type(url)
+    except ValueError as exc:
+        raise _source_type_error(exc) from None
+    if source_type not in {"youtube", "twitch", "kick"}:
+        raise HTTPException(status_code=422, detail="Only video links can be checked")
+    if source_type == "youtube":
+        url = canonical_youtube_url(url) or url
+
+    summary = await BillingService(db).get_usage_summary(user_id, team_id=team_id)
+    limit = summary.get("max_youtube_duration_seconds")
+
+    facts = await _cached_source_facts(url)
+    if facts is None:
+        await _admit_source_check(user_id)
+        try:
+            if source_type == "youtube":
+                metadata = await _preflight_youtube_source(url, None)
+            else:
+                metadata = await _preflight_stream_source(url, source_type, None)
+        except HTTPException as exc:
+            # A live video or a VOD still recording: offer the live stream when that's on.
+            await _offer_live_instead(request, db, user_id, team_id, url, exc)
+            raise
+        facts = {
+            "source_type": source_type,
+            "title": metadata.get("title"),
+            "duration_seconds": float(metadata["duration"]),
+        }
+        await _cache_source_facts(url, facts)
+
+    duration = float(facts["duration_seconds"])
+    return {
+        **facts,
+        "max_duration_seconds": limit,
+        "fits": not limit or duration <= limit,
+        "min_range_seconds": MIN_SOURCE_RANGE_SECONDS,
+    }
 
 
 @router.get("/billing/summary")
@@ -1277,6 +1749,8 @@ async def get_task(
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
 
+        if task.get("live") and db is not None:
+            task["live_session"] = await _live_session_for_task(db, task_id)
         return task
 
     except HTTPException:
@@ -1284,6 +1758,20 @@ async def get_task(
     except Exception as e:
         logger.error(f"Error retrieving task: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving task: {str(e)}")
+
+
+async def _live_session_for_task(db, task_id: str) -> Optional[Dict[str, Any]]:
+    """The continuous live session this task is a part of, with every part so far."""
+    from ...live_sessions import session_for_task, session_parts, session_public
+
+    try:
+        row = await session_for_task(db, task_id)
+        if row is None:
+            return None
+        return {**session_public(row, await session_parts(db, str(row.id))), "part_number": row.part_number}
+    except Exception:  # noqa: BLE001 - the task page must load without it
+        logger.warning("Could not load the live session of task %s", task_id, exc_info=True)
+        return None
 
 
 @router.get("/{task_id}/clips")
@@ -1299,10 +1787,28 @@ async def get_task_clips(
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
 
+        clips = task.get("clips", [])
+        if clips:
+            try:
+                from ...editor_state import get_store
+
+                await db.close()
+                unapplied = await get_store().unapplied_clip_ids(
+                    task_id,
+                    {c["id"]: c["filename"] for c in clips if c.get("id") and c.get("filename")},
+                )
+                if unapplied:
+                    clips = [
+                        {**c, "has_unapplied_edits": True} if c.get("id") in unapplied else c
+                        for c in clips
+                    ]
+            except Exception:
+                logger.debug("Could not check unapplied editor edits for task %s", task_id, exc_info=True)
+
         return {
             "task_id": task_id,
-            "clips": task.get("clips", []),
-            "total_clips": len(task.get("clips", [])),
+            "clips": clips,
+            "total_clips": len(clips),
         }
 
     except HTTPException:

@@ -111,12 +111,18 @@ def _needs_fx_seed(*documents: dict | None) -> bool:
 
 
 async def _fx_flag(db, request: Request, user_id: str) -> bool:
-    """The ``dynamic_edits`` flag for the caller and platform. Fails closed: only turning edits on needs it."""
+    """The ``dynamic_edits`` flag for the caller and platform. Fails closed: only turning edits on needs it.
+
+    Always closes ``db`` afterwards so a route that already released its pooled
+    session never holds a reopened connection across EditorStore/S3/Redis I/O.
+    """
     try:
         return await feature_enabled(db, DYNAMIC_EDITS, platform=client_platform(request), user_id=user_id)
     except Exception:
         logging.getLogger(__name__).warning("Could not evaluate the dynamic_edits flag", exc_info=True)
         return False
+    finally:
+        await db.close()
 
 
 def _dynamic_edits_not_available() -> HTTPException:
@@ -194,7 +200,7 @@ async def get_editor(
             ) if is_fx_template(template)
         }))
         state["captionLooks"] = caption_looks(
-            include_fx=await _fx_flag(db, request, task["user_id"]), keep=kept_looks
+            include_fx=await _fx_flag(db, request, actor.user_id), keep=kept_looks
         )
         from ...services.ai_edit_service import ai_editing_configured
 
@@ -328,27 +334,30 @@ async def prepare(
     return {"status": "preparing"}
 
 
+def _basis_matches(basis: object, clip_filename: str, state: dict) -> bool:
+    """Accept the clip's current filename or a recently saved predecessor of a cloned session."""
+    if basis == clip_filename:
+        return True
+    return isinstance(basis, str) and basis in (state.get("previousBases") or [])
+
+
 @router.patch("/{task_id}/clips/{clip_id}/editor")
 async def save(
     task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
 ):
-    service = TaskService(db)
-    task = await _require_task_owner(request, service, db, task_id)
-    # Don't hold a connection while the body uploads; context() checks again.
-    await db.close()
     payload = await _read_json_object(request)
-    clip, session = await context(request, db, task_id, clip_id)
+    actor, task, clip, session = await acting_context(request, db, task_id, clip_id)
     try:
-        # Drafts have their own revision check. They do not mutate task/clip
-        # rows, so renders must not block autosave.
-        if payload.get("basis") != clip["filename"]:
-            raise HTTPException(
-                409, "The original clip changed. Reopen the editor."
-            )
         state = await session.state()
         if state["status"] != "ready":
             raise HTTPException(
                 409, "Wait for the editor preview to finish preparing"
+            )
+        # Drafts have their own revision check. Accept a predecessor basis from a just-cloned
+        # Save-clip session so concurrent autosaves never fail with a spurious 409.
+        if not _basis_matches(payload.get("basis"), clip["filename"], state):
+            raise HTTPException(
+                409, "The original clip changed. Reopen the editor."
             )
         revision = payload.get("revision")
         if (
@@ -365,27 +374,29 @@ async def save(
         document = EditDocument.model_validate(raw_document)
         document.validate_duration(state["duration"])
         if document_fx_on(document):
-            await _check_fx_write(db, request, task, clip, state, document)
+            await _check_fx_write(db, request, actor.user_id, task, clip, state, document)
         saved = await get_store().save_draft(session.key, document.model_dump(), revision)
         if saved is None:
             raise RevisionConflict(
                 "This clip was edited in another tab. Reload the saved draft before continuing."
             )
-        return {"revision": saved, "document": document.model_dump()}
+        return {"revision": saved, "basis": clip["filename"], "document": document.model_dump()}
     except RevisionConflict as exc:
         raise HTTPException(409, str(exc))
     except (ValueError, ValidationError) as exc:
         raise HTTPException(400, str(exc))
 
 
-async def _check_fx_write(db, request: Request, task: dict, clip: dict, state: dict, document: EditDocument) -> None:
-    """A saved draft with dynamic edits: 403 when it turns them on without the flag (§0.4.8), 422 when its freezes
-    hold longer than the budget and longer than the stored draft's (§5.1; a combined clip may already exceed it)."""
+async def _check_fx_write(
+    db, request: Request, actor_user_id: str, task: dict, clip: dict, state: dict, document: EditDocument
+) -> None:
+    """A saved/exported draft with dynamic edits: 403 when it turns them on without the flag (§0.4.8), 422 when its
+    freezes hold longer than the budget and longer than the stored draft's (§5.1; a combined clip may already exceed it)."""
     from ...editor_document import edit_duration, fx_hold_budget, mapped_hold_total
 
     # Seeding an old draft reads the clip's sidecar, which may come from the bucket: keep it off the event loop.
     before = await run_in_thread(_stored_document, state, clip, task)
-    if turns_fx_on(before, document) and not await _fx_flag(db, request, task["user_id"]):
+    if turns_fx_on(before, document) and not await _fx_flag(db, request, actor_user_id):
         raise _dynamic_edits_not_available()
     held = mapped_hold_total(document)
     if held > fx_hold_budget(edit_duration(document)) + 1e-6 and held > (
@@ -424,16 +435,17 @@ async def media(
 async def start_export(
     task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
 ):
-    task, clip, session = await owned_context(request, db, task_id, clip_id)
     payload = await _read_json_object(request)
+    actor, task, clip, session = await acting_context(request, db, task_id, clip_id)
     state = await session.state()
     if state["status"] != "ready":
         raise HTTPException(409, "Prepare the editor preview before exporting")
-    if payload.get("basis") != clip["filename"]:
+    if not _basis_matches(payload.get("basis"), clip["filename"], state):
         raise HTTPException(409, "The original clip changed. Reopen the editor.")
     preset = payload.get("preset", "tiktok")
     if preset not in {"tiktok", "reels", "shorts"}:
         raise HTTPException(400, "Unknown export preset")
+    apply_to_clip = bool(payload.get("apply_to_clip", False))
     try:
         document = EditDocument.model_validate(
             payload.get("document")
@@ -441,18 +453,20 @@ async def start_export(
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     if document_fx_on(document):
-        # The job renders this document, not the saved draft: it may not turn edits on without the flag either.
-        stored = await run_in_thread(_stored_document, state, clip, task)
-        if turns_fx_on(stored, document) and not await _fx_flag(db, request, task["user_id"]):
-            raise _dynamic_edits_not_available()
+        # The job renders this document, not the saved draft: check both the flag and freeze-frame budget.
+        await _check_fx_write(db, request, actor.user_id, task, clip, state, document)
     store = get_store()
     # A render whose worker died must not count against the limit.
     await reap_jobs(session.key)
     job_id = new_job_id()
-    # The job keeps the exact document it renders; later saves do not change it.
-    if not await store.create_job(
-        session.key, job_id, "export", {"document": document.model_dump(), "preset": preset}
-    ):
+    # The job keeps the exact document and revision it renders; later saves do not change it.
+    job_request: dict = {"document": document.model_dump(), "preset": preset}
+    draft_revision = (state.get("draft") or {}).get("revision")
+    if isinstance(draft_revision, int):
+        job_request["draft_revision"] = draft_revision
+    if apply_to_clip:
+        job_request["apply_to_clip"] = True
+    if not await store.create_job(session.key, job_id, "export", job_request):
         raise HTTPException(429, "Three exports are already running for this clip")
     try:
         await JobQueue.enqueue_job(
@@ -464,6 +478,71 @@ async def start_export(
             503, "The rendering worker is unavailable. Your draft is safe."
         )
     return {"id": job_id, "status": "queued", "progress": 0}
+
+
+@router.post("/{task_id}/clips/{clip_id}/editor/exports/{job_id}/apply")
+async def apply_export(
+    task_id: str,
+    clip_id: str,
+    job_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Apply an already-completed background export back to the clip so publishing and downloads use it.
+
+    Returns 200 immediately if the export was already applied; otherwise queues an ``apply_editor_export``
+    worker job and returns 202 so large media copies never hit HTTP proxy timeouts.
+    """
+    from fastapi.responses import JSONResponse
+
+    if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+        raise HTTPException(404, "Export not found")
+    _, clip, session = await owned_context(request, db, task_id, clip_id)
+    state = await session.state()
+    if state.get("status") != "ready":
+        raise HTTPException(409, "Prepare the editor preview before saving the clip")
+    store = get_store()
+    job = await store.job_with_request(session.key, job_id)
+    if job is None:
+        raise HTTPException(404, "Export not found")
+    if job["status"] != "completed":
+        raise HTTPException(409, "Wait for this export to finish before saving it to the clip")
+    if job.get("applied") and job.get("filename"):
+        return {
+            "applied": True,
+            "filename": job["filename"],
+            "clip_id": clip_id,
+            "duration": job.get("duration"),
+            **({"applied_revision": job["applied_revision"]} if job.get("applied_revision") is not None else {}),
+        }
+    req = job.get("request") or {}
+    raw_doc = req.get("document")
+    if not isinstance(raw_doc, dict):
+        raise HTTPException(400, "Export metadata is incomplete; run a new save")
+    try:
+        EditDocument.model_validate(raw_doc)
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(400, str(exc))
+    await reap_jobs(session.key)
+    apply_job_id = new_job_id()
+    if not await store.create_job(session.key, apply_job_id, "apply", {"source_job_id": job_id}):
+        raise HTTPException(429, "Three exports are already running for this clip")
+    try:
+        await JobQueue.enqueue_job(
+            "apply_editor_export",
+            task_id,
+            clip_id,
+            clip["filename"],
+            job_id,
+            apply_job_id,
+            _job_id=render_job_id(apply_job_id),
+        )
+    except Exception:
+        await store.fail_job(apply_job_id, "The rendering worker is unavailable.", expected="queued")
+        raise HTTPException(
+            503, "The rendering worker is unavailable. Your draft is safe."
+        )
+    return JSONResponse(status_code=202, content={"id": apply_job_id, "status": "queued", "progress": 0})
 
 
 @router.get("/{task_id}/clips/{clip_id}/editor/exports/{job_id}")
@@ -525,9 +604,9 @@ async def export_file(
 @router.post("/{task_id}/editor/combine", status_code=202)
 @media_work
 async def combine(task_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    payload = await _read_json_object(request)
     service = TaskService(db)
     task = await _require_task_owner(request, service, db, task_id)
-    payload = await _read_json_object(request)
     ids = payload.get("clip_ids")
     if (
         not isinstance(ids, list)
@@ -560,7 +639,8 @@ async def combine(task_id: str, request: Request, db: AsyncSession = Depends(get
         )
         from ...clip_source_map import load_clip_output_offsets
         source_ranges = await run_in_thread(service._get_clip_source_ranges, clip)
-        source_offsets = load_clip_output_offsets(MediaStorage().local_path(clip["file_path"], metadata_only=True), source_ranges)
+        meta_path = await run_in_thread(MediaStorage().local_path, clip["file_path"], metadata_only=True)
+        source_offsets = await run_in_thread(load_clip_output_offsets, meta_path, source_ranges)
         entries.append(
             {
                 "id": clip_id,
@@ -568,7 +648,7 @@ async def combine(task_id: str, request: Request, db: AsyncSession = Depends(get
                 "document": upgrade_document(
                     state["draft"]["document"], clip, task, placements, state["duration"], fx_sidecar
                 ),
-                "state": {k: state[k] for k in ("width", "height", "hasAudio", "mediaVersion") if k in state},
+                "state": {k: state[k] for k in ("width", "height", "hasAudio", "hasLayout", "mediaVersion") if k in state},
                 "ranges": source_ranges,
                 "source_offsets": source_offsets,
             }
@@ -660,21 +740,21 @@ async def broll_suggest(
     ]
     if not words:
         return {"broll": []}
-    session = BRollSession()
-    session.used_ids.update(b.footage.id for b in document.broll)
+    broll_session = BRollSession()
+    broll_session.used_ids.update(b.footage.id for b in document.broll)
     orientation, short_side = _broll_target(document.framing.aspect, state)
-    placements = await plan_clip_broll(words, state["duration"], orientation, short_side, session)
+    placements = await plan_clip_broll(words, state["duration"], orientation, short_side, broll_session)
     suggestions = []
+    occupied = [(b.start, b.end) for b in document.broll]
     for index, placement in enumerate(placements):
         clip = placement_to_editor_clip(placement, index, state["duration"])
         if not clip:
             continue
         clip["id"] = uuid.uuid4().hex
-        overlaps = any(
-            clip["start"] < b.end and b.start < clip["end"] for b in document.broll
-        )
+        overlaps = any(clip["start"] < end and start < clip["end"] for start, end in occupied)
         if not overlaps:
             suggestions.append(clip)
+            occupied.append((clip["start"], clip["end"]))
     return {"broll": suggestions}
 
 
@@ -772,7 +852,7 @@ async def start_ai_edit(
     # Dynamic-edit operations are offered only to flagged callers, or on a draft that already has edits (§0.4.8);
     # everyone else's request, prompt and grammar stay exactly as before. "Already has edits" is the saved draft,
     # never the request's document, which the client controls.
-    fx_flag = await _fx_flag(db, request, task["user_id"])
+    fx_flag = await _fx_flag(db, request, actor.user_id)
     stored = await run_in_thread(_stored_document, state, clip, task)
     if not fx_flag and turns_fx_on(stored, document):
         raise _dynamic_edits_not_available()
@@ -802,6 +882,8 @@ async def start_ai_edit(
             "message": _ai_limit_message(exc.usage),
             "usage": exc.usage,
         }) from None
+    finally:
+        await db.close()
     try:
         await pool.set(
             request_key(job_id),
@@ -818,7 +900,11 @@ async def start_ai_edit(
             ),
             ex=600,
         )
-        await pool.set(f"ai_edit:owner:{job_id}", f"{task_id}:{clip_id}", ex=AI_EDIT_RESULT_TTL_SECONDS)
+        await pool.set(
+            f"ai_edit:owner:{job_id}",
+            json.dumps({"owner": f"{task_id}:{clip_id}", "queued_at": time.time()}),
+            ex=AI_EDIT_RESULT_TTL_SECONDS,
+        )
         await JobQueue.enqueue_job("ai_edit_job", job_id, _queue_name=AI_EDIT_QUEUE)
     except Exception:
         try:
@@ -834,6 +920,9 @@ async def start_ai_edit(
     return {"id": job_id, "status": "queued", "usage": usage}
 
 
+AI_EDIT_STALE_SECONDS = 480
+
+
 @router.get("/{task_id}/clips/{clip_id}/editor/ai/{job_id}")
 async def ai_edit_status(
     task_id: str,
@@ -842,7 +931,7 @@ async def ai_edit_status(
     request: Request,
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
-    from ...services.ai_edit_service import result_key
+    from ...services.ai_edit_service import AI_EDIT_RESULT_TTL_SECONDS, result_key, terminal_key
 
     if not re.fullmatch(r"[a-f0-9]{32}", job_id):
         raise HTTPException(404, "AI edit not found")
@@ -850,17 +939,55 @@ async def ai_edit_status(
     actor, task = await _require_task_access(request, service, db, task_id)
     await db.close()
     pool = await JobQueue.get_pool()
-    owner = await pool.get(f"ai_edit:owner:{job_id}")
-    if (owner.decode() if isinstance(owner, bytes) else owner) != f"{task_id}:{clip_id}":
+    raw_owner = await pool.get(f"ai_edit:owner:{job_id}")
+    owner_text = raw_owner.decode() if isinstance(raw_owner, bytes) else raw_owner
+    queued_at = None
+    owner_id = owner_text
+    if isinstance(owner_text, str) and owner_text.startswith("{"):
+        try:
+            meta = json.loads(owner_text)
+            owner_id = meta.get("owner")
+            queued_at = meta.get("queued_at")
+        except ValueError:
+            owner_id = None
+    if owner_id != f"{task_id}:{clip_id}":
         raise HTTPException(404, "AI edit not found")
     result = await pool.get(result_key(job_id))
-    if not result:
+    parsed = json.loads(result) if result else None
+    is_stale = isinstance(queued_at, (int, float)) and time.time() - float(queued_at) > AI_EDIT_STALE_SECONDS
+    if (parsed is None or parsed.get("status") == "running") and is_stale:
+        # Claim terminal ownership atomically so a racing worker never grants a free edit or double-refunds.
+        claimed = await pool.set(terminal_key(job_id), "1", ex=AI_EDIT_RESULT_TTL_SECONDS, nx=True)
+        if claimed:
+            try:
+                await refund_ai_edit_usage(job_id)
+            except Exception:
+                logging.getLogger(__name__).warning("Could not refund timed-out AI edit %s", job_id, exc_info=True)
+            timeout_payload = {
+                "status": "failed",
+                "error": "The AI service didn't answer in time. Try again.",
+            }
+            await pool.set(result_key(job_id), json.dumps(timeout_payload), ex=AI_EDIT_RESULT_TTL_SECONDS)
+            try:
+                timeout_payload["usage"] = await AIEditAllowanceService(db).summary(
+                    _ai_edit_payer(actor, task), team_id=task.get("team_id")
+                )
+            finally:
+                await db.close()
+            return {"id": job_id, **timeout_payload}
+        # Worker just finalized; fall through and return its result.
+        result = await pool.get(result_key(job_id))
+        parsed = json.loads(result) if result else None
+    if parsed is None:
         return {"id": job_id, "status": "queued"}
-    payload = json.loads(result)
+    payload = parsed
     if payload.get("status") in {"completed", "failed"}:
-        payload["usage"] = await AIEditAllowanceService(db).summary(
-            _ai_edit_payer(actor, task), team_id=task.get("team_id")
-        )
+        try:
+            payload["usage"] = await AIEditAllowanceService(db).summary(
+                _ai_edit_payer(actor, task), team_id=task.get("team_id")
+            )
+        finally:
+            await db.close()
     return {"id": job_id, **payload}
 
 
@@ -929,7 +1056,7 @@ async def fx_resolve(task_id: str, clip_id: str, request: Request, db: AsyncSess
     from ...editor_document import NeedsPlan, resolve_document_fx
 
     payload = await _read_json_object(request)
-    task, clip, session = await owned_context(request, db, task_id, clip_id)
+    actor, task, clip, session = await acting_context(request, db, task_id, clip_id)
     state = await session.state()
     _ready(state)
     document = _payload_document(payload, state)
@@ -938,7 +1065,7 @@ async def fx_resolve(task_id: str, clip_id: str, request: Request, db: AsyncSess
     except EditStyleError as exc:
         raise HTTPException(422, {"code": "INVALID_EDIT_STYLE", "message": str(exc)}) from None
     stored = await run_in_thread(_stored_document, state, clip, task)
-    if turns_fx_on(stored, _with_style(document, style)) and not await _fx_flag(db, request, task["user_id"]):
+    if turns_fx_on(stored, _with_style(document, style)) and not await _fx_flag(db, request, actor.user_id):
         raise _dynamic_edits_not_available()
     seed = _draft_fx_seed(document, task_id, clip_id)
     try:
@@ -981,16 +1108,17 @@ async def fx_plan(task_id: str, clip_id: str, request: Request, db: AsyncSession
     )
 
     payload = await _read_json_object(request)
-    task, clip, session = await owned_context(request, db, task_id, clip_id)
+    actor, task, clip, session = await acting_context(request, db, task_id, clip_id)
     state = await session.state()
     _ready(state)
     document = _payload_document(payload, state)
     stored = await run_in_thread(_stored_document, state, clip, task)
-    if not document_fx_on(stored) and not await _fx_flag(db, request, task["user_id"]):
+    if not document_fx_on(stored) and not await _fx_flag(db, request, actor.user_id):
         raise _dynamic_edits_not_available()
     pool = await JobQueue.get_pool()
     job_id = uuid.uuid4().hex
-    daily_key = await reserve_edit_plan(pool, task["user_id"])
+    payer = _ai_edit_payer(actor, task)
+    daily_key = await reserve_edit_plan(pool, payer)
     if daily_key is None:
         raise HTTPException(429, {
             "code": "EDIT_PLAN_LIMIT_REACHED",
@@ -1005,7 +1133,7 @@ async def fx_plan(task_id: str, clip_id: str, request: Request, db: AsyncSession
             json.dumps({
                 "words": _plan_words(document),
                 "clip_seconds": round(sum(s.end - s.start for s in document.segments), 3),
-                "user_id": task["user_id"],
+                "user_id": payer,
                 "task_id": task_id,
             }),
             ex=FX_PLAN_TTL_SECONDS,
@@ -1084,11 +1212,11 @@ async def fx_analysis(task_id: str, clip_id: str, request: Request, db: AsyncSes
         session_base,
     )
 
-    task, clip, session = await owned_context(request, db, task_id, clip_id)
+    actor, task, clip, session = await acting_context(request, db, task_id, clip_id)
     state = await session.state()
     _ready(state)
     draft = await run_in_thread(_stored_document, state, clip, task)
-    if not document_fx_on(draft) and not await _fx_flag(db, request, task["user_id"]):
+    if not document_fx_on(draft) and not await _fx_flag(db, request, actor.user_id):
         raise _dynamic_edits_not_available()
     raw = draft.model_dump(mode="json") if draft is not None else (state.get("draft") or {}).get("document")
     _, needs_matte = analysis_needs(raw)
@@ -1106,7 +1234,7 @@ async def fx_analysis(task_id: str, clip_id: str, request: Request, db: AsyncSes
     started = run.get("startedAt")
     stale = (run.get("status") == "running" and isinstance(started, (int, float))
              and time.time() - started > 2 * ANALYSIS_JOB_TIMEOUT_SECONDS)
-    if run.get("base") == base and (run.get("status") == "failed" or stale):
+    if run.get("base") == base and (run.get("status") == "failed" or stale or (needs_matte and run.get("matte") is False)):
         job = f"{job}:r{int(time.time()) // 60}"
     try:
         await JobQueue.enqueue_job("editor_fx_analysis", task_id, clip_id, clip["filename"], _job_id=job)
@@ -1133,10 +1261,10 @@ async def fx_reaction(
 
     if not FX_CUE_ID.fullmatch(cue_id):
         raise HTTPException(404, "Reaction not found")
-    _, session = await context(request, db, task_id, clip_id)
+    task, clip, session = await owned_context(request, db, task_id, clip_id)
     state = await session.state()
     _ready(state)
-    draft = _stored_document(state)
+    draft = await run_in_thread(_stored_document, state, clip, task)
     cue = next(
         (c for c in (draft.fx.cues if draft is not None and draft.fx else []) if c.id == cue_id and c.kind == "reaction"),
         None,

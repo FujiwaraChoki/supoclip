@@ -69,11 +69,15 @@ class MemoryEditorStore:
             row["original"] = copy.deepcopy(document)
         self._touch(key)
 
-    async def fail_prepare(self, key, task_id, clip_id, filename, error, *, only_stale=False):
+    async def fail_prepare(self, key, task_id, clip_id, filename, error, *, only_stale=False, expected_job=None, min_idle_seconds=None):
         row = self.sessions.get(key)
         if row and row["asset"]:
             status = row["asset"]["status"]
             if status == "ready" or (only_stale and status != "preparing"):
+                return
+            if only_stale and expected_job is not None and (row["asset"].get("job") or "") != expected_job:
+                return
+            if only_stale and min_idle_seconds is not None and (time.time() - row["updated"]) <= min_idle_seconds:
                 return
         self._upsert(key, task_id, clip_id, filename)["asset"] = {"status": "failed", "error": error}
         self._touch(key)
@@ -117,7 +121,70 @@ class MemoryEditorStore:
         for job_id in [j for j, job in self.jobs_by_id.items() if job["session_id"] == key]:
             del self.jobs_by_id[job_id]
 
+    async def clone_session(
+        self,
+        old_key,
+        new_key,
+        task_id,
+        clip_id,
+        new_filename,
+        *,
+        applied_revision=None,
+        previous_basis=None,
+        source_ranges=None,
+        source_offsets=None,
+    ):
+        row = self.sessions.get(old_key)
+        if row is None:
+            return False
+        cloned = copy.deepcopy(row)
+        cloned["task_id"] = task_id
+        cloned["clip_id"] = clip_id
+        cloned["filename"] = new_filename
+        if applied_revision is not None:
+            cloned["asset"]["appliedRevision"] = int(applied_revision)
+        if previous_basis:
+            prev = [b for b in (cloned["asset"].get("previousBases") or []) if isinstance(b, str) and b != previous_basis]
+            prev.append(previous_basis)
+            cloned["asset"]["previousBases"] = prev[-5:]
+        if source_ranges is not None and "sourceRanges" not in cloned["asset"]:
+            cloned["asset"]["sourceRanges"] = copy.deepcopy(source_ranges)
+        if source_offsets is not None and "sourceOffsets" not in cloned["asset"]:
+            cloned["asset"]["sourceOffsets"] = copy.deepcopy(source_offsets)
+        cloned["updated"] = time.time()
+        self.sessions[new_key] = cloned
+        return True
+
+    async def migrate_jobs(self, old_key, new_key, *, db=None):
+        count = 0
+        for job in self.jobs_by_id.values():
+            if job["session_id"] == old_key:
+                job["session_id"] = new_key
+                count += 1
+        return count
+
+    async def unapplied_clip_ids(self, task_id, clip_filenames):
+        unapplied = set()
+        for row in self.sessions.values():
+            if row["task_id"] != task_id or (row["asset"] or {}).get("status") != "ready":
+                continue
+            cid = row["clip_id"]
+            if clip_filenames.get(cid) != row["filename"]:
+                continue
+            if row["draft"] is None or row["original"] is None:
+                continue
+            applied_rev = (row["asset"] or {}).get("appliedRevision")
+            if applied_rev is not None:
+                if int(applied_rev) != int(row["revision"] or 0):
+                    unapplied.add(cid)
+            elif row["draft"] != row["original"]:
+                unapplied.add(cid)
+        return unapplied
+
     async def create_job(self, key, job_id, kind, request, *, limit=MAX_ACTIVE_JOBS):
+        row = self.sessions.get(key)
+        if row is not None and (row["asset"] or {}).get("status") != "ready":
+            return False
         active = [j for j in self.jobs_by_id.values() if j["session_id"] == key and j["status"] in {"queued", "rendering"}]
         if len(active) >= limit:
             return False
@@ -133,9 +200,46 @@ class MemoryEditorStore:
         job = self.jobs_by_id.get(job_id)
         return present_job(job) if job and job["session_id"] == key else None
 
+    async def job_with_request(self, key, job_id):
+        job = self.jobs_by_id.get(job_id)
+        if not job or job["session_id"] != key:
+            return None
+        return {**present_job(job), "kind": job["kind"], "request": copy.deepcopy(job.get("request") or {})}
+
+    async def job_with_request_for_clip(self, task_id, clip_id, job_id):
+        job = self.jobs_by_id.get(job_id)
+        if not job:
+            return None
+        session = self.sessions.get(job["session_id"])
+        if not session or session["task_id"] != task_id or session["clip_id"] != clip_id:
+            return None
+        return {
+            **present_job(job),
+            "session_id": job["session_id"],
+            "kind": job["kind"],
+            "request": copy.deepcopy(job.get("request") or {}),
+        }
+
+    async def job_session(self, job_id):
+        job = self.jobs_by_id.get(job_id)
+        if not job:
+            return None
+        session = self.sessions.get(job["session_id"])
+        if not session:
+            return None
+        return {"session_id": job["session_id"], "filename": session["filename"]}
+
+    async def update_job_result(self, key, job_id, result):
+        job = self.jobs_by_id.get(job_id)
+        if not job or job["session_id"] != key or job["status"] != "completed":
+            return False
+        job["result"] = copy.deepcopy(result)
+        job["updated"] = time.time()
+        return True
+
     async def jobs(self, key, limit=20):
         rows = sorted(
-            (j for j in self.jobs_by_id.values() if j["session_id"] == key),
+            (j for j in self.jobs_by_id.values() if j["session_id"] == key and j.get("kind") != "apply"),
             key=lambda j: j["created"], reverse=True,
         )
         return [present_job(job) for job in rows[:limit]]
@@ -148,9 +252,11 @@ class MemoryEditorStore:
             if j["session_id"] == key and j["status"] in {"queued", "rendering"}
         ]
 
-    async def fail_job(self, job_id, error, *, expected):
+    async def fail_job(self, job_id, error, *, expected, min_idle_seconds=None):
         job = self.jobs_by_id.get(job_id)
         if not job or job["status"] != expected:
+            return False
+        if min_idle_seconds is not None and (time.time() - job["updated"]) <= min_idle_seconds:
             return False
         job.update(status="failed", progress=0, error=error, updated=time.time())
         return True

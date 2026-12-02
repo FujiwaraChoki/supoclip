@@ -58,7 +58,9 @@ export function removeFxCue(doc: EditDocument, id: string): EditDocument {
   const group = cueGroup(id);
   const removed = fx.cues.filter((cue) => cueGroup(cue.id) === group);
   if (!removed.length) return doc;
-  const auto = removed.some((cue) => cue.origin === "auto");
+  // An AI cue that the user dragged or edited keeps its non-u<n> id with origin="user";
+  // suppress it too so re-resolving never resurrects it.
+  const auto = removed.some((cue) => cue.origin === "auto") || !/^u\d+$/.test(group);
   return {
     ...doc,
     fx: {
@@ -75,9 +77,28 @@ export function moveFxCue(doc: EditDocument, id: string, seconds: number, source
   const cue = fx?.cues.find((c) => c.id === id);
   if (!fx || !cue) return doc;
   const length = cue.end - cue.start;
-  const start = clamp(cue.start + seconds, 0, Math.max(0, sourceDuration - length));
+  let minStart = 0;
+  let maxStart = Math.max(0, sourceDuration - length);
+  if (cue.kind === "speed") {
+    // Speed ramps cannot overlap (backend _validate_fx rejects overlapping speed cues with 400).
+    const others = fx.cues
+      .filter((c) => c.kind === "speed" && c.id !== id)
+      .sort((a, b) => a.start - b.start);
+    const before = [...others].reverse().find((c) => c.end <= cue.start + 1e-6);
+    const after = others.find((c) => c.start >= cue.end - 1e-6);
+    if (before) minStart = Math.max(minStart, before.end);
+    if (after) maxStart = Math.min(maxStart, after.start - length);
+    if (maxStart < minStart) return doc;
+  }
+  const start = clamp(cue.start + seconds, minStart, maxStart);
   const round = (v: number) => Math.round(v * 1000) / 1000;
   const moved = { ...cue, start: round(start), end: round(start + length), origin: "user" as const };
+  if (
+    cue.kind === "speed" &&
+    fx.cues.some((c) => c.kind === "speed" && c.id !== id && moved.start < c.end - 1e-6 && c.start < moved.end - 1e-6)
+  ) {
+    return doc;
+  }
   return { ...doc, fx: { ...fx, cues: fx.cues.map((c) => (c.id === id ? moved : c)).sort(byStartThenId) } };
 }
 

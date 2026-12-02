@@ -1,8 +1,10 @@
 """Where a highlight opens and closes: always on a sentence, in any language.
 
 The analysis picks a moment with whole-second labels, read off transcript
-lines that are not sentences (a long speaker turn is cut into 24-word lines).
-Rendering those labels as they are opens clips on "de feria es muy común
+lines. Those lines end on sentences where they can (``media.transcription``),
+but a label is a whole second, a line may hold several sentences, a run-on is
+still cut at a clause, and transcripts stored earlier were cut every 24 words.
+Rendering the labels as they are opens clips on "de feria es muy común
 que..." and closes them wherever the second ran out. This module turns the
 labels into a first and a last *sentence unit* (``workflows.units``: split on
 punctuation of every script, on speaker changes and on real pauses, with
@@ -124,6 +126,11 @@ _CONNECTIVES: Dict[str, frozenset] = {
     "nl": frozenset({"en", "maar", "dus", "want", "of", "omdat", "toen", "ook", "daarna"}),
     "tr": frozenset({"ve", "ama", "fakat", "çünkü", "yani", "sonra", "ayrıca"}),
     "ru": frozenset({"и", "а", "но", "потому", "или", "потом", "также", "поэтому", "значит", "зато"}),
+    # Romanian is often transcribed without its diacritics ("si" for "și").
+    "ro": frozenset({"și", "şi", "si", "dar", "iar", "însă", "insa", "deci", "sau", "ori", "fiindcă", "fiindca",
+                     "deoarece", "căci", "caci", "apoi", "așadar", "asadar", "totuși", "totusi", "atunci"}),
+    "id": frozenset({"dan", "tapi", "tetapi", "namun", "karena", "jadi", "atau", "lalu", "kemudian", "terus",
+                     "sehingga", "maka", "padahal", "soalnya"}),
 }
 # Words a line consists of when it only agrees or reacts.
 _AGREEMENTS: Dict[str, frozenset] = {
@@ -139,6 +146,8 @@ _AGREEMENTS: Dict[str, frozenset] = {
     "fr": frozenset({"oui", "ouais", "voilà", "exactement", "d'accord", "non", "bon", "ok", "okay", "merci"}),
     "pl": frozenset({"tak", "no", "dokładnie", "właśnie", "nie", "dobra", "okej", "ok", "jasne", "dzięki"}),
     "nl": frozenset({"ja", "precies", "oké", "ok", "nee", "klopt", "goed", "juist"}),
+    "ro": frozenset({"da", "exact", "sigur", "desigur", "bine", "corect", "ok", "okay", "nu", "mersi"}),
+    "id": frozenset({"ya", "iya", "betul", "benar", "oke", "ok", "okay", "tidak", "nggak", "enggak", "sip"}),
 }
 # English openers that need the line before them (ported from the first highlights snap). "I", "we" and
 # "this" are left out on purpose: they often start a real claim.

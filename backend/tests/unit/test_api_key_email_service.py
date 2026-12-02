@@ -66,3 +66,12 @@ async def test_send_created_email_uses_users_email():
     assert result == {"MessageId": "email-1"}
     service.email_service.send_email.assert_awaited_once()
     assert service.email_service.send_email.await_args.args[0] == "user@example.com"
+
+
+def test_created_email_asks_not_to_reply():
+    service = configured_service()
+    user = SimpleNamespace(email="user@example.com", first_name="Ada", name=None)
+    content = service._build_created_email(user, {"name": "CI", "key_prefix": "sk_abc"})
+    for body in (content.html, content.text):
+        assert "This is an automatic email. Please do not reply." in body
+        assert "contact support@supoclip.com." in body

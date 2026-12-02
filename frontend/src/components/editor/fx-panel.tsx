@@ -24,6 +24,7 @@ import { ApiRequestError } from "@/lib/api-error";
 import {
   DEFAULT_DOC_FX,
   editDuration,
+  fxWarp,
   inertDocFx,
   mappedFx,
   mappedFxBeats,
@@ -32,6 +33,7 @@ import {
   type EditDocument,
   type EditorState,
 } from "@/lib/editor/document";
+import { toOutput } from "@/lib/fx/core/warp";
 import {
   DEFAULT_EDIT_STYLE,
   INTENSITIES,
@@ -76,6 +78,8 @@ const ANALYSIS_GIVE_UP_MS = 600_000;
 
 /** Mapped ids of repeated pieces carry `@k`; the draft stores the id without it. */
 export const storedId = (id: string) => id.replace(/@\d+$/, "");
+/** A span split across a junction is stored as `id`, `id~1`, ...: one logical cue to the user. */
+const cueGroup = (id: string) => storedId(id).split("~")[0];
 
 /** The draft with `fx` changed, creating the container when it has none. */
 export function withFx(doc: EditDocument, change: (fx: DocFx) => DocFx): EditDocument {
@@ -142,29 +146,41 @@ export interface FxEditor {
   plan: (style?: EditStyle) => Promise<void>;
   cancel: () => void;
   dismiss: () => void;
+  /** Clear any pending plan banner and error (e.g. when removing all edits). */
+  clearPlan: () => void;
   /** Face analysis for this clip. It lives here, not in the Edits tab, so leaving the tab doesn't drop the result. */
   analysis: AnalysisState;
+  /** Which render base (and whether matte was included) the latest completed analysis covered. */
+  analyzed: { base: string; matte: boolean } | null;
   /** Queue the analysis for this render base and wait for it; `onReady` runs once it is done. */
-  analyze: (base: string, onReady?: () => void) => Promise<void>;
+  analyze: (
+    base: string,
+    onReady?: () => void,
+    options?: { needMatte?: boolean; wasFailed?: boolean },
+  ) => Promise<void>;
 }
 
 type AnalysisState = "idle" | "running" | "done" | "failed";
 
 /** State and requests behind the Edits tab, shared with the caption template picker (template changes resolve too). */
-export function useFxEditor({ endpoint, doc, update }: {
+export function useFxEditor({ endpoint, doc, update, save }: {
   endpoint: string;
   doc: EditDocument;
   update: Update;
+  save?: () => Promise<void>;
 }): FxEditor {
   const t = useTranslations("editor");
   const docRef = useRef(doc);
   docRef.current = doc;
+  const saveRef = useRef(save);
+  saveRef.current = save;
   const [pending, setPending] = useState<EditStyle | null>(null);
   const [needsPlan, setNeedsPlan] = useState<EditStyle | null>(null);
   const [busy, setBusy] = useState<FxEditor["busy"]>(null);
   const [error, setError] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
   const [analysis, setAnalysis] = useState<AnalysisState>("idle");
+  const [analyzed, setAnalyzed] = useState<{ base: string; matte: boolean } | null>(null);
   const analysisControl = useRef<AbortController | null>(null);
 
   // Another clip is another draft: drop whatever was in flight for the previous one.
@@ -174,32 +190,65 @@ export function useFxEditor({ endpoint, doc, update }: {
     setBusy(null);
     setError(null);
     setAnalysis("idle");
+    setAnalyzed(null);
     return () => {
       active.current?.abort();
       analysisControl.current?.abort();
     };
   }, [endpoint]);
 
-  const analyze = useCallback<FxEditor["analyze"]>(async (base, onReady) => {
+  const analyze = useCallback<FxEditor["analyze"]>(async (base, onReady, options) => {
     analysisControl.current?.abort();
     const control = new AbortController();
     analysisControl.current = control;
     setAnalysis("running");
     const started = Date.now();
+    const needMatte = Boolean(options?.needMatte);
+    const wasFailed = Boolean(options?.wasFailed);
     try {
+      // Flush pending draft edits so the server analyzes the active base and sees any newly added behind-text cues.
+      if (saveRef.current) {
+        await saveRef.current();
+        control.signal.throwIfAborted();
+      }
       const { status } = await editorRequest<{ status: "queued" | "ready" }>(`${endpoint}/fx/analysis`, "POST", {}, control.signal);
       if (status !== "ready") {
+        let sawRunning = false;
+        let polls = 0;
         for (;;) {
           await new Promise((resolve) => setTimeout(resolve, ANALYSIS_POLL_MS));
           control.signal.throwIfAborted();
           if (Date.now() - started > ANALYSIS_GIVE_UP_MS) throw new Error("timeout");
-          const latest = await editorRequest<{ fxAnalysis?: { status?: string; base?: string } }>(endpoint, "GET", undefined, control.signal);
+          polls += 1;
+          const latest = await editorRequest<{
+            faceTrack?: { base?: string } | null;
+            matteVersion?: string | null;
+            matteBase?: string | null;
+            fxAnalysis?: { status?: string; base?: string; matte?: boolean } | null;
+          }>(endpoint, "GET", undefined, control.signal);
           const job = latest.fxAnalysis;
-          if (job?.base === base && job.status === "failed") throw new Error("failed");
-          if (job?.base === base && job.status === "done") break;
+          if (job?.base === base && job.status === "running") {
+            sawRunning = true;
+            continue;
+          }
+          const hasFace = latest.faceTrack?.base === base;
+          const hasMatte = !needMatte || (Boolean(latest.matteVersion) && (latest.matteBase ?? "clean") === base);
+          if (job?.base === base && job.status === "failed") {
+            if (sawRunning || !wasFailed || polls >= 3) throw new Error("failed");
+            continue;
+          }
+          if (job?.base === base && job.status === "done") {
+            if (needMatte && job.matte === false) throw new Error("failed");
+            if (hasFace && hasMatte) break;
+            // Stale done from a prior face-only pass before a matte pass starts — keep waiting unless no faceTrack exists in mocked responses.
+            if (!needMatte && latest.faceTrack === undefined) break;
+          } else if (hasFace && hasMatte) {
+            break;
+          }
         }
       }
       if (control.signal.aborted) return;
+      setAnalyzed({ base, matte: needMatte });
       setAnalysis("done");
       onReady?.();
     } catch {
@@ -340,6 +389,15 @@ export function useFxEditor({ endpoint, doc, update }: {
     setPending(null);
   }, []);
 
+  const clearPlan = useCallback(() => {
+    active.current?.abort();
+    active.current = null;
+    setBusy(null);
+    setPending(null);
+    setNeedsPlan(null);
+    setError(null);
+  }, []);
+
   return {
     style: pending ?? needsPlan ?? storedStyle(doc),
     busy,
@@ -350,7 +408,9 @@ export function useFxEditor({ endpoint, doc, update }: {
     plan,
     cancel,
     dismiss: () => setError(null),
+    clearPlan,
     analysis,
+    analyzed,
     analyze,
   };
 }
@@ -416,16 +476,18 @@ function SmallSelect<T extends string>({ label, value, options, onChange, disabl
 /** Most freeze hold the draft may add (== editor_document.fx_hold_budget). */
 export const holdBudget = (doc: EditDocument) => Math.min(1.6, 0.04 * Math.max(0, editDuration(doc)), MAX_HOLD);
 
-/** Remove a cue: an AI cue is also remembered in `suppressed`, so re-planning never brings it back. */
+/** Remove a cue (and any junction-split siblings): an AI cue is also remembered in `suppressed`, so re-planning never brings it back. */
 export function deleteCue(doc: EditDocument, id: string): EditDocument {
-  const cue = doc.fx?.cues.find((c) => c.id === id);
-  if (!doc.fx || !cue) return doc;
+  if (!doc.fx) return doc;
+  const group = cueGroup(id);
+  const removed = doc.fx.cues.filter((c) => cueGroup(c.id) === group);
+  if (!removed.length) return doc;
   // An AI cue the user edited keeps its AI id: it must be suppressed too, or the next resolve brings it back.
-  const auto = cue.origin === "auto" || !/^u\d+$/.test(cue.id);
+  const auto = removed.some((c) => c.origin === "auto") || !/^u\d+$/.test(group);
   return withFx(doc, (fx) => ({
     ...fx,
-    cues: fx.cues.filter((c) => c.id !== id),
-    suppressed: auto && !fx.suppressed.includes(id) ? [...fx.suppressed, id] : fx.suppressed,
+    cues: fx.cues.filter((c) => cueGroup(c.id) !== group),
+    suppressed: auto && !fx.suppressed.includes(group) ? [...fx.suppressed, group] : fx.suppressed,
   }));
 }
 
@@ -443,10 +505,17 @@ function CueEditor({ doc, cue, update, seek, onClose }: {
       ...fx,
       cues: fx.cues.map((c) => (c.id === cue.id ? ({ ...c, ...patch, origin: "user" } as FxCue) : c)),
     })), `fx-cue:${cue.id}:${field}`);
-  const otherHolds = mappedFx(doc)
+  const mapped = mappedFx(doc);
+  const otherHolds = mapped
     .filter((c) => c.kind === "freeze" && storedId(c.id) !== cue.id)
     .reduce((total, c) => total + (c.kind === "freeze" ? c.hold : 0), 0);
-  const holdMax = Math.max(0.2, Math.min(MAX_HOLD, holdBudget(doc) - otherHolds));
+  const occurrences = Math.max(
+    1,
+    mapped.filter((c) => c.kind === "freeze" && storedId(c.id) === cue.id).length,
+  );
+  const holdMax = Math.max(0.2, Math.min(MAX_HOLD, (holdBudget(doc) - otherHolds) / occurrences));
+  const mappedCue = mapped.find((c) => storedId(c.id) === cue.id);
+  const displayTime = mappedCue ? toOutput(fxWarp(doc), mappedCue.start) : cue.start;
 
   let fields: ReactNode = null;
   switch (cue.kind) {
@@ -565,7 +634,7 @@ function CueEditor({ doc, cue, update, seek, onClose }: {
         <div className="min-w-0">
           <p className="text-sm font-semibold">{t(`fx.kinds.${cue.kind}`)}</p>
           <p className="text-xs text-muted-foreground tabular-nums">
-            {t("fx.cue.at", { time: timecode(cue.start) })} · {cue.origin === "user" ? t("fx.cue.user") : t("fx.cue.auto")}
+            {t("fx.cue.at", { time: timecode(displayTime) })} · {cue.origin === "user" ? t("fx.cue.user") : t("fx.cue.auto")}
           </p>
         </div>
         <div className="flex shrink-0 items-center">
@@ -610,16 +679,21 @@ function FaceAnalysis({ doc, asset, editor, onReady }: {
   const state = editor.analysis;
   const base = renderBase(doc, asset);
   const cues = mappedFx(doc);
-  // Text behind the speaker also needs the person matte, made by the same analysis.
+  const needMatte = cues.some((c) => c.kind === "accent" && c.variant === "behind");
+  // Text behind the speaker also needs the person matte, made by the same analysis on the same base video.
   const missing = (needsFace(doc, cues) && asset.faceTrack?.base !== base)
-    || (cues.some((c) => c.kind === "accent" && c.variant === "behind") && !asset.matteVersion);
-  if (!missing && state !== "done") return null;
+    || (needMatte && (!asset.matteVersion || (asset.matteBase ?? "clean") !== base));
+  const doneForCurrent = state === "done"
+    && editor.analyzed?.base === base
+    && (!needMatte || editor.analyzed.matte);
+  if (!missing && !doneForCurrent) return null;
 
-  const run = () => editor.analyze(base, onReady);
+  const wasFailed = asset.fxAnalysis?.base === base && asset.fxAnalysis?.status === "failed";
+  const run = () => editor.analyze(base, onReady, { needMatte, wasFailed });
 
   return (
     <Section title={t("fx.face.title")} description={t("fx.face.body")}>
-      {state === "done" ? (
+      {doneForCurrent ? (
         <p className="text-xs text-muted-foreground" role="status">{onReady ? t("fx.face.ready") : t("fx.face.readyReopen")}</p>
       ) : (
         <div className="space-y-2">
@@ -832,6 +906,7 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
         <div className="space-y-1.5 border-t pt-4">
           <Button size="sm" variant="ghost" className="w-full text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy !== null}
             onClick={() => {
+              editor.clearPlan();
               update((d) => ({ ...d, fx: inertDocFx(d.fx) }));
               selectCue?.(null);
               toast.info(t("fx.remove.done"));
@@ -849,17 +924,18 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
 // ------------------------------------------------------------------------------------------- Effects tab: look
 
 /** Colour grade and film grain, next to brightness and contrast in the Effects tab. */
-export function FxLookControls({ doc, update, editor, grades }: {
+export function FxLookControls({ doc, update, editor, grades, showError }: {
   doc: EditDocument;
   update: Update;
   editor: FxEditor;
   grades?: readonly GradeId[];
+  showError?: boolean;
 }) {
   const t = useTranslations("editor");
   const fx = doc.fx;
   const active = (fx?.style.intensity ?? "off") !== "off";
-  const value = active && fx?.style.grade === "auto" ? "auto" : fx?.grade ?? "none";
-  const options = [...(active ? ["auto" as const] : []), ...(grades ?? GRADES)];
+  const value: "auto" | GradeId = active && fx?.style.grade === "auto" ? "auto" : fx?.grade ?? "none";
+  const options: ("auto" | GradeId)[] = [...new Set<"auto" | GradeId>([...(active ? ["auto" as const] : []), ...(grades ?? GRADES), value])];
   return (
     <Section title={t("fx.look.title")} description={t("fx.look.description")}>
       <Field label={t("fx.look.grade")}>
@@ -874,6 +950,12 @@ export function FxLookControls({ doc, update, editor, grades }: {
           }}
         />
       </Field>
+      {showError && editor.error && (
+        <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2.5 text-xs text-destructive" role="alert">
+          <span>{editor.error}</span>
+          <Button size="icon-sm" variant="ghost" className="size-6 shrink-0" aria-label={t("fx.dismiss")} onClick={editor.dismiss}><X className="size-3" /></Button>
+        </div>
+      )}
       <Range
         label={t("fx.look.grain")}
         value={Math.round((fx?.grain ?? 0) * 100)}

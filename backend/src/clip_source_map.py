@@ -291,6 +291,8 @@ def save_clip_vertical_layout(clip_path: Path, layout: dict | None) -> None:
         band = _layout_band(layout.get("caption_band"))
         if band is not None:
             stored["caption_band"] = band
+        if isinstance(layout.get("framing"), dict):
+            stored["framing"] = layout["framing"]
         payload["vertical_layout"] = stored
     else:
         payload.pop("vertical_layout", None)

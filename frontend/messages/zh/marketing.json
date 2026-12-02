@@ -1,9 +1,9 @@
 {
   "metadata": {
-    "title": "SupoClip – 面向 Shorts 的开源 AI 视频剪辑工具",
-    "description": "用开源 AI 剪辑、传播潜力评分和人脸感知的 9:16 裁切，把长视频和 Twitch、Kick 回放变成带字幕的 YouTube Shorts、TikTok 和 Reels。",
-    "openGraphDescription": "用开源 AI 剪辑，把长视频和 Twitch、Kick 回放变成带字幕的 YouTube Shorts、TikTok 和 Reels。",
-    "twitterDescription": "开源 AI 剪辑、传播潜力评分、字幕，以及人脸感知的竖屏裁切。",
+    "title": "SupoClip – 把长视频快速剪成带字幕的竖屏短视频",
+    "description": "粘贴 YouTube、Twitch 或 Kick 链接，或直接上传视频。SupoClip 自动识别精彩片段，按说话人裁成 9:16 竖屏，加上逐词字幕，全程无水印。首个短片免费体验。",
+    "openGraphDescription": "把 YouTube 长视频、Twitch/Kick 直播回放和本地录像剪成带逐词字幕的 9:16 竖屏短片，全程无水印。首个短片免费，也可通过 Docker 自托管。",
+    "twitterDescription": "把长视频剪成带字幕的 9:16 Shorts 和 TikTok 短片，无水印。首个短片免费，支持 Docker 自托管。",
     "keywords": {
       "clipper": "AI 视频剪辑工具",
       "openSource": "开源视频剪辑工具",
@@ -24,18 +24,18 @@
     }
   },
   "community": {
-    "eyebrow": "Discord 上的 SupoClip",
-    "title": "和大家一起剪出更好的短片。",
-    "body": "请大家看看你的剪辑，交流编辑技巧，也欢迎告诉我们如何改进 SupoClip。",
-    "join": "在 Discord 上加入",
+    "eyebrow": "SupoClip Discord",
+    "title": "SupoClip 创作者交流社区",
+    "body": "发条短片听听真实反馈，看看其他创作者怎么配字幕和开头，或直接告诉开发团队你最想要什么功能。",
+    "join": "加入 Discord",
     "activities": {
-      "showcase": "分享短片并获取反馈",
-      "tips": "交流剪辑技巧",
-      "ideas": "为功能创意投票"
+      "showcase": "发条短片，收获真实剪辑反馈",
+      "tips": "交流字幕样式和剪辑工作流",
+      "ideas": "直接向团队提交功能需求"
     }
   },
   "footer": {
-    "tagline": "开源 AI 视频剪辑工具。使用托管应用，或在你自己的基础设施上运行。",
+    "tagline": "把长视频和直播回放变成可直接发布的竖屏短片。可使用托管版，也可用 Docker 自托管。",
     "licenseNotice": "个人创作者可以免费自托管并变现。公司、代理机构和付费托管须获得<license>书面许可</license>。",
     "github": "GitHub",
     "ios": "iOS 应用",
@@ -232,31 +232,31 @@
     "changelog": "更新日志",
     "affiliate": "联盟计划",
     "signIn": "登录",
-    "getStarted": "开始使用",
-    "openHosted": "打开托管应用",
+    "getStarted": "免费试用",
+    "openHosted": "试用托管版",
     "toggleMenu": "打开或关闭菜单",
     "publishing": "发布",
     "faq": "常见问题",
     "examples": "示例"
   },
   "hero": {
-    "badge": "开源，可自托管。也有 iPhone 版。",
-    "titleLine1": "一条长视频。",
-    "titleLine2": "一周的短视频。",
-    "body": "SupoClip 从你的视频、直播回放和上传文件中找出值得发布的片段，配上逐字同步的字幕裁成 9:16 竖屏，并排期发布到 YouTube Shorts。",
-    "startClipping": "开始剪辑",
-    "useHosted": "使用托管应用",
-    "viewSource": "查看源码",
+    "badge": "首个短片免费，无需绑卡 · 绝无水印 · 支持 iPhone",
+    "titleLine1": "把长视频直接变成",
+    "titleLine2": "可发布的竖屏短片。",
+    "body": "粘贴 YouTube、Twitch 或 Kick 链接，或上传本地视频。SupoClip 自动挑出精彩片段、按说话人裁成 9:16、加上逐词字幕，并可直接发布或定时到 YouTube Shorts 和 TikTok。",
+    "startClipping": "免费生成你的第一条短片",
+    "useHosted": "试用托管版",
+    "viewSource": "在 GitHub 自托管",
     "appStoreAria": "在 App Store 下载 SupoClip",
     "appStoreAlt": "在 App Store 下载",
-    "productHuntAlt": "SupoClip - 开源 AI 剪辑工具：把长视频变成会传播的短片 | Product Hunt",
+    "productHuntAlt": "SupoClip - 把长视频剪成带字幕的竖屏短片 | Product Hunt",
     "sources": {
-      "upload": "你自己的文件",
-      "label": "素材来源"
+      "upload": "本地文件上传",
+      "label": "支持来源"
     },
     "publishTo": "发布到",
     "stage": {
-      "howMade": "这些片段是如何生成的",
+      "howMade": "看看这些短片怎么生成的",
       "pause": "暂停片段",
       "play": "播放片段",
       "unmute": "打开声音",
@@ -264,30 +264,30 @@
       "youtubeShorts": "YouTube Shorts",
       "scheduled": "已排期",
       "steps": {
-        "source": "你的长视频",
-        "clip": "SupoClip 找到的片段",
-        "post": "已排期到 YouTube"
+        "source": "粘贴链接或上传视频",
+        "clip": "获得带字幕的 9:16 短片",
+        "post": "立即发布或定时排期"
       },
-      "longForm": "长视频",
-      "captions": "逐字同步字幕",
+      "longForm": "原始视频",
+      "captions": "逐词同步字幕",
       "queued": "{count, plural, other {已排队 # 个片段}}"
     }
   },
   "steps": {
-    "eyebrow": "使用流程",
-    "title": "从原始录像到发布，只需三步",
+    "eyebrow": "使用方法",
+    "title": "粘贴链接之后会发生什么",
     "items": {
       "drop": {
         "title": "粘贴链接或上传文件",
-        "description": "粘贴 YouTube、Twitch 或 Kick 链接，或直接拖入你自己的录像。"
+        "description": "支持 YouTube 视频、Twitch/Kick 直播回放，或直接上传最长 3 小时的本地录像。"
       },
       "gold": {
-        "title": "AI 找出精彩片段",
-        "description": "逐字转写和爆款评分会挑出能独立成片的段落。"
+        "title": "自动切片并逐条打分",
+        "description": "逐词转写音频，按完整句子精准起止，自动追踪说话人裁成 9:16，并给出 100 分制评分。"
       },
       "export": {
-        "title": "发布或排期",
-        "description": "在编辑器里随意调整，然后下载、立即发布，或排期到 YouTube Shorts。"
+        "title": "微调、导出或定时发布",
+        "description": "在内置浏览器编辑器里改字幕或修剪，下载无水印 MP4，或直接定时发布到 YouTube Shorts 和 TikTok。"
       }
     }
   },
@@ -305,11 +305,11 @@
     }
   },
   "features": {
-    "title": "剪辑师的眼光，自动运行",
-    "body": "从原始录像到值得发布的片段，中间的一切都替你完成，而且仍然可以随时微调。",
-    "eyebrow": "功能",
-    "captionSample": "每一个字都精准对上的字幕",
-    "ownFonts": "你的字体",
+    "title": "剪短片最费时间的活，都替你做好",
+    "body": "找片段、跟人像、对字幕、导成片一步到位，把时间花在挑好内容上，而不是反复拉时间线。",
+    "eyebrow": "核心能力",
+    "captionSample": "字幕精准卡在每一个词上",
+    "ownFonts": "+ 上传自定义字体",
     "scores": {
       "hook": "开场吸引力",
       "engagement": "互动性",
@@ -320,56 +320,56 @@
       "shorts": "YouTube Shorts",
       "tiktok": "TikTok",
       "reels": "Instagram Reels",
-      "broll": "可选 Pexels 空镜素材"
+      "broll": "可选 Pexels 素材 B-roll"
     },
     "items": {
       "reframe": {
-        "title": "人脸追踪构图",
-        "description": "每个镜头都会追踪人脸，竖屏画面始终跟随说话的人，不会把人裁掉。"
+        "title": "说话人追踪 9:16 构图",
+        "description": "跨镜头自动跟紧发言人，双人连麦自动上下分屏，遇到 PPT 或图表时保留完整画面不乱裁。"
       },
       "captions": {
-        "title": "逐字字幕",
-        "description": "逐字时间戳让动态字幕与声音严丝合缝。"
+        "title": "逐词高亮字幕",
+        "description": "自动识别 99+ 种语言并逐词高亮同步，遇到原片自带字幕时自动避让或替换，不会叠出两层字。"
       },
       "virality": {
-        "title": "爆款评分",
-        "description": "每个片段都会按开场吸引力、互动性、价值和分享性打分，满分 100。"
+        "title": "按开头和干货度排序",
+        "description": "每条短片都从开头钩子、互动感、信息量和传播度综合打分，最值得发的自动排在最前面。"
       },
       "hooks": {
-        "title": "开场标题",
-        "description": "AI 撰写的简短标题会在开头几秒显示在画面顶部，留住观众。"
+        "title": "开场钩子标题",
+        "description": "在短片开头几秒自动加上简短标题抓眼球，智能避开人物面部和游戏界面元素。"
       },
       "templates": {
-        "title": "字幕模板",
-        "description": "动画样式、字体预设和你自己的字体，让每个片段都保持品牌风格。"
+        "title": "可复用的字幕模板",
+        "description": "可直接套用内置样式，也能上传自己的 .ttf 或 .otf 字体，让每条短片统一频道风格。"
       },
       "export": {
-        "title": "导出预设",
-        "description": "一键导出 Shorts、TikTok 和 Reels 格式，需要时自动加入空镜素材。"
+        "title": "全平台规格，零水印导出",
+        "description": "一键导出适配 Shorts、TikTok 和 Reels 的 9:16 MP4，可选 Pexels B-roll，绝不加任何 SupoClip 水印。"
       }
     }
   },
   "dynamicEdits": {
     "eyebrow": "动态剪辑",
-    "title": "像专业剪辑师剪出来的片段",
-    "body": "选择剪辑强度，AI 会找出关键时刻，并配上字幕、推近镜头、音效和音乐。同一个片段，四种效果：播放时随时切换。",
+    "title": "从干净播客切片到高节奏网感成片",
+    "body": "按频道风格选强度：关闭、轻微、鲜明或拉满。SupoClip 会自动匹配推镜头、动效字幕、音效和配乐。播放时可以直接在下方切换对比。",
     "switcherLabel": "剪辑强度",
     "intensity": {
       "off": {
         "label": "关闭",
-        "description": "干净的剪辑和你常用的字幕，不加任何效果。"
+        "description": "只保留干净剪辑和你的字幕模板，不加推镜头、音效或配乐。"
       },
       "subtle": {
         "label": "轻微",
-        "description": "播客切片的感觉：偶尔换一下构图，底下垫着轻柔的音乐。"
+        "description": "偏播客切片质感，偶尔轻柔重构图，搭配轻缓背景音乐。"
       },
       "bold": {
         "label": "强烈",
-        "description": "Hormozi 风格的推近镜头并保持住，逐字字幕把关键词放进色块，偶尔在剪切点加一下音效。"
+        "description": "Hormozi 风格推镜头、带关键词底框的逐词字幕，以及适度转场音效。"
       },
       "max": {
         "label": "极致",
-        "description": "MrBeast 风格的醒目字幕，更多的重新构图和推镜，剪切点闪白，加上音效和背景音乐。"
+        "description": "MrBeast 风格重字幕、高频推镜头、切点闪白、音效和完整氛围配乐。"
       }
     },
     "player": {
@@ -381,73 +381,92 @@
       "tapForSound": "点击开启声音"
     },
     "broll": {
-      "title": "极致强度，加 B-roll 素材",
-      "caption": "节目自带的空镜画面铺满竖屏，不再缩成一条细带，字幕、音效和音乐照常叠在上面。"
+      "title": "拉满强度 + 画面 B-roll",
+      "caption": "原片中的空镜与插画会铺满整个 9:16 竖屏，不再缩成一条横框，字幕、音效和配乐干净叠在上方。"
     },
     "points": {
       "captions": {
-        "title": "逐字出现的字幕",
-        "description": "动画字幕样式可以把关键词放进色块、掉落一个表情符号，或者把一个词藏到说话人头部后面。脏话会被哔掉，并显示为 f***。"
+        "title": "更有表现力的动态字幕",
+        "description": "关键词加底框、自动弹出表情符号，或把开场大字放在人物身后。脏话自动消音并显示为 f***。"
       },
       "motion": {
-        "title": "踩着节奏推近和换构图",
-        "description": "AI 挑出关键的句子，画面就在那一刻推近、切到更近的景别或闪白。"
+        "title": "重点台词精准推近",
+        "description": "自动识别台词中的重音和金句，在关键表达上推近、切特写或加闪白强调。"
       },
       "sound": {
-        "title": "垫在人声下面的音效和音乐",
-        "description": "剪切点上的音效，加上贴合片段情绪的背景音乐，从舒缓到激烈，混在每个字的下面。"
+        "title": "卡点音效与情绪配乐",
+        "description": "切点配重音与转场声效，再按片段情绪匹配背景音乐，干净避让人声。"
       },
       "studio": {
-        "title": "一切都能再改",
-        "description": "可以修改已有片段的剪辑强度，也可以在剪辑工作室里微调单个效果。"
+        "title": "出片后仍可随时改",
+        "description": "已生成的短片不用重来就能切换剪辑强度，也能进编辑器单独微调某个缩放、字幕或音量。"
       }
     },
-    "source": "两段片段均由 SupoClip 根据 <link>{title}</link> 生成。"
+    "source": "以上两条演示短片均由 SupoClip 从 <link>{title}</link> 生成。"
   },
   "editor": {
-    "eyebrow": "编辑器",
-    "title": "内置完整的编辑器",
-    "body": "每个片段都会在专为短视频打造的工作室中打开。剪辑、改字、调整字幕样式、重新构图、导出，全都不用离开 SupoClip。",
-    "tryIt": "这个预览可以直接操作：点击标签页、切换画幅、拖动滑块试试。",
+    "eyebrow": "内置工作室",
+    "title": "不用切别的软件，直接在浏览器改完",
+    "body": "大多数 AI 切片工具给你的半成品还得拖进剪映或 Premiere 重改。SupoClip 每条短片都能在浏览器工作室里直接修字、调裁切、改构图，几秒钟重新导出。",
+    "tryIt": "上面是可交互预览。点点标签页、切换画面比例，或拖动滑块试试。",
     "points": {
       "timeline": {
-        "title": "时间轴剪辑",
-        "description": "在带缩略图和波形的时间轴上裁剪，在播放头处拆分，再调整顺序、复制或删除片段。每一刀都可以撤销。"
+        "title": "时间线精准剪辑与拆分",
+        "description": "对着缩略图和音频波形裁切、在播放头拆分、重排或删掉多余段落，每一步都可随时撤销。"
       },
       "transcript": {
-        "title": "逐字文字稿",
-        "description": "修正识别错的字而不改变它的时间，或者直接改写脚本，其余部分保持同步。"
+        "title": "直接改转写文本里的错别字",
+        "description": "修正听错的人名或词句，不破坏逐词时间轴，字幕依旧紧贴人声。"
       },
       "captions": {
-        "title": "字幕样式",
-        "description": "字体、颜色、大小、位置和当前词高亮。保存一个样式，一键应用到所有片段。"
+        "title": "字幕细节全可调",
+        "description": "自由调整字体、颜色、字号、屏幕位置和当前词高亮，并存成模板复用给后续短片。"
       },
       "framing": {
-        "title": "构图",
-        "description": "拖动画面让主体始终在画框内，放大，并在竖屏、方形和原始比例之间切换。"
+        "title": "手动拖拽构图、缩放与比例",
+        "description": "拖动画面重新居中主体、放大镜头，或在 9:16 竖屏、1:1 方形和 16:9 原比例间切换。"
       },
       "audio": {
-        "title": "音频与特效",
-        "description": "调整音量或静音，调节亮度、对比度、饱和度、模糊和色相，字幕依然清晰。"
+        "title": "音量与画面调色",
+        "description": "调节音量或静音，微调亮度、对比度、饱和度、模糊和色相，同时字幕始终保持锐利。"
       },
       "combine": {
-        "title": "合并片段",
-        "description": "选择两个或更多片段，合并成一个新片段。原片段保持不变。"
+        "title": "多条短片拼接合并",
+        "description": "选两条或更多短片合成一条新成片，原本的短片完全保留不受影响。"
       },
       "drafts": {
-        "title": "自动保存的草稿",
-        "description": "自动保存、撤销与重做，还有键盘快捷键。生成的片段永远不会被覆盖。"
+        "title": "自动保存与完整撤销",
+        "description": "修改自动保存，支持撤销、重做和快捷键，原始生成的短片永远不会被覆盖。"
       },
       "export": {
-        "title": "按平台导出",
-        "description": "TikTok、Reels 和 Shorts 预设。可在浏览器中渲染，也可在后台渲染，单个或全部导出。"
+        "title": "单条或批量导出",
+        "description": "可在浏览器本地或云端后台渲染，按 Shorts、TikTok 和 Reels 规格单条或整批导出。"
       }
     }
   },
+  "live": {
+    "eyebrow": "直播剪辑",
+    "title": "直播还没结束，片段已经剪好。",
+    "body": "直播中途粘贴你的频道链接。SupoClip 会从已播出的内容里找出最精彩的时刻，下播之前片段就已准备好。",
+    "points": {
+      "newest": "剪辑直播最新的一段：最近 15 分钟到 2 小时，或从开播到现在",
+      "follow": "打开“持续剪辑”，直播结束前每 30 分钟送来一批新片段",
+      "platforms": "支持 YouTube、Twitch 和 Kick 直播",
+      "plan": "{plan} 套餐包含此功能，只计算你剪辑的分钟数"
+    },
+    "stage": {
+      "live": "直播",
+      "finding": "正在寻找精彩时刻",
+      "found": "发现片段",
+      "clipsSoFar": "已剪片段",
+      "pause": "暂停直播剪辑动画",
+      "play": "播放直播剪辑动画"
+    }
+  },
   "publish": {
-    "eyebrow": "新功能：发布",
-    "title": "剪一次，发一周。",
-    "body": "连接你的 YouTube 频道或 TikTok 账号，为每个片段安排发布时间。选择时间，检查 AI 起草的标题和描述，SupoClip 就会替你发布。",
+    "eyebrow": "发布与排期",
+    "title": "坐下来一次排完一整周的短片",
+    "body": "绑定一次 YouTube 频道和 TikTok 账号即可。检查 AI 写好的标题和文案，把短片放进日历排期，就算合上电脑也会按点自动发布。",
     "platforms": {
       "youtube": "YouTube Shorts",
       "tiktok": "TikTok",
@@ -459,19 +478,19 @@
     },
     "points": {
       "schedule": {
-        "title": "立即发布或选择时间",
-        "description": "一次排好一周的片段。即使你合上电脑，也会准时发布。"
+        "title": "立即发布或排满日历",
+        "description": "Pro 套餐支持立即发布；Creator 套餐可提前排好多天内容，并随时在日历上拖拽改期。"
       },
       "drafts": {
-        "title": "标题和文案替你起草",
-        "description": "AI 会根据文字稿写出初稿。你可以修改，也可以直接发布。"
+        "title": "标题和文案先替你写好",
+        "description": "根据字幕内容自动生成标题、正文和标签，让你在现成草稿上微调，不用对着空白框发呆。"
       },
       "learn": {
-        "title": "了解你的观众爱看什么",
-        "description": "播放数据会回流到 SupoClip，之后的选段会更偏向在你频道表现好的内容。"
+        "title": "根据真实播放量越剪越准",
+        "description": "频道播放数据会同步回 SupoClip，帮你识别观众真正爱看的开头和话题。"
       }
     },
-    "plan": "排期发布包含在 Creator 方案中。Pro 方案也可以立即发布。",
+    "plan": "Pro 套餐支持直接发布到 YouTube Shorts 和 TikTok；定时发布与日历包含在 Creator 和 Team 套餐中。",
     "calendar": {
       "week": "本周",
       "published": "已发布",
@@ -480,8 +499,8 @@
     }
   },
   "pricing": {
-    "title": "价格简单，没有意外",
-    "body": "自托管免费。托管套餐每月 ${price} 起，处理和托管都帮你做好。随时更改或取消。",
+    "title": "按原视频时长计费，不按短片条数收钱",
+    "body": "用自己的视频免费生成第一条短片，无需绑卡。托管套餐 ${price}/月起，绝无水印；也可 $0 自托管。",
     "popular": "最受欢迎",
     "period": {
       "forever": "永久",
@@ -490,7 +509,7 @@
     },
     "generationsPerMonth": "每月 {count} 次生成",
     "selfHost": {
-      "description": "在你自己的电脑上运行。没有订阅，也没有每月视频上限。",
+      "description": "用 Docker 在自己的电脑或服务器上运行 SupoClip。个人使用与独立创作者免费。",
       "features": {
         "crop": "人脸居中裁切",
         "subtitles": "逐词同步字幕",
@@ -499,15 +518,15 @@
         "source": "完整源代码访问"
       },
       "cta": "在 GitHub 上查看",
-      "setup": "需要自行配置。硬件和你选用的付费 AI 服务由你提供。"
+      "setup": "需要 Docker、自有硬件以及 AI/转写 API 密钥，或本地 Ollama 与 Whisper。"
     },
     "pro": {
-      "description": "适合每个月都会稳定剪辑的创作者。",
-      "cta": "升级到 Pro"
+      "description": "适合每周更新视频、播客切片和稳定发短片的创作者。",
+      "cta": "开始使用 Pro"
     },
     "scale": {
-      "description": "适合每天发布内容的创作者。",
-      "cta": "升级到 Creator"
+      "description": "适合日更创作者，包含 1080p、定时发布和 AI 助手。",
+      "cta": "开始使用 Creator"
     },
     "hosted": {
       "tracking": "人脸跟踪、字幕和传播潜力评分",
@@ -518,24 +537,24 @@
       "priority": "优先处理",
       "earlyAccess": "抢先体验新功能"
     },
-    "clipsNote": "每个视频有多少精彩片段，就能剪出多少条短视频。",
-    "selfHostNote": "自托管？全部功能免费且不限量。",
-    "selfHostGuide": "查看自托管指南",
+    "clipsNote": "1 小时原视频只算 1 小时月度额度，不管切出 4 条还是 15 条短片，且绝不加水印。",
+    "selfHostNote": "想在自己的服务器或电脑上运行？",
+    "selfHostGuide": "查看 Docker 自托管指南",
     "billedYearly": "${price}/月，按年计费",
     "usageExample": {
-      "videos": "每月约 {count} 个原视频，每个都能剪出多个片段。"
+      "videos": "每月约 {count} 条半小时原视频，每条都能切出多条短片。"
     },
     "publishPlatforms": "发布片段到 YouTube Shorts 和 TikTok",
     "schedulingPlatforms": "定时发布片段到 YouTube Shorts 和 TikTok",
     "schedulingSoon": "定时发布到 Instagram",
     "team": {
       "badge": "团队与机构",
-      "description": "适合切片团队、MCN 机构及配备剪辑师的创作者。",
+      "description": "面向切片机构、播客矩阵以及和剪辑师协作的创作者团队。",
       "seatAddon": "含 {seats} 个席位 · 额外席位 +${price}（+{hours} 小时）",
       "seatsLabel": "{count} 个席位",
       "decreaseSeats": "减少席位",
       "increaseSeats": "增加席位",
-      "cta": "创建团队",
+      "cta": "开通 Team 套餐",
       "features": {
         "pooledHours": "每月 {hours} 小时共享视频时长",
         "seats": "{seats} 个席位及共享切片库",
@@ -552,65 +571,65 @@
   },
   "faq": {
     "eyebrow": "常见问题",
-    "title": "常见问题解答",
-    "body": "开始剪辑前，大家最常问的几个问题。",
+    "title": "大家开始前最常问的事",
+    "body": "关于计费、切片逻辑、水印、语言和自托管的直白解答。",
     "items": {
       "sources": {
-        "question": "可以剪辑哪些视频？",
-        "answer": "YouTube 视频、Twitch 和 Kick 的直播回放或片段，以及你自己上传的文件。粘贴链接或拖入录像，剩下的交给 SupoClip。"
+        "question": "支持剪辑哪些视频？",
+        "answer": "支持粘贴 YouTube 链接、Twitch 或 Kick 直播回放与片段，或直接上传本地视频（Pro 单文件最高 60 GB，Creator 和 Team 最高 90 GB）。Creator 和 Team 方案还能在直播进行中直接剪辑。播客、访谈、直播、Vlog、游戏录屏和线上分享都适用。"
       },
       "selection": {
-        "question": "SupoClip 如何挑选片段？",
-        "answer": "它会逐字转写视频，再由 AI 模型通读完整文字稿，挑出能独立成片的段落。每个片段都会按开场吸引力、互动性、价值和分享性打分，之后你还可以裁剪、拆分或合并任意片段。"
+        "question": "SupoClip 怎么决定从哪里切？",
+        "answer": "先逐词转写音频，再找出按完整句子起止、能独立看懂的故事和观点，并从开头、互动、价值和传播度给出 100 分制评分。生成后你仍可在编辑器里微调、拆分或合并。"
       },
       "minutes": {
-        "question": "分钟数如何计算？",
-        "answer": "方案按处理的原视频分钟数计量，而不是按片段数。Pro 每月包含 {proHours} 小时，Creator 包含 {creatorHours} 小时。一个 30 分钟的视频消耗 30 分钟，无论剪出多少片段。额度每月重置，年付方案也一样。单个视频在 Pro 上最长 {proMinutes} 分钟，在 Creator 上最长 {creatorMinutes} 分钟。"
+        "question": "月度时长怎么算？会按短片数量收费吗？",
+        "answer": "不会。套餐只按原视频分钟数计费，不限生成条数。Pro 每月含 {proHours} 小时，Creator 含 {creatorHours} 小时（年付套餐同样每月重置）。一条 30 分钟视频，无论切出 3 条还是 15 条，都只算 30 分钟。单条视频最长支持 Pro {proMinutes} 分钟、Creator {creatorMinutes} 分钟。"
       },
       "publishing": {
-        "question": "SupoClip 能发布到 TikTok 和 Instagram 吗？",
-        "answer": "可以，你可以直接发布到 TikTok 和 YouTube Shorts，也可以使用 Creator 定时发布。Instagram 发布功能即将推出。在此之前，可以用 Reels 导出预设下载片段，再自行上传到 Instagram。"
+        "question": "能直接发布到 YouTube、TikTok 和 Instagram 吗？",
+        "answer": "Pro 已支持直接发布到 YouTube Shorts 和 TikTok，Creator 和 Team 支持日历定时发布。Instagram Reels 直发即将上线，目前可先用 Reels 预设导出后自行上传。"
       },
       "watermark": {
-        "question": "片段会带水印吗？",
-        "answer": "不会。无论是托管方案还是自托管，SupoClip 都不会添加水印。"
+        "question": "导出的短片会有 SupoClip 水印吗？",
+        "answer": "绝不会。不管是免费体验的第一条短片、Pro/Creator 套餐还是自托管，渲染流程里压根没有加水印这一步。"
       },
       "languages": {
-        "question": "SupoClip 支持哪些语言？",
-        "answer": "SupoClip 通过 Universal-2 支持 99 种以上口语语言，包括英语、西班牙语、葡萄牙语、德语、法语、中文、日语、印地语、阿拉伯语和印尼语。系统自动检测视频语言，片段和字幕保持原语言。完整列表和相关限制请查看常见问题。"
+        "question": "支持哪些语言？",
+        "answer": "通过 AssemblyAI Universal-2 支持 99+ 种口语，包括中文、英文、西班牙语、葡萄牙语、德语、法语、日语、印地语、阿拉伯语和印尼语。系统自动识别语种，短片和字幕保持与原视频一致。"
       },
       "selfHost": {
-        "question": "自托管真的免费吗？",
-        "answer": "SupoClip 允许非商业用途的自托管和分支；个人创作者也可以自托管，为自己的变现频道制作短片。公司、代理机构、客户委托工作和付费托管须事先获得 Shiori LLC 的书面许可。"
+        "question": "自托管 SupoClip 真的免费吗？",
+        "answer": "非商业用途、分支开发以及个人创作者为自己的变现频道制作短片均可免费自托管。你只需自备硬件和 API 密钥（或本地 Ollama 和 Whisper）。公司、机构、客户代剪服务和付费托管须事先获得 Shiori LLC 的书面许可。"
       },
       "cancel": {
-        "question": "可以随时取消吗？",
-        "answer": "可以。随时在设置中更改或取消方案。如果你是通过 iPhone 应用订阅的，请在 App Store 中管理。"
+        "question": "可以先试再付吗？能随时取消吗？",
+        "answer": "可以。每个新账号都能用自己的视频免费生成第一条短片，无需信用卡。订阅后随时可在设置里更换或取消套餐；通过 iPhone 订阅的用户可在 App Store 管理。"
       }
     }
   },
   "openSource": {
     "badge": "SupoClip 非商业源代码许可",
-    "title": "公开构建",
-    "body": "提供供非商业用途和个人创作者自托管的源代码",
+    "title": "源码公开，随时自托管",
+    "body": "更喜欢用自己的硬件或本地模型？克隆仓库，填好 API 密钥（或接入 Ollama 和 Whisper），用 Docker Compose 就能在本地跑起来。个人使用与独立创作者免费。",
     "commandLabel": "自托管",
-    "comment": "# 在 .env 中添加转录和 LLM 服务商",
+    "comment": "# 在 .env 中填写转写与大模型密钥（或 Ollama）",
     "facts": {
-      "license": "SupoClip 允许非商业用途的自托管和分支；个人创作者也可以自托管，为自己的变现频道制作短片。公司、代理机构、客户委托工作和付费托管须事先获得 Shiori LLC 的书面许可。",
-      "docker": "一条 Docker Compose 命令即可自行部署",
-      "models": "自选模型：Gemini、OpenAI、Anthropic 或 Ollama"
+      "license": "非商业用途、分支开发以及个人创作者为自己的变现频道制作短片均可免费自托管。公司、代理机构、客户委托工作和付费托管须事先获得 Shiori LLC 的书面许可。",
+      "docker": "一条 docker compose 命令即可启动（内置 API、Worker、前端、Postgres 与 Redis）",
+      "models": "自由选择 AI 方案：Gemini、OpenAI、Anthropic、OpenRouter，或用 Ollama 全本地运行"
     },
     "ready": "SupoClip 已在 localhost:3107 运行"
   },
   "guides": {
     "eyebrow": "指南与对比",
-    "title": "学会完整的剪辑流程",
-    "body": "这些页面有出处、能照着做：怎么选视频剪辑工具、怎么自托管 SupoClip，以及怎么把长录制变成短视频。",
+    "title": "播客、直播切片与自托管实战指南",
+    "body": "直奔主题的实用文章：如何高效剪辑长视频、用 Docker 自托管，以及 SupoClip 与同类工具的真实对比。",
     "read": "阅读指南"
   },
   "cta": {
-    "title": "你的下一条视频，已经是一周的内容。",
-    "body": "粘贴一个链接，看看 SupoClip 能找到什么。使用托管版应用，或以非商业用途或个人创作者身份免费自托管。"
+    "title": "拿你上一条视频试试，第一条短片免费。",
+    "body": "粘贴 YouTube、Twitch 或 Kick 链接，或直接上传文件。第一条短片无需绑卡、全程无水印；个人和独立创作者也可免费自托管。"
   },
   "faqPage": {
     "title": "语言、字幕与剪辑",
