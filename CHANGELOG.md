@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-02
 
+- **Under the hood:** When a stream or VOD download fails while its media is trimmed, joined or remuxed on our servers, the reason ffmpeg gave is now logged (without links or tokens), so these failures can be diagnosed and fixed. ([#638](https://github.com/FujiwaraChoki/supoclip/pull/638))
 - **Fixed:** During the Black Friday sale, a Pro subscriber who upgrades to Creator now gets the sale discount on the plan change: Stripe's confirmation page prices the rest of the period on Creator at 40% off, with the unused Pro time credited in full, and, on monthly billing, the next three invoices are $14.99 instead of $24.99. The upgrade amount shown before you confirm includes the discount. After the sale, and for any other plan change, nothing is discounted; a subscription that already has the sale or a bigger discount keeps it. ([#636](https://github.com/FujiwaraChoki/supoclip/pull/636))
 
 ## 2026-12-01
