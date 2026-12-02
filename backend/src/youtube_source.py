@@ -11,6 +11,7 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
+import re
 import shutil
 import subprocess
 import time
@@ -42,6 +43,47 @@ from .youtube_proxy import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+_FFMPEG_BANNER = re.compile(
+    r"^(ffmpeg version|ffprobe version|built with|configuration:|lib\w+\s+\d|Input #|Output #|Stream #|Stream mapping"
+    r"|Metadata:|Duration:|Press \[q\]|frame=|size=|video:|\w+\s*:\s)"
+)
+_FFMPEG_ERROR = re.compile(r"error|invalid|failed|cannot|could not|no such|not found|unknown|unable|denied|corrupt|truncat", re.I)
+_FFMPEG_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.I)
+_FFMPEG_QUERY = re.compile(r"\?\S*")
+_FFMPEG_PATH = re.compile(r"(?:/[\w.@%+=~-]+){2,}/?")
+
+
+def ffmpeg_failure_reason(stderr: Optional[str], limit: int = 500) -> str:
+    """A short, log-safe summary of why ffmpeg failed.
+
+    Keeps the first error-looking line and ffmpeg's last line (where it
+    usually states the outcome), with URLs, query strings and paths removed:
+    signed media URLs carry tokens and work paths carry job ids.
+    """
+    def clean(line: str) -> str:
+        line = _FFMPEG_URL.sub("<url>", redact_secrets(line))
+        line = _FFMPEG_QUERY.sub("", line)
+        return _FFMPEG_PATH.sub("<path>", line)
+
+    lines = [line.strip() for line in (stderr or "").splitlines()]
+    lines = [clean(line) for line in lines if line and not _FFMPEG_BANNER.match(line)]
+    if not lines:
+        return "no error output"
+    first = next((line for line in lines if _FFMPEG_ERROR.search(line)), None)
+    picked = [first] if first else []
+    if lines[-1] not in picked:
+        picked.append(lines[-1])
+    reason = " | ".join(picked)
+    return reason if len(reason) <= limit else f"{reason[:limit]}…"
+
+
+def log_ffmpeg_failure(step: str, result: subprocess.CompletedProcess) -> str:
+    """Log why a local ffmpeg ``step`` failed and return the short reason."""
+    reason = ffmpeg_failure_reason(result.stderr)
+    logger.warning("Local ffmpeg %s failed (exit %s): %s", step, result.returncode, reason)
+    return reason
 
 CACHE_DIRNAME = "youtube-cache"
 WORK_DIRNAME = "youtube-work"
@@ -1301,6 +1343,7 @@ def _trim_local(source: Path, dest: Path, offset: float, duration: float) -> Non
     ]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0 or not dest.exists():
+        log_ffmpeg_failure("trim", result)
         raise YouTubeDownloadError("Could not trim a cached section locally")
 
 
@@ -1324,6 +1367,7 @@ def _concat_local(files: list[Path], dest: Path, *, durations: Optional[list[flo
     result = subprocess.run(command, capture_output=True, text=True)
     listing.unlink(missing_ok=True)
     if result.returncode != 0 or not dest.exists():
+        log_ffmpeg_failure("concat", result)
         raise YouTubeDownloadError("Could not concatenate cached sections locally")
 
 

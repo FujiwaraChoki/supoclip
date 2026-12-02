@@ -39,7 +39,7 @@ from .stream_transfer import (
 )
 from .config import get_config
 from .youtube_proxy import normalize_country, render_proxy_url, sticky_session_id
-from .youtube_source import CachedPiece, assemble_timeline, merge_ranges, ranges_from_segments
+from .youtube_source import CachedPiece, assemble_timeline, log_ffmpeg_failure, merge_ranges, ranges_from_segments
 
 logger = logging.getLogger(__name__)
 
@@ -782,6 +782,7 @@ def _normalize_span(source: Path, dest: Path, *, audio: bool = False) -> None:
         capture_output=True, text=True,
     )
     if result.returncode != 0 or not dest.exists():
+        log_ffmpeg_failure("section remux", result)
         raise RuntimeError("could not remux a downloaded section")
 
 
@@ -1121,6 +1122,7 @@ def _parsebird_file(info: dict, state: _Operation, op_dir: Path) -> Path:
             capture_output=True, text=True,
         )
         if result.returncode != 0 or not remuxed.exists():
+            log_ffmpeg_failure("remux", result)
             raise RuntimeError("could not remux the downloaded MPEG-TS file")
         actual = _probe(remuxed)
         if not actual:
@@ -1155,6 +1157,7 @@ def _from_local(source: Path, call_dir: Path, *, audio: bool, ranges) -> Path:
             capture_output=True, text=True,
         )
         if result.returncode != 0 or not output.exists():
+            log_ffmpeg_failure("audio extraction", result)
             raise RuntimeError("could not extract audio from the downloaded video")
         return output
     return source
