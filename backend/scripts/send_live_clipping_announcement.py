@@ -34,6 +34,7 @@ import signal
 import sys
 import time
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -47,7 +48,7 @@ from src.services.product_update_email_service import ProductUpdateEmailService 
 
 logger = logging.getLogger("live-clipping-announcement")
 
-CAMPAIGN_START = "2026-12-02T00:00:00+00"
+CAMPAIGN_START = datetime(2026, 12, 2, tzinfo=timezone.utc)  # a datetime: asyncpg rejects a string for timestamptz
 LOCK_KEY = "live-clipping-announcement-2026-12"
 SUBJECTS = sorted({build_live_clipping_email(variant).subject for variant in VARIANTS})
 EXAMPLE_PREFIX = "[Example] "
