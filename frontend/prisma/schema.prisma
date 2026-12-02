@@ -117,6 +117,7 @@ model User {
 
   @@map("users")
   feature_tours UserFeatureTour[]
+  campaigns     Campaign[]
 }
 
 // First-touch campaign attribution, written once shortly after sign-up.
@@ -558,4 +559,23 @@ model UserFeatureTour {
   @@id([user_id, tour_id])
   @@index([tour_id], map: "ix_user_feature_tours_tour")
   @@map("user_feature_tours")
+}
+
+/// Reusable clipping campaign watermark preset owned by a user.
+model Campaign {
+  id         String   @id @default(uuid()) @db.VarChar(36)
+  user_id    String   @db.VarChar(36)
+  name       String   @db.VarChar(100)
+  logo_path  String   @db.Text
+  position   String   @default("top-right") @db.VarChar(24)
+  opacity    Float    @default(0.85)
+  scale_pct  Float    @default(0.16)
+  margin_x   Int      @default(48)
+  margin_y   Int      @default(64)
+  created_at DateTime @default(now()) @db.Timestamptz
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id], map: "idx_campaigns_user_id")
+  @@map("campaigns")
 }

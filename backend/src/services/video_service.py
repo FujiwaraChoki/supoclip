@@ -909,6 +909,7 @@ class VideoService:
         max_short_side: Optional[int] = None,
         max_clip_seconds: float = 60.0,
         include_broll: bool = False,
+        watermark: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Create standalone video clips from segments with optional subtitles.
@@ -971,6 +972,7 @@ class VideoService:
             add_subtitles,
             cleanup_settings,
             max_clip_seconds=max_clip_seconds,
+            watermark=watermark,
         )
 
         if max_short_side:
@@ -1006,6 +1008,7 @@ class VideoService:
         max_clip_seconds: float = 60.0,
         include_broll: bool = False,
         broll_session: Optional[BRollSession] = None,
+        watermark: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Render a single clip in the thread pool and return clip_info dict, or None on failure.
 
@@ -1066,6 +1069,7 @@ class VideoService:
                 extend_to_sentence=False,
                 layout_report=render_report,
                 broll_overlays=broll_overlays,
+                watermark=watermark,
                 **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                 **({"point_labels": point_labels} if point_labels else {}),
             )

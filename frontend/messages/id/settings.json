@@ -78,7 +78,9 @@
     "socialTitle": "Akun sosial",
     "socialDescription": "Hubungkan YouTube, TikTok, dan Instagram untuk memublikasikan clip dan melacak performa",
     "creatorTitle": "Program kreator",
-    "creatorDescription": "Buat video tentang SupoClip, dapatkan Pro gratis dan kode untuk audiensmu"
+    "creatorDescription": "Buat video tentang SupoClip, dapatkan Pro gratis dan kode untuk audiensmu",
+    "campaignsTitle": "Watermark kampanye",
+    "campaignsDescription": "Unggah logo dan preset kampanye untuk ditempelkan ke klip"
   },
   "save": {
     "saved": "Preferensi berhasil disimpan!",
@@ -345,6 +347,51 @@
       "sendFailed": "Kami tidak dapat mengirim email. Silakan coba lagi.",
       "billingUpdateFailed": "Kami tidak dapat memperbarui email penagihanmu, jadi tidak ada yang berubah. Silakan coba lagi.",
       "inProgress": "Perubahan emailmu sedang disimpan. Tunggu sebentar, lalu periksa lagi."
+    }
+  },
+  "campaigns": {
+    "title": "Watermark kampanye",
+    "intro": "Buat preset logo untuk berbagai kampanye kliping dan tempelkan secara otomatis.",
+    "create": "Kampanye baru",
+    "edit": "Edit",
+    "delete": "Hapus kampanye",
+    "save": "Simpan perubahan",
+    "createTitle": "Watermark kampanye baru",
+    "editTitle": "Edit watermark kampanye",
+    "dialogDescription": "Unggah logo PNG atau WebP transparan dan pilih posisinya pada klip 9:16.",
+    "nameLabel": "Nama kampanye",
+    "namePlaceholder": "mis. Promo Podcast atau Klien A",
+    "logoLabel": "Gambar logo",
+    "uploadLogo": "Unggah logo",
+    "replaceLogo": "Ganti logo",
+    "logoHint": "PNG, WebP, atau JPEG maks. 5 MB",
+    "positionLabel": "Posisi",
+    "sizeLabel": "Lebar logo",
+    "opacityLabel": "Opasitas",
+    "marginXLabel": "Margin samping",
+    "marginYLabel": "Margin tepi",
+    "preview": "Pratinjau 9:16",
+    "emptyTitle": "Belum ada preset kampanye",
+    "emptyBody": "Unggah logo sekali, atur posisi dan opasitasnya, lalu pilih saat membuat klip.",
+    "summary": "{size}% lebar · {opacity}% opasitas",
+    "signIn": "Masuk untuk mengelola watermark kampanye.",
+    "loadFailed": "Gagal memuat kampanye",
+    "saveFailed": "Gagal menyimpan kampanye",
+    "deleteFailed": "Gagal menghapus kampanye",
+    "nameRequired": "Nama kampanye wajib diisi",
+    "logoRequired": "Silakan unggah gambar logo",
+    "fileTooLarge": "Ukuran logo maksimal 5 MB",
+    "invalidFile": "Hanya gambar PNG, WebP, atau JPEG yang didukung",
+    "created": "Watermark kampanye dibuat",
+    "updated": "Watermark kampanye diperbarui",
+    "deleted": "Watermark kampanye dihapus",
+    "positions": {
+      "top-left": "Kiri atas",
+      "top-center": "Tengah atas",
+      "top-right": "Kanan atas",
+      "bottom-left": "Kiri bawah",
+      "bottom-center": "Tengah bawah",
+      "bottom-right": "Kanan bawah"
     }
   }
 }

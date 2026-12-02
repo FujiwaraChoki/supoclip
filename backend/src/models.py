@@ -110,6 +110,9 @@ class User(Base):
     tasks: Mapped[List["Task"]] = relationship(
         "Task", back_populates="user", cascade="all, delete-orphan"
     )
+    campaigns: Mapped[List["Campaign"]] = relationship(
+        "Campaign", back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class EmailDelivery(Base):
@@ -372,3 +375,41 @@ class ProcessingCache(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class Campaign(Base):
+    """Reusable clipping campaign watermark preset owned by a user."""
+
+    __tablename__ = "campaigns"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=generate_uuid_string
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    logo_path: Mapped[str] = mapped_column(Text, nullable=False)
+    position: Mapped[str] = mapped_column(
+        String(24), nullable=False, server_default=sql_text("'top-right'")
+    )
+    opacity: Mapped[float] = mapped_column(
+        Float, nullable=False, server_default=sql_text("0.85")
+    )
+    scale_pct: Mapped[float] = mapped_column(
+        Float, nullable=False, server_default=sql_text("0.16")
+    )
+    margin_x: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sql_text("48")
+    )
+    margin_y: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sql_text("64")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="campaigns")

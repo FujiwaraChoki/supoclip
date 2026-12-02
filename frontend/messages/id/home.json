@@ -345,5 +345,13 @@
       "relaxed": "Diizinkan",
       "question": "Sebuah pertanyaan"
     }
+  },
+  "campaign": {
+    "label": "Logo kampanye",
+    "title": "Watermark kampanye",
+    "hint": "Tempelkan logo kampanye secara otomatis ke setiap klip yang dibuat.",
+    "manage": "Kelola kampanye",
+    "none": "Tanpa watermark",
+    "empty": "Belum ada logo kampanye. Buat preset di Pengaturan untuk menempelkannya otomatis."
   }
 }

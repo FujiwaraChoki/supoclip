@@ -345,5 +345,13 @@
       "relaxed": "Erlaubt",
       "question": "Eine Frage"
     }
+  },
+  "campaign": {
+    "label": "Kampagnen-Logo",
+    "title": "Kampagnen-Wasserzeichen",
+    "hint": "Fügt automatisch ein Kampagnen-Logo in jeden generierten Clip ein.",
+    "manage": "Kampagnen verwalten",
+    "none": "Kein Wasserzeichen",
+    "empty": "Noch keine Kampagnen-Logos. Erstelle eine Vorlage in den Einstellungen."
   }
 }

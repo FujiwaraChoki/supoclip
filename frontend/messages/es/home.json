@@ -345,5 +345,13 @@
       "relaxed": "Permitidos",
       "question": "Una pregunta"
     }
+  },
+  "campaign": {
+    "label": "Logo de campaña",
+    "title": "Marca de agua de campaña",
+    "hint": "Inserta automáticamente un logo de campaña en cada clip generado.",
+    "manage": "Gestionar campañas",
+    "none": "Sin marca de agua",
+    "empty": "Aún no hay logos de campaña. Crea un ajuste en Configuración."
   }
 }

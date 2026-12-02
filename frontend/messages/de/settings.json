@@ -78,7 +78,9 @@
     "socialTitle": "Social-Konten",
     "socialDescription": "Verbinde YouTube, TikTok und Instagram, um Clips zu veröffentlichen und die Performance zu sehen",
     "creatorTitle": "Creator-Programm",
-    "creatorDescription": "Mach Videos über SupoClip, bekomm Pro kostenlos und einen Code für dein Publikum"
+    "creatorDescription": "Mach Videos über SupoClip, bekomm Pro kostenlos und einen Code für dein Publikum",
+    "campaignsTitle": "Kampagnen-Wasserzeichen",
+    "campaignsDescription": "Kampagnen-Logos und Vorlagen für generierte Clips verwalten"
   },
   "save": {
     "saved": "Einstellungen gespeichert!",
@@ -345,6 +347,51 @@
       "sendFailed": "Wir konnten die E-Mail nicht senden. Bitte versuche es erneut.",
       "billingUpdateFailed": "Wir konnten deine Abrechnungs-E-Mail nicht ändern, deshalb hat sich nichts geändert. Bitte versuche es erneut.",
       "inProgress": "Deine E-Mail-Änderung wird bereits gespeichert. Warte einen Moment und prüfe es dann erneut."
+    }
+  },
+  "campaigns": {
+    "title": "Kampagnen-Wasserzeichen",
+    "intro": "Erstelle Logo-Vorlagen für verschiedene Clipping-Kampagnen und binde sie automatisch ein.",
+    "create": "Neue Kampagne",
+    "edit": "Bearbeiten",
+    "delete": "Kampagne löschen",
+    "save": "Änderungen speichern",
+    "createTitle": "Neues Kampagnen-Wasserzeichen",
+    "editTitle": "Kampagnen-Wasserzeichen bearbeiten",
+    "dialogDescription": "Lade ein transparentes PNG- oder WebP-Logo hoch und wähle seine Position auf 9:16-Clips.",
+    "nameLabel": "Kampagnenname",
+    "namePlaceholder": "z. B. Podcast Promo oder Kunde A",
+    "logoLabel": "Logo-Bild",
+    "uploadLogo": "Logo hochladen",
+    "replaceLogo": "Logo ersetzen",
+    "logoHint": "PNG, WebP oder JPEG bis 5 MB",
+    "positionLabel": "Position",
+    "sizeLabel": "Logobreite",
+    "opacityLabel": "Deckkraft",
+    "marginXLabel": "Seitenabstand",
+    "marginYLabel": "Randabstand",
+    "preview": "9:16-Vorschau",
+    "emptyTitle": "Noch keine Kampagnenvorlagen",
+    "emptyBody": "Lade ein Logo einmal hoch, lege Ecke und Deckkraft fest und wähle es beim Generieren aus.",
+    "summary": "{size}% Breite · {opacity}% Deckkraft",
+    "signIn": "Melde dich an, um Kampagnen-Wasserzeichen zu verwalten.",
+    "loadFailed": "Kampagnen konnten nicht geladen werden",
+    "saveFailed": "Kampagne konnte nicht gespeichert werden",
+    "deleteFailed": "Kampagne konnte nicht gelöscht werden",
+    "nameRequired": "Kampagnenname ist erforderlich",
+    "logoRequired": "Bitte lade ein Logo-Bild hoch",
+    "fileTooLarge": "Das Logo darf höchstens 5 MB groß sein",
+    "invalidFile": "Nur PNG-, WebP- oder JPEG-Bilder werden unterstützt",
+    "created": "Kampagnen-Wasserzeichen erstellt",
+    "updated": "Kampagnen-Wasserzeichen aktualisiert",
+    "deleted": "Kampagnen-Wasserzeichen gelöscht",
+    "positions": {
+      "top-left": "Oben links",
+      "top-center": "Oben Mitte",
+      "top-right": "Oben rechts",
+      "bottom-left": "Unten links",
+      "bottom-center": "Unten Mitte",
+      "bottom-right": "Unten rechts"
     }
   }
 }

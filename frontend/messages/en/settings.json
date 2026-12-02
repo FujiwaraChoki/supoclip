@@ -78,7 +78,9 @@
     "socialTitle": "Social accounts",
     "socialDescription": "Connect YouTube, TikTok and Instagram to publish clips and track performance",
     "creatorTitle": "Creator program",
-    "creatorDescription": "Make videos about SupoClip, get Pro free and a code for your audience"
+    "creatorDescription": "Make videos about SupoClip, get Pro free and a code for your audience",
+    "campaignsTitle": "Campaign watermarks",
+    "campaignsDescription": "Upload campaign logos and presets to burn onto generated clips"
   },
   "save": {
     "saved": "Preferences saved successfully!",
@@ -345,6 +347,51 @@
       "sendFailed": "We couldn't send the email. Please try again.",
       "billingUpdateFailed": "We couldn't update your billing email, so nothing changed. Please try again.",
       "inProgress": "Your email change is already being saved. Wait a moment, then check again."
+    }
+  },
+  "campaigns": {
+    "title": "Campaign watermarks",
+    "intro": "Create logo presets for different clipping campaigns and burn them onto clips automatically.",
+    "create": "New campaign",
+    "edit": "Edit",
+    "delete": "Delete campaign",
+    "save": "Save changes",
+    "createTitle": "New campaign watermark",
+    "editTitle": "Edit campaign watermark",
+    "dialogDescription": "Upload a transparent PNG or WebP logo and choose where it appears on 9:16 clips.",
+    "nameLabel": "Campaign name",
+    "namePlaceholder": "e.g. Podcast Promo or Client A",
+    "logoLabel": "Logo image",
+    "uploadLogo": "Upload logo",
+    "replaceLogo": "Replace logo",
+    "logoHint": "PNG, WebP, or JPEG up to 5 MB",
+    "positionLabel": "Position",
+    "sizeLabel": "Logo width",
+    "opacityLabel": "Opacity",
+    "marginXLabel": "Side margin",
+    "marginYLabel": "Edge margin",
+    "preview": "9:16 Preview",
+    "emptyTitle": "No campaign presets yet",
+    "emptyBody": "Upload a campaign logo once, set its corner and opacity, and select it whenever you generate clips.",
+    "summary": "{size}% width · {opacity}% opacity",
+    "signIn": "Sign in to manage your campaign watermarks.",
+    "loadFailed": "Failed to load campaigns",
+    "saveFailed": "Failed to save campaign",
+    "deleteFailed": "Failed to delete campaign",
+    "nameRequired": "Campaign name is required",
+    "logoRequired": "Please upload a logo image",
+    "fileTooLarge": "Logo image must be 5 MB or smaller",
+    "invalidFile": "Only PNG, WebP, or JPEG images are supported",
+    "created": "Campaign watermark created",
+    "updated": "Campaign watermark updated",
+    "deleted": "Campaign watermark deleted",
+    "positions": {
+      "top-left": "Top left",
+      "top-center": "Top center",
+      "top-right": "Top right",
+      "bottom-left": "Bottom left",
+      "bottom-center": "Bottom center",
+      "bottom-right": "Bottom right"
     }
   }
 }

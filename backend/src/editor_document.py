@@ -451,13 +451,16 @@ def render_document(
     preset: str,
     broll_files: dict[str, Path] | None = None,
     *,
+    watermark: dict | None = None,
     should_cancel=None,
     on_progress=None,
 ):
     """Render a draft. ``broll_files`` maps footage keys to local files; B-roll
     whose footage is missing is left out rather than failing the export."""
+    from .campaigns import resolve_campaign_logo_path
     from .clip_editor import _ffprobe_size, _escape_filter_path
     from .media.broll_overlay import broll_input_args, broll_overlay_graph, normalize_broll_overlays
+    from .media.watermark_overlay import resolve_watermark_overlay, watermark_input_args, watermark_overlay_graph
     from .video_utils import ass_fonts_dir
 
     # A split without a source-time jump is one continuous picture. Render it
@@ -530,12 +533,24 @@ def render_document(
         total,
         min_duration=BROLL_MIN_SECONDS,
     )
-    if overlays:
-        # Footage fills the output frame over the framed, graded picture and
-        # under the captions, as in the preview.
+    wm_overlay = (
+        resolve_watermark_overlay(watermark, local_path_resolver=resolve_campaign_logo_path)
+        if watermark
+        else None
+    )
+    if overlays or wm_overlay:
+        # Footage and campaign watermark sit over the framed, graded picture and
+        # under the captions, matching the initial render pipeline.
         filters.append(f"[video]{geometry},{effects}[framed]")
-        graph, label = broll_overlay_graph("[framed]", overlays, width, height)
-        filters.append(graph)
+        label = "[framed]"
+        if overlays:
+            graph, label = broll_overlay_graph(label, overlays, width, height)
+            filters.append(graph)
+        if wm_overlay:
+            wm_graph, label = watermark_overlay_graph(
+                label, wm_overlay, width, height, input_index=1 + len(overlays)
+            )
+            filters.append(wm_graph)
         filters.append(f"{label}{subtitles}[outv]")
     else:
         filters.append(f"[video]{geometry},{effects},{subtitles}[outv]")
@@ -553,6 +568,7 @@ def render_document(
         "-i",
         str(source),
         *broll_input_args(overlays),
+        *watermark_input_args(wm_overlay),
         "-filter_complex",
         ";".join(filters),
         "-map",

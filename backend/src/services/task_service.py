@@ -774,6 +774,8 @@ class TaskService(ClipEditingMixin):
             render_start = perf_counter()
             # Read from the task so queued jobs and resumes honour the setting.
             include_broll = bool(task_row.get("include_broll"))
+            task_metadata = await self.task_repo.load_source_metadata(self.db, task_id) or {}
+            watermark = task_metadata.get("watermark") if isinstance(task_metadata, dict) else None
             broll_session = BRollSession()
             wants_previews: Optional[bool] = None  # checked once a clip renders
             # (virality, render order, still) for each saved clip.
@@ -823,6 +825,7 @@ class TaskService(ClipEditingMixin):
                         max_clip_seconds=max_clip_seconds,
                         include_broll=include_broll,
                         broll_session=broll_session,
+                        watermark=watermark,
                     )
 
                 clip_info = await render_clip()

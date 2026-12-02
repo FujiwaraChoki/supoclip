@@ -57,6 +57,11 @@ from .broll_overlay import (
     broll_overlay_graph,
     normalize_broll_overlays,
 )
+from .watermark_overlay import (
+    resolve_watermark_overlay,
+    watermark_input_args,
+    watermark_overlay_graph,
+)
 from .source_limits import (
     FPS_EPSILON,
     MAX_OUTPUT_FPS,
@@ -1730,6 +1735,7 @@ def render_reframed_clip_ffmpeg(
     vertical_plan: Optional[Tuple[str, str]] = None,
     speaker_plan: Optional[Dict[str, Any]] = None,
     broll_overlays: Optional[List[Dict[str, Any]]] = None,
+    watermark_overlay: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bool, int, int]:
     """Render the final framed clip and (optionally) burn subtitles in one pass.
 
@@ -1737,7 +1743,8 @@ def render_reframed_clip_ffmpeg(
     generation of re-encode loss. The pass uses the high-quality profile, CFR
     output and loudness-normalised audio. ``broll_overlays`` (path, start and
     duration on the clip timeline) are composited over the framed picture and
-    under the captions.
+    under the captions. ``watermark_overlay`` composites a campaign logo onto
+    the framed clip.
     """
     width, height = ffprobe_video_size(input_path)
     has_audio = ffprobe_has_audio(input_path)
@@ -1752,16 +1759,32 @@ def render_reframed_clip_ffmpeg(
         if broll_overlays
         else []
     )
+    wm_overlay = (
+        resolve_watermark_overlay(watermark_overlay)
+        if watermark_overlay
+        else None
+    )
 
     def composited(head: str, head_label: str, out_w: int, out_h: int, tail: str = "", **encode) -> bool:
-        graph, label = broll_overlay_graph(head_label, overlays, out_w, out_h)
+        parts: List[str] = []
+        label = head_label
+        if overlays:
+            broll_graph, label = broll_overlay_graph(label, overlays, out_w, out_h)
+            parts.append(broll_graph)
+        if wm_overlay:
+            wm_graph, label = watermark_overlay_graph(
+                label, wm_overlay, out_w, out_h, input_index=1 + len(overlays)
+            )
+            parts.append(wm_graph)
+        graph = ";".join(parts)
         post = ",".join(part for part in (subs, tail) if part)
         if post:
-            graph = f"{graph};{label}{post}[v]"
+            graph = f"{graph};{label}{post}[v]" if graph else f"{label}{post}[v]"
             label = "[v]"
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
             *broll_input_args(overlays),
+            *watermark_input_args(wm_overlay),
             "-filter_complex", f"{head};{graph}",
             "-map", label, "-map", "0:a?",
             *build_final_video_encode_args(**encode),
@@ -1780,7 +1803,7 @@ def render_reframed_clip_ffmpeg(
         needs_scale = (capped_width, capped_height) != (display_width, display_height)
         needs_fps = source_fps is not None and source_fps > MAX_OUTPUT_FPS + FPS_EPSILON
         out_w, out_h = round_to_even(capped_width), round_to_even(capped_height)
-        if overlays:
+        if overlays or wm_overlay:
             # Always scale to the display size: on a non-square-pixel source
             # the coded frame is not the size the overlay is built for.
             ok = composited(
@@ -1846,7 +1869,7 @@ def render_reframed_clip_ffmpeg(
             f"scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[rv];"
             f"[lv][rv]vstack,setsar=1"
         )
-        if overlays:
+        if overlays or wm_overlay:
             return composited(f"{stacked}[base]", "[base]", 1080, 1920), 1080, 1920
         video_filter = f"{stacked}{vstack_tail}[v]"
         command = [
@@ -1865,7 +1888,7 @@ def render_reframed_clip_ffmpeg(
             f"crop={plan['crop_w']}:{plan['crop_h']}:x='{plan['x_expression']}':y=0,"
             f"{VERTICAL_SCALE_CHAIN}"
         )
-        if overlays:
+        if overlays or wm_overlay:
             return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920), 1080, 1920
         if subs:
             video_filter = f"{video_filter},{subs}"
@@ -1889,7 +1912,7 @@ def render_reframed_clip_ffmpeg(
         video_filter, mode, _caption_y = build_vertical_filter_plan(
             input_path, width, height, speaker_turns, speaker_words
         )
-    if overlays:
+    if overlays or wm_overlay:
         if mode == "complex":
             return composited(video_filter, "[vout]", 1080, 1920), 1080, 1920
         return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920), 1080, 1920

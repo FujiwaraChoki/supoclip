@@ -74,6 +74,7 @@ let preferenceSaves: unknown[];
 let settingsSaves: Array<{ createSettings: Record<string, unknown>; fontFamily?: string }>;
 let savedCreateSettings: unknown;
 let savedFontFamily: string;
+let savedCampaigns: Array<{ id: string; name: string; position: string; opacity: number; scale_pct: number; margin_x: number; margin_y: number; logo_url: string }>;
 let storage: Map<string, string>;
 
 beforeEach(() => {
@@ -89,6 +90,7 @@ beforeEach(() => {
   settingsSaves = [];
   savedCreateSettings = undefined;
   savedFontFamily = "TikTokSans-Regular";
+  savedCampaigns = [];
   storage = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -111,6 +113,7 @@ beforeEach(() => {
       return Response.json({ clipLength: savedClipLength, createSettings: savedCreateSettings, fontFamily: savedFontFamily });
     }
     if (url.includes("/api/tasks")) return Response.json({ tasks: [] });
+    if (url.includes("/api/campaigns")) return Response.json({ campaigns: savedCampaigns });
     if (url.includes("/api/fonts")) return Response.json({ fonts: [] });
     if (url.includes("caption-templates")) return Response.json({ templates: [] });
     if (url.includes("announcements")) return Response.json({ announcements: [] });
@@ -800,5 +803,26 @@ describe("remembering settings between videos", () => {
     const last = settingsSaves[settingsSaves.length - 1];
     expect(last.createSettings).toMatchObject({ captionTemplate: "default", includeBroll: false, advanced: {} });
     expect(last.fontFamily).toBe("TikTokSans-Regular");
+  });
+
+  it("lets a user pick a campaign watermark and sends campaign_id on create", async () => {
+    savedCampaigns = [
+      {
+        id: "camp-alpha",
+        name: "Podcast Promo",
+        position: "top-right",
+        opacity: 0.85,
+        scale_pct: 0.16,
+        margin_x: 48,
+        margin_y: 64,
+        logo_url: "/api/campaigns/camp-alpha/logo",
+      },
+    ];
+    await renderHome();
+    openSection(/Campaign logo/);
+    fireEvent.click(await screen.findByRole("radio", { name: /Podcast Promo/ }));
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const body = await submit("Generate clips");
+    expect(body.campaign_id).toBe("camp-alpha");
   });
 });

@@ -220,6 +220,7 @@ def create_app(
     app.include_router(admin_router)
 
     from .api.routes.media import router as media_router
+    from .api.routes.campaigns import router as campaigns_router
     from .api.routes.feedback import router as feedback_router
     from .api.routes.admin_feedback import router as admin_feedback_router
     from .api.routes.billing import router as billing_router
@@ -233,6 +234,7 @@ def create_app(
     from .api.routes.mcp_oauth import internal_router as mcp_oauth_internal_router
 
     app.include_router(media_router)
+    app.include_router(campaigns_router)
     app.include_router(feedback_router)
     app.include_router(admin_feedback_router)
     app.include_router(billing_router)

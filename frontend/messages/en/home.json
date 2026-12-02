@@ -345,5 +345,13 @@
       "relaxed": "Allowed",
       "question": "A question"
     }
+  },
+  "campaign": {
+    "label": "Campaign logo",
+    "title": "Campaign watermark",
+    "hint": "Automatically burn a campaign logo onto every generated clip.",
+    "manage": "Manage campaigns",
+    "none": "No watermark",
+    "empty": "No campaign logos yet. Create a preset in Settings to apply branding automatically."
   }
 }

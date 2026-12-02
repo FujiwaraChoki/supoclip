@@ -6,10 +6,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
   AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
-  Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X,
+  Info, ListOrdered, Loader2, MessageSquareText, Stamp, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X,
 } from "lucide-react";
 import { CaptionSizeControl } from "@/components/caption-size-control";
 import { ComposerSettings } from "@/components/composer-settings";
+import type { Campaign } from "@/lib/campaigns";
 import { OUTPUT_FORMATS, parseCreateSettings, type CreateSettings, type LengthWorkflow, type OutputFormat } from "@/lib/create-settings";
 import { VideoSourceIcon } from "@/components/video-source-icon";
 import { availableWorkflows, useWorkflowsInfo, WorkflowPicker } from "@/components/workflow-picker";
@@ -170,6 +171,8 @@ export default function HomeApp() {
   const [addSubtitles, setAddSubtitles] = useState(true);
   const [brollAvailable, setBrollAvailable] = useState(false);
   const [includeBroll, setIncludeBroll] = useState(false);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [campaignId, setCampaignId] = useState<string | null>(null);
   const [cutLongPauses, setCutLongPauses] = useState(true);
   const [pauseThresholdMs, setPauseThresholdMs] = useState("1200");
   const [removeFillerWords, setRemoveFillerWords] = useState(true);
@@ -298,6 +301,7 @@ export default function HomeApp() {
     unlessChanged(setAddSubtitles, true, saved.addSubtitles);
     unlessChanged<OutputFormat>(setOutputFormat, "vertical", saved.outputFormat);
     unlessChanged(setIncludeBroll, false, saved.includeBroll);
+    unlessChanged<string | null>(setCampaignId, null, saved.campaignId ?? null);
     unlessChanged(setCutLongPauses, true, saved.cutLongPauses);
     unlessChanged(setPauseThresholdMs, "1200", saved.pauseThresholdMs === undefined ? undefined : String(saved.pauseThresholdMs));
     unlessChanged(setRemoveFillerWords, true, saved.removeFillerWords);
@@ -316,6 +320,7 @@ export default function HomeApp() {
     setAddSubtitles(true);
     setOutputFormat("vertical");
     setIncludeBroll(false);
+    setCampaignId(null);
     setCutLongPauses(true);
     setPauseThresholdMs("1200");
     setRemoveFillerWords(true);
@@ -389,6 +394,10 @@ export default function HomeApp() {
     fetchGenerations()
       .then((tasks) => setRecent(tasks.slice(0, 8)))
       .catch((error) => { console.error("Failed to load recent generations:", error); setRecent([]); });
+    fetch("/api/campaigns", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => { if (Array.isArray(data?.campaigns)) setCampaigns(data.campaigns); })
+      .catch(() => {});
   }, [session?.user?.id]);
 
   const attachFile = (next: File | null) => {
@@ -634,15 +643,17 @@ export default function HomeApp() {
     ? ["auto", ...[...PART_COUNT_OPTIONS.filter((value): value is Exclude<typeof value, "auto"> => value !== "auto"), partCount].sort((a, b) => a - b)]
     : [...PART_COUNT_OPTIONS];
   const partLabel = partCount === "auto" ? t("parts.auto") : String(partCount);
+  const selectedCampaign = campaigns.find((item) => item.id === campaignId) ?? null;
   const captionSummary = addSubtitles ? selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
   const settingsSummary = [
     lengthText(selectedLength),
     ...(activeWorkflow === "series" ? [t("parts.picker", { value: partLabel })] : []),
     addSubtitles ? `${t("captions")}: ${captionSummary}` : captionSummary,
     t(`framingOptions.${outputFormat}.label`),
+    ...(selectedCampaign ? [selectedCampaign.name] : []),
   ].join(" · ");
   // Cleanup is on by default, so it isn't counted as a change here; its own section shows what's on.
-  const changedCount = advancedCount + (includeBroll ? 1 : 0);
+  const changedCount = advancedCount + (includeBroll ? 1 : 0) + (selectedCampaign ? 1 : 0);
   const settingsChanged = changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
@@ -653,6 +664,7 @@ export default function HomeApp() {
       addSubtitles,
       outputFormat,
       includeBroll,
+      ...(campaignId ? { campaignId } : {}),
       cutLongPauses,
       removeFillerWords,
       filteredWords,
@@ -783,6 +795,7 @@ export default function HomeApp() {
         pause_threshold_ms: normalizedPauseThreshold,
         remove_filler_words: removeFillerWords,
         filtered_words: normalizedFilteredWords,
+        ...(selectedCampaign ? { campaign_id: selectedCampaign.id } : {}),
       };
       // Plain highlights without instructions sends exactly the request it always has.
       const options: WorkflowOptions = {};
@@ -1312,6 +1325,71 @@ export default function HomeApp() {
                       <Switch id="include-broll" checked={includeBroll} onCheckedChange={setIncludeBroll} disabled={controlsDisabled} />
                     </div>
                   ) }] : []),
+                  { id: "campaign", label: t("campaign.label"), icon: <Stamp />, value: selectedCampaign ? selectedCampaign.name : t("campaign.none"), content: (
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium">{t("campaign.title")}</p>
+                          <p className="text-xs text-muted-foreground">{t("campaign.hint")}</p>
+                        </div>
+                        <Link href="/settings/campaigns" className="shrink-0 text-xs font-medium underline underline-offset-2 hover:text-foreground">
+                          {t("campaign.manage")}
+                        </Link>
+                      </div>
+                      <div role="radiogroup" aria-label={t("campaign.title")} className="grid gap-1.5">
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selectedCampaign === null}
+                          disabled={controlsDisabled}
+                          onClick={() => setCampaignId(null)}
+                          className={cn(
+                            "flex items-center justify-between rounded-xl border px-3 py-2 text-left text-sm transition-colors hover:bg-accent",
+                            selectedCampaign === null && "border-foreground ring-1 ring-foreground",
+                          )}
+                        >
+                          <span className="font-medium">{t("campaign.none")}</span>
+                          {selectedCampaign === null && <Check className="size-4" />}
+                        </button>
+                        {campaigns.map((campaign) => {
+                          const isSelected = selectedCampaign?.id === campaign.id;
+                          return (
+                            <button
+                              key={campaign.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              disabled={controlsDisabled}
+                              onClick={() => setCampaignId(campaign.id)}
+                              className={cn(
+                                "flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-colors hover:bg-accent",
+                                isSelected && "border-foreground ring-1 ring-foreground",
+                              )}
+                            >
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                <span className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-neutral-900 p-0.5">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={campaign.logo_url} alt="" className="max-h-full max-w-full object-contain" />
+                                </span>
+                                <span className="min-w-0">
+                                  <span className="block truncate text-sm font-medium">{campaign.name}</span>
+                                  <span className="block text-[11px] text-muted-foreground">
+                                    {campaign.position} · {Math.round(campaign.opacity * 100)}%
+                                  </span>
+                                </span>
+                              </span>
+                              {isSelected && <Check className="size-4 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                        {campaigns.length === 0 && (
+                          <p className="rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
+                            {t("campaign.empty")}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ) },
                   ...(workflowsEnabled && advancedSchema.length > 0 ? [{ id: "advanced", label: t("advanced.chip"), icon: <SlidersHorizontal />, count: advancedCount, content: (
                     <WorkflowAdvancedSettings
                       schema={advancedSchema}

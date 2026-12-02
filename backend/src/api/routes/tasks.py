@@ -389,6 +389,7 @@ def _merge_task_source_metadata(
     output_format: Any = None,
     add_subtitles: Any = None,
     cleanup_settings: Dict[str, Any] | None = None,
+    watermark: Any = None,
 ) -> Dict[str, Any]:
     merged = dict(existing or {})
 
@@ -402,6 +403,8 @@ def _merge_task_source_metadata(
         merged["add_subtitles"] = add_subtitles
     if cleanup_settings:
         merged.update(cleanup_settings)
+    if isinstance(watermark, dict):
+        merged["watermark"] = watermark
 
     return merged
 
@@ -673,6 +676,18 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     font_color = _normalize_font_color(font_options.get("font_color"))
     caption_template = data.get("caption_template", "default")
     include_broll = data.get("include_broll") is True
+    raw_campaign_id = data.get("campaign_id")
+    campaign_id = raw_campaign_id.strip() if isinstance(raw_campaign_id, str) and raw_campaign_id.strip() else None
+    if campaign_id is not None and len(campaign_id) > 64:
+        raise HTTPException(status_code=400, detail="Invalid campaign_id")
+    watermark_snapshot: Optional[Dict[str, Any]] = None
+    if campaign_id is not None and db is not None:
+        from ...services.campaign_service import CampaignService, task_watermark_snapshot
+
+        campaign = await CampaignService(db).get_campaign(campaign_id, user_id)
+        if not campaign:
+            raise HTTPException(status_code=404, detail="Campaign not found")
+        watermark_snapshot = task_watermark_snapshot(campaign)
     runtime_config = get_config()
     processing_mode = data.get(
         "processing_mode", runtime_config.default_processing_mode
@@ -715,6 +730,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
         "add_subtitles": add_subtitles,
         "clip_length": clip_length,
         "cleanup_settings": cleanup_settings,
+        **({"campaign_id": campaign_id} if campaign_id else {}),
     }
     if not workflow_spec.legacy:
         # Plain highlights keep their existing key. The key is a hash, so topic
@@ -860,6 +876,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                         output_format=output_format,
                         add_subtitles=add_subtitles,
                         cleanup_settings=cleanup_settings,
+                        watermark=watermark_snapshot,
                     ),
                     db=db,
                 )

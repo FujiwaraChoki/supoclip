@@ -13,6 +13,7 @@ export type CreateSettings = {
   addSubtitles?: boolean;
   outputFormat?: OutputFormat;
   includeBroll?: boolean;
+  campaignId?: string;
   cutLongPauses?: boolean;
   pauseThresholdMs?: number;
   removeFillerWords?: boolean;
@@ -37,6 +38,7 @@ export function parseCreateSettings(value: unknown): CreateSettings {
   if (typeof value.addSubtitles === "boolean") parsed.addSubtitles = value.addSubtitles;
   if (OUTPUT_FORMATS.includes(value.outputFormat as OutputFormat)) parsed.outputFormat = value.outputFormat as OutputFormat;
   if (typeof value.includeBroll === "boolean") parsed.includeBroll = value.includeBroll;
+  if (typeof value.campaignId === "string" && value.campaignId.trim() && value.campaignId.length <= 64) parsed.campaignId = value.campaignId.trim();
   if (typeof value.cutLongPauses === "boolean") parsed.cutLongPauses = value.cutLongPauses;
   if (typeof value.pauseThresholdMs === "number" && Number.isInteger(value.pauseThresholdMs) && value.pauseThresholdMs >= 250 && value.pauseThresholdMs <= 3000) parsed.pauseThresholdMs = value.pauseThresholdMs;
   if (typeof value.removeFillerWords === "boolean") parsed.removeFillerWords = value.removeFillerWords;

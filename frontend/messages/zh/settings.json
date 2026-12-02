@@ -78,7 +78,9 @@
     "socialTitle": "社交账号",
     "socialDescription": "连接 YouTube、TikTok 和 Instagram，发布短片并查看表现",
     "creatorTitle": "创作者计划",
-    "creatorDescription": "制作关于 SupoClip 的视频，免费获得 Pro，并给你的观众一个代码"
+    "creatorDescription": "制作关于 SupoClip 的视频，免费获得 Pro，并给你的观众一个代码",
+    "campaignsTitle": "活动水印",
+    "campaignsDescription": "上传活动标志和预设以自动嵌入到生成的片段中"
   },
   "save": {
     "saved": "偏好已保存！",
@@ -345,6 +347,51 @@
       "sendFailed": "无法发送邮件，请重试。",
       "billingUpdateFailed": "无法更新你的账单邮箱，因此没有任何更改。请重试。",
       "inProgress": "正在保存你的邮箱更改。请稍等片刻后再查看。"
+    }
+  },
+  "campaigns": {
+    "title": "活动水印",
+    "intro": "为不同的剪辑活动创建标志预设，并自动嵌入到生成的片段中。",
+    "create": "新建活动",
+    "edit": "编辑",
+    "delete": "删除活动",
+    "save": "保存更改",
+    "createTitle": "新建活动水印",
+    "editTitle": "编辑活动水印",
+    "dialogDescription": "上传透明 PNG 或 WebP 标志，并选择其在 9:16 片段上的位置。",
+    "nameLabel": "活动名称",
+    "namePlaceholder": "例如：播客推广或客户 A",
+    "logoLabel": "标志图片",
+    "uploadLogo": "上传标志",
+    "replaceLogo": "替换标志",
+    "logoHint": "支持 PNG、WebP 或 JPEG，最大 5 MB",
+    "positionLabel": "位置",
+    "sizeLabel": "标志宽度",
+    "opacityLabel": "不透明度",
+    "marginXLabel": "水平边距",
+    "marginYLabel": "垂直边距",
+    "preview": "9:16 预览",
+    "emptyTitle": "暂无活动预设",
+    "emptyBody": "上传一次活动标志并设置位置和透明度，之后生成片段时即可直接选用。",
+    "summary": "{size}% 宽度 · {opacity}% 不透明度",
+    "signIn": "请登录以管理您的活动水印。",
+    "loadFailed": "加载活动失败",
+    "saveFailed": "保存活动失败",
+    "deleteFailed": "删除活动失败",
+    "nameRequired": "请输入活动名称",
+    "logoRequired": "请上传标志图片",
+    "fileTooLarge": "标志图片不能超过 5 MB",
+    "invalidFile": "仅支持 PNG、WebP 或 JPEG 图片",
+    "created": "已创建活动水印",
+    "updated": "已更新活动水印",
+    "deleted": "已删除活动水印",
+    "positions": {
+      "top-left": "左上",
+      "top-center": "顶部居中",
+      "top-right": "右上",
+      "bottom-left": "左下",
+      "bottom-center": "底部居中",
+      "bottom-right": "右下"
     }
   }
 }

@@ -371,6 +371,7 @@ class ClipEditingMixin:
                     MAX_RENDERED_CLIP_SECONDS,
                 ),
                 include_broll=include_broll,
+                watermark=metadata.get("watermark") if isinstance(metadata, dict) else None,
             )
             if time_map:
                 for clip_info in clips_info:
@@ -862,6 +863,7 @@ class ClipEditingMixin:
                     extend_to_sentence=False,
                     layout_report=render_report,
                     broll_overlays=broll_overlays,
+                    watermark=settings.get("watermark"),
                     **offsets_kwargs,
                     **labels_kwargs,
                 )
@@ -1016,6 +1018,7 @@ class ClipEditingMixin:
             "output_format": output_format,
             "add_subtitles": add_subtitles,
             "clip_length": normalize_clip_length(parsed.get("clip_length")),
+            "watermark": parsed.get("watermark") if isinstance(parsed.get("watermark"), dict) else None,
             **normalize_clip_cleanup_settings(
                 parsed.get("cut_long_pauses"),
                 parsed.get("pause_threshold_ms"),

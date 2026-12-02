@@ -78,7 +78,9 @@
     "socialTitle": "Cuentas sociales",
     "socialDescription": "Conecta YouTube, TikTok e Instagram para publicar clips y ver el rendimiento",
     "creatorTitle": "Programa de creadores",
-    "creatorDescription": "Haz videos sobre SupoClip, obtén Pro gratis y un código para tu audiencia"
+    "creatorDescription": "Haz videos sobre SupoClip, obtén Pro gratis y un código para tu audiencia",
+    "campaignsTitle": "Marcas de agua de campaña",
+    "campaignsDescription": "Sube logos y ajustes de campaña para insertarlos en los clips"
   },
   "save": {
     "saved": "¡Preferencias guardadas!",
@@ -345,6 +347,51 @@
       "sendFailed": "No pudimos enviar el correo. Inténtalo de nuevo.",
       "billingUpdateFailed": "No pudimos actualizar tu correo de facturación, así que no cambió nada. Inténtalo de nuevo.",
       "inProgress": "Ya estamos guardando el cambio de tu correo. Espera un momento y vuelve a comprobarlo."
+    }
+  },
+  "campaigns": {
+    "title": "Marcas de agua de campaña",
+    "intro": "Crea preajustes de logos para distintas campañas y aplícalos automáticamente a los clips.",
+    "create": "Nueva campaña",
+    "edit": "Editar",
+    "delete": "Eliminar campaña",
+    "save": "Guardar cambios",
+    "createTitle": "Nueva marca de agua de campaña",
+    "editTitle": "Editar marca de agua de campaña",
+    "dialogDescription": "Sube un logo PNG o WebP transparente y elige dónde aparece en los clips 9:16.",
+    "nameLabel": "Nombre de campaña",
+    "namePlaceholder": "ej. Promo Podcast o Cliente A",
+    "logoLabel": "Imagen del logo",
+    "uploadLogo": "Subir logo",
+    "replaceLogo": "Reemplazar logo",
+    "logoHint": "PNG, WebP o JPEG hasta 5 MB",
+    "positionLabel": "Posición",
+    "sizeLabel": "Ancho del logo",
+    "opacityLabel": "Opacidad",
+    "marginXLabel": "Margen lateral",
+    "marginYLabel": "Margen vertical",
+    "preview": "Vista previa 9:16",
+    "emptyTitle": "Aún no hay preajustes de campaña",
+    "emptyBody": "Sube un logo una vez, ajusta su esquina y opacidad, y selecciónalo al generar clips.",
+    "summary": "{size}% ancho · {opacity}% opacidad",
+    "signIn": "Inicia sesión para gestionar tus marcas de agua.",
+    "loadFailed": "No se pudieron cargar las campañas",
+    "saveFailed": "No se pudo guardar la campaña",
+    "deleteFailed": "No se pudo eliminar la campaña",
+    "nameRequired": "El nombre de la campaña es obligatorio",
+    "logoRequired": "Por favor sube una imagen de logo",
+    "fileTooLarge": "El logo debe pesar 5 MB o menos",
+    "invalidFile": "Solo se admiten imágenes PNG, WebP o JPEG",
+    "created": "Marca de agua de campaña creada",
+    "updated": "Marca de agua de campaña actualizada",
+    "deleted": "Marca de agua de campaña eliminada",
+    "positions": {
+      "top-left": "Arriba izq.",
+      "top-center": "Arriba centro",
+      "top-right": "Arriba der.",
+      "bottom-left": "Abajo izq.",
+      "bottom-center": "Abajo centro",
+      "bottom-right": "Abajo der."
     }
   }
 }

@@ -938,6 +938,8 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
             clip = await service.clip_repo.get_clip_by_id(db, clip_id)
             if not clip or clip["task_id"] != task_id:
                 raise ValueError("Clip no longer exists")
+            task_metadata = await service.task_repo.load_source_metadata(db, task_id) or {}
+        watermark = task_metadata.get("watermark") if isinstance(task_metadata, dict) else None
         payload = job["request"]
         document = EditDocument.model_validate(payload["document"])
         async with tracked_render(job) as render:
@@ -954,6 +956,7 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                 document,
                 payload["preset"],
                 broll_files,
+                watermark=watermark,
                 should_cancel=render.stop.is_set,
                 on_progress=render.report,
             )
@@ -1119,6 +1122,9 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                 if render.stop.is_set():
                     raise InterruptedError()
                 broll_files = await document_footage(document)
+                async with AsyncSessionLocal() as db:
+                    task_metadata = await TaskService(db).task_repo.load_source_metadata(db, task_id) or {}
+                watermark = task_metadata.get("watermark") if isinstance(task_metadata, dict) else None
                 await run_in_thread(
                     render_document,
                     work,
@@ -1126,6 +1132,7 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                     document,
                     "tiktok",
                     broll_files,
+                    watermark=watermark,
                     should_cancel=render.stop.is_set,
                     on_progress=lambda percent: render.report(50 + percent // 2),
                 )
