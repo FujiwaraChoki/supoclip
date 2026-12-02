@@ -40,11 +40,32 @@ def test_every_variant_is_a_product_update_with_its_image_and_unsubscribe_link(v
     assert 'href="{{unsubscribe_url}}"' in content.html and "{{unsubscribe_url}}" in content.text
 
 
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_every_variant_credits_the_cc_by_footage(variant):
+    content = build_live_clipping_email(variant)
+    for body in (content.html, content.text):
+        assert "Interview: Ton Roosendaal introducing Project Gooseberry" in body
+        assert "Blender Foundation" in body and "CC BY 3.0" in body
+        assert "https://creativecommons.org/licenses/by/3.0/" in body
+        assert "https://www.youtube.com/watch?v=G5CAAY-unN4" in body
+
+
 def test_creator_already_has_it_and_sees_no_offer():
     content = build_live_clipping_email("creator")
     assert "in your plan" in content.subject
     assert "Try live clipping" in content.html and "https://www.supoclip.com/" in content.text
     assert "$14.99" not in content.html + content.text and "Black Friday" not in content.text
+
+
+def test_app_store_pro_gets_no_stripe_offer_and_is_pointed_at_the_app():
+    content = build_live_clipping_email("pro_ios")
+    body = content.html + content.text
+    for claim in ("$14.99", "$24.99", "40%", "Black Friday", "Dec 6", "December 6", "discount", "checkout", "Stripe"):
+        assert claim not in body and claim not in content.subject
+    assert "App Store" in content.text and "upgrade to Creator in the SupoClip app" in content.text
+    assert "https://apps.apple.com/us/app/supoclip/id6784760040" in content.html
+    assert "/settings" not in body
+    assert "1,500 minutes a month instead of 600" in content.text
 
 
 @pytest.mark.parametrize("variant", ["pro", "free"])
@@ -54,7 +75,7 @@ def test_pro_and_free_get_the_black_friday_creator_offer(variant):
     for body in (content.html, content.text):
         assert "Get Creator for $14.99" in body and "$24.99" in body and "first 3 months" in body
     assert "https://www.supoclip.com/settings#plan" in content.text
-    assert ("Pro" in content.text) is (variant == "pro")
+    assert ("the plan above Pro" in content.text) is (variant == "pro")
 
 
 def test_unknown_variant_is_rejected():

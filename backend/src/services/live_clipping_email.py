@@ -1,9 +1,12 @@
-"""Live clipping announcement: one product-update email in three plan variants.
+"""Live clipping announcement: one product-update email in four plan variants.
 
-``creator`` already has live clipping; ``pro`` and ``free`` get the Black Friday
-offer on Creator. Send it through ``ProductUpdateEmailService.send_product_update``,
-which fills ``{{first_name}}`` and ``{{unsubscribe_url}}`` and adds the
-one-click unsubscribe headers.
+``creator`` already has live clipping. ``pro`` (a monthly Stripe subscriber) and ``free``
+get the Black Friday offer on Creator: ``/settings#plan`` upgrades a Pro subscriber through
+the plan change that carries the sale coupon, and starts a Free account's Creator checkout with
+it. ``pro_ios`` (Pro through the App Store) gets no offer: Stripe's coupon can't apply to an
+App Store subscription, so the email only says Creator has it and points at the app. Send it
+through ``ProductUpdateEmailService.send_product_update``, which fills ``{{first_name}}`` and
+``{{unsubscribe_url}}`` and adds the one-click unsubscribe headers.
 """
 from __future__ import annotations
 
@@ -14,7 +17,7 @@ from pathlib import Path
 from .email_layout import HOSTED_SITE_URL, email_button
 from .email_service import PRODUCT_UPDATE, EmailContent, InlineImage
 
-VARIANTS = ("creator", "pro", "free")
+VARIANTS = ("creator", "pro", "pro_ios", "free")
 
 # A still of the landing page's #live animation, attached inline so the email
 # never depends on a deploy. Rendered at 2x for retina screens.
@@ -45,6 +48,14 @@ POINTS = [
 SALE_PRICE = "$14.99"
 REGULAR_PRICE = "$24.99"
 SALE_LABEL = "Black Friday · until December 6"
+APP_STORE_URL = "https://apps.apple.com/us/app/supoclip/id6784760040"
+
+# The still shows an excerpt of this CC BY 3.0 interview, cropped and shown inside our own layout.
+CREDIT_TITLE = "Interview: Ton Roosendaal introducing Project Gooseberry"
+CREDIT_AUTHOR = "Blender Foundation"
+CREDIT_URL = "https://www.youtube.com/watch?v=G5CAAY-unN4"
+LICENSE_NAME = "CC BY 3.0"
+LICENSE_URL = "https://creativecommons.org/licenses/by/3.0/"
 
 
 def _variant_copy(variant: str) -> dict:
@@ -59,6 +70,20 @@ def _variant_copy(variant: str) -> dict:
             "cta": "Try live clipping",
             "url": f"{HOSTED_SITE_URL}/",
         }
+    if variant == "pro_ios":
+        return {
+            "subject": "Live clipping is here, on Creator",
+            "preheader": "Paste a live stream link and get clips while you're still on air. "
+                         "It's part of Creator.",
+            "plan": [
+                "Live clipping is part of Creator, the plan above Pro. Creator also gives you "
+                "1,500 minutes a month instead of 600.",
+                "Your subscription is billed through the App Store, so you can upgrade to "
+                "Creator in the SupoClip app.",
+            ],
+            "cta": "Open SupoClip in the App Store",
+            "url": APP_STORE_URL,
+        }
     plan = {
         "pro": "Live clipping is part of Creator, the plan above Pro. Creator also gives you "
                "1,500 minutes a month instead of 600.",
@@ -71,7 +96,7 @@ def _variant_copy(variant: str) -> dict:
                      "Creator is 40% off until December 6.",
         "plan": [plan],
         "offer": "40% off your first 3 months of Creator. The discount is applied "
-                 "automatically at checkout.",
+                 "automatically when you upgrade.",
         "cta": f"Get Creator for {SALE_PRICE}",
         "url": f"{HOSTED_SITE_URL}/settings#plan",
     }
@@ -166,6 +191,13 @@ def _footer() -> str:
         "You're getting this because you have a SupoClip account. "
         f'<a style="color:{_MUTED};text-decoration:underline;" href="{{{{unsubscribe_url}}}}" '
         'target="_blank">Unsubscribe from product updates</a></p>'
+        f'<p style="margin:10px 0 0;font-size:11px;line-height:16px;color:{_MUTED};">'
+        f'Footage: <a style="color:{_MUTED};text-decoration:underline;" '
+        f'href="{escape(CREDIT_URL, quote=True)}" target="_blank">&ldquo;{escape(CREDIT_TITLE)}&rdquo;</a> '
+        f"by {escape(CREDIT_AUTHOR)}, licensed "
+        f'<a style="color:{_MUTED};text-decoration:underline;" '
+        f'href="{escape(LICENSE_URL, quote=True)}" target="_blank">{escape(LICENSE_NAME)}</a>. '
+        "Cropped and captioned.</p>"
     )
 
 
@@ -201,7 +233,9 @@ def build_live_clipping_email(variant: str) -> EmailContent:
         + f"\n\n{copy['cta']}: {copy['url']}\n\n"
         "Team SupoClip\n\n"
         "You're getting this because you have a SupoClip account.\n"
-        "Unsubscribe from product updates: {{unsubscribe_url}}\n"
+        "Unsubscribe from product updates: {{unsubscribe_url}}\n\n"
+        f'Footage: "{CREDIT_TITLE}" by {CREDIT_AUTHOR} ({CREDIT_URL}), licensed '
+        f"{LICENSE_NAME} ({LICENSE_URL}). Cropped and captioned.\n"
     )
     return EmailContent(
         subject=copy["subject"],
