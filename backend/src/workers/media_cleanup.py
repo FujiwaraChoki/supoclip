@@ -6,13 +6,16 @@ only deletes local paths queued for the disk it mounts, and every video
 worker runs ``maintain_local_scratch`` for its own machine.
 """
 
+import asyncio
 from contextlib import nullcontext
 import logging
 from pathlib import Path, PurePosixPath
 import time
 import re
 
+import asyncpg
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from ..database import AsyncSessionLocal
 from ..media_storage import MediaStorage, VIDEO_SUFFIXES, STORAGE_ERRORS, is_s3
@@ -25,6 +28,8 @@ from ..youtube_utils import get_youtube_video_id
 from ..utils.async_helpers import run_in_thread
 
 logger = logging.getLogger(__name__)
+
+LOST_CONNECTION_RETRY_DELAY_SECONDS = 0.5
 
 
 def source_url(reference: str, storage: MediaStorage) -> str | None:
@@ -357,7 +362,27 @@ async def maintain_local_scratch(*, orphans: bool = False) -> None:
     caches and abandoned renders. On the scheduler's own machine this repeats
     work the scheduler already does, which is harmless.
     """
+    from ..services.clip_export_service import sweep_local_export_dirs
+
     storage = MediaStorage()
+    try:
+        live_ids = await _scratch_database_pass(storage, orphans=orphans)
+    except Exception as error:
+        if not _lost_connection(error):
+            raise
+        # Passes are as far apart as PostgreSQL's idle_session_timeout (ten
+        # minutes each by default), so on an idle worker the pooled connection
+        # is often one the server has just ended. The failed checkout discards
+        # that connection, and every step of the pass is idempotent, so one more
+        # pass on a fresh session finishes the job.
+        logger.warning("Local scratch cleanup lost its database connection; retrying once")
+        await asyncio.sleep(LOST_CONNECTION_RETRY_DELAY_SECONDS)
+        live_ids = await _scratch_database_pass(storage, orphans=orphans)
+    await run_in_thread(sweep_local_export_dirs, storage, live_ids)
+    await sweep_local_caches(storage)
+
+
+async def _scratch_database_pass(storage: MediaStorage, *, orphans: bool):
     async with AsyncSessionLocal() as db:
         await drain_deletions(db, storage, shared=False)
         if orphans:
@@ -365,11 +390,28 @@ async def maintain_local_scratch(*, orphans: bool = False) -> None:
             await queue_orphans(db, storage, candidates)
             await drain_deletions(db, storage, shared=False)
         from ..repositories.clip_export_repository import ClipExportRepository
-        from ..services.clip_export_service import sweep_local_export_dirs
 
-        live_ids = await ClipExportRepository.live_ids(db)
-    await run_in_thread(sweep_local_export_dirs, storage, live_ids)
-    await sweep_local_caches(storage)
+        return await ClipExportRepository.live_ids(db)
+
+
+def _lost_connection(error: BaseException) -> bool:
+    """A pooled connection that died under us, wrapped or not.
+
+    PostgreSQL ending an idle session leaves asyncpg holding its FATAL notice
+    before it sees the close. The pool pre-ping then fails with
+    ``InternalClientError`` ("cannot switch to state 15; another operation (2)
+    is in progress"), which SQLAlchemy does not treat as a disconnect.
+    """
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, (asyncpg.InterfaceError, asyncpg.InternalClientError,
+                              asyncpg.PostgresConnectionError, ConnectionError)):
+            return True
+        if isinstance(error, DBAPIError) and error.connection_invalidated:
+            return True
+        error = getattr(error, "orig", None) or error.__cause__
+    return False
 
 
 def _finished_local_upload(storage, video_path: str) -> Path | None:
