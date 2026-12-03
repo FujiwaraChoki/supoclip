@@ -18,6 +18,7 @@ from .common import (
     FACE_PRESENCE_MIN_AREA,
     FACE_PRESENCE_RATE,
     FACE_RATE_WINDOW,
+    FINAL_AUDIO_FILTER,
     KENBURNS_FOCUS_Y,
     FIT_DETAIL_MARGIN_FRAC,
     FIT_MAX_FOREGROUND_H,
@@ -44,13 +45,19 @@ from .scene_context import (
     context_scene_cuts,
 )
 from .ffmpeg import (
+    _range_inputs,
+    build_analysis_range_args,
     build_audio_output_args,
     build_final_video_encode_args,
+    build_ranges_stitch_preamble,
     clamp_even,
     ffmpeg_escape_filter_path,
     ffprobe_duration,
     ffprobe_has_audio,
     ffprobe_video_size,
+    rendered_ranges_duration,
+    resolve_ffmpeg_filter_threads,
+    resolve_ffmpeg_threads,
     round_to_even,
     run_ffmpeg_command,
     short_side_scale_filter,
@@ -745,6 +752,7 @@ def _detect_face_boxes(frame_bgr, face_detector, haar) -> List[Tuple[float, floa
     frame_area = float(max(1, w * h))
     boxes: List[Tuple[float, float, float, float, float]] = []
 
+    use_haar = face_detector is None
     if face_detector is not None:
         try:
             for fx, fy, fw, fh, conf in face_detector.detect(frame_bgr):
@@ -752,8 +760,8 @@ def _detect_face_boxes(frame_bgr, face_detector, haar) -> List[Tuple[float, floa
                     boxes.append((float(fw * fh * conf), float(fx), float(fy), float(fw), float(fh)))
         except Exception as exc:
             logger.debug("YuNet detection failed on frame: %s", exc)
-
-    if not boxes:
+            use_haar = True
+    if use_haar:
         try:
             gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
             min_side = max(14, int(w * 0.04))
@@ -854,14 +862,31 @@ def _scene_cuts_from_look(times: Sequence[float], thumbs: Sequence[np.ndarray]) 
     return cuts
 
 
-def _look_cuts_on_real_cuts(input_path: Path, finds: Sequence[float], duration: float) -> List[float]:
+def _look_cuts_on_real_cuts(
+    input_path: Path,
+    finds: Sequence[float],
+    duration: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> List[float]:
     """The look test's finds that sit on a frame-accurate hard cut. None when that cannot be checked."""
     if not finds:
         return []
     from .interview_layout import frame_changes, precise_cuts
 
     try:
-        times, thumbnails = frame_changes(input_path)
+        fc_kwargs: Dict[str, Any] = {}
+        if keep_ranges and len(keep_ranges) >= 2:
+            fc_kwargs["keep_ranges"] = keep_ranges
+            if output_offsets is not None:
+                fc_kwargs["output_offsets"] = output_offsets
+        elif clip_duration is not None:
+            fc_kwargs["clip_start"] = clip_start
+            fc_kwargs["clip_duration"] = clip_duration
+        times, thumbnails = frame_changes(input_path, **fc_kwargs)
         hard = precise_cuts(times, thumbnails, [])
     except Exception as exc:  # noqa: BLE001 - the cuts already known stand
         logger.warning("Frame-accurate check of scene changes failed (%s); keeping the sampled cuts", exc)
@@ -879,6 +904,11 @@ def analyze_vertical_clip(
     sample_fps: float = 3.0,
     proc_width: int = 480,
     analyze_context: bool = True,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+    small_frames_out: Optional[List[np.ndarray]] = None,
 ) -> Tuple[
     List[Tuple[float, Optional[float], float]],
     List[float],
@@ -900,6 +930,8 @@ def analyze_vertical_clip(
     """
     if not np.isfinite(sample_fps) or sample_fps <= 0 or proc_width < 2:
         raise ValueError("Analysis requires positive sample_fps and proc_width >= 2")
+    if cv2.getNumThreads() > 2:
+        cv2.setNumThreads(2)
     width, height = ffprobe_video_size(input_path)
     if width <= 0 or height <= 0:
         return [], [], [], []
@@ -907,13 +939,31 @@ def analyze_vertical_clip(
     proc_h = round_to_even(max(2, int(round(proc_w * height / width))))
     frame_bytes = proc_w * proc_h * 3
 
-    command = [
-        "ffmpeg", "-v", "error", "-an", "-sn",
-        "-i", str(input_path),
-        "-vf", f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}",
-        "-pix_fmt", "bgr24", "-f", "rawvideo",
-        "-threads", "0", "-",
-    ]
+    vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=bilinear"
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(
+            input_path, keep_ranges, vf_base, output_offsets
+        )
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn",
+            *in_args,
+            *flt_args,
+            "-pix_fmt", "bgr24", "-f", "rawvideo",
+            "-threads", str(resolve_ffmpeg_threads()), "-",
+        ]
+    else:
+        seek_args: List[str] = []
+        if clip_duration is not None:
+            seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn",
+            "-threads", "2",
+            *seek_args,
+            "-i", str(input_path),
+            "-vf", vf_base,
+            "-pix_fmt", "bgr24", "-f", "rawvideo",
+            "-threads", str(resolve_ffmpeg_threads()), "-",
+        ]
     try:
         proc = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
@@ -957,6 +1007,15 @@ def analyze_vertical_clip(
                 face_samples.append(
                     (t, [(bx * scale_x, by * scale_y, bw * scale_x, bh * scale_y) for bx, by, bw, bh in boxes])
                 )
+            if small_frames_out is not None:
+                step = max(1, int(round(sample_fps)))
+                if idx % step == 0:
+                    gray_src = (
+                        context_analyzer.previous
+                        if (context_analyzer is not None and context_analyzer.previous is not None)
+                        else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                    )
+                    small_frames_out.append(cv2.resize(gray_src, INNER_PICTURE_SIZE, interpolation=cv2.INTER_AREA))
             small = cv2.resize(frame, (32, 18)).astype(np.int16)
             if prev_small is not None:
                 diffs.append((t, float(np.mean(np.abs(small - prev_small)))))
@@ -981,11 +1040,22 @@ def analyze_vertical_clip(
         if not any(abs(c - known) < LOOK_CUT_SAME for known in cuts)
     ]
     if finds:
-        confirmed = _look_cuts_on_real_cuts(input_path, finds, idx / sample_fps)
+        look_kwargs: Dict[str, Any] = {}
+        if keep_ranges and len(keep_ranges) >= 2:
+            look_kwargs["keep_ranges"] = keep_ranges
+            if output_offsets is not None:
+                look_kwargs["output_offsets"] = output_offsets
+        elif clip_duration is not None:
+            look_kwargs["clip_start"] = clip_start
+            look_kwargs["clip_duration"] = clip_duration
+        confirmed = _look_cuts_on_real_cuts(input_path, finds, idx / sample_fps, **look_kwargs)
         if confirmed:
             logger.info("Scene changes into busy footage: %s", [round(c, 2) for c in confirmed])
             cuts = sorted(set(cuts) | set(confirmed))
     return track, cuts, face_samples, context
+
+
+_DEFAULT_ANALYZE_VERTICAL_CLIP = analyze_vertical_clip
 
 
 def _median_filter(values: List[float], window: int = 3) -> List[float]:
@@ -1715,6 +1785,11 @@ def build_vertical_filter_plan(
     speaker_words: Optional[List[Dict[str, Any]]] = None,
     report: Optional[Dict[str, Any]] = None,
     allow_kenburns: bool = True,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> Tuple[str, str, Optional[float]]:
     """Build the 9:16 reframing filter for the default vertical mode.
 
@@ -1728,9 +1803,19 @@ def build_vertical_filter_plan(
     has exactly one zoom source. ``report["kenburns_eligible"]`` then says
     whether the legacy plan would have used it.
     """
+    extra: Dict[str, Any] = {}
+    if not allow_kenburns:
+        extra["allow_kenburns"] = False
+    if keep_ranges and len(keep_ranges) >= 2:
+        extra["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            extra["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        extra["clip_start"] = clip_start
+        extra["clip_duration"] = clip_duration
     described = describe_vertical_layout(
         input_path, width, height, speaker_turns, speaker_words,
-        **({} if allow_kenburns else {"allow_kenburns": False}),
+        **extra,
     )
     if report is not None:
         report["kind"] = described["kind"]
@@ -1764,6 +1849,11 @@ def describe_vertical_layout(
     speaker_turns: Optional[List[Dict[str, Any]]] = None,
     speaker_words: Optional[List[Dict[str, Any]]] = None,
     allow_kenburns: bool = True,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> Dict[str, Any]:
     """The clip's 9:16 plan (``_describe_vertical_layout``), made on the picture without its black bars.
 
@@ -1775,25 +1865,56 @@ def describe_vertical_layout(
     """
     from .letterbox import cropped_copy, detect_letterbox, plan_on_picture
 
-    kenburns = {} if allow_kenburns else {"allow_kenburns": False}
+    extra: Dict[str, Any] = {} if allow_kenburns else {"allow_kenburns": False}
+    multi_ranges = keep_ranges if (keep_ranges and len(keep_ranges) >= 2) else None
+    slice_only: Dict[str, Any] = {}
+    if multi_ranges is not None:
+        slice_only["keep_ranges"] = multi_ranges
+        if output_offsets is not None:
+            slice_only["output_offsets"] = output_offsets
+        lb_dur = (
+            max(0.0, float(output_offsets[-1]) + multi_ranges[-1][1] - multi_ranges[-1][0])
+            if output_offsets is not None and len(output_offsets) == len(multi_ranges)
+            else rendered_ranges_duration(multi_ranges)
+        )
+        lb_kwargs: Dict[str, Any] = {
+            "clip_duration": lb_dur,
+            "keep_ranges": multi_ranges,
+        }
+        if output_offsets is not None:
+            lb_kwargs["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_only["clip_start"] = clip_start
+        slice_only["clip_duration"] = clip_duration
+        lb_kwargs = {"clip_start": clip_start, "clip_duration": clip_duration}
+    else:
+        lb_kwargs = {}
+    extra.update(slice_only)
+
     try:
-        bars = detect_letterbox(input_path, width, height)
+        bars = (
+            detect_letterbox(input_path, width, height, **lb_kwargs)
+            if lb_kwargs
+            else detect_letterbox(input_path, width, height)
+        )
     except Exception as exc:  # noqa: BLE001 - the clip is planned with its bars
         logger.warning("Letterbox check failed (%s); planning the whole frame", exc)
         bars = None
     if not bars:
-        return _describe_vertical_layout(input_path, width, height, speaker_turns, speaker_words, **kenburns)
+        return _describe_vertical_layout(input_path, width, height, speaker_turns, speaker_words, **extra)
     top, bottom = bars
     picture_h = height - top - bottom
     with tempfile.TemporaryDirectory(prefix="supoclip_letterbox_") as scratch:
         picture = Path(scratch) / "picture.mp4"
-        if not cropped_copy(input_path, picture, width, picture_h, top):
-            return _describe_vertical_layout(input_path, width, height, speaker_turns, speaker_words, **kenburns)
-        described = dict(_describe_vertical_layout(picture, width, picture_h, speaker_turns, speaker_words, **kenburns))
+        if not cropped_copy(input_path, picture, width, picture_h, top, **slice_only):
+            return _describe_vertical_layout(input_path, width, height, speaker_turns, speaker_words, **extra)
+        # ``picture`` already holds only the clip's kept slice(s), so plan on it from t=0.
+        pic_extra = {} if allow_kenburns else {"allow_kenburns": False}
+        described = dict(_describe_vertical_layout(picture, width, picture_h, speaker_turns, speaker_words, **pic_extra))
     if described.get("kind") == "gaming":
         # A game's own subtitles can sit in a bar, and the gameplay layout leaves captions off for the
         # lines they carry. Cutting the bar would leave those lines with neither.
-        return _describe_vertical_layout(input_path, width, height, speaker_turns, speaker_words, **kenburns)
+        return _describe_vertical_layout(input_path, width, height, speaker_turns, speaker_words, **extra)
     described["video_filter"] = plan_on_picture(described["video_filter"], described["mode"], width, picture_h, top)
     described["letterbox"] = [top, bottom]
     if described.get("camera_boxes"):
@@ -1813,6 +1934,11 @@ def _describe_vertical_layout(
     speaker_turns: Optional[List[Dict[str, Any]]] = None,
     speaker_words: Optional[List[Dict[str, Any]]] = None,
     allow_kenburns: bool = True,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> Dict[str, Any]:
     """Same plan as ``build_vertical_filter_plan``, plus a layout ``kind``.
 
@@ -1842,7 +1968,24 @@ def _describe_vertical_layout(
     )
 
     crop_w, crop_h = compute_vertical_crop_dims(width, height)
-    duration = ffprobe_duration(input_path)
+    multi_ranges = keep_ranges if (keep_ranges and len(keep_ranges) >= 2) else None
+    if multi_ranges is not None:
+        if output_offsets is not None and len(output_offsets) == len(multi_ranges):
+            duration = max(0.0, float(output_offsets[-1]) + multi_ranges[-1][1] - multi_ranges[-1][0])
+        else:
+            duration = rendered_ranges_duration(multi_ranges)
+        slice_kwargs: Dict[str, Any] = {"keep_ranges": multi_ranges}
+        if output_offsets is not None:
+            slice_kwargs["output_offsets"] = output_offsets
+        effective_start = multi_ranges[0][0]
+    elif clip_duration is not None:
+        duration = float(clip_duration)
+        slice_kwargs = {"clip_start": clip_start, "clip_duration": clip_duration}
+        effective_start = clip_start
+    else:
+        duration = ffprobe_duration(input_path)
+        slice_kwargs = {}
+        effective_start = 0.0
 
     def described(kind: str, video_filter: str, mode: str, caption_y: Optional[float],
                   eligible: bool = False) -> Dict[str, Any]:
@@ -1861,7 +2004,9 @@ def _describe_vertical_layout(
     # Narrow/portrait source: no horizontal room to crop — static fit, with a
     # slow punch-in so the frame still breathes.
     if crop_w >= width:
-        sx, sy, sw, sh = detect_optimal_crop_region(input_path, 0, min(duration, 12.0))
+        sx, sy, sw, sh = detect_optimal_crop_region(
+            input_path, effective_start, effective_start + min(duration, 12.0)
+        )
         zoom = kenburns_zoom_fragment(duration)
         if not allow_kenburns:
             return described(
@@ -1873,7 +2018,11 @@ def _describe_vertical_layout(
     # --- Gaming mode (GAMING_LAYOUT=auto; off by default): media/gaming_layout.py, docs/gaming-mode.md ---
     from .gaming_layout import choose_gaming_layout
 
-    gaming = choose_gaming_layout(input_path, width, height, duration)
+    gaming = (
+        choose_gaming_layout(input_path, width, height, duration)
+        if not slice_kwargs
+        else None
+    )
     if gaming:
         result = described("gaming", gaming["video_filter"], "complex", gaming["caption_y"])
         if gaming.get("hook_center_y") is not None:
@@ -1886,9 +2035,17 @@ def _describe_vertical_layout(
         return result
     # --- end gaming mode ---
 
-    # One fast decode pass yields the face track, face boxes, and scene cuts.
+    # One fast decode pass yields the face track, face boxes, scene cuts, and 1fps small frames.
+    captured_small: List[np.ndarray] = []
     try:
-        analyzed = analyze_vertical_clip(input_path)
+        analyze_kwargs: Dict[str, Any] = dict(slice_kwargs)
+        if analyze_vertical_clip is _DEFAULT_ANALYZE_VERTICAL_CLIP:
+            analyze_kwargs["small_frames_out"] = captured_small
+        analyzed = (
+            analyze_vertical_clip(input_path, **analyze_kwargs)
+            if analyze_kwargs
+            else analyze_vertical_clip(input_path)
+        )
     except Exception as exc:
         logger.warning("Clip analysis failed (%s); filling the frame from the centre", exc)
         analyzed = ([], [], [])
@@ -1896,17 +2053,32 @@ def _describe_vertical_layout(
     face_samples = analyzed[2] if len(analyzed) > 2 else []
     context = analyzed[3] if len(analyzed) > 3 else []
     from .screen_text import FrameReader, ocr_available
+    from .source_captions import _clip_moment_to_source_time
 
     # Frames are read (local OCR) only for shots that hint at text: a shot is shown small only when real
     # words would be lost by the crop. Each frame is read once per clip, within a budget.
-    reader = FrameReader(input_path) if ocr_available() else None
+    time_mapper = (
+        (
+            lambda m: _clip_moment_to_source_time(
+                m, clip_start=effective_start, keep_ranges=multi_ranges, output_offsets=output_offsets
+            )
+        )
+        if slice_kwargs
+        else None
+    )
+    reader = FrameReader(input_path, time_mapper=time_mapper) if ocr_available() else None
     plan = (
         build_context_layout_plan(context, scene_cuts, duration, crop_w / width, reader)
         if context else build_layout_plan(track, scene_cuts, duration)
     )
     if context and crop_w < width and any(shot["kind"] in ("cover", "face") for shot in plan):
         try:
-            plan = keep_crops_inside_picture(plan, read_small_frames(input_path, duration), crop_w / width)
+            small_frames = (
+                np.stack(captured_small)
+                if len(captured_small) >= INNER_MIN_FRAMES
+                else (None if slice_kwargs else read_small_frames(input_path, duration))
+            )
+            plan = keep_crops_inside_picture(plan, small_frames, crop_w / width)
         except Exception as exc:  # noqa: BLE001 - the plan stands as it is
             logger.debug("Inner picture not looked for (%s)", exc)
     logger.info("Vertical scene layout: %s", plan)
@@ -1929,7 +2101,7 @@ def _describe_vertical_layout(
         from .mixed_layout import compose_mixed_shots
         try:
             return compose_mixed_shots(result, input_path, width, height, plan, scene_cuts, duration,
-                                       face_samples, speaker_turns, speaker_words)
+                                       face_samples, speaker_turns, speaker_words, **slice_kwargs)
         except Exception as exc:
             logger.warning("Shot-local layout unavailable (%s); using the scene plan", exc)
             return result
@@ -1971,7 +2143,7 @@ def _describe_vertical_layout(
         # face boxes, so skip optical flow, text, and histograms.
         try:
             detailed = analyze_vertical_clip(
-                input_path, proc_width=960, analyze_context=False
+                input_path, proc_width=960, analyze_context=False, **slice_kwargs
             )[2]
             combined = []
             for (t, coarse), (_, fine) in zip(face_samples, detailed):
@@ -1985,10 +2157,12 @@ def _describe_vertical_layout(
                 face_samples = combined
         except Exception as exc:
             logger.debug("Reaction detail analysis unavailable: %s", exc)
+    reaction_slice_kw = {k: v for k, v in slice_kwargs.items() if k != "clip_duration"}
     reaction = choose_reaction_layout(
         input_path, width, height, duration, face_samples, scene_cuts,
         # Only what the scene plan read as content keeps the whole source frame in the source panel.
         content=[(s["start"], s["end"]) for s in plan if s["kind"] == "fit"],
+        **reaction_slice_kw,
     )
     if reaction:
         logger.info("Reaction layout: inset %s, %d source sections", reaction['inset'], len(reaction['source_runs']))
@@ -2004,7 +2178,9 @@ def _describe_vertical_layout(
     # so a masked or turned-away person neither drops the stack nor makes it flip mid-shot (call_split).
     from .call_split import choose_call_split_layout
 
-    call = choose_call_split_layout(input_path, width, height, duration, face_samples)
+    call = choose_call_split_layout(
+        input_path, width, height, duration, face_samples, **slice_kwargs
+    )
     if call:
         result = described("stack", call["video_filter"], "complex", call["caption_y"])
         result["foregrounds"] = [dict(foreground(0, duration, "stack", "call_seam", 1920),
@@ -2019,7 +2195,7 @@ def _describe_vertical_layout(
     try:
         interview = plan_interview_layout(
             width, height, duration, scene_cuts, face_samples, context, input_path=input_path,
-            read_words=reader)
+            read_words=reader, **slice_kwargs)
     except Exception as exc:
         logger.warning("Interview layout failed (%s); using the generic layout", exc)
         interview = None
@@ -2040,6 +2216,22 @@ def _describe_vertical_layout(
 
     if all(s["kind"] in ("fit", "cover") for s in plan) and content_fits:
         if all(s["kind"] == "cover" for s in plan):
+            # A full-height cover fills the entire 1080x1920 canvas; when all
+            # windows share one crop width, emit a direct single-stream complex
+            # chain instead of paying for a hidden blurred background + overlay.
+            cover_widths = {w_val for _, _, w_val, _ in fit_windows if w_val}
+            if fit_windows and len(cover_widths) == 1:
+                cw_val = next(iter(cover_widths))
+                ordered = sorted(fit_windows, key=lambda item: item[0])
+                x_expr = str(ordered[-1][3])
+                for _, w_end, _, wx in reversed(ordered[:-1]):
+                    x_expr = f"if(lt(t\\,{w_end:.3f})\\,{wx}\\,{x_expr})"
+                sharpen_tail = f",{UPSCALE_SHARPEN_FILTER}" if cw_val < 1080 else ""
+                direct_chain = (
+                    f"[0:v]crop={cw_val}:ih:x='{x_expr}':y=0,"
+                    f"scale=1080:-2:flags=lanczos,crop=1080:1920{sharpen_tail},setsar=1[vout]"
+                )
+                return with_shots(described("crop", direct_chain, "complex", None))
             return with_shots(described("crop", build_full_frame_filter(fit_windows=fit_windows), "complex", None))
         if covers:
             return with_shots(described(
@@ -2049,7 +2241,9 @@ def _describe_vertical_layout(
     # choose_talking_head_layout already refuses cut-heavy clips (more than
     # four cuts). One jump cut must not drop stage, stack, or gallery layouts.
     talking = (
-        choose_talking_head_layout(width, height, face_samples, scene_cuts, duration, input_path)
+        choose_talking_head_layout(
+            width, height, face_samples, scene_cuts, duration, input_path, **slice_kwargs
+        )
         if not content_fits else None
     )
     if not content_fits and speaker_words and (not talking or talking["kind"] == "stack"):
@@ -2062,7 +2256,7 @@ def _describe_vertical_layout(
         try:
             speaker_plan = build_speaker_filter_plan(
                 input_path, width, height, crop_w, crop_h, duration,
-                speaker_turns or [], speaker_words, report=speaker_report,
+                speaker_turns or [], speaker_words, report=speaker_report, **slice_kwargs,
             )
         except Exception as exc:
             logger.warning("Speaker framing failed (%s); tracking dominant face", exc)
@@ -2113,7 +2307,9 @@ def _describe_vertical_layout(
                 int(np.median([x for _, x in keys])), 0, max(0, width - crop_w)
             )
         else:
-            sx, _, _, _ = detect_optimal_crop_region(input_path, 0, min(duration, 12.0))
+            sx, _, _, _ = detect_optimal_crop_region(
+                input_path, effective_start, effective_start + min(duration, 12.0)
+            )
             static_x = clamp_even(sx, 0, max(0, width - crop_w))
         crop_chain = f"crop={crop_w}:{crop_h}:{static_x}:0,{VERTICAL_SCALE_CHAIN}"
 
@@ -2155,6 +2351,44 @@ def _describe_vertical_layout(
     ))
 
 
+def _try_native_complex_cap(graph: str, final_w: int, final_h: int) -> Optional[str]:
+    """Scale relative-overlay 1080x1920 complex graphs natively to final_w:final_h.
+
+    Applies to ``build_full_frame_filter``, ``build_vertical_compositor_filter``,
+    and direct single-stream cover crops (including graphs preceded by a
+    source-space ``[painted]`` caption mask); leaves absolute-coordinate layouts
+    (interview, reaction, stack, gaming) untouched.
+    """
+    prefix = ""
+    body = graph
+    marker = "[painted];"
+    if marker in graph:
+        idx = graph.index(marker) + len(marker)
+        prefix = graph[:idx]
+        body = graph[idx:]
+    if "scale=1080:1920" not in body and "scale=1080:-2" not in body:
+        return None
+    if any(tok in body for tok in ("zoompan", "vstack", "hstack", "pad=", "drawbox=", "scale=1080:960")):
+        return None
+    for m in re.finditer(r"overlay=([^:\[\];,]+:[^:\[\];,]+)", body):
+        if m.group(1) not in ("0:0", "(W-w)/2:(H-h)/2"):
+            return None
+    scaled_body = (
+        body
+        .replace("scale=1080:1920", f"scale={final_w}:{final_h}")
+        .replace("scale=1080:-2", f"scale={final_w}:-2")
+        .replace("crop=1080:1920", f"crop={final_w}:{final_h}")
+    )
+    return prefix + scaled_body
+
+
+def _short_side_target_dims(out_w: int, out_h: int, max_short_side: Optional[int]) -> Tuple[int, int]:
+    if not max_short_side or min(out_w, out_h) <= max_short_side:
+        return out_w, out_h
+    ratio = max_short_side / float(min(out_w, out_h))
+    return round_to_even(round(out_w * ratio)), round_to_even(round(out_h * ratio))
+
+
 def render_reframed_clip_ffmpeg(
     input_path: Path,
     output_path: Path,
@@ -2169,35 +2403,148 @@ def render_reframed_clip_ffmpeg(
     fx_request: Optional[Any] = None,
     fx_report: Optional[Dict[str, Any]] = None,
     max_short_side: Optional[int] = None,
+    input_start: Optional[float] = None,
+    input_duration: Optional[float] = None,
+    input_audio_stream: Optional[int] = None,
+    input_ranges: Optional[List[Tuple[float, float]]] = None,
+    input_output_offsets: Optional[List[float]] = None,
 ) -> Tuple[bool, int, int]:
     """Render the final framed clip and (optionally) burn subtitles in one pass.
 
-    Collapsing reframing + subtitle burn into a single encode avoids a whole
-    generation of re-encode loss. The pass uses the high-quality profile, CFR
-    output and loudness-normalised audio. ``broll_overlays`` (path, start and
-    duration on the clip timeline) are composited over the framed picture and
-    under the captions.
-
-    ``fx_request`` (a ``media.fx_chain.FxRequest``) renders the clip through the
-    dynamic-edits chain instead: every branch goes through ``composited()``, whose
-    framing head (without subtitles) becomes the chain's P1 head and whose
-    encode args become P3's. ``fx_report`` carries the chain options in
-    (``mode``: "full" | "safe", ``should_cancel``) and the ``FxResult`` out
-    (``result``).
+    Collapsing reframing + subtitle burn + optional short-side cap into a single
+    encode avoids extra generations of re-encode loss. When ``input_start`` and
+    ``input_duration`` (single range) or ``input_ranges`` (multi-range cleanup)
+    are supplied, ffmpeg reads the source directly in one pass, skipping the
+    intermediate Pass 1 extraction encode.
     """
     width, height = ffprobe_video_size(input_path)
-    has_audio = ffprobe_has_audio(input_path)
+    filter_threads = str(resolve_ffmpeg_filter_threads())
+    if output_format in {"vertical_pan", "vertical_split"} and (
+        input_start is not None or input_duration is not None or input_ranges
+    ):
+        raise ValueError(f"Direct source slicing is not supported for output_format={output_format!r}")
+    direct_multi = bool(
+        input_ranges and len(input_ranges) >= 2 and not broll_overlays and fx_request is None
+    )
+    direct_slice = (
+        (not direct_multi)
+        and fx_request is None
+        and input_start is not None
+        and input_duration is not None
+    )
+    if direct_multi:
+        has_audio = input_audio_stream is not None
+        input_prefix: List[str] = ["-threads", "2"]
+        audio_map_args: List[str] = []
+        audio_args = build_audio_output_args(has_audio)
+    elif direct_slice:
+        has_audio = input_audio_stream is not None
+        input_prefix = [
+            "-threads", "2",
+            "-ss", f"{max(0.0, float(input_start)):.3f}",
+            "-t", f"{float(input_duration):.3f}",
+        ]
+        audio_map_args = ["-map", f"0:a:{input_audio_stream}"] if has_audio else []
+        audio_args = build_audio_output_args(has_audio, edge_fade_duration=float(input_duration))
+    else:
+        has_audio = ffprobe_has_audio(input_path)
+        input_prefix = ["-threads", "2"]
+        audio_map_args = ["-map", "0:a?"]
+        audio_args = build_audio_output_args(has_audio)
     subs = (
         subtitles_filter_fragment(subtitle_ass_path, fonts_dir)
         if subtitle_ass_path and fx_request is None
         else None
     )
-    audio_args = build_audio_output_args(has_audio)
+    clip_dur_for_broll = (
+        float(input_duration)
+        if direct_slice
+        else (ffprobe_duration(input_path) if broll_overlays else 0.0)
+    )
     overlays = (
-        normalize_broll_overlays(broll_overlays, ffprobe_duration(input_path))
+        normalize_broll_overlays(broll_overlays, clip_dur_for_broll)
         if broll_overlays
         else []
     )
+
+    def _run_fused_multi_range(
+        video_chain: str,
+        chain_mode: str,
+        out_w: int,
+        out_h: int,
+        encode_kwargs: Optional[Dict[str, Any]] = None,
+        out_label: Optional[str] = None,
+    ) -> Tuple[bool, int, int]:
+        assert input_ranges is not None
+        # Lift a static leading crop (no time-varying expressions) ahead of
+        # fps/tpad/xfade so crossfades process 3x fewer pixels (606x1080 vs 1920x1080).
+        pre_crop: Optional[str] = None
+        remaining_chain = video_chain
+        if chain_mode == "vf" and video_chain:
+            m = re.match(
+                r"^(crop=\d+:(?:\d+|ih):(?:x=')?\d+'?:(?:y=)?\d+),(.*)$",
+                video_chain,
+            )
+            if m:
+                pre_crop = m.group(1)
+                remaining_chain = m.group(2)
+        elif chain_mode == "complex" and video_chain.startswith("[0:v]crop="):
+            m = re.match(
+                r"^\[0:v\](crop=\d+:(?:\d+|ih):(?:x=')?\d+'?:(?:y=)?\d+),(.*)$",
+                video_chain,
+            )
+            if m and "[0:v]" not in m.group(2):
+                pre_crop = m.group(1)
+                remaining_chain = f"[0:v]{m.group(2)}"
+        with _range_inputs(input_path, input_ranges, input_audio_stream, Path(output_path).parent) as (
+            range_input_args, sources, resolved_audio,
+        ):
+            preamble_parts, src_v, src_a = build_ranges_stitch_preamble(
+                input_ranges,
+                sources,
+                resolved_audio,
+                output_offsets=input_output_offsets,
+                pre_video_filter=pre_crop,
+                share_pre_filter=True,
+            )
+            if chain_mode == "complex":
+                reads = remaining_chain.count("[0:v]")
+                if reads > 1:
+                    split_labels = [f"[st_vdup{i}]" for i in range(reads)]
+                    label_iter = iter(split_labels)
+                    body_graph = (
+                        f"{src_v}split={reads}{''.join(split_labels)};"
+                        + re.sub(r"\[0:v\]", lambda _m: next(label_iter), remaining_chain)
+                    )
+                else:
+                    body_graph = remaining_chain.replace("[0:v]", src_v)
+                full_parts = [*preamble_parts, body_graph]
+                v_label = out_label or ("[v]" if body_graph.endswith("[v]") else "[vout]")
+            else:
+                if remaining_chain:
+                    full_parts = [*preamble_parts, f"{src_v}{remaining_chain}[v]"]
+                    v_label = "[v]"
+                else:
+                    full_parts = list(preamble_parts)
+                    v_label = src_v
+            map_args = ["-map", v_label]
+            if src_a is not None:
+                full_parts.append(f"{src_a}{FINAL_AUDIO_FILTER}[st_anorm]")
+                map_args += ["-map", "[st_anorm]"]
+                multi_audio_args = build_audio_output_args(True, loudnorm=False)
+            else:
+                multi_audio_args = ["-an"]
+            command = [
+                "ffmpeg", "-y", "-filter_complex_threads", filter_threads,
+                "-threads", "2", *range_input_args,
+                "-filter_complex", ";".join(full_parts),
+                *map_args,
+                *build_final_video_encode_args(**(encode_kwargs or {})),
+                *multi_audio_args,
+                "-movflags", "+faststart",
+                str(output_path),
+            ]
+            return run_ffmpeg_command(command, timeout=1800).returncode == 0, out_w, out_h
 
     def composited(head: str, head_label: str, out_w: int, out_h: int, tail: str = "", **encode) -> bool:
         if fx_request is not None:
@@ -2216,10 +2563,10 @@ def render_reframed_clip_ffmpeg(
             graph = f"{graph};{label}{post}[v]"
             label = "[v]"
         command = [
-            "ffmpeg", "-y", "-i", str(input_path),
+            "ffmpeg", "-y", "-filter_complex_threads", filter_threads, *input_prefix, "-i", str(input_path),
             *broll_input_args(overlays),
             "-filter_complex", f"{head};{graph}",
-            "-map", label, "-map", "0:a?",
+            "-map", label, *audio_map_args,
             *build_final_video_encode_args(**encode),
             *audio_args,
             "-movflags", "+faststart",
@@ -2250,7 +2597,7 @@ def render_reframed_clip_ffmpeg(
             return ok, out_w, out_h
         # A source already within 1080p/60 (and any plan short-side cap) can be copied.
         cap_scale = short_side_scale_filter(out_w, out_h, max_short_side)
-        if not subs and not needs_scale and not needs_fps and not cap_scale:
+        if not direct_slice and not direct_multi and not subs and not needs_scale and not needs_fps and not cap_scale:
             shutil.copyfile(input_path, output_path)
             return True, round_to_even(display_width), round_to_even(display_height)
         filters: List[str] = []
@@ -2275,8 +2622,27 @@ def render_reframed_clip_ffmpeg(
             # frames on an NTSC master that is already inside the cap.
             encode_fps = output_rate_token(source_fps)
             encode_level = "4.2" if source_fps > 30 + FPS_EPSILON else "4.1"
+        if direct_multi:
+            # Crossfaded stitches normalize video to OUTPUT_FPS (30 fps), whereas hard-cut
+            # multi-range stitches keep the source frame rate.
+            assert input_ranges is not None
+            if input_output_offsets is not None and len(input_output_offsets) == len(input_ranges):
+                from .ffmpeg import junction_fades_for_offsets
+
+                has_fades = any(f > 1e-6 for f in junction_fades_for_offsets(input_ranges, input_output_offsets))
+            else:
+                from .ffmpeg import crossfade_fade_for_ranges
+
+                has_fades = crossfade_fade_for_ranges(input_ranges) > 1e-6
+            multi_fps = OUTPUT_FPS if has_fades else encode_fps
+            multi_level = "4.1" if has_fades else encode_level
+            return _run_fused_multi_range(
+                ",".join(filters), "vf", out_w, out_h, {"fps": multi_fps, "level": multi_level}
+            )
+        map_args = ["-map", "0:v:0", *audio_map_args] if direct_slice else []
         command = [
-            "ffmpeg", "-y", "-i", str(input_path),
+            "ffmpeg", "-y", "-filter_threads", filter_threads, *input_prefix, "-i", str(input_path),
+            *map_args,
             "-vf", ",".join(filters),
             *build_final_video_encode_args(fps=encode_fps, level=encode_level),
             *audio_args,
@@ -2349,10 +2715,19 @@ def render_reframed_clip_ffmpeg(
     elif vertical_plan is not None:
         video_filter, mode = vertical_plan
     else:
+        plan_slice_kwargs: Dict[str, Any] = {}
+        if direct_multi and input_ranges:
+            plan_slice_kwargs["keep_ranges"] = input_ranges
+            if input_output_offsets is not None:
+                plan_slice_kwargs["output_offsets"] = input_output_offsets
+        elif direct_slice and input_start is not None and input_duration is not None:
+            plan_slice_kwargs["clip_start"] = float(input_start)
+            plan_slice_kwargs["clip_duration"] = float(input_duration)
         video_filter, mode, _caption_y = build_vertical_filter_plan(
             input_path, width, height, speaker_turns, speaker_words,
             # The chain's analysis decodes the head at 6 fps: no zoompan on the FX path.
             **({"allow_kenburns": False} if fx_request is not None else {}),
+            **plan_slice_kwargs,
         )
     if overlays or fx_request is not None:
         if mode == "complex":
@@ -2360,17 +2735,27 @@ def render_reframed_clip_ffmpeg(
         return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920), 1080, 1920
     if mode == "complex":
         cap_scale = short_side_scale_filter(1080, 1920, max_short_side)
-        post = ",".join(part for part in (subs, cap_scale) if part)
+        final_w, final_h = _short_side_target_dims(1080, 1920, max_short_side)
+        native_complex = (
+            _try_native_complex_cap(video_filter, final_w, final_h)
+            if cap_scale is not None
+            else None
+        )
+        effective_complex = native_complex if native_complex is not None else video_filter
+        post_cap = None if native_complex is not None else cap_scale
+        post = ",".join(part for part in (subs, post_cap) if part)
         if post:
-            graph = f"{video_filter};[vout]{post}[v]"
+            graph = f"{effective_complex};[vout]{post}[v]"
             map_label = "[v]"
         else:
-            graph = video_filter
+            graph = effective_complex
             map_label = "[vout]"
+        if direct_multi:
+            return _run_fused_multi_range(graph, "complex", 1080, 1920, out_label=map_label)
         command = [
-            "ffmpeg", "-y", "-i", str(input_path),
+            "ffmpeg", "-y", "-filter_complex_threads", filter_threads, *input_prefix, "-i", str(input_path),
             "-filter_complex", graph,
-            "-map", map_label, "-map", "0:a?",
+            "-map", map_label, *audio_map_args,
             *build_final_video_encode_args(),
             *audio_args,
             "-movflags", "+faststart",
@@ -2378,11 +2763,35 @@ def render_reframed_clip_ffmpeg(
         ]
         return run_ffmpeg_command(command).returncode == 0, 1080, 1920
 
-    if subs:
-        video_filter = f"{video_filter},{subs}"
-    video_filter = f"{video_filter}{_cap_suffix(1080, 1920)}"
+    # For simple vertical -vf chains with a lower short-side cap (e.g. 720p),
+    # scale directly to final_w:final_h instead of upscaling to 1080x1920,
+    # sharpening/burning at 1080p, and downscaling a second time.
+    cap_scale = short_side_scale_filter(1080, 1920, max_short_side)
+    final_w, final_h = _short_side_target_dims(1080, 1920, max_short_side)
+    direct_capped = (
+        cap_scale is not None
+        and "scale=1080:1920:flags=lanczos" in video_filter
+        and "zoompan" not in video_filter
+    )
+    if direct_capped:
+        video_filter = video_filter.replace(
+            "scale=1080:1920:flags=lanczos",
+            f"scale={final_w}:{final_h}:flags=lanczos",
+            1,
+        )
+        if subs:
+            video_filter = f"{video_filter},{subs}"
+    else:
+        if subs:
+            video_filter = f"{video_filter},{subs}"
+        if cap_scale:
+            video_filter = f"{video_filter},{cap_scale}"
+    if direct_multi:
+        return _run_fused_multi_range(video_filter, "vf", 1080, 1920)
+    map_args = ["-map", "0:v:0", *audio_map_args] if direct_slice else []
     command = [
-        "ffmpeg", "-y", "-i", str(input_path),
+        "ffmpeg", "-y", "-filter_threads", filter_threads, *input_prefix, "-i", str(input_path),
+        *map_args,
         "-vf", video_filter,
         *build_final_video_encode_args(),
         *audio_args,

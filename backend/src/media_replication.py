@@ -15,6 +15,7 @@ Credentials and signed URLs are never logged.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
 import json
@@ -36,7 +37,7 @@ from .media_replication_ledger import LockBusy, PostgresLedger
 
 logger = logging.getLogger(__name__)
 ERRORS = (Boto3Error, BotoCoreError, ClientError, OSError)
-TRANSFER = TransferConfig(max_concurrency=2, multipart_chunksize=64 * 1024 * 1024)
+TRANSFER = TransferConfig(max_concurrency=4, multipart_chunksize=32 * 1024 * 1024)
 MISSING = {"404", "NoSuchKey", "NotFound"}
 COPIED_HEADERS = ("ContentType", "ContentDisposition", "CacheControl", "Metadata")
 HEADROOM = 256 * 1024 * 1024
@@ -175,18 +176,40 @@ class ReplicatedMediaClient:
                            name, type(error).__name__)
 
     def _replicate(self, row, path, names, *, sha256, size, extra):
-        """Send one revision to each named store. Returns the stores still owed and the last error."""
-        remaining, error = [], None
-        for name in names:
+        """Send one revision to each named store concurrently. Returns stores still owed and last error."""
+        name_list = list(names)
+        if len(name_list) <= 1:
+            remaining, error = [], None
+            for name in name_list:
+                try:
+                    self._put(name, path, row["object_key"], extra, sha256, size)
+                except ERRORS as exc:
+                    error = exc
+                    remaining.append(name)
+                    logger.warning("Media replica operation retained for retry: provider=%s operation=%s",
+                                   name, row["operation"])
+                    continue
+                self._acknowledge(row, name)
+            return remaining, error
+
+        def _send_one(name):
             try:
                 self._put(name, path, row["object_key"], extra, sha256, size)
+                return name, None
             except ERRORS as exc:
-                error = exc
-                remaining.append(name)
                 logger.warning("Media replica operation retained for retry: provider=%s operation=%s",
                                name, row["operation"])
-                continue
-            self._acknowledge(row, name)
+                return name, exc
+
+        remaining, error = [], None
+        with ThreadPoolExecutor(max_workers=len(name_list)) as pool:
+            outcomes = list(pool.map(_send_one, name_list))
+        for name, exc in outcomes:
+            if exc is not None:
+                error = exc
+                remaining.append(name)
+            else:
+                self._acknowledge(row, name)
         return remaining, error
 
     def _remove(self, row, names):

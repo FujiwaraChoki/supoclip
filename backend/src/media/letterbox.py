@@ -20,7 +20,12 @@ import cv2
 import numpy as np
 
 from .common import logger
-from .ffmpeg import build_intermediate_video_encode_args, ffprobe_duration, run_ffmpeg_command
+from .ffmpeg import (
+    build_analysis_range_args,
+    build_intermediate_video_encode_args,
+    ffprobe_duration,
+    run_ffmpeg_command,
+)
 
 PROBE_FRAMES = 10
 # A pixel is black at or below this (0-255); a row is black when all of its pixels are. Bars are
@@ -83,14 +88,31 @@ def bars_from_frames(frames: np.ndarray) -> Optional[Tuple[float, float]]:
     return top_frac, bottom_frac
 
 
-def probe_frames(input_path: Path, duration: float, probe_h: int) -> np.ndarray:
+def probe_frames(
+    input_path: Path,
+    duration: float,
+    probe_h: int,
+    *,
+    clip_start: float = 0.0,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> np.ndarray:
     """A few small colour frames (n, h, w, 3) spread over the clip, fetched via one VideoCapture seek pass."""
+    from .source_captions import _clip_moment_to_source_time
+
+    def _source_time(moment: float) -> float:
+        if keep_ranges and len(keep_ranges) >= 2:
+            return _clip_moment_to_source_time(
+                moment, keep_ranges=keep_ranges, output_offsets=output_offsets
+            )
+        return clip_start + moment
+
     frames: List[np.ndarray] = []
     capture = cv2.VideoCapture(str(input_path))
     try:
         if capture.isOpened():
             for index in range(PROBE_FRAMES):
-                at = duration * (index + 0.5) / PROBE_FRAMES
+                at = _source_time(duration * (index + 0.5) / PROBE_FRAMES)
                 capture.set(cv2.CAP_PROP_POS_MSEC, max(0.0, at) * 1000.0)
                 ok, frame = capture.read()
                 if ok and frame is not None and frame.size > 0:
@@ -105,10 +127,10 @@ def probe_frames(input_path: Path, duration: float, probe_h: int) -> np.ndarray:
     size = FACE_PROBE_W * probe_h * 3
     frames = []
     for index in range(PROBE_FRAMES):
-        at = duration * (index + 0.5) / PROBE_FRAMES
+        at = _source_time(duration * (index + 0.5) / PROBE_FRAMES)
         try:
             result = subprocess.run(
-                ["ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{at:.3f}", "-i", str(input_path), "-frames:v", "1",
+                ["ffmpeg", "-v", "error", "-an", "-sn", "-threads", "2", "-ss", f"{at:.3f}", "-i", str(input_path), "-frames:v", "1",
                  "-vf", f"scale={FACE_PROBE_W}:{probe_h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
                 capture_output=True, timeout=60,
             )
@@ -159,15 +181,31 @@ def bars_that_keep_faces_whole(top: int, bottom: int, height: int, face_frac: fl
     return top, bottom
 
 
-def detect_letterbox(input_path: Path, width: int, height: int) -> Optional[Tuple[int, int]]:
+def detect_letterbox(
+    input_path: Path,
+    width: int,
+    height: int,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> Optional[Tuple[int, int]]:
     """(top, bottom) rows of black bar to remove from the clip, in source pixels (even), or None."""
     if width < 16 or height < 16:
         return None
-    duration = ffprobe_duration(input_path)
+    duration = float(clip_duration) if clip_duration is not None else ffprobe_duration(input_path)
     if duration <= 0:
         return None
     probe_h = max(2, int(round(height * FACE_PROBE_W / width / 2)) * 2)
-    colour = probe_frames(input_path, duration, probe_h)
+    probe_kwargs: dict = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        probe_kwargs["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            probe_kwargs["output_offsets"] = output_offsets
+    elif clip_start:
+        probe_kwargs["clip_start"] = clip_start
+    colour = probe_frames(input_path, duration, probe_h, **probe_kwargs)
     if not len(colour):
         return None
     grey = colour.mean(axis=3).astype(np.uint8)
@@ -183,13 +221,45 @@ def detect_letterbox(input_path: Path, width: int, height: int) -> Optional[Tupl
     return bars_that_keep_faces_whole(top, bottom, height, largest_face_height(colour))
 
 
-def cropped_copy(input_path: Path, destination: Path, width: int, height: int, top: int) -> bool:
+def cropped_copy(
+    input_path: Path,
+    destination: Path,
+    width: int,
+    height: int,
+    top: int,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> bool:
     """The clip without its bars, for the layout analysis. Audio is not needed there."""
-    result = run_ffmpeg_command([
-        "ffmpeg", "-y", "-i", str(input_path), "-an", "-vf", f"crop={width}:{height}:0:{top}",
-        *build_intermediate_video_encode_args(),
-        str(destination),
-    ])
+    crop_vf = f"crop={width}:{height}:0:{top}"
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(
+            input_path, keep_ranges, crop_vf, output_offsets
+        )
+        cmd = [
+            "ffmpeg", "-y", *in_args, "-an", *flt_args,
+            *build_intermediate_video_encode_args(),
+            str(destination),
+        ]
+    elif clip_duration is not None:
+        cmd = [
+            "ffmpeg", "-y",
+            "-ss", f"{max(0.0, clip_start):.3f}",
+            "-t", f"{clip_duration:.3f}",
+            "-i", str(input_path), "-an", "-vf", crop_vf,
+            *build_intermediate_video_encode_args(),
+            str(destination),
+        ]
+    else:
+        cmd = [
+            "ffmpeg", "-y", "-i", str(input_path), "-an", "-vf", crop_vf,
+            *build_intermediate_video_encode_args(),
+            str(destination),
+        ]
+    result = run_ffmpeg_command(cmd)
     return result.returncode == 0 and destination.exists()
 
 

@@ -563,6 +563,13 @@ class BRollSession:
 
     def __init__(self) -> None:
         self.used_ids: set[int] = set()
+        self._pruned: bool = False
+        self._lock: Optional[asyncio.Lock] = None
+
+    def lock(self) -> asyncio.Lock:
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        return self._lock
 
 
 async def _source_cue(
@@ -643,16 +650,25 @@ async def plan_clip_broll(
         logger.info("No B-roll moments in this clip")
         return []
 
-    await asyncio.to_thread(prune_broll_cache)
-    # Searches run in order so a later cue never takes the stock clip an
-    # earlier one picked; the downloads then run together.
+    if not session._pruned:
+        session._pruned = True
+        await asyncio.to_thread(prune_broll_cache)
+    # Pre-fetch primary Pexels queries concurrently to warm the search cache,
+    # then select in cue order under session lock so dedupe stays deterministic.
+    primary_queries = list(dict.fromkeys(cue["query"] for cue in cues if cue.get("query")))
+    if len(primary_queries) > 1:
+        await asyncio.gather(
+            *(search_pexels_videos(q, orientation) for q in primary_queries),
+            return_exceptions=True,
+        )
     sourced = []
-    for cue in cues:
-        placement = await _source_cue(cue, orientation, target_short_side, session)
-        if placement:
-            sourced.append(placement)
-        else:
-            logger.info("No stock footage found for B-roll query %r", cue["query"])
+    async with session.lock():
+        for cue in cues:
+            placement = await _source_cue(cue, orientation, target_short_side, session)
+            if placement:
+                sourced.append(placement)
+            else:
+                logger.info("No stock footage found for B-roll query %r", cue["query"])
     downloaded = await asyncio.gather(*(ensure_broll_file(p) for p in sourced))
     placements = [p for p, path in zip(sourced, downloaded) if path]
     logger.info(
@@ -665,10 +681,13 @@ async def plan_clip_broll(
 
 
 async def broll_overlays_for(placements: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Renderer overlays for stored placements, re-downloading evicted footage."""
+    """Renderer overlays for stored placements, re-downloading evicted footage concurrently."""
+    items = list(placements or [])
+    if not items:
+        return []
+    paths = await asyncio.gather(*(ensure_broll_file(p) for p in items))
     overlays = []
-    for placement in placements or []:
-        path = await ensure_broll_file(placement)
+    for placement, path in zip(items, paths):
         if path is None:
             logger.warning("B-roll footage %s unavailable; skipping it", placement.get("pexels_id"))
             continue

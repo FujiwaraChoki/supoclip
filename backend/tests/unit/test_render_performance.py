@@ -23,7 +23,7 @@ class _OkResult:
 def test_encode_args_use_fast_presets_and_bounded_threads():
     final_args = ffmpeg.build_final_video_encode_args()
     assert final_args[final_args.index("-preset") + 1] == common.FINAL_VIDEO_PRESET
-    assert common.FINAL_VIDEO_PRESET == "veryfast"
+    assert common.FINAL_VIDEO_PRESET == "superfast"
     assert "-threads" in final_args
     assert int(final_args[final_args.index("-threads") + 1]) == common.FFMPEG_ENCODE_THREADS
 
@@ -83,7 +83,8 @@ def test_short_side_scale_filter_inline_in_final_render(tmp_path):
 
     assert ok is True
     vf = commands[0][commands[0].index("-vf") + 1]
-    assert "scale=720:1280:flags=bicubic,setsar=1" in vf
+    assert "scale=720:1280:flags=lanczos" in vf
+    assert "scale=1080:1920" not in vf
 
 
 def test_compositor_uses_quarter_res_gated_background_blur():

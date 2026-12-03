@@ -6,6 +6,7 @@ import asyncio
 import copy
 import inspect
 import math
+import os
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -137,10 +138,14 @@ from ..media.render_ranges import (
 from ..media.timeline import get_words_for_keep_ranges
 from ..media.visual_suitability import (
     is_visually_static,
+    segment_static_analysis,
     segment_static_fraction,
     segment_shows_interruption_notice,
     still_picture_shows_face,
 )
+
+_DEFAULT_SEGMENT_STATIC_FRACTION = segment_static_fraction
+_DEFAULT_STILL_PICTURE_SHOWS_FACE = still_picture_shows_face
 from ..stream_source import (
     PROCESSING_OPERATION,
     StreamSourceError,
@@ -864,38 +869,41 @@ class VideoService:
         return segments
 
     @staticmethod
-    def _drop_static_segments(
-        video_path: Path,
-        segments: List[Dict[str, Any]],
-        *,
-        allow_all_static: bool = True,
-        status_out: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
-        """Leave out segments whose picture is one still frame (slate, card, black).
+    def _check_segment_visual_suitability(
+        video_path: Path, segment: Dict[str, Any]
+    ) -> tuple[Optional[float], bool, bool]:
+        """Return (static_fraction, is_static, has_notice) for one candidate segment."""
+        fraction: Optional[float] = None
+        notice = False
+        is_static = False
+        try:
+            start = parse_timestamp_to_seconds(str(segment.get("start_time") or ""))
+            end = parse_timestamp_to_seconds(str(segment.get("end_time") or ""))
+            # Planned (topic) segments are judged on what they play, not their labels.
+            planned = normalize_source_ranges(segment.get("source_ranges"))
+            ranges = local_ranges_for(video_path, planned or [(start, end)])
+            decoded_frames = None
+            if segment_static_fraction is _DEFAULT_SEGMENT_STATIC_FRACTION:
+                from concurrent.futures import ThreadPoolExecutor
 
-        Selection only reads the transcript, so a strong passage spoken over a
-        "footage unavailable" card would otherwise lead the results. When every
-        segment is static (an audio podcast with cover art), all are kept.
-        """
-        notices = [False] * len(segments)
-        fractions: List[Optional[float]] = []
-        static: List[bool] = []
-        for segment, notice in zip(segments, notices):
-            fraction: Optional[float] = None
-            is_static = False
-            try:
-                start = parse_timestamp_to_seconds(str(segment.get("start_time") or ""))
-                end = parse_timestamp_to_seconds(str(segment.get("end_time") or ""))
-                # Planned (topic) segments are judged on what they play, not their labels.
-                planned = normalize_source_ranges(segment.get("source_ranges"))
-                ranges = local_ranges_for(video_path, planned or [(start, end)])
+                with ThreadPoolExecutor(max_workers=2) as sub_pool:
+                    static_fut = sub_pool.submit(segment_static_analysis, video_path, ranges)
+                    notice_fut = sub_pool.submit(segment_shows_interruption_notice, video_path, ranges)
+                    fraction, decoded_frames = static_fut.result()
+                    notice = notice_fut.result()
+            else:
                 fraction = segment_static_fraction(video_path, ranges)
                 notice = segment_shows_interruption_notice(video_path, ranges)
-                notices[len(static)] = notice
-                is_static = is_visually_static(fraction) or notice
-                # A presenter in front of a fixed backdrop barely moves either;
-                # only a held picture without a face is a card or placeholder.
-                if is_static and still_picture_shows_face(video_path, ranges):
+            is_static = is_visually_static(fraction) or notice
+            # A presenter in front of a fixed backdrop barely moves either;
+            # only a held picture without a face is a card or placeholder.
+            if is_static:
+                has_face = (
+                    still_picture_shows_face(video_path, ranges, frames=decoded_frames)
+                    if (decoded_frames is not None and still_picture_shows_face is _DEFAULT_STILL_PICTURE_SHOWS_FACE)
+                    else still_picture_shows_face(video_path, ranges)
+                )
+                if has_face:
                     logger.info(
                         "Segment %s-%s holds one picture for %.0f%% but shows a face; keeping it",
                         segment.get("start_time"),
@@ -903,21 +911,92 @@ class VideoService:
                         (fraction or 0.0) * 100,
                     )
                     is_static = False
-            except Exception as exc:
-                logger.warning(
-                    "Visual check unavailable for segment %s-%s: %s",
-                    segment.get("start_time"),
-                    segment.get("end_time"),
-                    exc,
-                )
-                is_static = False
-            fractions.append(fraction)
-            static.append(is_static)
+        except Exception as exc:
+            logger.warning(
+                "Visual check unavailable for segment %s-%s: %s",
+                segment.get("start_time"),
+                segment.get("end_time"),
+                exc,
+            )
+            is_static = False
+        return fraction, is_static, notice
+
+    @staticmethod
+    def _drop_static_segments(
+        video_path: Path,
+        segments: List[Dict[str, Any]],
+        *,
+        allow_all_static: bool = True,
+        status_out: Optional[Dict[str, Any]] = None,
+        max_keep: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Leave out segments whose picture is one still frame (slate, card, black).
+
+        Selection only reads the transcript, so a strong passage spoken over a
+        "footage unavailable" card would otherwise lead the results. When every
+        segment is static (an audio podcast with cover art), all are kept.
+        When ``max_keep`` is provided, evaluates rank-ordered batches in parallel
+        and stops as soon as ``max_keep`` usable segments are confirmed.
+        """
+        if not segments:
+            if status_out is not None:
+                status_out["any_notice"] = False
+            return segments
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        parallel = (
+            len(segments) > 1
+            and segment_static_fraction is _DEFAULT_SEGMENT_STATIC_FRACTION
+        )
+        max_workers = min(8, max(2, os.cpu_count() or 4))
+
+        def _eval_batch(batch: List[Dict[str, Any]]) -> List[tuple[Optional[float], bool, bool]]:
+            if parallel and len(batch) > 1:
+                with ThreadPoolExecutor(max_workers=min(max_workers, len(batch))) as pool:
+                    return list(
+                        pool.map(
+                            lambda seg: VideoService._check_segment_visual_suitability(video_path, seg),
+                            batch,
+                        )
+                    )
+            return [
+                VideoService._check_segment_visual_suitability(video_path, seg)
+                for seg in batch
+            ]
+
+        evaluated_segments: List[Dict[str, Any]] = []
+        fractions: List[Optional[float]] = []
+        static: List[bool] = []
+        notices: List[bool] = []
+
+        if max_keep is not None and max_keep > 0 and max_keep < len(segments):
+            cursor = 0
+            kept_count = 0
+            while cursor < len(segments) and kept_count < max_keep:
+                needed = max_keep - kept_count
+                batch = segments[cursor : cursor + needed]
+                cursor += len(batch)
+                results = _eval_batch(batch)
+                for seg, (fraction, is_static, notice) in zip(batch, results):
+                    evaluated_segments.append(seg)
+                    fractions.append(fraction)
+                    static.append(is_static)
+                    notices.append(notice)
+                    if not is_static:
+                        kept_count += 1
+        else:
+            results = _eval_batch(segments)
+            for seg, (fraction, is_static, notice) in zip(segments, results):
+                evaluated_segments.append(seg)
+                fractions.append(fraction)
+                static.append(is_static)
+                notices.append(notice)
 
         if status_out is not None:
             status_out["any_notice"] = any(notices)
         if not any(static):
-            return segments
+            return evaluated_segments if max_keep is not None else segments
         if allow_all_static and all(static) and not any(notices):
             logger.warning(
                 "Every selected segment shows a still picture; keeping them all "
@@ -925,7 +1004,7 @@ class VideoService:
             )
             return segments
         kept = []
-        for segment, fraction, is_static in zip(segments, fractions, static):
+        for segment, fraction, is_static in zip(evaluated_segments, fractions, static):
             if is_static:
                 logger.warning(
                     "Dropping segment %s-%s: one still picture covers %.0f%% of it "
@@ -2849,8 +2928,18 @@ class VideoService:
                         segments_json = kept
                     else:
                         try:
+                            drop_fn = VideoService._drop_static_segments
+                            drop_kwargs = (
+                                {"max_keep": target_clip_limit}
+                                if (
+                                    not final_plan
+                                    and target_clip_limit
+                                    and "max_keep" in inspect.signature(drop_fn).parameters
+                                )
+                                else {}
+                            )
                             segments_json = await run_in_thread(
-                                VideoService._drop_static_segments, video_path, segments_json
+                                drop_fn, video_path, segments_json, **drop_kwargs
                             )
                         except Exception:
                             logger.exception("Visual suitability check failed; keeping every segment")

@@ -172,6 +172,7 @@ def _detect_all_faces(frame_bgr, face_detector, cascades) -> List[Tuple[float, f
     """
     h, w = frame_bgr.shape[:2]
     boxes: List[Tuple[float, float, float, float]] = []
+    use_haar = face_detector is None
     if face_detector is not None:
         try:
             for fx, fy, fw, fh, _ in face_detector.detect(frame_bgr):
@@ -179,7 +180,8 @@ def _detect_all_faces(frame_bgr, face_detector, cascades) -> List[Tuple[float, f
                     boxes.append((float(fx), float(fy), float(fw), float(fh)))
         except Exception:
             boxes = []
-    if not boxes:
+            use_haar = True
+    if use_haar:
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
         min_side = max(14, int(w * 0.04))
         detect_kwargs = dict(
@@ -203,9 +205,20 @@ def _detect_all_faces(frame_bgr, face_detector, cascades) -> List[Tuple[float, f
     )
 
 
-def analyze_speaker_clip(input_path: Path, width: int, height: int) -> Optional[Dict[str, Any]]:
+def analyze_speaker_clip(
+    input_path: Path,
+    width: int,
+    height: int,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
     """One low-res decode: all faces (every few frames), a coarse per-cell
     motion grid (every frame) and scene cuts. Coordinates are in source px."""
+    from .face_detection import open_profile_haar_cascade
+    from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
     from .reframing import _open_face_detectors, _scene_cuts_from_diffs
 
     if width <= 0 or height <= 0:
@@ -216,13 +229,34 @@ def analyze_speaker_clip(input_path: Path, width: int, height: int) -> Optional[
     scale = width / float(proc_w)
     grid_h, grid_w = max(1, proc_h // SPEAKER_MOTION_CELL), max(1, proc_w // SPEAKER_MOTION_CELL)
 
-    command = [
-        "ffmpeg", "-v", "error", "-an", "-sn",
-        "-i", str(input_path),
-        "-vf", f"fps={SPEAKER_ANALYSIS_FPS:.3f},scale={proc_w}:{proc_h}",
-        "-pix_fmt", "bgr24", "-f", "rawvideo",
-        "-threads", "0", "-",
-    ]
+    vf_base = f"fps={SPEAKER_ANALYSIS_FPS:.3f},scale={proc_w}:{proc_h}:flags=bilinear"
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(
+            input_path,
+            list(keep_ranges),
+            vf_base,
+            list(output_offsets) if output_offsets is not None else None,
+        )
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn",
+            *in_args,
+            *flt_args,
+            "-pix_fmt", "bgr24", "-f", "rawvideo",
+            "-threads", str(resolve_ffmpeg_threads()), "-",
+        ]
+    else:
+        seek_args: List[str] = []
+        if clip_duration is not None:
+            seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn",
+            "-threads", "2",
+            *seek_args,
+            "-i", str(input_path),
+            "-vf", vf_base,
+            "-pix_fmt", "bgr24", "-f", "rawvideo",
+            "-threads", str(resolve_ffmpeg_threads()), "-",
+        ]
     try:
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except Exception as exc:
@@ -230,7 +264,7 @@ def analyze_speaker_clip(input_path: Path, width: int, height: int) -> Optional[
         return None
 
     face_detector, frontal = _open_face_detectors()
-    profile = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
+    profile = open_profile_haar_cascade() if face_detector is None else None
     face_samples: List[Tuple[float, List[Tuple[float, float, float, float]]]] = []
     motion: List[np.ndarray] = []
     diffs: List[Tuple[float, float]] = []
@@ -911,7 +945,12 @@ def build_speaker_filter_plan(
     duration: float,
     turns: Sequence[Dict[str, Any]],
     words: Sequence[Dict[str, Any]],
-    *, report=None,
+    *,
+    report=None,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Optional[Tuple[str, str]]:
     """Return (filter, vf/complex), or None to use the default face layout.
 
@@ -920,7 +959,15 @@ def build_speaker_filter_plan(
     labelled = {str(w["speaker"]) for w in words if w.get("speaker") is not None}
     if (len(turns) < 2 and len(labelled) < 2) or crop_w >= width or duration <= 0:
         return None
-    analysis = analyze_speaker_clip(input_path, width, height)
+    analyze_kwargs: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        analyze_kwargs["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            analyze_kwargs["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        analyze_kwargs["clip_start"] = clip_start
+        analyze_kwargs["clip_duration"] = clip_duration
+    analysis = analyze_speaker_clip(input_path, width, height, **analyze_kwargs)
     if not analysis:
         return None
     face_samples = analysis["face_samples"]

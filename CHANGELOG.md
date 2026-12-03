@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-04
+
+- **Improved:** Clip generation runs several times faster from start to finish. Clip checks now inspect candidate segments in parallel and stop early once enough clean clips are found, vertical framing and rendering fuse cutting, crossfades, reframing, sharpening, and subtitle burning into a single pass without intermediate re-encodes, lower-resolution exports scale natively instead of encoding twice, and workers automatically scale parallel clip rendering to the machine's CPU cores (with optional hardware video encoding via `FFMPEG_VIDEO_ENCODER`). ([#644](https://github.com/FujiwaraChoki/supoclip/pull/644))
+
 ## 2026-12-03
 
 - **New:** Planned maintenance is announced ahead of time. From two days before a scheduled window, a banner on every page of the app says when SupoClip will be briefly unavailable (in Zurich time), and says so again while the maintenance is running. The status page lists upcoming and running maintenance too. ([#643](https://github.com/FujiwaraChoki/supoclip/pull/643))

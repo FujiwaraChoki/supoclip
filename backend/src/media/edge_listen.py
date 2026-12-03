@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -55,8 +56,12 @@ _LETTERS = re.compile(r"[^\W_]+", re.UNICODE)
 
 _LOCK = threading.Lock()            # the recogniser runs one window at a time
 _STATE_LOCK = threading.Lock()      # renders run in worker threads: the two caches below are shared
+_HEAR_INFLIGHT: Dict[Tuple[str, int, Optional[str], str], threading.Event] = {}
 SPEECH_LIMITS_SIZE = 512
 _HEARD: Dict[Tuple[str, int, Optional[str], str], List["Heard"]] = {}
+# Bounded LRU of decoded Whisper spans per (video_path, language, model_name): (start, end, words)
+_HEARD_SPANS_MAX_VIDEOS = 16
+_HEARD_SPANS: "OrderedDict[Tuple[str, Optional[str], str], List[Tuple[float, float, List['Heard']]]]" = OrderedDict()
 # (sidecar path, edge word identity) -> seconds the cut must not cross: untimed speech next to that word.
 _SPEECH_LIMITS: Dict[Tuple[str, str, str, float], float] = {}
 
@@ -113,30 +118,70 @@ def hear(video_path: Path, centre: float, language: Optional[str]) -> Optional[L
     import numpy as np
 
     model_name = _model_name()
-    key = (str(video_path), int(round(centre * 100)), language, model_name)
-    with _STATE_LOCK:
-        if key in _HEARD:
-            return _HEARD[key]
+    video_str = str(video_path)
+    key = (video_str, int(round(centre * 100)), language, model_name)
+    span_key = (video_str, language, model_name)
+    need_start = max(0.0, centre - WINDOW_SECONDS + 0.75)
+    need_end = centre + WINDOW_SECONDS - 0.75
+
+    while True:
+        with _STATE_LOCK:
+            if key in _HEARD:
+                return _HEARD[key]
+            for s0, s1, words in _HEARD_SPANS.get(span_key, ()):
+                if s0 <= need_start + 1e-6 and s1 >= need_end - 1e-6:
+                    return words
+            wait_ev = _HEAR_INFLIGHT.get(key)
+            if wait_ev is None:
+                my_ev = threading.Event()
+                _HEAR_INFLIGHT[key] = my_ev
+                break
+        wait_ev.wait(timeout=120.0)
+
     start = max(0.0, centre - WINDOW_SECONDS)
+    end = centre + WINDOW_SECONDS
     heard: Optional[List[Heard]] = None
     try:
         from .ffmpeg import select_audio_stream_index
         from .transcription import _get_whisper_model
 
-        stream = select_audio_stream_index(video_path)
-        raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{centre + WINDOW_SECONDS - start:.3f}",
-             "-i", str(video_path), "-map", f"0:a:{stream or 0}", "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
-             "-f", "s16le", "-"],
-            capture_output=True, timeout=60,
-        )
+        # Reuse the lightweight .transcription.mp3 sidecar when present to avoid
+        # seeking/demuxing a large 1080p/4K source video for every clip edge.
+        audio_src = Path(video_path)
+        sidecar_mp3 = audio_src.with_name(f"{audio_src.stem}.transcription.mp3")
+        if sidecar_mp3.is_file() and sidecar_mp3.stat().st_size > 0:
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+                 "-i", str(sidecar_mp3), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
+                 "-f", "s16le", "-"],
+                capture_output=True, timeout=60,
+            )
+        else:
+            stream = select_audio_stream_index(video_path)
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+                 "-i", str(video_path), "-map", f"0:a:{stream or 0}", "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
+                 "-f", "s16le", "-"],
+                capture_output=True, timeout=60,
+            )
         audio = np.frombuffer(raw.stdout, dtype=np.int16).astype(np.float32) / 32768.0
         if raw.returncode == 0 and len(audio) >= SAMPLE_RATE:
             with _LOCK:
                 model = _get_whisper_model(model_name)
+                is_cuda = str(getattr(model, "device", "cpu")).startswith("cuda")
+                if not is_cuda:
+                    try:
+                        import torch
+
+                        # Cap CPU threads to avoid SMT contention on high-core boxes.
+                        target_threads = min(8, max(2, (os.cpu_count() or 4) // 4))
+                        if torch.get_num_threads() > target_threads:
+                            torch.set_num_threads(target_threads)
+                    except Exception:
+                        pass
                 result = model.transcribe(
                     audio, language=(language or None), word_timestamps=True, condition_on_previous_text=False,
-                    temperature=0.0, fp16=str(getattr(model, "device", "cpu")).startswith("cuda"), verbose=None,
+                    temperature=0.0, fp16=is_cuda, verbose=None,
                 )
             heard = [
                 Heard(str(word["word"]).strip(), start + float(word["start"]), start + float(word["end"]))
@@ -146,11 +191,26 @@ def hear(video_path: Path, centre: float, language: Optional[str]) -> Optional[L
     except Exception as exc:  # noqa: BLE001 - no second opinion; the transcript stands
         logger.debug("Edge audio not heard at %.2fs of %s (%s)", centre, video_path, exc)
         heard = None
-    if heard is not None:           # a failed read is tried again next time
+    finally:
         with _STATE_LOCK:
-            if key not in _HEARD and len(_HEARD) >= HEARD_CACHE_SIZE:
-                _HEARD.pop(next(iter(_HEARD)))
-            _HEARD[key] = heard
+            if heard is not None:           # a failed read is tried again next time
+                if key not in _HEARD and len(_HEARD) >= HEARD_CACHE_SIZE:
+                    _HEARD.pop(next(iter(_HEARD)))
+                _HEARD[key] = heard
+                spans = _HEARD_SPANS.get(span_key)
+                if spans is None:
+                    spans = []
+                    _HEARD_SPANS[span_key] = spans
+                else:
+                    _HEARD_SPANS.move_to_end(span_key)
+                spans.append((start, end, heard))
+                if len(spans) > HEARD_CACHE_SIZE:
+                    del spans[0]
+                while len(_HEARD_SPANS) > _HEARD_SPANS_MAX_VIDEOS:
+                    _HEARD_SPANS.popitem(last=False)
+            ev = _HEAR_INFLIGHT.pop(key, None)
+            if ev is not None:
+                ev.set()
     return heard
 
 

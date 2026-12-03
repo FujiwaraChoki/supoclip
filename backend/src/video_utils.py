@@ -25,9 +25,11 @@ from .media.common import (
 )
 from .media.ffmpeg import (
     audio_stream_map_args,
+    can_fuse_multi_range,
     ffprobe_duration,
     ffprobe_video_size,
     render_source_ranges_ffmpeg,
+    rendered_ranges_duration,
     round_to_even,
     run_ffmpeg_command,
     select_audio_stream_index,
@@ -212,6 +214,11 @@ from .media.common import (
 )
 
 
+_DEFAULT_RENDER_SOURCE_RANGES = render_source_ranges_ffmpeg
+_DEFAULT_BUILD_VERTICAL_FILTER_PLAN = build_vertical_filter_plan
+_DEFAULT_RENDER_REFRAMED_CLIP = render_reframed_clip_ffmpeg
+
+
 class VideoProcessor:
     """Handles video processing operations with optimized settings."""
 
@@ -394,34 +401,122 @@ def create_optimized_clip(
             final_clip_path = temp_root / "final.mp4"
             ass_path = temp_root / "captions.ass"
 
-            if not render_source_ranges_ffmpeg(
-                video_path,
-                effective_keep_ranges,
-                source_clip_path,
-                **offsets_kwargs,
-            ):
-                raise RuntimeError("ffmpeg source-range render failed")
-            try:
-                # A shot change a few frames from either end would open or close the clip on another scene.
-                from .media.edge_shots import hold_stray_edge_shots
-                hold_stray_edge_shots(source_clip_path)
-            except Exception as exc:  # noqa: BLE001 - the clip renders as cut
-                logger.warning("Edge shot check failed (%s); keeping the cut as it is", exc)
-
             reframe_format = (
                 output_format if output_format in VALID_OUTPUT_FORMATS else "vertical"
             )
+            unpatched_render = (
+                render_source_ranges_ffmpeg is _DEFAULT_RENDER_SOURCE_RANGES
+                and build_vertical_filter_plan is _DEFAULT_BUILD_VERTICAL_FILTER_PLAN
+                and render_reframed_clip_ffmpeg is _DEFAULT_RENDER_REFRAMED_CLIP
+            )
+            from .media.gaming_layout import gaming_layout_mode
+
+            gaming_off = gaming_layout_mode() == "off"
+            direct_format_ok = reframe_format in ("vertical", "vertical_fit", "original")
+            direct_single_range = (
+                unpatched_render
+                and fx is None
+                and direct_format_ok
+                and gaming_off
+                and len(effective_keep_ranges) == 1
+            )
+            direct_multi_range = (
+                unpatched_render
+                and fx is None
+                and not broll_overlays
+                and direct_format_ok
+                and gaming_off
+                and can_fuse_multi_range(effective_keep_ranges)
+            )
+            if direct_single_range:
+                expected_duration = max(0.0, effective_keep_ranges[0][1] - effective_keep_ranges[0][0])
+            elif direct_multi_range:
+                if output_offsets is not None and len(output_offsets) == len(effective_keep_ranges):
+                    expected_duration = max(
+                        0.0,
+                        float(output_offsets[-1]) + effective_keep_ranges[-1][1] - effective_keep_ranges[-1][0],
+                    )
+                else:
+                    expected_duration = rendered_ranges_duration(effective_keep_ranges)
+            else:
+                expected_duration = 0.0
+
+            if direct_single_range or direct_multi_range:
+                try:
+                    from .media.edge_shots import has_stray_edge_shots_in_ranges
+
+                    if has_stray_edge_shots_in_ranges(
+                        video_path, effective_keep_ranges, expected_duration
+                    ):
+                        # Rare clip with a stray shot change within 0.35s of an edge:
+                        # fall back to Pass 1 so hold_stray_edge_shots freezes it cleanly.
+                        direct_single_range = False
+                        direct_multi_range = False
+                except Exception as exc:  # noqa: BLE001 - keep direct path on check error
+                    logger.warning("Direct edge-shot check failed (%s); continuing", exc)
+
+            source_materialized = False
+
+            def ensure_source_clip() -> Path:
+                nonlocal source_materialized
+                if not source_materialized:
+                    ephemeral_kwargs = (
+                        {"ephemeral": True}
+                        if render_source_ranges_ffmpeg is _DEFAULT_RENDER_SOURCE_RANGES
+                        else {}
+                    )
+                    if not render_source_ranges_ffmpeg(
+                        video_path,
+                        effective_keep_ranges,
+                        source_clip_path,
+                        **ephemeral_kwargs,
+                        **offsets_kwargs,
+                    ):
+                        raise RuntimeError("ffmpeg source-range render failed")
+                    try:
+                        # A shot change a few frames from either end would open or close the clip on another scene.
+                        from .media.edge_shots import hold_stray_edge_shots
+                        hold_stray_edge_shots(source_clip_path)
+                    except Exception as exc:  # noqa: BLE001 - the clip renders as cut
+                        logger.warning("Edge shot check failed (%s); keeping the cut as it is", exc)
+                    source_materialized = True
+                return source_clip_path
+
+            if not (direct_single_range or direct_multi_range):
+                ensure_source_clip()
+
+            active_input_path = video_path if (direct_single_range or direct_multi_range) else source_clip_path
+            direct_slice_kwargs: Dict[str, Any] = {}
+            if direct_single_range:
+                direct_slice_kwargs = {
+                    "clip_start": effective_keep_ranges[0][0],
+                    "clip_duration": expected_duration,
+                }
+            elif direct_multi_range:
+                direct_slice_kwargs = {
+                    "keep_ranges": effective_keep_ranges,
+                    **offsets_kwargs,
+                }
 
             # Output dimensions are known ahead of the render: vertical modes are
             # always 1080x1920, "original" keeps the (even) source size. Knowing
             # them lets us build the ASS captions up front and burn them in the
             # SAME pass as reframing — one encode instead of two.
-            src_w, src_h = ffprobe_video_size(source_clip_path)
+            src_w, src_h = ffprobe_video_size(active_input_path)
+            _cached_clip_duration: Optional[float] = (
+                expected_duration if (direct_single_range or direct_multi_range) else None
+            )
+
+            def _clip_duration() -> float:
+                nonlocal _cached_clip_duration
+                if _cached_clip_duration is None:
+                    _cached_clip_duration = ffprobe_duration(source_clip_path)
+                return _cached_clip_duration
             if reframe_format == "original":
                 # Captions are burned after the 1080p/60 scale, so their play
                 # resolution has to be the capped display size. A 4K or rotated
                 # master would otherwise place them on the unscaled frame.
-                geometry = probe_video_geometry(source_clip_path)
+                geometry = probe_video_geometry(active_input_path)
                 if geometry is not None:
                     target_width, target_height = fit_within_1080p(
                         geometry.display_width, geometry.display_height
@@ -447,10 +542,11 @@ def create_optimized_clip(
                         logger.warning("Speaker turn extraction failed: %s", exc)
                 try:
                     video_filter, mode, caption_y = build_vertical_filter_plan(
-                        source_clip_path, src_w, src_h, speaker_turns, speaker_words,
+                        active_input_path, src_w, src_h, speaker_turns, speaker_words,
                         report=plan_report,
                         # FX path: never Ken Burns; fx-core draws an editable push instead (one zoom source).
                         **({"allow_kenburns": False} if fx else {}),
+                        **direct_slice_kwargs,
                     )
                     vertical_plan = (video_filter, mode)
                 except Exception as exc:
@@ -461,7 +557,7 @@ def create_optimized_clip(
                 vertical_plan = (build_full_frame_filter(), "complex")
                 plan_report["kind"] = "fit"
                 plan_report["foregrounds"] = [framing_report.foreground(
-                    0, ffprobe_duration(source_clip_path), "fit", "explicit_fit",
+                    0, _clip_duration(), "fit", "explicit_fit",
                     1080 * src_h / max(1, src_w), [0, 0, src_w, src_h])]
             if layout_report is not None and caption_y is not None:
                 layout_report["caption_y"] = caption_y
@@ -475,7 +571,7 @@ def create_optimized_clip(
                         "mode": vertical_plan[1],
                         "width": src_w,
                         "height": src_h,
-                        "duration": ffprobe_duration(source_clip_path),
+                        "duration": _clip_duration(),
                         # Interview shots: the studio derives its caption rows from them.
                         **({"segments": plan_report["interview_segments"]}
                            if plan_report.get("interview_segments") else {}),
@@ -490,18 +586,38 @@ def create_optimized_clip(
             # ours clear of its band (media.source_captions).
             source_caption_band = None
             caption_action = "none"
+            inline_mask_out: Dict[str, Any] = {}
             if add_subtitles:
                 try:
                     source_caption_band, caption_action = _resolve_source_captions(
-                        video_path, source_clip_path, effective_keep_ranges, output_offsets, reframe_format,
+                        video_path, active_input_path, effective_keep_ranges, output_offsets, reframe_format,
                         (src_w, src_h), plan_report, vertical_plan,
                         keep_ours=(caption_override or {}).get("words") is not None,
+                        clip_start=effective_keep_ranges[0][0] if direct_single_range else 0.0,
+                        clip_duration=expected_duration if (direct_single_range or direct_multi_range) else None,
+                        ensure_source_clip=ensure_source_clip if (direct_single_range or direct_multi_range) else None,
+                        inline_mask_out=(
+                            inline_mask_out
+                            if (fx is None and (direct_single_range or direct_multi_range) and vertical_plan is not None)
+                            else None
+                        ),
                     )
                 except Exception as exc:
                     logger.warning("Burned-in caption detection failed: %s", exc)
                     source_caption_band, caption_action = None, "none"
                 if caption_action == "suppress":
                     add_subtitles = False
+                if inline_mask_out.get("graph") and vertical_plan is not None:
+                    from .media.source_captions import apply_source_mask_filter
+
+                    vertical_plan = apply_source_mask_filter(
+                        vertical_plan[0], vertical_plan[1], inline_mask_out["graph"]
+                    )
+                if source_materialized and (direct_single_range or direct_multi_range):
+                    # Masking painted out burned-in captions on source_clip_path; render from it.
+                    active_input_path = source_clip_path
+                    direct_single_range = False
+                    direct_multi_range = False
             if layout_report is not None and caption_action != "none":
                 layout_report["source_captions"] = caption_action
             if layout_report is not None and source_caption_band is not None:
@@ -625,9 +741,25 @@ def create_optimized_clip(
                     font_family or (ass_template or get_template(caption_template))["font_family"]
                 )
 
-            def render(overlays):
+            direct_render_kwargs: Dict[str, Any] = {}
+            if direct_single_range:
+                direct_render_kwargs = {
+                    "input_start": effective_keep_ranges[0][0],
+                    "input_duration": expected_duration,
+                    "input_audio_stream": select_audio_stream_index(video_path),
+                }
+            elif direct_multi_range:
+                direct_render_kwargs = {
+                    "input_ranges": effective_keep_ranges,
+                    "input_output_offsets": output_offsets,
+                    "input_audio_stream": select_audio_stream_index(video_path),
+                }
+
+            def render(overlays, *, use_direct: bool = True):
+                in_path = active_input_path if use_direct else ensure_source_clip()
+                extra_kw = direct_render_kwargs if use_direct else {}
                 return render_reframed_clip_ffmpeg(
-                    source_clip_path,
+                    in_path,
                     final_clip_path,
                     reframe_format,
                     subtitle_ass_path=burn_ass_path,
@@ -637,14 +769,23 @@ def create_optimized_clip(
                     vertical_plan=vertical_plan,
                     broll_overlays=overlays,
                     **({"max_short_side": max_short_side} if max_short_side else {}),
+                    **extra_kw,
                 )[0]
 
-            framed_ok = render(broll_overlays)
+            framed_ok = render(broll_overlays, use_direct=True)
             broll_applied = bool(broll_overlays) and framed_ok
+            if not framed_ok and direct_render_kwargs:
+                # Safety net: if a direct single-pass or fused multi-range render fails,
+                # materialize Pass 1 and retry on the legacy two-pass path.
+                logger.warning("Direct/fused render failed; retrying via two-pass intermediate clip")
+                framed_ok = render(broll_overlays, use_direct=False)
+                broll_applied = bool(broll_overlays) and framed_ok
             if not framed_ok and broll_overlays:
                 # Stock footage must never cost the user the clip itself.
                 logger.warning("Render with B-roll failed; rendering the clip without it")
-                framed_ok = render(None)
+                framed_ok = render(None, use_direct=not source_materialized)
+                if not framed_ok and direct_render_kwargs and not source_materialized:
+                    framed_ok = render(None, use_direct=False)
             if layout_report is not None:
                 layout_report["broll_applied"] = broll_applied
             if not framed_ok:
@@ -849,6 +990,11 @@ def _resolve_source_captions(
     plan_report: Dict[str, Any],
     vertical_plan: Optional[Tuple[str, str]],
     keep_ours: bool = False,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    ensure_source_clip=None,
+    inline_mask_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[Tuple[float, float]], str]:
     """Deal with text the source burns in: (band our captions must avoid, action taken).
 
@@ -861,6 +1007,7 @@ def _resolve_source_captions(
     from .media.source_captions import (
         analyze_source_captions,
         band_in_output,
+        build_mask_caption_filter,
         cropped_intervals,
         cut_intervals,
         detect_rendered_caption_band,
@@ -871,11 +1018,25 @@ def _resolve_source_captions(
     transcript_data = load_cached_transcript_data(video_path)
     offsets_kwargs = {"output_offsets": output_offsets} if output_offsets is not None else {}
     clip_words = get_words_for_keep_ranges(transcript_data, keep_ranges, **offsets_kwargs) if transcript_data else []
-    found = analyze_source_captions(source_clip_path, clip_words)
+    direct_mode = ensure_source_clip is not None
+    analyze_kwargs: Dict[str, Any] = {}
+    if direct_mode:
+        if len(keep_ranges) >= 2:
+            analyze_kwargs["keep_ranges"] = keep_ranges
+            if output_offsets is not None:
+                analyze_kwargs["output_offsets"] = output_offsets
+        elif clip_duration is not None:
+            analyze_kwargs["clip_start"] = clip_start
+            analyze_kwargs["clip_duration"] = clip_duration
+    found = (
+        analyze_source_captions(source_clip_path, clip_words, **analyze_kwargs)
+        if analyze_kwargs
+        else analyze_source_captions(source_clip_path, clip_words)
+    )
     if found is None:
         return None, "none"
     src_w, src_h = source_size
-    duration = ffprobe_duration(source_clip_path)
+    duration = float(clip_duration) if clip_duration is not None else ffprobe_duration(source_clip_path)
     kind = plan_report.get("kind") if reframe_format == "vertical" and vertical_plan is not None else None
     layout = {"kind": kind, "interview_segments": plan_report.get("interview_segments")}
     cropped = cropped_intervals(
@@ -889,11 +1050,26 @@ def _resolve_source_captions(
     if action == "mask":
         # A streamer's or a reactor's camera sits in this same frame: the paint goes around it, never over the face.
         cameras = [tuple(box) for box in plan_report.get("camera_boxes") or ()] if kind is not None else []
-        if mask_caption_band(source_clip_path, found, cropped or [],
-                             **({"exclude_boxes": cameras} if cameras else {})):
-            logger.info("Source captions painted out of the cropped shots; one caption layer remains")
-            return None, "mask"
-        action = "avoid"
+        if inline_mask_out is not None:
+            mask_graph = build_mask_caption_filter(
+                source_clip_path,
+                found,
+                cropped or [],
+                **({"exclude_boxes": cameras} if cameras else {}),
+                **analyze_kwargs,
+            )
+            if mask_graph is not None:
+                inline_mask_out["graph"] = mask_graph
+                logger.info("Source captions painted out inline during final render; one caption layer remains")
+                return None, "mask"
+            action = "avoid"
+        else:
+            mask_target = ensure_source_clip() if ensure_source_clip is not None else source_clip_path
+            if mask_caption_band(mask_target, found, cropped or [],
+                                 **({"exclude_boxes": cameras} if cameras else {})):
+                logger.info("Source captions painted out of the cropped shots; one caption layer remains")
+                return None, "mask"
+            action = "avoid"
     if action == "suppress":
         logger.info("Source already captions the speech; leaving generated captions off")
         return None, "suppress"
@@ -902,7 +1078,11 @@ def _resolve_source_captions(
         # Split, stacked and game layouts move the band: look at the composed picture.
         try:
             probe_filter, probe_mode = caption_probe_plan(source_clip_path, reframe_format, vertical_plan)
-            band = detect_rendered_caption_band(source_clip_path, probe_filter, probe_mode, duration)
+            band = (
+                detect_rendered_caption_band(source_clip_path, probe_filter, probe_mode, duration, **analyze_kwargs)
+                if analyze_kwargs
+                else detect_rendered_caption_band(source_clip_path, probe_filter, probe_mode, duration)
+            )
         except Exception as exc:  # noqa: BLE001 - fall back to the rows the source wrote in
             logger.warning("Could not locate the source captions in the composed picture: %s", exc)
         if band is None and kind not in {"gaming", "reaction", "interview", "stack", "overlap"}:

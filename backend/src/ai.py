@@ -46,7 +46,8 @@ TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS = 600
 ANALYSIS_WINDOW_SECONDS = 12 * 60
 ANALYSIS_WINDOW_OVERLAP_SECONDS = 2 * 60
 ANALYSIS_SINGLE_WINDOW_MAX_SECONDS = 15 * 60
-ANALYSIS_WINDOW_CONCURRENCY = 3
+ANALYSIS_WINDOW_CONCURRENCY = 10
+OLLAMA_WINDOW_CONCURRENCY = 2
 ANALYSIS_WINDOW_SEGMENT_TARGET = "3-5"
 # Wall-clock budget for all windows together. Each window additionally keeps
 # its own TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS budget once it starts running.
@@ -781,7 +782,7 @@ Rules:
 - Return valid JSON only, with a "clips" list holding one entry per clip."""
 
 CLIP_EDGE_TIMEOUT_SECONDS = 60
-CLIP_EDGE_CONCURRENCY = 4
+CLIP_EDGE_CONCURRENCY = 8
 
 _edge_agent: Optional[Agent[None, ClipEdgeReview]] = None
 _edge_agent_signature: Optional[tuple[str | None, ...]] = None
@@ -1807,7 +1808,12 @@ async def _analyze_transcript_windows(
 
     Raises the first window error only when no window produced an analysis.
     """
-    semaphore = asyncio.Semaphore(ANALYSIS_WINDOW_CONCURRENCY)
+    window_concurrency = (
+        OLLAMA_WINDOW_CONCURRENCY
+        if str(get_config().llm or "").strip().lower().startswith("ollama:")
+        else ANALYSIS_WINDOW_CONCURRENCY
+    )
+    semaphore = asyncio.Semaphore(window_concurrency)
 
     async def run_window(window: Dict[str, Any]) -> TranscriptAnalysis:
         async with semaphore:

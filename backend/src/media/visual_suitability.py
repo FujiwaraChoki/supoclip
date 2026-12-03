@@ -91,6 +91,7 @@ def sample_grey_frames(video_path: Path, start: float, end: float) -> List[np.nd
     width, height = STATIC_SAMPLE_WIDTH, STATIC_SAMPLE_HEIGHT
     command = [
         "ffmpeg", "-v", "error", "-nostdin",
+        "-threads", "2",
         "-ss", f"{max(0.0, start):.3f}", "-t", f"{duration:.3f}",
         "-i", str(video_path),
         "-an", "-sn",
@@ -107,6 +108,18 @@ def sample_grey_frames(video_path: Path, start: float, end: float) -> List[np.nd
     return list(np.frombuffer(raw, dtype=np.uint8).reshape(-1, height, width))
 
 
+def segment_static_analysis(
+    video_path: Path, ranges: Iterable[Tuple[float, float]]
+) -> Tuple[Optional[float], List[np.ndarray]]:
+    """Return (static_fraction, decoded_grey_frames) in one decode pass."""
+    frames: List[np.ndarray] = []
+    for start, end in ranges:
+        frames.extend(sample_grey_frames(video_path, float(start), float(end)))
+    if len(frames) < STATIC_MIN_SAMPLED_FRAMES:
+        return None, frames
+    return static_run_fraction(frames), frames
+
+
 def segment_static_fraction(
     video_path: Path, ranges: Iterable[Tuple[float, float]]
 ) -> Optional[float]:
@@ -115,12 +128,8 @@ def segment_static_fraction(
     Ranges are played back to back, so a picture held across a range boundary
     still counts as one run.
     """
-    frames: List[np.ndarray] = []
-    for start, end in ranges:
-        frames.extend(sample_grey_frames(video_path, float(start), float(end)))
-    if len(frames) < STATIC_MIN_SAMPLED_FRAMES:
-        return None
-    return static_run_fraction(frames)
+    fraction, _ = segment_static_analysis(video_path, ranges)
+    return fraction
 
 
 def is_visually_static(fraction: Optional[float]) -> bool:
@@ -141,9 +150,10 @@ def _decode_frame_bgr(video_path: Path, time: float) -> Optional[np.ndarray]:
     width = STATIC_FACE_FRAME_WIDTH
     command = [
         "ffmpeg", "-v", "error", "-nostdin",
+        "-threads", "2",
         "-ss", f"{max(0.0, time):.3f}", "-i", str(video_path),
         "-frames:v", "1", "-an", "-sn",
-        "-vf", f"scale={width}:-2", "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
+        "-vf", f"scale={width}:-2:flags=bilinear", "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
     ]
     result = subprocess.run(command, capture_output=True, timeout=60)
     if result.returncode != 0:
@@ -155,7 +165,11 @@ def _decode_frame_bgr(video_path: Path, time: float) -> Optional[np.ndarray]:
 
 
 def still_picture_shows_face(
-    video_path: Path, ranges: Sequence[Tuple[float, float]], detector=None
+    video_path: Path,
+    ranges: Sequence[Tuple[float, float]],
+    detector=None,
+    *,
+    frames: Optional[Sequence[np.ndarray]] = None,
 ) -> bool:
     """Whether the segment's held picture shows a face (a presenter, not a card).
 
@@ -164,9 +178,11 @@ def still_picture_shows_face(
     the segment.
     """
     ranges = [(float(start), float(end)) for start, end in ranges]
-    frames: List[np.ndarray] = []
-    for start, end in ranges:
-        frames.extend(sample_grey_frames(video_path, start, end))
+    if frames is None:
+        decoded: List[np.ndarray] = []
+        for start, end in ranges:
+            decoded.extend(sample_grey_frames(video_path, start, end))
+        frames = decoded
     if not frames:
         raise RuntimeError("no frames decoded")
     times = _sample_times(ranges)
@@ -218,11 +234,13 @@ def segment_shows_interruption_notice(video_path: Path, ranges: Sequence[Tuple[f
 
 
 def _segment_shows_interruption_notice(video_path: Path, ranges: Sequence[Tuple[float, float]]) -> bool:
-    """Read three picture samples locally; motion/zoom cannot disguise a notice.
+    """Read up to three picture samples locally; motion/zoom cannot disguise a notice.
 
-    A majority must contain an explicit interruption message. No model or
-    network is involved. Missing OCR or a failed sample keeps uncertain footage.
+    A majority must contain an explicit interruption message. Runs the first two
+    samples concurrently and short-circuits on 2/2 or 0/2, only decoding the
+    third sample on a 1-1 tie.
     """
+    from concurrent.futures import ThreadPoolExecutor
     import os
     import shutil
     import cv2
@@ -231,27 +249,42 @@ def _segment_shows_interruption_notice(video_path: Path, ranges: Sequence[Tuple[
     total = sum(max(0., end - start) for start, end in ranges)
     if binary is None or total <= 0 or not Path(video_path).is_file():
         return False
-    matches = 0
-    for fraction in (.15, .5, .85):
+    fractions = (.15, .5, .85)
+    ocr_env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
+
+    def _timestamp_for(fraction: float) -> Optional[float]:
         cursor, target = 0., total * fraction
         for start, end in ranges:
             if target < cursor + end - start:
-                timestamp = start + target - cursor
-                break
+                return start + target - cursor
             cursor += end - start
-        else:
-            continue
+        return None
+
+    def _check_sample(fraction: float) -> Optional[bool]:
+        timestamp = _timestamp_for(fraction)
+        if timestamp is None:
+            return None
         frame = _decode_frame_bgr(video_path, timestamp)
         if frame is None:
             return False
-        frame = cv2.resize(frame, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
-        ok, encoded = cv2.imencode(".png", frame)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray = cv2.resize(gray, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
+        ok, encoded = cv2.imencode(".bmp", gray)
         if not ok:
             return False
         result = subprocess.run([binary, "stdin", "stdout", "-l", "eng", "--psm", "11"],
                                 input=encoded.tobytes(), capture_output=True, timeout=10,
-                                env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+                                env=ocr_env)
         if result.returncode:
             return False
-        matches += is_interruption_notice(result.stdout.decode("utf-8", "replace"))
-    return matches >= 2
+        return is_interruption_notice(result.stdout.decode("utf-8", "replace"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_two = list(pool.map(_check_sample, fractions[:2]))
+    matches = sum(1 for r in first_two if r is True)
+    if matches >= 2:
+        return True
+    if matches == 0:
+        return False
+    third = _check_sample(fractions[2])
+    return matches + int(third is True) >= 2

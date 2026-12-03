@@ -47,8 +47,18 @@ _SONIOX_SPACED_CLOSING_PUNCT_RE = re.compile(
 )
 
 
+_DIRECT_AUDIO_EXTENSIONS = frozenset({".m4a", ".mp3", ".opus", ".ogg", ".aac", ".flac", ".wav"})
+_DIRECT_AUDIO_MAX_BYTES = 200 * 1024 * 1024
+
+
 def _prepare_audio_for_transcription(video_path: Path) -> Path:
-    """Extract a compact audio-only file for transcription."""
+    """Extract a compact audio-only file for transcription (or pass through compact audio)."""
+    if (
+        video_path.suffix.lower() in _DIRECT_AUDIO_EXTENSIONS
+        and video_path.exists()
+        and 0 < video_path.stat().st_size <= _DIRECT_AUDIO_MAX_BYTES
+    ):
+        return video_path
     audio_path = video_path.with_name(f"{video_path.stem}.transcription.mp3")
     if audio_path.exists() and audio_path.stat().st_size > 0:
         return audio_path

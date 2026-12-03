@@ -253,10 +253,16 @@ class Config:
         self.video_job_team_concurrency = max(
             1, self._get_int_env("VIDEO_JOB_TEAM_CONCURRENCY", 4)
         )
-        # How many clips of one task render concurrently on a worker. Keeping this
-        # modest (default 2) cuts per-task wait time without oversubscribing multi-job workers.
-        self.clip_render_concurrency = min(
-            8, max(1, self._get_int_env("CLIP_RENDER_CONCURRENCY", 2))
+        # How many clips of one task render concurrently on a worker. Auto-scales
+        # with available CPU cores (2–6) unless CLIP_RENDER_CONCURRENCY is explicitly set.
+        cpu_count = os.cpu_count() or 4
+        configured_clip_concurrency = self._get_int_env("CLIP_RENDER_CONCURRENCY", 0)
+        if configured_clip_concurrency > 0:
+            self.clip_render_concurrency = min(8, max(1, configured_clip_concurrency))
+        else:
+            self.clip_render_concurrency = min(6, max(2, cpu_count // 4))
+        self.ffmpeg_video_encoder = (
+            os.getenv("FFMPEG_VIDEO_ENCODER", "libx264").strip().lower() or "libx264"
         )
         self.video_job_defer_seconds = min(
             300, max(5, self._get_int_env("VIDEO_JOB_DEFER_SECONDS", 20))

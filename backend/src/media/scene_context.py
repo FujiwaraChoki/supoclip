@@ -142,7 +142,68 @@ class ContextAnalyzer:
 
     def __init__(self):
         self.previous: Optional[np.ndarray] = None
+        self.previous_flow: Optional[np.ndarray] = None
         self.histogram: Optional[np.ndarray] = None
+
+    @staticmethod
+    def _text_components_and_lines(
+        gray: np.ndarray,
+    ) -> tuple[list[tuple[float, float, int, int, int]], list[tuple[int, int, int, int]]]:
+        """Compute both text components and chained text lines in 2 threshold/CCL passes instead of 3."""
+        h, _ = gray.shape
+        components: list[tuple[float, float, int, int, int]] = []
+        letters: list[tuple[int, int, int, int]] = []
+        for pass_idx, image in enumerate((gray, 255 - gray)):
+            binary = cv2.adaptiveThreshold(
+                image, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 15, 9
+            )
+            if pass_idx == 0:
+                count, _, stats, centers = cv2.connectedComponentsWithStats(binary)
+            else:
+                count, _, stats, _ = cv2.connectedComponentsWithStats(binary)
+                centers = None
+            max_ch = h * 0.075
+            for i in range(1, count):
+                x, y, cw, ch, area = stats[i]
+                if ch > max_ch or cw <= 0 or ch < 3:
+                    continue
+                fill = area / max(1, cw * ch)
+                if not (0.15 <= fill <= 0.9):
+                    continue
+                if pass_idx == 0 and 1 <= cw <= ch * 1.5:
+                    cx, cy = centers[i]
+                    components.append((float(cx), float(cy), int(x), int(cw), int(ch)))
+                if ch >= 4 and cw <= ch * 3:
+                    letters.append((int(x), int(y), int(x + cw), int(y + ch)))
+        letters.sort()
+        parent = list(range(len(letters)))
+
+        def root(i: int) -> int:
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        for i, (x0, y0, x1, y1) in enumerate(letters):
+            ch = y1 - y0
+            for j in range(i + 1, len(letters)):
+                u0, v0, u1, v1 = letters[j]
+                if u0 - x1 > ch * 1.2:
+                    break
+                other = v1 - v0
+                if 0.6 * ch <= other <= ch / 0.6 and abs((v0 + v1) - (y0 + y1)) <= ch * 0.6:
+                    parent[root(j)] = root(i)
+        groups: dict[int, list[tuple[int, int, int, int]]] = {}
+        for i, box in enumerate(letters):
+            groups.setdefault(root(i), []).append(box)
+        lines = []
+        for boxes in groups.values():
+            x0 = min(b[0] for b in boxes)
+            x1 = max(b[2] for b in boxes)
+            heights = sorted(b[3] - b[1] for b in boxes)
+            if len(boxes) >= 4 and x1 - x0 >= heights[len(heights) // 2] * 4:
+                lines.append((x0, min(b[1] for b in boxes), x1, max(b[3] for b in boxes)))
+        return components, lines
 
     @staticmethod
     def _text_components(gray: np.ndarray) -> list[tuple[float, float, int, int, int]]:
@@ -276,14 +337,14 @@ class ContextAnalyzer:
         return best
 
     @staticmethod
-    def _detail_span(gray: np.ndarray) -> tuple[float, float]:
+    def _detail_span(gray: np.ndarray, edges: Optional[np.ndarray] = None) -> tuple[float, float]:
         """Leftmost/rightmost columns containing visible detail, as 0-1 fractions.
 
         Flat letterbox margins and empty slide backgrounds have no edges; any
         column with a couple of edge pixels (text, UI, objects) counts as content.
         """
         h, w = gray.shape
-        edges = cv2.Canny(gray, 50, 150)
+        edges = cv2.Canny(gray, 50, 150) if edges is None else edges.copy()
         edges[:, :2] = 0
         edges[:, w - 2:] = 0
         columns = np.convolve((edges > 0).sum(axis=0).astype(np.float32), np.ones(3) / 3, "same")
@@ -293,7 +354,12 @@ class ContextAnalyzer:
         return float(active[0]) / w, float(active[-1] + 1) / w
 
     @staticmethod
-    def _focus_center(frame: np.ndarray, gray: np.ndarray, crop_width: float) -> float:
+    def _focus_center(
+        frame: np.ndarray,
+        gray: np.ndarray,
+        crop_width: float,
+        edges: Optional[np.ndarray] = None,
+    ) -> float:
         """Centre of the crop-wide window that holds the subject of a shot without faces.
 
         Per column: edge pixels (what is in focus, what has texture) plus saturated colour (food, a product),
@@ -305,11 +371,12 @@ class ContextAnalyzer:
         window = int(round(crop_width))
         if window < 2 or window >= w:
             return 0.5
-        edges = (cv2.Canny(gray, 50, 150) > 0).sum(axis=0).astype(np.float32)
+        canny = cv2.Canny(gray, 50, 150) if edges is None else edges
+        edge_cols = (canny > 0).sum(axis=0).astype(np.float32)
         hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (0, 0), 2), cv2.COLOR_BGR2HSV).astype(np.float32)
         colour = hsv[..., 1] * hsv[..., 2] / 255.0
         colour = np.maximum(colour - float(np.median(colour)), 0).sum(axis=0)
-        score = edges / max(float(edges.mean()), 1e-6) + colour / max(float(colour.mean()), 1e-6)
+        score = edge_cols / max(float(edge_cols.mean()), 1e-6) + colour / max(float(colour.mean()), 1e-6)
         score *= 1 - FOCUS_CENTRE_BIAS * np.abs(np.arange(w) - (w - 1) / 2) / (w / 2)
         sums = np.convolve(score, np.ones(window, dtype=np.float32), "valid")
         peak = float(sums.max())
@@ -333,6 +400,19 @@ class ContextAnalyzer:
             span = (max(b[0] + b[2] for b in significant) - min(b[0] for b in significant)) / w
         left = int(np.clip(center * w - crop_width / 2, 0, w - crop_width))
         right = int(left + crop_width)
+        # Run optical flow + camera compensation at half resolution (<=240px wide)
+        # when the frame is >= 320px wide: 4x fewer pixels for LK/RANSAC/warp/blur
+        # while preserving normalized motion, quadrants, camera displacement, and cuts.
+        flow_scale = 0.5 if w >= 320 else 1.0
+        if flow_scale < 1.0:
+            fw_flow, fh_flow = max(2, int(round(w * flow_scale))), max(2, int(round(h * flow_scale)))
+            flow_gray = cv2.resize(gray, (fw_flow, fh_flow), interpolation=cv2.INTER_AREA)
+        else:
+            fw_flow, fh_flow = w, h
+            flow_gray = gray
+        flow_left = int(round(left * (fw_flow / float(w))))
+        flow_right = int(round(right * (fw_flow / float(w))))
+
         hist = cv2.calcHist([frame], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3)
         cv2.normalize(hist, hist)
         motion = outside = spread = camera = 0.0
@@ -340,78 +420,81 @@ class ContextAnalyzer:
         action_x = None
         delta = 0.0
         cut = False
-        if self.previous is not None:
-            prev = self.previous
-            delta = float(np.mean(cv2.absdiff(prev, gray)))
+        if self.previous is not None and self.previous_flow is not None:
+            prev_flow = self.previous_flow
+            delta = float(np.mean(cv2.absdiff(prev_flow, flow_gray)))
             hist_distance = cv2.compareHist(self.histogram, hist, cv2.HISTCMP_BHATTACHARYYA)
             cut = delta > 24 and hist_distance > 0.55
-            points = cv2.goodFeaturesToTrack(prev, maxCorners=160, qualityLevel=0.02, minDistance=10)
+            min_dist = max(4, int(round(10 * flow_scale)))
+            points = cv2.goodFeaturesToTrack(
+                prev_flow, maxCorners=120, qualityLevel=0.02, minDistance=min_dist
+            )
             transform = None
             if not cut and points is not None and len(points) >= 12:
-                moved, status, errors = cv2.calcOpticalFlowPyrLK(prev, gray, points, None)
+                moved, status, errors = cv2.calcOpticalFlowPyrLK(prev_flow, flow_gray, points, None)
                 if moved is not None and status is not None:
-                    back, back_status, _ = cv2.calcOpticalFlowPyrLK(gray, prev, moved, None)
+                    back, back_status, _ = cv2.calcOpticalFlowPyrLK(flow_gray, prev_flow, moved, None)
                     valid = status.ravel() == 1
                     if back is not None and back_status is not None:
                         valid &= back_status.ravel() == 1
-                        valid &= np.linalg.norm((back - points).reshape(-1, 2), axis=1) < 1.5
+                        valid &= np.linalg.norm((back - points).reshape(-1, 2), axis=1) < (1.5 * flow_scale + 0.5)
                     else:
                         valid[:] = False
                     if errors is not None:
                         valid &= errors.ravel() < 20
-                    # Reverse-angle edits often share the same colors. A large
-                    # image change plus collapsed correspondence detects these
-                    # without confusing an ordinary, trackable camera pan.
                     if delta > 24 and (hist_distance > 0.12 or delta > 40) and np.mean(valid) < 0.2:
                         cut = True
                     source, target = points[valid], moved[valid]
                     if not cut and len(source) >= 12:
                         candidate, inliers = cv2.estimateAffinePartial2D(
-                            source, target, method=cv2.RANSAC, ransacReprojThreshold=2.5)
+                            source, target, method=cv2.RANSAC,
+                            ransacReprojThreshold=max(1.25, 2.5 * flow_scale),
+                        )
                         if candidate is not None and inliers is not None and np.mean(inliers) >= 0.5:
                             scale = float(np.linalg.norm(candidate[:, 0]))
                             support = source[inliers.ravel() == 1].reshape(-1, 2)
-                            # A team of players moving together is not camera
-                            # motion. Demand support across the image height
-                            # and width before compensating for the transform.
                             coverage = np.ptp(support, axis=0)
-                            if 0.85 < scale < 1.18 and coverage[0] > w * 0.55 and coverage[1] > h * 0.55:
+                            if 0.85 < scale < 1.18 and coverage[0] > fw_flow * 0.55 and coverage[1] > fh_flow * 0.55:
                                 transform = candidate
-                                camera = float(np.linalg.norm(candidate[:, 2]) / w)
+                                camera = float(np.linalg.norm(candidate[:, 2]) / fw_flow)
             if not cut:
-                valid_pixels = np.ones_like(gray, dtype=np.uint8)
+                valid_pixels = np.ones_like(flow_gray, dtype=np.uint8)
                 if transform is not None:
-                    prev = cv2.warpAffine(prev, transform, (w, h))
-                    valid_pixels = cv2.warpAffine(valid_pixels, transform, (w, h))
-                # Low-frequency differences suppress codec noise and fine texture.
-                diff = cv2.absdiff(cv2.GaussianBlur(prev, (7, 7), 0),
-                                   cv2.GaussianBlur(gray, (7, 7), 0))
+                    prev_flow = cv2.warpAffine(prev_flow, transform, (fw_flow, fh_flow))
+                    valid_pixels = cv2.warpAffine(valid_pixels, transform, (fw_flow, fh_flow))
+                blur_k = (5, 5) if flow_scale < 1.0 else (7, 7)
+                diff = cv2.absdiff(cv2.GaussianBlur(prev_flow, blur_k, 0),
+                                   cv2.GaussianBlur(flow_gray, blur_k, 0))
                 active = ((diff > 22) & (valid_pixels > 0)).astype(np.float32)
-                active[:int(h * 0.08)] = 0  # scoreboards / broadcast overlays
-                active[int(h * 0.92):] = 0
+                active[:int(fh_flow * 0.08)] = 0  # scoreboards / broadcast overlays
+                active[int(fh_flow * 0.92):] = 0
                 quadrants = tuple(float(part.mean()) for row in np.array_split(active, 2)
                                   for part in np.array_split(row, 2, axis=1) if part.size)
                 motion = float(active.mean())
                 total = float(active.sum())
-                # Follow localized action in HUD-less inserts. Broad pans have no unique subject.
                 energy = active.sum(axis=0)
-                if motion >= COVER_MIN_MOTION and np.count_nonzero(energy > h * 0.035) < w * 0.5:
-                    action_x = float(np.dot(energy, np.arange(w)) / (max(total, 1) * w))
-                outside = float((active[:, :left].sum() + active[:, right:].sum()) / max(1, total))
+                if motion >= COVER_MIN_MOTION and np.count_nonzero(energy > fh_flow * 0.035) < fw_flow * 0.5:
+                    action_x = float(np.dot(energy, np.arange(fw_flow)) / (max(total, 1) * fw_flow))
+                outside = float((active[:, :flow_left].sum() + active[:, flow_right:].sum()) / max(1, total))
                 columns = np.array_split(active, 6, axis=1)
                 spread = sum(float(column.mean()) > 0.035 for column in columns) / 6
-        self.previous, self.histogram = gray, hist
-        components = self._text_components(gray)
-        # Text-line and detail extents only refine the layout. If they fail,
-        # fall back to "no cut text, full-width detail" (the previous behaviour)
-        # instead of discarding the whole clip analysis.
+        self.previous, self.previous_flow, self.histogram = gray, flow_gray, hist
+        components: list[tuple[float, float, int, int, int]] = []
         cut_lines, protect_left, protect_right = 0, 0.0, 1.0
         detail_left, detail_right = 0.0, 1.0
         block = 0
         focus = 0.5
         try:
-            focus = self._focus_center(frame, gray, crop_width)
-            lines = self._text_lines(gray)
+            if (
+                ContextAnalyzer._text_components is _DEFAULT_TEXT_COMPONENTS
+                and ContextAnalyzer._text_lines is _DEFAULT_TEXT_LINES
+            ):
+                components, lines = self._text_components_and_lines(gray)
+            else:
+                components = self._text_components(gray)
+                lines = self._text_lines(gray)
+            canny_edges = cv2.Canny(gray, 50, 150)
+            focus = self._focus_center(frame, gray, crop_width, edges=canny_edges)
             block = self._text_block(lines, w)
             margin = max(2, int(w * 0.005))
             cut_lines = sum(
@@ -422,7 +505,7 @@ class ContextAnalyzer:
             protected += [(b[0], b[0] + b[2]) for b in significant]
             protect_left = min((a for a, _ in protected), default=w / 2) / w
             protect_right = max((b for _, b in protected), default=w / 2) / w
-            detail_left, detail_right = self._detail_span(gray)
+            detail_left, detail_right = self._detail_span(gray, edges=canny_edges)
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("Text/detail measurement failed at %.2fs (%s); ignoring it", time, exc)
             cut_lines, protect_left, protect_right = 0, 0.0, 1.0
@@ -439,6 +522,10 @@ class ContextAnalyzer:
             face_bounds=(min(b[0] for b in significant) / w, max(b[0] + b[2] for b in significant) / w)
             if significant else None,
         )
+
+
+_DEFAULT_TEXT_COMPONENTS = ContextAnalyzer._text_components
+_DEFAULT_TEXT_LINES = ContextAnalyzer._text_lines
 
 
 def context_scene_cuts(samples: Sequence[SceneEvidence]) -> list[float]:

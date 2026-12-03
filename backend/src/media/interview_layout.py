@@ -1489,18 +1489,58 @@ def _reported(segment: Segment) -> Dict[str, Any]:
     }
 
 
-def frame_changes(input_path: Path) -> Tuple[List[float], np.ndarray]:
+def frame_changes(
+    input_path: Path,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Tuple[List[float], np.ndarray]:
     """Presentation time and a 64x36 grey thumbnail of every frame.
 
     One tiny full-rate decode; ``precise_cuts`` reads the edits from it.
     """
-    with tempfile.NamedTemporaryFile(suffix=".log") as log:
-        command = [
-            "ffmpeg", "-v", "info", "-nostdin", "-an", "-sn", "-i", str(input_path),
-            "-vf", f"scale={CUT_PROBE_W}:{CUT_PROBE_H},format=gray,showinfo",
-            # One output frame per decoded frame, so frames and times pair up.
-            "-fps_mode", "passthrough", "-f", "rawvideo", "-",
+    from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
+
+    vf_base = f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=area,format=gray,showinfo"
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(
+            input_path,
+            list(keep_ranges),
+            f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=area,format=gray",
+            list(output_offsets) if output_offsets is not None else None,
+        )
+        flt_args = [
+            "-filter_complex",
+            flt_args[1].replace("[aout]", ",showinfo[aout]"),
+            "-map",
+            "[aout]",
         ]
+        command = [
+            "ffmpeg", "-v", "info", "-nostdin", "-an", "-sn",
+            *in_args,
+            *flt_args,
+            "-fps_mode", "passthrough",
+            "-threads", str(resolve_ffmpeg_threads()),
+            "-f", "rawvideo", "-",
+        ]
+    else:
+        seek_args: List[str] = []
+        if clip_duration is not None:
+            seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+        command = [
+            "ffmpeg", "-v", "info", "-nostdin", "-an", "-sn",
+            "-threads", "2",
+            *seek_args,
+            "-i", str(input_path),
+            "-vf", vf_base,
+            # One output frame per decoded frame, so frames and times pair up.
+            "-fps_mode", "passthrough",
+            "-threads", str(resolve_ffmpeg_threads()),
+            "-f", "rawvideo", "-",
+        ]
+    with tempfile.NamedTemporaryFile(suffix=".log") as log:
         with open(log.name, "wb") as errors:
             proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=errors, timeout=300)
         if proc.returncode != 0:
@@ -1560,11 +1600,26 @@ def precise_cuts(
     return sorted(hard + soft)
 
 
-def dense_face_samples(input_path: Path) -> List[FaceFrame]:
+def dense_face_samples(
+    input_path: Path,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> List[FaceFrame]:
     """Face boxes of the whole clip at DENSE_FPS (one more small decode, faces only)."""
     from .reframing import analyze_vertical_clip
 
-    return list(analyze_vertical_clip(input_path, sample_fps=DENSE_FPS, analyze_context=False)[2])
+    kwargs: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        kwargs["keep_ranges"] = list(keep_ranges)
+        if output_offsets is not None:
+            kwargs["output_offsets"] = list(output_offsets)
+    elif clip_duration is not None:
+        kwargs["clip_start"] = clip_start
+        kwargs["clip_duration"] = clip_duration
+    return list(analyze_vertical_clip(input_path, sample_fps=DENSE_FPS, analyze_context=False, **kwargs)[2])
 
 
 def _on_exact_cuts(
@@ -1595,6 +1650,11 @@ def plan_solo_layout(
     scene_cuts: Sequence[float],
     face_samples: Sequence[FaceFrame],
     input_path: Optional[Path] = None,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Optional[Dict[str, Any]]:
     """The interview's tight ``single`` crop for one person on camera, or None.
 
@@ -1620,7 +1680,20 @@ def plan_solo_layout(
             return None
         return segments
 
-    segments = _on_exact_cuts(solo, scene_cuts, duration, input_path)
+    probe = (
+        (
+            lambda: frame_changes(
+                input_path,
+                clip_start=clip_start,
+                clip_duration=clip_duration,
+                keep_ranges=keep_ranges,
+                output_offsets=output_offsets,
+            )
+        )
+        if (input_path is not None and (clip_duration is not None or (keep_ranges and len(keep_ranges) >= 2)))
+        else None
+    )
+    segments = _on_exact_cuts(solo, scene_cuts, duration, input_path, probe)
     if segments is None:
         return None
     _pool_setups(segments, width)
@@ -1657,6 +1730,11 @@ def plan_interview_layout(
     context: Sequence[Any],
     input_path: Optional[Path] = None,
     read_words: Any = None,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Per-shot single/pair/fit plan, or None when the clip is not an interview.
 
@@ -1675,13 +1753,21 @@ def plan_interview_layout(
     crop_w, _ = compute_vertical_crop_dims(width, height)
 
     fine: Dict[str, Any] = {}
+    slice_kwargs: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kwargs["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kwargs["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kwargs["clip_start"] = clip_start
+        slice_kwargs["clip_duration"] = clip_duration
 
     def dense(start: float, end: float) -> List[FaceFrame]:
         if input_path is None or duration > DENSE_MAX_SECONDS:
             return []
         if "samples" not in fine:
             try:
-                fine["samples"] = dense_face_samples(input_path)
+                fine["samples"] = dense_face_samples(input_path, **slice_kwargs)
             except Exception as exc:
                 logger.warning("Fine face sampling failed (%s); switching on the coarse samples", exc)
                 fine["samples"] = []
@@ -1689,7 +1775,7 @@ def plan_interview_layout(
 
     def probe() -> Tuple[List[float], np.ndarray]:
         if "probe" not in fine:
-            fine["probe"] = frame_changes(input_path)
+            fine["probe"] = frame_changes(input_path, **slice_kwargs)
         return fine["probe"]
 
     def picture(t: float) -> Optional[np.ndarray]:
@@ -1714,7 +1800,23 @@ def plan_interview_layout(
             return None
         key = (round(start, 2), round(end, 2))
         if key not in seen:
-            seen[key] = probe_eye_ratios(input_path, start, end, boxes, width, height)
+            src_start, src_end = start, end
+            if keep_ranges and len(keep_ranges) >= 2:
+                from .source_captions import _clip_moment_to_source_time
+
+                src_start = _clip_moment_to_source_time(
+                    start, keep_ranges=keep_ranges, output_offsets=output_offsets
+                )
+                # Keep the facing probe inside the kept range containing src_start.
+                containing = next(
+                    ((r0, r1) for r0, r1 in keep_ranges if r0 - 1e-3 <= src_start <= r1 + 1e-3),
+                    keep_ranges[-1],
+                )
+                src_end = min(containing[1], src_start + max(0.0, end - start))
+            elif clip_duration is not None:
+                src_start = clip_start + start
+                src_end = clip_start + end
+            seen[key] = probe_eye_ratios(input_path, src_start, src_end, boxes, width, height)
         return seen[key]
 
     # Words of the content found so far. The plan is built twice (sampled cuts, then exact ones), so by the
