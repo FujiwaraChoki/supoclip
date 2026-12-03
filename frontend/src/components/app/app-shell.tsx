@@ -15,6 +15,7 @@ import { timeAgo, type GenerationSummary } from "@/lib/generations";
 import { useGenerations } from "@/lib/queries/generations";
 import { StatusBadge } from "@/components/app/status-badge";
 import { Announcements } from "@/components/announcements";
+import { MaintenanceBanner } from "@/components/app/maintenance-banner";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useAppTheme } from "@/components/theme-provider";
 import { availableWorkflows, useWorkflowsInfo } from "@/components/workflow-picker";
@@ -170,6 +171,7 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
             </button>
           </div>
         </header> : null}
+        {user && !immersive ? <MaintenanceBanner /> : null}
         {children}
       </div>
 

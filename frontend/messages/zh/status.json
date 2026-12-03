@@ -15,5 +15,14 @@
   },
   "lastUpdated": "最近更新：",
   "timezone": "（苏黎世）",
-  "back": "返回 SupoClip"
+  "back": "返回 SupoClip",
+  "maintenance": {
+    "heading": "计划维护",
+    "scheduled": "已计划",
+    "inProgress": "进行中",
+    "bannerLabel": "计划维护",
+    "scheduledFor": "计划维护：{range}（苏黎世时间）",
+    "activeUntil": "维护进行中，预计 {time} 结束（苏黎世时间）",
+    "viewStatus": "查看状态页面"
+  }
 }
