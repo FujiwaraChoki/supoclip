@@ -291,6 +291,7 @@ export default async function AdminPage({
         <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1">
           <Link href="/admin/feedback" className="text-sm font-medium text-brand underline-offset-4 hover:underline">{t("feedbackInbox")}</Link>
           <Link href="/admin/announcements" className="text-sm font-medium text-brand underline-offset-4 hover:underline">{t("manageAnnouncements")}</Link>
+          <Link href="/admin/maintenance" className="text-sm font-medium text-brand underline-offset-4 hover:underline">{t("manageMaintenance")}</Link>
         </div>
       </div>
 
