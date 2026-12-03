@@ -32,7 +32,7 @@ test("the app announces upcoming maintenance on desktop and mobile without cover
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(banner).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Mobile navigation" })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
   await page.screenshot({ animations: "disabled", path: "test-results/maintenance-app-mobile.png" });
 });
 
