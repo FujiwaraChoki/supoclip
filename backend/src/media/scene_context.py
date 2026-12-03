@@ -628,6 +628,11 @@ def _content_without_reading(shot: Sequence[SceneEvidence], reason: str) -> Opti
     return None
 
 
+def _shot_read_moments(start: float, end: float) -> List[float]:
+    span = end - start
+    return [start + span / 2] if span < 1.5 else [start + span * share for share in (0.2, 0.5, 0.8)]
+
+
 def content_reason(
     shot: Sequence[SceneEvidence], reason: str, start: float, end: float, x: float, crop_fraction: float,
     read_words: Optional[WordReader] = None, known: Optional[set] = None,
@@ -648,8 +653,9 @@ def content_reason(
         if close and reason != "screen_content_outside_crop":
             return None
         return _content_without_reading(shot, reason)
-    span = end - start
-    moments = [start + span / 2] if span < 1.5 else [start + span * share for share in (0.2, 0.5, 0.8)]
+    moments = _shot_read_moments(start, end)
+    if len(moments) > 1 and hasattr(read_words, "prefetch"):
+        read_words.prefetch(moments)
     reads = [read_words(moment) for moment in moments]
     if any(words is None for words in reads):
         if close and reason != "screen_content_outside_crop":
@@ -812,6 +818,19 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
     for again in (False, True):
         if again and not known:
             break
+        if read_words is not None and hasattr(read_words, "prefetch"):
+            pass_moments: List[float] = []
+            for entry in shots:
+                if (
+                    entry["content"]
+                    or not entry["shot"]
+                    or not (entry["risky"] or again)
+                    or not _may_hold_text(entry["shot"])
+                ):
+                    continue
+                pass_moments.extend(_shot_read_moments(entry["start"], entry["end"]))
+            if pass_moments:
+                read_words.prefetch(pass_moments)
         for entry in shots:
             if entry["content"] or not entry["shot"] or not (entry["risky"] or again):
                 continue
