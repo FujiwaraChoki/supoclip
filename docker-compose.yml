@@ -152,6 +152,7 @@ services:
       - ./backend/src:/app/src
       - uploads:/app/uploads
       - clips:/app/clips
+      - shared_transcripts:/shared-transcripts
       - ./backend/fonts:/app/fonts
       - ./backend/transitions:/app/transitions
       # Drop-in SFX and music beds (FX_LIBRARY_DIR); every render machine mounts the same library.
@@ -169,6 +170,8 @@ services:
       - DATABASE_MAX_OVERFLOW=5
       - DATABASE_POOL_TIMEOUT_SECONDS=10
       - TEMP_DIR=/app/uploads
+      # One transcript per YouTube video, shared by SupoClip and LongCut (src/shared_transcripts.py).
+      - SHARED_TRANSCRIPTS_DIR=/shared-transcripts
       - MEDIA_STORAGE=${MEDIA_STORAGE:-local}
       - MEDIA_S3_BUCKET=${MEDIA_S3_BUCKET:-}
       - MEDIA_S3_PREFIX=${MEDIA_S3_PREFIX:-media}
@@ -406,6 +409,7 @@ services:
       - ./backend/src:/app/src
       - uploads:/app/uploads
       - clips:/app/clips
+      - shared_transcripts:/shared-transcripts
       - ./backend/fonts:/app/fonts
       - ./backend/transitions:/app/transitions
       # Drop-in SFX and music beds (FX_LIBRARY_DIR); every render machine mounts the same library.
@@ -418,6 +422,7 @@ services:
       - POSTHOG_HOST=${POSTHOG_HOST:-https://eu.i.posthog.com}
       - DATABASE_URL=postgresql+asyncpg://supoclip:supoclip_password@postgres:5432/supoclip
       - TEMP_DIR=/app/uploads
+      - SHARED_TRANSCRIPTS_DIR=/shared-transcripts
       - MEDIA_STORAGE=${MEDIA_STORAGE:-local}
       - MEDIA_S3_BUCKET=${MEDIA_S3_BUCKET:-}
       - MEDIA_S3_PREFIX=${MEDIA_S3_PREFIX:-media}
@@ -696,6 +701,9 @@ services:
       - ./longcut/input:/in
       - ./longcut/output:/out
       - longcut_cache:/cache
+      # Transcripts shared with SupoClip, and SupoClip's own caches (read-only) for videos it transcribed.
+      - shared_transcripts:/shared-transcripts
+      - uploads:/app/uploads:ro
 
   # LongCut web panel at http://localhost:8077: the same CLI behind a form, with a job
   # queue, live progress and downloads. docker compose --profile longcut up -d longcut-web
@@ -796,6 +804,8 @@ volumes:
   vector_data:
     driver: local
   longcut_cache:
+    driver: local
+  shared_transcripts:
     driver: local
 
 networks:

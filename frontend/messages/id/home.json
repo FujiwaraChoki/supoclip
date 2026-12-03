@@ -150,6 +150,7 @@
     "short": "Pendek (15–30 dtk)",
     "medium": "Sedang (30–60 dtk)",
     "long": "Panjang (1–2 menit)",
+    "tiktok": "TikTok (1,5–2 mnt, bisa dimonetisasi)",
     "hint": "Target durasi sebelum jeda dan kata pengisi dihapus. Pilihan Anda disimpan sebagai default.",
     "saveError": "Gagal menyimpan default. Video ini tetap menggunakan pilihan Anda."
   },
@@ -209,6 +210,7 @@
       "short": "Pendek (30–60 dtk)",
       "medium": "Sedang (45–90 dtk)",
       "long": "Panjang (1,5–3 menit)",
+      "tiktok": "TikTok (1,5–2 mnt)",
       "hint": "Durasi tiap bagian sebelum jeda dan kata pengisi dihapus."
     },
     "recap": {
@@ -217,6 +219,7 @@
       "short": "Pendek (sekitar 45 dtk)",
       "medium": "Sedang (sekitar 75 dtk)",
       "long": "Panjang (sekitar 2 menit)",
+      "tiktok": "TikTok (sekitar 1:45)",
       "hint": "Total durasi ringkasan."
     },
     "trailer": {
@@ -225,6 +228,7 @@
       "short": "Pendek (sekitar 20 dtk)",
       "medium": "Sedang (sekitar 40 dtk)",
       "long": "Panjang (sekitar 1 menit)",
+      "tiktok": "TikTok (sekitar 1:45)",
       "hint": "Total durasi trailer."
     }
   },

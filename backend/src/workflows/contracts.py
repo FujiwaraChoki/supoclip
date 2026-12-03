@@ -87,7 +87,7 @@ class WorkflowOptions:
 class WorkflowSpec:
     workflow: str  # one of WORKFLOWS
     options: WorkflowOptions
-    clip_length: str  # auto|short|medium|long
+    clip_length: str  # auto|short|medium|long|tiktok
 
     @property
     def legacy(self) -> bool:

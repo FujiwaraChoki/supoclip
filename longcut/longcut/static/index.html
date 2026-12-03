@@ -47,6 +47,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 .count output { min-width: 84px; text-align: right; font-weight: 600; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; font-size: 14px; margin: 12px 0 0; cursor: pointer; }
 .check input { margin-top: 3px; accent-color: var(--accent); }
+.check { flex-wrap: wrap; } .check .hint { flex-basis: 100%; margin-left: 21px; margin-top: -4px; }
 details { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
 summary { cursor: pointer; color: var(--muted); font-size: 13.5px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line);
@@ -124,7 +125,21 @@ pre.log { background: var(--soft); border-radius: 8px; padding: 10px; font-size:
         <div class="bar" id="upbar" hidden style="margin-top:8px"><i style="width:0"></i></div>
         <label for="input_name">Ou use um que já está na pasta</label>
         <select id="input_name" name="input_name"><option value="">Nenhum arquivo ainda</option></select>
+        <label for="source_url">Link do vídeo original <span class="hint">· opcional, vai na descrição de cada corte</span></label>
+        <input id="source_url" name="source_url" type="url" placeholder="https://www.youtube.com/watch?v=...">
       </div>
+
+      <label for="channel">Canal ou podcast original <span class="hint">· no YouTube vem sozinho; em arquivos, preencha para o crédito</span></label>
+      <input id="channel" name="channel" type="text" placeholder="ex.: Flow Podcast">
+
+      <label for="license">Licença do vídeo original <span class="hint">· só Creative Commons aparece na descrição</span></label>
+      <select id="license" name="license">
+        <option value="auto">Detectar no YouTube</option>
+        <option value="cc">Creative Commons Atribuição (CC BY)</option>
+        <option value="none">Não informar</option>
+      </select>
+      <label class="check"><input type="checkbox" name="permission" id="permission"> Tenho permissão do dono do conteúdo <span class="hint">(podcast, entrevista)</span></label>
+      <input id="permission_text" name="permission_text" type="text" hidden placeholder="Frase opcional (em branco: Corte publicado com permissão de placeholder="Opcional. Padrão: Corte publicado com permissão de &lt;canal&gt;."lt;canalplaceholder="Opcional. Padrão: Corte publicado com permissão de &lt;canal&gt;."gt;.)">
 
       <label>Quantidade de cortes</label>
       <div class="count">
@@ -160,10 +175,30 @@ pre.log { background: var(--soft); border-radius: 8px; padding: 10px; font-size:
           </select></div>
       </div>
 
+      <label for="music">Música de terceiros <span class="hint">· para evitar Content ID</span></label>
+      <select id="music" name="music">
+        <option value="remove" selected>Evitar trechos de música e remover a música de fundo</option>
+        <option value="avoid">Só evitar trechos que são só música</option>
+        <option value="keep">Manter o áudio original</option>
+      </select>
+      <div class="hint" id="music-hint"></div>
+
+      <label class="check"><input type="checkbox" name="intro" checked> Abertura com o tema do vídeo <span class="hint">(uma frase na tela antes do corte, escrita pela IA)</span></label>
+      <label class="check"><input type="checkbox" name="cards" checked> Cartelas com o título de cada bloco <span class="hint">("1. O que é ética"... iguais aos capítulos da descrição e da legenda)</span></label>
       <label class="check"><input type="checkbox" name="subtitles"> Legenda embutida no vídeo <span class="hint">(o .srt é gerado sempre)</span></label>
 
       <label for="instructions">Instruções para a IA <span class="hint">· opcional</span></label>
       <textarea id="instructions" name="instructions" placeholder="Ex.: foque na análise do hardware, pule as perguntas do chat"></textarea>
+
+      <details>
+        <summary>Modelo de descrição e minhas redes</summary>
+        <label for="description_template">Modelo de descrição <span class="hint">· {resumo} {selecao} {credito} {link} {link_trecho} {canal} {licenca} {permissao} {direitos} {capitulos} {redes} {hashtags}. Uma linha com um campo vazio some sozinha.</span></label>
+        <textarea id="description_template" rows="12" style="font-family: ui-monospace, monospace; font-size: 12.5px"></textarea>
+        <div class="actions" style="margin-top:6px"><button type="button" class="btn small" id="template-reset">Voltar ao modelo padrão</button></div>
+        <label for="socials">Minhas redes <span class="hint">· uma por linha, entram em {redes}</span></label>
+        <textarea id="socials" rows="4" placeholder="Instagram: @seuperfil&#10;TikTok: @seuperfil"></textarea>
+        <div class="hint">Salvo automaticamente e usado em todos os próximos cortes.</div>
+      </details>
 
       <details>
         <summary>Opções avançadas</summary>
@@ -182,6 +217,8 @@ pre.log { background: var(--soft); border-radius: 8px; padding: 10px; font-size:
               <option>fast</option><option selected>medium</option><option>slow</option><option>slower</option><option>veryslow</option>
             </select></div>
         </div>
+        <label for="fallback_llm">Modelo reserva <span class="hint">· usado quando o principal fica ocupado (erro 503/429) mesmo depois de esperar. Vale para todos os trabalhos e avaliações.</span></label>
+        <input id="fallback_llm" type="text" placeholder="ex.: google:gemini-2.5-flash">
         <label class="check"><input type="checkbox" name="plan_only"> Só planejar <span class="hint">(escolhe os cortes e mostra títulos, sem renderizar)</span></label>
       </details>
 
@@ -271,8 +308,8 @@ drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); e.dataTr
 $("#form").onsubmit = async e => {
   e.preventDefault();
   const data = new FormData(e.target);
-  if (source === "url") data.set("input_name", ""); else data.set("url", "");
-  for (const k of ["subtitles", "plan_only"]) data.set(k, data.get(k) ? "1" : "");
+  if (source === "url") { data.set("input_name", ""); data.set("source_url", ""); } else data.set("url", "");
+  for (const k of ["subtitles", "plan_only", "cards", "intro", "permission"]) data.set(k, data.get(k) ? "1" : "");
   $("#submit").disabled = true; $("#error").textContent = "";
   try {
     const job = await api("/api/jobs", { method: "POST", body: data });
@@ -316,6 +353,13 @@ function cutCard(c) {
     <div class="meta">${clock(c.duration_seconds)} · trecho original ${esc(ranges)}</div>
     ${c.score ? scoreBlock(c.score) : ""}
     <div class="desc">${esc(c.description)}</div>
+    ${c.intro ? `<div class="reason">Abertura: “${esc(c.intro)}”</div>` : ""}
+    ${(c.cards || []).filter(k => /^\d+\. /.test(k.text)).length ? `<div class="reason">Cartelas: ${(c.cards || []).filter(k => /^\d+\. /.test(k.text)).map(k => esc(k.text)).join(" · ")}</div>` : ""}
+    ${c.music_removed ? `<div class="reason">🎵 Música de fundo removida (só a voz foi mantida).</div>` : ""}
+    ${(c.notes || []).filter(n => n.startsWith("still contains music")).map(n => `<div class="reason" style="color:var(--warn)">Atenção: ainda pode ter música em ${esc(n.replace("still contains music at ", ""))}.</div>`).join("")}
+    ${c.source_link ? `<div class="reason">Original: <a href="${esc(c.source_link)}" target="_blank" rel="noopener">${esc(c.source_link)}</a></div>` : ""}
+    ${c.credit ? `<div class="reason">Crédito: ${esc(c.credit)}</div>` : ""}
+    ${c.license ? `<div class="reason">Licença: ${esc(c.license)}</div>` : ""}
     ${c.reason ? `<div class="reason">Por que este trecho: ${esc(c.reason)}</div>` : ""}
     <div class="actions">
       <button class="btn small" data-copy="title">Copiar título</button>
@@ -340,8 +384,9 @@ async function showDetail(id) {
   if (j.status === "done" && allCuts.length && !evaluating)
     evalBtn = unscored ? `<button class="btn small" id="evaluate">Avaliar ${unscored === allCuts.length ? "cortes" : unscored + " sem nota"}</button>`
                        : `<button class="btn small" id="reevaluate">Reavaliar</button>`;
-  const evalNote = evaluating ? `<div class="stage" id="evalstage">${evalText(j)}</div>`
-    : evs === "failed" ? '<div class="error">A avaliação falhou. Veja o registro abaixo.</div>'
+  const leftover = evs === "done" && unscored ? `<div class="error">${unscored} ${unscored === 1 ? "corte ficou" : "cortes ficaram"} sem nota porque a IA não respondeu. Clique em "Avaliar" para tentar só ${unscored === 1 ? "esse" : "esses"}.</div>` : "";
+  const evalNote = leftover ? leftover : evaluating ? `<div class="stage" id="evalstage">${evalText(j)}</div>`
+    : evs === "failed" ? '<div class="error">A avaliação falhou. Veja o registro abaixo. Se a IA estava ocupada, tente de novo mais tarde ou defina um modelo reserva em "Opções avançadas".</div>'
     : evs === "interrupted" ? '<div class="error">A avaliação foi interrompida (o painel reiniciou). Clique em avaliar de novo.</div>' : "";
   const head = `<div class="detail-head"><h2>${esc(j.label)}</h2><div class="actions">
       ${live || evaluating ? `<button class="btn small" id="cancel">Cancelar</button>` :
@@ -377,7 +422,30 @@ async function showDetail(id) {
     log.textContent = [...(j.log || []), ...(j.eval_log?.length ? ["", "— Avaliação —", ...j.eval_log] : [])].join("\n") || "Ainda sem saída."; if (atEnd) log.scrollTop = log.scrollHeight; }
 }
 
+let defaultTemplate = "";
+api("/api/settings").then(r => {
+  $("#fallback_llm").value = r.fallback_llm || "";
+  $("#description_template").value = r.description_template || ""; $("#socials").value = r.socials || "";
+  defaultTemplate = r.default_template || "";
+}).catch(() => {});
+function saveSetting(field, value, done) {
+  const d = new FormData(); d.set(field, value);
+  return api("/api/settings", { method: "POST", body: d }).then(r => { toast("Salvo"); done && done(r); }).catch(err => toast(err.message));
+}
+$("#description_template").onchange = e => saveSetting("description_template", e.target.value, r => { e.target.value = r.description_template; });
+$("#socials").onchange = e => saveSetting("socials", e.target.value);
+$("#template-reset").onclick = () => { $("#description_template").value = defaultTemplate; saveSetting("description_template", defaultTemplate); };
+$("#fallback_llm").onchange = e => { const d = new FormData(); d.set("fallback_llm", e.target.value);
+  api("/api/settings", { method: "POST", body: d }).then(r => { e.target.value = r.fallback_llm; toast(r.fallback_llm ? "Modelo reserva salvo" : "Modelo reserva removido"); }).catch(err => toast(err.message)); };
 $("#rescan").onclick = () => api("/api/rescan", { method: "POST" }).then(r => { toast(r.added ? r.added + " encontrado(s)" : "Nenhum corte novo encontrado"); refresh(); });
+const MUSIC_HINT = {
+  remove: "Tira os trechos que são só música e, depois de renderizar, separa a voz e descarta a música de fundo. Demora mais (cerca do tamanho do corte no processador). Nenhum método garante 100% contra Content ID.",
+  avoid: "Mantém os cortes longe de trechos sem fala com som alto e de partes marcadas como música. Não pega música tocando por baixo da fala.",
+  keep: "O áudio fica como no original.",
+};
+$("#permission").onchange = e => { $("#permission_text").hidden = !e.target.checked; };
+const musicHint = () => { $("#music-hint").textContent = MUSIC_HINT[$("#music").value]; };
+$("#music").onchange = musicHint; musicHint();
 countOut(); loadInputs(); refresh();
 setInterval(refresh, 2500);
 </script>

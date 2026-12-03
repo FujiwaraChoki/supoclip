@@ -669,7 +669,7 @@ def main() -> int:
     parser.add_argument("--fixtures", default=",".join(DEFAULT_FIXTURES), help=f"comma list of {', '.join(FIXTURES)}")
     parser.add_argument("--all", action="store_true", help="every fixture")
     parser.add_argument("--workflows", default=",".join(WORKFLOW_NAMES))
-    parser.add_argument("--clip-length", default="auto", choices=("auto", "short", "medium", "long"))
+    parser.add_argument("--clip-length", default="auto", choices=("auto", "short", "medium", "long", "tiktok"))
     parser.add_argument("--parts", type=int, default=None, help="explicit series part count")
     parser.add_argument("--topic", default="", help="override every fixture's topic")
     parser.add_argument("--instructions", default="")

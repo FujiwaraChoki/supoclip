@@ -115,6 +115,8 @@ from ..media.upload_ingest import (
 )
 from ..media_storage import MediaStorage
 from ..source_range import SourceRange, cut_audio_range, private_link, segment_end_seconds, shift_segment
+from .. import shared_transcripts
+from ..media.transcription import cache_transcript_data, format_transcript_for_analysis
 from ..media.mp4_fragments import fragmented_mp4_duration
 from ..media.ffmpeg import (
     cap_video_short_side,
@@ -2434,12 +2436,50 @@ class VideoService:
                 and not (load_cached_transcript_data(video_path) or {}).get("words")
             )
             if not transcript or needs_word_timings:
-                transcript = await VideoService.generate_transcript(
-                    video_path,
-                    processing_mode=processing_mode,
-                    # YouTube's own captions cover the whole video, not the part.
-                    source_url=url if source_type == "youtube" and source_range is None else None,
+                # The same YouTube video clipped before (here or in LongCut): reuse its words,
+                # transcribing only the stretches nobody has yet (shared_transcripts.py).
+                shared_key = (
+                    shared_transcripts.video_key(url)
+                    if shared_transcripts.shared_dir() is not None and source_type == "youtube"
+                    and not (source_range is not None and source_range.live)
+                    else None
                 )
+                shared_need = shared_duration = None
+                if shared_key:
+                    if source_range is not None:
+                        shared_need = (float(source_range.start), float(source_range.end))
+                        shared_duration = source_range.source_duration
+                    else:
+                        shared_duration = file_duration or VideoService._get_file_duration(video_path)
+                        shared_need = (0.0, float(shared_duration)) if shared_duration else None
+                reused = None
+                if shared_need:
+                    speech_model = (
+                        getattr(runtime_config, "fast_mode_transcript_model", "best")
+                        if processing_mode == "fast"
+                        and getattr(runtime_config, "transcription_provider", "assemblyai") == "assemblyai"
+                        else "best"
+                    )
+                    reused = await run_in_thread(
+                        shared_transcripts.reuse_for_media, shared_key, video_path, shared_need,
+                        duration=shared_duration, speech_model=speech_model,
+                    )
+                if reused:
+                    await run_in_thread(cache_transcript_data, video_path, reused)
+                    transcript = "\n".join(format_transcript_for_analysis(reused))
+                    logger.info("Reused the shared transcript of %s", shared_key)
+                else:
+                    transcript = await VideoService.generate_transcript(
+                        video_path,
+                        processing_mode=processing_mode,
+                        # YouTube's own captions cover the whole video, not the part.
+                        source_url=url if source_type == "youtube" and source_range is None else None,
+                    )
+                    if shared_need:
+                        await run_in_thread(
+                            shared_transcripts.remember_media, shared_key, video_path, shared_need,
+                            duration=shared_duration,
+                        )
                 if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
                     # Never combine new word timings with an old clip plan.
                     await save_checkpoint({

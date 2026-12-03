@@ -150,6 +150,7 @@
     "short": "Short (15–30s)",
     "medium": "Medium (30–60s)",
     "long": "Long (1–2 min)",
+    "tiktok": "TikTok (1.5–2 min, monetizable)",
     "hint": "Target length before pause and filler removal. Your choice is saved as your default.",
     "saveError": "Could not save your default. This video will still use your choice."
   },
@@ -209,6 +210,7 @@
       "short": "Short (30–60s)",
       "medium": "Medium (45–90s)",
       "long": "Long (1.5–3 min)",
+      "tiktok": "TikTok (1.5–2 min)",
       "hint": "Length of each part before pause and filler removal."
     },
     "recap": {
@@ -217,6 +219,7 @@
       "short": "Short (about 45s)",
       "medium": "Medium (about 75s)",
       "long": "Long (about 2 min)",
+      "tiktok": "TikTok (about 1:45)",
       "hint": "Total length of the recap."
     },
     "trailer": {
@@ -225,6 +228,7 @@
       "short": "Short (about 20s)",
       "medium": "Medium (about 40s)",
       "long": "Long (about 1 min)",
+      "tiktok": "TikTok (about 1:45)",
       "hint": "Total length of the trailer."
     }
   },

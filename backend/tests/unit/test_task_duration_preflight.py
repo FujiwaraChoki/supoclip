@@ -305,7 +305,7 @@ async def test_upload_that_is_too_slow_to_read_is_not_called_unplayable(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("preset", ["auto", "short", "medium", "long"])
+@pytest.mark.parametrize("preset", ["auto", "short", "medium", "long", "tiktok"])
 async def test_clip_length_is_persisted_and_queued(monkeypatch, creation, preset):
     request, _, queue, _ = creation
     request.json.return_value["clip_length"] = preset

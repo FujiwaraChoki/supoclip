@@ -49,15 +49,20 @@ class ScoreOut(BaseModel):
 
 class CutOut(BaseModel):
     title: str = Field(description="YouTube title for this cut, at most 70 characters")
-    description: str = Field(description="YouTube description, 2-4 sentences, no hashtags")
+    description: str = Field(description="Two-sentence summary: who explains or discusses what, third person")
     ranges: list[RangeOut] = Field(description="Kept ranges in chronological order")
     chapters: list[ChapterOut] = Field(description="3-8 chapters; the first starts at the cut's first unit")
     thumbnail_unit: int = Field(description="Id of a unit inside the cut that makes a strong thumbnail moment")
+    hashtags: list[str] = Field(description="3-5 hashtags, the channel or podcast name first when known")
+    intro: str = Field(description="Opening on-screen text presenting the cut's theme, one sentence, at most 80 characters")
     reason: str = Field(description="One sentence on why this cut stands on its own")
     score: ScoreOut = Field(description="Honest evaluation of this cut as a standalone YouTube video")
 
 
 class PlanOut(BaseModel):
+    source_credit: str = Field(
+        description="One sentence crediting the original video (what it is, who speaks, where), from known facts only"
+    )
     cuts: list[CutOut]
 
 
@@ -75,7 +80,10 @@ class Cut:
     notes: list[str] = field(default_factory=list)
     # Model's evaluation: hook, retention, value, standalone, each 0-25 (see SCORE_PARTS).
     scores: dict[str, int] = field(default_factory=dict)
+    hashtags: list[str] = field(default_factory=list)
+    intro: str = ""
     verdict: str = ""
+    credit: str = ""  # the original video's credit line, the same for every cut of a plan
 
     @property
     def total_score(self) -> Optional[int]:
@@ -110,7 +118,10 @@ def from_model(output: PlanOut) -> list[Cut]:
             thumbnail_unit=cut.thumbnail_unit,
             reason=cut.reason.strip(),
             scores=_scores(cut.score),
+            hashtags=[t.strip() for t in cut.hashtags if t.strip()],
+            intro=" ".join(cut.intro.split())[:120],
             verdict=" ".join(cut.score.verdict.split()),
+            credit=" ".join(output.source_credit.split())[:300],
         )
         for cut in output.cuts
     ]

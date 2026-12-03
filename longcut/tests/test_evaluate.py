@@ -55,9 +55,30 @@ def test_evaluate_folder_scores_missing_cuts_only(tmp_path, monkeypatch):
         {"number": 3, "title": "Sem srt", "files": {"subtitles": "cut_03.srt"}},
     ]}
     (tmp_path / "plan.json").write_text(json.dumps(plan))
-    assert asyncio.run(evaluate.evaluate_folder(tmp_path)) == 1
+    assert asyncio.run(evaluate.evaluate_folder(tmp_path)) == (1, 0)
     saved = json.loads((tmp_path / "plan.json").read_text())["cuts"]
     assert saved[0]["score"] == {"total": 70, "hook": 25, "retention": 20, "value": 15, "standalone": 10, "verdict": "Bom começo."}
     assert saved[1]["score"] == {"total": 99} and "score" not in saved[2]
     assert "Title: Um" in agent.prompts[0] and "Length: 10.0 min" in agent.prompts[0]
-    assert asyncio.run(evaluate.evaluate_folder(tmp_path, force=True)) == 2
+    assert asyncio.run(evaluate.evaluate_folder(tmp_path, force=True)) == (2, 0)
+
+
+class OneFails(FakeAgent):
+    async def run(self, prompt):
+        if "Title: Um" in prompt:
+            raise RuntimeError("still busy")
+        return await super().run(prompt)
+
+
+def test_a_failing_cut_does_not_stop_the_others(tmp_path):
+    for n in (1, 2):
+        (tmp_path / f"cut_0{n}.srt").write_text(SRT)
+    plan = {"cuts": [{"number": n, "title": t, "files": {"subtitles": f"cut_0{n}.srt"}} for n, t in ((1, "Um"), (2, "Dois"))]}
+    (tmp_path / "plan.json").write_text(json.dumps(plan))
+    assert asyncio.run(evaluate.evaluate_folder(tmp_path, agent=OneFails())) == (1, 1)
+    saved = json.loads((tmp_path / "plan.json").read_text())["cuts"]
+    assert "score" not in saved[0] and saved[1]["score"]["total"] == 70
+    # Running again only retries the cut that is missing.
+    agent = FakeAgent()
+    assert asyncio.run(evaluate.evaluate_folder(tmp_path, agent=agent)) == (1, 0)
+    assert len(agent.prompts) == 1 and "Title: Um" in agent.prompts[0]

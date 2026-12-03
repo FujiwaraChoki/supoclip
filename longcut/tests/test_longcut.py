@@ -186,10 +186,10 @@ def test_auto_count_scales_with_length():
 def test_from_model_clamps_scores_and_sums_total():
     from longcut.plan import PlanOut
 
-    output = PlanOut.model_validate({"cuts": [{
+    output = PlanOut.model_validate({"source_credit": "", "cuts": [{
         "title": "T", "description": "D", "ranges": [{"first_unit": 1, "last_unit": 5}],
         "chapters": [{"unit": 1, "title": "Start"}], "thumbnail_unit": 2, "reason": "r",
-        "score": {"hook": 30, "retention": -4, "value": 18, "standalone": 20, "verdict": "  Strong   story. "},
+        "hashtags": [" Flow Podcast ", ""], "intro": "  Uma   abertura. ", "score": {"hook": 30, "retention": -4, "value": 18, "standalone": 20, "verdict": "  Strong   story. "},
     }]})
     (parsed,) = from_model(output)
     assert parsed.scores == {"hook": 25, "retention": 0, "value": 18, "standalone": 20}
@@ -212,3 +212,19 @@ def test_prompt_asks_for_the_evaluation():
     prompt = system_prompt(Window(300, 900, "continuous"), 3, None)
     for part in ("hook", "retention", "value", "standalone", "verdict"):
         assert part in prompt
+
+
+def test_summary_credits_the_original_video_in_the_description():
+    units = sentences(10)
+    segs = segments_for([(3, 6)], units, units[-1].end)
+    info = metadata.summary(1, cut([(3, 6)]), units, segs, total_duration(segs), {},
+                            source_link="https://youtu.be/Gd6aSyT2NqE", channel="Flow Podcast")
+    start = int(segs[0].start)
+    assert info["source_link"] == f"https://www.youtube.com/watch?v=Gd6aSyT2NqE&t={start}s"
+    assert "🎥 Vídeo original: https://youtu.be/Gd6aSyT2NqE\nCanal: Flow Podcast" in info["description"]
+    assert "Trecho selecionado a partir do vídeo original." in info["description"]
+    with_cc = metadata.summary(1, cut([(1, 2), (5, 6)]), units, segs, total_duration(segs), {},
+                               source_link="https://youtu.be/Gd6aSyT2NqE", license="Creative Commons Atribuição (CC BY)")
+    assert "Licença: Creative Commons Atribuição (CC BY)" in with_cc["description"]
+    assert "reorganizados por tema" in with_cc["description"] and "Todos os direitos" not in with_cc["description"]
+    assert metadata.summary(1, cut([(3, 6)]), units, segs, 1.0, {})["source_link"] is None

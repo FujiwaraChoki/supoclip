@@ -28,6 +28,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from . import MAX_CUT_MINUTES
+from .describe import DEFAULT_TEMPLATE, is_default
 
 IN_DIR = Path(os.getenv("LONGCUT_IN", "/in"))
 OUT_DIR = Path(os.getenv("LONGCUT_OUT", "/out"))
@@ -41,6 +42,8 @@ VIDEO_SUFFIXES = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".flv", ".ts"
 RESOLUTIONS = (720, 1080, 1440, 2160)
 FITS = ("blur", "pad", "crop")
 MODES = ("continuous", "stitched")
+MUSIC = ("remove", "avoid", "keep")
+LICENSES = ("auto", "cc", "none")
 PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow")
 MAX_COUNT = 10
 LOG_TAIL = 200
@@ -108,7 +111,31 @@ def build_options(form: dict[str, Any]) -> dict[str, Any]:
         "crf": crf,
         "preset": choice("preset", PRESETS, "medium"),
         "plan_only": str(form.get("plan_only") or "").lower() in {"1", "true", "on", "yes"},
+        "music": choice("music", MUSIC, "remove"),
+        "cards": _flag(form.get("cards"), True),
+        "intro": _flag(form.get("intro"), True),
+        "source_url": _link(form.get("source_url")),
+        "channel": text("channel", 120),
+        "license": choice("license", LICENSES, "auto"),
+        "permission": _flag(form.get("permission"), False),
+        "permission_text": text("permission_text", 300),
     }
+
+
+def _flag(value: Any, default: bool) -> bool:
+    """A checkbox: missing means the default, an empty or "0" value means off."""
+    if value is None:
+        return default
+    return str(value).strip().lower() in {"1", "true", "on", "yes"}
+
+
+def _link(value: Any) -> Optional[str]:
+    value = str(value or "").strip()
+    if not value:
+        return None
+    if not re.match(r"^https?://\S+$", value) or len(value) > 500:
+        raise ValueError("O link do vídeo original precisa começar com http:// ou https://")
+    return value
 
 
 def cli_args(source: str, options: dict[str, Any], out_dir: Path) -> list[str]:
@@ -133,6 +160,24 @@ def cli_args(source: str, options: dict[str, Any], out_dir: Path) -> list[str]:
         args += ["--language", options["language"]]
     if options["llm"]:
         args += ["--llm", options["llm"]]
+    if options.get("music"):
+        args += ["--music", options["music"]]
+    args += ["--cards", "on" if options.get("cards", True) else "off"]
+    args += ["--intro", "on" if options.get("intro", True) else "off"]
+    if options.get("source_url"):
+        args += ["--source-url", options["source_url"]]
+    if options.get("channel"):
+        args += ["--channel", options["channel"]]
+    if options.get("license") in {"cc", "none"}:
+        args += ["--license", options["license"]]
+    if options.get("permission"):
+        args += ["--permission", options.get("permission_text") or "auto"]
+    if options.get("description_template"):
+        args += ["--description-template", options["description_template"]]
+    if options.get("socials_file"):
+        args += ["--socials-file", options["socials_file"]]
+    if options.get("fallback_llm"):
+        args += ["--fallback-llm", options["fallback_llm"]]
     if options["plan_only"]:
         args.append("--plan-only")
     return args
@@ -156,6 +201,10 @@ def progress_from_log(lines: list[str]) -> dict[str, Any]:
             stage, percent = "Transcrição em cache", 25
         elif text.startswith("Transcribing"):
             stage, percent = "Transcrevendo (demora em vídeos longos)", 15
+        elif text.startswith("Looking for third-party music"):
+            stage, percent = "Procurando música de terceiros", 27
+        elif text.startswith("removing background music"):
+            stage = stage.split(" ·")[0] + " · removendo música de fundo (demora)"
         elif text.startswith("Choosing"):
             stage, percent = "A IA está escolhendo os cortes", 30
         elif (m := _STEP.match(text)):
@@ -179,6 +228,19 @@ class Jobs:
         self.process: Optional[asyncio.subprocess.Process] = None
         self.running: Optional[str] = None
         self.cancelled: set[str] = set()
+
+    # Panel-wide settings (the fallback model), kept next to the jobs.
+    def settings(self) -> dict[str, Any]:
+        try:
+            return json.loads((self.root / "settings.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def save_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
+        self.root.mkdir(parents=True, exist_ok=True)
+        merged = {**self.settings(), **settings}
+        (self.root / "settings.json").write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+        return merged
 
     def dir(self, job_id: str) -> Path:
         if not re.fullmatch(r"[0-9a-f]{12}", job_id):
@@ -381,7 +443,16 @@ class Jobs:
         folder = self.dir(job_id)
         out = folder / "out"
         out.mkdir(parents=True, exist_ok=True)
-        command = CLI_COMMAND + cli_args(job["source"], job["options"], out)
+        settings = self.settings()
+        options = {**job["options"], "fallback_llm": job["options"].get("fallback_llm") or settings.get("fallback_llm")}
+        # The description template and profiles as they are when the job starts.
+        if settings.get("description_template") and not is_default(settings["description_template"]):
+            (folder / "template.txt").write_text(settings["description_template"], encoding="utf-8")
+            options["description_template"] = str(folder / "template.txt")
+        if settings.get("socials"):
+            (folder / "socials.txt").write_text(settings["socials"], encoding="utf-8")
+            options["socials_file"] = str(folder / "socials.txt")
+        command = CLI_COMMAND + cli_args(job["source"], options, out)
         job.update(status="running", started=time.time())
         self.save(job)
         code = await self._spawn(job_id, command, folder / "log.txt")
@@ -434,6 +505,9 @@ class Jobs:
             command.append("--force")
         if (job.get("options") or {}).get("llm"):
             command += ["--llm", job["options"]["llm"]]
+        fallback = (job.get("options") or {}).get("fallback_llm") or self.settings().get("fallback_llm")
+        if fallback:
+            command += ["--fallback-llm", fallback]
         job["evaluation"] = {**evaluation, "status": "running", "started": time.time()}
         self.save(job)
         self.cancelled.discard("eval:" + job_id)
@@ -531,8 +605,45 @@ def create_app() -> FastAPI:
             "modes": MODES,
             "presets": PRESETS,
             "llm": os.getenv("LLM", ""),
+            "fallback_env": os.getenv("LONGCUT_FALLBACK_LLM", ""),
             "transcription": os.getenv("TRANSCRIPTION_PROVIDER", ""),
         }
+
+    def settings_view() -> dict[str, Any]:
+        saved = jobs.settings()
+        return {
+            "fallback_llm": saved.get("fallback_llm", ""),
+            "description_template": DEFAULT_TEMPLATE
+            if is_default(saved.get("description_template")) else saved["description_template"],
+            "socials": saved.get("socials", ""),
+            "default_template": DEFAULT_TEMPLATE,
+        }
+
+    @app.get("/api/settings")
+    async def get_settings() -> dict[str, Any]:
+        return settings_view()
+
+    @app.post("/api/settings")
+    async def set_settings(
+        fallback_llm: Optional[str] = Form(None),
+        description_template: Optional[str] = Form(None),
+        socials: Optional[str] = Form(None),
+    ) -> dict[str, Any]:
+        changes: dict[str, Any] = {}
+        if fallback_llm is not None:
+            value = " ".join(fallback_llm.split())[:120]
+            if value and ":" not in value:
+                raise HTTPException(400, "Use o formato provedor:modelo, por exemplo google:gemini-2.5-flash.")
+            changes["fallback_llm"] = value
+        if description_template is not None:
+            template = description_template.replace("\r\n", "\n").strip()[:5000]
+            if template and "{resumo}" not in template:
+                raise HTTPException(400, "O modelo precisa ter {resumo}, onde entra o resumo do corte.")
+            changes["description_template"] = "" if is_default(template) else template
+        if socials is not None:
+            changes["socials"] = socials.replace("\r\n", "\n").strip()[:2000]
+        jobs.save_settings(changes)
+        return settings_view()
 
     @app.get("/api/inputs")
     async def inputs() -> list[dict[str, Any]]:
@@ -574,6 +685,14 @@ def create_app() -> FastAPI:
         crf: str = Form("20"),
         preset: str = Form("medium"),
         plan_only: str = Form(""),
+        music: str = Form("remove"),
+        source_url: str = Form(""),
+        channel: str = Form(""),
+        cards: Optional[str] = Form(None),
+        intro: Optional[str] = Form(None),
+        license: str = Form("auto"),
+        permission: Optional[str] = Form(None),
+        permission_text: str = Form(""),
     ) -> JSONResponse:
         form = dict(locals())
         url, input_name = url.strip(), input_name.strip()

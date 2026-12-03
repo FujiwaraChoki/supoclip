@@ -23,7 +23,7 @@ def transcript(seconds=1800):
 
 
 @pytest.mark.parametrize("preset,minimum,maximum", [
-    ("auto", 15, 60), ("short", 15, 30), ("medium", 30, 60), ("long", 60, 120),
+    ("auto", 15, 60), ("short", 15, 30), ("medium", 30, 60), ("long", 60, 120), ("tiktok", 90, 120),
 ])
 def test_prompts_agree_on_requested_range(preset, minimum, maximum):
     system = ai.build_transcript_system_prompt(preset)
@@ -96,13 +96,13 @@ def test_every_preset_leaves_room_to_finish_a_sentence(preset):
 def test_analysis_cache_is_separate_for_every_preset():
     source_key = TaskService._build_cache_key("upload://talk.mp4", "video_url", "fast")
     keys = [TaskService._build_analysis_cache_key(source_key, preset)
-            for preset in ("auto", "short", "medium", "long")]
+            for preset in ("auto", "short", "medium", "long", "tiktok")]
     assert keys[0] == source_key
-    assert len(set(keys)) == 4
+    assert len(set(keys)) == 5
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("preset,expected_end", [("short", 30), ("medium", 60), ("long", 120)])
+@pytest.mark.parametrize("preset,expected_end", [("short", 30), ("medium", 60), ("long", 120), ("tiktok", 120)])
 async def test_single_and_batch_rendering_respect_caps(tmp_path, monkeypatch, preset, expected_end):
     source = tmp_path / "source.mp4"
     source.touch()

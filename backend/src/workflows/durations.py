@@ -79,12 +79,13 @@ _SERIES_PARTS: dict[str, tuple[float, float, float, float, float]] = {
     "short": (30, 35, 50, 60, 65),
     "medium": (45, 55, 80, 90, 95),
     "long": (90, 100, 150, 175, 180),
+    "tiktok": (90, 95, 112, 120, 125),
 }
-_RECAP_TARGETS: dict[str, float] = {"short": 45, "medium": 75, "long": 120}
+_RECAP_TARGETS: dict[str, float] = {"short": 45, "medium": 75, "long": 120, "tiktok": 105}
 # Auto recap target by source length: (source seconds up to, target).
 _RECAP_AUTO_TARGETS: tuple[tuple[float, float], ...] = ((600, 45), (1800, 60), (5400, 90))
 _RECAP_AUTO_LONGEST = 120.0
-_TRAILER_TARGETS: dict[str, float] = {"auto": 30, "short": 20, "medium": 40, "long": 60}
+_TRAILER_TARGETS: dict[str, float] = {"auto": 30, "short": 20, "medium": 40, "long": 60, "tiktok": 105}
 
 
 def _rounded(value: float) -> float:

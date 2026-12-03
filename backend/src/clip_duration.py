@@ -18,12 +18,14 @@ CLIP_DURATIONS = {
     "short": ClipDuration(15, 30, 18, 25),
     "medium": ClipDuration(30, 60, 35, 55),
     "long": ClipDuration(60, 120, 75, 110),
+    # Long enough to monetize on TikTok (1.5-2 min); the ideal leaves room to finish a sentence before 120 s.
+    "tiktok": ClipDuration(90, 120, 95, 112),
 }
 
 
 def validate_clip_length(value: Any) -> str:
     if not isinstance(value, str) or value not in CLIP_DURATIONS:
-        raise ValueError("clip_length must be auto, short, medium, or long")
+        raise ValueError("clip_length must be auto, short, medium, long, or tiktok")
     return value
 
 

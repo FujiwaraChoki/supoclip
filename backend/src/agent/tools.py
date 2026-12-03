@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 PLATFORMS = ("youtube", "tiktok", "instagram")
 WORKFLOWS = ("highlights", "series", "topic", "recap", "trailer")
-CLIP_LENGTHS = ("auto", "short", "medium", "long")
+CLIP_LENGTHS = ("auto", "short", "medium", "long", "tiktok")
 OUTPUT_FORMATS = ("vertical", "vertical_fit", "vertical_pan", "vertical_split", "original")
 MAX_RESULT_CHARS = 14000
 # Studio edits and the re-renders behind trims and restyles take longer than a lookup.
@@ -1255,7 +1255,7 @@ TOOLS: list[Tool] = [
         "takes several minutes. Workflows: highlights (best standalone clips, default), series (Part 1..N of one "
         "story), topic (every strong moment about `topic`), recap (one clip of the main points), trailer (one "
         "teaser that hides the payoff). clip_length: highlights/topic per clip auto 15-60s, short 15-30s, medium "
-        "30-60s, long 60-120s; series per part; recap/trailer total length. A stream that is live right now "
+        "30-60s, long 60-120s, tiktok 90-120s (long enough for TikTok monetization); series per part; recap/trailer total length. A stream that is live right now "
         "(Creator plan): live_minutes clips its newest part, keep_clipping keeps clipping until it ends; without "
         "either, a live link comes back saying it's live so you can ask which.",
         _schema(

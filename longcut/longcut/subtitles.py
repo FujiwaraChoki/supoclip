@@ -20,6 +20,7 @@ class Cue:
     start: float  # output seconds
     end: float
     lines: tuple[str, ...]
+    card: bool = False  # a title card's text: in the .srt, never burned in (the card already shows it)
 
 
 def _balance(words: Sequence[Word], no_space: bool, limit: int) -> tuple[str, ...]:
@@ -39,6 +40,10 @@ def build_cues(words: Sequence[Word], segments: Sequence[Segment], no_space: boo
     limit = MAX_LINE_CHARS_NO_SPACE if no_space else MAX_LINE_CHARS
     cues: list[Cue] = []
     for segment in segments:
+        if segment.card is not None:
+            cues.append(Cue(start=segment.offset + 0.2, end=segment.offset + segment.duration - 0.2,
+                            lines=(segment.card,), card=True))
+            continue
         inside = [w for w in words if w.start >= segment.start - 0.05 and w.end <= segment.end + 0.05]
         group: list[Word] = []
 
@@ -67,7 +72,7 @@ def build_cues(words: Sequence[Word], segments: Sequence[Segment], no_space: boo
     for index, cue in enumerate(cues):
         next_start = cues[index + 1].start if index + 1 < len(cues) else cue.end + MIN_CUE_SECONDS
         end = min(max(cue.end, cue.start + MIN_CUE_SECONDS), next_start - 0.04)
-        stretched.append(Cue(start=cue.start, end=max(end, cue.start + 0.2), lines=cue.lines))
+        stretched.append(Cue(start=cue.start, end=max(end, cue.start + 0.2), lines=cue.lines, card=cue.card))
     return stretched
 
 
@@ -122,5 +127,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         f"Dialogue: 0,{_ass_time(cue.start)},{_ass_time(cue.end)},Default,,0,0,0,,"
         + "\\N".join(_ass_escape(line) for line in cue.lines)
         for cue in cues
+        if not cue.card
     ]
     return header + "\n".join(events) + "\n"

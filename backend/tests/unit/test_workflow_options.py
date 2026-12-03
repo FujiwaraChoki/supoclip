@@ -523,7 +523,7 @@ def test_recap_budget(clip_length, source, target, shortened):
     assert budget.min <= budget.ideal_min <= target <= budget.ideal_max <= budget.max
 
 
-@pytest.mark.parametrize(("clip_length", "target"), [("auto", 30), ("short", 20), ("medium", 40), ("long", 60)])
+@pytest.mark.parametrize(("clip_length", "target"), [("auto", 30), ("short", 20), ("medium", 40), ("long", 60), ("tiktok", 105)])
 def test_trailer_budget(clip_length, target):
     budget = durations.trailer_budget(clip_length)
     assert (budget.target, budget.min, budget.max) == (target, round(0.67 * target, 1), round(1.1 * target, 1))
@@ -569,20 +569,20 @@ def test_workflows_info_matches_the_contract():
                 "available": True,
                 "min_source_seconds": 120,
                 "part_count": {"min": 2, "max": 10},
-                "lengths": {"auto": [45, 150], "short": [30, 60], "medium": [45, 90], "long": [90, 175]},
+                "lengths": {"auto": [45, 150], "short": [30, 60], "medium": [45, 90], "long": [90, 175], "tiktok": [90, 120]},
             },
             {"id": "topic", "available": True, "min_source_seconds": 60},
             {
                 "id": "recap",
                 "available": True,
                 "min_source_seconds": 180,
-                "lengths": {"auto": None, "short": 45, "medium": 75, "long": 120},
+                "lengths": {"auto": None, "short": 45, "medium": 75, "long": 120, "tiktok": 105},
             },
             {
                 "id": "trailer",
                 "available": True,
                 "min_source_seconds": 180,
-                "lengths": {"auto": 30, "short": 20, "medium": 40, "long": 60},
+                "lengths": {"auto": 30, "short": 20, "medium": 40, "long": 60, "tiktok": 105},
             },
         ],
         "topic_max_chars": 120,

@@ -64,6 +64,71 @@ def frame_filter(source_width: int, source_height: int, width: int, height: int,
     )
 
 
+CARD_FADE_SECONDS = 0.3
+CARD_WRAP_CHARS = 32
+INTRO_WRAP_CHARS = 42
+
+
+def wrap_card_text(text: str, limit: int = CARD_WRAP_CHARS) -> str:
+    """At most two balanced lines; titles are short, so a third is never needed in practice."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    words = text.split()
+    best, best_score = 1, None
+    for split in range(1, len(words)):
+        top, bottom = " ".join(words[:split]), " ".join(words[split:])
+        score = max(len(top), len(bottom))
+        if best_score is None or score < best_score:
+            best, best_score = split, score
+    return " ".join(words[:best]) + "\n" + " ".join(words[best:])
+
+
+def card_filter(
+    duration: float, height: int, text_files: Optional[Sequence[Path]], font: Optional[Path], intro: bool = False
+) -> str:
+    """The footage behind a card: blurred and darkened, the title centred, fading in and out. The opening card
+    carries a sentence, so its type is a little smaller."""
+    fade_out = max(0.0, duration - CARD_FADE_SECONDS)
+    parts = [
+        f"gblur=sigma={max(8, height // 40)}",
+        "eq=brightness=-0.12:saturation=0.6",
+        "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.45:t=fill",
+    ]
+    lines = list(text_files or [])
+    if lines:
+        size = max(24, round(height / (17 if intro else 13)))
+        step = round(size * 1.3)
+        top = f"(h-{step * len(lines)})/2"
+        for index, line in enumerate(lines):
+            # One drawtext per line, each centred on its own.
+            option = (
+                f"drawtext=textfile={_escape_filter_path(line)}:expansion=none:fontcolor=white:fontsize={size}"
+                f":borderw={max(2, size // 28)}:bordercolor=black@0.35"
+                f":x=(w-text_w)/2:y={top}+{index * step}+({step}-text_h)/2"
+            )
+            if font is not None:
+                option += f":fontfile={_escape_filter_path(font)}"
+            parts.append(option)
+    parts += [f"fade=t=in:st=0:d={CARD_FADE_SECONDS}", f"fade=t=out:st={fade_out:.3f}:d={CARD_FADE_SECONDS}"]
+    return ",".join(parts)
+
+
+def write_card_files(segments: Sequence[Segment], folder: Path, stem: str) -> dict[int, list[Path]]:
+    """One small text file per line of each card (drawtext reads text from files: no escaping to get wrong)."""
+    files: dict[int, list[Path]] = {}
+    for index, segment in enumerate(segments):
+        if segment.card is not None:
+            limit = INTRO_WRAP_CHARS if segment.chapter_unit is None else CARD_WRAP_CHARS
+            paths = []
+            for number, line in enumerate(wrap_card_text(segment.card, limit).split("\n")):
+                path = folder / f".{stem}_card{index}_{number}.txt"
+                path.write_text(line, encoding="utf-8")
+                paths.append(path)
+            files[index] = paths
+    return files
+
+
 def _escape_filter_path(path: Path) -> str:
     from src.media.ffmpeg import ffmpeg_escape_filter_path
 
@@ -83,25 +148,40 @@ def build_command(
     fonts_dir: Optional[Path] = None,
     crf: int = 20,
     preset: str = "medium",
+    card_files: Optional[dict[int, list[Path]]] = None,
+    card_font: Optional[Path] = None,
 ) -> list[str]:
+    """``card_files`` maps the index of each title-card segment to a text file with its title."""
     width, height = size
     command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
-    for segment in segments:
-        command += ["-ss", f"{segment.start:.3f}", "-t", f"{segment.duration:.3f}", "-i", str(source)]
-
+    inputs = 0
     chains: list[str] = []
     joined: list[str] = []
     stitched = len(segments) > 1
     for index, segment in enumerate(segments):
+        command += ["-ss", f"{segment.start:.3f}", "-t", f"{segment.duration:.3f}", "-i", str(source)]
+        video_in = inputs
+        inputs += 1
         frame = frame_filter(source_size[0], source_size[1], width, height, fit, tag=str(index))
-        chains.append(f"[{index}:v:0]{frame},format=yuv420p[v{index}]")
+        if segment.card is not None:
+            frame += "," + card_filter(
+                segment.duration, height, (card_files or {}).get(index), card_font, intro=segment.chapter_unit is None
+            )
+        chains.append(f"[{video_in}:v:0]{frame},format=yuv420p[v{index}]")
         joined.append(f"[v{index}]")
         if has_audio:
             audio = "aresample=48000:async=1,aformat=sample_rates=48000:channel_layouts=stereo"
+            if segment.card is not None:
+                # Silence under the card.
+                command += ["-f", "lavfi", "-t", f"{segment.duration:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+                audio_in = inputs
+                inputs += 1
+            else:
+                audio_in = video_in
             if stitched:
                 fade_out = max(0.0, segment.duration - JOIN_FADE_SECONDS)
                 audio += f",afade=t=in:d={JOIN_FADE_SECONDS},afade=t=out:st={fade_out:.3f}:d={JOIN_FADE_SECONDS}"
-            chains.append(f"[{index}:a:0]{audio}[a{index}]")
+            chains.append(f"[{audio_in}:a:0]{audio}[a{index}]")
             joined.append(f"[a{index}]")
 
     count = len(segments)

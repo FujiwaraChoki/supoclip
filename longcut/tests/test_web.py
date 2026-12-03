@@ -212,3 +212,71 @@ def test_evaluating_needs_a_finished_job(client):
     queued = client.post("/api/jobs", data={"url": "https://x.test/slow"}).json()
     assert client.post(f"/api/jobs/{queued['id']}/evaluate").status_code == 409
     client.post(f"/api/jobs/{queued['id']}/cancel")
+
+
+def test_fallback_setting_is_saved_and_passed_to_jobs(client, tmp_path):
+    assert client.get("/api/settings").json()["fallback_llm"] == ""
+    assert client.post("/api/settings", data={"fallback_llm": "semdoispontos"}).status_code == 400
+    saved = client.post("/api/settings", data={"fallback_llm": "google:gemini-2.5-flash"}).json()
+    assert saved["fallback_llm"] == "google:gemini-2.5-flash"
+    job = wait(client, client.post("/api/jobs", data={"url": "https://x.test/fail"}).json()["id"])
+    assert job["status"] == "failed"
+
+
+def test_cli_args_pass_the_fallback():
+    from longcut.web import build_options, cli_args
+
+    args = cli_args("x", {**build_options({}), "fallback_llm": "google:y"}, Path("/o"))
+    assert args[args.index("--fallback-llm") + 1] == "google:y"
+
+
+def test_music_and_source_link_options():
+    from longcut.web import build_options, cli_args
+
+    options = build_options({"music": "avoid", "source_url": "https://youtu.be/abc"})
+    args = cli_args("/in/a.mp4", options, Path("/o"))
+    assert args[args.index("--music") + 1] == "avoid"
+    assert args[args.index("--source-url") + 1] == "https://youtu.be/abc"
+    assert build_options({})["music"] == "remove"
+    for bad in ({"music": "loud"}, {"source_url": "javascript:alert(1)"}):
+        with pytest.raises(ValueError):
+            build_options(bad)
+
+
+def test_template_and_socials_are_saved_and_handed_to_jobs(client, tmp_path):
+    from longcut.describe import DEFAULT_TEMPLATE
+
+    settings = client.get("/api/settings").json()
+    assert settings["description_template"] == DEFAULT_TEMPLATE and settings["socials"] == ""
+    assert client.post("/api/settings", data={"description_template": "sem resumo"}).status_code == 400
+    saved = client.post("/api/settings", data={"description_template": "{resumo}\n\n{link}",
+                                               "socials": "Instagram: @eu"}).json()
+    assert saved["description_template"] == "{resumo}\n\n{link}" and saved["socials"] == "Instagram: @eu"
+    assert client.get("/api/settings").json()["fallback_llm"] == ""  # untouched
+    job = wait(client, client.post("/api/jobs", data={"url": "https://x.test/fail", "channel": "Flow"}).json()["id"])
+    folder = tmp_path / "out" / "jobs" / job["id"]
+    assert (folder / "template.txt").read_text() == "{resumo}\n\n{link}"
+    assert (folder / "socials.txt").read_text() == "Instagram: @eu"
+    assert job["options"]["channel"] == "Flow"
+
+
+def test_cards_and_intro_options():
+    from longcut.web import build_options, cli_args
+
+    on = cli_args("x", build_options({}), Path("/o"))
+    assert on[on.index("--cards") + 1] == "on" and on[on.index("--intro") + 1] == "on"
+    off = cli_args("x", build_options({"cards": "", "intro": "0"}), Path("/o"))
+    assert off[off.index("--cards") + 1] == "off" and off[off.index("--intro") + 1] == "off"
+
+
+def test_cli_args_pass_license_and_permission():
+    from longcut.web import build_options, cli_args
+
+    plain = cli_args("x", build_options({}), Path("/o"))
+    assert "--license" not in plain and "--permission" not in plain
+    args = cli_args("x", build_options({"license": "cc", "permission": "1"}), Path("/o"))
+    assert args[args.index("--license") + 1] == "cc" and args[args.index("--permission") + 1] == "auto"
+    custom = cli_args("x", build_options({"permission": "on", "permission_text": "Publicado com autorização."}), Path("/o"))
+    assert custom[custom.index("--permission") + 1] == "Publicado com autorização."
+    with pytest.raises(ValueError):
+        build_options({"license": "gpl"})

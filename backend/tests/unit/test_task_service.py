@@ -929,7 +929,7 @@ async def test_worker_does_not_process_uncharged_over_limit_task(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("preset,cap", [("short", 30), ("medium", 60), ("long", 120)])
+@pytest.mark.parametrize("preset,cap", [("short", 30), ("medium", 60), ("long", 120), ("tiktok", 120)])
 async def test_task_applies_the_same_length_to_selection_cache_and_render(preset, cap):
     service = build_task_service()
     await service.process_task(
