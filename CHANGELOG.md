@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-03
 
+- **New:** Planned maintenance is announced ahead of time. From two days before a scheduled window, a banner on every page of the app says when SupoClip will be briefly unavailable (in Zurich time), and says so again while the maintenance is running. The status page lists upcoming and running maintenance too. ([#643](https://github.com/FujiwaraChoki/supoclip/pull/643))
 - **Improved:** Clip generation starts and finishes faster on YouTube links, streams, and high-resolution uploads. Selected video sections now download only the clips you need (fetching backups only if a static slate is skipped), assemble slices in parallel, read on-screen text in parallel during vertical framing, and scale down 4K or high-frame-rate uploads while transcription is already running. ([#640](https://github.com/FujiwaraChoki/supoclip/pull/640))
 
 ## 2026-12-02
