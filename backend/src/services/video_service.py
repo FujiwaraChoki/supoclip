@@ -869,6 +869,7 @@ class VideoService:
         segments: List[Dict[str, Any]],
         *,
         allow_all_static: bool = True,
+        status_out: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Leave out segments whose picture is one still frame (slate, card, black).
 
@@ -913,6 +914,8 @@ class VideoService:
             fractions.append(fraction)
             static.append(is_static)
 
+        if status_out is not None:
+            status_out["any_notice"] = any(notices)
         if not any(static):
             return segments
         if allow_all_static and all(static) and not any(notices):
@@ -2746,17 +2749,32 @@ class VideoService:
                         lazy_reserve_segments = []
 
                     if lazy_reserve_segments and section_materialized and section_audio_path is not None:
+                        drop_fn = VideoService._drop_static_segments
+                        drop_params = inspect.signature(drop_fn).parameters
+                        accepts_allow_all = "allow_all_static" in drop_params
+                        accepts_status = "status_out" in drop_params
+                        any_notice = False
+                        primary_video_path = video_path
+
+                        primary_status: Dict[str, Any] = {}
                         try:
+                            primary_kwargs: Dict[str, Any] = {}
+                            if accepts_allow_all:
+                                # Defer the whole-source-static fallback until reserve
+                                # candidates have also been inspected.
+                                primary_kwargs["allow_all_static"] = False
+                            if accepts_status:
+                                primary_kwargs["status_out"] = primary_status
                             kept = await run_in_thread(
-                                VideoService._drop_static_segments, video_path, primary_segments
+                                drop_fn, video_path, primary_segments, **primary_kwargs
                             )
+                            any_notice = bool(primary_status.get("any_notice"))
                         except Exception:
                             logger.exception("Visual suitability check failed; keeping primary segments")
                             kept = list(primary_segments)
 
                         remaining_reserve = list(lazy_reserve_segments)
-                        drop_fn = VideoService._drop_static_segments
-                        accepts_allow_all = "allow_all_static" in inspect.signature(drop_fn).parameters
+                        backfilled = False
                         while len(kept) < target_clip_limit and remaining_reserve:
                             if should_cancel and await should_cancel():
                                 raise Exception("Task cancelled")
@@ -2780,20 +2798,54 @@ class VideoService:
                                     len(kept),
                                 )
                                 break
-                            if next_video_path != video_path and source_type == "youtube" and video_id:
+                            backfilled = True
+                            if (
+                                next_video_path != video_path
+                                and video_path != primary_video_path
+                                and source_type == "youtube"
+                                and video_id
+                            ):
                                 await run_in_thread(cleanup_downloaded_files, video_id, source_path=video_path)
                             video_path = next_video_path
+                            batch_status: Dict[str, Any] = {}
                             try:
-                                if accepts_allow_all and kept:
-                                    batch_kept = await run_in_thread(
-                                        drop_fn, video_path, batch, allow_all_static=False
-                                    )
-                                else:
-                                    batch_kept = await run_in_thread(drop_fn, video_path, batch)
+                                batch_kwargs: Dict[str, Any] = {}
+                                if accepts_allow_all:
+                                    batch_kwargs["allow_all_static"] = False
+                                if accepts_status:
+                                    batch_kwargs["status_out"] = batch_status
+                                batch_kept = await run_in_thread(
+                                    drop_fn, video_path, batch, **batch_kwargs
+                                )
+                                any_notice = any_notice or bool(batch_status.get("any_notice"))
                             except Exception:
                                 logger.exception("Visual suitability check failed on reserve; keeping batch")
                                 batch_kept = batch
                             kept.extend(batch_kept)
+
+                        if not kept and not any_notice and accepts_allow_all:
+                            logger.warning(
+                                "Every selected segment shows a still picture; keeping them all "
+                                "because the whole source looks static"
+                            )
+                            kept = list(primary_segments)
+                            if video_path != primary_video_path:
+                                if source_type == "youtube" and video_id:
+                                    await run_in_thread(cleanup_downloaded_files, video_id, source_path=video_path)
+                                video_path = primary_video_path
+                            elif backfilled:
+                                # Stream section downloads overwrite the same file in place;
+                                # re-materialize primary segments so the file matches kept.
+                                try:
+                                    video_path = await _materialize_section_source(
+                                        primary_segments, section_audio_path
+                                    )
+                                    video_path = await VideoService.prepare_source(video_path)
+                                except Exception:
+                                    logger.warning("Could not restore primary stream sections for static source")
+                        elif primary_video_path != video_path and source_type == "youtube" and video_id:
+                            await run_in_thread(cleanup_downloaded_files, video_id, source_path=primary_video_path)
+
                         segments_json = kept
                     else:
                         try:

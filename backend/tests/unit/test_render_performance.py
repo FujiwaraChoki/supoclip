@@ -425,10 +425,145 @@ async def test_lazy_reserve_backfills_only_dropped_segments_and_rejects_static_r
         ["00:40", "02:00"],
         ["00:40", "03:00"],
     ]
-    assert allow_all_flags == [True, False, False]
+    assert allow_all_flags == [False, False, False]
     assert [s["start_time"] for s in result["segments_to_render"]] == ["00:40", "03:00"]
     assert Path(result["video_path"]).parent.name == "run3"
-    assert [p.parent.name for p in cleaned_paths] == ["run1", "run2"]
+    assert sorted(p.parent.name for p in cleaned_paths) == ["run1", "run2"]
+
+
+@pytest.mark.asyncio
+async def test_lazy_reserve_replaces_all_static_primary_when_reserve_has_motion(monkeypatch, tmp_path):
+    """With clip_limit=1, a plain static primary is replaced if a reserve clip has moving footage."""
+    import json
+    from types import SimpleNamespace
+    from src.services import video_service as vs_mod
+    from src.youtube_source import build_time_map, save_time_map
+
+    audio = tmp_path / "audio.m4a"
+    audio.write_bytes(b"audio")
+    audio.with_suffix(".transcript_cache.json").write_text(
+        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+    )
+
+    monkeypatch.setattr(vs_mod, "get_config", lambda: SimpleNamespace(
+        max_video_duration=5400, clip_duration=30, max_clips=1, fast_mode_max_clips=1,
+        youtube_download_max_bytes=2_000_000_000, youtube_proxy_url="http://proxy.example",
+        monetization_enabled=False, transcription_provider="assemblyai",
+    ))
+    monkeypatch.setattr(vs_mod, "async_get_youtube_video_info", AsyncMock(return_value={"duration": 600}))
+    monkeypatch.setattr(vs_mod, "cached_full_media", lambda *_a, **_kw: None)
+    monkeypatch.setattr(vs_mod, "proxy_configured", lambda *_a, **_kw: True)
+    monkeypatch.setattr(vs_mod, "download_analysis_source", lambda *_a, **_kw: (audio, True))
+    monkeypatch.setattr(vs_mod.VideoService, "_get_file_duration", staticmethod(lambda _: 600))
+    monkeypatch.setattr(vs_mod.VideoService, "prepare_source", AsyncMock(side_effect=lambda p: p))
+    monkeypatch.setattr(vs_mod.VideoService, "_refine_segment_openings", staticmethod(lambda s, *_: s))
+    monkeypatch.setattr(vs_mod.VideoService, "_review_segment_edges", AsyncMock(side_effect=lambda s, *_: s))
+    monkeypatch.setattr(vs_mod, "persist_cache_sidecar", lambda *_: None)
+    monkeypatch.setattr(vs_mod.MediaStorage, "save_source_metadata", lambda *_a, **_kw: None)
+
+    materialized_calls: list[list[str]] = []
+
+    def fake_materialize(_url, _vid, segments, **_kwargs):
+        idx = len(materialized_calls) + 1
+        materialized_calls.append([seg["start_time"] for seg in segments])
+        out = tmp_path / "youtube-work" / f"run{idx}" / "render.mp4"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"render")
+        save_time_map(out, build_time_map([(float(i * 40), float(i * 40 + 30)) for i in range(len(segments))]))
+        return out
+
+    monkeypatch.setattr(vs_mod, "materialize_clip_source", fake_materialize)
+    monkeypatch.setattr(vs_mod, "cleanup_downloaded_files", lambda *_a, **_kw: None)
+    # Clip 00:00 is static without notice; reserve 01:00 has motion.
+    monkeypatch.setattr(vs_mod, "local_ranges_for", lambda _p, ranges: ranges)
+    monkeypatch.setattr(vs_mod, "segment_static_fraction", lambda _p, ranges: 1.0 if ranges[0][0] == 0.0 else 0.0)
+    monkeypatch.setattr(vs_mod, "segment_shows_interruption_notice", lambda *_a: False)
+    monkeypatch.setattr(vs_mod, "still_picture_shows_face", lambda *_a: False)
+
+    candidates = [
+        {"start_time": "00:00", "end_time": "00:30", "text": "static card"},
+        {"start_time": "01:00", "end_time": "01:30", "text": "moving clip"},
+    ]
+    result = await vs_mod.VideoService.process_video_complete(
+        "https://www.youtube.com/watch?v=abcdefghijk",
+        "youtube",
+        processing_mode="fast",
+        cached_transcript="Existing transcript",
+        cached_analysis_json=json.dumps({"most_relevant_segments": candidates}),
+    )
+
+    assert materialized_calls == [["00:00"], ["01:00"]]
+    assert [s["start_time"] for s in result["segments_to_render"]] == ["01:00"]
+    assert Path(result["video_path"]).parent.name == "run2"
+
+
+@pytest.mark.asyncio
+async def test_lazy_reserve_keeps_primary_for_static_podcast_when_all_reserves_are_static(monkeypatch, tmp_path):
+    """When primary and every reserve are plain still frames (audio podcast), fall back to keeping primary."""
+    import json
+    from types import SimpleNamespace
+    from src.services import video_service as vs_mod
+    from src.youtube_source import build_time_map, save_time_map
+
+    audio = tmp_path / "audio.m4a"
+    audio.write_bytes(b"audio")
+    audio.with_suffix(".transcript_cache.json").write_text(
+        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+    )
+
+    monkeypatch.setattr(vs_mod, "get_config", lambda: SimpleNamespace(
+        max_video_duration=5400, clip_duration=30, max_clips=1, fast_mode_max_clips=1,
+        youtube_download_max_bytes=2_000_000_000, youtube_proxy_url="http://proxy.example",
+        monetization_enabled=False, transcription_provider="assemblyai",
+    ))
+    monkeypatch.setattr(vs_mod, "async_get_youtube_video_info", AsyncMock(return_value={"duration": 600}))
+    monkeypatch.setattr(vs_mod, "cached_full_media", lambda *_a, **_kw: None)
+    monkeypatch.setattr(vs_mod, "proxy_configured", lambda *_a, **_kw: True)
+    monkeypatch.setattr(vs_mod, "download_analysis_source", lambda *_a, **_kw: (audio, True))
+    monkeypatch.setattr(vs_mod.VideoService, "_get_file_duration", staticmethod(lambda _: 600))
+    monkeypatch.setattr(vs_mod.VideoService, "prepare_source", AsyncMock(side_effect=lambda p: p))
+    monkeypatch.setattr(vs_mod.VideoService, "_refine_segment_openings", staticmethod(lambda s, *_: s))
+    monkeypatch.setattr(vs_mod.VideoService, "_review_segment_edges", AsyncMock(side_effect=lambda s, *_: s))
+    monkeypatch.setattr(vs_mod, "persist_cache_sidecar", lambda *_: None)
+    monkeypatch.setattr(vs_mod.MediaStorage, "save_source_metadata", lambda *_a, **_kw: None)
+
+    materialized_calls: list[list[str]] = []
+    cleaned_paths: list[Path] = []
+
+    def fake_materialize(_url, _vid, segments, **_kwargs):
+        idx = len(materialized_calls) + 1
+        materialized_calls.append([seg["start_time"] for seg in segments])
+        out = tmp_path / "youtube-work" / f"run{idx}" / "render.mp4"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"render")
+        save_time_map(out, build_time_map([(float(i * 40), float(i * 40 + 30)) for i in range(len(segments))]))
+        return out
+
+    monkeypatch.setattr(vs_mod, "materialize_clip_source", fake_materialize)
+    monkeypatch.setattr(
+        vs_mod, "cleanup_downloaded_files", lambda _vid, source_path=None: cleaned_paths.append(Path(source_path))
+    )
+    monkeypatch.setattr(vs_mod, "local_ranges_for", lambda _p, ranges: ranges)
+    monkeypatch.setattr(vs_mod, "segment_static_fraction", lambda *_a: 1.0)
+    monkeypatch.setattr(vs_mod, "segment_shows_interruption_notice", lambda *_a: False)
+    monkeypatch.setattr(vs_mod, "still_picture_shows_face", lambda *_a: False)
+
+    candidates = [
+        {"start_time": "00:00", "end_time": "00:30", "text": "podcast clip 1"},
+        {"start_time": "01:00", "end_time": "01:30", "text": "podcast clip 2"},
+    ]
+    result = await vs_mod.VideoService.process_video_complete(
+        "https://www.youtube.com/watch?v=abcdefghijk",
+        "youtube",
+        processing_mode="fast",
+        cached_transcript="Existing transcript",
+        cached_analysis_json=json.dumps({"most_relevant_segments": candidates}),
+    )
+
+    assert materialized_calls == [["00:00"], ["01:00"]]
+    assert [s["start_time"] for s in result["segments_to_render"]] == ["00:00"]
+    assert Path(result["video_path"]).parent.name == "run1"
+    assert [p.parent.name for p in cleaned_paths] == ["run2"]
 
 
 def test_assemble_timeline_trims_in_parallel_and_uses_intermediate_preset(monkeypatch, tmp_path):
