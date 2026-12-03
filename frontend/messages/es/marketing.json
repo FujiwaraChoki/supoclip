@@ -1,9 +1,9 @@
 {
   "metadata": {
-    "title": "SupoClip – Recortador de video con IA de código abierto para Shorts",
-    "description": "Convierte videos largos y VODs de Twitch o Kick en YouTube Shorts, TikToks y Reels con subtítulos, recorte con IA de código abierto, puntuación de viralidad y encuadres 9:16 centrados en el rostro.",
-    "openGraphDescription": "Convierte videos largos y VODs de Twitch o Kick en YouTube Shorts, TikToks y Reels con subtítulos y recorte con IA de código abierto.",
-    "twitterDescription": "Recorte con IA de código abierto, puntuación de viralidad, subtítulos y encuadres verticales centrados en el rostro.",
+    "title": "SupoClip – Convierte videos largos en Shorts y TikToks con subtítulos",
+    "description": "Pega un enlace de YouTube, Twitch o Kick o sube un video. SupoClip corta clips verticales 9:16 siguiendo a quien habla, con subtítulos palabra por palabra y sin marcas de agua. Primer clip gratis.",
+    "openGraphDescription": "Convierte videos largos de YouTube, VODs de Twitch o Kick y archivos propios en clips 9:16 con subtítulos y sin marca de agua. Primer clip gratis o autoalójalo con Docker.",
+    "twitterDescription": "Convierte videos largos en Shorts y TikToks 9:16 con subtítulos y sin marca de agua. Primer clip gratis o autoalojado con Docker.",
     "keywords": {
       "clipper": "recortador de video con IA",
       "openSource": "recortador de video de código abierto",
@@ -24,18 +24,18 @@
     }
   },
   "community": {
-    "eyebrow": "SupoClip en Discord",
-    "title": "Creemos mejores clips en comunidad.",
-    "body": "Pide una segunda opinión sobre un corte, intercambia consejos de edición y cuéntanos cómo mejorar SupoClip.",
-    "join": "Únete en Discord",
+    "eyebrow": "Discord de SupoClip",
+    "title": "Donde se juntan los creadores de SupoClip",
+    "body": "Comparte un clip para recibir feedback real, mira cómo otros creadores diseñan sus subtítulos y ganchos, o dinos directamente qué deberíamos lanzar después.",
+    "join": "Unirse a Discord",
     "activities": {
-      "showcase": "Comparte un clip y recibe comentarios",
-      "tips": "Intercambia consejos de edición",
-      "ideas": "Vota por nuevas funciones"
+      "showcase": "Sube un clip y recibe feedback honesto",
+      "tips": "Intercambia estilos de subtítulos y flujos",
+      "ideas": "Pide funciones directamente al equipo"
     }
   },
   "footer": {
-    "tagline": "Recortador de video con IA de código abierto. Usa la app alojada o ejecútala en tu propia infraestructura.",
+    "tagline": "Convierte videos largos y VODs en clips verticales listos para publicar. Usa la app alojada o autoalójala con Docker.",
     "licenseNotice": "Los creadores individuales pueden autoalojar y monetizar gratis. Las empresas, las agencias y el alojamiento de pago requieren <license>autorización por escrito</license>.",
     "github": "GitHub",
     "ios": "App para iOS",
@@ -57,11 +57,12 @@
   "sale": {
     "pill": "Black Friday: {percent} % de descuento en Pro y Creator hasta el {date}",
     "badge": "{percent} % de descuento",
-    "noteMonthly": "{percent} % de descuento los primeros {months} meses, luego ${price}/mes",
     "noteYearly": "{percent} % de descuento el primer año, luego ${price}/año",
     "headline": "{percent} % de descuento en Pro y Creator",
     "note": "Black Friday, hasta el {date}. Ver precios",
-    "dismiss": "Cerrar"
+    "dismiss": "Cerrar",
+    "badgeYearly": "{percent} % de descuento anual",
+    "noteMonthly": "{percent} % de descuento los primeros {months} meses, luego ${price}/mes"
   },
   "related": {
     "continueExploring": "Sigue explorando",
@@ -231,27 +232,27 @@
     "changelog": "Novedades",
     "affiliate": "Afiliados",
     "signIn": "Iniciar sesión",
-    "getStarted": "Comenzar",
-    "openHosted": "Abrir la app alojada",
+    "getStarted": "Probar gratis",
+    "openHosted": "Probar app alojada",
     "toggleMenu": "Abrir o cerrar el menú",
     "publishing": "Publicación",
     "faq": "Preguntas frecuentes",
     "examples": "Ejemplos"
   },
   "hero": {
-    "badge": "Código abierto y autoalojable. También en iPhone.",
-    "titleLine1": "Un video largo.",
-    "titleLine2": "Una semana de shorts.",
-    "body": "SupoClip encuentra los momentos que vale la pena publicar en tus videos, VODs y archivos, los reencuadra a 9:16 con subtítulos sincronizados palabra por palabra y los programa en YouTube Shorts.",
-    "startClipping": "Empieza a recortar",
-    "useHosted": "Usar la app alojada",
-    "viewSource": "Ver el código",
+    "badge": "Primer clip gratis, sin tarjeta · Sin marcas de agua · También en iPhone",
+    "titleLine1": "Videos largos en",
+    "titleLine2": "clips listos.",
+    "body": "Pega un enlace de YouTube, Twitch o Kick, o sube tu propio archivo. SupoClip encuentra los mejores momentos, recorta en 9:16 siguiendo a quien habla, añade subtítulos palabra por palabra y publica directo en YouTube Shorts y TikTok.",
+    "startClipping": "Crea tu primer clip gratis",
+    "useHosted": "Probar la app alojada",
+    "viewSource": "Autoalojar en GitHub",
     "appStoreAria": "Descarga SupoClip en el App Store",
     "appStoreAlt": "Descargar en el App Store",
-    "productHuntAlt": "SupoClip - Recortador de video con IA de código abierto: videos largos en shorts virales | Product Hunt",
+    "productHuntAlt": "SupoClip - Convierte videos largos en clips verticales con subtítulos | Product Hunt",
     "sources": {
       "upload": "Tus propios archivos",
-      "label": "Recorta desde"
+      "label": "Funciona con"
     },
     "publishTo": "Publica en",
     "stage": {
@@ -263,30 +264,30 @@
       "youtubeShorts": "YouTube Shorts",
       "scheduled": "Programado",
       "steps": {
-        "source": "Tu video largo",
-        "clip": "El clip que encontró SupoClip",
-        "post": "Programado en YouTube"
+        "source": "Pega un enlace o sube",
+        "clip": "Recibe clips 9:16 con subtítulos",
+        "post": "Publica o programa"
       },
-      "longForm": "Video largo",
-      "captions": "Subtítulos sincronizados",
+      "longForm": "Video original",
+      "captions": "Subtítulos palabra por palabra",
       "queued": "{count, plural, one {# clip en cola} other {# clips en cola}}"
     }
   },
   "steps": {
     "eyebrow": "Cómo funciona",
-    "title": "De la grabación en bruto a publicado, en tres pasos",
+    "title": "Qué pasa cuando pegas un enlace",
     "items": {
       "drop": {
         "title": "Pega un enlace o sube un archivo",
-        "description": "Pega un enlace de YouTube, Twitch o Kick, o arrastra tu propia grabación."
+        "description": "Mete un video de YouTube, un VOD de Twitch o Kick, o sube tu propia grabación de hasta 3 horas."
       },
       "gold": {
-        "title": "La IA encuentra los momentos",
-        "description": "La transcripción palabra por palabra y la puntuación de viralidad sacan a la luz los fragmentos que se sostienen solos."
+        "title": "SupoClip recorta y puntúa cada momento",
+        "description": "Transcribe cada palabra, elige ideas completas que empiezan y terminan en frases enteras, recorta a 9:16 y puntúa cada clip sobre 100."
       },
       "export": {
-        "title": "Publica o programa",
-        "description": "Ajusta lo que quieras en el editor y luego descarga, publica ya o programa en YouTube Shorts."
+        "title": "Edita, descarga o programa",
+        "description": "Ajusta cortes o subtítulos en el editor del navegador, descarga MP4 limpios sin marca de agua o programa directo en YouTube Shorts y TikTok."
       }
     }
   },
@@ -304,11 +305,11 @@
     }
   },
   "features": {
-    "title": "Ojo de editor, en piloto automático",
-    "body": "Todo lo que hay entre la grabación en bruto y un clip listo para publicar se hace por ti, y sigues pudiendo ajustarlo.",
-    "eyebrow": "Funciones",
-    "captionSample": "Subtítulos que caen en cada palabra",
-    "ownFonts": "Tus fuentes",
+    "title": "La parte pesada de editar clips, bien hecha",
+    "body": "Los cortes, el encuadre del hablante, los subtítulos y las exportaciones se hacen solos, para que dediques tu tiempo a elegir los mejores clips en lugar de pelear con la línea de tiempo.",
+    "eyebrow": "Qué hace SupoClip",
+    "captionSample": "Subtítulos sincronizados con cada palabra",
+    "ownFonts": "+ Sube tu fuente",
     "scores": {
       "hook": "Gancho",
       "engagement": "Interacción",
@@ -319,56 +320,56 @@
       "shorts": "YouTube Shorts",
       "tiktok": "TikTok",
       "reels": "Instagram Reels",
-      "broll": "B-roll opcional de Pexels"
+      "broll": "B-roll de stock opcional desde Pexels"
     },
     "items": {
       "reframe": {
-        "title": "Reencuadre que sigue rostros",
-        "description": "Los rostros se siguen en cada plano, así que el recorte vertical acompaña a quien habla en lugar de cortarlo."
+        "title": "Recorte 9:16 siguiendo a quien habla",
+        "description": "Sigue a la persona que habla entre cambios de plano, apila llamadas de dos personas con claridad y mantiene legibles diapositivas o gráficos."
       },
       "captions": {
-        "title": "Subtítulos en cada palabra",
-        "description": "Las marcas de tiempo por palabra mantienen los subtítulos animados al ritmo exacto de la voz."
+        "title": "Subtítulos palabra por palabra",
+        "description": "Resalta cada palabra justo al decirse en más de 99 idiomas detectados automáticamente y evita encimar subtítulos si el video ya los trae."
       },
       "virality": {
-        "title": "Puntuación de viralidad",
-        "description": "Cada momento se valora por gancho, interacción, valor y compartibilidad, sobre 100."
+        "title": "Ordenados por gancho y valor",
+        "description": "Cada clip recibe una nota sobre 100 en gancho, retención, valor y potencial de compartirse, poniendo arriba tus mejores cortes."
       },
       "hooks": {
-        "title": "Títulos gancho",
-        "description": "Un título breve escrito por IA aparece arriba durante los primeros segundos para frenar el scroll."
+        "title": "Títulos gancho al inicio",
+        "description": "Añade un titular corto en los primeros segundos para atrapar atención, ubicado fuera de la cara del hablante y de la interfaz del juego."
       },
       "templates": {
-        "title": "Plantillas de subtítulos",
-        "description": "Estilos de animación, fuentes predefinidas y tus propias fuentes mantienen cada clip fiel a tu marca."
+        "title": "Estilos de subtítulos reutilizables",
+        "description": "Parte de un estilo listo o sube tu propia fuente .ttf u .otf para que cada clip mantenga la identidad de tu canal automáticamente."
       },
       "export": {
-        "title": "Ajustes de exportación",
-        "description": "Exporta con un clic para Shorts, TikTok y Reels, con B-roll de stock cuando un clip lo necesite."
+        "title": "Listo para cada plataforma, sin marca de agua",
+        "description": "Exporta MP4 en 9:16 listos para Shorts, TikTok y Reels, con B-roll opcional de Pexels y nunca con marca de agua de SupoClip."
       }
     }
   },
   "dynamicEdits": {
-    "eyebrow": "Ediciones dinámicas",
-    "title": "Clips que parecen editados por un profesional",
-    "body": "Elige una intensidad de edición. La IA encuentra los momentos que importan y los remata con subtítulos, acercamientos, sonido y música. El mismo clip, cuatro estilos: cambia mientras se reproduce.",
+    "eyebrow": "Edición dinámica",
+    "title": "De cortes limpios de pódcast a edición con ritmo alto",
+    "body": "Elige qué tan intensa quieres la edición: Desactivada, Sutil, Marcada o Máxima. SupoClip suma zooms, subtítulos animados, efectos de sonido y música acorde. Cambia de nivel abajo mientras se reproduce.",
     "switcherLabel": "Intensidad de edición",
     "intensity": {
       "off": {
         "label": "Desactivada",
-        "description": "Cortes limpios y tus subtítulos de siempre, sin nada añadido."
+        "description": "Solo el corte y tu plantilla de subtítulos. Sin zooms, efectos de sonido ni música."
       },
       "subtle": {
         "label": "Sutil",
-        "description": "Un aire de clip de pódcast: un reencuadre de vez en cuando sobre una música suave."
+        "description": "Estilo limpio de pódcast con reencuadres suaves ocasionales y una base musical discreta."
       },
       "bold": {
         "label": "Marcada",
-        "description": "Acercamientos al estilo Hormozi que se mantienen, subtítulos palabra por palabra con la palabra clave resaltada y algún golpe en un corte."
+        "description": "Zooms estilo Hormozi, subtítulos palabra por palabra con caja de palabra clave y golpes suaves en cortes."
       },
       "max": {
         "label": "Máxima",
-        "description": "Subtítulos contundentes al estilo MrBeast, más reencuadres y zooms, destellos en los cortes, efectos de sonido y música de fondo."
+        "description": "Subtítulos llamativos estilo MrBeast, más zooms, destellos en los cortes, efectos de sonido y música completa."
       }
     },
     "player": {
@@ -380,73 +381,92 @@
       "tapForSound": "Toca para oír"
     },
     "broll": {
-      "title": "En Máxima, con b-roll",
-      "caption": "Los planos de recurso del propio episodio llenan el formato vertical en lugar de encogerse en una franja, con los subtítulos, los golpes y la música por encima."
+      "title": "Intensidad máxima + B-roll",
+      "caption": "Los planos de apoyo del episodio llenan toda la pantalla 9:16 en vez de quedar como una franja horizontal, con subtítulos, efectos y música encima."
     },
     "points": {
       "captions": {
-        "title": "Subtítulos que caen palabra por palabra",
-        "description": "Los estilos animados enmarcan la palabra clave, sueltan un emoji o colocan una palabra detrás de la cabeza de quien habla. Las palabrotas se pitan y se muestran como f***."
+        "title": "Subtítulos animados con personalidad",
+        "description": "Destaca palabras clave en una caja, añade emojis relevantes o coloca texto grande de apertura detrás del hablante. Las groserías se censuran solas como f***."
       },
       "motion": {
-        "title": "Acercamientos y reencuadres al ritmo",
-        "description": "La IA elige las frases que importan y la imagen se acerca, corta más cerca o destella justo en ellas."
+        "title": "Zooms en las frases con más fuerza",
+        "description": "SupoClip detecta las líneas clave del guion y acerca el plano, corta más cerrado o mete un destello justo en la entrega."
       },
       "sound": {
-        "title": "Sonido y música bajo la voz",
-        "description": "Golpes en los cortes y música de fondo según el tono del clip, de relajada a agresiva, mezclada bajo cada palabra."
+        "title": "Efectos de sonido y música acorde",
+        "description": "Golpes y transiciones en los cortes junto con música adaptada al tono del clip, mezclada con claridad bajo la voz."
       },
       "studio": {
-        "title": "Todo sigue siendo editable",
-        "description": "Cambia la intensidad de los clips que ya tienes o ajusta un solo efecto en el estudio de clips."
+        "title": "Editable después de renderizar",
+        "description": "Cambia la intensidad de cualquier clip ya creado sin empezar de cero, o ajusta zooms, subtítulos y audio uno por uno en el editor."
       }
     },
-    "source": "SupoClip creó ambos clips a partir de <link>{title}</link>."
+    "source": "Ambos clips de arriba fueron hechos con SupoClip a partir de <link>{title}</link>."
   },
   "editor": {
-    "eyebrow": "Editor",
-    "title": "Un editor completo, incluido",
-    "body": "Cada clip se abre en un estudio pensado para video corto. Recorta, corrige una palabra, cambia el estilo de los subtítulos, reencuadra y exporta sin salir de SupoClip.",
-    "tryIt": "Esta vista previa funciona. Pulsa las pestañas, cambia el encuadre y mueve los controles.",
+    "eyebrow": "Estudio integrado",
+    "title": "Edita cada clip sin cambiar de app",
+    "body": "La mayoría de los recortadores con IA te dejan un clip casi listo que igual tienes que arreglar en CapCut o Premiere. Cada clip de SupoClip se abre en un estudio en el navegador para corregir texto, recortes y encuadre en segundos.",
+    "tryIt": "Vista previa interactiva. Haz clic en las pestañas, cambia el formato o mueve los controles.",
     "points": {
       "timeline": {
-        "title": "Cortes en la línea de tiempo",
-        "description": "Recorta sobre una línea de tiempo con miniaturas y forma de onda, divide en el cabezal y reordena, duplica o elimina segmentos. Cada corte se puede deshacer."
+        "title": "Recorta y divide en la línea de tiempo",
+        "description": "Edita sobre miniaturas y onda de audio, corta donde esté el cabezal y reordena o elimina tramos. Cada corte es reversible."
       },
       "transcript": {
-        "title": "Transcripción palabra por palabra",
-        "description": "Corrige una palabra mal entendida sin tocar su tiempo, o reescribe el guion y el resto sigue sincronizado."
+        "title": "Corrige errores en la transcripción",
+        "description": "Arregla un nombre o una palabra mal transcrita sin desajustar el tiempo. Tus subtítulos siguen sincronizados con el audio."
       },
       "captions": {
-        "title": "Estilo de subtítulos",
-        "description": "Fuentes, colores, tamaño, posición y el resaltado de la palabra activa. Guarda un estilo y aplícalo a todos los clips."
+        "title": "Control total de subtítulos",
+        "description": "Cambia fuente, colores, tamaño, posición y palabra resaltada, y guarda el diseño como plantilla para próximos clips."
       },
       "framing": {
-        "title": "Encuadre",
-        "description": "Arrastra para mantener al sujeto en cuadro, haz zoom y cambia entre vertical, cuadrado o el formato original."
+        "title": "Encuadre, zoom y formato manual",
+        "description": "Arrastra el recorte para centrar cualquier toma, acerca la imagen o alterna entre 9:16 vertical, 1:1 cuadrado y 16:9 original."
       },
       "audio": {
-        "title": "Audio y efectos",
-        "description": "Ajusta el volumen o silencia, y cambia brillo, contraste, saturación, desenfoque y tono mientras los subtítulos siguen nítidos."
+        "title": "Ajustes de audio y color",
+        "description": "Sube o silencia el volumen y ajusta brillo, contraste, saturación, desenfoque o tono mientras los subtítulos siguen nítidos."
       },
       "combine": {
-        "title": "Combina clips",
-        "description": "Elige dos o más clips y únelos en uno nuevo. Los originales quedan como están."
+        "title": "Une varios clips en uno",
+        "description": "Selecciona dos o más clips y combínalos en un nuevo corte. Los clips originales quedan intactos."
       },
       "drafts": {
-        "title": "Borradores que se guardan solos",
-        "description": "Guardado automático, deshacer y rehacer, y atajos de teclado. Los clips generados nunca se sobrescriben."
+        "title": "Autoguardado y deshacer completo",
+        "description": "Todo se guarda solo con deshacer, rehacer y atajos de teclado, y nunca sobrescribe los clips generados originalmente."
       },
       "export": {
-        "title": "Exporta para cada plataforma",
-        "description": "Ajustes para TikTok, Reels y Shorts. Renderiza en el navegador o en segundo plano, un clip o todos."
+        "title": "Exportación individual o por lote",
+        "description": "Renderiza en tu navegador o en segundo plano para Shorts, TikTok y Reels, de uno en uno o todos juntos."
       }
     }
   },
+  "live": {
+    "eyebrow": "Recorte en directo",
+    "title": "Recorta tu directo mientras sigue en el aire.",
+    "body": "Pega el enlace de tu canal en pleno directo. SupoClip encuentra los mejores momentos de lo emitido hasta ahora, así tus clips están listos antes de que termines.",
+    "points": {
+      "newest": "Recorta la parte más reciente del directo: de los últimos 15 minutos a 2 horas, o todo lo emitido",
+      "follow": "Activa «Seguir recortando» y cada 30 minutos llega una nueva tanda de clips hasta que acabe el directo",
+      "platforms": "Funciona con directos de YouTube, Twitch y Kick",
+      "plan": "Incluido en {plan}. Solo se usan los minutos que recortas"
+    },
+    "stage": {
+      "live": "En directo",
+      "finding": "Buscando momentos",
+      "found": "Clip encontrado",
+      "clipsSoFar": "Clips hasta ahora",
+      "pause": "Pausar la animación del recorte en directo",
+      "play": "Reproducir la animación del recorte en directo"
+    }
+  },
   "publish": {
-    "eyebrow": "Nuevo: publicación",
-    "title": "Recorta una vez. Publica toda la semana.",
-    "body": "Conecta tu canal de YouTube o tu cuenta de TikTok y programa cada clip a tu ritmo. Elige una hora, revisa el título y la descripción que propone la IA y SupoClip lo publica por ti.",
+    "eyebrow": "Publicación y calendario",
+    "title": "Programa una semana de clips en una sola sentada",
+    "body": "Conecta tu canal de YouTube y tu cuenta de TikTok una vez. Revisa el título y la descripción generados, coloca cada clip en el calendario y SupoClip los publica a su hora aunque cierres el portátil.",
     "platforms": {
       "youtube": "YouTube Shorts",
       "tiktok": "TikTok",
@@ -458,19 +478,19 @@
     },
     "points": {
       "schedule": {
-        "title": "Publica ya o elige un horario",
-        "description": "Organiza una semana de clips de una sentada. Cada uno sale a su hora, aunque tengas el portátil cerrado."
+        "title": "Publica ya o llena tu calendario",
+        "description": "Publica al instante en Pro, o programa días de clips en Creator y arrastra publicaciones a otros huecos del calendario cuando quieras."
       },
       "drafts": {
-        "title": "Títulos y descripciones redactados para ti",
-        "description": "La IA escribe un primer borrador a partir de la transcripción. Edítalo o publícalo tal cual."
+        "title": "Títulos y descripciones ya redactados",
+        "description": "SupoClip prepara un título, texto y hashtags desde la transcripción para que edites un borrador listo en vez de empezar en blanco."
       },
       "learn": {
-        "title": "Aprende lo que ve tu audiencia",
-        "description": "Las visualizaciones vuelven a SupoClip, así que las siguientes selecciones se inclinan hacia lo que funciona en tu canal."
+        "title": "Aprende de tus vistas reales",
+        "description": "Las vistas vuelven desde tu canal para que SupoClip detecte qué ganchos y temas funcionan mejor con tu audiencia."
       }
     },
-    "plan": "Programar está incluido en Creator. Publicar al momento funciona con Pro.",
+    "plan": "La publicación directa en YouTube Shorts y TikTok viene incluida en Pro. La programación y el calendario están en Creator y Team.",
     "calendar": {
       "week": "Esta semana",
       "published": "Publicado",
@@ -479,8 +499,8 @@
     }
   },
   "pricing": {
-    "title": "Precios simples, sin sorpresas",
-    "body": "Gratis para autoalojar. Los planes alojados empiezan en ${price} al mes, con el procesamiento y el alojamiento resueltos. Cambia o cancela cuando quieras.",
+    "title": "Paga por horas de video, no por clip",
+    "body": "Obtén tu primer clip gratis con tu propio video, sin tarjeta. Los planes alojados empiezan en ${price}/mes sin marcas de agua, o autoalójalo por $0.",
     "popular": "Más popular",
     "period": {
       "forever": "para siempre",
@@ -489,7 +509,7 @@
     },
     "generationsPerMonth": "{count} generaciones al mes",
     "selfHost": {
-      "description": "Ejecútalo en tu propia computadora. Sin suscripción ni límite mensual de videos.",
+      "description": "Ejecuta SupoClip en tu propia máquina con Docker. Gratis para uso personal y creadores independientes.",
       "features": {
         "crop": "Recorte centrado en el rostro",
         "subtitles": "Subtítulos sincronizados por palabra",
@@ -498,15 +518,15 @@
         "source": "Acceso completo al código fuente"
       },
       "cta": "Ver en GitHub",
-      "setup": "Requiere configuración. Tú pones el hardware y los servicios de IA de pago que elijas."
+      "setup": "Requiere Docker, tu propio hardware y tus claves de IA/transcripción, o modelos locales como Ollama y Whisper."
     },
     "pro": {
-      "description": "Para creadores que recortan de forma constante cada mes.",
-      "cta": "Mejorar a Pro"
+      "description": "Para subidas semanales, pódcasts y publicación constante de videos cortos.",
+      "cta": "Empezar con Pro"
     },
     "scale": {
-      "description": "Para creadores que publican cada día.",
-      "cta": "Mejorar a Creator"
+      "description": "Para creadores diarios que quieren 1080p, publicación programada y el agente de IA.",
+      "cta": "Empezar con Creator"
     },
     "hosted": {
       "tracking": "Seguimiento de rostro, subtítulos y puntuación de viralidad",
@@ -517,24 +537,24 @@
       "priority": "Procesamiento prioritario",
       "earlyAccess": "Acceso anticipado a funciones nuevas"
     },
-    "clipsNote": "Cada video se convierte en tantos clips como buenos momentos tenga.",
-    "selfHostNote": "¿Autoalojas? Todas las funciones son gratis e ilimitadas.",
-    "selfHostGuide": "Ver la guía de autoalojamiento",
+    "clipsNote": "Un video de 1 hora consume 1 hora de tu saldo mensual, salgan 4 clips o 15. Nunca lleva marca de agua.",
+    "selfHostNote": "¿Prefieres correrlo en tu propio servidor o portátil?",
+    "selfHostGuide": "Leer la guía de autoalojamiento con Docker",
     "billedYearly": "${price}/mes, facturado anualmente",
     "usageExample": {
-      "videos": "Unos {count} videos originales al mes. Cada uno se convierte en varios clips."
+      "videos": "Aproximadamente {count} videos de media hora al mes. Cada uno genera varios clips."
     },
     "publishPlatforms": "Publica clips en YouTube Shorts y TikTok",
     "schedulingPlatforms": "Programa clips en YouTube Shorts y TikTok",
     "schedulingSoon": "Programación en Instagram",
     "team": {
       "badge": "Equipos y Agencias",
-      "description": "Para equipos de edición, agencias y creadores con editores.",
+      "description": "Pensado para agencias de clips, redes de pódcasts y creadores que trabajan con editores.",
       "seatAddon": "Incluye {seats} puestos · +${price}/puesto extra (+{hours} h)",
       "seatsLabel": "{count} puestos",
       "decreaseSeats": "Reducir puestos",
       "increaseSeats": "Aumentar puestos",
-      "cta": "Crear un equipo",
+      "cta": "Empezar un plan Team",
       "features": {
         "pooledHours": "{hours} horas compartidas de video/mes",
         "seats": "{seats} puestos con biblioteca compartida",
@@ -551,65 +571,65 @@
   },
   "faq": {
     "eyebrow": "Preguntas frecuentes",
-    "title": "Preguntas y respuestas",
-    "body": "Lo que la gente pregunta antes de empezar a recortar, en corto.",
+    "title": "Lo que más preguntan al empezar",
+    "body": "Respuestas claras sobre cobros, calidad de corte, marcas de agua, idiomas y autoalojamiento.",
     "items": {
       "sources": {
         "question": "¿Qué videos puedo recortar?",
-        "answer": "Videos de YouTube, VODs o clips de Twitch y Kick, y archivos que subas tú. Pega un enlace o arrastra una grabación, y SupoClip se encarga del resto."
+        "answer": "Pega cualquier enlace de YouTube, VOD o clip de Twitch o Kick, o sube tu propio archivo de video (hasta 60 GB en Pro y 90 GB en Creator o Team). En Creator y Team también puedes recortar un directo mientras sigue en vivo. Funciona con pódcasts, entrevistas, directos, vlogs, gameplay y seminarios."
       },
       "selection": {
-        "question": "¿Cómo elige SupoClip los clips?",
-        "answer": "Transcribe el video palabra por palabra y luego un modelo de IA lee toda la transcripción y elige momentos que se sostienen solos. Cada uno se puntúa por gancho, interacción, valor y compartibilidad, y después puedes recortar, dividir o unir cualquier clip."
+        "question": "¿Cómo decide SupoClip dónde cortar?",
+        "answer": "Transcribe el audio palabra por palabra, identifica historias completas e ideas autónomas que empiezan y terminan en oraciones enteras, y puntúa cada clip sobre 100 por gancho, retención, valor y potencial de compartirse. Luego puedes recortar, dividir o unir cualquier clip en el editor."
       },
       "minutes": {
-        "question": "¿Cómo se cuentan los minutos?",
-        "answer": "Los planes se miden en minutos de video original, no en clips. Pro incluye {proHours} horas al mes y Creator {creatorHours} horas. Un video de 30 minutos usa 30 minutos, salgan los clips que salgan. El saldo se renueva cada mes, también en los planes anuales. Cada video puede durar hasta {proMinutes} minutos en Pro y {creatorMinutes} minutos en Creator."
+        "question": "¿Cómo funcionan las horas mensuales? ¿Cobran por clip?",
+        "answer": "No. Los planes cuentan minutos del video original, nunca la cantidad de clips generados. Pro incluye {proHours} horas al mes y Creator incluye {creatorHours} horas, y se reinician cada mes incluso en planes anuales. Un video de 30 minutos usa 30 minutos tanto si salen 3 clips como 15. Cada video puede durar hasta {proMinutes} minutos en Pro y {creatorMinutes} minutos en Creator."
       },
       "publishing": {
-        "question": "¿SupoClip puede publicar en TikTok e Instagram?",
-        "answer": "Sí, puedes publicar directamente en TikTok y YouTube Shorts, o programar publicaciones con Creator. La publicación en Instagram llegará pronto. Mientras tanto, descarga los clips con el ajuste de exportación para Reels y súbelos tú a Instagram."
+        "question": "¿Puede SupoClip publicar directo en YouTube, TikTok e Instagram?",
+        "answer": "La publicación directa en YouTube Shorts y TikTok ya funciona en Pro, y la programación con calendario está incluida en Creator y Team. La publicación en Instagram Reels llegará pronto. Mientras tanto, exporta con el ajuste de Reels y súbelo tú mismo."
       },
       "watermark": {
-        "question": "¿Los clips llevan marca de agua?",
-        "answer": "No. SupoClip nunca añade marca de agua, ni en los planes alojados ni si lo alojas tú."
+        "question": "¿Mis clips llevarán marca de agua de SupoClip?",
+        "answer": "Nunca. Ni en tu primer clip gratis, ni en Pro o Creator, ni cuando autoalojas. No existe ningún paso de marca de agua en el renderizado."
       },
       "languages": {
         "question": "¿Qué idiomas admite SupoClip?",
-        "answer": "SupoClip admite más de 99 idiomas hablados mediante Universal-2, como inglés, español, portugués, alemán, francés, chino, japonés, hindi, árabe e indonesio. El idioma se detecta automáticamente y los clips y subtítulos siguen el idioma original. Consulta la lista completa y las limitaciones en las preguntas frecuentes."
+        "answer": "SupoClip admite más de 99 idiomas hablados con AssemblyAI Universal-2, incluidos español, inglés, portugués, alemán, francés, chino, japonés, hindi, árabe e indonesio. Detecta el idioma automáticamente y mantiene clips y subtítulos en el idioma del video."
       },
       "selfHost": {
-        "question": "¿De verdad es gratis autoalojarlo?",
-        "answer": "SupoClip permite el autoalojamiento y las bifurcaciones para fines no comerciales, y los creadores individuales pueden autoalojarlo para hacer clips para sus propios canales monetizados. Las empresas, las agencias, el trabajo para clientes y el alojamiento de pago requieren la autorización previa por escrito de Shiori LLC."
+        "question": "¿De verdad puedo autoalojar SupoClip gratis?",
+        "answer": "Sí para uso no comercial, forks y creadores individuales que hacen clips para sus propios canales monetizados. Tú aportas tu hardware y claves de API (o modelos locales como Ollama y Whisper). Empresas, agencias, trabajos para clientes y alojamiento de pago requieren permiso previo por escrito de Shiori LLC."
       },
       "cancel": {
-        "question": "¿Puedo cancelar cuando quiera?",
-        "answer": "Sí. Cambia o cancela tu plan desde los ajustes cuando quieras. Si te suscribiste en la app de iPhone, gestiónalo desde la App Store."
+        "question": "¿Puedo probarlo antes de pagar y cancelar cuando quiera?",
+        "answer": "Sí. Cada cuenta nueva recibe su primer clip gratis con su propio video, sin tarjeta de crédito. Si te suscribes, puedes cambiar de plan o cancelar en cualquier momento desde Configuración, o en la App Store si contrataste desde iPhone."
       }
     }
   },
   "openSource": {
     "badge": "Licencia de código fuente no comercial de SupoClip",
-    "title": "Hecho en público",
-    "body": "Código fuente para autoalojamiento no comercial y de creadores individuales",
+    "title": "Código fuente completo, listo para autoalojar",
+    "body": "¿Prefieres tu propio hardware o modelos locales? Clona el repositorio, añade tus claves de API (o usa Ollama y Whisper) y ejecuta SupoClip en local con Docker Compose. Gratis para uso personal y creadores independientes.",
     "commandLabel": "autoalojar",
-    "comment": "# agrega un proveedor de transcripción y de LLM en .env",
+    "comment": "# añade tus claves de transcripción + LLM (o Ollama) en .env",
     "facts": {
-      "license": "SupoClip permite el autoalojamiento y las bifurcaciones para fines no comerciales, y los creadores individuales pueden autoalojarlo para hacer clips para sus propios canales monetizados. Las empresas, las agencias, el trabajo para clientes y el alojamiento de pago requieren la autorización previa por escrito de Shiori LLC.",
-      "docker": "Un solo comando de Docker Compose para ejecutarlo tú mismo",
-      "models": "Usa tus propios modelos: Gemini, OpenAI, Anthropic u Ollama"
+      "license": "Gratis para autoalojar y hacer forks con fines no comerciales y para creadores individuales en sus propios canales monetizados. Las empresas, agencias, trabajos para clientes y alojamiento de pago requieren permiso previo por escrito de Shiori LLC.",
+      "docker": "Arranca con un solo comando de docker compose (incluye API, worker, frontend, Postgres y Redis)",
+      "models": "Elige tu stack de IA: Gemini, OpenAI, Anthropic, OpenRouter o totalmente local con Ollama"
     },
     "ready": "SupoClip está funcionando en localhost:3107"
   },
   "guides": {
-    "eyebrow": "Guías y comparaciones",
-    "title": "Aprende el flujo completo de recorte",
-    "body": "Páginas prácticas y con fuentes para elegir un recortador de video, autoalojar SupoClip y convertir grabaciones largas en contenido corto.",
+    "eyebrow": "Guías y comparativas",
+    "title": "Guías prácticas para pódcasts, directos y autoalojamiento",
+    "body": "Guías directas sobre cómo recortar grabaciones largas, autoalojar con Docker y comparar SupoClip cara a cara con otras herramientas.",
     "read": "Leer la guía"
   },
   "cta": {
-    "title": "Tu próximo video ya es una semana de contenido.",
-    "body": "Pega un enlace y mira lo que encuentra SupoClip. Usa la app alojada o aloja gratis la versión de código abierto."
+    "title": "Pruébalo con tu último video. El primer clip va gratis.",
+    "body": "Pega un enlace de YouTube, Twitch o Kick o sube un archivo. Sin tarjeta para tu primer clip, cero marcas de agua, o autoalójalo gratis para uso personal y creadores independientes."
   },
   "faqPage": {
     "title": "Idiomas, subtítulos y clips",

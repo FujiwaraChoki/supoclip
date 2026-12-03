@@ -1,7 +1,7 @@
 "use client";
 
 import { removeTaskDrafts } from "@/lib/editor/draft-cache";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { ACTIVE_TASK_STATUSES, RETRYABLE_TASK_STATUSES } from "@/components/app/status-badge";
 import { PageLoading } from "@/components/app/page-state";
@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { GenerationCard } from "@/components/app/generation-card";
 import { type GenerationSummary } from "@/lib/generations";
-import { useGenerations } from "@/lib/queries/generations";
+import { useGenerationLibrary } from "@/lib/queries/generations";
 import { groupByOriginalVideo, type LibrarySort } from "@/lib/library-groups";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -61,8 +61,19 @@ async function buildSupportError(response: Response, fallbackMessage: string) {
 export default function ListPage() {
   const t = useTranslations("library");
   const { data: session, isPending } = useSession();
-  const generations = useGenerations(session?.user?.id);
-  const tasks: Task[] = generations.data ?? [];
+  const generations = useGenerationLibrary(session?.user?.id);
+  const pages = generations.data?.pages;
+  // A task created while paging shifts later pages by one; never show it twice.
+  const tasks: Task[] = useMemo(() => {
+    const seen = new Set<string>();
+    return (pages ?? []).flatMap((page) => page.generations).filter((task) => {
+      if (seen.has(task.id)) return false;
+      seen.add(task.id);
+      return true;
+    });
+  }, [pages]);
+  const totalCount = Math.max(pages?.[0]?.totalCount ?? 0, tasks.length);
+  const paged = (pages?.length ?? 0) > 1 || generations.hasNextPage;
   const isLoading = generations.isLoading;
   // A failed background refresh keeps the last list on screen; only a failed first load shows an error.
   const error = !generations.data && generations.error
@@ -317,7 +328,7 @@ export default function ListPage() {
         <div>
           <h1 className="font-display text-3xl font-bold tracking-tight">{t("title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {t("summary", { count: tasks.length })}
+            {t("summary", { count: totalCount })}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -432,6 +443,29 @@ export default function ListPage() {
           renderGenerationGrid(visibleTasks)
         )}
       </div>
+
+      {!isLoading && !error && paged && (
+        <div className="mt-10 flex flex-col items-center gap-3">
+          <p className="text-xs tabular-nums text-muted-foreground">
+            {t("showing", { shown: tasks.length, total: totalCount })}
+          </p>
+          {generations.isFetchNextPageError && (
+            <p className="text-xs text-red-600">{t("loadMoreError")}</p>
+          )}
+          {generations.hasNextPage && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-lg"
+              onClick={() => void generations.fetchNextPage()}
+              disabled={generations.isFetchingNextPage}
+            >
+              {generations.isFetchingNextPage && <Loader2 className="size-4 animate-spin" />}
+              {generations.isFetchingNextPage ? t("loadingMore") : t("loadMore")}
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* ── Floating batch command bar ────────────────────────── */}
       {selectedCount > 0 && (

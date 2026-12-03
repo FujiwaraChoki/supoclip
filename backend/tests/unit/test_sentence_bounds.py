@@ -96,6 +96,8 @@ def test_a_bare_agreement_is_skipped(tmp_path):
     ("de", "Wir wollten die Blumen im Laden kaufen.", "Aber niemand verkaufte sie im Herbst."),
     ("pl", "Chcieliśmy kupić kwiaty w sklepie.", "Ale nikt ich nie sprzedawał jesienią."),
     ("fr", "Nous voulions acheter les fleurs en magasin.", "Mais personne ne les vendait en automne."),
+    ("ro", "Am vrut să cumpărăm florile dintr-un magazin.", "Dar nimeni nu le vindea toamna."),
+    ("id", "Kami ingin membeli bunga itu di sebuah toko.", "Tapi tidak ada yang menjualnya saat musim gugur."),
 ])
 def test_an_opening_that_leans_on_the_line_before_takes_it_in(tmp_path, language, context, leaning):
     follows = 3.0 + len(context.split()) * 0.35 + 0.3
@@ -274,6 +276,9 @@ def test_every_cut_lands_between_words(tmp_path):
     ("Yeah, exactly.", "en", True),
     ("Sí, claro.", "es", True),
     ("Ja, genau.", "de", True),
+    ("Da, exact.", "ro", True),
+    ("Iya, betul.", "id", True),
+    ("Da, am livrat vineri.", "ro", False),
     ("Yes we shipped it on Friday.", "en", False),
     ("Claro que el mercado cambió mucho.", "es", False),
 ])
@@ -291,6 +296,11 @@ def test_agreements(text, language, expected):
     ("E poi abbiamo cambiato piano.", "it", True),
     ("Solo tres estrellas.", "es", False),
     ("Sophie changed the plan.", "en", False),
+    ("Și atunci am schimbat planul.", "ro", True),
+    ("Si atunci am schimbat planul.", "ro", True),
+    ("Pentru mine a fost cea mai lungă zi.", "ro", False),
+    ("Karena itu kami mengubah rencana.", "id", True),
+    ("Rencana itu berubah total.", "id", False),
 ])
 def test_openings_that_lean_back(text, language, expected):
     assert leans_back(text, language) is expected

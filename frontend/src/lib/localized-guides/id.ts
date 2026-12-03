@@ -64,7 +64,7 @@ export const idGuideBundle: TranslatedGuideBundle = {
       {
         question: "Bisakah SupoClip memotong stream GTA 6 saat masih live?",
         answer:
-          "Tidak. SupoClip bekerja pada video rekaman: VOD atau klip Twitch maupun Kick, video YouTube, atau file yang kamu unggah. Potong VOD-nya setelah stream selesai.",
+          "Di Creator dan Team, bisa: tempel tautan channel saat stream masih live lalu potong 15 menit hingga 2 jam terakhir, atau terus meng-clip setiap 30 menit sampai stream selesai. Paket lain bekerja pada video rekaman: VOD atau klip Twitch maupun Kick, video YouTube, atau file yang kamu unggah.",
       },
       {
         question: "Apakah AI akan menemukan semua momen keren di GTA 6?",
@@ -136,7 +136,7 @@ export const idGuideBundle: TranslatedGuideBundle = {
       lead: "Ini gambaran utuh prosesnya. Pembagian kerjanya penting: SupoClip menangani bagian yang berulang (transkripsi, daftar saran, crop, dan timing subtitle) supaya fokusmu tertuju pada keputusan editorial yang hanya bisa kamu ambil.",
       s1Heading: "1. Pilih VOD yang boleh kamu potong",
       s1Body:
-        "Pakai stream milikmu sendiri atau VOD yang ditentukan kampanye. Tunggu sampai siaran selesai: SupoClip bekerja pada video rekaman, bukan livestream yang sedang berjalan. Tempel tautan VOD atau klip Twitch maupun Kick, tautan YouTube, atau unggah filenya. Paket hosted dihitung berdasarkan menit video sumber, jadi VOD empat jam memakai 240 menit, entah kamu ambil tiga klip atau sepuluh.",
+        "Pakai stream milikmu sendiri atau VOD yang ditentukan kampanye. Di Creator dan Team kamu bisa meng-clip stream saat masih live; di paket lain, tunggu sampai siaran selesai. Tempel tautan VOD atau klip Twitch maupun Kick, tautan YouTube, atau unggah filenya. Paket hosted dihitung berdasarkan menit video sumber, jadi VOD empat jam memakai 240 menit, entah kamu ambil tiga klip atau sepuluh.",
       s2Heading: "2. Biarkan SupoClip membuat daftar saran, lalu cari momen yang tak terdengar",
       s2Body:
         "SupoClip mentranskripsi stream dan mengusulkan momen lengkap dengan skor hook, keterlibatan, nilai, dan daya bagi. Gunakan skor ini untuk menentukan urutan tonton, bukan ramalan jumlah tayangan. Karena daftar saran bersumber dari ucapan, hasilnya kuat untuk kejar-kejaran bernarasi, reaksi, opini, dan jawaban ke chat, tetapi tidak melihat momen nyaris celaka yang hening.",
@@ -385,7 +385,7 @@ export const idGuideBundle: TranslatedGuideBundle = {
           id: "import",
           heading: "1. Impor siaran yang sudah selesai",
           paragraphs: [
-            "Tunggu sampai stream berakhir lalu pakai tautan VOD atau klip Twitch, atau unggah rekamanmu sendiri. SupoClip menerima sumber-sumber itu; SupoClip tidak memotong livestream yang masih berlangsung. Simpan salinan asli dari rekaman yang berencana kamu olah ulang.",
+            "Pakai tautan VOD atau klip Twitch, atau unggah rekamanmu sendiri. Di Creator dan Team kamu juga bisa menempel channel-mu saat masih live dan memotong bagian terbaru dari stream. Simpan salinan asli dari rekaman yang berencana kamu olah ulang.",
             "Jika VOD tidak tersedia, dibatasi, atau tidak bisa diunduh, gunakan rekaman lokal yang kamu punya izin untuk mengeditnya. Mulai dari rekaman berdurasi wajar daripada mengirim seluruh arsip sekaligus. Periksa batas unggahan dan durasi yang ditampilkan aplikasi untuk paket atau instalasimu.",
           ],
         },
@@ -446,7 +446,7 @@ export const idGuideBundle: TranslatedGuideBundle = {
         {
           question: "Bisakah SupoClip memotong stream Twitch saat saya sedang live?",
           answer:
-            "Tidak. Gunakan VOD atau klip setelah siaran berakhir, atau unggah rekamanmu. Alur yang dijelaskan di sini ditujukan untuk video rekaman.",
+            "Bisa, di Creator dan Team. Tempel tautan channel-mu saat sedang live lalu potong 15 menit hingga 2 jam terakhir, atau terus meng-clip: satu batch baru setiap 30 menit sampai stream berakhir. Di paket lain, pakai VOD atau klip setelah siaran berakhir.",
         },
         {
           question: "Apakah AI akan mendeteksi setiap highlight gaming?",

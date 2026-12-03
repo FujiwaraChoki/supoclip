@@ -83,7 +83,11 @@ async def test_reset_windows_are_monthly_and_half_open(db_session, app, monkeypa
 class Redis:
     def __init__(self): self.data = {}
     async def get(self, key): return self.data.get(key)
-    async def set(self, key, value, **kwargs): self.data[key] = value
+    async def set(self, key, value, nx=False, **kwargs):
+        if nx and key in self.data:
+            return False
+        self.data[key] = value
+        return True
     async def delete(self, key): self.data.pop(key, None)
 
 

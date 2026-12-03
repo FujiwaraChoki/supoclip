@@ -222,7 +222,13 @@ def build_reaction_layout(
             low, high = safe_x, max(safe_x, safe_x + safe_w - cw)
         x = clamp_even(int(cx - cw / 2), low, high)
         return f'crop={cw}:{ch}:{x}:{round_to_even(top)},scale=1080:{SOURCE_HEIGHT}:flags=lanczos'
+    from .framing_report import foreground
+    geometry = []
     for i, (start, end, mode, faces) in enumerate(runs):
+        row = foreground(start, end, "reaction", mode, 1920)
+        row["reactor_crop"] = [rx, ry, rw, rh]
+        row["source_panel"] = [1080, SOURCE_HEIGHT]
+        geometry.append(row)
         pair = _source_pair(faces, width) if mode == 'wide' else None
         guest_crops = []
         if pair and all(f[1] >= ih for f in pair):
@@ -273,11 +279,15 @@ def build_reaction_layout(
                 crop = f'crop={cw}:{ch}:{x}:{y},scale=1080:{SOURCE_HEIGHT}:flags=lanczos'
             else:
                 y = min(round_to_even(int(max(ih, 0))), round_to_even(max(0, height - 2)))
+                row.update(foreground(start, end, "reaction", "below_inset", REACTOR_HEIGHT + min(
+                    SOURCE_HEIGHT, 1080 * (height - y) / width), [0, y, width, height - y]))
                 crop = (
                     f'crop={round_to_even(width)}:{round_to_even(height - y)}:0:{y},'
                     f'scale=1080:{SOURCE_HEIGHT}:force_original_aspect_ratio=decrease:flags=lanczos'
                 )
         elif is_content(start, end):
+            row.update(foreground(start, end, "reaction", "content", REACTOR_HEIGHT + min(
+                SOURCE_HEIGHT, 1080 * height / width), [0, 0, width, height]))
             # Source text and slides in full. The webcam already covers
             # this rectangle in the original; mask it instead of duplicating it.
             crop = (f'format=rgba,drawbox=x={int(ix)}:y=0:w={int(iw)}:h={int(ih)}:color=black@0:t=fill:replace=1,'
@@ -296,7 +306,7 @@ def build_reaction_layout(
         graph.append(f"[base{i}][p{i}]overlay=(W-w)/2:(H-h)/2:enable='{enable}'[base{i+1}]")
     graph.append(f'[reactor][base{len(runs)}]vstack=inputs=2[vout]')
     return {'kind': 'reaction', 'video_filter': ';'.join(graph), 'caption_y': REACTOR_HEIGHT / 1920,
-            'inset': inset, 'source_runs': runs, 'upscale': 1080 / rw,
+            'inset': inset, 'source_runs': runs, 'foregrounds': geometry, 'upscale': 1080 / rw,
             # The reactor's camera, (x0, y0, x1, y1) of the frame: source-caption masking never paints it.
             'camera_boxes': [[round(ix / width, 4), round(iy / height, 4),
                               round((ix + iw) / width, 4), round((iy + ih) / height, 4)]]}

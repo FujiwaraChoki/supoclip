@@ -264,7 +264,13 @@
       "reaction": "Reaction GIFs render on the server. Use background export.",
       "behind": "Text behind the speaker renders on the server. Use background export."
     },
-    "editAudio": "Sound effects and music"
+    "editAudio": "Sound effects and music",
+    "applyToClip": "Save changes to clip",
+    "applyToClipHint": "Updates the clip video used for publishing and downloads.",
+    "saveToClip": "Save to clip",
+    "savingToClip": "Saving…",
+    "savedToClip": "Saved to clip",
+    "clipSaved": "Clip updated — ready to publish"
   },
   "workspace": {
     "keepLocal": "Your draft is kept locally. Save it before switching clips.",
@@ -309,7 +315,13 @@
     "loadSaved": "Load saved version",
     "switchClip": "Switch clip",
     "clipOf": "of {count}",
-    "more": "More"
+    "more": "More",
+    "saveClip": "Save clip",
+    "savingClip": "Saving clip…",
+    "savingClipProgress": "Saving clip {progress}%",
+    "clipSaved": "Clip saved — ready to publish",
+    "clipUpToDate": "Clip saved",
+    "saveBeforeLeave": "Couldn't save your draft. Click Back again to leave anyway."
   },
   "shortcuts": {
     "playPause": "Play / pause",

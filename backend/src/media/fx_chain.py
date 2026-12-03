@@ -838,7 +838,9 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
                  tail: str = "", encode_args: list[str] | None = None, has_audio: bool = True,
                  should_cancel: Callable[[], bool] | None = None,
                  on_progress: Callable[[float], None] | None = None,
-                 max_short_side: int | None = None) -> FxResult:
+                 max_short_side: int | None = None,
+                 analysis_head: str | None = None,
+                 analysis_head_label: str | None = None) -> FxResult:
     """Render ``input_path`` through P1 → P2 → P3 (or P1 → P3 for ``mode="safe"``) into ``output_path``.
 
     head: the complete P1 head ending in [head_label]. Generation: the framing head (no subs). Studio: its full graph
@@ -887,8 +889,14 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
         computed_face = False
         if full:
             face_track, matte_windows, matte_file, computed_face = _analysis(
-                request, input_path=input_path, head=head, head_label=head_label, out_w=out_w, out_h=out_h,
-                work=work, timings=timings,
+                request,
+                input_path=input_path,
+                head=analysis_head or head,
+                head_label=analysis_head_label or head_label,
+                out_w=out_w,
+                out_h=out_h,
+                work=work,
+                timings=timings,
             )
 
         # Audio: the bus (SFX, bleep tone, ducked music; F time) and the P3 graph.

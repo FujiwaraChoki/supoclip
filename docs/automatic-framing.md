@@ -39,6 +39,30 @@ shots fill the frame:
 | One or two lines | a subtitle, a lower third, a scoreboard | fills the frame |
 | Nothing readable | walls, shelves, posters behind a speaker | fills the frame |
 
+A block of lines that sits in one corner while the picture away from it moves
+in half of the shot or more is not content: chat beside gameplay, a comment
+feed over live footage. Its words are left out before the table above is
+applied, so the shot fills the frame. The same block on a still picture is a
+card. A fitted card or page is zoomed no further than the words read, the faces
+and all detail measured in the shot, so a diagram or photo beside the text
+stays in the window.
+
+A cover shot without a face is centred on its action when the movement stays
+in one part of the picture, else on the visible detail.
+
+**Mixed clips.** A clip that cuts between people and other footage is planned
+shot by shot (`media/mixed_layout.py`). A shot the plan could not crop to one
+subject can follow the diarized speaker, stack two people, or share a slightly
+wider window; with `GAMING_LAYOUT=auto` a gameplay insert gets the gaming
+layout. Each of these is laid over the scene plan for its own seconds only. A
+shot with one confident subject keeps its tracked crop.
+
+**Framing report.** The clip's sidecar records, per interval, the layout kind,
+the reason, the source crop and the height of the sharp picture
+(`vertical_layout.framing`, `media/framing_report.py`). The worker logs the
+seconds spent under half height by reason. `WORKER_REVISION` (optional) names
+the build in both.
+
 Without a working OCR only a picture that does not move can be content (an
 aligned paragraph, rows of small text, or a faceless still whose text the crop
 cuts); moving footage always fills the frame. Empty, failed or partial analysis

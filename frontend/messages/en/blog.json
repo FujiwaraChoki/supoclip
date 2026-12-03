@@ -163,7 +163,7 @@
     "choose": {
       "heading": "Which should you choose?",
       "p1": "Choose SupoClip for a library of podcasts, interviews, webinars, or stream VODs that you want to repurpose through a customizable pipeline. It brings together clip discovery, scoring, captions, and vertical framing while giving you the freedom to inspect and extend the application.",
-      "p2": "If your essential requirement is clipping a broadcast while it is still running and automatically posting the results, evaluate supo.live’s advertised live workflow. SupoClip’s recorded-video workflow should not be treated as a verified replacement for those features."
+      "p2": "If your essential requirement is clipping a broadcast while it is still running, SupoClip does that too on Creator and Team: it clips the newest part of a YouTube, Twitch or Kick stream, or keeps clipping every 30 minutes until the stream ends. Compare that with supo.live’s advertised live workflow before you choose."
     },
     "start": {
       "heading": "Start building a clipping workflow you control",
@@ -188,7 +188,7 @@
       },
       "2": {
         "question": "Can SupoClip replace live-stream clipping and automatic posting?",
-        "answer": "This comparison recommends SupoClip for recorded videos and stream VODs. Supo.live advertises clipping during live broadcasts and scheduled social posting; those capabilities are not claimed as SupoClip equivalents here."
+        "answer": "Largely, yes. SupoClip clips recorded videos and stream VODs on every plan, and on Creator and Team it also clips YouTube, Twitch and Kick streams while they are live and schedules posts to connected accounts. Supo.live advertises clipping during live broadcasts and scheduled social posting too; compare the details that matter to you."
       }
     },
     "closing": "Explore our <openSource>open-source video clipper guide</openSource> or read the <comparison>SupoClip vs OpusClip comparison</comparison>."

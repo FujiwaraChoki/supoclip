@@ -163,7 +163,7 @@
     "choose": {
       "heading": "Yang mana yang sebaiknya kamu pilih?",
       "p1": "Pilih SupoClip untuk pustaka podcast, wawancara, webinar, atau VOD siaran yang ingin kamu manfaatkan ulang lewat pipeline yang bisa disesuaikan. SupoClip menyatukan penemuan clip, penilaian, caption, dan framing vertikal sambil memberimu kebebasan untuk memeriksa dan mengembangkan aplikasi.",
-      "p2": "Kalau kebutuhan utamamu adalah meng-clip siaran saat masih berjalan dan memposting hasilnya secara otomatis, evaluasi alur langsung yang diiklankan supo.live. Alur video rekaman SupoClip tidak boleh diperlakukan sebagai pengganti terverifikasi untuk fitur-fitur itu."
+      "p2": "Kalau kebutuhan utamamu adalah meng-clip siaran saat masih berjalan, SupoClip juga bisa melakukannya di Creator dan Team: memotong bagian terbaru dari stream YouTube, Twitch, atau Kick, atau terus meng-clip setiap 30 menit sampai stream berakhir. Bandingkan dengan alur langsung yang diiklankan supo.live sebelum memilih."
     },
     "start": {
       "heading": "Mulai bangun alur clipping yang kamu kendalikan",
@@ -188,7 +188,7 @@
       },
       "2": {
         "question": "Bisakah SupoClip menggantikan clipping siaran langsung dan posting otomatis?",
-        "answer": "Perbandingan ini merekomendasikan SupoClip untuk video rekaman dan VOD siaran. Supo.live mengiklankan clipping selama siaran langsung dan posting sosial terjadwal; kemampuan itu tidak diklaim sebagai padanan SupoClip di sini."
+        "answer": "Sebagian besar, ya. SupoClip memotong video rekaman dan VOD siaran di semua paket, dan di Creator dan Team juga meng-clip stream YouTube, Twitch, dan Kick saat masih live serta menjadwalkan posting ke akun yang terhubung. Supo.live juga mengiklankan clipping selama siaran langsung dan posting terjadwal; bandingkan detail yang penting bagimu."
       }
     },
     "closing": "Jelajahi <openSource>panduan video clipper open source</openSource> kami atau baca <comparison>perbandingan SupoClip vs OpusClip</comparison>."

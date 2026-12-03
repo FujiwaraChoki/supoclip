@@ -1,11 +1,16 @@
+import type { BillingInterval } from "@/lib/billing-plans";
+
 /**
  * A time-boxed sale on the Pro and Creator plans. Checkout applies the coupon
- * automatically while it runs; the landing page shows the reduced prices.
+ * automatically while it runs, on the billing intervals the sale covers; the landing
+ * page shows the reduced prices. A Pro subscriber switching to Creator gets the same coupon
+ * on the plan change (`planChangeSale` in server/sale-coupon.ts).
  *
  * The coupon has the same id in every Stripe account checkout can use:
- * `percent_off` = `percentOff`, `duration: "repeating"`, `duration_in_months` = 3.
- * On a monthly plan that is the first three months; on a yearly plan, the first year
- * (only the first invoice falls inside the three months).
+ * `percent_off` = `percentOff`, `duration: "repeating"`, `duration_in_months` = 3, so on a
+ * yearly plan it covers the first year (only the first invoice falls inside the three
+ * months) and on a monthly plan the first three months. Monthly and yearly prices share a
+ * Stripe product, so the coupon itself can't be limited to one interval: `intervals` decides.
  */
 export type SaleMedia = { poster: string; webm: string; mp4: string };
 
@@ -13,6 +18,8 @@ export type Sale = {
   id: string;
   couponId: string;
   percentOff: number;
+  /** Billing intervals the sale applies to. */
+  intervals: readonly BillingInterval[];
   /** Inclusive start and exclusive end, UTC. */
   startsAt: Date;
   endsAt: Date;
@@ -28,6 +35,7 @@ export const BLACK_FRIDAY_2026: Sale = {
   id: "black-friday-2026",
   couponId: "blackfriday-2026",
   percentOff: 40,
+  intervals: ["month", "year"],
   startsAt: new Date("2026-11-27T00:00:00Z"),
   // Sunday 6 December 2026, end of day Pacific time.
   endsAt: new Date("2026-12-07T08:00:00Z"),
@@ -45,8 +53,12 @@ export const BLACK_FRIDAY_2026: Sale = {
 
 export const SALES: readonly Sale[] = [BLACK_FRIDAY_2026];
 
-/** Months a monthly subscriber pays the sale price. */
+/** Months a monthly subscriber pays the sale price (the coupon's `duration_in_months`). */
 export const SALE_MONTHLY_MONTHS = 3;
+
+export function saleApplies(sale: Sale, interval: BillingInterval): boolean {
+  return sale.intervals.includes(interval);
+}
 
 export function activeSale(now: Date = new Date()): Sale | null {
   const time = now.getTime();
