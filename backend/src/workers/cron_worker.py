@@ -34,6 +34,7 @@ from .media_replication import check_media_storage, replicate_pending_media  # n
 from .tasks import (  # noqa: E402
     advance_live_sessions,
     dispatch_scheduled_social_posts,
+    enforce_youtube_data_retention,
     refresh_social_metrics,
     unlock_paid_previews,
 )
@@ -75,6 +76,8 @@ class CronWorkerSettings:
         # Free previews the owner paid to unlock, when the tab that would do it is gone.
         scheduled(unlock_paid_previews, second=25, timeout=300),
         scheduled(refresh_social_metrics, minute=7, second=0, timeout=1800),
+        # Stored YouTube API data is refreshed or deleted within 30 days.
+        scheduled(enforce_youtube_data_retention, minute=37, second=0, timeout=3000),
         # Off unless CANCELLATION_REVIEWS_ENABLED; a run handles at most three reviews.
         scheduled(process_cancellation_reviews, second=30, timeout=1800),
         # Retries feedback webhook deliveries the API's first attempt didn't send.

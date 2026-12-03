@@ -539,6 +539,9 @@ that app from **Settings → Social Accounts**; tokens are stored encrypted with
 | `SOCIAL_METRICS_REFRESH_HOURS` | Minimum hours between metric pulls per post (default `6`) |
 | `SOCIAL_METRICS_MAX_POST_AGE_DAYS` | Stop refreshing metrics for posts older than this (default `60`) |
 | `SOCIAL_PERFORMANCE_MIN_POSTS` | Measured posts required before clip selection is personalized (default `3`) |
+| `YOUTUBE_DATA_RETENTION_ENABLED` | Hourly job that refreshes stored YouTube API data or deletes it within 30 days (default `true`). See [YouTube API data retention](youtube-data-retention.md). |
+| `YOUTUBE_DATA_RETENTION_DRY_RUN` | `true` makes that job only log what it would refresh and delete (default `false`) |
+| `YOUTUBE_DATA_REFRESH_AFTER_DAYS` | Age at which the job refreshes YouTube data (default `7`, at most `20`); the rest of the 30 days is for retries |
 | `SOCIAL_PUBLISH_MAX_ATTEMPTS` | Retries for transient publish failures (default `3`) |
 | `SOCIAL_PUBLISHING_ACCESS` | `off` (default), `admins`, or `all`. `off` hides Social and Analytics from users. |
 | `SOCIAL_PUBLISHING_PROVIDERS` | Comma-separated platform allowlist; defaults to `youtube,tiktok,instagram`. An explicitly empty value disables all platforms, even when credentials exist. |

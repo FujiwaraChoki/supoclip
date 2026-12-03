@@ -3,7 +3,7 @@ YouTube Shorts publishing via the YouTube Data API v3.
 
 OAuth: Google OAuth 2.0 (offline access so we receive a refresh token).
 Upload: resumable upload to ``videos.insert``.
-Metrics: ``videos.list?part=statistics``.
+Metrics: ``videos.list?part=statistics``, up to 50 videos per call.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
 
 from ..config import Config, get_config
@@ -49,6 +49,10 @@ PRIVACY_MAP = {
 
 TITLE_MAX_LENGTH = 100
 DESCRIPTION_MAX_LENGTH = 5000
+# videos.list accepts this many ids per call, for the same quota cost as one.
+VIDEOS_PER_REQUEST = 50
+# Error reasons that mean the project's daily quota is spent (not a per-user rate limit).
+QUOTA_REASONS = frozenset({"quotaExceeded", "dailyLimitExceeded"})
 
 
 class YouTubeProvider(SocialProvider):
@@ -112,10 +116,18 @@ class YouTubeProvider(SocialProvider):
             },
             timeout=DEFAULT_HTTP_TIMEOUT,
         )
+        if response.status_code >= 500:
+            raise SocialProviderError(
+                f"YouTube token refresh failed: {self._extract_error(response)}",
+                retryable=True,
+            )
         if response.status_code >= 400:
+            # ``invalid_grant``: the user removed the app's access (or Google
+            # expired the grant). Any other error is ours, e.g. a bad client.
             raise SocialProviderError(
                 f"YouTube token refresh failed: {self._extract_error(response)}",
                 reauth=True,
+                revoked=_oauth_error(response) == "invalid_grant",
             )
         tokens = self._parse_tokens(response.json())
         # Google only returns the refresh token on the first exchange.
@@ -150,7 +162,8 @@ class YouTubeProvider(SocialProvider):
         items = response.json().get("items") or []
         if not items:
             raise SocialProviderError(
-                "This Google account has no YouTube channel. Create a channel first."
+                "This Google account has no YouTube channel. Create a channel first.",
+                gone=True,
             )
         channel = items[0]
         snippet = channel.get("snippet", {})
@@ -262,16 +275,36 @@ class YouTubeProvider(SocialProvider):
         self._raise_for_status(response, "load YouTube statistics")
         items = response.json().get("items") or []
         if not items:
-            raise SocialProviderError("Video not found on YouTube (it may have been deleted)")
-        stats = items[0].get("statistics", {})
-        return PostMetrics(
-            views=_to_int(stats.get("viewCount")),
-            likes=_to_int(stats.get("likeCount")),
-            comments=_to_int(stats.get("commentCount")),
-            shares=None,
-            saves=None,
-            raw=stats,
+            raise SocialProviderError(
+                "Video not found on YouTube (it may have been deleted)", gone=True
+            )
+        return _metrics(items[0].get("statistics", {}))
+
+    def fetch_video_statistics(
+        self, access_token: str, video_ids: List[str]
+    ) -> Dict[str, PostMetrics]:
+        """Statistics for up to ``VIDEOS_PER_REQUEST`` videos in one call.
+
+        A video missing from the result no longer exists (or is no longer
+        visible to this channel).
+        """
+        ids = list(dict.fromkeys(video_id for video_id in video_ids if video_id))
+        if not ids:
+            return {}
+        if len(ids) > VIDEOS_PER_REQUEST:
+            raise ValueError(f"At most {VIDEOS_PER_REQUEST} videos per request")
+        response = self.http.get(
+            f"{API_BASE}/videos",
+            params={"part": "statistics", "id": ",".join(ids), "maxResults": len(ids)},
+            headers=self._auth_headers(access_token),
+            timeout=DEFAULT_HTTP_TIMEOUT,
         )
+        self._raise_for_status(response, "load YouTube statistics")
+        return {
+            item["id"]: _metrics(item.get("statistics", {}))
+            for item in response.json().get("items") or []
+            if item.get("id")
+        }
 
     # -- helpers --------------------------------------------------------
     @staticmethod
@@ -293,8 +326,49 @@ class YouTubeProvider(SocialProvider):
             or response.status_code >= 500
         )
         raise SocialProviderError(
-            f"Failed to {action}: {message}", retryable=retryable
+            f"Failed to {action}: {message}",
+            retryable=retryable,
+            quota_exceeded=bool(_error_reasons(response) & QUOTA_REASONS),
         )
+
+
+def _metrics(stats: Dict[str, Any]) -> PostMetrics:
+    return PostMetrics(
+        views=_to_int(stats.get("viewCount")),
+        likes=_to_int(stats.get("likeCount")),
+        comments=_to_int(stats.get("commentCount")),
+        shares=None,
+        saves=None,
+        raw=stats,
+    )
+
+
+def _json_or_none(response) -> Any:
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
+def _oauth_error(response) -> Optional[str]:
+    """The ``error`` code of an OAuth token endpoint response."""
+    payload = _json_or_none(response)
+    if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+        return payload["error"]
+    return None
+
+
+def _error_reasons(response) -> set:
+    """``reason`` values of a Data API error (e.g. ``quotaExceeded``)."""
+    payload = _json_or_none(response)
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if not isinstance(error, dict):
+        return set()
+    return {
+        str(item.get("reason"))
+        for item in error.get("errors") or []
+        if isinstance(item, dict) and item.get("reason")
+    }
 
 
 def _to_int(value: Any) -> Optional[int]:
