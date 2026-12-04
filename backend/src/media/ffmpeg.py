@@ -170,8 +170,40 @@ def clamp_even(value: int, minimum: int, maximum: int) -> int:
     return round_to_even(max(minimum, min(value, maximum)))
 
 
+_FFMPEG_ERROR_LINE = re.compile(
+    r"\b(?:error|invalid|missing|failed|unable|cannot|could not|no such|not found|too many|"
+    r"unknown|unrecognized|does not|out of memory|permission denied)\b",
+    re.IGNORECASE,
+)
+_FFMPEG_NOISE_LINE = re.compile(r"^\s*(ffmpeg version|ffprobe version|built with|configuration:|lib\w+\s+\d)")
+_QUOTED = re.compile(r"'([^']{120,})'")
+_PATH = re.compile(r"(?:[A-Za-z]:)?(?:/[\w.@%+=~-]+){2,}/?")
+_ADDRESS = re.compile(r" @ 0x[0-9a-fA-F]+")
+
+
+def ffmpeg_error_summary(stderr: str, limit: int = 400) -> str:
+    """The first error line of ffmpeg's stderr, safe to log and to show in an exception.
+
+    Failures are often reported once at the top (a filter that won't parse)
+    while the stderr tail is a long echo of the offending argument, so the
+    tail alone hides the cause. Paths are replaced with ``<path>`` (they carry
+    job ids), long quoted arguments are shortened and the line is bounded.
+    """
+    def clean(line: str) -> str:
+        line = _ADDRESS.sub("", line)
+        line = _QUOTED.sub(lambda m: f"'{m.group(1)[:60]}…[{len(m.group(1))} chars]'", line)
+        return _PATH.sub("<path>", line)
+
+    lines = [clean(line.strip()) for line in (stderr or "").splitlines() if line.strip()]
+    lines = [line for line in lines if not _FFMPEG_NOISE_LINE.match(line)]
+    if not lines:
+        return ""
+    line = next((line for line in lines if _FFMPEG_ERROR_LINE.search(line)), lines[-1])
+    return line if len(line) <= limit else f"{line[:limit]}…"
+
+
 def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
-    """Run ffmpeg/ffprobe and log stderr on failure."""
+    """Run ffmpeg/ffprobe and log stderr on failure, its first error line first."""
     result = subprocess.run(
         command,
         capture_output=True,
@@ -179,7 +211,14 @@ def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.Com
         timeout=timeout,
     )
     if result.returncode != 0:
-        logger.error("Command failed: %s\n%s", " ".join(command), result.stderr[-4000:])
+        logger.error(
+            "Command failed (%s exit %s): %s\n%s\n%s",
+            Path(command[0]).name if command else "?",
+            result.returncode,
+            ffmpeg_error_summary(result.stderr),
+            " ".join(command),
+            result.stderr[-4000:],
+        )
     return result
 
 
