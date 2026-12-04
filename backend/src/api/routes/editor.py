@@ -504,7 +504,9 @@ async def apply_export(
         raise HTTPException(409, "Prepare the editor preview before saving the clip")
     store = get_store()
     for _ in range(2):
-        job = await store.job_with_request(session.key, job_id)
+        # By clip, not by session: a save that finished meanwhile moved the export to the
+        # session of the clip's new file.
+        job = await store.job_with_request_for_clip(task_id, clip_id, job_id)
         if job is None:
             raise HTTPException(404, "Export not found")
         if job["status"] != "completed":
@@ -525,9 +527,10 @@ async def apply_export(
             EditDocument.model_validate(raw_doc)
         except (ValueError, ValidationError) as exc:
             raise HTTPException(400, str(exc))
-        await reap_jobs(session.key)
+        key, filename = job["session_id"], job["session_filename"]
+        await reap_jobs(key)
         try:
-            queued = await store.create_apply_job(session.key, new_job_id(), job_id)
+            queued = await store.create_apply_job(key, new_job_id(), job_id)
         except ApplyRaceLost:
             # Another save of this export finished in between: check the export again.
             continue
@@ -549,7 +552,7 @@ async def apply_export(
             "apply_editor_export",
             task_id,
             clip_id,
-            clip["filename"],
+            filename,
             job_id,
             apply_job_id,
             _job_id=render_job_id(apply_job_id),

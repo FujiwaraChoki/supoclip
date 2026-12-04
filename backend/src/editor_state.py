@@ -468,7 +468,7 @@ class EditorStore:
         """Look up a job across sessions belonging to ``(task_id, clip_id)`` (survives filename migration)."""
         async with self._session() as db:
             row = (await db.execute(text("""
-                SELECT j.id, j.session_id, j.kind, j.status, j.progress, j.error, j.result, j.request
+                SELECT j.id, j.session_id, s.filename, j.kind, j.status, j.progress, j.error, j.result, j.request
                 FROM editor_jobs j
                 JOIN editor_sessions s ON s.id = j.session_id
                 WHERE j.id = :id AND s.task_id = :task_id AND s.clip_id = :clip_id
@@ -478,6 +478,7 @@ class EditorStore:
         return {
             **present_job(row),
             "session_id": row["session_id"],
+            "session_filename": row["filename"],
             "kind": row["kind"],
             "request": _json(row["request"]) or {},
         }
