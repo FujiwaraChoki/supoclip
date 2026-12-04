@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from src import editor_state
 from src.api.routes import editor
@@ -64,7 +65,7 @@ async def studio(store, tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(editor.router)
     app.dependency_overrides[get_db] = lambda: SimpleNamespace(close=AsyncMock())
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+    async with AsyncClient(transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test") as http:
         yield SimpleNamespace(
             http=http, store=store, key=key, export=export, enqueue=enqueue,
             apply_url=f"/tasks/{task_id}/clips/{clip_id}/editor/exports/{export}/apply",
@@ -121,3 +122,95 @@ async def test_two_concurrent_saves_of_one_export_queue_one_job(studio, attempt)
     assert len(ids) == 1
     assert await apply_jobs(studio.store, studio.key) == list(ids)
     assert studio.enqueue.await_count == 1
+
+
+# --------------------------------------------------------------------------- the index, when the lock is bypassed
+
+
+async def insert_save(store, key, export, status="queued", progress=0) -> str:
+    """A save of ``export`` written straight to the table, as a writer that skips the lock would."""
+    job = uuid.uuid4().hex
+    async with store._session() as db:
+        await db.execute(text("""
+            INSERT INTO editor_jobs (id, session_id, kind, status, progress, request)
+            VALUES (:id, :key, 'apply', :status, :progress, jsonb_build_object('source_job_id', CAST(:export AS TEXT)))
+        """), {"id": job, "key": key, "status": status, "progress": progress, "export": export})
+        await db.commit()
+    return job
+
+
+def blind_lookups(monkeypatch, times):
+    """The store's next ``times`` lookups of an active save see nothing, so its insert reaches the index."""
+    real = editor_state.text
+    left = [times]
+
+    def text_(sql, *args, **kwargs):
+        if left[0] and sql.lstrip().startswith("SELECT") and "request->>'source_job_id' = :source" in sql:
+            left[0] -= 1
+            sql = sql.rstrip() + " AND FALSE"
+        return real(sql, *args, **kwargs)
+
+    monkeypatch.setattr(editor_state, "text", text_)
+    return left
+
+
+@pytest.mark.parametrize("store", ["postgres"], indirect=True)
+async def test_a_save_that_loses_on_the_index_gets_the_winning_job(studio, monkeypatch):
+    winner = await insert_save(studio.store, studio.key, studio.export, status="rendering", progress=40)
+    left = blind_lookups(monkeypatch, 1)
+
+    response = await studio.http.post(studio.apply_url)
+    assert left == [0]
+    assert response.status_code == 202
+    assert response.json() == {"id": winner, "status": "rendering", "progress": 40}
+    assert await apply_jobs(studio.store, studio.key) == [winner]
+    assert studio.enqueue.await_count == 0
+
+    # The connection went back clean: once the winner fails, the next save is a new job.
+    assert await studio.store.fail_job(winner, "worker gone", expected="rendering")
+    again = await studio.http.post(studio.apply_url)
+    assert again.status_code == 202 and again.json()["id"] != winner
+    assert studio.enqueue.await_count == 1
+
+
+@pytest.mark.parametrize("store", ["postgres"], indirect=True)
+async def test_a_winner_gone_by_the_reread_sends_the_request_round_again(studio, monkeypatch):
+    winner = await insert_save(studio.store, studio.key, studio.export)
+    # Neither the first look nor the reread after the violation sees it; the second round does.
+    left = blind_lookups(monkeypatch, 2)
+
+    response = await studio.http.post(studio.apply_url)
+    assert left == [0]
+    assert response.status_code == 202
+    assert response.json() == {"id": winner, "status": "queued", "progress": 0}
+    assert await apply_jobs(studio.store, studio.key) == [winner]
+    assert studio.enqueue.await_count == 0
+
+
+@pytest.mark.parametrize("store", ["postgres"], indirect=True)
+async def test_a_winner_that_already_saved_the_export_returns_the_saved_clip(studio, monkeypatch):
+    await insert_save(studio.store, studio.key, studio.export)
+    blind_lookups(monkeypatch, 2)
+    real = studio.store.job_with_request
+    calls = []
+
+    async def job_with_request(key, job_id):
+        calls.append(job_id)
+        job = await real(key, job_id)
+        if len(calls) > 1:   # the winner finished and saved the export in between
+            job = {**job, "applied": True, "filename": "saved.mp4", "duration": 4.0}
+        return job
+
+    monkeypatch.setattr(studio.store, "job_with_request", job_with_request)
+    response = await studio.http.post(studio.apply_url)
+    assert response.status_code == 200
+    assert response.json()["applied"] is True and response.json()["filename"] == "saved.mp4"
+    assert len(calls) == 2
+    assert studio.enqueue.await_count == 0
+
+
+@pytest.mark.parametrize("store", ["postgres"], indirect=True)
+async def test_other_integrity_errors_are_not_mistaken_for_a_lost_race(studio):
+    # Reusing an existing job id breaks the primary key, not the save index: that must still fail.
+    with pytest.raises(IntegrityError):
+        await studio.store.create_apply_job(studio.key, studio.export, uuid.uuid4().hex)
