@@ -27,6 +27,10 @@ MIGRATION = (
 )
 
 
+# Chats this module creates; each test starts without the previous run's.
+CHAT_TITLE = "youtube-retention-test"
+
+
 class SweepProvider(FakeProvider):
     """Google, as seen through each account's refresh token."""
 
@@ -82,6 +86,7 @@ async def google(db_session, monkeypatch):
     # Every test sees only its own social data: the sweep is global.
     for table in ("social_post_metrics", "social_posts", "social_accounts"):
         await db_session.execute(text(f"DELETE FROM {table}"))
+    await db_session.execute(text("DELETE FROM agent_conversations WHERE title = :title"), {"title": CHAT_TITLE})
     await db_session.commit()
     return provider
 
@@ -186,8 +191,8 @@ async def _post(db, user_id, account_id, *, video, metrics_days, published_days=
 async def _agent_result(db, user_id, *, days, tool="get_performance", body="youtube: 1,234 views", team_id=None):
     conversation_id = str(uuid4())
     await db.execute(
-        text("INSERT INTO agent_conversations (id, user_id, team_id) VALUES (:id, :user_id, :team_id)"),
-        {"id": conversation_id, "user_id": user_id, "team_id": team_id},
+        text("INSERT INTO agent_conversations (id, user_id, team_id, title) VALUES (:id, :user_id, :team_id, :title)"),
+        {"id": conversation_id, "user_id": user_id, "team_id": team_id, "title": CHAT_TITLE},
     )
     row = await db.execute(
         text(
@@ -382,7 +387,7 @@ async def test_sweep_refreshes_what_it_can_and_deletes_the_rest(db_session, goog
     assert report["posts_refreshed"] == 2
     assert report["posts_purged_video_gone"] == 1
     assert report["snapshots_deleted"] == 1
-    assert report["agent_results_scrubbed"] == 1
+    assert report["agent_results_scrubbed"] >= 1  # other modules may leave old chats too
 
     refreshed = await _row(db_session, "social_accounts", ok)
     assert refreshed["display_name"] == "Renamed Channel" and refreshed["avatar_url"] == "https://yt3.example/new.jpg"
