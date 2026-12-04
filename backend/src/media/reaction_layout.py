@@ -88,7 +88,15 @@ def _source_pair(faces: Sequence[Box], width: int) -> Optional[List[Box]]:
 
 
 def measure_reaction_inset(
-    path: Path, width: int, height: int, duration: float, face: Box,
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    face: Box,
+    *,
+    clip_start: float = 0.0,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> Optional[Box]:
     """Locate the two inner edges of a top-corner camera rectangle.
 
@@ -96,10 +104,19 @@ def measure_reaction_inset(
     and cuts in the underlying source. No video-specific pixel positions are
     supplied by the caller.
     """
+    from .source_captions import _clip_moment_to_source_time
+
     cap = cv2.VideoCapture(str(path))
     frames = []
     try:
-        for t in np.linspace(0, max(0., duration - .2), 6):
+        for m in np.linspace(0.0, max(0., duration - .2), 6):
+            t = (
+                _clip_moment_to_source_time(
+                    float(m), clip_start=clip_start, keep_ranges=keep_ranges, output_offsets=output_offsets
+                )
+                if (keep_ranges and len(keep_ranges) >= 2)
+                else clip_start + float(m)
+            )
             cap.set(cv2.CAP_PROP_POS_MSEC, float(t) * 1000)
             ok, frame = cap.read()
             if ok and frame.shape[:2] == (height, width):
@@ -313,13 +330,33 @@ def build_reaction_layout(
 
 
 def choose_reaction_layout(
-    path: Path, width: int, height: int, duration: float, samples: Sequence[FaceFrame],
-    scene_cuts: Sequence[float] = (), content: Sequence[Tuple[float, float]] = (),
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    samples: Sequence[FaceFrame],
+    scene_cuts: Sequence[float] = (),
+    content: Sequence[Tuple[float, float]] = (),
+    *,
+    clip_start: float = 0.0,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> Optional[Dict[str, Any]]:
     face = find_reactor_face(width, height, samples)
     if face is None:
         return None
-    inset = measure_reaction_inset(path, width, height, duration, face)
+    inset_kw: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        inset_kw["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            inset_kw["output_offsets"] = output_offsets
+    elif clip_start > 0:
+        inset_kw["clip_start"] = clip_start
+    inset = (
+        measure_reaction_inset(path, width, height, duration, face, **inset_kw)
+        if inset_kw
+        else measure_reaction_inset(path, width, height, duration, face)
+    )
     if inset is None:
         return None
     return build_reaction_layout(width, height, duration, face, inset, samples, scene_cuts, content)

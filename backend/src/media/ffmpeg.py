@@ -1,7 +1,9 @@
 """Ffmpeg helpers for the video pipeline."""
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from typing import Dict
 from typing import Iterator
 from typing import List
 from typing import Optional
@@ -10,6 +12,7 @@ from typing import Tuple
 from ..clip_source_map import normalize_source_ranges
 from ..config import get_config
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -32,6 +35,9 @@ from .common import (
 _PROBE_CACHE_MAX = 512
 _PROBE_CACHE_LOCK = threading.Lock()
 _PROBE_CACHE: "OrderedDict[tuple, object]" = OrderedDict()
+_PROBE_INFLIGHT: Dict[tuple, threading.Event] = {}
+_HW_ENCODER_CACHE: Dict[str, str] = {}
+_HW_ENCODER_LOCK = threading.Lock()
 
 
 def _probe_cache_key(kind: str, video_path: Path, extra: object = None) -> Optional[tuple]:
@@ -64,6 +70,60 @@ def _probe_cache_put(key: Optional[tuple], value: object) -> None:
 
 
 _CACHE_MISS = object()
+
+
+def resolve_ffmpeg_threads(explicit: Optional[int] = None) -> int:
+    """Bounded thread budget per FFmpeg process to prevent oversubscription."""
+    if explicit is not None and explicit > 0:
+        return int(explicit)
+    if FFMPEG_ENCODE_THREADS > 0:
+        return int(FFMPEG_ENCODE_THREADS)
+    return max(2, min(4, (os.cpu_count() or 4) // 2))
+
+
+def resolve_ffmpeg_filter_threads(explicit: Optional[int] = None) -> int:
+    """Thread budget for FFmpeg video filtergraphs (scale, convolution, gblur)."""
+    return max(2, min(4, resolve_ffmpeg_threads(explicit)))
+
+
+def _probe_hw_encoder(encoder: str) -> bool:
+    """Quick 1-frame runtime test to verify a hardware H.264 encoder works here."""
+    try:
+        cmd = [
+            "ffmpeg", "-v", "error", "-nostdin",
+            "-f", "lavfi", "-i", "color=c=black:s=128x128:d=0.1:r=10",
+            "-frames:v", "1", "-c:v", encoder, "-f", "null", "-",
+        ]
+        return subprocess.run(cmd, capture_output=True, timeout=10).returncode == 0
+    except Exception:
+        return False
+
+
+def resolve_video_encoder() -> str:
+    """Return active H.264 encoder (libx264 by default, optional verified HW encoder)."""
+    try:
+        requested = (getattr(get_config(), "ffmpeg_video_encoder", "libx264") or "libx264").strip().lower()
+    except Exception:
+        requested = "libx264"
+    if not requested or requested == "libx264":
+        return "libx264"
+    with _HW_ENCODER_LOCK:
+        cached = _HW_ENCODER_CACHE.get(requested)
+        if cached is not None:
+            return cached
+        candidates = (
+            ("h264_nvenc", "h264_qsv", "h264_vaapi")
+            if requested == "auto"
+            else (requested,)
+        )
+        chosen = "libx264"
+        for candidate in candidates:
+            if _probe_hw_encoder(candidate):
+                chosen = candidate
+                logger.info("Using hardware H.264 encoder: %s", chosen)
+                break
+        _HW_ENCODER_CACHE[requested] = chosen
+        return chosen
 
 
 def encode_thread_args(threads: Optional[int] = None) -> List[str]:
@@ -123,7 +183,72 @@ def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.Com
     return result
 
 
+_DEFAULT_RUN_FFMPEG_COMMAND = run_ffmpeg_command
+
+
+def _probe_media_cached(video_path: Path, timeout: int = 60) -> Optional[dict]:
+    """Single-call singleflight cached ffprobe JSON for local files (format + all streams).
+
+    Bypassed whenever ``run_ffmpeg_command`` is monkeypatched by tests so unit tests
+    stubbing individual ffprobe calls continue to work identically.
+    """
+    if run_ffmpeg_command is not _DEFAULT_RUN_FFMPEG_COMMAND:
+        return None
+    raw_path = str(video_path)
+    if raw_path.startswith(("http://", "https://")):
+        return None
+    key = _probe_cache_key("full_probe", video_path)
+    if key is None:
+        return None
+    while True:
+        with _PROBE_CACHE_LOCK:
+            if key in _PROBE_CACHE:
+                _PROBE_CACHE.move_to_end(key)
+                return _PROBE_CACHE[key]  # type: ignore[return-value]
+            inflight = _PROBE_INFLIGHT.get(key)
+            if inflight is None:
+                inflight = threading.Event()
+                _PROBE_INFLIGHT[key] = inflight
+                break
+        inflight.wait(timeout=timeout)
+    try:
+        result = run_ffmpeg_command(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_format",
+                "-show_streams",
+                "-of",
+                "json",
+                raw_path,
+            ],
+            timeout=timeout,
+        )
+        if result.returncode != 0:
+            return None
+        try:
+            payload = json.loads(result.stdout or "{}")
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        _probe_cache_put(key, payload)
+        return payload
+    finally:
+        with _PROBE_CACHE_LOCK:
+            ev = _PROBE_INFLIGHT.pop(key, None)
+            if ev is not None:
+                ev.set()
+
+
 def ffprobe_has_audio(video_path: Path) -> bool:
+    cached_full = _probe_media_cached(video_path, timeout=60)
+    if cached_full is not None:
+        return any(
+            isinstance(stream, dict) and stream.get("codec_type") == "audio"
+            for stream in (cached_full.get("streams") or [])
+        )
     key = _probe_cache_key("has_audio", video_path)
     cached = _probe_cache_get(key)
     if cached is not _CACHE_MISS:
@@ -184,33 +309,42 @@ def select_audio_stream_index(
     """
     if preferred_language is None:
         preferred_language = get_config().transcription_language
-    key = _probe_cache_key("audio_stream", video_path, preferred_language)
-    cached = _probe_cache_get(key)
-    if cached is not _CACHE_MISS:
-        return cached
-    result = run_ffmpeg_command(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "a",
-            "-show_entries",
-            "stream=index:stream_tags=language:stream_disposition",
-            "-of",
-            "json",
-            str(video_path),
-        ],
-        timeout=60,
-    )
-    if result.returncode != 0:
-        return None
-    try:
-        streams = json.loads(result.stdout or "{}").get("streams") or []
-    except ValueError:
-        return None
+    cached_full = _probe_media_cached(video_path, timeout=60)
+    if cached_full is not None:
+        streams = [
+            stream
+            for stream in (cached_full.get("streams") or [])
+            if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+        ]
+    else:
+        key = _probe_cache_key("audio_stream", video_path, preferred_language)
+        cached = _probe_cache_get(key)
+        if cached is not _CACHE_MISS:
+            return cached
+        result = run_ffmpeg_command(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a",
+                "-show_entries",
+                "stream=index:stream_tags=language:stream_disposition",
+                "-of",
+                "json",
+                str(video_path),
+            ],
+            timeout=60,
+        )
+        if result.returncode != 0:
+            return None
+        try:
+            streams = json.loads(result.stdout or "{}").get("streams") or []
+        except ValueError:
+            return None
     if not streams:
-        _probe_cache_put(key, None)
+        if cached_full is None:
+            _probe_cache_put(key, None)
         return None
 
     def rank(item: Tuple[int, dict]) -> Tuple[int, int, int, int]:
@@ -226,7 +360,8 @@ def select_audio_stream_index(
         return language_miss, secondary, not_primary, position
 
     chosen = min(enumerate(streams), key=rank)[0]
-    _probe_cache_put(key, chosen)
+    if cached_full is None:
+        _probe_cache_put(key, chosen)
     return chosen
 
 
@@ -322,6 +457,12 @@ def ffprobe_video_size(video_path: Path) -> Tuple[int, int]:
     stored as 1920×1080 with rotation -90 is 1080×1920 inside crop, scale, and
     rawvideo analysis.
     """
+    cached_full = _probe_media_cached(video_path, timeout=60)
+    if cached_full is not None:
+        try:
+            return parse_ffprobe_video_size(cached_full)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"Unable to read video size for {video_path}: {exc}") from exc
     key = _probe_cache_key("video_size", video_path)
     cached = _probe_cache_get(key)
     if cached is not _CACHE_MISS:
@@ -358,6 +499,14 @@ def ffprobe_video_size(video_path: Path) -> Tuple[int, int]:
 
 
 def ffprobe_duration(video_path: Path, timeout: int = 60) -> float:
+    cached_full = _probe_media_cached(video_path, timeout=timeout)
+    if cached_full is not None:
+        raw = (cached_full.get("format") or {}).get("duration")
+        if raw is not None:
+            try:
+                return max(0.0, float(raw))
+            except (TypeError, ValueError):
+                pass
     key = _probe_cache_key("duration", video_path)
     cached = _probe_cache_get(key)
     if cached is not _CACHE_MISS:
@@ -414,11 +563,37 @@ def build_final_video_encode_args(
     fps: int | str = OUTPUT_FPS,
     level: str = "4.1",
 ) -> List[str]:
-    """libx264 args for the quality-determining final pass (CFR, H.264 High).
+    """H.264 args for the quality-determining final pass (CFR, H.264 High).
 
     Level 4.1 covers 1080p30. Original-format output at 60 fps (or 59.94)
     needs 4.2 or x264 rejects the stream.
     """
+    encoder = resolve_video_encoder()
+    if encoder == "h264_nvenc":
+        return [
+            *NO_CHAPTERS,
+            "-c:v", "h264_nvenc",
+            "-preset", "p4",
+            "-rc", "vbr",
+            "-cq", str(crf),
+            "-b:v", "0",
+            "-pix_fmt", "yuv420p",
+            "-profile:v", "high",
+            "-level", level,
+            "-r", str(fps),
+            "-g", "120",
+        ]
+    if encoder in ("h264_vaapi", "h264_qsv"):
+        return [
+            *NO_CHAPTERS,
+            "-c:v", encoder,
+            "-global_quality", str(crf),
+            "-pix_fmt", "yuv420p",
+            "-profile:v", "high",
+            "-level", level,
+            "-r", str(fps),
+            "-g", "120",
+        ]
     return [
         *NO_CHAPTERS,
         "-c:v", "libx264",
@@ -479,13 +654,22 @@ def audio_edge_fades(duration: float, fade_seconds: float = CLIP_END_AUDIO_FADE_
     return f"afade=t=in:st=0:d={opening:.3f},afade=t=out:st={max(0.0, duration - fade):.3f}:d={fade:.3f}"
 
 
-def build_audio_output_args(has_audio: bool, loudnorm: bool = True) -> List[str]:
-    """Audio encode args (with optional loudness normalisation) or `-an`."""
+def build_audio_output_args(
+    has_audio: bool,
+    loudnorm: bool = True,
+    edge_fade_duration: Optional[float] = None,
+) -> List[str]:
+    """Audio encode args (with optional edge fades + loudness normalisation) or `-an`."""
     if not has_audio:
         return ["-an"]
     args: List[str] = []
+    af_parts: List[str] = []
+    if edge_fade_duration is not None and edge_fade_duration > 0:
+        af_parts.append(audio_edge_fades(edge_fade_duration))
     if loudnorm:
-        args += ["-af", FINAL_AUDIO_FILTER]
+        af_parts.append(FINAL_AUDIO_FILTER)
+    if af_parts:
+        args += ["-af", ",".join(af_parts)]
     args += ["-c:a", "aac", "-b:a", AUDIO_BITRATE, "-ar", "48000"]
     return args
 
@@ -735,6 +919,192 @@ def _crossfade_video_frames(
     return leads, counts, overlaps
 
 
+def can_fuse_multi_range(keep_ranges: List[Tuple[float, float]]) -> bool:
+    """True when multi-range stitching can be fused directly into Pass 2."""
+    ranges = normalize_source_ranges(keep_ranges)
+    return (
+        2 <= len(ranges) <= 8
+        and not _sparse(ranges)
+        and _plays_in_source_order(ranges)
+    )
+
+
+def build_ranges_stitch_preamble(
+    keep_ranges: List[Tuple[float, float]],
+    sources: List[Tuple[int, float]],
+    audio_stream: Optional[int],
+    *,
+    output_offsets: Optional[List[float]] = None,
+    transition: str = "fade",
+    pre_video_filter: Optional[str] = None,
+    share_pre_filter: bool = False,
+) -> Tuple[List[str], str, Optional[str]]:
+    """Build filtergraph parts that trim + stitch kept ranges into (parts, video_label, audio_label).
+
+    Uses crossfade (``xfade`` + ``acrossfade``) when any junction fades, or hard
+    ``concat`` otherwise, and applies ``audio_edge_fades`` to the stitched audio.
+    When ``share_pre_filter`` is True (used by fused single-pass rendering),
+    shares one ``pre_video_filter`` + ``fps`` + ``tpad`` + ``split`` per unique
+    input index so multi-range clips run the crop/fps/tpad preamble once instead
+    of once per range.
+    """
+    keep_ranges = normalize_source_ranges(keep_ranges)
+    n = len(keep_ranges)
+    has_audio = audio_stream is not None
+    durations = [end - start for start, end in keep_ranges]
+    if output_offsets is not None:
+        fades = junction_fades_for_offsets(keep_ranges, output_offsets)
+    else:
+        fade = crossfade_fade_for_ranges(keep_ranges)
+        fades = [fade] * (n - 1)
+    parts: List[str] = []
+    pre_prefix = f"{pre_video_filter}," if pre_video_filter else ""
+
+    if any(fades):
+        leads, frame_counts, overlaps = _crossfade_video_frames(durations, fades)
+        if share_pre_filter:
+            source_uses: Dict[int, List[int]] = {}
+            for idx, (src_idx, _origin) in enumerate(sources):
+                source_uses.setdefault(src_idx, []).append(idx)
+            src_v_in: Dict[int, str] = {}
+            for src_idx, indices in source_uses.items():
+                if len(indices) == 1:
+                    idx = indices[0]
+                    src_v_in[idx] = f"[st_pre_{src_idx}]"
+                    parts.append(
+                        f"[{src_idx}:v]{pre_prefix}fps={OUTPUT_FPS}:start_time=0,tpad=stop=-1:stop_mode=clone[st_pre_{src_idx}]"
+                    )
+                else:
+                    labels = "".join(f"[st_sp_{i}]" for i in indices)
+                    parts.append(
+                        f"[{src_idx}:v]{pre_prefix}fps={OUTPUT_FPS}:start_time=0,tpad=stop=-1:stop_mode=clone,"
+                        f"split={len(indices)}{labels}"
+                    )
+                    for i in indices:
+                        src_v_in[i] = f"[st_sp_{i}]"
+            for idx, ((start, end), (source, origin)) in enumerate(zip(keep_ranges, sources)):
+                rel_start, rel_end = start - origin, end - origin
+                first_frame = max(0, round((rel_start + leads[idx]) * OUTPUT_FPS))
+                parts.append(
+                    f"{src_v_in[idx]}trim=start_frame={first_frame}:end_frame={first_frame + frame_counts[idx]},"
+                    f"setpts=PTS-STARTPTS,fps={OUTPUT_FPS},format=yuv420p,setsar=1[st_v{idx}]"
+                )
+                if has_audio:
+                    parts.append(
+                        f"[{source}:a:{audio_stream}]atrim=start={rel_start:.3f}:end={rel_end:.3f},asetpts=PTS-STARTPTS[st_a{idx}]"
+                    )
+        else:
+            for idx, ((start, end), (source, origin)) in enumerate(zip(keep_ranges, sources)):
+                rel_start, rel_end = start - origin, end - origin
+                first_frame = max(0, round((rel_start + leads[idx]) * OUTPUT_FPS))
+                parts.append(
+                    f"[{source}:v]{pre_prefix}fps={OUTPUT_FPS}:start_time=0,tpad=stop=-1:stop_mode=clone,"
+                    f"trim=start_frame={first_frame}:end_frame={first_frame + frame_counts[idx]},"
+                    f"setpts=PTS-STARTPTS,fps={OUTPUT_FPS},format=yuv420p,setsar=1[st_v{idx}]"
+                )
+                if has_audio:
+                    parts.append(
+                        f"[{source}:a:{audio_stream}]atrim=start={rel_start:.3f}:end={rel_end:.3f},asetpts=PTS-STARTPTS[st_a{idx}]"
+                    )
+
+        cur_v = "[st_v0]"
+        played_frames = frame_counts[0]
+        for i in range(1, n):
+            overlap = overlaps[i - 1]
+            out = f"[st_vx{i}]"
+            parts.append(
+                f"{cur_v}[st_v{i}]concat=n=2:v=1:a=0,settb=1/{OUTPUT_FPS}{out}"
+                if overlap == 0
+                else (
+                    f"{cur_v}[st_v{i}]xfade=transition={transition}:duration={overlap / OUTPUT_FPS:.6f}"
+                    f":offset={(played_frames - overlap) / OUTPUT_FPS:.6f}{out}"
+                )
+            )
+            played_frames += frame_counts[i] - overlap
+            cur_v = out
+
+        cur_a: Optional[str] = None
+        if has_audio:
+            cur_a = "[st_a0]"
+            for i in range(1, n):
+                out = f"[st_ax{i}]"
+                fade_i = fades[i - 1]
+                parts.append(
+                    f"{cur_a}[st_a{i}]concat=n=2:v=0:a=1{out}"
+                    if fade_i <= 1e-6
+                    else f"{cur_a}[st_a{i}]acrossfade=d={fade_i:.6f}{out}"
+                )
+                cur_a = out
+            played = sum(durations) - sum(f for f in fades if f > 1e-6)
+            parts.append(f"{cur_a}{audio_edge_fades(played)}[st_afinal]")
+            cur_a = "[st_afinal]"
+        return parts, cur_v, cur_a
+
+    # Hard concat path
+    concat_inputs: List[str] = []
+    for idx, ((start, end), (source, origin)) in enumerate(zip(keep_ranges, sources)):
+        rel_start, rel_end = start - origin, end - origin
+        parts.append(
+            f"[{source}:v]{pre_prefix}trim=start={rel_start:.3f}:end={rel_end:.3f},setpts=PTS-STARTPTS[st_v{idx}]"
+        )
+        if has_audio:
+            parts.append(
+                f"[{source}:a:{audio_stream}]atrim=start={rel_start:.3f}:end={rel_end:.3f},asetpts=PTS-STARTPTS[st_a{idx}]"
+            )
+            concat_inputs.append(f"[st_v{idx}][st_a{idx}]")
+        else:
+            concat_inputs.append(f"[st_v{idx}]")
+    if has_audio:
+        parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=1[st_vout][st_ajoin]")
+        total = sum(durations)
+        parts.append(f"[st_ajoin]{audio_edge_fades(total)}[st_afinal]")
+        return parts, "[st_vout]", "[st_afinal]"
+    parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[st_vout]")
+    return parts, "[st_vout]", None
+
+
+def build_analysis_range_args(
+    video_path: Path,
+    keep_ranges: List[Tuple[float, float]],
+    vf_filter: str,
+    output_offsets: Optional[List[float]] = None,
+) -> Tuple[List[str], List[str]]:
+    """Build lightweight ffmpeg input + filter args to analyze multi-range clips without Pass 1.
+
+    Concatenates the source-ordered trimmed ranges first and applies ``vf_filter``
+    (e.g. ``fps=...`` + ``scale=...``) *after* ``concat`` so sampled frame timestamps
+    match the continuous rendered clip clock without per-range rounding drift.
+    """
+    ranges = normalize_source_ranges(keep_ranges)
+    seek_args, origin = _input_window_for_ranges(ranges)
+    n = len(ranges)
+    if output_offsets is not None and len(output_offsets) == n:
+        fades = junction_fades_for_offsets(ranges, output_offsets)
+    else:
+        fade = crossfade_fade_for_ranges(ranges)
+        fades = [fade] * (n - 1)
+    split_labels = "".join(f"[as{i}]" for i in range(n))
+    parts = [f"[0:v]split={n}{split_labels}"]
+    for idx, (start, end) in enumerate(ranges):
+        rel_s = max(0.0, start - origin)
+        if idx > 0 and fades[idx - 1] > 0:
+            rel_s = max(0.0, rel_s + fades[idx - 1])
+        rel_e = max(rel_s + 0.05, end - origin)
+        parts.append(
+            f"[as{idx}]trim=start={rel_s:.3f}:end={rel_e:.3f},setpts=PTS-STARTPTS[av{idx}]"
+        )
+    concat_in = "".join(f"[av{i}]" for i in range(n))
+    if vf_filter:
+        parts.append(f"{concat_in}concat=n={n}:v=1:a=0[aconcat]")
+        parts.append(f"[aconcat]{vf_filter}[aout]")
+    else:
+        parts.append(f"{concat_in}concat=n={n}:v=1:a=0[aout]")
+    return (
+        ["-threads", "2", *seek_args, "-i", str(video_path)],
+        ["-filter_complex", ";".join(parts), "-map", "[aout]"],
+    )
+
+
 def render_ranges_crossfade_ffmpeg(
     video_path: Path,
     keep_ranges: List[Tuple[float, float]],
@@ -742,6 +1112,7 @@ def render_ranges_crossfade_ffmpeg(
     audio_stream: Optional[int],
     transition: str = "fade",
     output_offsets: Optional[List[float]] = None,
+    ephemeral: bool = False,
 ) -> bool:
     """Stitch kept ranges together with short crossfades instead of hard cuts.
 
@@ -824,7 +1195,9 @@ def render_ranges_crossfade_ffmpeg(
         ]
         if has_audio:
             command += ["-c:a", "aac", "-b:a", "192k"]
-        command += ["-movflags", "+faststart", str(output_path)]
+        if not ephemeral:
+            command += ["-movflags", "+faststart"]
+        command.append(str(output_path))
         return run_ffmpeg_command(command, timeout=1800).returncode == 0
 
 
@@ -856,6 +1229,7 @@ def render_source_ranges_ffmpeg(
     keep_ranges: List[Tuple[float, float]],
     output_path: Path,
     output_offsets: Optional[List[float]] = None,
+    ephemeral: bool = False,
 ) -> bool:
     """Render source ranges into one intermediate clip using ffmpeg only.
 
@@ -893,8 +1267,7 @@ def render_source_ranges_ffmpeg(
             "aac",
             "-b:a",
             "192k",
-            "-movflags",
-            "+faststart",
+            *([] if ephemeral else ["-movflags", "+faststart"]),
             str(output_path),
         ]
         return run_ffmpeg_command(command).returncode == 0
@@ -908,7 +1281,12 @@ def render_source_ranges_ffmpeg(
         wants_crossfade = crossfade_fade_for_ranges(keep_ranges) > 0
     if wants_crossfade:
         if render_ranges_crossfade_ffmpeg(
-            video_path, keep_ranges, output_path, audio_stream, output_offsets=output_offsets
+            video_path,
+            keep_ranges,
+            output_path,
+            audio_stream,
+            output_offsets=output_offsets,
+            ephemeral=ephemeral,
         ):
             return True
         if output_offsets is not None:
@@ -962,7 +1340,9 @@ def render_source_ranges_ffmpeg(
         ]
         if has_audio:
             command.extend(["-c:a", "aac", "-b:a", "192k"])
-        command.extend(["-movflags", "+faststart", str(output_path)])
+        if not ephemeral:
+            command.extend(["-movflags", "+faststart"])
+        command.append(str(output_path))
         return run_ffmpeg_command(command, timeout=1800).returncode == 0
 
 

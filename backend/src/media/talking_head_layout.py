@@ -247,6 +247,11 @@ def choose_talking_head_layout(
     scene_cuts: Optional[Sequence[float]] = None,
     duration: Optional[float] = None,
     input_path: Optional[Path] = None,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Return a stack, a solo crop or the full frame for a call gallery, or None to keep the tracked crop.
 
@@ -291,7 +296,11 @@ def choose_talking_head_layout(
         # empty room. One person big enough to crop gets a tight tracked
         # crop (the interview close-up). A small or unreachable face keeps
         # the tracked full-height crop: the frame stays full.
-        return _solo_plan(width, height, samples, scene_cuts or [], duration, input_path)
+        return _solo_plan(
+            width, height, samples, scene_cuts or [], duration, input_path,
+            clip_start=clip_start, clip_duration=clip_duration,
+            keep_ranges=keep_ranges, output_offsets=output_offsets,
+        )
     return None
 
 
@@ -302,6 +311,11 @@ def _solo_plan(
     scene_cuts: Sequence[float],
     duration: Optional[float],
     input_path: Optional[Path],
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Optional[Dict[str, Any]]:
     from .interview_layout import plan_solo_layout
 
@@ -310,7 +324,15 @@ def _solo_plan(
         step = min((b - a for a, b in zip(times, times[1:]) if b > a), default=1 / 3)
         duration = times[-1] + step if times else 0.0
     try:
-        solo = plan_solo_layout(width, height, duration, scene_cuts, samples, input_path=input_path)
+        slice_kwargs: Dict[str, Any] = {}
+        if keep_ranges and len(keep_ranges) >= 2:
+            slice_kwargs["keep_ranges"] = keep_ranges
+            if output_offsets is not None:
+                slice_kwargs["output_offsets"] = output_offsets
+        elif clip_duration is not None:
+            slice_kwargs["clip_start"] = clip_start
+            slice_kwargs["clip_duration"] = clip_duration
+        solo = plan_solo_layout(width, height, duration, scene_cuts, samples, input_path=input_path, **slice_kwargs)
     except Exception as exc:
         logger.warning("Solo crop planning failed (%s); staging the face", exc)
         return None

@@ -63,7 +63,7 @@ LATIN_SCRIPT_END = 0x250
 WINDOW_CLOSE_LOOKAHEAD_SECONDS = 120.0
 # A leftover tail shorter than this share of a window joins the window before it.
 WINDOW_MIN_TAIL_SHARE = 0.25
-WINDOW_CONCURRENCY = 3
+WINDOW_CONCURRENCY = 8
 OUTLINE_CALL_TIMEOUT_SECONDS = 600
 # A chapter end moves to a strong cut at most this many units away.
 CHAPTER_SNAP_UNITS = 2

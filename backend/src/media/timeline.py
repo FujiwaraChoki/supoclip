@@ -932,16 +932,23 @@ def parse_transcript_lines(transcript: str) -> List[Dict[str, Any]]:
 
 def detect_audio_peak_times(video_path: Path, max_peaks: int = 8) -> List[float]:
     """Find approximate one-second audio energy peaks with ffmpeg astats."""
-    audio_stream = select_audio_stream_index(video_path)
-    if audio_stream is None:
-        return []
+    sidecar_mp3 = video_path.with_name(f"{video_path.stem}.transcription.mp3")
+    if sidecar_mp3.exists() and sidecar_mp3.stat().st_size > 0:
+        probe_target = sidecar_mp3
+        map_args: List[str] = ["-map", "0:a:0"]
+    else:
+        audio_stream = select_audio_stream_index(video_path)
+        if audio_stream is None:
+            return []
+        probe_target = video_path
+        map_args = ["-map", f"0:a:{audio_stream}"]
     result = run_ffmpeg_command(
         [
             "ffmpeg",
             "-i",
-            str(video_path),
-            "-map",
-            f"0:a:{audio_stream}",
+            str(probe_target),
+            *map_args,
+            "-vn",
             "-af",
             "astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
             "-f",
