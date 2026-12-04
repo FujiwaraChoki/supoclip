@@ -33,11 +33,12 @@ export function VideoSourceIcon({
   className,
   href,
   size,
+  labelled,
   "aria-hidden": ariaHidden,
   ...props
-}: { source: VideoSourceKind; href?: string | null; size?: number } & Omit<SVGProps<SVGSVGElement>, "href">) {
+}: { source: VideoSourceKind; href?: string | null; size?: number; labelled?: boolean } & Omit<SVGProps<SVGSVGElement>, "href">) {
   if (source === "youtube") {
-    return <YouTubeIcon size={size} href={href} className={youtubeLayoutClass(className)} />;
+    return <YouTubeIcon size={size} href={href} labelled={labelled} className={youtubeLayoutClass(className)} />;
   }
   const label = ariaHidden ? undefined : VIDEO_SOURCE_LABELS[source];
   if (source === "upload") {

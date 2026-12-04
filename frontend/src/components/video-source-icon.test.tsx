@@ -22,9 +22,11 @@ it("hides decorative icons from assistive tech", () => {
   expect(screen.queryByRole("img")).toBeNull();
 });
 
-it("draws YouTube as the official icon, linked to YouTube", () => {
+it("names YouTube instead of drawing its icon below the brand minimum, linked to YouTube", () => {
   render(<VideoSourceIcon source="youtube" className="size-5 text-muted-foreground" />);
-  const icon = screen.getByRole("img", { name: "YouTube" });
-  expect(icon).toHaveAttribute("src", "/brand/youtube/yt_icon_red_digital.png");
-  expect(screen.getByRole("link", { name: "YouTube" })).toHaveAttribute("href", "https://www.youtube.com/");
+  expect(screen.queryByRole("img")).toBeNull();
+  const link = screen.getByRole("link", { name: "YouTube" });
+  expect(link).toHaveAttribute("href", "https://www.youtube.com/");
+  expect(link).toHaveClass("text-muted-foreground");
+  expect(link).not.toHaveClass("size-5");
 });

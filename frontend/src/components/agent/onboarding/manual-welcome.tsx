@@ -35,7 +35,7 @@ function PasteIllustration() {
   return (
     <div className="flex h-full flex-col justify-center gap-2 px-4">
       <div className="flex items-center gap-2 rounded-xl border bg-background px-3 py-2.5 shadow-xs">
-        {tick ? <VideoSourceIcon source="youtube" className="size-4" /> : <Link2 className="size-4 text-muted-foreground" />}
+        {tick ? <VideoSourceIcon source="youtube" href={null} className="size-4 text-xs" /> : <Link2 className="size-4 text-muted-foreground" />}
         <span className={cn("truncate text-xs transition-colors", !tick && "text-muted-foreground")}>{tick ? "youtube.com/watch?v=…" : t("manualPlaceholder")}</span>
       </div>
       <motion.div animate={{ opacity: tick ? 1 : 0, y: tick ? 0 : -4 }} className="flex items-center gap-2 px-1 text-[11px] text-muted-foreground">

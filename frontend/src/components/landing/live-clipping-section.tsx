@@ -508,7 +508,7 @@ export function LiveClippingSection() {
                   ) : (
                     <span className="mt-0.5 flex shrink-0 items-center gap-1 text-muted-foreground">
                       {(["youtube", "twitch", "kick"] as const).map((source) => (
-                        <VideoSourceIcon key={source} source={source} className="size-4" aria-hidden />
+                        <VideoSourceIcon key={source} source={source} href={null} className="size-4 text-xs" aria-hidden />
                       ))}
                     </span>
                   )}

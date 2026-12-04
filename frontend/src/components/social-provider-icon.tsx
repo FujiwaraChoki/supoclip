@@ -15,18 +15,19 @@ const PATHS: Record<Exclude<SocialProviderId, "youtube">, string> = {
 };
 
 /**
- * `href` and `size` only apply to YouTube: where the icon links (null inside a link or button)
- * and the height of its artwork in px.
+ * `href`, `size` and `labelled` only apply to YouTube (see YouTubeIcon): where it links (null inside a
+ * link or button), the height of its artwork in px, and whether the name is already printed next to it.
  */
 export function SocialProviderIcon({
   provider,
   className,
   href,
   size,
+  labelled,
   ...props
-}: { provider: SocialProviderId; href?: string | null; size?: number } & Omit<SVGProps<SVGSVGElement>, "href">) {
+}: { provider: SocialProviderId; href?: string | null; size?: number; labelled?: boolean } & Omit<SVGProps<SVGSVGElement>, "href">) {
   if (provider === "youtube") {
-    return <YouTubeIcon size={size} href={href} className={youtubeLayoutClass(className)} />;
+    return <YouTubeIcon size={size} href={href} labelled={labelled} className={youtubeLayoutClass(className)} />;
   }
   const path = PATHS[provider];
   if (!path) return null;

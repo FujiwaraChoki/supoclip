@@ -202,8 +202,8 @@ function SocialSettingsContent() {
                     className={`flex items-center gap-3 p-3 ${provider.configured ? "" : "text-muted-foreground"}`}
                   >
                     {provider.provider === "youtube" ? (
-                      // No tile or border around the official icon (YouTube brand guidelines).
-                      <SocialProviderIcon provider="youtube" />
+                      // The row already names YouTube; the official icon needs more room than this slot.
+                      <span className="size-8 shrink-0" aria-hidden />
                     ) : (
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/30">
                         <SocialProviderIcon provider={provider.provider} className="size-5" />
@@ -277,7 +277,7 @@ function SocialSettingsContent() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium truncate">{connectionLabel(connection)}</span>
                       <Badge variant="outline" className="gap-1.5">
-                        <SocialProviderIcon provider={connection.provider} href={connectionProfileUrl(connection)} className="size-3" />
+                        <SocialProviderIcon provider={connection.provider} href={connectionProfileUrl(connection)} className="size-3" labelled />
                         {PROVIDER_LABELS[connection.provider]}
                       </Badge>
                       <ConnectionStatusBadge status={connection.status} />

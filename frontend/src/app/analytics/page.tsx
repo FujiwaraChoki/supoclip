@@ -258,7 +258,7 @@ export default function AnalyticsPage() {
                       <tr key={row.provider} className="border-t">
                         <td className="px-3 py-2">
                           <span className="flex items-center gap-2">
-                            <SocialProviderIcon provider={row.provider} className="size-3.5" />
+                            <SocialProviderIcon provider={row.provider} className="size-3.5" labelled />
                             {PROVIDER_LABELS[row.provider] ?? row.provider}
                           </span>
                         </td>

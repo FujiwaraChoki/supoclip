@@ -16,19 +16,30 @@ it.each(Object.entries(OFFICIAL))("ships %s unmodified", (file, sha) => {
   expect(createHash("sha256").update(bytes).digest("hex")).toBe(sha);
 });
 
-it("keeps the artwork's aspect ratio and links back to YouTube", () => {
-  render(<YouTubeIcon size={24} href="https://www.youtube.com/shorts/abc" />);
+it("draws the official icon only at YouTube's minimum size, as a link back to YouTube", () => {
+  render(<YouTubeIcon size={YOUTUBE_ICON_MIN_SIZE} href="https://www.youtube.com/shorts/abc" />);
   const img = screen.getByRole("img", { name: "YouTube" });
+  expect(img).toHaveAttribute("src", "/brand/youtube/yt_icon_red_digital.png");
   expect(Number(img.getAttribute("width")) / Number(img.getAttribute("height"))).toBeCloseTo(1255 / 1075, 2);
   const link = screen.getByRole("link", { name: "YouTube" });
   expect(link).toHaveAttribute("href", "https://www.youtube.com/shorts/abc");
   expect(link).toHaveAttribute("rel", "noopener noreferrer");
 });
 
-it("never draws below the minimum size and can omit the link", () => {
-  render(<YouTubeIcon size={8} href={null} variant="white" />);
+it("writes the name instead of shrinking the icon below 100px", () => {
+  render(<YouTubeIcon size={24} href="https://www.youtube.com/shorts/abc" />);
+  expect(YOUTUBE_ICON_MIN_SIZE).toBe(100);
+  expect(screen.queryByRole("img")).toBeNull();
+  const link = screen.getByRole("link", { name: "YouTube" });
+  expect(link).toHaveTextContent("YouTube");
+  expect(link).toHaveAttribute("href", "https://www.youtube.com/shorts/abc");
+});
+
+it("writes a plain name inside links and buttons, and nothing next to a printed name", () => {
+  const { container, rerender } = render(<YouTubeIcon href={null} />);
   expect(screen.queryByRole("link")).toBeNull();
-  const img = screen.getByRole("img", { name: "YouTube" });
-  expect(img).toHaveAttribute("src", "/brand/youtube/yt_icon_white_digital.png");
-  expect(Number(img.getAttribute("height"))).toBeGreaterThan(YOUTUBE_ICON_MIN_SIZE);
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(container).toHaveTextContent("YouTube");
+  rerender(<YouTubeIcon labelled />);
+  expect(container).toBeEmptyDOMElement();
 });

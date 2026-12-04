@@ -1035,10 +1035,10 @@ export default function TaskPage() {
               )}
               {sourceVideoUrl ? (
                 <a href={sourceVideoUrl} target="_blank" rel="noopener noreferrer" title={t("originalVideo")} className="flex items-center gap-1.5 hover:text-foreground">
-                  <VideoSourceIcon source={videoSourceKind(task.source_type)} className="size-3.5" aria-hidden />{sourceLabel(videoSourceKind(task.source_type), tLibrary("card.upload"))}<ExternalLink className="size-3" aria-hidden />
+                  <VideoSourceIcon source={videoSourceKind(task.source_type)} className="size-3.5" aria-hidden labelled />{sourceLabel(videoSourceKind(task.source_type), tLibrary("card.upload"))}<ExternalLink className="size-3" aria-hidden />
                 </a>
               ) : (
-                <span className="flex items-center gap-1.5"><VideoSourceIcon source={videoSourceKind(task.source_type)} className="size-3.5" aria-hidden />{sourceLabel(videoSourceKind(task.source_type), tLibrary("card.upload"))}</span>
+                <span className="flex items-center gap-1.5"><VideoSourceIcon source={videoSourceKind(task.source_type)} className="size-3.5" aria-hidden labelled />{sourceLabel(videoSourceKind(task.source_type), tLibrary("card.upload"))}</span>
               )}
               <Tooltip>
                 <TooltipTrigger asChild>

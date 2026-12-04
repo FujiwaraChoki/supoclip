@@ -318,9 +318,9 @@ export function PostingCalendar() {
                     if (next.has(platform)) next.delete(platform); else next.add(platform);
                     return next;
                   })}
-                  className={cn("flex size-8 items-center justify-center rounded-full border transition-colors", on ? "border-foreground bg-foreground text-background" : "bg-background text-muted-foreground hover:text-foreground")}
+                  className={cn("flex h-8 items-center justify-center rounded-full border transition-colors", platform === "youtube" ? "px-3 text-xs" : "w-8", on ? "border-foreground bg-foreground text-background" : "bg-background text-muted-foreground hover:text-foreground")}
                 >
-                  <SocialProviderIcon provider={platform} className="size-3.5" />
+                  <SocialProviderIcon provider={platform} href={null} className="size-3.5" />
                 </button>
               );
             })}
@@ -500,7 +500,7 @@ function PostSheet({ post, onClose, onChanged, formats }: {
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-md">
         <SheetHeader className="border-b">
           <SheetTitle className="flex items-center gap-2 pr-6">
-            <SocialProviderIcon provider={post.provider} className="size-4" />
+            <SocialProviderIcon provider={post.provider} href={post.external_url ?? undefined} className="size-4 text-sm font-normal text-muted-foreground" />
             <span className="truncate">{post.title || post.hook_title || t("untitled")}</span>
           </SheetTitle>
           <SheetDescription className="flex items-center gap-2">
@@ -573,10 +573,7 @@ function PostSheet({ post, onClose, onChanged, formats }: {
   );
 }
 
-/**
- * Platform mark for the small calendar chips. The official YouTube icon needs more room than a chip
- * has, so YouTube shows its name there (the filter bar and the post sheet carry the icon).
- */
+/** Platform mark for the small calendar chips: YouTube shows its name (see YouTubeIcon). */
 function ChipPlatform({ provider, className }: { provider: SocialPost["provider"]; className?: string }) {
   if (provider === "youtube") {
     return <span className={cn("shrink-0 text-[10px] font-semibold", className)}>YouTube</span>;

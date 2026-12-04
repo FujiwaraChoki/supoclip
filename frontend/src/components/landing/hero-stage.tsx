@@ -62,8 +62,8 @@ export function SourceStickers({ className }: { className?: string }) {
           {sticker.source === "upload" ? (
             <Upload className="size-5 sm:size-7" aria-label={VIDEO_SOURCE_LABELS.upload} />
           ) : sticker.source === "youtube" ? (
-            // The official icon, unrotated, on a plain white tile (YouTube brand guidelines).
-            <VideoSourceIcon source="youtube" size={24} />
+            // Too small for the official icon (YouTube brand guidelines), so the name instead.
+            <VideoSourceIcon source="youtube" className="text-[9px] sm:text-[11px]" />
           ) : (
             <VideoSourceIcon source={sticker.source} className="size-5 sm:size-7" />
           )}
@@ -294,7 +294,7 @@ export function HeroStage() {
         <div className="w-full max-w-[320px] shrink-0">
           <div className="rounded-2xl border bg-background p-4 shadow-[0_20px_50px_-30px_rgb(28_25_23/0.35)]">
             <div className="flex items-center gap-2 text-[13px] font-medium">
-              <SocialProviderIcon provider="youtube" />
+              <SocialProviderIcon provider="youtube" labelled />
               <span className="flex-1">{t("youtubeShorts")}</span>
               <span className="flex size-4 items-center justify-center rounded-full bg-foreground text-background">
                 <Check className="size-2.5" strokeWidth={3} />

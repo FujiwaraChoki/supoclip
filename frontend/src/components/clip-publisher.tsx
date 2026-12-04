@@ -53,7 +53,6 @@ import { timeAgo } from "@/lib/generations";
 import {
   ACTIVE_POST_STATUSES,
   PROVIDER_LABELS,
-  connectionProfileUrl,
   connectionLabel,
   formatDateTime,
   formatMetric,
@@ -619,7 +618,7 @@ export function ClipPublishButton({
                       return (
                         <div key={connection.id}>
                           <label htmlFor={inputId} className={`flex items-center gap-3 rounded-xl border p-3 transition-colors ${selected ? "border-foreground/40 bg-muted/50" : "hover:bg-muted/30"} ${unavailable || locked || isSubmitting ? "cursor-default opacity-70" : "cursor-pointer"}`}>
-                            <SocialProviderIcon provider={connection.provider} href={connectionProfileUrl(connection)} className="size-5 shrink-0" />
+                            {connection.provider === "youtube" ? <span className="size-5 shrink-0" aria-hidden /> : <SocialProviderIcon provider={connection.provider} className="size-5 shrink-0" />}
                             <span className="min-w-0 flex-1">
                               <span className="block text-sm font-medium">{PROVIDER_LABELS[connection.provider]}</span>
                               <span className="block truncate text-xs text-muted-foreground">{connectionLabel(connection)}{unavailable ? t("reconnectRequired") : ""}</span>

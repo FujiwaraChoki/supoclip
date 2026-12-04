@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-04
 
-- **Improved:** YouTube now appears as YouTube's own icon everywhere in the app and on the landing page, unaltered and linked back to YouTube (the video on published posts, the channel on connected accounts). The YouTube account is now simply called "YouTube". ([#645](https://github.com/FujiwaraChoki/supoclip/pull/645))
+- **Improved:** YouTube is now named by its word "YouTube" in rows, badges and the calendar, linked back to the video or channel, instead of a shrunken icon (YouTube's brand rules only allow its icon at full size). The YouTube account is now simply called "YouTube". ([#645](https://github.com/FujiwaraChoki/supoclip/pull/645))
 - **Improved:** Clip generation runs several times faster from start to finish. Clip checks now inspect candidate segments in parallel and stop early once enough clean clips are found, vertical framing and rendering fuse cutting, crossfades, reframing, sharpening, and subtitle burning into a single pass without intermediate re-encodes, lower-resolution exports scale natively instead of encoding twice, and workers automatically scale parallel clip rendering to the machine's CPU cores (with optional hardware video encoding via `FFMPEG_VIDEO_ENCODER`). ([#644](https://github.com/FujiwaraChoki/supoclip/pull/644))
 
 ## 2026-12-03
