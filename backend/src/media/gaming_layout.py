@@ -1167,6 +1167,7 @@ def classify_gaming(
     duration: float,
     track: Optional[FaceTrack] = None,
     spans: Optional[Sequence[Tuple[float, float]]] = None,
+    model_facecam: Optional[Rect] = None,
 ) -> GamingProfile:
     """Decide whether the sampled clip is gameplay, and where its parts are (source pixels).
 
@@ -1263,6 +1264,25 @@ def classify_gaming(
                 continue
             facecam, face_box, round_camera = rect, candidate.box, True
             break
+
+    if facecam is None and model_facecam is not None:
+        # Learned facecam detector fallback for borderless, dark-room, or duo-streamer cams
+        # where Sobel rectangle borders are too faint. Still requires real motion inside the box.
+        mx = max(0, min(w - 2, model_facecam.x))
+        my = max(0, min(h - 2, model_facecam.y))
+        mw = max(2, min(w - mx, model_facecam.w))
+        mh = max(2, min(h - my, model_facecam.h))
+        cand_rect = Rect(mx, my, mw, mh)
+        if inner(cand_rect).size and float((inner(cand_rect) > MOVING_CHANGE_RATE).mean()) >= MIN_CAMERA_MOTION:
+            matching_face = next(
+                (
+                    t.box for t in candidates + seldom
+                    if cand_rect.x <= t.box[0] + t.box[2] * 0.5 <= cand_rect.x2
+                    and cand_rect.y <= t.box[1] + t.box[3] * 0.5 <= cand_rect.y2
+                ),
+                None,
+            )
+            facecam, face_box = cand_rect, matching_face
 
     regions, crosshair, hud_mask = find_hud_regions(evidence, facecam)
     keyed = [t for t in candidates if keyed_streamer(t.box)]
@@ -1601,6 +1621,42 @@ def analyze_camera_segments(
     return profiles
 
 
+def _detect_model_facecam(frames: np.ndarray) -> Optional[Rect]:
+    """Sample up to 5 frames through the learned framing detector to locate a persistent facecam."""
+    from .framing_model import open_framing_model
+
+    model = open_framing_model()
+    if model is None or not model.has_detector or len(frames) == 0:
+        return None
+    h, w = frames.shape[1:3]
+    indices = np.linspace(0, len(frames) - 1, min(5, len(frames)), dtype=int)
+    boxes: List[Tuple[float, float, float, float]] = []
+    gameplay_votes = 0
+    for idx in indices:
+        analysis = model.analyze_frame(frames[int(idx)], run_detector=True)
+        if analysis.scene in {"gameplay", "reaction"}:
+            gameplay_votes += 1
+        cams = analysis.boxes_of("facecam", min_score=0.42)
+        if cams:
+            boxes.append(cams[0].as_tuple())
+    if len(boxes) < max(2, (len(indices) + 1) // 2) or gameplay_votes < max(2, len(indices) // 2):
+        return None
+    arr = np.array(boxes, dtype=np.float32)
+    x1, y1, x2, y2 = np.median(arr, axis=0)
+    # Require spatial consistency across sampled frames (not a moving camera shot)
+    if float(np.std(arr[:, 0]) + np.std(arr[:, 1])) > 0.12:
+        return None
+    bw, bh = (x2 - x1), (y2 - y1)
+    if bw < 0.08 or bh < 0.08 or (bw * bh) > 0.35:
+        return None
+    return Rect(
+        max(0, int(round(x1 * w))),
+        max(0, int(round(y1 * h))),
+        max(2, int(round(bw * w))),
+        max(2, int(round(bh * h))),
+    )
+
+
 def analyze_gaming_clip(path: Path, width: int, height: int, duration: float) -> List[GamingProfile]:
     """The clip's profile: one for the whole clip, or one per camera when several take turns."""
     times, frames = sample_clip_frames(path, width, height, duration)
@@ -1611,6 +1667,13 @@ def analyze_gaming_clip(path: Path, width: int, height: int, duration: float) ->
         evidence = measure_frames(frames, times)
         faces = faces_future.result()
     whole = classify_gaming(evidence, faces, width, height, duration)
+    if whole.facecam is None:
+        model_cam = _detect_model_facecam(frames)
+        if model_cam is not None:
+            cand = classify_gaming(evidence, faces, width, height, duration, model_facecam=model_cam)
+            if cand.is_gaming and cand.facecam is not None:
+                logger.info("Gaming facecam recovered by framing model: %s", model_cam)
+                whole = cand
     if whole.is_gaming and whole.fallback_ranges and len(times) > 1:
         whole.fallback_ranges = refine_fallback_ranges(path, whole, duration, times[1] - times[0])
     if whole.split_ranges and len(times) > 1:

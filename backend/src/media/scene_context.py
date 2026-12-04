@@ -135,15 +135,35 @@ class SceneEvidence:
     motion_quadrants: Tuple[float, ...] = ()
     action_x: Optional[float] = None
     face_bounds: Optional[Tuple[float, float]] = None
+    # Optional learned framing model signals (src/media/framing_model.py); None when disabled/unavailable.
+    model_scene: Optional[str] = None
+    model_framing: Optional[str] = None
+    model_fit_prob: Optional[float] = None
+    model_focus_x: Optional[float] = None
+    model_safe_hook_y: Optional[float] = None
+    model_safe_caption_y: Optional[float] = None
+    model_subject_x: Optional[float] = None
+    model_content_span: Optional[Tuple[float, float]] = None
+    model_has_burned_text: bool = False
+    model_facecam_box: Optional[Tuple[float, float, float, float]] = None
+    model_hud_boxes: Tuple[Tuple[float, float, float, float], ...] = ()
+    model_obstruction: Tuple[float, ...] = ()
 
 
 class ContextAnalyzer:
     """Bounded-memory analysis of the frames already decoded for face tracking."""
 
-    def __init__(self):
+    def __init__(self, *, use_model: bool = True):
         self.previous: Optional[np.ndarray] = None
         self.previous_flow: Optional[np.ndarray] = None
         self.histogram: Optional[np.ndarray] = None
+        self._frame_count: int = 0
+        self._last_model_fields: dict[str, Any] = {}
+        if use_model:
+            from .framing_model import open_framing_model
+            self._framing_model = open_framing_model()
+        else:
+            self._framing_model = None
 
     @staticmethod
     def _text_components_and_lines(
@@ -512,6 +532,52 @@ class ContextAnalyzer:
             detail_left, detail_right = 0.0, 1.0
             block = 0
             focus = 0.5
+        model_fields: dict[str, Any] = {}
+        if self._framing_model is not None:
+            # Run full scene + detector inference at ~1 fps (every 3rd sample) AND immediately on
+            # every detected scene cut, reusing the shot-consistent result on intermediate 0.33s frames.
+            if self._frame_count % 3 == 0 or cut or not self._last_model_fields:
+                try:
+                    analysis = self._framing_model.analyze_frame(frame, run_detector=True)
+                    boxes_now = analysis.boxes
+                    subj_boxes = [b for b in boxes_now if b.label == "primary_subject" and b.score >= 0.35]
+                    focus_boxes = [b for b in boxes_now if b.label == "visual_focus" and b.score >= 0.35]
+                    content_boxes = [b for b in boxes_now if b.label == "content_region" and b.score >= 0.35]
+                    text_boxes = [b for b in boxes_now if b.label == "burned_text" and b.score >= 0.38]
+                    cam_boxes = [b for b in boxes_now if b.label == "facecam" and b.score >= 0.40]
+                    hud_boxes = [b for b in boxes_now if b.label == "hud_element" and b.score >= 0.35]
+
+                    subject_x = None
+                    if subj_boxes:
+                        best_subj = max(subj_boxes, key=lambda b: b.score * (b.area ** 0.35))
+                        subject_x = best_subj.cx
+                    elif focus_boxes:
+                        best_foc = max(focus_boxes, key=lambda b: b.score)
+                        subject_x = best_foc.cx
+
+                    content_span = (
+                        (min(b.x1 for b in content_boxes), max(b.x2 for b in content_boxes))
+                        if content_boxes else None
+                    )
+                    self._last_model_fields = {
+                        "model_scene": analysis.scene,
+                        "model_framing": analysis.framing,
+                        "model_fit_prob": analysis.fit_prob,
+                        "model_focus_x": analysis.focus_x,
+                        "model_safe_hook_y": analysis.safe_hook_y,
+                        "model_safe_caption_y": analysis.safe_caption_y,
+                        "model_subject_x": subject_x,
+                        "model_content_span": content_span,
+                        "model_has_burned_text": bool(text_boxes),
+                        "model_facecam_box": cam_boxes[0].as_tuple() if cam_boxes else None,
+                        "model_hud_boxes": tuple(b.as_tuple() for b in hud_boxes[:6]),
+                        "model_obstruction": analysis.y_obstruction,
+                    }
+                except Exception as exc:  # pragma: no cover - defensive
+                    logger.debug("Framing model inference failed at %.2fs (%s); continuing with heuristics", time, exc)
+            model_fields = dict(self._last_model_fields)
+        self._frame_count += 1
+
         return SceneEvidence(
             time, area, span, len(significant), center, motion, outside, spread, camera,
             self._text_rows(components, w, left, right), cut, delta,
@@ -521,6 +587,7 @@ class ContextAnalyzer:
             motion_quadrants=quadrants, action_x=action_x,
             face_bounds=(min(b[0] for b in significant) / w, max(b[0] + b[2] for b in significant) / w)
             if significant else None,
+            **model_fields,
         )
 
 
@@ -587,18 +654,33 @@ def _rate(shot: Sequence[SceneEvidence], test: Callable[[SceneEvidence], bool]) 
 def fill_x(shot: Sequence[SceneEvidence]) -> float:
     """Centre (0-1 of the width) of the full-height crop that fills the frame with this shot.
 
-    A face seen in half of the shot, however small, is the subject: the crop centres on it (on the largest one
-    of a group). Otherwise the crop centres on the visible detail, which is the middle of the frame for most
-    handheld footage, b-roll and gameplay.
+    A confident close face seen in half of the shot is the subject: the crop centres on it.
+    When faces are small/absent (or background extras), learned primary-subject / focus-x
+    predictions guide the crop onto the actual foreground subject or action rather than
+    empty background edges.
     """
     if not shot:
         return 0.5
-    faces = [s.face_center for s in shot if s.face_count >= 1 and s.face_area > 0]
+    faces = [(s.face_center, s.face_area) for s in shot if s.face_count >= 1 and s.face_area > 0]
+    model_subjects = [s.model_subject_x for s in shot if s.model_subject_x is not None]
+    model_focus = [s.model_focus_x for s in shot if s.model_focus_x is not None]
+
     if len(faces) / len(shot) >= FILL_FACE_RATE:
-        return float(np.median(faces))
+        med_area = float(np.median([a for _, a in faces]))
+        # When faces are tiny (background extras or wide shots) and the learned detector found
+        # a primary foreground subject consistently, prefer the foreground subject.
+        if med_area < 0.015 and len(model_subjects) >= max(1, int(len(shot) * 0.4)):
+            return float(np.clip(np.median(model_subjects), 0.05, 0.95))
+        return float(np.median([c for c, _ in faces]))
+    if len(model_subjects) >= max(1, int(len(shot) * 0.4)):
+        return float(np.clip(np.median(model_subjects), 0.05, 0.95))
     action = [s.action_x for s in shot if s.action_x is not None]
     if len(action) >= len(shot) * 0.5:
+        if len(model_focus) >= max(1, int(len(shot) * 0.5)):
+            return float(np.clip(0.5 * np.median(action) + 0.5 * np.median(model_focus), 0.05, 0.95))
         return float(np.median(action))
+    if len(model_focus) >= max(1, int(len(shot) * 0.5)):
+        return float(np.clip(np.median(model_focus), 0.05, 0.95))
     return float(np.median([(s.detail_left + s.detail_right) / 2 for s in shot]))
 
 
@@ -720,6 +802,12 @@ def _shot_read_moments(start: float, end: float) -> List[float]:
     return [start + span / 2] if span < 1.5 else [start + span * share for share in (0.2, 0.5, 0.8)]
 
 
+# Thresholds for fusing learned framing_scene_v1 / framing_detector_v1 fit probability.
+MODEL_CONTENT_FIT_PROB = 0.72
+MODEL_LIVE_FOOTAGE_MAX_FIT_PROB = 0.12
+_MODEL_LIVE_SCENES = frozenset({"talking_head", "multi_person", "gameplay", "broll_action"})
+
+
 def content_reason(
     shot: Sequence[SceneEvidence], reason: str, start: float, end: float, x: float, crop_fraction: float,
     read_words: Optional[WordReader] = None, known: Optional[set] = None,
@@ -728,10 +816,32 @@ def content_reason(
     """Why a shot keeps the whole frame, or None when it fills it.
 
     ``read_words(time)`` returns the words on the frame at ``time`` (``screen_text.FrameReader``), or None
-    when it cannot read it. Shots without a hint of text are not read at all. ``known`` carries the words of
-    content already found in the clip from shot to shot (``content_from_words``).
+    when it cannot read it. Shots without a hint of text are not read at all unless the learned framing
+    model classifies the shot as full-width content (slides, code, charts, non-Latin documents). ``known``
+    carries the words of content already found in the clip from shot to shot (``content_from_words``).
     """
-    if not shot or not _may_hold_text(shot):
+    if not shot:
+        return None
+    model_fits = [s.model_fit_prob for s in shot if s.model_fit_prob is not None]
+    if len(model_fits) * 2 >= len(shot):
+        med_fit = float(np.median(model_fits))
+        if med_fit >= MODEL_CONTENT_FIT_PROB:
+            if protected is not None:
+                spans = [s.model_content_span for s in shot if s.model_content_span is not None]
+                faces = [s.face_bounds for s in shot if s.face_bounds]
+                if spans:
+                    x0 = min(sp[0] for sp in spans)
+                    x1 = max(sp[1] for sp in spans)
+                else:
+                    x0 = min(s.detail_left for s in shot)
+                    x1 = max(s.detail_right for s in shot)
+                protected.extend((min([x0] + [f[0] for f in faces]), max([x1] + [f[1] for f in faces])))
+            return "model_content"
+        live_votes = sum(1 for s in shot if s.model_scene in _MODEL_LIVE_SCENES)
+        if med_fit <= MODEL_LIVE_FOOTAGE_MAX_FIT_PROB and live_votes * 2 >= len(shot):
+            # High-confidence live footage: prevent false-positive letterboxing from posters/walls/signs.
+            return None
+    if not _may_hold_text(shot):
         return None
     close = _rate(shot, lambda s: s.face_count >= 1 and s.face_area >= CLOSE_FACE_AREA
                   and 0.18 <= s.face_center <= 0.82) >= CLOSE_FACE_RATE
@@ -899,6 +1009,20 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
         reason = Counter(risks).most_common(1)[0][0] if risky else "confident_subject"
         shots.append({"start": start, "end": end, "shot": shot, "risky": risky, "reason": reason,
                       "x": fill_x(shot), "content": None})
+    def _model_flags_content(shot_samples: Sequence[SceneEvidence]) -> bool:
+        fits = [s.model_fit_prob for s in shot_samples if s.model_fit_prob is not None]
+        return bool(fits) and len(fits) * 2 >= len(shot_samples) and float(np.median(fits)) >= MODEL_CONTENT_FIT_PROB
+
+    def _model_skips_ocr(shot_samples: Sequence[SceneEvidence]) -> bool:
+        fits = [s.model_fit_prob for s in shot_samples if s.model_fit_prob is not None]
+        if not fits or len(fits) * 2 < len(shot_samples):
+            return False
+        med_fit = float(np.median(fits))
+        if med_fit >= MODEL_CONTENT_FIT_PROB:
+            return True
+        live_votes = sum(1 for s in shot_samples if s.model_scene in _MODEL_LIVE_SCENES)
+        return med_fit <= MODEL_LIVE_FOOTAGE_MAX_FIT_PROB and live_votes * 2 >= len(shot_samples)
+
     known: set = set()
     # Shots that are not a confident face crop are read first. Once the clip is known to show content, every
     # shot that hints at text is read again against it: the same card behind a close-up keeps the full width.
@@ -913,13 +1037,16 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
                     or not entry["shot"]
                     or not (entry["risky"] or again)
                     or not _may_hold_text(entry["shot"])
+                    or _model_skips_ocr(entry["shot"])
                 ):
                     continue
                 pass_moments.extend(_shot_read_moments(entry["start"], entry["end"]))
             if pass_moments:
                 read_words.prefetch(pass_moments)
         for entry in shots:
-            if entry["content"] or not entry["shot"] or not (entry["risky"] or again):
+            if entry["content"] or not entry["shot"]:
+                continue
+            if not (entry["risky"] or again or _model_flags_content(entry["shot"])):
                 continue
             entry["protected"] = []
             entry["content"] = content_reason(

@@ -1777,6 +1777,62 @@ def _described(
     }
 
 
+def _attach_framing_model_hints(
+    result: Dict[str, Any],
+    context: Sequence[SceneEvidence],
+    kind: str,
+) -> None:
+    """Attach learned safe overlay Y hints and compact telemetry when model predictions exist."""
+    model_samples = [s for s in context if s.model_scene is not None]
+    if not model_samples:
+        return
+    from collections import Counter
+    from .framing_model import choose_safe_overlay_y
+
+    scenes = Counter(s.model_scene for s in model_samples)
+    dominant_scene = scenes.most_common(1)[0][0]
+    fit_probs = [s.model_fit_prob for s in model_samples if s.model_fit_prob is not None]
+    summary: Dict[str, Any] = {
+        "dominant_scene": dominant_scene,
+        "mean_fit_prob": round(float(np.mean(fit_probs)), 4) if fit_probs else None,
+        "burned_text_rate": round(
+            sum(1 for s in model_samples if s.model_has_burned_text) / len(model_samples), 3
+        ),
+        "facecam_rate": round(
+            sum(1 for s in model_samples if s.model_facecam_box is not None) / len(model_samples), 3
+        ),
+        "samples": len(model_samples),
+    }
+
+    # For single-panel / full-height layouts, avoid placing hook titles or captions over
+    # detected faces or burned-in source text (#540). Multi-panel layouts (gaming, interview,
+    # reaction, stack, overlap) already position overlays around their own panel seams.
+    if kind in {"crop", "compositor", "speaker", "solo", "stage"}:
+        opening = [s for s in model_samples if s.time <= 4.0] or model_samples[:6]
+        if result.get("hook_center_y") is None:
+            safe_hy = choose_safe_overlay_y(
+                [s.model_obstruction for s in opening if s.model_obstruction],
+                [s.model_safe_hook_y for s in opening if s.model_safe_hook_y is not None],
+                kind="hook",
+                default_y=0.14,
+            )
+            if safe_hy is not None:
+                result["hook_center_y"] = safe_hy
+                summary["hook_center_y"] = safe_hy
+        if result.get("caption_y") is None:
+            safe_cy = choose_safe_overlay_y(
+                [s.model_obstruction for s in model_samples if s.model_obstruction],
+                [s.model_safe_caption_y for s in model_samples if s.model_safe_caption_y is not None],
+                kind="caption",
+                default_y=0.78,
+            )
+            if safe_cy is not None:
+                result["caption_y"] = safe_cy
+                summary["caption_y"] = safe_cy
+
+    result["framing_model"] = summary
+
+
 def build_vertical_filter_plan(
     input_path: Path,
     width: int,
@@ -1839,6 +1895,8 @@ def build_vertical_filter_plan(
         if described.get("camera_boxes"):
             # Camera insets (x0, y0, x1, y1 of the source frame): painting the source's captions out skips them.
             report["camera_boxes"] = described["camera_boxes"]
+        if described.get("framing_model"):
+            report["framing_model"] = described["framing_model"]
     return described["video_filter"], described["mode"], described["caption_y"]
 
 
@@ -1987,11 +2045,15 @@ def _describe_vertical_layout(
         slice_kwargs = {}
         effective_start = 0.0
 
+    context_ref: List[SceneEvidence] = []
+
     def described(kind: str, video_filter: str, mode: str, caption_y: Optional[float],
                   eligible: bool = False) -> Dict[str, Any]:
         result = _described(kind, video_filter, mode, caption_y)
         if not allow_kenburns:
             result["kenburns_eligible"] = eligible
+        if context_ref:
+            _attach_framing_model_hints(result, context_ref, kind)
         return result
 
     def bleed_caption(samples) -> Optional[float]:
@@ -2052,6 +2114,7 @@ def _describe_vertical_layout(
     track, scene_cuts = analyzed[0], analyzed[1]
     face_samples = analyzed[2] if len(analyzed) > 2 else []
     context = analyzed[3] if len(analyzed) > 3 else []
+    context_ref[:] = context
     from .screen_text import FrameReader, ocr_available
     from .source_captions import _clip_moment_to_source_time
 
