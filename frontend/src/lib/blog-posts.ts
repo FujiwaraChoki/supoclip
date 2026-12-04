@@ -37,9 +37,9 @@ export const blogPosts: BlogPost[] = [
       width: 1672,
       height: 940,
     },
-    title: "How to Make Money Clipping (Including Whop Content Rewards)",
+    title: "How to Make Money Clipping (Including Content Rewards)",
     description:
-      "A realistic guide to making money clipping podcasts and streams: how Whop Content Rewards CPM payouts and fees work, platform originality rules, an interactive income calculator, and how to land client retainers.",
+      "A realistic guide to making money clipping podcasts and streams: how Content Rewards CPM payouts and fees work, platform originality rules, an interactive income calculator, and how to land client retainers.",
     eyebrow: "Make money clipping",
     category: "Guide",
     publishedAt: "2026-11-25",
@@ -49,14 +49,14 @@ export const blogPosts: BlogPost[] = [
     keywords: [
       "how to make money clipping",
       "Whop clipping",
-      "Whop Content Rewards",
+      "Content Rewards",
       "Content Rewards clipping",
       "make money clipping podcasts",
       "clipping agency retainers",
       "short-form clipping workflow",
     ],
     summary:
-      "How clippers actually get paid across Whop Content Rewards, client retainers, TikTok, and YouTube Shorts—with real rates, fee math, platform traps, and a repeatable editing workflow.",
+      "How clippers actually get paid across Content Rewards, client retainers, TikTok, and YouTube Shorts—with real rates, fee math, platform traps, and a repeatable editing workflow.",
   },
   {
     languages: GUIDE_LOCALES,
