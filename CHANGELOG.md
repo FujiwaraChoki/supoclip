@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-04
 
-- **Fixed:** **Save to clip** in Clip Studio works again. Saving an edited video back to its clip failed with an error before it started, so the clip kept its old version; the edit now saves. (PRLINK)
+- **Fixed:** **Save to clip** in Clip Studio works again. Saving an edited video back to its clip failed with an error before it started, so the clip kept its old version; the edit now saves. ([#647](https://github.com/FujiwaraChoki/supoclip/pull/647))
 - **Improved:** Clip generation runs several times faster from start to finish. Clip checks now inspect candidate segments in parallel and stop early once enough clean clips are found, vertical framing and rendering fuse cutting, crossfades, reframing, sharpening, and subtitle burning into a single pass without intermediate re-encodes, lower-resolution exports scale natively instead of encoding twice, and workers automatically scale parallel clip rendering to the machine's CPU cores (with optional hardware video encoding via `FFMPEG_VIDEO_ENCODER`). ([#644](https://github.com/FujiwaraChoki/supoclip/pull/644))
 
 ## 2026-12-03
