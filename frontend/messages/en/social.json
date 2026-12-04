@@ -94,6 +94,8 @@
     "connectedNotice": "{label} connected.",
     "connectedAs": "{label} connected as {account}.",
     "disconnectConfirm": "Disconnect {account}? Scheduled posts for it will be cancelled.",
+    "disconnectConfirmYoutube": "Disconnect {account}? Scheduled posts for it will be cancelled, and SupoClip deletes what it stored from YouTube for this channel: its name and picture, the links to your Shorts and their stats. Your videos on YouTube are not affected.",
+    "channelUpdated": "Channel details updated {ago}",
     "disconnectError": "Failed to disconnect account",
     "connectHeading": "Connect an account",
     "connect": "Connect",
