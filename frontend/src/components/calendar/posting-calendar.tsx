@@ -121,7 +121,7 @@ function PostChip({ post, onOpen, timeFormat, draggable }: { post: SocialPost; o
       )}
     >
       <span className={cn("h-3.5 w-[3px] shrink-0 rounded-full", STATUS_BAR[post.status])} aria-hidden />
-      <SocialProviderIcon provider={post.provider} className="size-3 text-muted-foreground" />
+      <ChipPlatform provider={post.provider} className="text-muted-foreground" />
       <span className="shrink-0 font-medium tabular-nums">{timeFormat.format(postTime(post))}</span>
       <span className="min-w-0 truncate text-muted-foreground">{post.title || post.hook_title}</span>
     </div>
@@ -145,7 +145,7 @@ function PostCardLarge({ post, onOpen, timeFormat, draggable }: { post: SocialPo
       ) : <div className="flex aspect-[4/5] w-full items-center justify-center bg-muted"><Film className="size-5 text-muted-foreground" /></div>}
       <div className="space-y-0.5 p-2">
         <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <SocialProviderIcon provider={post.provider} className="size-3" />
+          <ChipPlatform provider={post.provider} />
           <span className="font-medium tabular-nums text-foreground">{timeFormat.format(postTime(post))}</span>
           <span className={cn("ml-auto size-1.5 rounded-full", STATUS_DOT[post.status])} />
         </p>
@@ -415,7 +415,7 @@ export function PostingCalendar() {
                   <button key={post.id} type="button" onClick={() => setOpenId(post.id)} className={cn("flex w-full items-center gap-3 rounded-xl border bg-background p-2 text-left", post.status === "cancelled" && "opacity-60")}>
                     {post.task_id && post.clip_id && <ClipCover src={clipFileUrl(post.task_id, post.clip_id)} className="h-12 w-[1.8rem] shrink-0 rounded-md" />}
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><SocialProviderIcon provider={post.provider} className="size-3" />{formats.time.format(postTime(post))}</span>
+                      <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><ChipPlatform provider={post.provider} />{formats.time.format(postTime(post))}</span>
                       <span className="block truncate text-sm font-medium">{post.title || post.hook_title}</span>
                     </span>
                     <span className={cn("size-2 shrink-0 rounded-full", STATUS_DOT[post.status])} />
@@ -571,4 +571,15 @@ function PostSheet({ post, onClose, onChanged, formats }: {
       </SheetContent>
     </Sheet>
   );
+}
+
+/**
+ * Platform mark for the small calendar chips. The official YouTube icon needs more room than a chip
+ * has, so YouTube shows its name there (the filter bar and the post sheet carry the icon).
+ */
+function ChipPlatform({ provider, className }: { provider: SocialPost["provider"]; className?: string }) {
+  if (provider === "youtube") {
+    return <span className={cn("shrink-0 text-[10px] font-semibold", className)}>YouTube</span>;
+  }
+  return <SocialProviderIcon provider={provider} className={cn("size-3", className)} />;
 }

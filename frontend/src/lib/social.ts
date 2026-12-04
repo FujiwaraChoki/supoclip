@@ -115,8 +115,15 @@ export interface PerformanceSummary {
   personalization_active: boolean;
 }
 
+/** A YouTube channel page for a connected account; undefined for other providers. */
+export function connectionProfileUrl(connection: Pick<SocialConnection, "provider" | "external_account_id">): string | undefined {
+  return connection.provider === "youtube" && connection.external_account_id
+    ? `https://www.youtube.com/channel/${encodeURIComponent(connection.external_account_id)}`
+    : undefined;
+}
+
 export const PROVIDER_LABELS: Record<SocialProviderId, string> = {
-  youtube: "YouTube Shorts",
+  youtube: "YouTube",
   tiktok: "TikTok",
   instagram: "Instagram Reels",
 };

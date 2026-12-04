@@ -26,6 +26,7 @@ import { useSession } from "@/lib/auth-client";
 import { socialSettingsKeys, useSocialSettings } from "@/lib/queries/settings-social";
 import {
   PROVIDER_LABELS,
+  connectionProfileUrl,
   connectionLabel,
   formatDateTime,
   type SocialConnection,
@@ -200,9 +201,14 @@ function SocialSettingsContent() {
                     key={provider.provider}
                     className={`flex items-center gap-3 p-3 ${provider.configured ? "" : "text-muted-foreground"}`}
                   >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/30">
-                      <SocialProviderIcon provider={provider.provider} className="size-5" />
-                    </span>
+                    {provider.provider === "youtube" ? (
+                      // No tile or border around the official icon (YouTube brand guidelines).
+                      <SocialProviderIcon provider="youtube" />
+                    ) : (
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/30">
+                        <SocialProviderIcon provider={provider.provider} className="size-5" />
+                      </span>
+                    )}
                     <div className="min-w-0 flex-1 self-center">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                         <p className="text-sm font-medium">{provider.display_name}</p>
@@ -271,7 +277,7 @@ function SocialSettingsContent() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium truncate">{connectionLabel(connection)}</span>
                       <Badge variant="outline" className="gap-1.5">
-                        <SocialProviderIcon provider={connection.provider} className="size-3" />
+                        <SocialProviderIcon provider={connection.provider} href={connectionProfileUrl(connection)} className="size-3" />
                         {PROVIDER_LABELS[connection.provider]}
                       </Badge>
                       <ConnectionStatusBadge status={connection.status} />

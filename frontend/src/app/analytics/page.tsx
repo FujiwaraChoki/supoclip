@@ -208,7 +208,7 @@ export default function AnalyticsPage() {
               <div className="divide-y rounded-xl border bg-background">
                 {performance.top_posts.map((post) => (
                   <div key={post.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-                    <SocialProviderIcon provider={post.provider} className="text-muted-foreground" />
+                    <SocialProviderIcon provider={post.provider} href={post.external_url ?? undefined} className="text-muted-foreground" />
                     <div className="min-w-0 flex-1">
                       {post.task_id ? (
                         <Link href={`/tasks/${post.task_id}`} className="block truncate font-medium hover:underline underline-offset-4">

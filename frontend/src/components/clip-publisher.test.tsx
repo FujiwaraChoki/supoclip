@@ -230,8 +230,8 @@ async function openMultiPublisher(onChanged = vi.fn()) {
 it("publishes to both selected accounts with independent platform defaults", async () => {
   const requests = mockPublishing();
   const changed = await openMultiPublisher();
-  expect(screen.getByRole("checkbox", { name: /YouTube Shorts · My Channel/ })).toBeChecked();
-  expect(screen.getByLabelText("Visibility · YouTube Shorts · My Channel")).toHaveTextContent("Public");
+  expect(screen.getByRole("checkbox", { name: /YouTube · My Channel/ })).toBeChecked();
+  expect(screen.getByLabelText("Visibility · YouTube · My Channel")).toHaveTextContent("Public");
   expect(screen.getByLabelText("Visibility · TikTok · My TikTok")).toHaveTextContent("Private (only me)");
   fireEvent.click(screen.getByRole("button", { name: "Publish to 2 accounts" }));
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());
@@ -264,7 +264,7 @@ it("retries only a rejected account after another account accepts its post", asy
   fireEvent.click(screen.getByRole("button", { name: "Publish to 2 accounts" }));
   expect(await screen.findByText("Reconnect TikTok first")).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("button", { name: "Publish now" })).toBeEnabled());
-  expect(screen.getByRole("checkbox", { name: /YouTube Shorts · My Channel/ })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: /YouTube · My Channel/ })).toBeDisabled();
   expect(screen.getByText("Already submitted accounts won’t be sent again.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Publish now" }));
   await waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
@@ -291,7 +291,7 @@ it.each(["network", "server"])("does not resend an account when its %s result is
 it("requires at least one selected account", async () => {
   const requests = mockPublishing();
   await openMultiPublisher();
-  fireEvent.click(screen.getByRole("checkbox", { name: /YouTube Shorts · My Channel/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /YouTube · My Channel/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: /TikTok · My TikTok/ }));
   expect(screen.getByRole("button", { name: "Publish now" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Generate caption" })).toBeDisabled();
@@ -302,7 +302,7 @@ it("does not choose an account that requires reconnection", async () => {
   mockPublishing();
   render(<ClipPublishButton taskId="task-1" clip={clip} connections={[connection({ status: "reauth_required" }), tikTokConnection()]} providers={[provider(), tikTokProvider()]} onChanged={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-  expect(screen.getByRole("checkbox", { name: /YouTube Shorts · My Channel/ })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: /YouTube · My Channel/ })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: /TikTok · My TikTok/ })).toBeChecked();
   await waitFor(() => expect(screen.getByLabelText("Caption")).toHaveValue("A shared caption"));
   expect(fetch).toHaveBeenCalledWith("/api/social/captions", expect.objectContaining({ body: JSON.stringify({ task_id: "task-1", clip_id: "clip-1", provider: "tiktok" }) }));

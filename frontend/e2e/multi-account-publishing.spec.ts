@@ -47,9 +47,9 @@ for (const width of [390, 1280]) {
     const dialog = page.getByRole("dialog", { name: "Publish clip 1", exact: true });
     await expect(dialog.getByLabel("Caption", { exact: true })).toHaveValue(/Want a clutter-free desk/);
     await dialog.getByRole("checkbox", { name: "TikTok · DevBySami" }).check();
-    await expect(dialog.getByRole("checkbox", { name: "YouTube Shorts · DevBySami" })).toBeChecked();
+    await expect(dialog.getByRole("checkbox", { name: "YouTube · DevBySami" })).toBeChecked();
     await expect(dialog.getByRole("checkbox", { name: "TikTok · DevBySami" })).toBeChecked();
-    const youtubeVisibility = dialog.getByLabel("Visibility · YouTube Shorts · DevBySami");
+    const youtubeVisibility = dialog.getByLabel("Visibility · YouTube · DevBySami");
     const tiktokVisibility = dialog.getByLabel("Visibility · TikTok · DevBySami");
     await expect(youtubeVisibility).toHaveText("Public");
     await expect(tiktokVisibility).toHaveText("Choose visibility");
@@ -81,7 +81,7 @@ for (const width of [390, 1280]) {
     await page.getByRole("button", { name: "Publish", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Publish clip 1", exact: true });
     await dialog.getByRole("checkbox", { name: "TikTok · DevBySami" }).check();
-    await dialog.getByRole("checkbox", { name: "YouTube Shorts · DevBySami" }).uncheck();
+    await dialog.getByRole("checkbox", { name: "YouTube · DevBySami" }).uncheck();
     const visibility = dialog.getByLabel("Visibility", { exact: true });
     await expect(visibility).toBeEnabled();
     await expect(visibility).toHaveText("Choose visibility");
