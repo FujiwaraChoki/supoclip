@@ -31,10 +31,10 @@ const WORKFLOW_ICONS: Partial<Record<OptionIcon, Workflow>> = {
 };
 const PLATFORM_ICONS: Partial<Record<OptionIcon, SocialProviderId>> = { youtube: "youtube", tiktok: "tiktok", instagram: "instagram" };
 
-function OptionGlyph({ icon, className }: { icon?: OptionIcon; className?: string }) {
+function OptionGlyph({ icon, className, labelled }: { icon?: OptionIcon; className?: string; labelled?: boolean }) {
   if (!icon) return null;
   const platform = PLATFORM_ICONS[icon];
-  if (platform) return <SocialProviderIcon provider={platform} className={className} />;
+  if (platform) return <SocialProviderIcon provider={platform} href={null} labelled={labelled} className={className} />;
   const Icon = ICONS[icon];
   return <Icon className={className} aria-hidden />;
 }
@@ -102,7 +102,7 @@ export function OptionsCard({ card, answered, disabled, onReply }: {
                 locked && "pointer-events-none",
               )}
             >
-              <OptionGlyph icon={option.icon} className="size-3.5" />
+              <OptionGlyph icon={option.icon} className="size-3.5" labelled />
               {option.label}
             </button>
           ))}
@@ -133,7 +133,7 @@ export function OptionsCard({ card, answered, disabled, onReply }: {
                   <WorkflowGlyph id={workflow} />
                 ) : option.icon ? (
                   <span className="flex size-9 items-center justify-center rounded-lg bg-muted">
-                    <OptionGlyph icon={option.icon} className="size-4" />
+                    <OptionGlyph icon={option.icon} className="size-4 text-[9px]" />
                   </span>
                 ) : null}
                 <span className={cn("block text-sm font-medium", option.icon && "mt-2")}>{option.label}</span>
@@ -564,7 +564,7 @@ export function ApprovalCard({ items, busy, onAnswer }: { items: ApprovalItem[];
             )}
             <div className="min-w-0 text-sm">
               {item.input.platform && (
-                <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><SocialProviderIcon provider={item.input.platform} className="size-3" />{PROVIDER_LABELS[item.input.platform]}{item.input.privacy ? ` · ${item.input.privacy}` : ""}</p>
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><SocialProviderIcon provider={item.input.platform} className="size-3" labelled />{PROVIDER_LABELS[item.input.platform]}{item.input.privacy ? ` · ${item.input.privacy}` : ""}</p>
               )}
               {item.input.title && <p className="font-medium">{item.input.title}</p>}
               {item.input.caption && <p className="line-clamp-3 text-xs text-muted-foreground">{item.input.caption}</p>}

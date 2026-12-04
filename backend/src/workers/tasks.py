@@ -327,6 +327,15 @@ async def refresh_social_metrics(ctx: Dict[str, Any]) -> Dict[str, Any]:
     return {"refreshed": refreshed, "purged_oauth_states": purged}
 
 
+async def enforce_youtube_data_retention(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Cron: refresh stored YouTube API data or delete it (docs/youtube-data-retention.md)."""
+    from ..database import AsyncSessionLocal
+    from ..services.youtube_data_retention import run_youtube_data_retention
+
+    async with AsyncSessionLocal() as db:
+        return await run_youtube_data_retention(db, social=await _social_service(db))
+
+
 SCRATCH_SWEEP_SECONDS = 10 * 60
 ORPHAN_SWEEP_EVERY = 36  # passes, about six hours
 

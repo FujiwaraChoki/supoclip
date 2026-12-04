@@ -243,7 +243,7 @@ export function AgentComposer({
           <div className="flex flex-wrap items-end gap-2 px-3 pt-3">
             {linkSource && (
               <span className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg bg-muted px-2 text-xs">
-                <VideoSourceIcon source={linkSource} className="size-3.5" />
+                <VideoSourceIcon source={linkSource} href={null} className="size-3.5" />
                 <span className="truncate">{t("composer.videoLink")}</span>
               </span>
             )}

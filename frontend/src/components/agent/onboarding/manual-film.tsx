@@ -103,7 +103,7 @@ export function ManualFilm({ active }: { active: boolean }) {
                 typingNow && "border-foreground/25 shadow-[0_0_0_4px_color-mix(in_oklch,var(--brand)_12%,transparent),0_10px_28px_-14px_rgb(0_0_0/0.25)]",
               )}
             >
-              {time >= T.source ? <VideoSourceIcon source="youtube" className="size-[18px]" /> : <Link2 className="size-[18px] text-muted-foreground" />}
+              {time >= T.source ? <VideoSourceIcon source="youtube" href={null} className="size-[18px] text-[13px]" /> : <Link2 className="size-[18px] text-muted-foreground" />}
               <span className={cn("min-w-0 flex-1 truncate text-[14px]", time < T.typeStart && "text-muted-foreground")}>
                 {time < T.typeStart ? t("manualPlaceholder") : typed(URL, time, T.typeStart, T.typeEnd)}
                 {typingNow && <span className="ml-px inline-block h-4 w-px translate-y-[3px] animate-pulse bg-foreground" />}
@@ -125,7 +125,7 @@ export function ManualFilm({ active }: { active: boolean }) {
                         className={cn("flex size-11 items-center justify-center rounded-[14px] border bg-background shadow-sm", index > 0 && "-ml-2", index === 0 ? "-rotate-6" : index === 2 ? "rotate-6" : "")}
                         style={{ zIndex: 3 - index }}
                       >
-                        <VideoSourceIcon source={source} className="size-5" />
+                        <VideoSourceIcon source={source} href={null} className="size-5 text-[9px]" />
                       </span>
                     ))}
                     <span className="-ml-2 flex size-11 rotate-12 items-center justify-center rounded-[14px] bg-foreground text-background shadow-sm"><Upload className="size-4" /></span>

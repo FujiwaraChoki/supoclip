@@ -22,6 +22,7 @@
   "hookMeta": "hook {hook} · ",
   "viewCount": "{count, plural, one {{formatted} penayangan} other {{formatted} penayangan}}",
   "openPost": "Buka postingan",
+  "updated": "Diperbarui {ago}",
   "byPlatform": "Per platform",
   "platform": "Platform",
   "posts": "Postingan",

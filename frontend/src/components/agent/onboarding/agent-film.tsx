@@ -232,8 +232,8 @@ export function AgentFilm({ active }: { active: boolean }) {
                               >
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img src={CLIPS[slot.clip].poster} alt="" className="size-full object-cover" />
-                                <span className="absolute -bottom-0 left-1/2 flex size-4 -translate-x-1/2 translate-y-0 items-center justify-center rounded-full bg-background text-foreground shadow ring-1 ring-black/5">
-                                  <SocialProviderIcon provider={slot.provider} className="size-2.5" />
+                                <span className="absolute -bottom-0 left-1/2 flex h-4 min-w-4 -translate-x-1/2 translate-y-0 items-center justify-center rounded-full bg-background px-1 text-[8px] text-foreground shadow ring-1 ring-black/5">
+                                  <SocialProviderIcon provider={slot.provider} href={null} className="size-2.5" />
                                 </span>
                               </motion.span>
                             )}

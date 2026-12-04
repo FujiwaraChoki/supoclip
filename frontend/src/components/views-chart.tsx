@@ -144,7 +144,7 @@ export function ViewsChart({ days }: { days: DailyViews[] }) {
           {Object.entries(active.by_provider).length > 1 &&
             Object.entries(active.by_provider).map(([provider, views]) => (
               <p key={provider} className="mt-0.5 flex items-center gap-1.5 text-muted-foreground">
-                <SocialProviderIcon provider={provider as SocialProviderId} className="size-3" />
+                <SocialProviderIcon provider={provider as SocialProviderId} className="size-3" labelled />
                 {PROVIDER_LABELS[provider as SocialProviderId]}
                 <span className="ml-auto tabular-nums text-foreground">{formatMetric(views)}</span>
               </p>

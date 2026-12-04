@@ -36,6 +36,7 @@ from .social_publish_email_service import (
 from ..media_storage import STORAGE_ERRORS, MediaStorage, is_s3, media_work
 from ..repositories.clip_repository import ClipRepository
 from ..repositories.social_repository import SocialRepository, TERMINAL_POST_STATUSES
+from ..repositories.youtube_data_repository import YOUTUBE, YouTubeDataRepository
 from ..repositories.task_repository import TaskRepository
 from ..runtime_settings import decrypt_setting_value, encrypt_setting_value
 from ..social import (
@@ -89,6 +90,7 @@ MAX_TITLE_LENGTH = 255
 MAX_CAPTION_LENGTH = 2200
 # How far ahead a post may be scheduled.
 MAX_SCHEDULE_DAYS = 365
+REVOKED_GRANT_MESSAGE = "YouTube access was removed. Reconnect the account to publish."
 _HASHTAG_RE = re.compile(r"[^0-9A-Za-z_À-￿]+")
 
 
@@ -129,6 +131,7 @@ class SocialService:
         self.config = config or get_config()
         self.queue_adapter = queue_adapter or JobQueue
         self.repo = SocialRepository
+        self.youtube_data = YouTubeDataRepository
         self.clip_repo = ClipRepository
         self.task_repo = TaskRepository
         self.storage = MediaStorage(self.config)
@@ -396,7 +399,65 @@ class SocialService:
                 _decrypt_or_none(account.get("access_token_encrypted")),
                 _decrypt_or_none(account.get("refresh_token_encrypted")),
             )
+            if account["provider"] == YOUTUBE:
+                await self.purge_youtube_account(account["id"], reason="disconnected")
         return removed
+
+    async def purge_youtube_account(self, account_id: str, *, reason: str) -> Optional[Dict[str, Any]]:
+        """Delete a disconnected YouTube account's API data.
+
+        Failures are only logged: the retention job retries every account that
+        is disconnected but not yet purged.
+        """
+        try:
+            purged = await self.youtube_data.purge_account(self.db, account_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Could not delete YouTube data of social account %s (%s): %s",
+                account_id,
+                type(exc).__name__,
+                redact(exc),
+            )
+            return None
+        if purged:
+            logger.info(
+                "Deleted YouTube data of social account %s (%s): %s posts, %s snapshots, %s agent results",
+                account_id,
+                reason,
+                purged["posts"],
+                purged["snapshots"],
+                purged["agent_results"],
+            )
+        return purged
+
+    async def handle_revoked_grant(self, account: Dict[str, Any]) -> None:
+        """The user removed our access at Google: disconnect and delete the data."""
+        await self.retire_youtube_account(account["id"], reason="grant revoked", revoke_grant=False)
+
+    async def retire_youtube_account(
+        self, account_id: str, *, reason: str, revoke_grant: bool
+    ) -> None:
+        """Disconnect a YouTube account on our side and delete its API data.
+
+        ``revoke_grant`` also ends the grant at Google, for a grant that still
+        works (data we could not refresh in time, a deleted channel).
+        """
+        account = (
+            await self.repo.get_account_with_tokens(self.db, account_id) if revoke_grant else None
+        )
+        revoked = await self.repo.revoke_account_by_id(
+            self.db,
+            account_id,
+            reason="YouTube was disconnected before publishing. Reconnect it to publish.",
+        )
+        if revoked and account:
+            await self._revoke_at_provider(
+                account["provider"],
+                account_id,
+                _decrypt_or_none(account.get("access_token_encrypted")),
+                _decrypt_or_none(account.get("refresh_token_encrypted")),
+            )
+        await self.purge_youtube_account(account_id, reason=reason)
 
     async def disconnect_all(
         self, user_id: str, *, team_id: Optional[str] = None
@@ -462,6 +523,9 @@ class SocialService:
         try:
             tokens = await self._call_provider(provider.refresh_tokens, refresh_token)
         except SocialProviderError as exc:
+            if exc.revoked and provider.name == YOUTUBE:
+                await self.handle_revoked_grant(account)
+                raise SocialProviderError(REVOKED_GRANT_MESSAGE, reauth=True, revoked=True) from None
             if exc.reauth:
                 await self.repo.set_account_status(
                     self.db, account["id"], "reauth_required", str(exc)
@@ -1268,7 +1332,10 @@ class SocialService:
                 dict(account.get("metadata") or {}),
             )
         except SocialProviderError as exc:
-            if exc.reauth:
+            if exc.gone and post["provider"] == YOUTUBE:
+                # The video was deleted on YouTube: its id and statistics go too.
+                await self.youtube_data.purge_posts(self.db, [post["id"]])
+            elif exc.reauth and not exc.revoked:
                 await self.repo.set_account_status(
                     self.db, account["id"], "reauth_required", str(exc)
                 )

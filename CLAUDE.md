@@ -245,7 +245,15 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 - `GET /social/performance/timeseries?days=30` — daily new views from metrics snapshots (Analytics chart)
 - `GET /social/media/{token}` — public token-gated clip stream for Instagram
 
-Worker crons (`workers/tasks.py`): every minute `dispatch_scheduled_social_posts` and `advance_live_sessions`, hourly `refresh_social_metrics`.
+Worker crons (`workers/tasks.py`): every minute `dispatch_scheduled_social_posts` and `advance_live_sessions`, hourly `refresh_social_metrics`
+and `enforce_youtube_data_retention`.
+
+**YouTube API data retention** (`docs/youtube-data-retention.md`, `services/youtube_data_retention.py`): disconnecting
+YouTube, a revoked grant (`invalid_grant`) or a deleted channel deletes the connection's YouTube API data at once
+(channel profile, video ids, stats + history, agent-chat copies); the account and post rows stay as our own records.
+The hourly sweep refreshes anything 7+ days old (50 videos per call) and deletes what is still older than 30 days.
+`YOUTUBE_DATA_RETENTION_ENABLED` (default on), `YOUTUBE_DATA_RETENTION_DRY_RUN`; by hand:
+`python -m src.workers.youtube_data_retention --dry-run`.
 Feedback webhook retries: every minute `deliver_feedback_webhooks` (`feedback/delivery.py`).
 Post status flow: `scheduled → queued → publishing → published/failed/cancelled`.
 
@@ -362,6 +370,8 @@ TIKTOK_CLIENT_KEY=...                # Social publishing: TikTok app (+ TIKTOK_C
 TIKTOK_APP_AUDITED=false             # true only after TikTok's audit; unaudited = private posts from private accounts
 INSTAGRAM_APP_ID=...                 # Social publishing: Meta app with Instagram Login (+ _SECRET)
 SOCIAL_PERFORMANCE_MIN_POSTS=3       # Measured posts before AI selection is personalized
+YOUTUBE_DATA_RETENTION_ENABLED=true  # Hourly refresh-or-delete of stored YouTube API data (30-day limit)
+YOUTUBE_DATA_RETENTION_DRY_RUN=false # true = only log what it would refresh/delete
 SOCIAL_PUBLISHING_ACCESS=off         # Rollout gate: off (default) | admins (admins + allowlist) | all
 SOCIAL_PUBLISHING_ALLOWED_EMAILS=    # Comma-separated beta emails when access=admins
 STRIPE_CANCELLATION_WEBHOOK_SECRETS= # Cancellation reviews: acct_X:whsec_... per Stripe endpoint (API)

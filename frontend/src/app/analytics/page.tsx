@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { ExternalLink } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ViewsChart, type DailyViews } from "@/components/views-chart";
 import { useSocialAccess } from "@/hooks/use-social-access";
 import { useSession } from "@/lib/auth-client";
+import { timeAgo } from "@/lib/generations";
 import { cn } from "@/lib/utils";
 import {
   PROVIDER_LABELS,
@@ -105,6 +106,7 @@ function ViewsSection({ userId }: { userId: string }) {
 
 export default function AnalyticsPage() {
   const t = useTranslations("analytics");
+  const locale = useLocale();
   const { data: session, isPending } = useSession();
   const socialAccess = useSocialAccess(Boolean(session?.user?.id));
   const userId = session?.user?.id;
@@ -208,7 +210,7 @@ export default function AnalyticsPage() {
               <div className="divide-y rounded-xl border bg-background">
                 {performance.top_posts.map((post) => (
                   <div key={post.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-                    <SocialProviderIcon provider={post.provider} className="text-muted-foreground" />
+                    <SocialProviderIcon provider={post.provider} href={post.external_url ?? undefined} className="text-muted-foreground" />
                     <div className="min-w-0 flex-1">
                       {post.task_id ? (
                         <Link href={`/tasks/${post.task_id}`} className="block truncate font-medium hover:underline underline-offset-4">
@@ -220,6 +222,7 @@ export default function AnalyticsPage() {
                       <p className="truncate text-xs text-muted-foreground">
                         {post.hook_type ? t("hookMeta", { hook: post.hook_type }) : ""}
                         {formatDateTime(post.published_at)}
+                        {post.last_metrics_at && ` · ${t("updated", { ago: timeAgo(post.last_metrics_at, locale) })}`}
                       </p>
                     </div>
                     <span className="shrink-0 tabular-nums font-semibold">
@@ -258,9 +261,14 @@ export default function AnalyticsPage() {
                       <tr key={row.provider} className="border-t">
                         <td className="px-3 py-2">
                           <span className="flex items-center gap-2">
-                            <SocialProviderIcon provider={row.provider} className="size-3.5" />
+                            <SocialProviderIcon provider={row.provider} className="size-3.5" labelled />
                             {PROVIDER_LABELS[row.provider] ?? row.provider}
                           </span>
+                          {row.last_refreshed_at && (
+                            <span className="block pl-5.5 text-xs text-muted-foreground" data-testid={`stats-updated-${row.provider}`}>
+                              {t("updated", { ago: timeAgo(row.last_refreshed_at, locale) })}
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-2 text-right">{row.posts}</td>
                         <td className="px-3 py-2 text-right">{formatMetric(row.total_views)}</td>

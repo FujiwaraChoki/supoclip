@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
@@ -23,9 +23,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ScheduledPosts } from "@/components/scheduled-posts";
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { useSession } from "@/lib/auth-client";
+import { timeAgo } from "@/lib/generations";
 import { socialSettingsKeys, useSocialSettings } from "@/lib/queries/settings-social";
 import {
   PROVIDER_LABELS,
+  connectionProfileUrl,
   connectionLabel,
   formatDateTime,
   type SocialConnection,
@@ -58,6 +60,7 @@ function PageSkeleton() {
 
 function SocialSettingsContent() {
   const t = useTranslations("social");
+  const locale = useLocale();
   const { data: session, isPending } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -103,7 +106,8 @@ function SocialSettingsContent() {
   const disconnectingId = disconnect.isPending ? disconnect.variables.id : null;
 
   const handleDisconnect = (connection: SocialConnection) => {
-    if (!window.confirm(t("page.disconnectConfirm", { account: connectionLabel(connection) }))) {
+    const confirmKey = connection.provider === "youtube" ? "page.disconnectConfirmYoutube" : "page.disconnectConfirm";
+    if (!window.confirm(t(confirmKey, { account: connectionLabel(connection) }))) {
       return;
     }
     disconnect.mutate(connection);
@@ -200,9 +204,14 @@ function SocialSettingsContent() {
                     key={provider.provider}
                     className={`flex items-center gap-3 p-3 ${provider.configured ? "" : "text-muted-foreground"}`}
                   >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/30">
-                      <SocialProviderIcon provider={provider.provider} className="size-5" />
-                    </span>
+                    {provider.provider === "youtube" ? (
+                      // The row already names YouTube; the official icon needs more room than this slot.
+                      <span className="size-8 shrink-0" aria-hidden />
+                    ) : (
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/30">
+                        <SocialProviderIcon provider={provider.provider} className="size-5" />
+                      </span>
+                    )}
                     <div className="min-w-0 flex-1 self-center">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                         <p className="text-sm font-medium">{provider.display_name}</p>
@@ -271,7 +280,7 @@ function SocialSettingsContent() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium truncate">{connectionLabel(connection)}</span>
                       <Badge variant="outline" className="gap-1.5">
-                        <SocialProviderIcon provider={connection.provider} className="size-3" />
+                        <SocialProviderIcon provider={connection.provider} href={connectionProfileUrl(connection)} className="size-3" labelled />
                         {PROVIDER_LABELS[connection.provider]}
                       </Badge>
                       <ConnectionStatusBadge status={connection.status} />
@@ -290,6 +299,11 @@ function SocialSettingsContent() {
                         </TooltipContent>
                       </Tooltip>
                     </div>
+                    {connection.provider === "youtube" && connection.last_refreshed_at && (
+                      <p className="text-xs text-muted-foreground mt-0.5" data-testid="connection-updated">
+                        {t("page.channelUpdated", { ago: timeAgo(connection.last_refreshed_at, locale) })}
+                      </p>
+                    )}
                     {connection.status === "reauth_required" && connection.last_error && (
                       <p className="text-xs text-destructive mt-1">{connection.last_error}</p>
                     )}

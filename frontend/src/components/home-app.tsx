@@ -1374,7 +1374,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={youtubeThumbnailUrl} alt="" className="mt-0.5 hidden h-11 w-[78px] shrink-0 rounded-lg object-cover sm:block" />
                   ) : (
-                    <span className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">{urlSource ? <VideoSourceIcon source={urlSource} className="size-5" aria-hidden /> : <Link2 className="size-5" aria-hidden />}</span>
+                    <span className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">{urlSource ? <VideoSourceIcon source={urlSource} className="size-5 text-[10px]" aria-hidden /> : <Link2 className="size-5" aria-hidden />}</span>
                   )}
                   <div className="min-w-0 flex-1">
                     <label htmlFor="youtube-url" className="sr-only">{t("youtubeUrl")}</label>
