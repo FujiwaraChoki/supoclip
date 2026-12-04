@@ -196,6 +196,18 @@ class MemoryEditorStore:
         }
         return True
 
+    async def create_apply_job(self, key, job_id, source_job_id, *, limit=MAX_ACTIVE_JOBS):
+        row = self.sessions.get(key)
+        if row is not None and (row["asset"] or {}).get("status") != "ready":
+            return None
+        for job in self.jobs_by_id.values():
+            if (job["session_id"] == key and job["kind"] == "apply" and job["status"] in {"queued", "rendering"}
+                    and job["request"].get("source_job_id") == source_job_id):
+                return present_job(job), False
+        if not await self.create_job(key, job_id, "apply", {"source_job_id": source_job_id}, limit=limit):
+            return None
+        return present_job(self.jobs_by_id[job_id]), True
+
     async def job(self, key, job_id):
         job = self.jobs_by_id.get(job_id)
         return present_job(job) if job and job["session_id"] == key else None

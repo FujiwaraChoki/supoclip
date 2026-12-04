@@ -93,3 +93,34 @@ async def test_apply_jobs_are_rejected_before_and_accepted_after_the_migration(s
     assert [row["conname"] for row in checks] == ["editor_jobs_kind_check"]
     # Running it again is harmless.
     await _migrate(scratch, APPLY_JOBS)
+
+
+async def test_only_one_save_of_an_export_can_be_in_progress(scratch):
+    asyncpg = pytest.importorskip("asyncpg")
+    await _migrate(scratch, EDITOR_STATE)
+    await _migrate(scratch, APPLY_JOBS)
+    await scratch.execute("""
+        INSERT INTO editor_sessions (id, task_id, clip_id, filename, asset)
+        VALUES ('session', 'task', 'clip', 'clip.mp4', '{}')
+    """)
+
+    async def save(export: str, status: str = "queued") -> str:
+        job = uuid.uuid4().hex
+        await scratch.execute(
+            "INSERT INTO editor_jobs (id, session_id, kind, status, request)"
+            " VALUES ($1, 'session', 'apply', $2, jsonb_build_object('source_job_id', $3::text))",
+            job, status, export,
+        )
+        return job
+
+    first = await save("export-a")
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await save("export-a")
+    await save("export-b")
+    await scratch.execute("UPDATE editor_jobs SET status = 'rendering' WHERE id = $1", first)
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await save("export-a")
+    # A finished or failed save no longer blocks the next one.
+    await scratch.execute("UPDATE editor_jobs SET status = 'failed' WHERE id = $1", first)
+    await save("export-a")
+    await save("export-a", status="completed")
