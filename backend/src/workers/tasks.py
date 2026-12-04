@@ -2,11 +2,14 @@
 Worker tasks - background jobs processed by arq workers.
 """
 
+import asyncio
 import logging
 from typing import Dict, Any, Optional
 import json
 from arq import Retry
 from arq.worker import func
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from ..repositories.task_run_guard import TaskRunBusy
 from ..youtube_proxy_trial import run_trial_job
 
@@ -15,6 +18,44 @@ from ..observability import configure_logging, set_trace_id, set_user_id
 configure_logging()
 
 logger = logging.getLogger(__name__)
+
+# A slow or briefly unreachable Redis must not end a render: the cancel flag is
+# read again a few times, then the task's own status in the database decides.
+CANCEL_CHECK_ATTEMPTS = 3
+CANCEL_CHECK_RETRY_SECONDS = 0.5
+_REDIS_UNAVAILABLE = (RedisTimeoutError, RedisConnectionError, TimeoutError, ConnectionError)
+
+
+async def _cancelled_in_database(task_id: str) -> bool:
+    from sqlalchemy import text
+
+    from ..database import AsyncSessionLocal
+
+    try:
+        async with AsyncSessionLocal() as db:
+            status = (
+                await db.execute(text("SELECT status FROM tasks WHERE id = :id"), {"id": task_id})
+            ).scalar_one_or_none()
+    except Exception:
+        logger.warning("Cancel check for task %s could not read the task; continuing", task_id, exc_info=True)
+        return False
+    return status == "cancelled"
+
+
+async def task_cancel_requested(redis, task_id: str) -> bool:
+    """Whether the user cancelled this task, tolerating a Redis outage."""
+    for attempt in range(CANCEL_CHECK_ATTEMPTS):
+        try:
+            return bool(await redis.get(f"task_cancel:{task_id}"))
+        except _REDIS_UNAVAILABLE as exc:
+            error = exc
+            if attempt + 1 < CANCEL_CHECK_ATTEMPTS:
+                await asyncio.sleep(CANCEL_CHECK_RETRY_SECONDS)
+    logger.warning(
+        "Cancel flag for task %s unreadable after %d tries (%s); using the task status",
+        task_id, CANCEL_CHECK_ATTEMPTS, error,
+    )
+    return await _cancelled_in_database(task_id)
 
 
 async def process_video_task(
@@ -137,8 +178,7 @@ async def process_video_task(
                 logger.info(f"Task {task_id}: {percent}% - {message}")
 
             async def should_cancel() -> bool:
-                cancelled = await ctx["redis"].get(f"task_cancel:{task_id}")
-                return bool(cancelled)
+                return await task_cancel_requested(ctx["redis"], task_id)
 
             async def clip_ready_callback(
                 clip_index: int, total_clips: int, clip_data: dict
