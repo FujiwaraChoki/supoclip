@@ -19,6 +19,7 @@ from ...database import get_db
 from ...editor_document import EditDocument, RevisionConflict, document_fx_on, turns_fx_on
 from ...feature_flags import DYNAMIC_EDITS, client_platform, is_enabled as feature_enabled
 from ...editor_state import (
+    ApplyRaceLost,
     get_store,
     new_job_id,
     open_session,
@@ -502,37 +503,56 @@ async def apply_export(
     if state.get("status") != "ready":
         raise HTTPException(409, "Prepare the editor preview before saving the clip")
     store = get_store()
-    job = await store.job_with_request(session.key, job_id)
-    if job is None:
-        raise HTTPException(404, "Export not found")
-    if job["status"] != "completed":
-        raise HTTPException(409, "Wait for this export to finish before saving it to the clip")
-    if job.get("applied") and job.get("filename"):
-        return {
-            "applied": True,
-            "filename": job["filename"],
-            "clip_id": clip_id,
-            "duration": job.get("duration"),
-            **({"applied_revision": job["applied_revision"]} if job.get("applied_revision") is not None else {}),
-        }
-    req = job.get("request") or {}
-    raw_doc = req.get("document")
-    if not isinstance(raw_doc, dict):
-        raise HTTPException(400, "Export metadata is incomplete; run a new save")
-    try:
-        EditDocument.model_validate(raw_doc)
-    except (ValueError, ValidationError) as exc:
-        raise HTTPException(400, str(exc))
-    await reap_jobs(session.key)
-    apply_job_id = new_job_id()
-    if not await store.create_job(session.key, apply_job_id, "apply", {"source_job_id": job_id}):
-        raise HTTPException(429, "Three exports are already running for this clip")
+    for _ in range(2):
+        # By clip, not by session: a save that finished meanwhile moved the export to the
+        # session of the clip's new file.
+        job = await store.job_with_request_for_clip(task_id, clip_id, job_id)
+        if job is None:
+            raise HTTPException(404, "Export not found")
+        if job["status"] != "completed":
+            raise HTTPException(409, "Wait for this export to finish before saving it to the clip")
+        if job.get("applied") and job.get("filename"):
+            return {
+                "applied": True,
+                "filename": job["filename"],
+                "clip_id": clip_id,
+                "duration": job.get("duration"),
+                **({"applied_revision": job["applied_revision"]} if job.get("applied_revision") is not None else {}),
+            }
+        req = job.get("request") or {}
+        raw_doc = req.get("document")
+        if not isinstance(raw_doc, dict):
+            raise HTTPException(400, "Export metadata is incomplete; run a new save")
+        try:
+            EditDocument.model_validate(raw_doc)
+        except (ValueError, ValidationError) as exc:
+            raise HTTPException(400, str(exc))
+        key, filename = job["session_id"], job["session_filename"]
+        await reap_jobs(key)
+        try:
+            queued = await store.create_apply_job(key, new_job_id(), job_id)
+        except ApplyRaceLost:
+            # Another save of this export finished in between: check the export again.
+            continue
+        if queued is None:
+            raise HTTPException(429, "Three exports are already running for this clip")
+        break
+    else:
+        raise HTTPException(409, "This export is already being saved to the clip. Try again in a moment.")
+    apply_job, created = queued
+    apply_job_id = apply_job["id"]
+    if not created:
+        # A retry while this export is already being saved gets the save in progress.
+        return JSONResponse(
+            status_code=202,
+            content={"id": apply_job_id, "status": apply_job["status"], "progress": apply_job["progress"]},
+        )
     try:
         await JobQueue.enqueue_job(
             "apply_editor_export",
             task_id,
             clip_id,
-            clip["filename"],
+            filename,
             job_id,
             apply_job_id,
             _job_id=render_job_id(apply_job_id),
