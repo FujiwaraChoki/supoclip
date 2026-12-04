@@ -94,6 +94,8 @@
     "connectedNotice": "{label} terhubung.",
     "connectedAs": "{label} terhubung sebagai {account}.",
     "disconnectConfirm": "Putuskan {account}? Postingan terjadwal untuk akun itu akan dibatalkan.",
+    "disconnectConfirmYoutube": "Putuskan {account}? Postingan terjadwalnya akan dibatalkan, dan SupoClip menghapus data YouTube yang disimpannya untuk channel ini: nama dan gambar, tautan ke Shorts kamu, dan statistiknya. Video kamu di YouTube tidak terpengaruh.",
+    "channelUpdated": "Detail channel diperbarui {ago}",
     "disconnectError": "Gagal memutus akun",
     "connectHeading": "Hubungkan akun",
     "connect": "Hubungkan",

@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-04
 
+- **Improved:** Disconnecting YouTube now deletes what SupoClip stored from YouTube for that channel: its name and picture, the links to your published Shorts, and their view, like and comment counts. Your posts stay in SupoClip with their titles and captions, and nothing on YouTube changes. The same happens when you remove SupoClip's access in your Google account. YouTube stats and channel details are refreshed regularly and deleted if they can't be refreshed within 30 days; Analytics and Settings → Social show when they were last updated. ([#646](https://github.com/FujiwaraChoki/supoclip/pull/646))
 - **Improved:** Clip generation runs several times faster from start to finish. Clip checks now inspect candidate segments in parallel and stop early once enough clean clips are found, vertical framing and rendering fuse cutting, crossfades, reframing, sharpening, and subtitle burning into a single pass without intermediate re-encodes, lower-resolution exports scale natively instead of encoding twice, and workers automatically scale parallel clip rendering to the machine's CPU cores (with optional hardware video encoding via `FFMPEG_VIDEO_ENCODER`). ([#644](https://github.com/FujiwaraChoki/supoclip/pull/644))
 
 ## 2026-12-03

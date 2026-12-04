@@ -166,6 +166,10 @@ CREATE TABLE IF NOT EXISTS social_post_metrics (
     raw JSONB
 );
 CREATE INDEX IF NOT EXISTS idx_social_post_metrics_post_id ON social_post_metrics (post_id, captured_at DESC);
+ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS last_refreshed_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS api_data_purged_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS api_data_purged_at TIMESTAMP WITH TIME ZONE;
+CREATE INDEX IF NOT EXISTS idx_social_post_metrics_captured_at ON social_post_metrics (captured_at);
 
 CREATE TABLE IF NOT EXISTS teams (
     id VARCHAR(36) PRIMARY KEY DEFAULT uuid_generate_v4()::text,

@@ -378,6 +378,19 @@ class Config:
         self.social_performance_min_posts = int(
             os.getenv("SOCIAL_PERFORMANCE_MIN_POSTS", "3")
         )
+        # YouTube API data retention (docs/youtube-data-retention.md): an hourly
+        # job refreshes stored YouTube data or deletes it, so none of it is
+        # older than 30 days. Dry run only reports what it would do.
+        self.youtube_data_retention_enabled = self._get_bool_env(
+            "YOUTUBE_DATA_RETENTION_ENABLED", True
+        )
+        self.youtube_data_retention_dry_run = self._get_bool_env(
+            "YOUTUBE_DATA_RETENTION_DRY_RUN", False
+        )
+        # Refresh starts this many days in, leaving the rest of the 30 for retries.
+        self.youtube_data_refresh_after_days = min(
+            20, max(1, int(os.getenv("YOUTUBE_DATA_REFRESH_AFTER_DAYS", "7")))
+        )
         self.social_publish_max_attempts = int(
             os.getenv("SOCIAL_PUBLISH_MAX_ATTEMPTS", "3")
         )

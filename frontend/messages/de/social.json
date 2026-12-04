@@ -94,6 +94,8 @@
     "connectedNotice": "{label} verbunden.",
     "connectedAs": "{label} verbunden als {account}.",
     "disconnectConfirm": "{account} trennen? Geplante Beiträge dafür werden abgebrochen.",
+    "disconnectConfirmYoutube": "{account} trennen? Geplante Beiträge dafür werden abgesagt, und SupoClip löscht, was es von YouTube zu diesem Kanal gespeichert hat: Name und Bild, die Links zu deinen Shorts und ihre Statistiken. Deine Videos auf YouTube bleiben unverändert.",
+    "channelUpdated": "Kanaldaten aktualisiert {ago}",
     "disconnectError": "Konto konnte nicht getrennt werden",
     "connectHeading": "Konto verbinden",
     "connect": "Verbinden",
