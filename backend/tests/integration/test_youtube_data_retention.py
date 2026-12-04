@@ -23,7 +23,7 @@ from tests.unit.test_social_service import FakeProvider
 
 MIGRATION = (
     Path(__file__).resolve().parents[2]
-    / "src/migrations/sql/20261203_0001_youtube_data_retention.sql"
+    / "src/migrations/sql/20261204_0001_youtube_data_retention.sql"
 )
 
 

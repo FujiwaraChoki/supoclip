@@ -8,7 +8,7 @@
 --       ALTER TABLE social_posts DROP COLUMN IF EXISTS api_data_purged_at;
 --       ALTER TABLE social_accounts DROP COLUMN IF EXISTS api_data_purged_at;
 --       ALTER TABLE social_accounts DROP COLUMN IF EXISTS last_refreshed_at;
---       DELETE FROM schema_migrations WHERE version = '20261203_0001_youtube_data_retention.sql';
+--       DELETE FROM schema_migrations WHERE version = '20261204_0001_youtube_data_retention.sql';
 ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS last_refreshed_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS api_data_purged_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS api_data_purged_at TIMESTAMP WITH TIME ZONE;
