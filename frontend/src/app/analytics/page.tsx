@@ -210,7 +210,7 @@ export default function AnalyticsPage() {
               <div className="divide-y rounded-xl border bg-background">
                 {performance.top_posts.map((post) => (
                   <div key={post.id} className="flex items-center gap-3 px-4 py-3 text-sm">
-                    <SocialProviderIcon provider={post.provider} className="text-muted-foreground" />
+                    <SocialProviderIcon provider={post.provider} href={post.external_url ?? undefined} className="text-muted-foreground" />
                     <div className="min-w-0 flex-1">
                       {post.task_id ? (
                         <Link href={`/tasks/${post.task_id}`} className="block truncate font-medium hover:underline underline-offset-4">
@@ -261,7 +261,7 @@ export default function AnalyticsPage() {
                       <tr key={row.provider} className="border-t">
                         <td className="px-3 py-2">
                           <span className="flex items-center gap-2">
-                            <SocialProviderIcon provider={row.provider} className="size-3.5" />
+                            <SocialProviderIcon provider={row.provider} className="size-3.5" labelled />
                             {PROVIDER_LABELS[row.provider] ?? row.provider}
                           </span>
                           {row.last_refreshed_at && (

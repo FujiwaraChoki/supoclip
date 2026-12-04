@@ -427,7 +427,7 @@ export default function LandingPage() {
               <span>{t("hero.sources.label")}</span>
               {(["youtube", "twitch", "kick"] as const).map((source) => (
                 <span key={source} className="flex items-center gap-1.5 text-foreground/80">
-                  <VideoSourceIcon source={source} className="size-4" aria-hidden />
+                  <VideoSourceIcon source={source} className="size-4" aria-hidden labelled />
                   {VIDEO_SOURCE_LABELS[source]}
                 </span>
               ))}
@@ -441,7 +441,7 @@ export default function LandingPage() {
               <span>{t("hero.publishTo")}</span>
               {(["youtube", "tiktok"] as const).map((provider) => (
                 <span key={provider} className="flex items-center gap-1.5 text-foreground/80">
-                  <SocialProviderIcon provider={provider} className="size-4" />
+                  <SocialProviderIcon provider={provider} className="size-4" labelled />
                   {t(`publish.platforms.${provider}`)}
                 </span>
               ))}

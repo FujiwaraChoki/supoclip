@@ -108,7 +108,7 @@ export function ScheduledPosts({ sectionHeadingClassName }: { sectionHeadingClas
                   return (
                     <div key={post.id} className="flex items-center gap-3 px-4 py-3 text-sm">
                       <span className="w-16 shrink-0 tabular-nums text-muted-foreground">{timeFormat.format(when)}</span>
-                      <SocialProviderIcon provider={post.provider} className="text-muted-foreground" />
+                      <SocialProviderIcon provider={post.provider} href={post.external_url ?? undefined} className="text-muted-foreground" />
                       <div className="min-w-0 flex-1">
                         {post.task_id ? (
                           <Link href={`/tasks/${post.task_id}`} className="block truncate font-medium hover:underline underline-offset-4">
