@@ -316,6 +316,9 @@ def reframe(tmp_path, monkeypatch, norm):
     monkeypatch.setattr(reframing, "probe_video_geometry", geometry)
     monkeypatch.setattr(reframing, "detect_speaker_reframe_plan", planner("detected"))
     monkeypatch.setattr(reframing, "build_vertical_filter_plan", planner("built"))
+    # Pin CPU-count-derived thread counts so golden argv is identical across CI and dev hosts.
+    monkeypatch.setattr(reframing, "resolve_ffmpeg_filter_threads", lambda: 2)
+    monkeypatch.setattr("src.media.ffmpeg.resolve_ffmpeg_threads", lambda: 4)
 
     source = tmp_path / "source.mp4"
     source.write_bytes(b"stage one")

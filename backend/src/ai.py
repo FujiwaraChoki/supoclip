@@ -1810,7 +1810,7 @@ async def _analyze_transcript_windows(
     """
     window_concurrency = (
         OLLAMA_WINDOW_CONCURRENCY
-        if str(get_config().llm or "").strip().lower().startswith("ollama:")
+        if str(getattr(get_config(), "llm", None) or "").strip().lower().startswith("ollama:")
         else ANALYSIS_WINDOW_CONCURRENCY
     )
     semaphore = asyncio.Semaphore(window_concurrency)
