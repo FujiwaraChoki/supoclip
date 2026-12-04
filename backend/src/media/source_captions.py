@@ -161,20 +161,88 @@ def band_through_full_height_crop(band: Band, zoom_delta: float = KENBURNS_ZOOM_
     return max(0.0, min(top, zoomed(top))), min(1.0, max(bottom, zoomed(bottom)))
 
 
-def detect_rendered_caption_band(video_path: Path, video_filter: str, mode: str, duration: float) -> Optional[Band]:
+def detect_rendered_caption_band(
+    video_path: Path,
+    video_filter: str,
+    mode: str,
+    duration: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> Optional[Band]:
     """Inspect the actual composed layout, so fit/split/cropped sources use output coordinates.
 
     Only called after source text is detected; ordinary footage avoids this extra pass.
     Sampling follows composition, preserving its crop, zoom and split placement.
     """
+    from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
+
     rate = SAMPLE_COUNT / max(1.0, duration)
-    tail = f"fps={rate:.9f},scale=540:960,format=gray"
-    command = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(video_path), "-an", "-sn"]
-    if mode == "complex":
-        command += ["-filter_complex", f"{video_filter};[vout]{tail}[caption_probe]", "-map", "[caption_probe]"]
+    tail = f"fps={rate:.9f},scale=540:960:flags=bilinear,format=gray"
+    time_invariant_vf = (
+        mode != "complex"
+        and "zoompan" not in video_filter
+        and "between(" not in video_filter
+        and "lt(t" not in video_filter
+        and "gt(t" not in video_filter
+        and "lte(t" not in video_filter
+        and "gte(t" not in video_filter
+        and "(t" not in video_filter
+    )
+    if keep_ranges and len(keep_ranges) >= 2:
+        # Concatenate on the clip clock first (no pre-fps drift), then apply layout and sample.
+        in_args, range_flt = build_analysis_range_args(
+            video_path, keep_ranges, "", output_offsets
+        )
+        prefix_graph = range_flt[1]
+        if mode == "complex":
+            reads = video_filter.count("[0:v]")
+            if reads > 1:
+                dup_labels = [f"[rcap{i}]" for i in range(reads)]
+                it = iter(dup_labels)
+                sub_graph = (
+                    f"[aout]split={reads}{''.join(dup_labels)};"
+                    + re.sub(r"\[0:v\]", lambda _m: next(it), video_filter)
+                )
+            else:
+                sub_graph = video_filter.replace("[0:v]", "[aout]")
+            full_graph = f"{prefix_graph};{sub_graph};[vout]{tail}[caption_probe]"
+        elif time_invariant_vf:
+            full_graph = (
+                f"{prefix_graph};[aout]fps={rate:.9f},{video_filter},"
+                f"scale=540:960:flags=bilinear,format=gray[caption_probe]"
+            )
+        else:
+            full_graph = f"{prefix_graph};[aout]{video_filter},{tail}[caption_probe]"
+        command = [
+            "ffmpeg", "-v", "error", "-nostdin",
+            *in_args,
+            "-an", "-sn",
+            "-threads", str(resolve_ffmpeg_threads()),
+            "-filter_complex", full_graph, "-map", "[caption_probe]",
+            "-frames:v", str(SAMPLE_COUNT), "-f", "rawvideo", "-",
+        ]
     else:
-        command += ["-vf", f"{video_filter},{tail}"]
-    command += ["-frames:v", str(SAMPLE_COUNT), "-f", "rawvideo", "-"]
+        seek_args: List[str] = []
+        if clip_duration is not None:
+            seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+        command = [
+            "ffmpeg", "-v", "error", "-nostdin",
+            "-threads", "2",
+            *seek_args,
+            "-i", str(video_path),
+            "-an", "-sn",
+            "-threads", str(resolve_ffmpeg_threads()),
+        ]
+        if mode == "complex":
+            command += ["-filter_complex", f"{video_filter};[vout]{tail}[caption_probe]", "-map", "[caption_probe]"]
+        elif time_invariant_vf:
+            command += ["-vf", f"fps={rate:.9f},{video_filter},scale=540:960:flags=bilinear,format=gray"]
+        else:
+            command += ["-vf", f"{video_filter},{tail}"]
+        command += ["-frames:v", str(SAMPLE_COUNT), "-f", "rawvideo", "-"]
     result = subprocess.run(command, capture_output=True, timeout=max(60, int(duration * 4)))
     if result.returncode:
         raise RuntimeError(result.stderr.decode("utf-8", "replace")[-500:])
@@ -699,24 +767,76 @@ def strip_jumps(energies: Sequence[float], duration: float) -> List[float]:
     return [min(moment, max(0.0, duration - 0.05)) for moment in moments]
 
 
+def _clip_moment_to_source_time(
+    moment: float,
+    clip_start: float = 0.0,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> float:
+    if keep_ranges and len(keep_ranges) >= 2:
+        from .ffmpeg import output_offsets_for_ranges
+
+        offsets = (
+            list(output_offsets)
+            if output_offsets is not None and len(output_offsets) == len(keep_ranges)
+            else output_offsets_for_ranges(keep_ranges)
+        )
+        chosen = 0
+        for idx in range(len(keep_ranges)):
+            if offsets[idx] <= moment + 1e-6:
+                chosen = idx
+        start, end = keep_ranges[chosen]
+        return max(start, min(end, start + (moment - offsets[chosen])))
+    return max(0.0, clip_start + moment)
+
+
 def _scan_text_moments(
-    video_path: Path, duration: float, need_strip: bool,
+    video_path: Path,
+    duration: float,
+    need_strip: bool,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> Tuple[List[float], List[float]]:
     """Run outlined-glyph and bottom-strip scans in one single 4fps decode instead of two full decodes."""
+    from .ffmpeg import build_analysis_range_args, ffprobe_video_size
+
     out_w = ANALYSIS_WIDTH
-    probe = cv2.VideoCapture(str(video_path))
     try:
-        width = int(probe.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        height = int(probe.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-    finally:
-        probe.release()
+        width, height = ffprobe_video_size(video_path)
+    except Exception:
+        probe = cv2.VideoCapture(str(video_path))
+        try:
+            width = int(probe.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            height = int(probe.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        finally:
+            probe.release()
     if width <= 0 or height <= 0 or duration <= 0:
         return [], []
     out_h = max(2, int(round(height * out_w / width)) // 2 * 2)
     scan_fps = STRIP_FPS if need_strip else SCAN_FPS
+    vf_base = f"fps={scan_fps},scale={out_w}:{out_h}:flags=bilinear"
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
+        cmd = [
+            "ffmpeg", "-v", "error", "-nostdin", *in_args, "-an", "-sn",
+            *flt_args, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+        ]
+    else:
+        seek_args = (
+            ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+            if clip_duration is not None
+            else []
+        )
+        cmd = [
+            "ffmpeg", "-v", "error", "-nostdin", "-threads", "2", *seek_args,
+            "-i", str(video_path), "-an", "-sn",
+            "-vf", vf_base, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+        ]
     result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(video_path), "-an", "-sn",
-         "-vf", f"fps={scan_fps},scale={out_w}:{out_h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+        cmd,
         capture_output=True, timeout=max(120, int(duration * 4)),
     )
     size = out_w * out_h * 3
@@ -760,9 +880,16 @@ def _scan_text_moments(
 
 
 def analyze_source_captions(
-    video_path: Path, words: Optional[Sequence[Dict[str, Any]]] = None, read: Any = None,
+    video_path: Path,
+    words: Optional[Sequence[Dict[str, Any]]] = None,
+    read: Any = None,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> Optional[SourceCaptions]:
-    """Find and read the text burned into ``video_path`` (a cut clip), or None when there is none.
+    """Find and read the text burned into ``video_path`` (a cut clip or direct source slice), or None when there is none.
 
     ``words`` are the clip's spoken words on its own timeline (text, start, end): frames are sampled while
     they are said and what is written is compared with them. A pass over the whole clip adds the moments an
@@ -770,19 +897,38 @@ def analyze_source_captions(
     where they are. ``read`` defaults to the local OCR; without a working OCR only outlined captions are
     found and their kind is "text".
     """
-    from .ffmpeg import ffprobe_duration
-    from .screen_text import ocr_available, read_frame_words, read_frame_words_from_image
+    from .ffmpeg import ffprobe_duration, rendered_ranges_duration
+    from .screen_text import ocr_available, read_frame_words, read_frame_words_cached, read_frame_words_from_image
 
     if read is None:
         read = read_frame_words if ocr_available() else None
-    duration = ffprobe_duration(video_path)
+    multi_ranges = keep_ranges if (keep_ranges and len(keep_ranges) >= 2) else None
+    if multi_ranges is not None:
+        if output_offsets is not None and len(output_offsets) == len(multi_ranges):
+            duration = max(0.0, float(output_offsets[-1]) + multi_ranges[-1][1] - multi_ranges[-1][0])
+        else:
+            duration = rendered_ranges_duration(multi_ranges)
+    elif clip_duration is not None:
+        duration = float(clip_duration)
+    else:
+        duration = ffprobe_duration(video_path)
     sampled = sample_moments(duration, words)
     if not sampled:
         return None
     outlined: List[float] = []
     arriving: List[float] = []
     try:
-        outlined, arriving = _scan_text_moments(video_path, duration, need_strip=read is not None)
+        scan_kwargs: Dict[str, Any] = {}
+        if multi_ranges is not None:
+            scan_kwargs["keep_ranges"] = multi_ranges
+            if output_offsets is not None:
+                scan_kwargs["output_offsets"] = output_offsets
+        elif clip_duration is not None:
+            scan_kwargs["clip_start"] = clip_start
+            scan_kwargs["clip_duration"] = clip_duration
+        outlined, arriving = _scan_text_moments(
+            video_path, duration, need_strip=read is not None, **scan_kwargs
+        )
     except Exception as exc:  # noqa: BLE001 - the sampled frames still stand
         logger.debug("Text scan unavailable (%s)", exc)
     extra: List[float] = []
@@ -809,12 +955,17 @@ def analyze_source_captions(
         if not capture.isOpened():
             capture = None
 
+        def _src_t(moment: float) -> float:
+            return _clip_moment_to_source_time(
+                moment, clip_start=clip_start, keep_ranges=multi_ranges, output_offsets=output_offsets
+            )
+
         def grab_frames(moments_list: Sequence[float]) -> None:
             if capture is None:
                 return
             for m in sorted(set(moments_list)):
                 if m not in grabbed:
-                    grabbed[m] = _frame_at(capture, m)
+                    grabbed[m] = _frame_at(capture, _src_t(m))
 
         def read_batch(
             moments_list: Sequence[float],
@@ -823,17 +974,29 @@ def analyze_source_captions(
         ) -> Dict[float, List[Dict[str, Any]]]:
             if not moments_list:
                 return {}
-            if include_shape or use_fast_ocr:
+            if include_shape:
                 grab_frames(moments_list)
+            elif use_fast_ocr:
+                # Only decode frames whose OCR result is not already cached.
+                from .screen_text import _ocr_cache_key, _ocr_cache_lookup, _ocr_file_sig
+
+                sig = _ocr_file_sig(video_path)
+                to_grab = [
+                    m for m in moments_list
+                    if sig is None or not _ocr_cache_lookup(_ocr_cache_key(sig, _src_t(m), region))[0]
+                ]
+                if to_grab:
+                    grab_frames(to_grab)
 
             def _one(moment: float) -> Tuple[float, List[Dict[str, Any]]]:
                 img = grabbed.get(moment)
+                src_t = _src_t(moment)
                 if read is None:
                     ocr_words = None
-                elif use_fast_ocr and img is not None:
-                    ocr_words = read_frame_words_from_image(img, region)
+                elif use_fast_ocr:
+                    ocr_words = read_frame_words_cached(video_path, src_t, region, frame_bgr=img)
                 else:
-                    ocr_words = read(video_path, moment, region)
+                    ocr_words = read(video_path, src_t, region)
                 return moment, _frame_lines_from_words_and_frame(ocr_words, img if include_shape else None)
 
             if read is not None and len(moments_list) > 1 and ocr_workers > 1:
@@ -1052,6 +1215,10 @@ def mask_boxes(
 def faces_in_rows(
     video_path: Path, bands: Sequence[SourceCaptions], width: int, height: int, duration: float,
     detect: Optional[Callable[[np.ndarray], Sequence[Sequence[float]]]] = None,
+    *,
+    clip_start: float = 0.0,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> List[CameraBox]:
     """Faces that stay in the rows ``bands`` would paint (``CameraBox`` each, with room around them).
 
@@ -1077,7 +1244,10 @@ def faces_in_rows(
         if not capture.isOpened():
             return []
         for index, moment in enumerate(np.linspace(0.0, max(0.0, duration - 0.1), FACE_CHECK_SAMPLES)):
-            frame = _frame_at(capture, float(moment))
+            src_t = _clip_moment_to_source_time(
+                float(moment), clip_start=clip_start, keep_ranges=keep_ranges, output_offsets=output_offsets
+            )
+            frame = _frame_at(capture, src_t)
             if frame is None:
                 continue
             samples += 1
@@ -1191,9 +1361,17 @@ def presence_intervals(
     return [(a, b) for a, b in intervals]
 
 
-def caption_presence(video_path: Path, captions: SourceCaptions) -> Optional[List[Tuple[float, float]]]:
+def caption_presence(
+    video_path: Path,
+    captions: SourceCaptions,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> Optional[List[Tuple[float, float]]]:
     """When ``video_path`` shows text in the caption box (clip seconds), or None for "assume always"."""
-    from .ffmpeg import ffprobe_duration, ffprobe_video_size
+    from .ffmpeg import build_analysis_range_args, ffprobe_duration, ffprobe_video_size, rendered_ranges_duration
 
     width, height = ffprobe_video_size(video_path)
     box = text_box(captions, width, height)
@@ -1202,12 +1380,29 @@ def caption_presence(video_path: Path, captions: SourceCaptions) -> Optional[Lis
     x, y, w, h = box
     out_w = max(2, min(w, 640) // 2 * 2)
     out_h = max(2, int(round(h * out_w / w)) // 2 * 2)
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(video_path), "-an", "-sn",
-         "-vf", f"crop={w}:{h}:{x}:{y},fps={PRESENCE_FPS},scale={out_w}:{out_h},format=gray",
-         "-f", "rawvideo", "-"],
-        capture_output=True, timeout=300,
-    )
+    vf_base = f"crop={w}:{h}:{x}:{y},fps={PRESENCE_FPS},scale={out_w}:{out_h}:flags=bilinear,format=gray"
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", *in_args, "-an", "-sn", *flt_args, "-f", "rawvideo", "-"]
+        dur = (
+            max(0.0, float(output_offsets[-1]) + keep_ranges[-1][1] - keep_ranges[-1][0])
+            if output_offsets is not None and len(output_offsets) == len(keep_ranges)
+            else rendered_ranges_duration(keep_ranges)
+        )
+    elif clip_duration is not None:
+        cmd = [
+            "ffmpeg", "-v", "error", "-nostdin", "-threads", "2",
+            "-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}",
+            "-i", str(video_path), "-an", "-sn", "-vf", vf_base, "-f", "rawvideo", "-",
+        ]
+        dur = float(clip_duration)
+    else:
+        cmd = [
+            "ffmpeg", "-v", "error", "-nostdin", "-threads", "2",
+            "-i", str(video_path), "-an", "-sn", "-vf", vf_base, "-f", "rawvideo", "-",
+        ]
+        dur = ffprobe_duration(video_path)
+    result = subprocess.run(cmd, capture_output=True, timeout=300)
     size = out_w * out_h
     count = len(result.stdout) // size if result.returncode == 0 else 0
     if count < 2:
@@ -1215,8 +1410,7 @@ def caption_presence(video_path: Path, captions: SourceCaptions) -> Optional[Lis
     frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, out_h, out_w)
     times = [(index + 0.5) / PRESENCE_FPS for index in range(count)]
     return presence_intervals(
-        times, [text_energy(frame) for frame in frames], captions.shown, captions.absent,
-        ffprobe_duration(video_path),
+        times, [text_energy(frame) for frame in frames], captions.shown, captions.absent, dur
     )
 
 
@@ -1259,6 +1453,111 @@ def mask_filter(
     return graph
 
 
+def build_mask_caption_filter(
+    video_path: Path,
+    captions: SourceCaptions,
+    intervals: Sequence[Tuple[float, float]],
+    exclude_boxes: Sequence[CameraBox] = (),
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> Optional[str]:
+    """Build the ``[0:v]...[painted]`` filtergraph that paints out source captions inline.
+
+    Returns ``None`` when painting is blocked (e.g. captions run over a camera),
+    ``""`` when paintable bands need no filter stages, or the complete filtergraph
+    reading ``[0:v]`` and outputting ``[painted]``.
+    """
+    from .ffmpeg import ffprobe_duration, ffprobe_video_size, rendered_ranges_duration
+
+    width, height = ffprobe_video_size(video_path)
+    multi = keep_ranges if (keep_ranges and len(keep_ranges) >= 2) else None
+    if multi is not None:
+        duration = (
+            max(0.0, float(output_offsets[-1]) + multi[-1][1] - multi[-1][0])
+            if output_offsets is not None and len(output_offsets) == len(multi)
+            else rendered_ranges_duration(multi)
+        )
+    elif clip_duration is not None:
+        duration = float(clip_duration)
+    else:
+        duration = ffprobe_duration(video_path)
+    slice_kw: Dict[str, Any] = {}
+    if multi is not None:
+        slice_kw["keep_ranges"] = multi
+        if output_offsets is not None:
+            slice_kw["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kw["clip_start"] = clip_start
+        slice_kw["clip_duration"] = clip_duration
+
+    face_kw = {k: v for k, v in slice_kw.items() if k != "clip_duration"}
+    try:
+        faces = faces_in_rows(video_path, captions.paintable, width, height, duration, **face_kw)
+    except Exception as exc:  # noqa: BLE001 - the layout's cameras still hold
+        logger.debug("Face check of the caption rows unavailable (%s)", exc)
+        faces = []
+    if faces:
+        logger.info("Faces in the source caption rows %s: painting around them", faces)
+    exclude_boxes = [*exclude_boxes, *faces]
+    if exclude_boxes and any(mask_boxes(band, width, height, exclude_boxes) is None for band in captions.paintable):
+        logger.info("Source captions run over the layout's camera; keeping ours clear of them instead")
+        return None
+    stages: List[str] = []
+    for number, band in enumerate(captions.paintable):
+        spans = list(intervals)
+        if band.coverage < SUPPRESS_MIN_COVERAGE or not band.in_caption_zone or band.mixed:
+            try:
+                present = None if band.mixed else caption_presence(video_path, band, **slice_kw)
+            except Exception as exc:  # noqa: BLE001 - paint the whole stretch instead
+                logger.debug("Caption presence unavailable (%s)", exc)
+                present = None
+            if present is None and (band.mixed or not band.in_caption_zone):
+                present = []
+                for moment in sorted(band.shown):
+                    start, end = max(0.0, moment - PRESENCE_READ_SECONDS), moment + PRESENCE_READ_SECONDS
+                    if present and start <= present[-1][1]:
+                        present[-1] = (present[-1][0], end)
+                    else:
+                        present.append((start, end))
+            if present is not None:
+                spans = _intersect(spans, present)
+        stage = mask_filter(
+            band, width, height, spans, duration,
+            **({"exclude_boxes": exclude_boxes, "tag": f"b{number}"} if exclude_boxes else {}))
+        if stage:
+            stages.append(stage)
+    if not stages:
+        return "" if captions.paintable else None
+    graph = "[0:v]" + stages[0]
+    for index, stage in enumerate(stages[1:], start=1):
+        graph += f"[m{index}];[m{index}]" + stage
+    graph += "[painted]"
+    return graph
+
+
+def apply_source_mask_filter(video_filter: str, mode: str, mask_graph: str) -> Tuple[str, str]:
+    """Prepend a ``[0:v]...[painted]`` source-caption mask graph onto a layout filter."""
+    if not mask_graph:
+        return video_filter, mode
+    if mode != "complex":
+        return f"{mask_graph};[painted]{video_filter}[vout]", "complex"
+    reads = video_filter.count("[0:v]")
+    if reads <= 0:
+        return video_filter, mode
+    if reads == 1:
+        return f"{mask_graph};" + video_filter.replace("[0:v]", "[painted]"), "complex"
+    labels = [f"[pmask{i}]" for i in range(reads)]
+    it = iter(labels)
+    return (
+        f"{mask_graph};[painted]split={reads}{''.join(labels)};"
+        + re.sub(r"\[0:v\]", lambda _m: next(it), video_filter),
+        "complex",
+    )
+
+
 def mask_caption_band(
     video_path: Path, captions: SourceCaptions, intervals: Sequence[Tuple[float, float]],
     exclude_boxes: Sequence[CameraBox] = (),
@@ -1275,53 +1574,13 @@ def mask_caption_band(
     painted without crossing one, nothing is painted and False is returned: the caller keeps its captions
     clear of the band instead of blurring a face.
     """
-    from .ffmpeg import build_intermediate_video_encode_args, ffprobe_duration, ffprobe_video_size, run_ffmpeg_command
+    from .ffmpeg import build_intermediate_video_encode_args, run_ffmpeg_command
 
-    width, height = ffprobe_video_size(video_path)
-    duration = ffprobe_duration(video_path)
-    try:
-        faces = faces_in_rows(video_path, captions.paintable, width, height, duration)
-    except Exception as exc:  # noqa: BLE001 - the layout's cameras still hold
-        logger.debug("Face check of the caption rows unavailable (%s)", exc)
-        faces = []
-    if faces:
-        logger.info("Faces in the source caption rows %s: painting around them", faces)
-    exclude_boxes = [*exclude_boxes, *faces]
-    if exclude_boxes and any(mask_boxes(band, width, height, exclude_boxes) is None for band in captions.paintable):
-        logger.info("Source captions run over the layout's camera; keeping ours clear of them instead")
+    graph = build_mask_caption_filter(video_path, captions, intervals, exclude_boxes)
+    if graph is None:
         return False
-    stages: List[str] = []
-    for number, band in enumerate(captions.paintable):
-        spans = list(intervals)
-        if band.coverage < SUPPRESS_MIN_COVERAGE or not band.in_caption_zone or band.mixed:
-            try:
-                present = None if band.mixed else caption_presence(video_path, band)
-            except Exception as exc:  # noqa: BLE001 - paint the whole stretch instead
-                logger.debug("Caption presence unavailable (%s)", exc)
-                present = None
-            if present is None and (band.mixed or not band.in_caption_zone):
-                # In the middle of the picture a patch that is always there costs more than a word left in:
-                # when the text cannot be timed, only the moments it was read are painted.
-                present = []
-                for moment in sorted(band.shown):
-                    start, end = max(0.0, moment - PRESENCE_READ_SECONDS), moment + PRESENCE_READ_SECONDS
-                    if present and start <= present[-1][1]:
-                        present[-1] = (present[-1][0], end)
-                    else:
-                        present.append((start, end))
-            if present is not None:
-                spans = _intersect(spans, present)
-        stage = mask_filter(
-            band, width, height, spans, duration,
-            **({"exclude_boxes": exclude_boxes, "tag": f"b{number}"} if exclude_boxes else {}))
-        if stage:
-            stages.append(stage)
-    if not stages:
+    if not graph:
         return bool(captions.paintable)
-    graph = "[0:v]" + stages[0]
-    for index, stage in enumerate(stages[1:], start=1):
-        graph += f"[m{index}];[m{index}]" + stage
-    graph += "[painted]"
     masked = video_path.with_name(video_path.stem + ".masked" + video_path.suffix)
     result = run_ffmpeg_command([
         "ffmpeg", "-y", "-i", str(video_path), "-filter_complex", graph,

@@ -72,7 +72,23 @@ def _add_layer(base, layout, index, intervals, local_time, duration):
             f"enable='{enable}'[vout]")
 
 
-def compose_mixed_shots(base, path, width, height, plan, cuts, duration, faces, turns, words):
+def compose_mixed_shots(
+    base,
+    path,
+    width,
+    height,
+    plan,
+    cuts,
+    duration,
+    faces,
+    turns,
+    words,
+    *,
+    clip_start: float = 0.0,
+    clip_duration=None,
+    keep_ranges=None,
+    output_offsets=None,
+):
     """Keep the base on its own shots. Reuse a speaker mapping only where two people are visible."""
     if not cuts or not any(s["kind"] in {"cover", "fit"} for s in plan):
         return base
@@ -81,7 +97,15 @@ def compose_mixed_shots(base, path, width, height, plan, cuts, duration, faces, 
     has_person = any(s["kind"] == "face" for s in plan) or bool(wide)
     if not has_person:
         return base
-    auto_game = gaming_layout.gaming_layout_mode() == "auto"
+    slice_kwargs = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kwargs["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kwargs["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kwargs["clip_start"] = clip_start
+        slice_kwargs["clip_duration"] = clip_duration
+    auto_game = gaming_layout.gaming_layout_mode() == "auto" and not slice_kwargs
     mapped = None
     speaker_report = {}
     tried_mapping = False
@@ -107,7 +131,7 @@ def compose_mixed_shots(base, path, width, height, plan, cuts, duration, faces, 
                 try:
                     mapped = speaker_framing.build_speaker_filter_plan(
                         path, width, height, int(height * 9 / 16) // 2 * 2, height, duration, turns or [], words,
-                        report=speaker_report)
+                        report=speaker_report, **slice_kwargs)
                 except Exception as exc:
                     logger.warning("Mixed-clip speaker mapping unavailable (%s)", exc)
             if mapped and any(a <= start and end <= b for a, b in speaker_report["mapped_ranges"]):

@@ -27,6 +27,23 @@ model ServiceStatus {
   @@map("service_statuses")
 }
 
+// Planned downtime: a banner in the app ahead of and during the window, and an entry on /status.
+// `hostedOnly` windows are about supoclip.com and stay hidden on self-hosted installs.
+model MaintenanceWindow {
+  id          String   @id @default(uuid())
+  title       String   @db.VarChar(120)
+  description String   @db.VarChar(2000)
+  startsAt    DateTime @map("starts_at") @db.Timestamptz
+  endsAt      DateTime @map("ends_at") @db.Timestamptz
+  isPublished Boolean  @default(false) @map("is_published")
+  hostedOnly  Boolean  @default(false) @map("hosted_only")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([isPublished, endsAt])
+  @@map("maintenance_windows")
+}
+
 // Announcements managed by admins without a frontend deployment.
 model Announcement {
   id          String   @id @default(uuid())

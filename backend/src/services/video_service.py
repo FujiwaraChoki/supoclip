@@ -4,7 +4,9 @@ Video service - handles video processing business logic.
 
 import asyncio
 import copy
+import inspect
 import math
+import os
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -136,10 +138,14 @@ from ..media.render_ranges import (
 from ..media.timeline import get_words_for_keep_ranges
 from ..media.visual_suitability import (
     is_visually_static,
+    segment_static_analysis,
     segment_static_fraction,
     segment_shows_interruption_notice,
     still_picture_shows_face,
 )
+
+_DEFAULT_SEGMENT_STATIC_FRACTION = segment_static_fraction
+_DEFAULT_STILL_PICTURE_SHOWS_FACE = still_picture_shows_face
 from ..stream_source import (
     PROCESSING_OPERATION,
     StreamSourceError,
@@ -863,34 +869,41 @@ class VideoService:
         return segments
 
     @staticmethod
-    def _drop_static_segments(
-        video_path: Path, segments: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
-        """Leave out segments whose picture is one still frame (slate, card, black).
+    def _check_segment_visual_suitability(
+        video_path: Path, segment: Dict[str, Any]
+    ) -> tuple[Optional[float], bool, bool]:
+        """Return (static_fraction, is_static, has_notice) for one candidate segment."""
+        fraction: Optional[float] = None
+        notice = False
+        is_static = False
+        try:
+            start = parse_timestamp_to_seconds(str(segment.get("start_time") or ""))
+            end = parse_timestamp_to_seconds(str(segment.get("end_time") or ""))
+            # Planned (topic) segments are judged on what they play, not their labels.
+            planned = normalize_source_ranges(segment.get("source_ranges"))
+            ranges = local_ranges_for(video_path, planned or [(start, end)])
+            decoded_frames = None
+            if segment_static_fraction is _DEFAULT_SEGMENT_STATIC_FRACTION:
+                from concurrent.futures import ThreadPoolExecutor
 
-        Selection only reads the transcript, so a strong passage spoken over a
-        "footage unavailable" card would otherwise lead the results. When every
-        segment is static (an audio podcast with cover art), all are kept.
-        """
-        notices = [False] * len(segments)
-        fractions: List[Optional[float]] = []
-        static: List[bool] = []
-        for segment, notice in zip(segments, notices):
-            fraction: Optional[float] = None
-            is_static = False
-            try:
-                start = parse_timestamp_to_seconds(str(segment.get("start_time") or ""))
-                end = parse_timestamp_to_seconds(str(segment.get("end_time") or ""))
-                # Planned (topic) segments are judged on what they play, not their labels.
-                planned = normalize_source_ranges(segment.get("source_ranges"))
-                ranges = local_ranges_for(video_path, planned or [(start, end)])
+                with ThreadPoolExecutor(max_workers=2) as sub_pool:
+                    static_fut = sub_pool.submit(segment_static_analysis, video_path, ranges)
+                    notice_fut = sub_pool.submit(segment_shows_interruption_notice, video_path, ranges)
+                    fraction, decoded_frames = static_fut.result()
+                    notice = notice_fut.result()
+            else:
                 fraction = segment_static_fraction(video_path, ranges)
                 notice = segment_shows_interruption_notice(video_path, ranges)
-                notices[len(static)] = notice
-                is_static = is_visually_static(fraction) or notice
-                # A presenter in front of a fixed backdrop barely moves either;
-                # only a held picture without a face is a card or placeholder.
-                if is_static and still_picture_shows_face(video_path, ranges):
+            is_static = is_visually_static(fraction) or notice
+            # A presenter in front of a fixed backdrop barely moves either;
+            # only a held picture without a face is a card or placeholder.
+            if is_static:
+                has_face = (
+                    still_picture_shows_face(video_path, ranges, frames=decoded_frames)
+                    if (decoded_frames is not None and still_picture_shows_face is _DEFAULT_STILL_PICTURE_SHOWS_FACE)
+                    else still_picture_shows_face(video_path, ranges)
+                )
+                if has_face:
                     logger.info(
                         "Segment %s-%s holds one picture for %.0f%% but shows a face; keeping it",
                         segment.get("start_time"),
@@ -898,27 +911,100 @@ class VideoService:
                         (fraction or 0.0) * 100,
                     )
                     is_static = False
-            except Exception as exc:
-                logger.warning(
-                    "Visual check unavailable for segment %s-%s: %s",
-                    segment.get("start_time"),
-                    segment.get("end_time"),
-                    exc,
-                )
-                is_static = False
-            fractions.append(fraction)
-            static.append(is_static)
+        except Exception as exc:
+            logger.warning(
+                "Visual check unavailable for segment %s-%s: %s",
+                segment.get("start_time"),
+                segment.get("end_time"),
+                exc,
+            )
+            is_static = False
+        return fraction, is_static, notice
 
-        if not any(static):
+    @staticmethod
+    def _drop_static_segments(
+        video_path: Path,
+        segments: List[Dict[str, Any]],
+        *,
+        allow_all_static: bool = True,
+        status_out: Optional[Dict[str, Any]] = None,
+        max_keep: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Leave out segments whose picture is one still frame (slate, card, black).
+
+        Selection only reads the transcript, so a strong passage spoken over a
+        "footage unavailable" card would otherwise lead the results. When every
+        segment is static (an audio podcast with cover art), all are kept.
+        When ``max_keep`` is provided, evaluates rank-ordered batches in parallel
+        and stops as soon as ``max_keep`` usable segments are confirmed.
+        """
+        if not segments:
+            if status_out is not None:
+                status_out["any_notice"] = False
             return segments
-        if all(static) and not any(notices):
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        parallel = (
+            len(segments) > 1
+            and segment_static_fraction is _DEFAULT_SEGMENT_STATIC_FRACTION
+        )
+        max_workers = min(8, max(2, os.cpu_count() or 4))
+
+        def _eval_batch(batch: List[Dict[str, Any]]) -> List[tuple[Optional[float], bool, bool]]:
+            if parallel and len(batch) > 1:
+                with ThreadPoolExecutor(max_workers=min(max_workers, len(batch))) as pool:
+                    return list(
+                        pool.map(
+                            lambda seg: VideoService._check_segment_visual_suitability(video_path, seg),
+                            batch,
+                        )
+                    )
+            return [
+                VideoService._check_segment_visual_suitability(video_path, seg)
+                for seg in batch
+            ]
+
+        evaluated_segments: List[Dict[str, Any]] = []
+        fractions: List[Optional[float]] = []
+        static: List[bool] = []
+        notices: List[bool] = []
+
+        if max_keep is not None and max_keep > 0 and max_keep < len(segments):
+            cursor = 0
+            kept_count = 0
+            while cursor < len(segments) and kept_count < max_keep:
+                needed = max_keep - kept_count
+                batch = segments[cursor : cursor + needed]
+                cursor += len(batch)
+                results = _eval_batch(batch)
+                for seg, (fraction, is_static, notice) in zip(batch, results):
+                    evaluated_segments.append(seg)
+                    fractions.append(fraction)
+                    static.append(is_static)
+                    notices.append(notice)
+                    if not is_static:
+                        kept_count += 1
+        else:
+            results = _eval_batch(segments)
+            for seg, (fraction, is_static, notice) in zip(segments, results):
+                evaluated_segments.append(seg)
+                fractions.append(fraction)
+                static.append(is_static)
+                notices.append(notice)
+
+        if status_out is not None:
+            status_out["any_notice"] = any(notices)
+        if not any(static):
+            return evaluated_segments if max_keep is not None else segments
+        if allow_all_static and all(static) and not any(notices):
             logger.warning(
                 "Every selected segment shows a still picture; keeping them all "
                 "because the whole source looks static"
             )
             return segments
         kept = []
-        for segment, fraction, is_static in zip(segments, fractions, static):
+        for segment, fraction, is_static in zip(evaluated_segments, fractions, static):
             if is_static:
                 logger.warning(
                     "Dropping segment %s-%s: one still picture covers %.0f%% of it "
@@ -2395,11 +2481,9 @@ class VideoService:
                 if progress_callback:
                     await progress_callback(12, "Storing upload...", "processing")
                 await persist_local_upload(url)
-            if progress_callback:
-                await progress_callback(15, "Preparing video...", "processing")
-            video_path = await VideoService.prepare_source(video_path)
             # The full file a picked part was cut from; clips render from it.
             range_render_source: Optional[Path] = None
+            source_to_prepare = video_path
             if full_for_range:
                 range_render_source = video_path
                 video_path = await run_in_thread(
@@ -2407,13 +2491,7 @@ class VideoService:
                 )
                 file_duration = VideoService._get_file_duration(video_path)
 
-            # Step 2: Generate transcript
-            if should_cancel and await should_cancel():
-                raise Exception("Task cancelled")
-
-            if progress_callback:
-                await progress_callback(30, "Generating transcript...", "processing")
-
+            # Step 2: Prepare video + generate transcript
             transcript = checkpoint.get("transcript") or cached_transcript
             transcript_data = checkpoint.get("transcript_data")
             if transcript and isinstance(transcript_data, dict) and transcript_data.get("words"):
@@ -2433,26 +2511,88 @@ class VideoService:
                 and getattr(runtime_config, "transcription_provider", "assemblyai") != "youtube_captions"
                 and not (load_cached_transcript_data(video_path) or {}).get("words")
             )
-            if not transcript or needs_word_timings:
-                transcript = await VideoService.generate_transcript(
-                    video_path,
-                    processing_mode=processing_mode,
-                    # YouTube's own captions cover the whole video, not the part.
-                    source_url=url if source_type == "youtube" and source_range is None else None,
-                )
-                if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
-                    # Never combine new word timings with an old clip plan.
-                    await save_checkpoint({
-                        "analysis": None, "candidates": None, "segments": None, "workflow_final": None,
-                    })
-                    cached_analysis_json = None
+            needs_transcription = not transcript or needs_word_timings
 
-            # Commit paid work before any subsequent storage, analysis or download
-            # can fail. The DB copy also repairs an absent word-timing sidecar.
-            await save_checkpoint({
-                "transcript": transcript,
-                "transcript_data": await run_in_thread(load_cached_transcript_data, video_path),
-            })
+            if should_cancel and await should_cancel():
+                raise Exception("Task cancelled")
+
+            # Overlap 1080p/60fps normalization with transcription for uploads
+            # and cached full files. Normalization writes a temp file and swaps
+            # the path atomically while transcript caches are keyed by path.
+            if not audio_first and needs_transcription:
+                if progress_callback:
+                    await progress_callback(15, "Preparing video...", "processing")
+                    await progress_callback(30, "Generating transcript...", "processing")
+                prepare_task = asyncio.create_task(VideoService.prepare_source(source_to_prepare))
+                try:
+                    transcript = await VideoService.generate_transcript(
+                        video_path,
+                        processing_mode=processing_mode,
+                        # YouTube's own captions cover the whole video, not the part.
+                        source_url=url if source_type == "youtube" and source_range is None else None,
+                    )
+                    if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
+                        # Never combine new word timings with an old clip plan.
+                        await save_checkpoint({
+                            "analysis": None, "candidates": None, "segments": None, "workflow_final": None,
+                        })
+                        cached_analysis_json = None
+                    # Commit paid work before awaiting normalization so a late
+                    # normalization failure never loses a finished transcript.
+                    await save_checkpoint({
+                        "transcript": transcript,
+                        "transcript_data": await run_in_thread(load_cached_transcript_data, video_path),
+                    })
+                    prepared_source = await prepare_task
+                except BaseException:
+                    if not prepare_task.done():
+                        prepare_task.cancel()
+                    try:
+                        await prepare_task
+                    except BaseException:
+                        pass
+                    raise
+                if full_for_range:
+                    range_render_source = prepared_source
+                else:
+                    if prepared_source != video_path:
+                        await run_in_thread(copy_transcript_sidecar, video_path, prepared_source)
+                    video_path = prepared_source
+            else:
+                if progress_callback:
+                    await progress_callback(15, "Preparing video...", "processing")
+                prepared_source = await VideoService.prepare_source(source_to_prepare)
+                if full_for_range:
+                    range_render_source = prepared_source
+                else:
+                    video_path = prepared_source
+
+                if should_cancel and await should_cancel():
+                    raise Exception("Task cancelled")
+
+                if progress_callback:
+                    await progress_callback(30, "Generating transcript...", "processing")
+
+                if needs_transcription:
+                    transcript = await VideoService.generate_transcript(
+                        video_path,
+                        processing_mode=processing_mode,
+                        # YouTube's own captions cover the whole video, not the part.
+                        source_url=url if source_type == "youtube" and source_range is None else None,
+                    )
+                    if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
+                        # Never combine new word timings with an old clip plan.
+                        await save_checkpoint({
+                            "analysis": None, "candidates": None, "segments": None, "workflow_final": None,
+                        })
+                        cached_analysis_json = None
+
+                # Commit paid work before any subsequent storage, analysis or download
+                # can fail. The DB copy also repairs an absent word-timing sidecar.
+                await save_checkpoint({
+                    "transcript": transcript,
+                    "transcript_data": await run_in_thread(load_cached_transcript_data, video_path),
+                })
 
             # Preserve paid word timings before any analysis/cancellation path.
             try:
@@ -2548,35 +2688,71 @@ class VideoService:
                 source_range.source_duration if source_range is not None else file_duration
             )
 
+            target_clip_limit = max(1, clip_limit)
+            lazy_reserve_segments: List[Dict[str, Any]] = []
+            primary_segments = segments_json
+            if (
+                audio_first
+                and workflow in ("highlights", "topic")
+                and not final_plan
+                and len(segments_json) > target_clip_limit
+            ):
+                if workflow == "topic":
+                    non_reserve = [
+                        s for s in segments_json if not (s.get("workflow_meta") or {}).get("reserve")
+                    ]
+                    reserve_only = [
+                        s for s in segments_json if (s.get("workflow_meta") or {}).get("reserve")
+                    ]
+                    if non_reserve and reserve_only:
+                        primary_segments = non_reserve
+                        lazy_reserve_segments = reserve_only
+                    else:
+                        primary_segments = segments_json[:target_clip_limit]
+                        lazy_reserve_segments = segments_json[target_clip_limit:]
+                else:
+                    primary_segments = segments_json[:target_clip_limit]
+                    lazy_reserve_segments = segments_json[target_clip_limit:]
+
+            async def _materialize_section_source(
+                target_segments: List[Dict[str, Any]],
+                audio_source: Path,
+            ) -> Path:
+                if source_type in {"twitch", "kick"}:
+                    materialized = await run_stream_download(
+                        download_stream_sections, url, target_segments, section_duration, task_id,
+                        max_duration=None if source_range is not None else duration_limit,
+                        operation=PROCESSING_OPERATION,
+                        should_cancel=should_cancel,
+                        **({"live": True} if source_range is not None and source_range.live else {}),
+                    )
+                    # Shift word timings onto the stitched sections' timeline.
+                    await run_in_thread(
+                        copy_transcript_sidecar, audio_source, materialized,
+                        await run_in_thread(load_time_map, materialized),
+                    )
+                    return materialized
+                return await run_download_in_thread(
+                    materialize_clip_source, url, video_id, target_segments,
+                    task_id=task_id, budget=job_budget, duration=section_duration,
+                    audio_path=audio_source, quality=download_quality,
+                    progress_callback=progress_callback, progress=65,
+                    **({"live": True} if live_now else {}),
+                )
+
+            section_audio_path: Optional[Path] = None
+            section_materialized = False
             if audio_first:
                 audio_path = video_path
+                section_audio_path = audio_path
                 if progress_callback:
                     await progress_callback(
                         65, "Downloading selected segments...", "processing"
                     )
                 section_error = None
                 try:
-                    if source_type in {"twitch", "kick"}:
-                        video_path = await run_stream_download(
-                            download_stream_sections, url, segments_json, section_duration, task_id,
-                            max_duration=None if source_range is not None else duration_limit,
-                            operation=PROCESSING_OPERATION,
-                            should_cancel=should_cancel,
-                            **({"live": True} if source_range is not None and source_range.live else {}),
-                        )
-                        # Shift word timings onto the stitched sections' timeline.
-                        await run_in_thread(
-                            copy_transcript_sidecar, audio_path, video_path,
-                            await run_in_thread(load_time_map, video_path),
-                        )
-                    else:
-                        video_path = await run_download_in_thread(
-                            materialize_clip_source, url, video_id, segments_json,
-                            task_id=task_id, budget=job_budget, duration=section_duration,
-                            audio_path=audio_path, quality=download_quality,
-                            progress_callback=progress_callback, progress=65,
-                            **({"live": True} if live_now else {}),
-                        )
+                    video_path = await _materialize_section_source(primary_segments, audio_path)
+                    section_materialized = True
                 except DownloadBudgetExceeded as exc:
                     raise Exception(str(exc)) from exc
                 except Exception as exc:
@@ -2588,6 +2764,7 @@ class VideoService:
                     section_error = exc
 
                 if section_error is not None:
+                    lazy_reserve_segments = []
                     if progress_callback:
                         await progress_callback(65, DownloadRecovery.FULL_VIDEO.value, "processing")
                     logger.warning(
@@ -2640,15 +2817,135 @@ class VideoService:
             # The picture is only available now when analysis ran on audio.
             if workflow in ("highlights", "topic"):
                 if segments_json and not final_plan:
-                    try:
-                        segments_json = await run_in_thread(
-                            VideoService._drop_static_segments, video_path, segments_json
-                        )
-                    except Exception:
-                        logger.exception("Visual suitability check failed; keeping every segment")
+                    # A cached full YouTube download already covers reserve candidates
+                    # without needing a second section materialization pass.
+                    if (
+                        lazy_reserve_segments
+                        and section_materialized
+                        and source_type == "youtube"
+                        and await run_in_thread(load_time_map, video_path) is None
+                    ):
+                        lazy_reserve_segments = []
+
+                    if lazy_reserve_segments and section_materialized and section_audio_path is not None:
+                        drop_fn = VideoService._drop_static_segments
+                        drop_params = inspect.signature(drop_fn).parameters
+                        accepts_allow_all = "allow_all_static" in drop_params
+                        accepts_status = "status_out" in drop_params
+                        any_notice = False
+                        primary_video_path = video_path
+
+                        primary_status: Dict[str, Any] = {}
+                        try:
+                            primary_kwargs: Dict[str, Any] = {}
+                            if accepts_allow_all:
+                                # Defer the whole-source-static fallback until reserve
+                                # candidates have also been inspected.
+                                primary_kwargs["allow_all_static"] = False
+                            if accepts_status:
+                                primary_kwargs["status_out"] = primary_status
+                            kept = await run_in_thread(
+                                drop_fn, video_path, primary_segments, **primary_kwargs
+                            )
+                            any_notice = bool(primary_status.get("any_notice"))
+                        except Exception:
+                            logger.exception("Visual suitability check failed; keeping primary segments")
+                            kept = list(primary_segments)
+
+                        remaining_reserve = list(lazy_reserve_segments)
+                        backfilled = False
+                        while len(kept) < target_clip_limit and remaining_reserve:
+                            if should_cancel and await should_cancel():
+                                raise Exception("Task cancelled")
+                            shortfall = target_clip_limit - len(kept)
+                            batch = remaining_reserve[:shortfall]
+                            remaining_reserve = remaining_reserve[shortfall:]
+                            logger.info(
+                                "Visual check dropped %d segment(s); fetching %d reserve replacement(s)",
+                                shortfall,
+                                len(batch),
+                            )
+                            try:
+                                next_video_path = await _materialize_section_source(
+                                    kept + batch, section_audio_path
+                                )
+                                next_video_path = await VideoService.prepare_source(next_video_path)
+                            except Exception as exc:
+                                logger.warning(
+                                    "Reserve section backfill failed (%s); keeping %d validated segment(s)",
+                                    public_download_error(exc) if source_type == "youtube" else exc,
+                                    len(kept),
+                                )
+                                break
+                            backfilled = True
+                            if (
+                                next_video_path != video_path
+                                and video_path != primary_video_path
+                                and source_type == "youtube"
+                                and video_id
+                            ):
+                                await run_in_thread(cleanup_downloaded_files, video_id, source_path=video_path)
+                            video_path = next_video_path
+                            batch_status: Dict[str, Any] = {}
+                            try:
+                                batch_kwargs: Dict[str, Any] = {}
+                                if accepts_allow_all:
+                                    batch_kwargs["allow_all_static"] = False
+                                if accepts_status:
+                                    batch_kwargs["status_out"] = batch_status
+                                batch_kept = await run_in_thread(
+                                    drop_fn, video_path, batch, **batch_kwargs
+                                )
+                                any_notice = any_notice or bool(batch_status.get("any_notice"))
+                            except Exception:
+                                logger.exception("Visual suitability check failed on reserve; keeping batch")
+                                batch_kept = batch
+                            kept.extend(batch_kept)
+
+                        if not kept and not any_notice and accepts_allow_all:
+                            logger.warning(
+                                "Every selected segment shows a still picture; keeping them all "
+                                "because the whole source looks static"
+                            )
+                            kept = list(primary_segments)
+                            if video_path != primary_video_path:
+                                if source_type == "youtube" and video_id:
+                                    await run_in_thread(cleanup_downloaded_files, video_id, source_path=video_path)
+                                video_path = primary_video_path
+                            elif backfilled:
+                                # Stream section downloads overwrite the same file in place;
+                                # re-materialize primary segments so the file matches kept.
+                                try:
+                                    video_path = await _materialize_section_source(
+                                        primary_segments, section_audio_path
+                                    )
+                                    video_path = await VideoService.prepare_source(video_path)
+                                except Exception:
+                                    logger.warning("Could not restore primary stream sections for static source")
+                        elif primary_video_path != video_path and source_type == "youtube" and video_id:
+                            await run_in_thread(cleanup_downloaded_files, video_id, source_path=primary_video_path)
+
+                        segments_json = kept
+                    else:
+                        try:
+                            drop_fn = VideoService._drop_static_segments
+                            drop_kwargs = (
+                                {"max_keep": target_clip_limit}
+                                if (
+                                    not final_plan
+                                    and target_clip_limit
+                                    and "max_keep" in inspect.signature(drop_fn).parameters
+                                )
+                                else {}
+                            )
+                            segments_json = await run_in_thread(
+                                drop_fn, video_path, segments_json, **drop_kwargs
+                            )
+                        except Exception:
+                            logger.exception("Visual suitability check failed; keeping every segment")
 
                 if not final_plan:
-                    segments_json = segments_json[:max(1, clip_limit)]
+                    segments_json = segments_json[:target_clip_limit]
                 if not segments_json:
                     raise ValueError("No usable footage remains after excluding interruption notices.")
             elif final_plan:

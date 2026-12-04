@@ -71,19 +71,41 @@ MAX_PANEL_UPSCALE = 2.6     # never enlarge a pane more than this
 CAPTION_Y = 0.5             # captions on the seam between the two panels, clear of both faces
 
 
-def read_probe_frames(input_path: Path, duration: float) -> Optional[np.ndarray]:
+def read_probe_frames(
+    input_path: Path,
+    duration: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> Optional[np.ndarray]:
     """Small grey frames spread over the clip, (N, h, PROBE_W) uint8, or None when they cannot be read."""
-    from .ffmpeg import ffprobe_video_size
+    from .ffmpeg import build_analysis_range_args, ffprobe_video_size
 
     width, height = ffprobe_video_size(input_path)
     if width <= 0 or height <= 0 or duration <= 0:
         return None
     out_h = max(2, round_to_even(int(round(PROBE_W * height / width))))
     fps = min(PROBE_MAX_FPS, PROBE_MAX_FRAMES / max(duration, 1e-3))
+    vf_base = f"fps={fps:.4f},scale={PROBE_W}:{out_h}:flags=area,format=gray"
     try:
+        if keep_ranges and len(keep_ranges) >= 2:
+            in_args, flt_args = build_analysis_range_args(input_path, keep_ranges, vf_base, output_offsets)
+            cmd = ["ffmpeg", "-v", "error", "-nostdin", *in_args, "-an", "-sn", *flt_args, "-f", "rawvideo", "-"]
+        else:
+            seek_args = (
+                ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+                if clip_duration is not None
+                else []
+            )
+            cmd = [
+                "ffmpeg", "-v", "error", "-nostdin", "-threads", "2", *seek_args,
+                "-i", str(input_path), "-an", "-sn",
+                "-vf", vf_base, "-f", "rawvideo", "-",
+            ]
         result = subprocess.run(
-            ["ffmpeg", "-v", "error", "-nostdin", "-i", str(input_path), "-an", "-sn",
-             "-vf", f"fps={fps:.4f},scale={PROBE_W}:{out_h},format=gray", "-f", "rawvideo", "-"],
+            cmd,
             capture_output=True, timeout=max(60, int(duration * 2)),
         )
     except Exception as exc:  # noqa: BLE001 - no call split for this clip
@@ -350,13 +372,32 @@ def build_call_stack(call: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def choose_call_split_layout(
-    input_path: Path, width: int, height: int, duration: float, face_samples: Sequence[FaceFrame],
+    input_path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    face_samples: Sequence[FaceFrame],
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> Optional[Dict[str, Any]]:
     """The stacked call layout for this clip, or None to keep the regular layouts. Never raises."""
     try:
         if not _worth_a_look(face_samples, width):
             return None
-        call = analyze_call_split(read_probe_frames(input_path, duration), face_samples, width, height)
+        probe_kwargs: Dict[str, Any] = {}
+        if keep_ranges and len(keep_ranges) >= 2:
+            probe_kwargs["keep_ranges"] = keep_ranges
+            if output_offsets is not None:
+                probe_kwargs["output_offsets"] = output_offsets
+        elif clip_duration is not None:
+            probe_kwargs["clip_start"] = clip_start
+            probe_kwargs["clip_duration"] = clip_duration
+        call = analyze_call_split(
+            read_probe_frames(input_path, duration, **probe_kwargs), face_samples, width, height
+        )
         if call is None:
             return None
         layout = build_call_stack(call)

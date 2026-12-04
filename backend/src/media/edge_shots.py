@@ -58,13 +58,65 @@ def _probe(path: Path) -> Optional[Tuple[int, float]]:
 def _frames(path: Path, seek: list[str], seconds: float) -> np.ndarray:
     """Small grey frames of one end of the clip, every frame, in order."""
     result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-an", "-sn", *seek, "-i", str(path), "-t", f"{seconds:.3f}",
-         "-vf", f"scale={PROBE_W}:{PROBE_H}", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+        ["ffmpeg", "-v", "error", "-an", "-sn", "-threads", "2", *seek, "-i", str(path), "-t", f"{seconds:.3f}",
+         "-vf", f"scale={PROBE_W}:{PROBE_H}:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
         capture_output=True, timeout=120,
     )
     size = PROBE_W * PROBE_H
     count = len(result.stdout) // size if result.returncode == 0 else 0
     return np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, PROBE_H, PROBE_W).astype(np.int16)
+
+
+def has_stray_edge_shots_in_ranges(
+    video_path: Path,
+    keep_ranges: list[Tuple[float, float]],
+    duration: float,
+) -> bool:
+    """Fast edge-shot check directly against ``video_path`` without rendering Pass 1."""
+    if not keep_ranges or duration < MIN_CLIP_SECONDS:
+        return False
+    from concurrent.futures import ThreadPoolExecutor
+    from .ffmpeg import _probe_media_cached
+
+    fps = 30.0
+    cached = _probe_media_cached(video_path)
+    if cached is not None:
+        for stream in cached.get("streams") or ():
+            if isinstance(stream, dict) and stream.get("codec_type") == "video":
+                rate = str(stream.get("avg_frame_rate") or stream.get("r_frame_rate") or "")
+                num, _, den = rate.partition("/")
+                try:
+                    val = float(num) / float(den or 1)
+                    if val > 0:
+                        fps = val
+                        break
+                except (ValueError, ZeroDivisionError):
+                    pass
+
+    limit = max(1, int(round(EDGE_SHOT_SECONDS * fps)))
+    fade_limit = max(limit, int(round(EDGE_FADE_SECONDS * fps)))
+    window = max(4, int(round(EDGE_PROBE_SECONDS * fps)))
+    reach = EDGE_PROBE_SECONDS + EDGE_FADE_SECONDS
+
+    head_start, head_end = keep_ranges[0]
+    tail_start, tail_end = keep_ranges[-1]
+    head_reach = min(reach, max(0.0, head_end - head_start))
+    tail_reach = min(reach, max(0.0, tail_end - tail_start))
+    tail_seek = max(tail_start, tail_end - tail_reach)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_head = pool.submit(_frames, video_path, ["-ss", f"{max(0.0, head_start):.3f}"], head_reach)
+        f_tail = pool.submit(_frames, video_path, ["-ss", f"{max(0.0, tail_seek):.3f}"], tail_reach)
+        head_long = f_head.result()
+        tail_long = f_tail.result()
+
+    head_frames, tail_frames = head_long[:window], tail_long[-window:]
+    head = single_cut(head_frames)
+    tail_cut = single_cut(tail_frames)
+    tail = len(tail_frames) - tail_cut if tail_cut is not None else 0
+    head = head if head is not None and 0 < head <= limit else dark_edge(head_long, limit, fade_limit)
+    tail = tail if 0 < tail <= limit else dark_edge(tail_long[::-1], limit, fade_limit)
+    return bool(head or tail)
 
 
 def single_cut(frames: np.ndarray) -> Optional[int]:

@@ -17,6 +17,9 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
@@ -100,17 +103,78 @@ def _ffmpeg_frame_png(video_path: Path, seconds: float, video_filter: str) -> by
 _frame_png = _ffmpeg_frame_png
 
 
+_OCR_LOCK = threading.Lock()
+_OCR_CACHE: "OrderedDict[tuple, Optional[List[ScreenWord]]]" = OrderedDict()
+_OCR_INFLIGHT: dict[tuple, threading.Event] = {}
+_OCR_CACHE_MAX = 512
+_OCR_SEMAPHORE = threading.Semaphore(min(12, max(2, (os.cpu_count() or 4) // 2)))
+
+
+def _ocr_file_sig(video_path: Path) -> Optional[tuple[str, int, int]]:
+    try:
+        st = Path(video_path).stat()
+    except OSError:
+        return None
+    return (str(Path(video_path).resolve()), int(st.st_size), int(st.st_mtime_ns))
+
+
+def _ocr_cache_key(
+    sig: tuple[str, int, int], seconds: float, region: Optional[Tuple[float, float]]
+) -> tuple:
+    q_sec = round(round(max(0.0, float(seconds)) / READ_GRID_SECONDS) * READ_GRID_SECONDS, 3)
+    reg = (
+        (round(float(region[0]), 3), round(float(region[1]), 3))
+        if region is not None
+        else (0.0, 1.0)
+    )
+    return (sig[0], sig[1], sig[2], q_sec, reg)
+
+
+def _ocr_cache_lookup(key: tuple) -> tuple[bool, Optional[List[ScreenWord]]]:
+    with _OCR_LOCK:
+        if key in _OCR_CACHE:
+            _OCR_CACHE.move_to_end(key)
+            val = _OCR_CACHE[key]
+            return True, (list(val) if val is not None else None)
+        # A full-frame (0.0, 1.0) read is a direct superset of a near-full read like (0.04, 1.0).
+        reg = key[4]
+        if reg != (0.0, 1.0) and reg[0] <= 0.10 and reg[1] >= 0.99:
+            full_key = (key[0], key[1], key[2], key[3], (0.0, 1.0))
+            if full_key in _OCR_CACHE:
+                _OCR_CACHE.move_to_end(full_key)
+                full_val = _OCR_CACHE[full_key]
+                if full_val is None:
+                    return True, None
+                return True, [w for w in full_val if reg[0] <= w.centre_y <= reg[1]]
+    return False, None
+
+
+def _ocr_cache_store(key: tuple, words: Optional[List[ScreenWord]]) -> None:
+    # Never cache failed/timed-out OCR reads (None) so transient errors can recover.
+    if words is None:
+        return
+    with _OCR_LOCK:
+        _OCR_CACHE[key] = list(words)
+        _OCR_CACHE.move_to_end(key)
+        while len(_OCR_CACHE) > _OCR_CACHE_MAX:
+            _OCR_CACHE.popitem(last=False)
+
+
 def _tesseract_tsv(png: bytes) -> str:
     binary = shutil.which("tesseract")
     if binary is None:
         raise RuntimeError("tesseract is not installed")
-    read = subprocess.run(
-        [binary, "stdin", "stdout", "--psm", "11", "tsv"], input=png, capture_output=True, timeout=45,
-        env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-    )
+    with _OCR_SEMAPHORE:
+        read = subprocess.run(
+            [binary, "stdin", "stdout", "--psm", "11", "tsv"], input=png, capture_output=True, timeout=45,
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+        )
     if read.returncode != 0:
         raise RuntimeError(read.stderr.decode("utf-8", "replace")[-200:])
     return read.stdout.decode("utf-8", "replace")
+
+
+_DEFAULT_TESSERACT_TSV = _tesseract_tsv
 
 
 def _parse_stacked_words(
@@ -174,6 +238,48 @@ def read_frame_words_from_image(
     except Exception as exc:  # noqa: BLE001 - unknown is an answer; the caller keeps its default
         logger.debug("Screen text unavailable from frame (%s)", exc)
         return None
+
+
+def read_frame_words_cached(
+    video_path: Path,
+    seconds: float,
+    region: Optional[Tuple[float, float]] = None,
+    *,
+    frame_bgr: Optional[np.ndarray] = None,
+) -> Optional[List[ScreenWord]]:
+    """Stat-keyed singleflight cached OCR read for a video frame at ``seconds``."""
+    cache_enabled = _frame_png is _ffmpeg_frame_png and _tesseract_tsv is _DEFAULT_TESSERACT_TSV
+    sig = _ocr_file_sig(video_path) if cache_enabled else None
+    if sig is None:
+        if frame_bgr is not None:
+            return read_frame_words_from_image(frame_bgr, region)
+        return read_frame_words(video_path, seconds, region)
+
+    key = _ocr_cache_key(sig, seconds, region)
+    while True:
+        hit, val = _ocr_cache_lookup(key)
+        if hit:
+            return val
+        with _OCR_LOCK:
+            wait_ev = _OCR_INFLIGHT.get(key)
+            if wait_ev is None:
+                my_ev = threading.Event()
+                _OCR_INFLIGHT[key] = my_ev
+                break
+        wait_ev.wait(timeout=60.0)
+
+    try:
+        if frame_bgr is not None:
+            words = read_frame_words_from_image(frame_bgr, region)
+        else:
+            words = read_frame_words(video_path, seconds, region)
+        _ocr_cache_store(key, words)
+        return words
+    finally:
+        with _OCR_LOCK:
+            ev = _OCR_INFLIGHT.pop(key, None)
+            if ev is not None:
+                ev.set()
 
 
 def read_frame_words(
@@ -240,19 +346,115 @@ class FrameReader:
     their no-OCR default.
     """
 
-    def __init__(self, video_path: Path, budget: int = MAX_FRAME_READS, read=read_frame_words):
+    def __init__(
+        self,
+        video_path: Path,
+        budget: int = MAX_FRAME_READS,
+        read=read_frame_words,
+        *,
+        time_mapper=None,
+    ):
         self.video_path = video_path
         self.budget = budget
         self._read = read
+        self._time_mapper = time_mapper
         self._frames: dict = {}
 
+    def _source_time(self, key: float) -> float:
+        return float(self._time_mapper(key)) if self._time_mapper is not None else key
+
+    @staticmethod
+    def _quantize(moment: float) -> float:
+        return round(round(float(moment) / READ_GRID_SECONDS) * READ_GRID_SECONDS, 3)
+
+    def prefetch(self, moments: Sequence[float]) -> None:
+        """Read multiple moments in parallel, reusing one VideoCapture when possible.
+
+        Preserves grid rounding, the per-clip budget, and first-seen budget
+        allocation order so layout decisions stay identical to serial reads.
+        """
+        if self.budget <= 0 or not moments:
+            return
+        keys: List[float] = []
+        seen: set = set()
+        for moment in moments:
+            key = self._quantize(moment)
+            if key in self._frames or key in seen:
+                continue
+            seen.add(key)
+            keys.append(key)
+            if len(keys) >= self.budget:
+                break
+        if not keys:
+            return
+        self.budget -= len(keys)
+
+        grabbed: dict[float, Optional[np.ndarray]] = {}
+        use_cache = self._read is read_frame_words and _frame_png is _ffmpeg_frame_png and _tesseract_tsv is _DEFAULT_TESSERACT_TSV
+        uncached_keys: List[float] = []
+        if use_cache:
+            sig = _ocr_file_sig(self.video_path)
+            for key in keys:
+                if sig is not None:
+                    hit, cached_val = _ocr_cache_lookup(_ocr_cache_key(sig, self._source_time(key), None))
+                    if hit:
+                        self._frames[key] = cached_val
+                        continue
+                uncached_keys.append(key)
+        else:
+            uncached_keys = list(keys)
+
+        if not uncached_keys:
+            return
+
+        if self._read is read_frame_words and _frame_png is _ffmpeg_frame_png:
+            try:
+                path = Path(self.video_path)
+                if path.is_file():
+                    capture = cv2.VideoCapture(str(path))
+                    try:
+                        if capture.isOpened():
+                            for key in sorted(uncached_keys):
+                                capture.set(cv2.CAP_PROP_POS_MSEC, max(0.0, self._source_time(key)) * 1000.0)
+                                ok, frame_bgr = capture.read()
+                                if ok and frame_bgr is not None and frame_bgr.size > 0:
+                                    grabbed[key] = frame_bgr
+                    finally:
+                        capture.release()
+            except Exception as exc:  # noqa: BLE001 - fall back to self._read per frame
+                logger.debug("Batch OpenCV OCR grab failed (%s); falling back per frame", exc)
+                grabbed.clear()
+
+        def _one(key: float) -> Tuple[float, Optional[List[ScreenWord]]]:
+            src_t = self._source_time(key)
+            frame_bgr = grabbed.get(key)
+            if use_cache:
+                return key, read_frame_words_cached(self.video_path, src_t, None, frame_bgr=frame_bgr)
+            if frame_bgr is not None:
+                return key, read_frame_words_from_image(frame_bgr)
+            return key, self._read(self.video_path, src_t)
+
+        workers = min(6, max(1, os.cpu_count() or 4), len(uncached_keys))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for key, words in pool.map(_one, uncached_keys):
+                    self._frames[key] = words
+        else:
+            for key in uncached_keys:
+                _, words = _one(key)
+                self._frames[key] = words
+
     def __call__(self, moment: float) -> Optional[List[ScreenWord]]:
-        key = round(round(float(moment) / READ_GRID_SECONDS) * READ_GRID_SECONDS, 3)
+        key = self._quantize(moment)
         if key not in self._frames:
             if self.budget <= 0:
                 return None
             self.budget -= 1
-            self._frames[key] = self._read(self.video_path, key)
+            src_t = self._source_time(key)
+            if self._read is read_frame_words and _frame_png is _ffmpeg_frame_png and _tesseract_tsv is _DEFAULT_TESSERACT_TSV:
+                self._frames[key] = read_frame_words_cached(self.video_path, src_t, None)
+            else:
+                self._frames[key] = self._read(self.video_path, src_t)
         return self._frames[key]
 
 

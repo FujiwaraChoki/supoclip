@@ -7,6 +7,12 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-04
 
 - **Improved:** YouTube now appears as YouTube's own icon everywhere in the app and on the landing page, unaltered and linked back to YouTube (the video on published posts, the channel on connected accounts). The YouTube account is now simply called "YouTube". ([#645](https://github.com/FujiwaraChoki/supoclip/pull/645))
+- **Improved:** Clip generation runs several times faster from start to finish. Clip checks now inspect candidate segments in parallel and stop early once enough clean clips are found, vertical framing and rendering fuse cutting, crossfades, reframing, sharpening, and subtitle burning into a single pass without intermediate re-encodes, lower-resolution exports scale natively instead of encoding twice, and workers automatically scale parallel clip rendering to the machine's CPU cores (with optional hardware video encoding via `FFMPEG_VIDEO_ENCODER`). ([#644](https://github.com/FujiwaraChoki/supoclip/pull/644))
+
+## 2026-12-03
+
+- **New:** Planned maintenance is announced ahead of time. From two days before a scheduled window, a banner on every page of the app says when SupoClip will be briefly unavailable (in Zurich time), and says so again while the maintenance is running. The status page lists upcoming and running maintenance too. ([#643](https://github.com/FujiwaraChoki/supoclip/pull/643))
+- **Improved:** Clip generation starts and finishes faster on YouTube links, streams, and high-resolution uploads. Selected video sections now download only the clips you need (fetching backups only if a static slate is skipped), assemble slices in parallel, read on-screen text in parallel during vertical framing, and scale down 4K or high-frame-rate uploads while transcription is already running. ([#640](https://github.com/FujiwaraChoki/supoclip/pull/640))
 
 ## 2026-12-02
 
@@ -19,7 +25,6 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **Fixed:** Clipping a YouTube stream that has been live for a very long time, such as a 24/7 news channel, no longer fails with "the stream may not let viewers rewind that far": the part is now cut from where the stream's recording really ends. Keep clipping also no longer stops after the first part on a stream that has been live for more than 12 hours: the 12-hour limit now counts from when you started clipping. A part that was created while a check was interrupted is picked up instead of failing the session, and pressing Stop while a check is running no longer lets one more part through. ([#631](https://github.com/FujiwaraChoki/supoclip/pull/631))
 - **New:** The landing page shows live stream clipping: a "Now clipping live streams" pill in the hero and a new section with an animation of a stream being clipped while it is live, in every landing language. ([#630](https://github.com/FujiwaraChoki/supoclip/pull/630))
 - **Improved:** The verification, password reset and API key emails now say they are automatic, show one clear button with a plain link, state how long the link is valid, and say where to get help, so people stop replying to them. ([#611](https://github.com/FujiwaraChoki/supoclip/pull/611))
-
 ## 2026-11-30
 
 - **New:** Clip Studio now lets you save your edited video directly back to a clip with **Save clip** in the header (or by keeping **Save changes to clip** enabled on background exports, or clicking **Save to clip** on any finished export). Your saved edits immediately update the clip used for social publishing, downloads, and playback on the task page. ([#627](https://github.com/FujiwaraChoki/supoclip/pull/627))

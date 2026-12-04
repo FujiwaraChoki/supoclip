@@ -25,6 +25,7 @@ from ..emoji_captions import normalize_token
 import cv2
 import numpy as np
 import tempfile
+import threading
 from .common import (
     EMOJI_FONT_NAME,
     HOOK_TITLE_MIN_SECONDS,
@@ -149,6 +150,9 @@ def caption_center_clear_of_band(
     return max(above, int(video_height * MIN_MOVED_CAPTION_CENTER))
 
 
+_EMOJI_SUPPORT_LOCK = threading.Lock()
+
+
 def emoji_rendering_supported() -> bool:
     """Whether this environment's libass renders COLOUR emojis (cached, one-shot).
 
@@ -161,49 +165,52 @@ def emoji_rendering_supported() -> bool:
     if _EMOJI_SUPPORT_CACHE is not None:
         return _EMOJI_SUPPORT_CACHE
 
-    result = False
-    try:
-        with tempfile.TemporaryDirectory(prefix="supoclip_emojiprobe_") as probe_dir:
-            root = Path(probe_dir)
-            ass = root / "probe.ass"
-            frame = root / "probe.png"
-            ass.write_text(
-                "[Script Info]\n"
-                "ScriptType: v4.00+\nPlayResX: 120\nPlayResY: 120\n\n"
-                "[V4+ Styles]\n"
-                "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, "
-                "BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, Encoding\n"
-                f"Style: D,{EMOJI_FONT_NAME},90,&H00FFFFFF,&H00000000,&H00000000,0,1,0,0,5,1\n\n"
-                "[Events]\n"
-                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
-                "Effect, Text\n"
-                "Dialogue: 0,0:00:00.00,0:00:01.00,D,,0,0,0,,"
-                "{\\pos(60,60)}\U0001F525\n",
-                encoding="utf-8",
-            )
-            fonts = FONTS_DIR if FONTS_DIR.exists() else None
-            fragment = subtitles_filter_fragment(ass, fonts)
-            command = [
-                "ffmpeg", "-y",
-                "-f", "lavfi", "-i", "color=c=black:s=120x120:d=1",
-                "-vf", fragment,
-                "-frames:v", "1",
-                str(frame),
-            ]
-            if run_ffmpeg_command(command, timeout=60).returncode == 0 and frame.exists():
-                image = cv2.imread(str(frame), cv2.IMREAD_COLOR)
-                if image is None:
-                    raise RuntimeError("probe frame unreadable")
-                arr = image.astype(np.int16)
-                spread = arr.max(axis=2) - arr.min(axis=2)  # 0 for grey/tofu
-                result = int((spread > 40).sum()) > 30
-    except Exception as exc:
-        logger.info("Emoji support probe failed (%s); disabling caption emojis", exc)
+    with _EMOJI_SUPPORT_LOCK:
+        if _EMOJI_SUPPORT_CACHE is not None:
+            return _EMOJI_SUPPORT_CACHE
         result = False
+        try:
+            with tempfile.TemporaryDirectory(prefix="supoclip_emojiprobe_") as probe_dir:
+                root = Path(probe_dir)
+                ass = root / "probe.ass"
+                frame = root / "probe.png"
+                ass.write_text(
+                    "[Script Info]\n"
+                    "ScriptType: v4.00+\nPlayResX: 120\nPlayResY: 120\n\n"
+                    "[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, "
+                    "BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, Encoding\n"
+                    f"Style: D,{EMOJI_FONT_NAME},90,&H00FFFFFF,&H00000000,&H00000000,0,1,0,0,5,1\n\n"
+                    "[Events]\n"
+                    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+                    "Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:01.00,D,,0,0,0,,"
+                    "{\\pos(60,60)}\U0001F525\n",
+                    encoding="utf-8",
+                )
+                fonts = FONTS_DIR if FONTS_DIR.exists() else None
+                fragment = subtitles_filter_fragment(ass, fonts)
+                command = [
+                    "ffmpeg", "-y",
+                    "-f", "lavfi", "-i", "color=c=black:s=120x120:d=1",
+                    "-vf", fragment,
+                    "-frames:v", "1",
+                    str(frame),
+                ]
+                if run_ffmpeg_command(command, timeout=60).returncode == 0 and frame.exists():
+                    image = cv2.imread(str(frame), cv2.IMREAD_COLOR)
+                    if image is None:
+                        raise RuntimeError("probe frame unreadable")
+                    arr = image.astype(np.int16)
+                    spread = arr.max(axis=2) - arr.min(axis=2)  # 0 for grey/tofu
+                    result = int((spread > 40).sum()) > 30
+        except Exception as exc:
+            logger.info("Emoji support probe failed (%s); disabling caption emojis", exc)
+            result = False
 
-    _EMOJI_SUPPORT_CACHE = result
-    logger.info("Caption colour-emoji rendering supported: %s", result)
-    return result
+        _EMOJI_SUPPORT_CACHE = result
+        logger.info("Caption colour-emoji rendering supported: %s", result)
+        return result
 
 
 # Maps an edit-time instant (seconds) to final time: the dynamic-edits time warp's ``to_output``.
