@@ -524,9 +524,17 @@ async def apply_export(
     except (ValueError, ValidationError) as exc:
         raise HTTPException(400, str(exc))
     await reap_jobs(session.key)
-    apply_job_id = new_job_id()
-    if not await store.create_job(session.key, apply_job_id, "apply", {"source_job_id": job_id}):
+    queued = await store.create_apply_job(session.key, new_job_id(), job_id)
+    if queued is None:
         raise HTTPException(429, "Three exports are already running for this clip")
+    apply_job, created = queued
+    apply_job_id = apply_job["id"]
+    if not created:
+        # A retry while this export is already being saved gets the save in progress.
+        return JSONResponse(
+            status_code=202,
+            content={"id": apply_job_id, "status": apply_job["status"], "progress": apply_job["progress"]},
+        )
     try:
         await JobQueue.enqueue_job(
             "apply_editor_export",

@@ -375,6 +375,44 @@ class EditorStore:
             await db.commit()
         return True
 
+    async def create_apply_job(
+        self, key: str, job_id: str, source_job_id: str, *, limit: int = MAX_ACTIVE_JOBS
+    ) -> tuple[dict, bool] | None:
+        """Queue the job that saves export ``source_job_id`` to the clip, at most one at a time.
+
+        Returns the job and whether it was created here; a retry while one is queued or rendering
+        gets that one. None when the session is no longer ready or already has ``limit`` jobs.
+        """
+        async with self._session() as db:
+            await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 113471))"), {"key": key})
+            status = (await db.execute(text("""
+                SELECT asset->>'status' FROM editor_sessions WHERE id = :key
+            """), {"key": key})).scalar()
+            if status != "ready":
+                await db.rollback()
+                return None
+            existing = (await db.execute(text("""
+                SELECT id, status, progress, error, result FROM editor_jobs
+                WHERE session_id = :key AND kind = 'apply' AND status IN ('queued', 'rendering')
+                  AND request->>'source_job_id' = :source
+            """), {"key": key, "source": source_job_id})).mappings().first()
+            if existing:
+                await db.rollback()
+                return present_job(existing), False
+            active = (await db.execute(text("""
+                SELECT COUNT(*) FROM editor_jobs WHERE session_id = :key AND status IN ('queued', 'rendering')
+            """), {"key": key})).scalar()
+            if active >= limit:
+                await db.rollback()
+                return None
+            row = (await db.execute(text("""
+                INSERT INTO editor_jobs (id, session_id, kind, status, request)
+                VALUES (:id, :key, 'apply', 'queued', CAST(:request AS JSONB))
+                RETURNING id, status, progress, error, result
+            """), {"id": job_id, "key": key, "request": json.dumps({"source_job_id": source_job_id})})).mappings().first()
+            await db.commit()
+        return present_job(row), True
+
     async def job(self, key: str, job_id: str) -> dict | None:
         async with self._session() as db:
             row = (await db.execute(text("""
