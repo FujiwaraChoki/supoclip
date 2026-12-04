@@ -94,6 +94,8 @@
     "connectedNotice": "已连接 {label}。",
     "connectedAs": "已以 {account} 连接 {label}。",
     "disconnectConfirm": "断开 {account}？它的排期发布会被取消。",
+    "disconnectConfirmYoutube": "要断开 {account} 吗？它的定时帖子会被取消，SupoClip 会删除为此频道从 YouTube 保存的数据：频道名称和头像、你的 Shorts 链接及其统计数据。你在 YouTube 上的视频不受影响。",
+    "channelUpdated": "频道信息更新于{ago}",
     "disconnectError": "无法断开账号",
     "connectHeading": "连接账号",
     "connect": "连接",

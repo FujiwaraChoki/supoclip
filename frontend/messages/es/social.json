@@ -94,6 +94,8 @@
     "connectedNotice": "{label} conectado.",
     "connectedAs": "{label} conectado como {account}.",
     "disconnectConfirm": "¿Desconectar {account}? Se cancelarán las publicaciones programadas de esa cuenta.",
+    "disconnectConfirmYoutube": "¿Desconectar {account}? Se cancelarán sus publicaciones programadas y SupoClip borrará lo que guardó de YouTube para este canal: su nombre e imagen, los enlaces a tus Shorts y sus estadísticas. Tus videos en YouTube no cambian.",
+    "channelUpdated": "Datos del canal actualizados {ago}",
     "disconnectError": "No se pudo desconectar la cuenta",
     "connectHeading": "Conectar una cuenta",
     "connect": "Conectar",

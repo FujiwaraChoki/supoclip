@@ -79,6 +79,23 @@ describe("SocialSettingsPage", () => {
     confirm.mockRestore();
   });
 
+  it("says when the YouTube channel was last refreshed and what disconnecting deletes", async () => {
+    const refreshed = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input) === "/api/social/providers"
+        ? Response.json({ enabled: true, providers: [youtube] })
+        : Response.json({ connections: [{ ...connection, last_refreshed_at: refreshed }] })));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+
+    render(<SocialSettingsPage />, { wrapper: TooltipProvider });
+
+    expect(await screen.findByText("Channel details updated 3 days ago")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("deletes what it stored from YouTube"));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Your videos on YouTube are not affected."));
+    confirm.mockRestore();
+  });
+
   it("explains a server without social publishing", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
       String(input) === "/api/social/providers"

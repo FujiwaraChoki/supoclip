@@ -1,7 +1,10 @@
 """YouTube API data retention against real PostgreSQL (docs/youtube-data-retention.md)."""
 
+import hashlib
+import hmac
 import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -77,10 +80,19 @@ async def google(db_session, monkeypatch):
 
     monkeypatch.setattr(module, "get_provider", lambda name, config=None: provider)
     # Every test sees only its own social data: the sweep is global.
-    for table in ("social_post_metrics", "social_posts", "social_accounts", "agent_conversations"):
+    for table in ("social_post_metrics", "social_posts", "social_accounts"):
         await db_session.execute(text(f"DELETE FROM {table}"))
     await db_session.commit()
     return provider
+
+
+def _headers_for(user_id: str) -> dict:
+    """Session headers like ``auth_headers``, for a user this module may delete."""
+    timestamp = str(int(time.time()))
+    signature = hmac.new(
+        b"test-backend-auth-secret", f"{user_id}:{timestamp}".encode(), hashlib.sha256
+    ).hexdigest()
+    return {"x-supoclip-user-id": user_id, "x-supoclip-ts": timestamp, "x-supoclip-signature": signature}
 
 
 def _ago(days: float):
@@ -305,20 +317,20 @@ async def test_a_grant_revoked_at_google_deletes_the_data(db_session, google):
 
 
 @pytest.mark.asyncio
-async def test_account_deletion_leaves_no_youtube_data(app, client, db_session, auth_headers, google, monkeypatch):
+async def test_account_deletion_leaves_no_youtube_data(app, client, db_session, google, monkeypatch):
     monkeypatch.setattr(app.state.config, "social_publishing_access", "all")
-    await create_user(db_session, user_id="user-1")
-    account_id = await _account(db_session, "user-1", refreshed_days=2)
-    post_id = await _post(db_session, "user-1", account_id, video="v-live", metrics_days=1, snapshots=(1,))
-    chat = await _agent_result(db_session, "user-1", days=1)
+    await create_user(db_session, user_id="user-leaving")
+    account_id = await _account(db_session, "user-leaving", refreshed_days=2)
+    post_id = await _post(db_session, "user-leaving", account_id, video="v-live", metrics_days=1, snapshots=(1,))
+    chat = await _agent_result(db_session, "user-leaving", days=1)
 
     # The frontend's prepareAccountDeletion revokes every connection first...
-    response = await client.delete("/social/connections", headers=auth_headers)
+    response = await client.delete("/social/connections", headers=_headers_for("user-leaving"))
     assert response.status_code == 200 and response.json()["removed"] == 1
     _assert_account_purged(await _row(db_session, "social_accounts", account_id))
     assert "1,234" not in json.dumps(await _message(db_session, chat))
     # ...then Better Auth deletes the user and everything cascades.
-    await db_session.execute(text("DELETE FROM users WHERE id = 'user-1'"))
+    await db_session.execute(text("DELETE FROM users WHERE id = 'user-leaving'"))
     await db_session.commit()
     for table, column, value in (
         ("social_accounts", "id", account_id),
@@ -512,6 +524,22 @@ async def test_views_chart_starts_from_the_first_kept_youtube_snapshot(db_sessio
     series = await SocialService(db_session).get_views_timeseries("user-chart", days=30)
     # 200 days of views are not one day's gain.
     assert sum(day["views"] for day in series["days"]) == 100
+
+
+@pytest.mark.asyncio
+async def test_analytics_and_settings_say_when_youtube_data_was_refreshed(db_session, google):
+    await create_user(db_session, user_id="user-fresh")
+    account_id = await _account(db_session, "user-fresh", refreshed_days=2)
+    await _post(db_session, "user-fresh", account_id, video="v-live", metrics_days=1)
+    await _post(db_session, "user-fresh", account_id, video="v-old", metrics_days=5)
+    await _post(db_session, "user-fresh", account_id, video=None, metrics_days=None)
+    service = SocialService(db_session)
+    summary = await service.get_performance_summary("user-fresh")
+    [youtube] = summary["by_provider"]
+    # The stalest measured post decides how old the platform's numbers may be.
+    assert abs(datetime.fromisoformat(youtube["last_refreshed_at"]) - _ago(5)) < timedelta(minutes=1)
+    [connection] = await service.list_connections("user-fresh")
+    assert abs(datetime.fromisoformat(connection["last_refreshed_at"]) - _ago(2)) < timedelta(minutes=1)
 
 
 @pytest.mark.asyncio

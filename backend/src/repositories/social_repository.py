@@ -1297,7 +1297,9 @@ class SocialRepository:
                     AVG((p.metrics->>'views')::numeric) AS avg_views,
                     SUM((p.metrics->>'likes')::numeric) AS total_likes,
                     SUM((p.metrics->>'comments')::numeric) AS total_comments,
-                    SUM((p.metrics->>'shares')::numeric) AS total_shares
+                    SUM((p.metrics->>'shares')::numeric) AS total_shares,
+                    -- The stalest of these numbers: every one is at least this fresh.
+                    MIN(p.last_metrics_at) FILTER (WHERE p.metrics IS NOT NULL) AS last_refreshed_at
                 FROM social_posts p
                 WHERE {scope} AND p.status = 'published'
                 GROUP BY p.provider
@@ -1316,6 +1318,7 @@ class SocialRepository:
                 "total_likes": _to_float(row.total_likes),
                 "total_comments": _to_float(row.total_comments),
                 "total_shares": _to_float(row.total_shares),
+                "last_refreshed_at": _iso(row.last_refreshed_at),
             }
             for row in result.fetchall()
         ]
