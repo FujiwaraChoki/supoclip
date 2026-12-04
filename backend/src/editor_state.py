@@ -20,6 +20,7 @@ from pathlib import Path
 import uuid
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from .editor_document import editor_dir
 
@@ -35,6 +36,8 @@ STALE_PREPARE_SECONDS = 300
 # Redis after this long was lost, not slow.
 LOST_JOB_GRACE_SECONDS = 60
 ACTIVE = ("queued", "rendering")
+# The partial unique index that allows one queued or rendering save of an export.
+ACTIVE_APPLY_INDEX = "editor_jobs_one_active_apply_idx"
 INTERRUPTED_PREPARE = "Preparing this clip was interrupted. Retry."
 INTERRUPTED_RENDER = "The export stopped before it finished. Your draft is safe; retry the export."
 LOST_RENDER = "The rendering worker did not pick up this export. Your draft is safe; retry the export."
@@ -79,6 +82,27 @@ def present_job(row) -> dict:
     if row["error"]:
         job["error"] = row["error"]
     return {**job, **(_json(row["result"]) or {})}
+
+
+class ApplyRaceLost(Exception):
+    """Another save of the export was inserted first and has already finished; check the export again."""
+
+
+def _violates(exc: IntegrityError, constraint: str) -> bool:
+    """True only for a unique violation on ``constraint``."""
+    cause = getattr(exc.orig, "__cause__", None)
+    sqlstate = getattr(cause, "sqlstate", None) or getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+    name = getattr(cause, "constraint_name", None)
+    if name is None:
+        name = constraint if constraint in str(exc.orig) else None
+    return sqlstate == "23505" and name == constraint
+
+
+_ACTIVE_APPLY = """
+    SELECT id, status, progress, error, result FROM editor_jobs
+    WHERE session_id = :key AND kind = 'apply' AND status IN ('queued', 'rendering')
+      AND request->>'source_job_id' = :source
+"""
 
 
 class EditorStore:
@@ -391,11 +415,7 @@ class EditorStore:
             if status != "ready":
                 await db.rollback()
                 return None
-            existing = (await db.execute(text("""
-                SELECT id, status, progress, error, result FROM editor_jobs
-                WHERE session_id = :key AND kind = 'apply' AND status IN ('queued', 'rendering')
-                  AND request->>'source_job_id' = :source
-            """), {"key": key, "source": source_job_id})).mappings().first()
+            existing = (await db.execute(text(_ACTIVE_APPLY), {"key": key, "source": source_job_id})).mappings().first()
             if existing:
                 await db.rollback()
                 return present_job(existing), False
@@ -405,11 +425,24 @@ class EditorStore:
             if active >= limit:
                 await db.rollback()
                 return None
-            row = (await db.execute(text("""
-                INSERT INTO editor_jobs (id, session_id, kind, status, request)
-                VALUES (:id, :key, 'apply', 'queued', CAST(:request AS JSONB))
-                RETURNING id, status, progress, error, result
-            """), {"id": job_id, "key": key, "request": json.dumps({"source_job_id": source_job_id})})).mappings().first()
+            try:
+                async with db.begin_nested():
+                    row = (await db.execute(text("""
+                        INSERT INTO editor_jobs (id, session_id, kind, status, request)
+                        VALUES (:id, :key, 'apply', 'queued', CAST(:request AS JSONB))
+                        RETURNING id, status, progress, error, result
+                    """), {"id": job_id, "key": key, "request": json.dumps({"source_job_id": source_job_id})})
+                    ).mappings().first()
+            except IntegrityError as exc:
+                # A save that got past the lock (an older replica, a direct write) won the index.
+                # The savepoint is rolled back; hand back that save like the reuse above.
+                if not _violates(exc, ACTIVE_APPLY_INDEX):
+                    raise
+                winner = (await db.execute(text(_ACTIVE_APPLY), {"key": key, "source": source_job_id})).mappings().first()
+                await db.rollback()
+                if winner:
+                    return present_job(winner), False
+                raise ApplyRaceLost(source_job_id) from exc
             await db.commit()
         return present_job(row), True
 

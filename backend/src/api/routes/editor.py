@@ -19,6 +19,7 @@ from ...database import get_db
 from ...editor_document import EditDocument, RevisionConflict, document_fx_on, turns_fx_on
 from ...feature_flags import DYNAMIC_EDITS, client_platform, is_enabled as feature_enabled
 from ...editor_state import (
+    ApplyRaceLost,
     get_store,
     new_job_id,
     open_session,
@@ -502,31 +503,39 @@ async def apply_export(
     if state.get("status") != "ready":
         raise HTTPException(409, "Prepare the editor preview before saving the clip")
     store = get_store()
-    job = await store.job_with_request(session.key, job_id)
-    if job is None:
-        raise HTTPException(404, "Export not found")
-    if job["status"] != "completed":
-        raise HTTPException(409, "Wait for this export to finish before saving it to the clip")
-    if job.get("applied") and job.get("filename"):
-        return {
-            "applied": True,
-            "filename": job["filename"],
-            "clip_id": clip_id,
-            "duration": job.get("duration"),
-            **({"applied_revision": job["applied_revision"]} if job.get("applied_revision") is not None else {}),
-        }
-    req = job.get("request") or {}
-    raw_doc = req.get("document")
-    if not isinstance(raw_doc, dict):
-        raise HTTPException(400, "Export metadata is incomplete; run a new save")
-    try:
-        EditDocument.model_validate(raw_doc)
-    except (ValueError, ValidationError) as exc:
-        raise HTTPException(400, str(exc))
-    await reap_jobs(session.key)
-    queued = await store.create_apply_job(session.key, new_job_id(), job_id)
-    if queued is None:
-        raise HTTPException(429, "Three exports are already running for this clip")
+    for _ in range(2):
+        job = await store.job_with_request(session.key, job_id)
+        if job is None:
+            raise HTTPException(404, "Export not found")
+        if job["status"] != "completed":
+            raise HTTPException(409, "Wait for this export to finish before saving it to the clip")
+        if job.get("applied") and job.get("filename"):
+            return {
+                "applied": True,
+                "filename": job["filename"],
+                "clip_id": clip_id,
+                "duration": job.get("duration"),
+                **({"applied_revision": job["applied_revision"]} if job.get("applied_revision") is not None else {}),
+            }
+        req = job.get("request") or {}
+        raw_doc = req.get("document")
+        if not isinstance(raw_doc, dict):
+            raise HTTPException(400, "Export metadata is incomplete; run a new save")
+        try:
+            EditDocument.model_validate(raw_doc)
+        except (ValueError, ValidationError) as exc:
+            raise HTTPException(400, str(exc))
+        await reap_jobs(session.key)
+        try:
+            queued = await store.create_apply_job(session.key, new_job_id(), job_id)
+        except ApplyRaceLost:
+            # Another save of this export finished in between: check the export again.
+            continue
+        if queued is None:
+            raise HTTPException(429, "Three exports are already running for this clip")
+        break
+    else:
+        raise HTTPException(409, "This export is already being saved to the clip. Try again in a moment.")
     apply_job, created = queued
     apply_job_id = apply_job["id"]
     if not created:
