@@ -228,6 +228,7 @@ class MemoryEditorStore:
         return {
             **present_job(job),
             "session_id": job["session_id"],
+            "session_filename": session["filename"],
             "kind": job["kind"],
             "request": copy.deepcopy(job.get("request") or {}),
         }
