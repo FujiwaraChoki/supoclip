@@ -319,6 +319,7 @@ def reframe(tmp_path, monkeypatch, norm):
     # Pin CPU-count-derived thread counts so golden argv is identical across CI and dev hosts.
     monkeypatch.setattr(reframing, "resolve_ffmpeg_filter_threads", lambda: 2)
     monkeypatch.setattr("src.media.ffmpeg.resolve_ffmpeg_threads", lambda: 4)
+    monkeypatch.setattr("src.media.ffmpeg.FFMPEG_ENCODE_THREADS", 4)
 
     source = tmp_path / "source.mp4"
     source.write_bytes(b"stage one")
