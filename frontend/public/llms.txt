@@ -2,7 +2,7 @@
 
 > SupoClip is an open-source AI video clipper that turns long videos into captioned, vertical short-form clips for YouTube Shorts, TikTok, Instagram Reels, and similar platforms.
 
-SupoClip can be used as a hosted web application, as a native iOS app, or self-hosted for noncommercial use and by individual creators for their own monetized channels and authorized clipping campaigns. Other commercial use of the source, including by companies and agencies, client work, team use, and paid hosting, requires prior written permission from Shiori LLC. The workflow accepts YouTube URLs and uploaded video files, transcribes the source, proposes promising segments, scores candidate clips, creates face-aware vertical crops, adds word-synced captions, and exports platform-ready videos.
+SupoClip can be used as a hosted web application, as a native iOS app, or self-hosted for noncommercial use and by individual creators for their own monetized channels and authorized clipping campaigns. Other commercial use of the source, including by companies and agencies, client work, team use, and paid hosting, requires prior written permission from Yves Computer Company LLC. The workflow accepts YouTube URLs and uploaded video files, transcribes the source, proposes promising segments, scores candidate clips, creates face-aware vertical crops, adds word-synced captions, and exports platform-ready videos.
 
 ## Canonical website
 

@@ -184,7 +184,7 @@
       },
       "1": {
         "question": "Is SupoClip free to self-host?",
-        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC. Running it still involves hardware or hosting, storage, transcription, and any paid LLM usage. Hosted SupoClip has its own service terms and pricing."
+        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC. Running it still involves hardware or hosting, storage, transcription, and any paid LLM usage. Hosted SupoClip has its own service terms and pricing."
       },
       "2": {
         "question": "Can SupoClip replace live-stream clipping and automatic posting?",
@@ -330,7 +330,7 @@
     "faqs": {
       "0": {
         "question": "Is self-hosted SupoClip free?",
-        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC. You still pay for your own hardware or server, and for any cloud transcription or LLM usage you configure. A Whisper + Ollama setup avoids per-request AI fees but needs enough local compute."
+        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC. You still pay for your own hardware or server, and for any cloud transcription or LLM usage you configure. A Whisper + Ollama setup avoids per-request AI fees but needs enough local compute."
       },
       "1": {
         "question": "Can SupoClip run without any cloud AI services?",
@@ -557,11 +557,11 @@
     "faqs": {
       "0": {
         "question": "Is a self-hosted OpusClip alternative really free?",
-        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC. You still provide compute, storage, maintenance, and any paid transcription or AI usage. Compare those costs with a hosted plan before deciding."
+        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC. You still provide compute, storage, maintenance, and any paid transcription or AI usage. Compare those costs with a hosted plan before deciding."
       },
       "1": {
         "question": "Is SupoClip completely free?",
-        "answer": "Self-hosting has no license fee or plan limits for noncommercial use or for individual creators, including on monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC. You still pay for your own infrastructure and any transcription or LLM provider you configure. The hosted app requires a paid plan."
+        "answer": "Self-hosting has no license fee or plan limits for noncommercial use or for individual creators, including on monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC. You still pay for your own infrastructure and any transcription or LLM provider you configure. The hosted app requires a paid plan."
       },
       "2": {
         "question": "Does SupoClip add a watermark?",

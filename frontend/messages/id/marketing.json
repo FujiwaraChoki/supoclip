@@ -600,7 +600,7 @@
       },
       "selfHost": {
         "question": "Apakah self-host SupoClip benar-benar gratis?",
-        "answer": "Ya untuk penggunaan nonkomersial, fork, dan kreator perorangan yang membuat klip untuk kanal monetisasi mereka sendiri. Anda menyediakan perangkat dan API key sendiri (atau model lokal Ollama dan Whisper). Perusahaan, agensi, pekerjaan klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Shiori LLC."
+        "answer": "Ya untuk penggunaan nonkomersial, fork, dan kreator perorangan yang membuat klip untuk kanal monetisasi mereka sendiri. Anda menyediakan perangkat dan API key sendiri (atau model lokal Ollama dan Whisper). Perusahaan, agensi, pekerjaan klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Yves Computer Company LLC."
       },
       "cancel": {
         "question": "Bisakah coba dulu sebelum bayar dan berhenti kapan saja?",
@@ -615,7 +615,7 @@
     "commandLabel": "host sendiri",
     "comment": "# tambahkan key transkripsi + LLM (atau Ollama) ke .env",
     "facts": {
-      "license": "Gratis untuk self-host dan fork bagi penggunaan nonkomersial serta kreator perorangan untuk kanal monetisasi milik sendiri. Perusahaan, agensi, pekerjaan untuk klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Shiori LLC.",
+      "license": "Gratis untuk self-host dan fork bagi penggunaan nonkomersial serta kreator perorangan untuk kanal monetisasi milik sendiri. Perusahaan, agensi, pekerjaan untuk klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Yves Computer Company LLC.",
       "docker": "Jalan dengan satu perintah docker compose (API, worker, frontend, Postgres, dan Redis sudah termasuk)",
       "models": "Pilih stack AI sendiri: Gemini, OpenAI, Anthropic, OpenRouter, atau sepenuhnya lokal dengan Ollama"
     },

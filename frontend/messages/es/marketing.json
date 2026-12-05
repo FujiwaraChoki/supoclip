@@ -600,7 +600,7 @@
       },
       "selfHost": {
         "question": "¿De verdad puedo autoalojar SupoClip gratis?",
-        "answer": "Sí para uso no comercial, forks y creadores individuales que hacen clips para sus propios canales monetizados. Tú aportas tu hardware y claves de API (o modelos locales como Ollama y Whisper). Empresas, agencias, trabajos para clientes y alojamiento de pago requieren permiso previo por escrito de Shiori LLC."
+        "answer": "Sí para uso no comercial, forks y creadores individuales que hacen clips para sus propios canales monetizados. Tú aportas tu hardware y claves de API (o modelos locales como Ollama y Whisper). Empresas, agencias, trabajos para clientes y alojamiento de pago requieren permiso previo por escrito de Yves Computer Company LLC."
       },
       "cancel": {
         "question": "¿Puedo probarlo antes de pagar y cancelar cuando quiera?",
@@ -615,7 +615,7 @@
     "commandLabel": "autoalojar",
     "comment": "# añade tus claves de transcripción + LLM (o Ollama) en .env",
     "facts": {
-      "license": "Gratis para autoalojar y hacer forks con fines no comerciales y para creadores individuales en sus propios canales monetizados. Las empresas, agencias, trabajos para clientes y alojamiento de pago requieren permiso previo por escrito de Shiori LLC.",
+      "license": "Gratis para autoalojar y hacer forks con fines no comerciales y para creadores individuales en sus propios canales monetizados. Las empresas, agencias, trabajos para clientes y alojamiento de pago requieren permiso previo por escrito de Yves Computer Company LLC.",
       "docker": "Arranca con un solo comando de docker compose (incluye API, worker, frontend, Postgres y Redis)",
       "models": "Elige tu stack de IA: Gemini, OpenAI, Anthropic, OpenRouter o totalmente local con Ollama"
     },

@@ -600,7 +600,7 @@
       },
       "selfHost": {
         "question": "Kann ich SupoClip wirklich kostenlos selbst hosten?",
-        "answer": "Ja, für nichtkommerzielle Zwecke, Forks und einzelne Creator, die Clips für ihre eigenen monetarisierten Kanäle erstellen. Du bringst deine eigene Hardware und API-Keys mit (oder lokales Ollama und Whisper). Unternehmen, Agenturen, Kundenaufträge und bezahltes Hosting erfordern die vorherige schriftliche Genehmigung von Shiori LLC."
+        "answer": "Ja, für nichtkommerzielle Zwecke, Forks und einzelne Creator, die Clips für ihre eigenen monetarisierten Kanäle erstellen. Du bringst deine eigene Hardware und API-Keys mit (oder lokales Ollama und Whisper). Unternehmen, Agenturen, Kundenaufträge und bezahltes Hosting erfordern die vorherige schriftliche Genehmigung von Yves Computer Company LLC."
       },
       "cancel": {
         "question": "Kann ich vor dem Zahlen testen und jederzeit kündigen?",
@@ -615,7 +615,7 @@
     "commandLabel": "selbst hosten",
     "comment": "# Transkriptions- + LLM-Keys (oder Ollama) in .env eintragen",
     "facts": {
-      "license": "Kostenlos selbst hosten und forken für nichtkommerzielle Zwecke sowie für einzelne Creator mit eigenen monetarisierten Kanälen. Unternehmen, Agenturen, Kundenaufträge und bezahltes Hosting erfordern die vorherige schriftliche Genehmigung von Shiori LLC.",
+      "license": "Kostenlos selbst hosten und forken für nichtkommerzielle Zwecke sowie für einzelne Creator mit eigenen monetarisierten Kanälen. Unternehmen, Agenturen, Kundenaufträge und bezahltes Hosting erfordern die vorherige schriftliche Genehmigung von Yves Computer Company LLC.",
       "docker": "Startet mit einem docker-compose-Befehl (API, Worker, Frontend, Postgres und Redis inklusive)",
       "models": "Eigener KI-Stack nach Wahl: Gemini, OpenAI, Anthropic, OpenRouter oder komplett lokal mit Ollama"
     },
