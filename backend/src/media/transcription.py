@@ -680,6 +680,7 @@ def transcribe_with_youtube_captions(video_url: str) -> Optional[str]:
 
     try:
         ydl_opts = {
+            "cookiefile": "/app/cookies.txt",
             "quiet": True,
             "no_warnings": True,
             "writesubtitles": True,
