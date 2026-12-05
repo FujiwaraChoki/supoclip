@@ -110,10 +110,11 @@ def _inline_styles(body: str) -> str:
     return re.sub(r"<a href=", f'<a style="{_LINK}" href=', body)
 
 
-def render_email_html(body: str, *, app_url: str = "") -> str:
+def render_email_html(body: str, *, app_url: str = "", operator_notice: str = "") -> str:
     site = (app_url or HOSTED_SITE_URL).rstrip("/")
     assets = _asset_base(site)
     logo = _logo(assets)
+    footer_notice = f"{escape(operator_notice)}<br>" if operator_notice else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -137,7 +138,7 @@ def render_email_html(body: str, *, app_url: str = "") -> str:
 </td></tr>
 <tr><td style="padding:20px 4px 0;font-size:12px;line-height:18px;color:{_MUTED};">
 SupoClip turns long videos into short clips.<br>
-<a href="{escape(site, quote=True)}" target="_blank" style="color:{_MUTED};text-decoration:underline;">{escape(site.split("://", 1)[-1])}</a>
+{footer_notice}<a href="{escape(site, quote=True)}" target="_blank" style="color:{_MUTED};text-decoration:underline;">{escape(site.split("://", 1)[-1])}</a>
 </td></tr>
 </table>
 </td></tr>

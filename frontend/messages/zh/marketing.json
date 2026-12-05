@@ -600,7 +600,7 @@
       },
       "selfHost": {
         "question": "自托管 SupoClip 真的免费吗？",
-        "answer": "非商业用途、分支开发以及个人创作者为自己的变现频道制作短片均可免费自托管。你只需自备硬件和 API 密钥（或本地 Ollama 和 Whisper）。公司、机构、客户代剪服务和付费托管须事先获得 Shiori LLC 的书面许可。"
+        "answer": "非商业用途、分支开发以及个人创作者为自己的变现频道制作短片均可免费自托管。你只需自备硬件和 API 密钥（或本地 Ollama 和 Whisper）。公司、机构、客户代剪服务和付费托管须事先获得 Yves Computer Company LLC 的书面许可。"
       },
       "cancel": {
         "question": "可以先试再付吗？能随时取消吗？",
@@ -615,7 +615,7 @@
     "commandLabel": "自托管",
     "comment": "# 在 .env 中填写转写与大模型密钥（或 Ollama）",
     "facts": {
-      "license": "非商业用途、分支开发以及个人创作者为自己的变现频道制作短片均可免费自托管。公司、代理机构、客户委托工作和付费托管须事先获得 Shiori LLC 的书面许可。",
+      "license": "非商业用途、分支开发以及个人创作者为自己的变现频道制作短片均可免费自托管。公司、代理机构、客户委托工作和付费托管须事先获得 Yves Computer Company LLC 的书面许可。",
       "docker": "一条 docker compose 命令即可启动（内置 API、Worker、前端、Postgres 与 Redis）",
       "models": "自由选择 AI 方案：Gemini、OpenAI、Anthropic、OpenRouter，或用 Ollama 全本地运行"
     },

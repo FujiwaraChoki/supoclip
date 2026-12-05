@@ -137,7 +137,7 @@ cancelling, continues that window instead of starting another.
 
 ## Taxes
 
-The platform is Shiori LLC, a US company. Stripe collects tax details from creators during
+The platform is Yves Computer Company LLC, a Delaware limited liability company. Stripe collects tax details from creators during
 onboarding; check with an accountant which information returns (1099-NEC for US creators) are due
 and turn on Stripe's 1099 filing in Connect if so.
 

@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-05
+
+- **Improved:** SupoClip’s Terms of Service, Privacy Policy, site footer, and emails now show the operator’s new legal name, Yves Computer Company LLC. The legal pages also list the company’s address for legal notices. ([PR](https://github.com/FujiwaraChoki/supoclip/compare/main...docs/update-legal-operator))
+
 ## 2026-12-04
 
 - **Improved:** YouTube is now named by its word "YouTube" in rows, badges and the calendar, linked back to the video or channel, instead of a shrunken icon (YouTube's brand rules only allow its icon at full size). The YouTube account is now simply called "YouTube". ([#645](https://github.com/FujiwaraChoki/supoclip/pull/645))

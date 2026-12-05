@@ -25,7 +25,7 @@ import { HOSTED_APP_URL } from "@/lib/site";
 import { pixPaymentMethodOptions } from "@/server/pix-mandate";
 import { checkoutSale, planChangeSale } from "@/server/sale-coupon";
 
-// The Stripe account (Shiori LLC) also sells other products, so SupoClip's look is set per session
+// The Stripe account (Yves Computer Company LLC) also sells other products, so SupoClip's look is set per session
 // instead of in the account's branding settings. The icon comes from the hosted site so Stripe can
 // always fetch it, including from local and self-hosted checkouts.
 const CHECKOUT_BRANDING: Stripe.Checkout.SessionCreateParams.BrandingSettings = {
