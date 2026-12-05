@@ -31,7 +31,13 @@ from ..repositories.cache_repository import CacheRepository
 from ..repositories.task_checkpoint_repository import TaskCheckpointRepository, checkpoint_input_key
 from .video_service import VideoService
 from .clip_service import ClipEditingMixin, fill_output_starts
-from ..repositories.edit_transaction import serialized_task_edit, task_edit_transaction, TaskCancelled
+from ..repositories.edit_transaction import (
+    in_edit_transaction,
+    serialized_task_edit,
+    task_edit_transaction,
+    TaskCancelled,
+)
+from ..repositories import lost_connection
 from ..repositories.task_run_guard import exclusive_task_run, task_run_guard
 from ..repositories.generation_allowance_guard import generation_allowance_guard
 from .billing_service import BillingService, reduced_media_limits
@@ -502,6 +508,36 @@ class TaskService(ClipEditingMixin):
             logger.warning("Skipping performance context for user %s: %s", user_id, exc)
             return None
 
+    async def _write_progress(
+        self, task_id: str, status: str, progress: int, message: str
+    ) -> Optional[bool]:
+        """A running task's progress, retried once on a fresh session after a lost connection.
+
+        Only moves a task that is still processing, so neither attempt can overwrite a cancel or an
+        error. ``None`` when both attempts lost their connection: progress is a notice the next step
+        writes again, cancellation is still checked before every step, and the task's final status
+        is written elsewhere, so one missed update must not fail the video.
+        """
+        write = dict(progress=progress, progress_message=message, expected_statuses=["processing"])
+        try:
+            return await self.task_repo.update_task_status(self.db, task_id, status, **write)
+        except Exception as exc:
+            # Inside an edit transaction the row lock went with the connection: that isn't ours to retry.
+            if not lost_connection.connection_lost(exc) or in_edit_transaction(self.db):
+                raise
+            logger.warning("Progress update for task %s lost its connection; retrying once: %r", task_id, exc)
+        await asyncio.sleep(lost_connection.RETRY_DELAY_SECONDS)
+        from ..database import AsyncSessionLocal
+
+        try:
+            async with AsyncSessionLocal() as db:
+                return await self.task_repo.update_task_status(db, task_id, status, **write)
+        except Exception as exc:
+            if not lost_connection.connection_lost(exc):
+                raise
+            logger.warning("Skipping a progress update for task %s; the database was unreachable: %r", task_id, exc)
+            return None
+
     def _processing_transaction(self, task_id: str):
         return task_edit_transaction(self.db, task_id, processing=True)
 
@@ -659,8 +695,18 @@ class TaskService(ClipEditingMixin):
                 and (checkpoint.get("analysis") or checkpoint.get("workflow_final") or cached_analysis_json)
             )
 
-            async def save_checkpoint(patch: Dict[str, Any]) -> None:
-                await self.checkpoint_repo.save(self.db, task_id, input_key, patch)
+            async def save_checkpoint(patch: Dict[str, Any], db: Optional[AsyncSession] = None) -> None:
+                if db is None:
+                    # A short transaction on a session of its own: the pipeline calls this between long
+                    # downloads and model calls, and the task's session also carries progress updates.
+                    from ..database import AsyncSessionLocal
+
+                    await self.checkpoint_repo.save_in_own_transaction(
+                        AsyncSessionLocal, task_id, input_key, patch
+                    )
+                else:
+                    # Inside the task's processing transaction: commits with the clips it records.
+                    await self.checkpoint_repo.save(db, task_id, input_key, patch)
                 checkpoint.update(patch)
 
             await self.task_repo.update_task_runtime_metadata(
@@ -696,10 +742,7 @@ class TaskService(ClipEditingMixin):
             ):
                 await check_cancelled()
                 async with session_lock:
-                    changed = await self.task_repo.update_task_status(
-                        self.db, task_id, status, progress=progress,
-                        progress_message=message, expected_statuses=["processing"],
-                    )
+                    changed = await self._write_progress(task_id, status, progress, message)
                 if changed is False:
                     raise TaskCancelled()
                 if progress_callback:
@@ -850,7 +893,7 @@ class TaskService(ClipEditingMixin):
                 # clips. Track completed plan positions separately and commit
                 # them atomically with each newly created clip.
                 completed_positions = set(checkpoint.get("completed_positions", clip_ids_by_order))
-                await save_checkpoint({"completed_positions": sorted(completed_positions)})
+                await save_checkpoint({"completed_positions": sorted(completed_positions)}, self.db)
                 await self.task_repo.update_task_clips(
                     self.db, task_id, [clip_ids_by_order[order] for order in sorted(clip_ids_by_order)]
                 )
@@ -1057,7 +1100,9 @@ class TaskService(ClipEditingMixin):
                             await self.task_repo.update_task_clips(
                                 self.db, task_id, [next_clip_ids[order] for order in sorted(next_clip_ids)]
                             )
-                            await save_checkpoint({"completed_positions": sorted(completed_positions | {i + 1})})
+                            await save_checkpoint(
+                                {"completed_positions": sorted(completed_positions | {i + 1})}, self.db
+                            )
                             if preview_index is not None and user_id:
                                 # The free preview is used up by the clip it gives, in the same commit: a preview
                                 # cancelled or failing after this keeps its clip, and mustn't leave another free one.
