@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-05
 
-- **Improved:** SupoClip’s Terms of Service, Privacy Policy, site footer, and emails now show the operator’s new legal name, Yves Computer Company LLC. The legal pages also list the company’s address for legal notices. ([PR](https://github.com/FujiwaraChoki/supoclip/compare/main...docs/update-legal-operator))
+- **Improved:** SupoClip’s Terms of Service, Privacy Policy, site footer, and emails now show the operator’s new legal name, Yves Computer Company LLC. The legal pages also list the company’s address for legal notices. ([#649](https://github.com/FujiwaraChoki/supoclip/pull/649))
 
 ## 2026-12-04
 
