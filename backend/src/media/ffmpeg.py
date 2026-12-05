@@ -274,6 +274,35 @@ def ffprobe_has_audio(video_path: Path) -> bool:
     return has_audio
 
 
+def audio_stream_count(video_path: Path) -> Optional[int]:
+    """Number of audio tracks in ``video_path``, or None when ffprobe fails."""
+    cached_full = _probe_media_cached(video_path, timeout=60)
+    if cached_full is not None:
+        return sum(
+            1
+            for stream in (cached_full.get("streams") or [])
+            if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+        )
+    result = run_ffmpeg_command(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "csv=p=0",
+            str(video_path),
+        ],
+        timeout=60,
+    )
+    if result.returncode != 0:
+        return None
+    return sum(1 for line in (result.stdout or "").splitlines() if line.strip())
+
+
 # ISO 639-1 → ISO 639-2 (B and T forms) for the languages container tags most
 # often carry, so an explicit TRANSCRIPTION_LANGUAGE can pick the matching track.
 _ISO_639_2_CODES = {

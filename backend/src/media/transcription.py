@@ -27,6 +27,7 @@ from .common import (
     logger,
 )
 from .ffmpeg import (
+    audio_stream_count,
     run_ffmpeg_command,
     select_audio_stream_index,
 )
@@ -51,23 +52,25 @@ _DIRECT_AUDIO_EXTENSIONS = frozenset({".m4a", ".mp3", ".opus", ".ogg", ".aac", "
 _DIRECT_AUDIO_MAX_BYTES = 200 * 1024 * 1024
 
 
-def _prepare_audio_for_transcription(video_path: Path) -> Path:
-    """Extract a compact audio-only file for transcription (or pass through compact audio)."""
-    if (
-        video_path.suffix.lower() in _DIRECT_AUDIO_EXTENSIONS
-        and video_path.exists()
-        and 0 < video_path.stat().st_size <= _DIRECT_AUDIO_MAX_BYTES
-    ):
-        return video_path
-    audio_path = video_path.with_name(f"{video_path.stem}.transcription.mp3")
-    if audio_path.exists() and audio_path.stat().st_size > 0:
-        return audio_path
+class TranscriptionAudioError(Exception):
+    """No audio track of a multi-track source could be extracted. The message is shown to the user."""
 
-    # Transcribe the same track the renderer cuts, not ffmpeg's implicit pick.
-    audio_stream = select_audio_stream_index(video_path)
+
+_UNREADABLE_MULTI_AUDIO_MESSAGE = (
+    "We couldn't read the audio in this video. It has several audio tracks and none of them "
+    "could be decoded. Export it again with a single audio track and try again."
+)
+
+
+def _extract_transcription_audio(
+    video_path: Path, audio_path: Path, audio_stream: Optional[int], *, tolerant: bool = False
+) -> bool:
+    """Write ``audio_stream`` (ffmpeg's pick when None) to ``audio_path``; True on success."""
     command = [
         "ffmpeg",
         "-y",
+        # Decode past corrupt packets instead of aborting the whole track.
+        *(["-err_detect", "ignore_err", "-fflags", "+discardcorrupt"] if tolerant else []),
         "-i",
         str(video_path),
         *(["-map", f"0:a:{audio_stream}"] if audio_stream is not None else []),
@@ -80,15 +83,69 @@ def _prepare_audio_for_transcription(video_path: Path) -> Path:
         "64k",
         str(audio_path),
     ]
+    result = run_ffmpeg_command(command, timeout=900)
+    if result.returncode != 0 or not audio_path.exists() or audio_path.stat().st_size == 0:
+        audio_path.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def _prepare_audio_for_transcription(video_path: Path) -> Path:
+    """Extract a compact audio-only file for transcription (or pass through compact audio).
+
+    Providers reject a file with several audio tracks, so a multi-track source
+    is never sent as is: when the chosen track won't extract, the tracks are
+    retried with a tolerant decode, and if none works the task fails clearly.
+    """
+    if (
+        video_path.suffix.lower() in _DIRECT_AUDIO_EXTENSIONS
+        and video_path.exists()
+        and 0 < video_path.stat().st_size <= _DIRECT_AUDIO_MAX_BYTES
+    ):
+        return video_path
+    audio_path = video_path.with_name(f"{video_path.stem}.transcription.mp3")
+    if audio_path.exists() and audio_path.stat().st_size > 0:
+        return audio_path
+
+    # Transcribe the same track the renderer cuts, not ffmpeg's implicit pick.
+    audio_stream = select_audio_stream_index(video_path)
     try:
-        result = run_ffmpeg_command(command, timeout=900)
+        extracted = _extract_transcription_audio(video_path, audio_path, audio_stream)
+        stream_count = None if extracted else audio_stream_count(video_path)
+        if not extracted and stream_count and stream_count > 1:
+            # The chosen track first, so captions still match the rendered audio.
+            candidates = [audio_stream] if audio_stream is not None else []
+            candidates += [index for index in range(stream_count) if index != audio_stream]
+            for index in candidates:
+                logger.warning(
+                    "Transcription audio from track %s did not extract; trying track %s of %s with a tolerant decode",
+                    audio_stream,
+                    index,
+                    stream_count,
+                )
+                if _extract_transcription_audio(video_path, audio_path, index, tolerant=True):
+                    extracted = True
+                    break
     except FileNotFoundError:
+        try:
+            stream_count = audio_stream_count(video_path)
+        except FileNotFoundError:
+            stream_count = None
+        if stream_count and stream_count > 1:
+            raise TranscriptionAudioError(_UNREADABLE_MULTI_AUDIO_MESSAGE) from None
         logger.warning(
             "ffmpeg is not available; falling back to source video for transcription"
         )
         return video_path
 
-    if result.returncode != 0 or not audio_path.exists() or audio_path.stat().st_size == 0:
+    if not extracted:
+        if stream_count and stream_count > 1:
+            logger.error(
+                "No audio track of %s could be extracted for transcription (%s tracks)",
+                video_path.name,
+                stream_count,
+            )
+            raise TranscriptionAudioError(_UNREADABLE_MULTI_AUDIO_MESSAGE)
         logger.warning(
             "Failed to extract transcription audio with ffmpeg; falling back to source video"
         )

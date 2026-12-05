@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-05
 
+- **Fixed:** Videos with more than one audio track, such as some stream recordings, no longer fail transcription when the main track can't be decoded. SupoClip now retries that track with a more forgiving decode and then tries the other tracks. If none of them can be read, the task says so clearly instead of showing a transcription service error. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
 - **Improved:** SupoClip’s Terms of Service, Privacy Policy, site footer, and emails now show the operator’s new legal name, Yves Computer Company LLC. The legal pages also list the company’s address for legal notices. ([#649](https://github.com/FujiwaraChoki/supoclip/pull/649))
 
 ## 2026-12-04
