@@ -40,7 +40,7 @@ ACTIVE_POST_STATUSES = ("queued", "publishing")
 _ACCOUNT_PUBLIC_COLUMNS = """
     id, user_id, team_id, provider, external_account_id, display_name, username,
     avatar_url, token_expires_at, scopes, metadata, status, last_error,
-    created_at, updated_at, revoked_at
+    created_at, updated_at, revoked_at, last_refreshed_at
 """
 
 _POST_COLUMNS = """
@@ -55,6 +55,9 @@ _POST_COLUMNS = """
     a.display_name AS account_display_name, a.username AS account_username,
     a.avatar_url AS account_avatar_url, a.status AS account_status
 """
+
+# Where a post sits on the posting calendar.
+_CALENDAR_TIME = "COALESCE(p.scheduled_for, p.published_at, p.created_at)"
 
 _POST_UPDATABLE_COLUMNS = {
     "status",
@@ -150,13 +153,13 @@ class SocialRepository:
                     id, user_id, team_id, provider, external_account_id, display_name, username,
                     avatar_url, access_token_encrypted, refresh_token_encrypted,
                     token_expires_at, scopes, metadata, status, last_error,
-                    created_at, updated_at, revoked_at
+                    created_at, updated_at, revoked_at, last_refreshed_at
                 )
                 VALUES (
                     :id, {owner_columns}, :provider, :external_account_id, :display_name, :username,
                     :avatar_url, :access_token_encrypted, :refresh_token_encrypted,
                     :token_expires_at, :scopes, CAST(:metadata AS jsonb), 'active', NULL,
-                    NOW(), NOW(), NULL
+                    NOW(), NOW(), NULL, NOW()
                 )
                 ON CONFLICT {conflict_target}
                 DO UPDATE SET
@@ -173,6 +176,8 @@ class SocialRepository:
                     status = 'active',
                     last_error = NULL,
                     revoked_at = NULL,
+                    last_refreshed_at = NOW(),
+                    api_data_purged_at = NULL,
                     updated_at = NOW()
                 RETURNING {_ACCOUNT_PUBLIC_COLUMNS}
                 """
@@ -360,6 +365,41 @@ class SocialRepository:
         return row is not None
 
     @staticmethod
+    async def revoke_account_by_id(
+        db: AsyncSession, account_id: str, *, reason: str
+    ) -> bool:
+        """Disconnect an account on the platform's word (its grant was revoked)."""
+        result = await db.execute(
+            text(
+                """
+                UPDATE social_accounts
+                SET status = 'revoked',
+                    revoked_at = NOW(),
+                    access_token_encrypted = '',
+                    refresh_token_encrypted = NULL,
+                    updated_at = NOW()
+                WHERE id = :id AND revoked_at IS NULL
+                RETURNING id
+                """
+            ),
+            {"id": account_id},
+        )
+        row = result.fetchone()
+        if row:
+            await db.execute(
+                text(
+                    """
+                    UPDATE social_posts
+                    SET status = 'cancelled', error_message = :reason, updated_at = NOW()
+                    WHERE social_account_id = :id AND status IN ('scheduled', 'queued')
+                    """
+                ),
+                {"id": account_id, "reason": reason},
+            )
+        await db.commit()
+        return row is not None
+
+    @staticmethod
     def serialize_account(row: Any) -> Dict[str, Any]:
         return {
             "id": row.id,
@@ -378,6 +418,8 @@ class SocialRepository:
             "created_at": _iso(row.created_at),
             "updated_at": _iso(row.updated_at),
             "revoked_at": _iso(row.revoked_at),
+            # When the channel profile was last read from the platform.
+            "last_refreshed_at": _iso(getattr(row, "last_refreshed_at", None)),
         }
 
     # ------------------------------------------------------------------
@@ -594,7 +636,14 @@ class SocialRepository:
         status: Optional[str] = None,
         limit: int = 100,
         team_id: Optional[str] = None,
+        starts_at: Optional[datetime] = None,
+        ends_at: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
+        """Posts newest first, or in calendar order when a window is given.
+
+        A post sits on the calendar at its scheduled time, else when it was
+        published, else when it was created (queued, failed).
+        """
         clauses = ["p.team_id = :team_id"] if team_id else ["p.user_id = :user_id", "p.team_id IS NULL"]
         params: Dict[str, Any] = {
             "user_id": user_id,
@@ -610,6 +659,16 @@ class SocialRepository:
         if status:
             clauses.append("p.status = :status")
             params["status"] = status
+        order = "p.created_at DESC"
+        if starts_at is not None or ends_at is not None:
+            when = _CALENDAR_TIME
+            if starts_at is not None:
+                clauses.append(f"{when} >= :starts_at")
+                params["starts_at"] = starts_at
+            if ends_at is not None:
+                clauses.append(f"{when} < :ends_at")
+                params["ends_at"] = ends_at
+            order = f"{when} ASC, p.created_at ASC"
         result = await db.execute(
             text(
                 f"""
@@ -617,7 +676,7 @@ class SocialRepository:
                 FROM social_posts p
                 LEFT JOIN social_accounts a ON a.id = p.social_account_id
                 WHERE {' AND '.join(clauses)}
-                ORDER BY p.created_at DESC
+                ORDER BY {order}
                 LIMIT :limit
                 """
             ),
@@ -777,6 +836,46 @@ class SocialRepository:
                 """
             ),
             {"id": post_id, "user_id": user_id, "team_id": team_id},
+        )
+        row = result.fetchone()
+        await db.commit()
+        return row is not None
+
+    @staticmethod
+    async def update_scheduled_post(
+        db: AsyncSession,
+        user_id: str,
+        post_id: str,
+        *,
+        fields: Dict[str, Any],
+        team_id: Optional[str] = None,
+    ) -> bool:
+        """Change a post that is still waiting for its time; ``False`` once it moved on.
+
+        Conditional on ``status = 'scheduled'``, so the dispatcher claiming it at
+        the same moment wins cleanly: the post goes out unchanged instead of half-edited.
+        """
+        allowed = {"scheduled_for", "title", "caption", "hashtags"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Cannot edit scheduled post columns: {sorted(unknown)}")
+        scope = "team_id = :team_id" if team_id else "user_id = :user_id AND team_id IS NULL"
+        params: Dict[str, Any] = {"id": post_id, "user_id": user_id, "team_id": team_id}
+        assignments = []
+        for column, value in fields.items():
+            params[column] = list(value or []) if column == "hashtags" else value
+            assignments.append(f"{column} = :{column}")
+        assignments.append("updated_at = NOW()")
+        result = await db.execute(
+            text(
+                f"""
+                UPDATE social_posts
+                SET {', '.join(assignments)}
+                WHERE id = :id AND {scope} AND status = 'scheduled'
+                RETURNING id
+                """
+            ),
+            params,
         )
         row = result.fetchone()
         await db.commit()
@@ -1198,7 +1297,9 @@ class SocialRepository:
                     AVG((p.metrics->>'views')::numeric) AS avg_views,
                     SUM((p.metrics->>'likes')::numeric) AS total_likes,
                     SUM((p.metrics->>'comments')::numeric) AS total_comments,
-                    SUM((p.metrics->>'shares')::numeric) AS total_shares
+                    SUM((p.metrics->>'shares')::numeric) AS total_shares,
+                    -- The stalest of these numbers: every one is at least this fresh.
+                    MIN(p.last_metrics_at) FILTER (WHERE p.metrics IS NOT NULL) AS last_refreshed_at
                 FROM social_posts p
                 WHERE {scope} AND p.status = 'published'
                 GROUP BY p.provider
@@ -1217,6 +1318,7 @@ class SocialRepository:
                 "total_likes": _to_float(row.total_likes),
                 "total_comments": _to_float(row.total_comments),
                 "total_shares": _to_float(row.total_shares),
+                "last_refreshed_at": _iso(row.last_refreshed_at),
             }
             for row in result.fetchall()
         ]
@@ -1231,7 +1333,9 @@ class SocialRepository:
         Snapshots hold cumulative counts, so each post's last snapshot of a day
         is compared with its previous day's; the first measured day counts
         everything gained since publishing. Differences are computed over the
-        full history before the window is applied.
+        full history before the window is applied. YouTube snapshots are only
+        kept for 30 days, so for a YouTube post published before that the
+        first kept snapshot is a baseline, not a day's gain.
         """
         scope = "p.team_id = :team_id" if team_id else "p.user_id = :user_id AND p.team_id IS NULL"
         result = await db.execute(
@@ -1239,19 +1343,22 @@ class SocialRepository:
                 f"""
                 WITH daily AS (
                     SELECT m.post_id, p.provider,
+                           (p.provider = 'youtube'
+                            AND COALESCE(p.published_at, p.created_at) < NOW() - INTERVAL '30 days') AS trimmed,
                            (m.captured_at AT TIME ZONE 'UTC')::date AS day,
                            MAX(m.views) AS views
                     FROM social_post_metrics m
                     JOIN social_posts p ON p.id = m.post_id
                     WHERE {scope} AND m.views IS NOT NULL
-                    GROUP BY m.post_id, p.provider, day
+                    GROUP BY m.post_id, p.provider, trimmed, day
                 ), deltas AS (
                     SELECT provider, day,
-                           GREATEST(
-                               views - COALESCE(LAG(views) OVER (PARTITION BY post_id ORDER BY day), 0),
-                               0
-                           ) AS new_views
+                           CASE
+                               WHEN trimmed AND LAG(views) OVER w IS NULL THEN 0
+                               ELSE GREATEST(views - COALESCE(LAG(views) OVER w, 0), 0)
+                           END AS new_views
                     FROM daily
+                    WINDOW w AS (PARTITION BY post_id ORDER BY day)
                 )
                 SELECT day, provider, SUM(new_views) AS views
                 FROM deltas

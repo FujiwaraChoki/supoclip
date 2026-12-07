@@ -163,7 +163,7 @@
     "choose": {
       "heading": "Qual você deve escolher?",
       "p1": "Escolha o SupoClip para uma biblioteca de podcasts, entrevistas, webinars ou VODs de transmissão que você queira reaproveitar com um pipeline personalizável. Ele junta descoberta de clipes, pontuação, legendas e enquadramento vertical, e deixa você inspecionar e ampliar o aplicativo.",
-      "p2": "Se o requisito essencial é cortar uma transmissão enquanto ela ainda está no ar e publicar os resultados automaticamente, avalie o fluxo ao vivo anunciado pelo supo.live. O fluxo do SupoClip para vídeo gravado não deve ser tratado como um substituto verificado dessas funções."
+      "p2": "Se o requisito essencial é cortar uma transmissão enquanto ela ainda está no ar, o SupoClip também faz isso no Creator e no Team: corta a parte mais recente de uma live do YouTube, da Twitch ou da Kick, ou continua cortando a cada 30 minutos até ela terminar. Compare com o fluxo ao vivo anunciado pelo supo.live antes de escolher."
     },
     "start": {
       "heading": "Comece a montar um fluxo de corte que você controla",
@@ -184,11 +184,11 @@
       },
       "1": {
         "question": "Auto-hospedar o SupoClip é grátis?",
-        "answer": "O SupoClip permite auto-hospedagem e forks para fins não comerciais, e criadores individuais podem auto-hospedá-lo para fazer clipes para os próprios canais monetizados. Empresas, agências, trabalho para clientes e hospedagem paga exigem autorização prévia por escrito da Shiori LLC. Rodá-lo ainda envolve hardware ou hospedagem, armazenamento, transcrição e qualquer uso pago de LLM. O SupoClip hospedado tem termos de serviço e preços próprios."
+        "answer": "O SupoClip permite auto-hospedagem e forks para fins não comerciais, e criadores individuais podem auto-hospedá-lo para fazer clipes para os próprios canais monetizados. Empresas, agências, trabalho para clientes e hospedagem paga exigem autorização prévia por escrito da Yves Computer Company LLC. Rodá-lo ainda envolve hardware ou hospedagem, armazenamento, transcrição e qualquer uso pago de LLM. O SupoClip hospedado tem termos de serviço e preços próprios."
       },
       "2": {
         "question": "O SupoClip substitui o corte de transmissões ao vivo e a publicação automática?",
-        "answer": "Esta comparação recomenda o SupoClip para vídeos gravados e VODs de transmissão. O supo.live anuncia corte durante transmissões ao vivo e publicações sociais agendadas; essas capacidades não são apresentadas aqui como equivalentes do SupoClip."
+        "answer": "Em grande parte, sim. O SupoClip corta vídeos gravados e VODs de transmissão em todos os planos e, no Creator e no Team, também corta lives do YouTube, da Twitch e da Kick enquanto estão no ar e agenda publicações nas contas conectadas. O supo.live também anuncia corte durante transmissões ao vivo e publicações agendadas; compare os detalhes que importam para você."
       }
     },
     "closing": "Explore o nosso <openSource>guia do cortador de vídeo de código aberto</openSource> ou leia a <comparison>comparação SupoClip versus OpusClip</comparison>."
@@ -330,7 +330,7 @@
     "faqs": {
       "0": {
         "question": "O SupoClip auto-hospedado é grátis?",
-        "answer": "O SupoClip permite auto-hospedagem e forks para fins não comerciais, e criadores individuais podem auto-hospedá-lo para fazer clipes para os próprios canais monetizados. Empresas, agências, trabalho para clientes e hospedagem paga exigem autorização prévia por escrito da Shiori LLC. Você ainda paga o próprio hardware ou servidor, e qualquer transcrição na nuvem ou uso de LLM que configurar. Uma instalação com Whisper e Ollama evita taxas de IA por pedido, mas precisa de computação local suficiente."
+        "answer": "O SupoClip permite auto-hospedagem e forks para fins não comerciais, e criadores individuais podem auto-hospedá-lo para fazer clipes para os próprios canais monetizados. Empresas, agências, trabalho para clientes e hospedagem paga exigem autorização prévia por escrito da Yves Computer Company LLC. Você ainda paga o próprio hardware ou servidor, e qualquer transcrição na nuvem ou uso de LLM que configurar. Uma instalação com Whisper e Ollama evita taxas de IA por pedido, mas precisa de computação local suficiente."
       },
       "1": {
         "question": "O SupoClip roda sem nenhum serviço de IA na nuvem?",

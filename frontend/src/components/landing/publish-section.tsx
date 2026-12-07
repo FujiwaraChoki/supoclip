@@ -80,8 +80,8 @@ function WeekCalendar() {
                       <div className="relative overflow-hidden rounded-lg" style={{ aspectRatio: "4/5" }}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={clip.poster} alt="" className={cn("size-full object-cover", soon && "grayscale")} />
-                        <span className="absolute left-1 top-1 flex size-5 items-center justify-center rounded-md bg-black/55 text-white backdrop-blur">
-                          <SocialProviderIcon provider={slot.provider} className="size-3" />
+                        <span className="absolute left-1 top-1 flex h-5 min-w-5 items-center justify-center rounded-md bg-black/55 px-1 text-[9px] text-white backdrop-blur">
+                          <SocialProviderIcon provider={slot.provider} href={null} className="size-3" />
                         </span>
                         {!soon && (
                           <span
@@ -140,7 +140,7 @@ export function PublishSection() {
             <ul className="mt-8 divide-y rounded-2xl border">
               {platforms.map(({ provider, live }) => (
                 <li key={provider} className="flex items-center gap-3 px-4 py-3">
-                  <SocialProviderIcon provider={provider} className={cn("size-[18px]", !live && "opacity-50")} />
+                  <SocialProviderIcon provider={provider} labelled className={cn("size-[18px]", !live && "opacity-50")} />
                   <span className={cn("flex-1 text-sm font-medium", !live && "text-muted-foreground")}>
                     {t(`platforms.${provider}`)}
                   </span>

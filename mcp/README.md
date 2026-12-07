@@ -331,7 +331,7 @@ Pass the `job_id` to `supoclip_wait_for_task` as `clip_job_id` to wait for it.
 
 ## License
 
-[SupoClip Noncommercial Source License](LICENSE), issued by Shiori LLC. Individual creators may self-host for their own monetized channels; other commercial use, including by companies and agencies, requires prior written permission.
+[SupoClip Noncommercial Source License](LICENSE), issued by Yves Computer Company LLC. Individual creators may self-host for their own monetized channels; other commercial use, including by companies and agencies, requires prior written permission.
 
 Based on SupoClip. [Original repository](https://github.com/FujiwaraChoki/supoclip) · [Official website](https://www.supoclip.com/)
 
@@ -359,6 +359,17 @@ second and third hour of a stream: `start_seconds=3600, end_seconds=10800`.
   Only the part is downloaded and processed, and only its minutes are charged.
 - Highlights only. Clip timestamps stay on the full video's timeline.
 - An invalid part fails with `INVALID_SOURCE_RANGE`.
+
+### Live streams (Creator plan)
+
+A link to a stream that is live right now (a Twitch or Kick channel, a YouTube
+live or `youtube.com/@channel/live`) fails with `LIVE_STREAM_DETECTED` until you
+say what to clip:
+
+- `live_minutes=30` clips the newest 30 minutes (1-360).
+- `keep_clipping=true` keeps clipping until the stream ends: a new task every 30
+  minutes, each charged only for its new minutes. The result has `live_session_id`.
+- Without the Creator plan this fails with `LIVE_REQUIRES_CREATOR`.
 
 ## Tests
 

@@ -15,5 +15,14 @@
   },
   "lastUpdated": "Última actualización:",
   "timezone": "(Zúrich)",
-  "back": "Volver a SupoClip"
+  "back": "Volver a SupoClip",
+  "maintenance": {
+    "heading": "Mantenimiento programado",
+    "scheduled": "Programado",
+    "inProgress": "En curso",
+    "bannerLabel": "Mantenimiento programado",
+    "scheduledFor": "Mantenimiento programado: {range} (hora de Zúrich)",
+    "activeUntil": "Mantenimiento en curso hasta las {time} (hora de Zúrich)",
+    "viewStatus": "Ver página de estado"
+  }
 }

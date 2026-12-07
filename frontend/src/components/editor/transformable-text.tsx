@@ -1,9 +1,10 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { clamp, textTransform, uid, type CaptionTransform, type EditDocument, type TextLayer } from "@/lib/editor/document";
 import type { TextBounds, TextEditorLayout } from "@/lib/editor/render";
 import { keepTextInFrame, resizeTextScale, TEXT_CORNERS, type TextCorner } from "@/lib/editor/text-transform";
+import { isFxTemplate } from "@/lib/fx/core/types";
 import { InlineText } from "./inline-text";
 
 export function TransformableText({ doc, layer, captionId, rowShift = 0, label, value, buttonLabel, bounds, width, height, frame, measure, pause, update, onDraft, editorLayout, formatValue, onCommit }: {
@@ -72,7 +73,22 @@ export function TransformableText({ doc, layer, captionId, rowShift = 0, label, 
     transform = keepTextInFrame(transform, nextBounds, width, height);
     update(current => withTransform(current), start.group);
   };
-  const scale = frame.current ? frame.current.getBoundingClientRect().width / width : 0.3;
+  const [frameWidth, setFrameWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const measureFrame = () => {
+      const next = el.getBoundingClientRect().width;
+      if (next > 0) setFrameWidth(next);
+    };
+    measureFrame();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureFrame);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [frame]);
+  const scale = frameWidth ? frameWidth / width : (frame.current ? frame.current.getBoundingClientRect().width / width : 0.3);
+  const fxCaptionEdit = layer === "captions" && isFxTemplate(doc.captions.template);
   return <div role="group" aria-label={`${t("preview.region")}: ${label}`} className="group pointer-events-none absolute rounded-sm ring-1 ring-transparent hover:ring-sky-400 focus-within:ring-sky-400"
     style={{ left: `${bounds.x / width * 100}%`, top: `${bounds.y / height * 100}%`, width: `${bounds.width / width * 100}%`, height: `${bounds.height / height * 100}%` }}>
     <InlineText value={value} label={label} buttonLabel={buttonLabel} multiline maxLength={layer === "hook" ? 200 : 960}
@@ -82,7 +98,15 @@ export function TransformableText({ doc, layer, captionId, rowShift = 0, label, 
       onEditing={setEditing}
       onDraft={onDraft}
       formatValue={formatValue}
-      editorStyle={editorLayout ? {
+      editorStyle={fxCaptionEdit ? {
+        color: doc.captions.color,
+        WebkitTextFillColor: doc.captions.color,
+        backgroundColor: "rgba(12, 10, 9, 0.82)",
+        caretColor: doc.captions.accent,
+        borderColor: "rgba(56, 189, 248, 0.8)",
+        padding: "2px 6px",
+        borderRadius: "6px",
+      } : editorLayout ? {
         color: "transparent", WebkitTextFillColor: "transparent", caretColor: editorLayout.caretColor ?? doc.captions.color, textShadow: "none", borderColor: "transparent", boxShadow: "none",
         ...(editorLayout.fontFamily ? { fontFamily: `"${editorLayout.fontFamily}", sans-serif`, textTransform: "none" as const } : {}),
         fontSize: editorLayout.fontSize * scale, lineHeight: `${editorLayout.lineHeight * scale}px`,

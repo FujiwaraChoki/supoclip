@@ -8,9 +8,12 @@ and download a new range only when the cut extends past what is stored.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import inspect
 import json
 import logging
+import os
 import shutil
 import subprocess
 import time
@@ -1085,6 +1088,8 @@ def download_range_audio(
     from .source_range import cut_audio_range
 
     runtime = get_config()
+    if getattr(source_range, "live", False):
+        return _download_live_range_audio(url, video_id, source_range, dest, task_id=task_id, budget=budget)
     directory = cache_dir_for(video_id, runtime)
     with _cache_lock(directory):
         _restore_remote_cache(video_id, directory)
@@ -1119,6 +1124,44 @@ def download_range_audio(
         )
     full_audio = download_audio_for_job(url, video_id, task_id=task_id, budget=budget)
     return cut_audio_range(full_audio, dest, source_range)
+
+
+LIVE_PART_UNAVAILABLE = (
+    "We couldn't read that part of the live stream. The stream may not let viewers rewind that far. "
+    "Try a shorter part, or clip the video once the stream ends."
+)
+
+
+def _download_live_range_audio(
+    url: str, video_id: str, source_range, dest: Path, *,
+    task_id: Optional[str], budget: Optional[ByteBudget],
+) -> Path:
+    """Audio of a part of a live stream, from its DVR while it is still live.
+
+    Nothing cached can cover a stream that is still growing, and a full-length
+    download of a live video would never end, so neither is tried. A stream that
+    has ended by now reads the same part from the finished video.
+    """
+    from .source_range import cut_audio_range
+
+    stem = dest.parent / "live-audio-section"
+    try:
+        section, media_start, media_end = download_audio_section(
+            url, video_id, float(source_range.start), float(source_range.end), stem,
+            task_id=task_id, budget=budget, live=True,
+        )
+    except DownloadBudgetExceeded:
+        raise
+    except Exception as exc:
+        logger.warning("Live audio part unavailable for %s: %s", video_id, public_download_error(exc))
+        raise YouTubeDownloadError(LIVE_PART_UNAVAILABLE) from exc
+    try:
+        if (media_start > source_range.start + COVERAGE_TOLERANCE_SECONDS
+                or media_end < source_range.end - 5.0):
+            raise YouTubeDownloadError(LIVE_PART_UNAVAILABLE)
+        return cut_audio_range(section, dest, source_range, offset=media_start)
+    finally:
+        section.unlink(missing_ok=True)
 
 
 def preserve_geo_restriction(
@@ -1229,13 +1272,29 @@ def assemble_timeline(
             save_time_map(dest, time_map)
             return time_map
     try:
-        for index, (piece, slice_start, slice_end) in enumerate(slices):
-            piece_path = dest.parent / f"slice-{index}.mkv"
-            trimmed.append(piece_path)
-            offset = max(0.0, slice_start - piece.start)
-            duration = slice_end - slice_start
-            _trim_local(piece.path, piece_path, offset, duration)
-            bounds.append((slice_start, slice_end))
+        trim_jobs = [
+            (
+                piece.path,
+                dest.parent / f"slice-{index}.mkv",
+                max(0.0, slice_start - piece.start),
+                slice_end - slice_start,
+            )
+            for index, (piece, slice_start, slice_end) in enumerate(slices)
+        ]
+        trimmed = [job[1] for job in trim_jobs]
+        bounds = [(slice_start, slice_end) for _, slice_start, slice_end in slices]
+        workers = min(4, max(1, os.cpu_count() or 2), len(trim_jobs))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [
+                    pool.submit(_trim_local, src, out, offset, dur)
+                    for src, out, offset, dur in trim_jobs
+                ]
+                for future in futures:
+                    future.result()
+        else:
+            for src, out, offset, dur in trim_jobs:
+                _trim_local(src, out, offset, dur)
         _concat_local(trimmed, dest, durations=[end - start for start, end in bounds])
     finally:
         for path in trimmed:
@@ -1245,7 +1304,17 @@ def assemble_timeline(
     return time_map
 
 
+def _trim_video_settings() -> tuple[str, str]:
+    try:
+        from .media.common import INTERMEDIATE_CRF, INTERMEDIATE_VIDEO_PRESET
+        return INTERMEDIATE_VIDEO_PRESET, str(INTERMEDIATE_CRF)
+    except Exception:
+        preset = os.getenv("INTERMEDIATE_VIDEO_PRESET", "ultrafast").strip() or "ultrafast"
+        return preset, "16"
+
+
 def _trim_local(source: Path, dest: Path, offset: float, duration: float) -> None:
+    preset, crf = _trim_video_settings()
     command = [
         "ffmpeg", "-y", "-nostdin",
         "-ss", f"{offset:.3f}", "-i", str(source),
@@ -1253,7 +1322,7 @@ def _trim_local(source: Path, dest: Path, offset: float, duration: float) -> Non
         # Stream copy seeks to keyframes, extending cuts and shifting every
         # later span away from the transcript's original-source timestamps.
         "-map", "0:v:0", "-map", "0:a:0",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2",
+        "-c:v", "libx264", "-preset", preset, "-crf", crf, "-threads", "2",
         # Encode AAC only once after joining. Per-piece AAC priming otherwise
         # becomes audible padding and shifts later transcript spans.
         "-c:a", "pcm_s16le", "-ar", "48000",
@@ -1301,14 +1370,25 @@ def _work_dir(video_id: str, task_id: Optional[str]) -> Path:
 
 def _cache_section_gap(
     url: str, video_id: str, start: float, end: float, directory: Path,
-    manifest: dict, task_id: Optional[str], budget: ByteBudget,
+    manifest: dict, task_id: Optional[str], budget: ByteBudget, live: bool = False,
+    section_cache: Optional[dict] = None,
 ) -> None:
     """Publish each completed window before asking the proxy for the next."""
+    accepts_cache = (
+        section_cache is not None
+        and "section_cache" in inspect.signature(download_section_file).parameters
+    )
     while start < end - COVERAGE_TOLERANCE_SECONDS:
         window_end = min(start + SECTION_WINDOW_SECONDS, end)
         target = directory / _range_filename(start, window_end)
+        extra_kwargs = {}
+        if live:
+            extra_kwargs["live"] = True
+        if accepts_cache:
+            extra_kwargs["section_cache"] = section_cache
         _, media_start, media_end = download_section_file(
             url, video_id, start, window_end, target, task_id=task_id, budget=budget,
+            **extra_kwargs,
         )
         if (media_start > start + COVERAGE_TOLERANCE_SECONDS
                 or media_end < window_end - COVERAGE_TOLERANCE_SECONDS):
@@ -1336,13 +1416,16 @@ def materialize_clip_source(
     duration: Optional[float] = None,
     audio_path: Optional[Path] = None,
     quality: Optional[str] = None,
+    live: bool = False,
 ) -> Path:
     """Build a render file that covers the selected segments.
 
     A cached full download at or above ``quality`` is returned unchanged
     (original timestamps). Sections are always fetched at the global cap.
     Otherwise only missing padded ranges are fetched, then assembled into a
-    local timeline with a ``.timeline.json`` sidecar.
+    local timeline with a ``.timeline.json`` sidecar. ``live``: sections of a
+    stream that is still live (read from its DVR, without a proxy if none is set).
+    Their seconds are the stream's own, so they stay valid once it ends.
     """
     runtime = get_config()
     counter = budget or ByteBudget(runtime.youtube_download_max_bytes)
@@ -1368,13 +1451,17 @@ def materialize_clip_source(
         pieces = _pieces(directory, manifest)
         gaps = missing_intervals([(piece.start, piece.end) for piece in pieces], needed)
 
-        if gaps and not proxy_configured(runtime):
+        if gaps and not proxy_configured(runtime) and not live:
             raise PartialDownloadUnavailable("Section download requires YOUTUBE_PROXY_URL")
 
         # Recheck and fill gaps under the same lock so a waiting job reuses
         # completed files instead of writing to another job's native parts.
+        section_cache: dict = {}
         for gap_start, gap_end in gaps:
-            _cache_section_gap(url, video_id, gap_start, gap_end, directory, manifest, task_id, counter)
+            _cache_section_gap(
+                url, video_id, gap_start, gap_end, directory, manifest, task_id, counter, live,
+                section_cache=section_cache,
+            )
 
     with _cache_lock(directory):
         manifest = _load_manifest(directory, video_id)

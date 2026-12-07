@@ -74,6 +74,20 @@ def test_clip_selection_prompts_never_ask_for_broll():
     assert "b-roll" not in build_transcript_system_prompt("auto").lower()
 
 
+def test_short_source_prompt_prefers_a_usable_spoken_moment_and_a_grounded_title():
+    transcript = "[00:02 - 00:20] The shortcut saved us a full hour."
+    prompt = build_transcript_analysis_prompt(
+        transcript, clip_length="medium", short_speech_bounds=(2, 20),
+    )
+
+    assert "source is already a short clip" in prompt
+    assert "Choose 1-2 segments total" in prompt
+    assert "full spoken range (00:02 to 00:20)" in prompt
+    assert "grounded hook_title" in prompt
+    assert "shorter than 18 seconds or longer than 60 seconds" in prompt
+    assert "must contain a full setup and payoff" not in prompt
+
+
 def test_ollama_llm_builds_native_ollama_model():
     runtime_config = SimpleNamespace(
         llm="ollama:gpt-oss:20b",
@@ -111,6 +125,40 @@ def test_transcript_span_helpers_repair_near_miss_durations():
     assert _extract_transcript_text(spans, 10, 36) == "Short highlight Payoff"
     assert _choose_repaired_bounds(spans, 10, 24) == (10, 36)
     assert _choose_repaired_bounds(spans, 0, 80) == (0, 36)
+
+
+def test_an_over_long_pick_is_shortened_to_a_line_that_ends_a_sentence():
+    spans = _parse_transcript_spans(
+        "\n".join(
+            [
+                "[00:00 - 00:12] The setup opens here and it is a full sentence.",
+                "[00:12 - 00:27] Then the claim is made and it lands right here.",
+                "[00:27 - 00:38] That is the proof of it.",
+                "[00:38 - 00:49] And the next thought starts but is still going when",
+                "[00:49 - 01:05] the count ran out, and it ends far too late.",
+                "[01:05 - 01:20] Something else entirely.",
+            ]
+        )
+    )
+
+    # start + 50s allows the line ending at 00:49, which stops inside a sentence.
+    assert _choose_repaired_bounds(spans, 0, 80) == (0, 38)
+
+
+def test_an_over_long_pick_keeps_its_length_when_only_an_early_line_ends_a_sentence():
+    spans = _parse_transcript_spans(
+        "\n".join(
+            [
+                "[00:00 - 00:16] One short sentence.",
+                "[00:16 - 00:33] then a very long thought that keeps on going without",
+                "[00:33 - 00:47] ever reaching its end before the clip must stop and",
+                "[00:47 - 01:30] it carries on for a long while after that.",
+            ]
+        )
+    )
+
+    # The sentence end at 00:16 is under the ideal minimum: the pick is not cut down to it.
+    assert _choose_repaired_bounds(spans, 0, 90) == (0, 47)
 
 
 def test_transcript_segment_normalizes_percent_relevance_score():

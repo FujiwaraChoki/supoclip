@@ -31,7 +31,7 @@ export function TikTokPublishingArticle({ post }: { post: BlogPost }) {
         <div className="not-prose flex flex-wrap items-center gap-4 rounded-xl border bg-muted/30 p-5">
           <span className="inline-flex items-center gap-2 font-semibold"><SocialProviderIcon provider="tiktok" className="size-6" />TikTok</span>
           <span aria-hidden="true" className="text-muted-foreground">+</span>
-          <span className="inline-flex items-center gap-2 font-semibold"><SocialProviderIcon provider="youtube" className="size-6" />YouTube</span>
+          <span className="inline-flex items-center gap-2 font-semibold"><SocialProviderIcon provider="youtube" className="size-6" labelled />YouTube</span>
         </div>
         <p>
           Keep using SupoClip to find moments, edit captions, and review your clips. When a clip is

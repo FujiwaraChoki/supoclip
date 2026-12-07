@@ -94,6 +94,8 @@
     "connectedNotice": "{label} verbunden.",
     "connectedAs": "{label} verbunden als {account}.",
     "disconnectConfirm": "{account} trennen? Geplante Beiträge dafür werden abgebrochen.",
+    "disconnectConfirmYoutube": "{account} trennen? Geplante Beiträge dafür werden abgesagt, und SupoClip löscht, was es von YouTube zu diesem Kanal gespeichert hat: Name und Bild, die Links zu deinen Shorts und ihre Statistiken. Deine Videos auf YouTube bleiben unverändert.",
+    "channelUpdated": "Kanaldaten aktualisiert {ago}",
     "disconnectError": "Konto konnte nicht getrennt werden",
     "connectHeading": "Konto verbinden",
     "connect": "Verbinden",
@@ -129,5 +131,6 @@
   "privacyLoadFailed": "Veröffentlichungsoptionen konnten nicht geladen werden. Bitte aktualisieren.",
   "tiktokPublicUnavailable": "Öffentlich ist für dieses TikTok-Konto nicht verfügbar. Prüfe die Datenschutzeinstellungen in TikTok und aktualisiere die Optionen.",
   "tiktokPrivateAccountRequired": "TikTok hat die App von SupoClip noch nicht freigegeben und akzeptiert daher nur private Beiträge von privaten Konten. Aktiviere vor dem Veröffentlichen in TikTok Einstellungen und Datenschutz → Datenschutz → Privates Konto.",
-  "tiktokPaused": "Das Veröffentlichen auf TikTok ist pausiert, während wir ein Problem mit TikTok beheben. Deine anderen Plattformen funktionieren wie gewohnt."
+  "tiktokPaused": "Das Veröffentlichen auf TikTok ist pausiert, während wir ein Problem mit TikTok beheben. Deine anderen Plattformen funktionieren wie gewohnt.",
+  "unappliedEditsWarning": "Dieser Clip enthält Änderungen im Editor, die noch nicht im Clip gespeichert wurden. <link>Speichere den Clip zuerst im Editor</link>, um deine Bearbeitungen zu veröffentlichen."
 }

@@ -15,5 +15,14 @@
   },
   "lastUpdated": "Zuletzt aktualisiert:",
   "timezone": "(Zürich)",
-  "back": "Zurück zu SupoClip"
+  "back": "Zurück zu SupoClip",
+  "maintenance": {
+    "heading": "Geplante Wartung",
+    "scheduled": "Geplant",
+    "inProgress": "Läuft",
+    "bannerLabel": "Geplante Wartung",
+    "scheduledFor": "Geplante Wartung: {range} (Zürcher Zeit)",
+    "activeUntil": "Wartung läuft bis {time} (Zürcher Zeit)",
+    "viewStatus": "Statusseite ansehen"
+  }
 }

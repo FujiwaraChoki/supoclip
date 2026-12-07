@@ -163,22 +163,22 @@ export function Timeline({
       box.scrollLeft = Math.max(0, x - box.clientWidth / 3);
   }, [playhead, total, zoom]);
 
-  const setRange = (start: number, end: number) =>
+  const setEdge = (edge: "start" | "end", value: number) => {
+    if (!Number.isFinite(value)) return;
     update(
       (d) => ({
         ...d,
         segments: d.segments.map((s) =>
-          s.id === active.id
-            ? {
-                ...s,
-                start: clamp(start, 0, end - MIN_SEGMENT),
-                end: clamp(end, start + MIN_SEGMENT, asset.duration),
-              }
-            : s,
+          s.id !== active.id
+            ? s
+            : edge === "start"
+              ? { ...s, start: clamp(value, 0, Math.max(0, s.end - MIN_SEGMENT)) }
+              : { ...s, end: clamp(value, Math.min(asset.duration, s.start + MIN_SEGMENT), asset.duration) },
         ),
       }),
       "trim",
     );
+  };
   const move = (direction: number) => {
     const target = index + direction;
     if (target < 0 || target >= doc.segments.length) return;
@@ -194,31 +194,55 @@ export function Timeline({
   // Scrub: press on the ruler or empty track space and drag.
   const scrub = useRef(false);
   const startScrub = (e: React.PointerEvent) => {
-    if (e.target !== e.currentTarget) return;
+    if (e.target !== e.currentTarget || e.button !== 0) return;
     scrub.current = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     seekOut(at(e.clientX));
   };
   const moveScrub = (e: React.PointerEvent) => {
-    if (scrub.current) seekOut(at(e.clientX));
+    if (!scrub.current) return;
+    if (!(e.buttons & 1)) {
+      scrub.current = false;
+      return;
+    }
+    seekOut(at(e.clientX));
   };
   const endScrub = () => {
     scrub.current = false;
   };
-  const scrubbing = { onPointerDown: startScrub, onPointerMove: moveScrub, onPointerUp: endScrub, onPointerCancel: endScrub };
+  const scrubbing = {
+    onPointerDown: startScrub,
+    onPointerMove: moveScrub,
+    onPointerUp: endScrub,
+    onPointerCancel: endScrub,
+    onLostPointerCapture: endScrub,
+  };
 
   // Trim a clip by dragging its edge; the clips after it ripple.
-  const trim = useRef<{ id: string; edge: "start" | "end"; x: number; start: number; end: number; scale: number } | null>(null);
+  const trim = useRef<{ id: string; edge: "start" | "end"; x: number; start: number; end: number; scale: number; group: string } | null>(null);
   const beginTrim = (e: React.PointerEvent, segmentIndex: number, edge: "start" | "end") => {
+    if (e.button !== 0) return;
     e.stopPropagation();
     const segment = doc.segments[segmentIndex];
     select(segmentIndex);
-    trim.current = { id: segment.id, edge, x: e.clientX, start: segment.start, end: segment.end, scale: secondsPerPixel() };
+    trim.current = {
+      id: segment.id,
+      edge,
+      x: e.clientX,
+      start: segment.start,
+      end: segment.end,
+      scale: secondsPerPixel(),
+      group: `gesture:${uid()}`,
+    };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
   const moveTrim = (e: React.PointerEvent) => {
     const d = trim.current;
     if (!d) return;
+    if (!(e.buttons & 1)) {
+      trim.current = null;
+      return;
+    }
     const delta = (e.clientX - d.x) * d.scale;
     update(
       (current) => ({
@@ -227,11 +251,11 @@ export function Timeline({
           s.id !== d.id
             ? s
             : d.edge === "start"
-              ? { ...s, start: clamp(d.start + delta, 0, d.end - MIN_SEGMENT) }
-              : { ...s, end: clamp(d.end + delta, d.start + MIN_SEGMENT, asset.duration) },
+              ? { ...s, start: clamp(d.start + delta, 0, Math.max(0, d.end - MIN_SEGMENT)) }
+              : { ...s, end: clamp(d.end + delta, Math.min(asset.duration, d.start + MIN_SEGMENT), asset.duration) },
         ),
       }),
-      "trim",
+      d.group,
     );
   };
 
@@ -275,8 +299,14 @@ export function Timeline({
           className="hover:text-destructive"
           disabled={doc.segments.length === 1}
           onClick={() => {
+            const remaining = doc.segments.filter((s) => s.id !== active.id);
+            const nextIndex = Math.max(0, Math.min(index - 1, remaining.length - 1));
+            const nextSegment = remaining[nextIndex];
             update((d) => ({ ...d, segments: d.segments.filter((s) => s.id !== active.id) }));
-            select(Math.max(0, index - 1));
+            select(nextIndex);
+            if (nextSegment && (currentTime < nextSegment.start || currentTime > nextSegment.end)) {
+              seek(nextSegment.start);
+            }
           }}
         >
           <Trash2 />
@@ -317,11 +347,10 @@ export function Timeline({
               max={edge === "in" ? active.end - MIN_SEGMENT : asset.duration}
               step="0.01"
               value={Number((edge === "in" ? active.start : active.end).toFixed(2))}
-              onChange={(e) =>
-                edge === "in"
-                  ? setRange(Number(e.target.value), active.end)
-                  : setRange(active.start, Number(e.target.value))
-              }
+              onChange={(e) => {
+                if (e.target.value === "") return;
+                setEdge(edge === "in" ? "start" : "end", Number(e.target.value));
+              }}
             />
           </label>
         ))}
@@ -330,7 +359,7 @@ export function Timeline({
           shortcut="I"
           size="sm"
           className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-          onClick={() => setRange(clamp(currentTime, 0, active.end - MIN_SEGMENT), active.end)}
+          onClick={() => setEdge("start", clamp(currentTime, 0, Math.max(0, active.end - MIN_SEGMENT)))}
         >
           {t("timeline.setIn")}
         </ToolButton>
@@ -339,7 +368,7 @@ export function Timeline({
           shortcut="O"
           size="sm"
           className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-          onClick={() => setRange(active.start, clamp(currentTime, active.start + MIN_SEGMENT, asset.duration))}
+          onClick={() => setEdge("end", clamp(currentTime, Math.min(asset.duration, active.start + MIN_SEGMENT), asset.duration))}
         >
           {t("timeline.setOut")}
         </ToolButton>
@@ -489,7 +518,7 @@ export function Timeline({
                       }
                     }}
                   >
-                    <Filmstrip url={`${endpoint}/media/thumbnails.jpg`} start={item.segment.start} end={item.segment.end} duration={asset.duration} />
+                    <Filmstrip url={`${endpoint}/media/thumbnails.jpg${asset.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""}`} start={item.segment.start} end={item.segment.end} duration={asset.duration} />
                     <span className="pointer-events-none absolute bottom-1 left-2.5 max-w-[calc(100%-1.25rem)] truncate rounded bg-black/55 px-1.5 py-px text-[10px] font-medium text-white backdrop-blur-sm">
                       {t("timeline.segment", { n: item.index + 1 })}
                     </span>
@@ -498,7 +527,7 @@ export function Timeline({
                         key={edge}
                         aria-hidden
                         className={cn(
-                          "group/handle absolute inset-y-0 z-10 flex w-2.5 cursor-ew-resize items-center justify-center opacity-0 transition-opacity hover:opacity-100",
+                          "group/handle absolute inset-y-0 z-10 flex w-2.5 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity hover:opacity-100",
                           edge === "start" ? "left-0 rounded-l-lg" : "right-0 rounded-r-lg",
                           "bg-foreground",
                           selected && "opacity-100",
@@ -507,6 +536,7 @@ export function Timeline({
                         onPointerMove={moveTrim}
                         onPointerUp={() => (trim.current = null)}
                         onPointerCancel={() => (trim.current = null)}
+                        onLostPointerCapture={() => (trim.current = null)}
                       >
                         <span className="h-4 w-0.5 rounded-full bg-background/80" />
                       </span>

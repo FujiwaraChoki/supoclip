@@ -65,6 +65,10 @@
   "signInBody": "Você precisa entrar para ver suas gerações.",
   "signIn": "Entrar",
   "loadError": "Falha ao carregar as tarefas",
+  "loadMore": "Carregar mais",
+  "loadingMore": "Carregando…",
+  "showing": "Mostrando {shown} de {total}",
+  "loadMoreError": "Não foi possível carregar mais gerações. Tente novamente.",
   "refreshError": "A ação em lote terminou, mas a lista não pôde ser atualizada.",
   "cancel": {
     "empty": "Não há gerações ativas na seleção para cancelar.",

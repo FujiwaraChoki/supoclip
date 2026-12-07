@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
-import { editDuration, timecode, type AIEditUsage, type EditDocument } from "@/lib/editor/document";
+import { editDuration, remapCaptionTransforms, timecode, type AIEditUsage, type EditDocument } from "@/lib/editor/document";
 import { trackEvent } from "@/lib/analytics";
 import { ApiRequestError } from "@/lib/api-error";
 import { cn } from "@/lib/utils";
@@ -77,6 +77,7 @@ export function AIPrompt({ endpoint, basis, initialUsage, doc, playhead, update,
   useEffect(() => {
     const focus = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") {
+        if (document.querySelector("[role=dialog]")) return;
         event.preventDefault();
         input.current?.focus();
       }
@@ -98,13 +99,21 @@ export function AIPrompt({ endpoint, basis, initialUsage, doc, playhead, update,
   const apply = useCallback(
     (next: EditDocument, expected?: string) => {
       let accepted = false;
+      let appliedKey: string | null = null;
       update((current) => {
-        if (expected !== undefined && JSON.stringify(current) !== expected) return current;
+        const currentKey = JSON.stringify(current);
+        if (expected !== undefined && currentKey !== expected) return current;
         accepted = true;
+        const effective =
+          next.words !== current.words || next.captions.wordsPerLine !== current.captions.wordsPerLine
+            ? remapCaptionTransforms(current, next)
+            : next;
+        const effectiveKey = JSON.stringify(effective);
+        appliedKey = effectiveKey !== currentKey ? effectiveKey : null;
         return next;
       });
       if (accepted) {
-        setApplied(JSON.stringify(next));
+        setApplied(appliedKey);
         setPending(null);
       } else setPending(next);
     },
@@ -182,6 +191,7 @@ export function AIPrompt({ endpoint, basis, initialUsage, doc, playhead, update,
   return (
     <div className="px-3 pb-3 sm:px-4">
       <form
+        data-tour="editor-ai"
         className="flex items-center gap-2 rounded-xl bg-stone-100 p-1 pl-3.5 transition-shadow focus-within:ring-2 focus-within:ring-ring/25 dark:bg-stone-900"
         onSubmit={(e) => {
           e.preventDefault();

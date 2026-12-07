@@ -1,9 +1,9 @@
 {
   "metadata": {
-    "title": "SupoClip – AI Video Clipper Open Source untuk Shorts",
-    "description": "Ubah video panjang serta VOD Twitch atau Kick jadi YouTube Shorts, TikTok, dan Reels ber-caption dengan AI clipping open source, skor viral, dan crop 9:16 yang mengikuti wajah.",
-    "openGraphDescription": "Ubah video panjang serta VOD Twitch atau Kick jadi YouTube Shorts, TikTok, dan Reels ber-caption dengan AI clipping open source.",
-    "twitterDescription": "AI clipping open source, skor viral, caption, dan crop vertikal yang mengikuti wajah.",
+    "title": "SupoClip – Ubah Video Panjang Jadi Shorts & TikTok Bersubtitle",
+    "description": "Tempel tautan YouTube, Twitch, atau Kick, atau unggah video Anda. SupoClip memotong klip vertikal 9:16 yang mengikuti pembicara, subtitle kata per kata, dan tanpa watermark. Klip pertama gratis.",
+    "openGraphDescription": "Ubah video panjang YouTube, VOD Twitch/Kick, dan file unggahan jadi klip 9:16 bersubtitle tanpa watermark. Klip pertama gratis, atau host sendiri dengan Docker.",
+    "twitterDescription": "Ubah video panjang jadi Shorts dan TikTok 9:16 bersubtitle tanpa watermark. Klip pertama gratis, atau host sendiri dengan Docker.",
     "keywords": {
       "clipper": "alat clip video AI",
       "openSource": "video clipper open source",
@@ -24,18 +24,18 @@
     }
   },
   "community": {
-    "eyebrow": "SupoClip di Discord",
-    "title": "Bikin klip lebih bagus bersama.",
-    "body": "Minta pendapat tentang hasil editmu, bertukar tips, dan beri tahu kami cara membuat SupoClip lebih baik.",
-    "join": "Gabung di Discord",
+    "eyebrow": "Discord SupoClip",
+    "title": "Tempat kumpul kreator SupoClip",
+    "body": "Bagikan klip untuk masukan jujur, lihat gaya subtitle dan hook kreator lain, atau sampaikan langsung ke tim fitur apa yang harus kami bangun berikutnya.",
+    "join": "Gabung ke Discord",
     "activities": {
-      "showcase": "Bagikan klip dan dapatkan masukan",
-      "tips": "Bertukar tips penyuntingan",
-      "ideas": "Pilih ide fitur favoritmu"
+      "showcase": "Kirim klip dan dapatkan masukan jujur",
+      "tips": "Tukar gaya subtitle dan alur kerja",
+      "ideas": "Usulkan fitur langsung ke tim"
     }
   },
   "footer": {
-    "tagline": "AI video clipper open source. Pakai aplikasi yang di-host atau jalankan di infrastrukturmu sendiri.",
+    "tagline": "Ubah video panjang dan VOD jadi klip vertikal siap unggah. Pakai versi host atau jalankan sendiri dengan Docker.",
     "licenseNotice": "Kreator perorangan boleh host sendiri dan memonetisasi secara gratis. Perusahaan, agensi, dan hosting berbayar memerlukan <license>izin tertulis</license>.",
     "github": "GitHub",
     "ios": "Aplikasi iOS",
@@ -46,13 +46,23 @@
       "product": "Produk"
     },
     "columnLinks": "Tautan {heading}",
-    "operator": "Produk dari {company}."
+    "operator": "SupoClip dioperasikan oleh {company}."
   },
   "creator": {
     "codeLead": "Kode",
     "codeTail": "diterapkan: diskon 20% untuk 3 bulan pertama.",
     "start": "Mulai buat clip",
     "dismiss": "Tutup"
+  },
+  "sale": {
+    "pill": "Black Friday: diskon {percent}% untuk Pro dan Creator hingga {date}",
+    "badge": "Diskon {percent}%",
+    "noteYearly": "Diskon {percent}% untuk tahun pertama, lalu ${price}/thn",
+    "headline": "Diskon {percent}% untuk Pro dan Creator",
+    "note": "Black Friday, hingga {date}. Lihat harga",
+    "dismiss": "Tutup",
+    "badgeYearly": "Diskon {percent}% tahunan",
+    "noteMonthly": "Diskon {percent}% untuk {months} bulan pertama, lalu ${price}/bln"
   },
   "related": {
     "continueExploring": "Lanjut jelajahi",
@@ -97,6 +107,18 @@
       "title": "Host sendiri SupoClip dengan Docker Compose",
       "description": "Kebutuhan, variabel environment, boot pertama, penyiapan yang sepenuhnya lokal, dan pemeriksaan produksi."
     },
+    "blog_supoclip_vs_opusclip_klap_vizard": {
+      "eyebrow": "Comparison",
+      "title": "SupoClip vs OpusClip vs Klap vs Vizard",
+      "label": "SupoClip vs OpusClip, Klap, Vizard",
+      "description": "Free plans, price per hour or clip, exports and publishing across four AI clippers."
+    },
+    "blog_free_opusclip_alternatives": {
+      "eyebrow": "Comparison",
+      "title": "Best free OpusClip alternatives",
+      "label": "Free OpusClip alternatives",
+      "description": "What the free tiers of hosted clippers include, and open-source tools with no watermark."
+    },
     "blog_supoclip_vs_opusclip": {
       "label": "SupoClip vs OpusClip",
       "eyebrow": "Perbandingan",
@@ -140,28 +162,34 @@
       "label": "Catatan perubahan"
     },
     "blog_podcast_to_shorts": {
-      "eyebrow": "Podcast clips",
-      "title": "Turn a video podcast into Shorts and Reels",
-      "label": "Podcast to Shorts",
-      "description": "Choose complete ideas, correct captions, and follow real clips back to the source."
+      "eyebrow": "Klip podcast",
+      "title": "Ubah video podcast menjadi Shorts dan Reels",
+      "label": "Podcast ke Shorts",
+      "description": "Pilih gagasan yang utuh, perbaiki subtitle, dan bandingkan klip nyata dengan rekaman aslinya."
     },
     "blog_find_best_moments_in_video": {
-      "eyebrow": "Highlight selection",
-      "title": "Find the best moments in a long video",
-      "label": "Find video highlights",
-      "description": "Use a practical checklist for hooks, context, payoff, and clean boundaries."
+      "eyebrow": "Pilihan highlight",
+      "title": "Temukan momen terbaik di video panjang",
+      "label": "Temukan highlight video",
+      "description": "Gunakan daftar cek praktis untuk hook, konteks, klimaks, dan batas potong yang rapi."
     },
     "blog_twitch_vod_to_shorts": {
-      "eyebrow": "Stream clips",
-      "title": "Turn Twitch VODs into TikTok clips and Shorts",
-      "label": "Twitch VOD to Shorts",
-      "description": "Review spoken highlights, preserve gameplay context, and export vertical clips."
+      "eyebrow": "Klip stream",
+      "title": "Ubah VOD Twitch jadi klip TikTok dan Shorts",
+      "label": "VOD Twitch ke Shorts",
+      "description": "Tinjau highlight lisan, jaga konteks gameplay, dan ekspor klip vertikal."
+    },
+    "blog_how_to_make_money_clipping": {
+      "eyebrow": "Hasilkan uang dari clipping",
+      "title": "Cara menghasilkan uang dari clipping",
+      "label": "Hasilkan uang dari clipping",
+      "description": "Cara kerja bayaran Whop Content Rewards, retainer klien, dan aturan platform—lengkap dengan kalkulator interaktif."
     },
     "blog_how_to_clip_gta_6": {
       "eyebrow": "Clipping GTA 6",
       "title": "Cara membuat klip GTA 6",
       "label": "Klip GTA 6",
-      "description": "Bayaran kampanye clipping, aturan Rockstar, dan alur kerja dari VOD ke klip vertikal."
+      "description": "Bayaran kampanye clipping, aturan Rockstar Games, dan alur kerja dari VOD ke klip vertikal."
     },
     "blog_repurpose_webinar_clips": {
       "eyebrow": "Webinar repurposing",
@@ -170,10 +198,10 @@
       "description": "Turn audience questions and useful answers into clips with readable slides and captions."
     },
     "blog_word_by_word_video_captions": {
-      "eyebrow": "Caption editing",
-      "title": "Add readable word-by-word captions to clips",
-      "label": "Word-by-word captions",
-      "description": "Correct the transcript, choose a style, and keep subtitles clear of platform controls."
+      "eyebrow": "Edit subtitle",
+      "title": "Tambahkan subtitle kata per kata yang rapi ke klip",
+      "label": "Subtitle kata per kata",
+      "description": "Perbaiki transkrip, pilih gaya, dan jaga subtitle tetap bersih dari tombol platform."
     },
     "blog_schedule_week_of_youtube_shorts": {
       "eyebrow": "Publishing workflow",
@@ -204,31 +232,31 @@
     "changelog": "Catatan perubahan",
     "affiliate": "Afiliasi",
     "signIn": "Masuk",
-    "getStarted": "Mulai",
-    "openHosted": "Buka aplikasi yang di-host",
+    "getStarted": "Coba gratis",
+    "openHosted": "Coba app host",
     "toggleMenu": "Buka atau tutup menu",
     "publishing": "Publikasi",
     "faq": "FAQ",
     "examples": "Contoh"
   },
   "hero": {
-    "badge": "Open source dan bisa di-host sendiri. Juga tersedia di iPhone.",
-    "titleLine1": "Satu video panjang.",
-    "titleLine2": "Seminggu konten shorts.",
-    "body": "SupoClip menemukan momen yang layak diposting dari video, VOD, dan unggahanmu, membingkai ulang ke 9:16 dengan subtitle yang sinkron per kata, lalu menjadwalkannya ke YouTube Shorts.",
-    "startClipping": "Mulai memotong",
-    "useHosted": "Pakai aplikasi yang di-host",
-    "viewSource": "Lihat sumber",
+    "badge": "Klip pertama gratis, tanpa kartu · Tanpa watermark · Ada di iPhone",
+    "titleLine1": "Video panjang jadi",
+    "titleLine2": "klip siap unggah.",
+    "body": "Tempel tautan YouTube, Twitch, atau Kick, atau unggah file sendiri. SupoClip memilih momen terbaik, memotong 9:16 mengikuti pembicara, menambahkan subtitle kata per kata, lalu memposting langsung ke YouTube Shorts dan TikTok.",
+    "startClipping": "Buat klip pertama gratis",
+    "useHosted": "Coba aplikasi host",
+    "viewSource": "Host sendiri di GitHub",
     "appStoreAria": "Unduh SupoClip di App Store",
     "appStoreAlt": "Unduh di App Store",
-    "productHuntAlt": "SupoClip - AI clipper open source: video panjang jadi short viral | Product Hunt",
+    "productHuntAlt": "SupoClip - Ubah video panjang jadi klip vertikal bersubtitle | Product Hunt",
     "sources": {
-      "upload": "File milikmu",
-      "label": "Potong dari"
+      "upload": "File Anda sendiri",
+      "label": "Mendukung"
     },
     "publishTo": "Posting ke",
     "stage": {
-      "howMade": "Cara klip ini dibuat",
+      "howMade": "Lihat cara klip ini dibuat",
       "pause": "Jeda klip",
       "play": "Putar klip",
       "unmute": "Nyalakan suara",
@@ -236,30 +264,30 @@
       "youtubeShorts": "YouTube Shorts",
       "scheduled": "Terjadwal",
       "steps": {
-        "source": "Video panjangmu",
-        "clip": "Klip yang ditemukan SupoClip",
-        "post": "Terjadwal ke YouTube"
+        "source": "Tempel tautan atau unggah",
+        "clip": "Dapatkan klip 9:16 bersubtitle",
+        "post": "Posting atau jadwalkan"
       },
-      "longForm": "Video panjang",
-      "captions": "Subtitle sinkron per kata",
+      "longForm": "Video sumber",
+      "captions": "Subtitle kata per kata",
       "queued": "{count, plural, other {# klip dalam antrean}}"
     }
   },
   "steps": {
-    "eyebrow": "Cara kerjanya",
-    "title": "Dari rekaman mentah sampai terposting, dalam tiga langkah",
+    "eyebrow": "Cara kerja",
+    "title": "Yang terjadi setelah Anda menempel tautan",
     "items": {
       "drop": {
-        "title": "Tempel tautan atau file",
-        "description": "Tempel tautan YouTube, Twitch, atau Kick, atau seret rekamanmu sendiri."
+        "title": "Tempel tautan atau unggah file",
+        "description": "Masukkan video YouTube, VOD Twitch atau Kick, atau unggah rekaman Anda sendiri hingga 3 jam."
       },
       "gold": {
-        "title": "AI menemukan momennya",
-        "description": "Transkripsi per kata dan skor viralitas menampilkan bagian yang bisa berdiri sendiri."
+        "title": "SupoClip memotong dan memberi skor tiap momen",
+        "description": "Setiap kata ditranskrip, ide utuh dipotong tepat di awal dan akhir kalimat, dibingkai ke 9:16, dan diberi skor hingga 100."
       },
       "export": {
-        "title": "Posting atau jadwalkan",
-        "description": "Sesuaikan apa pun di editor, lalu unduh, publikasikan sekarang, atau jadwalkan ke YouTube Shorts."
+        "title": "Edit, unduh, atau jadwalkan",
+        "description": "Rapikan potongan atau subtitle di editor browser, unduh MP4 bersih tanpa watermark, atau jadwalkan langsung ke YouTube Shorts dan TikTok."
       }
     }
   },
@@ -277,11 +305,11 @@
     }
   },
   "features": {
-    "title": "Mata seorang editor, berjalan otomatis",
-    "body": "Semua yang ada di antara rekaman mentah dan klip yang layak diposting dikerjakan untukmu, dan tetap bisa kamu ubah.",
-    "eyebrow": "Fitur",
-    "captionSample": "Subtitle yang pas di setiap kata",
-    "ownFonts": "Font milikmu",
+    "title": "Bagian paling lama saat membuat klip, beres otomatis",
+    "body": "Pemotongan, framing pembicara, subtitle, dan ekspor berjalan otomatis agar Anda fokus memilih klip terbaik, bukan bolak-balik timeline.",
+    "eyebrow": "Yang dikerjakan SupoClip",
+    "captionSample": "Subtitle pas di setiap kata yang diucapkan",
+    "ownFonts": "+ Unggah font sendiri",
     "scores": {
       "hook": "Hook",
       "engagement": "Keterlibatan",
@@ -292,56 +320,56 @@
       "shorts": "YouTube Shorts",
       "tiktok": "TikTok",
       "reels": "Instagram Reels",
-      "broll": "B-roll opsional dari Pexels"
+      "broll": "B-roll stok opsional dari Pexels"
     },
     "items": {
       "reframe": {
-        "title": "Pembingkaian ulang mengikuti wajah",
-        "description": "Wajah dilacak di setiap shot, jadi potongan vertikal mengikuti pembicara alih-alih memotongnya."
+        "title": "Crop 9:16 mengikuti pembicara",
+        "description": "Mengikuti siapa pun yang sedang berbicara lintas perpindahan adegan, menumpuk panggilan dua orang dengan rapi, dan menjaga slide atau grafik tetap terbaca."
       },
       "captions": {
-        "title": "Subtitle di setiap kata",
-        "description": "Stempel waktu per kata membuat subtitle animasi selalu seirama dengan suara."
+        "title": "Subtitle kata per kata",
+        "description": "Menyorot setiap kata tepat saat diucapkan di 99+ bahasa yang terdeteksi otomatis, serta tidak menumpuk di atas subtitle bawaan video."
       },
       "virality": {
-        "title": "Skor viralitas",
-        "description": "Setiap momen dinilai dari hook, keterlibatan, nilai, dan daya bagi, dari 100."
+        "title": "Diurutkan dari hook dan isinya",
+        "description": "Setiap klip diberi skor hingga 100 untuk hook, keterlibatan, nilai, dan daya baginya, sehingga klip terkuat langsung muncul paling atas."
       },
       "hooks": {
-        "title": "Judul hook",
-        "description": "Judul singkat buatan AI muncul di atas pada detik-detik pertama untuk menghentikan scroll."
+        "title": "Judul hook pembuka",
+        "description": "Menambahkan judul singkat di detik awal untuk menarik perhatian, ditempatkan jauh dari wajah pembicara dan tampilan UI game."
       },
       "templates": {
-        "title": "Template subtitle",
-        "description": "Gaya animasi, preset font, dan font milikmu menjaga setiap klip tetap sesuai brand."
+        "title": "Gaya subtitle yang bisa dipakai ulang",
+        "description": "Mulai dari gaya bawaan atau unggah font .ttf atau .otf sendiri agar semua klip konsisten dengan tampilan kanal Anda."
       },
       "export": {
-        "title": "Preset ekspor",
-        "description": "Ekspor sekali klik untuk Shorts, TikTok, dan Reels, dengan B-roll stok saat klip membutuhkannya."
+        "title": "Siap untuk semua platform, tanpa watermark",
+        "description": "Ekspor MP4 9:16 siap unggah untuk Shorts, TikTok, dan Reels, dengan B-roll Pexels opsional dan tanpa watermark SupoClip."
       }
     }
   },
   "dynamicEdits": {
     "eyebrow": "Edit dinamis",
-    "title": "Klip yang terlihat seperti diedit profesional",
-    "body": "Pilih intensitas edit. AI menemukan momen yang penting lalu menghidupkannya dengan subtitle, punch-in, efek suara, dan musik. Satu klip, empat gaya: ganti saat sedang diputar.",
+    "title": "Dari potongan podcast bersih sampai edit berenergi tinggi",
+    "body": "Pilih seberapa ramai gaya editnya: Mati, Halus, Tegas, atau Maks. SupoClip menambahkan zoom, subtitle animasi, efek suara, dan musik latar yang cocok. Ganti level di bawah saat video diputar.",
     "switcherLabel": "Intensitas edit",
     "intensity": {
       "off": {
         "label": "Mati",
-        "description": "Potongan bersih dan subtitle seperti biasa, tanpa tambahan apa pun."
+        "description": "Hanya potongan bersih dan template subtitle Anda. Tanpa zoom, efek suara, atau musik."
       },
       "subtle": {
         "label": "Halus",
-        "description": "Nuansa klip podcast: sesekali bingkai berganti, dengan musik pelan di bawahnya."
+        "description": "Nuansa podcast rapi dengan pergeseran frame halus sesekali dan musik latar pelan."
       },
       "bold": {
         "label": "Tegas",
-        "description": "Punch-in ala Hormozi yang bertahan, subtitle kata demi kata dengan kata kunci dalam kotak, dan sesekali hentakan di potongan."
+        "description": "Punch-in ala Hormozi, subtitle kata per kata dengan kotak kata kunci, dan efek ketukan ringan di potongan."
       },
       "max": {
         "label": "Maksimal",
-        "description": "Subtitle tebal ala MrBeast, lebih banyak reframe dan zoom, kilatan di potongan, efek suara, dan musik latar."
+        "description": "Subtitle tebal ala MrBeast, punch-in lebih sering, kilatan saat potong, efek suara, dan musik latar penuh."
       }
     },
     "player": {
@@ -353,73 +381,92 @@
       "tapForSound": "Ketuk untuk suara"
     },
     "broll": {
-      "title": "Maksimal, dengan b-roll",
-      "caption": "Cuplikan sisipan dari episode itu sendiri memenuhi bingkai vertikal, bukan menyusut jadi strip, dengan teks, hentakan, dan musik tetap berjalan di atasnya."
+      "title": "Intensitas Maks + B-roll",
+      "caption": "Cuplikan tambahan dari episode asli mengisi penuh layar 9:16 tanpa mengecil jadi garis horizontal, lengkap dengan subtitle, efek suara, dan musik."
     },
     "points": {
       "captions": {
-        "title": "Subtitle yang muncul kata demi kata",
-        "description": "Gaya animasi menaruh kata kunci dalam kotak, menjatuhkan emoji, atau menyelipkan kata di belakang kepala pembicara. Kata kasar disensor dengan bunyi bip dan ditampilkan sebagai f***."
+        "title": "Subtitle animasi yang hidup",
+        "description": "Sorot kata kunci dalam kotak, tampilkan emoji yang pas, atau taruh teks pembuka besar di belakang pembicara. Kata kasar otomatis disensor bunyi dan ditulis f***."
       },
       "motion": {
-        "title": "Punch-in dan reframe sesuai ketukan",
-        "description": "AI memilih kalimat yang penting, lalu gambar memperbesar, memotong lebih dekat, atau berkilat tepat di sana."
+        "title": "Zoom tepat di kalimat penting",
+        "description": "SupoClip menemukan baris yang paling kuat di transkrip lalu melakukan zoom, potong lebih dekat, atau kilatan pas di penyampaiannya."
       },
       "sound": {
-        "title": "Suara dan musik di bawah suara pembicara",
-        "description": "Hentakan di setiap potongan dan musik latar sesuai suasana klip, dari santai sampai agresif, dicampur di bawah setiap kata."
+        "title": "Efek suara dan musik sesuai suasana",
+        "description": "Ketukan dan whoosh pada potongan dipadukan dengan musik latar sesuai suasana klip, dicampur rapi di bawah suara pembicara."
       },
       "studio": {
-        "title": "Semuanya tetap bisa diedit",
-        "description": "Ubah intensitas klip yang sudah ada, atau sesuaikan satu efek di studio klip."
+        "title": "Tetap bisa diubah setelah render",
+        "description": "Ganti intensitas klip yang sudah jadi tanpa mengulang dari awal, atau atur zoom, subtitle, dan audio satu per satu di editor."
       }
     },
-    "source": "Kedua klip dibuat oleh SupoClip dari <link>{title}</link>."
+    "source": "Kedua klip di atas dibuat oleh SupoClip dari <link>{title}</link>."
   },
   "editor": {
-    "eyebrow": "Editor",
-    "title": "Editor lengkap, sudah termasuk",
-    "body": "Setiap klip terbuka di studio yang dibuat untuk video pendek. Potong, perbaiki kata, ubah gaya subtitle, atur bingkai, dan ekspor tanpa keluar dari SupoClip.",
-    "tryIt": "Pratinjau ini berfungsi. Klik tab, ganti bingkai, dan geser slider-nya.",
+    "eyebrow": "Studio bawaan",
+    "title": "Edit setiap klip tanpa pindah aplikasi",
+    "body": "Kebanyakan AI clipper memberi hasil setengah jadi yang tetap harus Anda rapikan di CapCut atau Premiere. Setiap hasil SupoClip terbuka di studio browser untuk membetulkan kata, potong ulang, atur framing, dan ekspor dalam hitungan detik.",
+    "tryIt": "Pratinjau interaktif. Klik tab, ganti rasio layar, atau geser slider.",
     "points": {
       "timeline": {
-        "title": "Potong di timeline",
-        "description": "Pangkas di timeline dengan thumbnail dan gelombang suara, pisah di playhead, lalu atur ulang, duplikat, atau hapus segmen. Setiap potongan bisa dibatalkan."
+        "title": "Potong dan bagi di timeline",
+        "description": "Pangkas di jalur thumbnail dan gelombang audio, potong di playhead, lalu susun ulang atau hapus bagian. Semua potongan bisa dibatalkan."
       },
       "transcript": {
-        "title": "Transkrip per kata",
-        "description": "Perbaiki kata yang salah dengar tanpa mengubah waktunya, atau tulis ulang naskah dan sisanya tetap sinkron."
+        "title": "Betulkan salah ketik di transkrip",
+        "description": "Perbaiki nama atau kata yang salah dengar tanpa merusak waktu kemunculan. Subtitle tetap sinkron dengan suara."
       },
       "captions": {
-        "title": "Gaya subtitle",
-        "description": "Font, warna, ukuran, posisi, dan sorotan kata yang sedang diucapkan. Simpan gaya lalu terapkan ke semua klip."
+        "title": "Kontrol penuh gaya subtitle",
+        "description": "Atur font, warna, ukuran, posisi layar, dan sorotan kata aktif, lalu simpan jadi template untuk klip berikutnya."
       },
       "framing": {
-        "title": "Pembingkaian",
-        "description": "Seret agar subjek tetap di dalam bingkai, perbesar, dan pilih vertikal, persegi, atau format asli."
+        "title": "Geser, zoom, dan rasio manual",
+        "description": "Seret crop untuk memusatkan subjek, perbesar, atau ganti antara 9:16 vertikal, 1:1 persegi, dan 16:9 asli."
       },
       "audio": {
-        "title": "Audio dan efek",
-        "description": "Atur volume atau bisukan, lalu sesuaikan kecerahan, kontras, saturasi, blur, dan hue sementara subtitle tetap tajam."
+        "title": "Pengaturan audio dan warna",
+        "description": "Atur volume atau bisukan suara, serta sesuaikan kecerahan, kontras, saturasi, blur, atau rona tanpa membuat subtitle buram."
       },
       "combine": {
-        "title": "Gabungkan klip",
-        "description": "Pilih dua klip atau lebih lalu gabungkan menjadi klip baru. Klip aslinya tetap utuh."
+        "title": "Gabungkan beberapa klip",
+        "description": "Pilih dua klip atau lebih lalu gabungkan jadi satu edit baru. Klip asli tetap aman."
       },
       "drafts": {
-        "title": "Draf yang tersimpan otomatis",
-        "description": "Simpan otomatis, urungkan dan ulangi, serta pintasan keyboard. Klip yang dihasilkan tidak pernah ditimpa."
+        "title": "Simpan otomatis dan undo penuh",
+        "description": "Perubahan tersimpan otomatis dengan undo, redo, dan pintasan keyboard, tanpa menimpa klip hasil awal."
       },
       "export": {
-        "title": "Ekspor untuk tiap platform",
-        "description": "Preset untuk TikTok, Reels, dan Shorts. Render di browser atau di latar belakang, satu klip atau semuanya."
+        "title": "Ekspor satu per satu atau sekaligus",
+        "description": "Render di browser atau di latar belakang untuk Shorts, TikTok, dan Reels, satu klip atau semuanya sekaligus."
       }
     }
   },
+  "live": {
+    "eyebrow": "Klip live",
+    "title": "Klip stream-mu selagi masih live.",
+    "body": "Tempel tautan channel-mu di tengah stream. SupoClip menemukan momen terbaik dari yang sudah tayang, jadi klipmu siap sebelum kamu offline.",
+    "points": {
+      "newest": "Mengklip bagian terbaru stream: 15 menit sampai 2 jam terakhir, atau semua sejauh ini",
+      "follow": "Nyalakan “Terus klip” dan batch klip baru datang setiap 30 menit sampai stream selesai",
+      "platforms": "Bisa untuk live stream di YouTube, Twitch, dan Kick",
+      "plan": "Termasuk di {plan}. Hanya menit yang kamu klip yang terpakai"
+    },
+    "stage": {
+      "live": "Live",
+      "finding": "Mencari momen",
+      "found": "Klip ditemukan",
+      "clipsSoFar": "Klip sejauh ini",
+      "pause": "Jeda animasi klip live",
+      "play": "Putar animasi klip live"
+    }
+  },
   "publish": {
-    "eyebrow": "Baru: publikasi",
-    "title": "Potong sekali. Posting sepanjang minggu.",
-    "body": "Hubungkan channel YouTube atau akun TikTok kamu dan atur jadwal untuk setiap klip. Pilih waktu, periksa judul dan deskripsi yang dibuat AI, lalu SupoClip mempostingnya untukmu.",
+    "eyebrow": "Publikasi & penjadwalan",
+    "title": "Jadwalkan klip seminggu dalam sekali duduk",
+    "body": "Hubungkan kanal YouTube dan akun TikTok Anda sekali saja. Tinjau judul dan takarir buatan AI, masukkan tiap klip ke kalender, dan SupoClip memposting tepat waktu meski laptop Anda tertutup.",
     "platforms": {
       "youtube": "YouTube Shorts",
       "tiktok": "TikTok",
@@ -431,19 +478,19 @@
     },
     "points": {
       "schedule": {
-        "title": "Posting sekarang atau pilih jadwal",
-        "description": "Susun klip untuk seminggu sekaligus. Masing-masing tayang tepat waktu, bahkan saat laptopmu tertutup."
+        "title": "Posting sekarang atau isi kalender",
+        "description": "Posting langsung di Pro, atau antrekan klip beberapa hari di Creator lalu geser jadwal di kalender kapan saja."
       },
       "drafts": {
-        "title": "Judul dan caption disiapkan untukmu",
-        "description": "AI menulis draf pertama dari transkrip. Edit, atau langsung posting."
+        "title": "Judul dan deskripsi sudah disiapkan",
+        "description": "SupoClip menyusun draf judul, takarir, dan tagar dari transkrip agar Anda tinggal menyunting, bukan mengetik dari nol."
       },
       "learn": {
-        "title": "Belajar dari apa yang ditonton audiensmu",
-        "description": "Jumlah tayangan kembali ke SupoClip, jadi pilihan berikutnya condong ke yang berhasil di channel-mu."
+        "title": "Belajar dari tayangan asli Anda",
+        "description": "Jumlah tayangan tersinkron dari kanal Anda sehingga SupoClip tahu hook dan topik mana yang paling ditonton audiens Anda."
       }
     },
-    "plan": "Penjadwalan termasuk dalam paket Creator. Publikasi langsung bisa dengan Pro.",
+    "plan": "Publikasi langsung ke YouTube Shorts dan TikTok sudah masuk di Pro. Penjadwalan dan kalender tersedia di Creator dan Team.",
     "calendar": {
       "week": "Minggu ini",
       "published": "Terbit",
@@ -452,8 +499,8 @@
     }
   },
   "pricing": {
-    "title": "Harga sederhana, tanpa kejutan",
-    "body": "Gratis untuk di-host sendiri. Paket yang di-host mulai ${price}/bulan, dengan pemrosesan dan hosting yang kami urus. Ubah atau batalkan kapan saja.",
+    "title": "Bayar per jam video sumber, bukan per klip",
+    "body": "Buat klip pertama gratis dari video Anda sendiri, tanpa kartu. Paket host mulai ${price}/bulan tanpa watermark, atau host sendiri seharga $0.",
     "popular": "Paling populer",
     "period": {
       "forever": "selamanya",
@@ -462,7 +509,7 @@
     },
     "generationsPerMonth": "{count} generasi per bulan",
     "selfHost": {
-      "description": "Jalankan di komputermu sendiri. Tanpa langganan atau batas video bulanan.",
+      "description": "Jalankan SupoClip di komputer sendiri dengan Docker. Gratis untuk pemakaian pribadi dan kreator solo.",
       "features": {
         "crop": "Crop yang berpusat pada wajah",
         "subtitles": "Subtitle sinkron per kata",
@@ -471,15 +518,15 @@
         "source": "Akses kode sumber penuh"
       },
       "cta": "Lihat di GitHub",
-      "setup": "Perlu penyiapan. Kamu menyediakan perangkat dan layanan AI berbayar yang kamu pilih."
+      "setup": "Memerlukan Docker, perangkat sendiri, serta API key AI/transkripsi atau Ollama dan Whisper lokal."
     },
     "pro": {
-      "description": "Untuk kreator yang membuat clip secara konsisten tiap bulan.",
-      "cta": "Upgrade ke Pro"
+      "description": "Untuk unggahan mingguan, podcast, dan posting klip rutin.",
+      "cta": "Mulai dengan Pro"
     },
     "scale": {
-      "description": "Untuk kreator yang memublikasikan setiap hari.",
-      "cta": "Upgrade ke Creator"
+      "description": "Untuk kreator harian yang butuh 1080p, penjadwalan otomatis, dan agen AI.",
+      "cta": "Mulai dengan Creator"
     },
     "hosted": {
       "tracking": "Pelacakan wajah, caption, dan skor viral",
@@ -490,24 +537,24 @@
       "priority": "Pemrosesan prioritas",
       "earlyAccess": "Akses awal ke fitur baru"
     },
-    "clipsNote": "Setiap video menjadi klip sebanyak momen bagus yang ada di dalamnya.",
-    "selfHostNote": "Host sendiri? Semua fitur gratis dan tanpa batas.",
-    "selfHostGuide": "Lihat panduan host sendiri",
+    "clipsNote": "Video 1 jam memakai 1 jam jatah bulanan Anda, baik menghasilkan 4 klip maupun 15 klip. Tidak pernah ada watermark.",
+    "selfHostNote": "Ingin menjalankannya di server atau laptop sendiri?",
+    "selfHostGuide": "Baca panduan self-host dengan Docker",
     "billedYearly": "${price}/bln, ditagih tahunan",
     "usageExample": {
-      "videos": "Sekitar {count} video sumber per bulan. Masing-masing menjadi beberapa klip."
+      "videos": "Sekitar {count} video berdurasi setengah jam per bulan. Masing-masing jadi beberapa klip."
     },
     "publishPlatforms": "Publikasikan klip ke YouTube Shorts dan TikTok",
     "schedulingPlatforms": "Jadwalkan klip ke YouTube Shorts dan TikTok",
     "schedulingSoon": "Penjadwalan ke Instagram",
     "team": {
       "badge": "Tim & Agensi",
-      "description": "Untuk kru klip, agensi, dan kreator yang bekerja bersama editor.",
+      "description": "Dirancang untuk agensi clipping, jaringan podcast, dan kreator yang bekerja bersama editor.",
       "seatAddon": "Termasuk {seats} kursi · +${price}/kursi ekstra (+{hours} jam)",
       "seatsLabel": "{count} kursi",
       "decreaseSeats": "Kurangi kursi",
       "increaseSeats": "Tambah kursi",
-      "cta": "Mulai Tim",
+      "cta": "Mulai paket Team",
       "features": {
         "pooledHours": "{hours} jam video bersama/bulan",
         "seats": "{seats} kursi dengan perpustakaan klip bersama",
@@ -524,65 +571,65 @@
   },
   "faq": {
     "eyebrow": "FAQ",
-    "title": "Pertanyaan yang sering diajukan",
-    "body": "Versi singkat dari hal yang biasa ditanyakan sebelum mulai memotong.",
+    "title": "Yang paling sering ditanyakan",
+    "body": "Jawaban singkat dan jelas soal biaya, cara pemotongan, watermark, bahasa, dan self-hosting.",
     "items": {
       "sources": {
-        "question": "Video apa saja yang bisa dipotong?",
-        "answer": "Video YouTube, VOD atau klip Twitch dan Kick, serta file yang kamu unggah sendiri. Tempel tautan atau seret rekaman, lalu SupoClip mengerjakan sisanya."
+        "question": "Video apa saja yang bisa di-clip?",
+        "answer": "Tempel tautan YouTube, VOD atau klip Twitch dan Kick, atau unggah file video sendiri (hingga 60 GB di Pro dan 90 GB di Creator atau Team). Di Creator dan Team kamu juga bisa meng-clip stream saat masih live. Cocok untuk podcast, wawancara, livestream, vlog, gameplay, dan webinar."
       },
       "selection": {
-        "question": "Bagaimana SupoClip memilih klip?",
-        "answer": "Video ditranskripsi kata demi kata, lalu model AI membaca seluruh transkrip dan memilih momen yang bisa berdiri sendiri. Setiap momen dinilai dari hook, keterlibatan, nilai, dan daya bagi, dan kamu bisa memangkas, memisah, atau menggabungkan klip mana pun setelahnya."
+        "question": "Bagaimana SupoClip memilih bagian yang dipotong?",
+        "answer": "Audio ditranskrip kata per kata, lalu AI mencari cerita utuh dan pernyataan lengkap yang dibuka dan ditutup pada kalimat penuh, kemudian memberi skor hingga 100 untuk hook, keterlibatan, nilai, dan daya baginya. Anda tetap bisa memangkas, membagi, atau menggabungkan klip di editor."
       },
       "minutes": {
-        "question": "Bagaimana menit dihitung?",
-        "answer": "Paket dihitung dalam menit video sumber, bukan jumlah klip. Pro mencakup {proHours} jam per bulan dan Creator {creatorHours} jam. Video 30 menit memakai 30 menit, berapa pun klip yang dihasilkan. Kuota diatur ulang setiap bulan, termasuk pada paket tahunan. Setiap video bisa sampai {proMinutes} menit di Pro dan {creatorMinutes} menit di Creator."
+        "question": "Bagaimana hitungan jam bulanan? Apakah dihitung per klip?",
+        "answer": "Tidak. Paket menghitung durasi video sumber, bukan jumlah klip yang keluar. Pro memberi {proHours} jam per bulan dan Creator {creatorHours} jam, direset tiap bulan termasuk untuk paket tahunan. Video 30 menit memakai 30 menit meski menghasilkan 3 atau 15 klip. Durasi maksimal per video adalah {proMinutes} menit di Pro dan {creatorMinutes} menit di Creator."
       },
       "publishing": {
-        "question": "Bisakah SupoClip memposting ke TikTok dan Instagram?",
-        "answer": "Ya, kamu bisa memublikasikan langsung ke TikTok dan YouTube Shorts, atau menjadwalkan postingan dengan Creator. Publikasi ke Instagram segera hadir. Sementara itu, unduh klip dengan preset ekspor Reels lalu unggah sendiri ke Instagram."
+        "question": "Bisakah SupoClip langsung posting ke YouTube, TikTok, dan Instagram?",
+        "answer": "Posting langsung ke YouTube Shorts dan TikTok sudah aktif di Pro, dan penjadwalan dengan kalender tersedia di Creator dan Team. Publikasi Instagram Reels segera hadir. Sementara ini, ekspor dengan preset Reels lalu unggah sendiri."
       },
       "watermark": {
-        "question": "Apakah klip diberi watermark?",
-        "answer": "Tidak. SupoClip tidak pernah menambahkan watermark, baik di paket hosted maupun saat di-host sendiri."
+        "question": "Apakah klip saya akan diberi watermark SupoClip?",
+        "answer": "Tidak pernah. Tidak di klip pertama gratis, tidak di Pro atau Creator, dan tidak saat self-host. Tidak ada tahap watermark di pipeline render kami."
       },
       "languages": {
         "question": "Bahasa apa saja yang didukung SupoClip?",
-        "answer": "SupoClip mendukung lebih dari 99 bahasa lisan melalui Universal-2, termasuk bahasa Inggris, Spanyol, Portugis, Jerman, Prancis, Mandarin, Jepang, Hindi, Arab, dan Indonesia. Bahasa dideteksi otomatis, dan klip serta subtitle mengikuti bahasa asli. Lihat FAQ untuk daftar lengkap dan batasannya."
+        "answer": "SupoClip mendukung 99+ bahasa lisan lewat AssemblyAI Universal-2, termasuk Bahasa Indonesia, Inggris, Spanyol, Portugis, Jerman, Prancis, Mandarin, Jepang, Hindi, dan Arab. Bahasa terdeteksi otomatis, dan klip serta subtitle mengikuti bahasa video Anda."
       },
       "selfHost": {
-        "question": "Benarkah host sendiri itu gratis?",
-        "answer": "SupoClip mengizinkan hosting mandiri dan fork untuk tujuan nonkomersial, dan kreator perorangan boleh meng-host-nya sendiri untuk membuat clip bagi kanal monetisasi milik mereka sendiri. Perusahaan, agensi, pekerjaan untuk klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Shiori LLC."
+        "question": "Apakah self-host SupoClip benar-benar gratis?",
+        "answer": "Ya untuk penggunaan nonkomersial, fork, dan kreator perorangan yang membuat klip untuk kanal monetisasi mereka sendiri. Anda menyediakan perangkat dan API key sendiri (atau model lokal Ollama dan Whisper). Perusahaan, agensi, pekerjaan klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Yves Computer Company LLC."
       },
       "cancel": {
-        "question": "Bisakah saya berhenti berlangganan kapan saja?",
-        "answer": "Bisa. Ubah atau batalkan paketmu dari pengaturan kapan saja. Jika berlangganan lewat aplikasi iPhone, kelola melalui App Store."
+        "question": "Bisakah coba dulu sebelum bayar dan berhenti kapan saja?",
+        "answer": "Ya. Setiap akun baru mendapat klip pertama gratis dari videonya sendiri, tanpa kartu kredit. Jika berlangganan, Anda bisa ganti paket atau berhenti kapan saja di Pengaturan, atau lewat App Store jika berlangganan dari iPhone."
       }
     }
   },
   "openSource": {
     "badge": "Lisensi Kode Sumber Nonkomersial SupoClip",
-    "title": "Dibangun secara terbuka",
-    "body": "Kode sumber untuk hosting mandiri nonkomersial dan kreator perorangan",
+    "title": "Kode sumber lengkap, siap di-host sendiri",
+    "body": "Lebih suka pakai perangkat sendiri atau model lokal? Clone repo, tambahkan API key Anda (atau arahkan ke Ollama dan Whisper), lalu jalankan SupoClip secara lokal dengan Docker Compose. Gratis untuk pemakaian pribadi dan kreator solo.",
     "commandLabel": "host sendiri",
-    "comment": "# tambahkan penyedia transkripsi + LLM ke .env",
+    "comment": "# tambahkan key transkripsi + LLM (atau Ollama) ke .env",
     "facts": {
-      "license": "SupoClip mengizinkan hosting mandiri dan fork untuk tujuan nonkomersial, dan kreator perorangan boleh meng-host-nya sendiri untuk membuat clip bagi kanal monetisasi milik mereka sendiri. Perusahaan, agensi, pekerjaan untuk klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Shiori LLC.",
-      "docker": "Satu perintah Docker Compose untuk menjalankannya sendiri",
-      "models": "Pakai model pilihanmu: Gemini, OpenAI, Anthropic, atau Ollama"
+      "license": "Gratis untuk self-host dan fork bagi penggunaan nonkomersial serta kreator perorangan untuk kanal monetisasi milik sendiri. Perusahaan, agensi, pekerjaan untuk klien, dan hosting berbayar memerlukan izin tertulis terlebih dahulu dari Yves Computer Company LLC.",
+      "docker": "Jalan dengan satu perintah docker compose (API, worker, frontend, Postgres, dan Redis sudah termasuk)",
+      "models": "Pilih stack AI sendiri: Gemini, OpenAI, Anthropic, OpenRouter, atau sepenuhnya lokal dengan Ollama"
     },
     "ready": "SupoClip berjalan di localhost:3107"
   },
   "guides": {
     "eyebrow": "Panduan & perbandingan",
-    "title": "Pelajari alur clipping yang lengkap",
-    "body": "Halaman praktis dan bersumber untuk memilih video clipper, host sendiri SupoClip, dan mengubah rekaman panjang jadi konten pendek.",
+    "title": "Panduan praktis untuk podcast, stream, dan self-hosting",
+    "body": "Panduan langsung ke inti soal memotong rekaman panjang, menjalankan SupoClip dengan Docker, dan membandingkannya dengan alat lain.",
     "read": "Baca panduan"
   },
   "cta": {
-    "title": "Video berikutnya sudah jadi konten seminggu.",
-    "body": "Tempel tautan dan lihat apa yang ditemukan SupoClip. Pakai aplikasi yang di-host, atau host sendiri versi open source secara gratis."
+    "title": "Coba di video terakhir Anda. Klip pertama gratis.",
+    "body": "Tempel tautan YouTube, Twitch, atau Kick, atau unggah file. Tanpa kartu kredit untuk klip pertama, tanpa watermark, atau host sendiri gratis untuk pemakaian pribadi dan kreator solo."
   },
   "faqPage": {
     "title": "Bahasa, subtitle, dan klip",
