@@ -82,6 +82,7 @@ ARG NEXT_PUBLIC_SCALE_PRICE_ANNUAL=249.90
 ARG NEXT_PUBLIC_PRO_PLAN_MINUTE_LIMIT=600
 ARG NEXT_PUBLIC_SCALE_PLAN_MINUTE_LIMIT=1500
 ARG NEXT_PUBLIC_SOCIAL_PUBLISHING=
+ARG NEXT_PUBLIC_LIVE_CLIPPING=on
 ARG NEXT_PUBLIC_DATAFAST_WEBSITE_ID=
 ARG NEXT_PUBLIC_DATAFAST_DOMAIN=
 ARG NEXT_PUBLIC_DATAFAST_ALLOW_LOCALHOST=false
@@ -104,6 +105,7 @@ ENV NEXT_PUBLIC_SCALE_PRICE_ANNUAL=${NEXT_PUBLIC_SCALE_PRICE_ANNUAL}
 ENV NEXT_PUBLIC_PRO_PLAN_MINUTE_LIMIT=${NEXT_PUBLIC_PRO_PLAN_MINUTE_LIMIT}
 ENV NEXT_PUBLIC_SCALE_PLAN_MINUTE_LIMIT=${NEXT_PUBLIC_SCALE_PLAN_MINUTE_LIMIT}
 ENV NEXT_PUBLIC_SOCIAL_PUBLISHING=${NEXT_PUBLIC_SOCIAL_PUBLISHING}
+ENV NEXT_PUBLIC_LIVE_CLIPPING=${NEXT_PUBLIC_LIVE_CLIPPING}
 ENV NEXT_PUBLIC_DATAFAST_WEBSITE_ID=${NEXT_PUBLIC_DATAFAST_WEBSITE_ID}
 ENV NEXT_PUBLIC_DATAFAST_DOMAIN=${NEXT_PUBLIC_DATAFAST_DOMAIN}
 ENV NEXT_PUBLIC_DATAFAST_ALLOW_LOCALHOST=${NEXT_PUBLIC_DATAFAST_ALLOW_LOCALHOST}
@@ -124,6 +126,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 # Install OpenSSL (required for Prisma) and curl for healthchecks
 RUN apt-get update && apt-get install -y openssl curl && rm -rf /var/lib/apt/lists/*
+
+# The server is started with node and never calls npm. The npm bundled in the
+# base image carries its own dependency copies (cross-spawn, ...) that the
+# release scan flags and that only the base image's npm release can update.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 # Create a non-root user
 RUN groupadd --system --gid 1001 nodejs

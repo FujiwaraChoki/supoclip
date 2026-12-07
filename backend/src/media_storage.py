@@ -190,8 +190,8 @@ class MediaStorage:
         if (size <= 0 or (expected and size != int(expected))
                 or (expected_size is not None and size != expected_size)):
             raise ValueError("Uploaded video has an invalid size")
-        if size > self.config.max_video_upload_bytes:
-            raise ValueError(upload_too_large_detail(self.config.max_video_upload_bytes))
+        if size > self.config.upload_bytes_ceiling:
+            raise ValueError(upload_too_large_detail(self.config.upload_bytes_ceiling))
         return reference
 
     def upload_file(self, path: Path, key: str, **extra) -> str:
@@ -432,8 +432,8 @@ class MediaStorage:
     def begin_upload(self, user_id: str, filename: str, size: int, content_type: str, *, authorization=None):
         if type(size) is not int or size <= 0:
             raise ValueError("Uploaded file is too large or empty")
-        if size > self.config.max_video_upload_bytes:
-            raise ValueError(upload_too_large_detail(self.config.max_video_upload_bytes))
+        if size > self.config.upload_bytes_ceiling:
+            raise ValueError(upload_too_large_detail(self.config.upload_bytes_ceiling))
         extension = self.video_extension(filename, content_type)
         relative = f"{owner_key(user_id)}/{uuid.uuid4().hex}/video{extension}"
         key = self.key("sources", relative)
@@ -510,7 +510,7 @@ class MediaStorage:
         key = self.owned_upload_key(payload["video_path"], user_id)
         numbers = payload["partNumbers"]
         max_parts = (size + PART_BYTES - 1) // PART_BYTES
-        if (type(size) is not int or not 0 < size <= self.config.max_video_upload_bytes
+        if (type(size) is not int or not 0 < size <= self.config.upload_bytes_ceiling
                 or not isinstance(numbers, list) or not 0 < len(numbers) <= 3
                 or any(type(n) is not int or not 1 <= n <= max_parts for n in numbers)):
             raise ValueError("Invalid multipart part numbers")
@@ -533,6 +533,13 @@ class MediaStorage:
             if marker is None:
                 return collected
 
+    def latest_part_time(self, user_id: str, payload: dict):
+        """When the newest part of an open multipart upload reached storage, or None."""
+        key = self.owned_upload_key(payload["video_path"], user_id)
+        times = [part["LastModified"] for part in self._list_uploaded_parts(key, payload["uploadId"])
+                 if part.get("LastModified")]
+        return max(times, default=None)
+
     def _require_declared_part_sizes(self, key: str, upload_id: str, size: int) -> None:
         """Reject a multipart body that is not the size the part URLs signed.
 
@@ -554,21 +561,21 @@ class MediaStorage:
             number = int(part.get("PartNumber") or 0)
             part_size = int(part.get("Size") or 0)
             if number not in expected_numbers or number in seen:
-                if part_size > PART_BYTES or part_size > self.config.max_video_upload_bytes:
+                if part_size > PART_BYTES or part_size > self.config.upload_bytes_ceiling:
                     oversized = True
                 continue
             expected_part = min(PART_BYTES, size - (number - 1) * PART_BYTES)
-            if part_size > expected_part or part_size > self.config.max_video_upload_bytes:
+            if part_size > expected_part or part_size > self.config.upload_bytes_ceiling:
                 oversized = True
                 continue
             seen[number] = part_size
-        if oversized or sum(seen.values()) > self.config.max_video_upload_bytes:
+        if oversized or sum(seen.values()) > self.config.upload_bytes_ceiling:
             try:
                 self.client.abort_multipart_upload(Bucket=self.bucket, Key=key, UploadId=upload_id)
             except ClientError as exc:
                 if exc.response["Error"]["Code"] != "NoSuchUpload":
                     raise
-            raise ValueError(upload_too_large_detail(self.config.max_video_upload_bytes))
+            raise ValueError(upload_too_large_detail(self.config.upload_bytes_ceiling))
         if sorted(seen) != expected_numbers:
             raise ValueError("Multipart upload does not contain every expected part")
         if any(seen[number] != min(PART_BYTES, size - (number - 1) * PART_BYTES) for number in expected_numbers):
@@ -739,6 +746,84 @@ class MediaStorage:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.upload_file(path, self.parse(self.editor_reference(directory, path.name)))
             self._stamp_editor_file(directory, self._editor_stamps(directory), path)
+
+    def copy_editor_media(
+        self,
+        old_directory: Path,
+        new_directory: Path,
+        *,
+        extra_names: tuple[str, ...] = (),
+    ) -> None:
+        """Carry a prepared session's media (and optional export files) to a new session prefix.
+
+        Works across local disk, single-bucket S3 (server-side copy_object), and replicated
+        dual-bucket S3 (download missing objects + upload_file so both buckets stay replicated).
+        """
+        import shutil
+        from .media_replication import ReplicatedMediaClient
+
+        old_directory = Path(old_directory)
+        new_directory = Path(new_directory)
+        new_directory.mkdir(parents=True, exist_ok=True)
+
+        local_only = ("layout.json", ".media-version", MATTE_VERSION_MARKER)
+        media_names = tuple(dict.fromkeys(("clean.mp4", "layout.mp4", "thumbnails.jpg", "matte.mp4", *extra_names)))
+
+        for name in (*local_only, *media_names):
+            src = old_directory / name
+            dst = new_directory / name
+            if src.is_file() and not dst.is_file():
+                shutil.copy2(src, dst)
+
+        if not self.enabled:
+            if self.bucket:
+                for name in media_names:
+                    local_dst = new_directory / name
+                    if not local_dst.is_file():
+                        src_key = self.parse(self.editor_reference(old_directory, name))
+                        self._download(src_key, local_dst, optional=(name != "clean.mp4"))
+            return
+
+        can_server_copy = (
+            not isinstance(self.client, ReplicatedMediaClient)
+            and hasattr(self.client, "copy_object")
+        )
+        with (new_directory / ".sync").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            stamps = self._editor_stamps(new_directory)
+            for name in media_names:
+                src_key = self.parse(self.editor_reference(old_directory, name))
+                dst_key = self.parse(self.editor_reference(new_directory, name))
+                local_dst = new_directory / name
+                required = name == "clean.mp4"
+                if can_server_copy:
+                    try:
+                        self.client.copy_object(
+                            Bucket=self.bucket,
+                            CopySource={"Bucket": self.bucket, "Key": src_key},
+                            Key=dst_key,
+                        )
+                        if local_dst.is_file():
+                            self._stamp_editor_file(new_directory, stamps, local_dst)
+                        continue
+                    except ClientError as exc:
+                        code = exc.response.get("Error", {}).get("Code")
+                        if code in {"404", "NoSuchKey", "NotFound"}:
+                            if local_dst.is_file():
+                                self.upload_file(local_dst, dst_key)
+                                self._stamp_editor_file(new_directory, stamps, local_dst)
+                            elif required:
+                                raise
+                            continue
+                        raise
+                # ReplicatedMediaClient (or clients without copy_object): ensure file is local, then upload_file
+                # so the replication ledger mirrors it to both primary and fallback buckets.
+                if not local_dst.is_file():
+                    downloaded = self._download(src_key, local_dst, optional=not required)
+                    if not downloaded:
+                        continue
+                self.upload_file(local_dst, dst_key)
+                self._stamp_editor_file(new_directory, stamps, local_dst)
 
     def restore_editor_media(self, directory: Path, *, has_layout=False, version: str | None = None,
                              matte_version: str | None = None):

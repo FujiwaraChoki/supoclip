@@ -22,6 +22,26 @@ The Apify runs use small memory limits and charge caps. The final Kick provider 
 a complete 720p file and is therefore intentionally last; its size cap is duration-based,
 at least 100 MB, and never exceeds `APIFY_KICK_MAX_VIDEO_SIZE_MB`.
 
+## Live clipping
+
+Creator and Team accounts can clip a stream that is still live (YouTube, Twitch, Kick):
+the newest part now, or continuously until it ends. It is off until the `live_clipping`
+feature flag is on for the platform (admins bypass it). Design, costs and the rollout
+checklist: `docs/live-clipping.md`.
+
+```env
+LIVE_CLIPPING_PLATFORMS=youtube,twitch,kick   # drop one to refuse its live links
+LIVE_PREFER_DIRECT=true                       # in-progress Twitch/Kick VODs try direct before the proxy
+LIVE_FOLLOW_INTERVAL_SECONDS=1800             # continuous: one part per interval (minimum 600)
+LIVE_FOLLOW_OVERLAP_SECONDS=90                # each part re-reads this much of the last one
+LIVE_FOLLOW_MAX_HOURS=12                      # a session stops after this much stream
+```
+
+YouTube live parts read the live DVR through `YOUTUBE_PROXY_URL` (or directly when no
+proxy is set, for a self-hosted machine on a residential connection). The YouTube Data
+API key (`YOUTUBE_DATA_API_KEY` or `GOOGLE_API_KEY`, when it has the YouTube Data API
+enabled) answers "is it still live?" without proxy traffic.
+
 Task creation runs a metadata preflight with one overall 30-second deadline: `yt-dlp`
 through the proxy, then direct, then (only if both fail) the cheap metadata actor
 (`apify_twitch` or `apify_kick_hls`). The full-video Kick actor never runs during
@@ -71,14 +91,16 @@ In most cases, edit `.env` and then rebuild or restart the stack.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `ASSEMBLY_AI_API_KEY` | Yes | Enables word-level transcription used for clip extraction and subtitles |
+| `TRANSCRIPTION_PROVIDER` | No (`assemblyai`) | Selects transcription backend: `assemblyai`, `soniox`, `whisper`, or `youtube_captions` |
+| `ASSEMBLY_AI_API_KEY` | When `assemblyai` | Enables word-level transcription and speaker diarization via AssemblyAI |
+| `SONIOX_API_KEY` | When `soniox` | Enables word-level transcription and speaker diarization via Soniox Async API |
 
 ### LLM selection
 
 | Variable | Required | Purpose |
 |---|---|---|
 | `LLM` | Yes | Selects the provider and model, for example `google-gla:gemini-3-flash-preview` |
-| `OPENAI_API_KEY` | If using OpenAI | Required for `openai:*` models |
+| `OPENAI_API_KEY` | If using OpenAI | Required for `openai:*` and `openai-responses:*` models. Use `openai-responses:<model>` for models that support structured output via the OpenAI Responses API. |
 | `GOOGLE_API_KEY` | If using Google | Required for `google-gla:*` models |
 | `ANTHROPIC_API_KEY` | If using Anthropic | Required for `anthropic:*` models |
 | `OPENROUTER_API_KEY` | If using OpenRouter | Required for `openrouter:*` models (see [OpenRouter analysis](openrouter-analysis.md)) |
@@ -97,6 +119,7 @@ The backend can infer a default LLM from whichever API key is present, but setti
 | `BETTER_AUTH_TRUSTED_ORIGINS` | unset | Additional explicit comma-separated HTTP(S) browser origins for authentication; no wildcard support |
 | `BETTER_AUTH_SECRET` | Dev secret | Frontend auth secret; must be changed in non-local environments |
 | `DISABLE_SIGN_UP` | `false` | Prevents creation of new user accounts when set |
+| `EMAIL_VERIFICATION_REQUIRED_SINCE` | unset | ISO 8601 time. Accounts created at or after it get no session until they open the emailed verification link (signing in resends it); older accounts are unaffected. Needs working email (SES). An invalid value stops the frontend from starting |
 | `NEXT_PUBLIC_LANDING_ONLY_MODE` | `false` | Restricts the UI to the landing page only |
 | `TEMP_DIR` | `/app/uploads` in Docker | Working directory for uploads, caches and renders. With `MEDIA_STORAGE=local` the API and workers must share it; with `s3` each machine has its own |
 | `MEDIA_STORAGE` | `local` | `s3` stores durable media in a private bucket; see [Media storage](media-storage.md) for configuration, retention and migration |
@@ -154,18 +177,34 @@ These settings affect clip generation speed, throughput, and defaults.
 | `FAST_MODE_TRANSCRIPT_MODEL` | `universal-3-5-pro` | Fast mode uses the Pro model too; `universal-2` covers languages Pro doesn't. `nano`/`universal-2` select the cheaper model for self-hosting |
 | `ASSEMBLY_AI_SPEECH_MODEL` | Empty | Overrides the AssemblyAI model for every processing mode. Set `universal-2` to use only the non-Pro model while retaining word timings and speaker labels; takes precedence over `FAST_MODE_TRANSCRIPT_MODEL` |
 | `ASSEMBLY_AI_REQUEST_TIMEOUT_SECONDS` | `60` | Per-request upload/submit timeout (5–300). Transient upload failures retry up to 3 times; the paid submission is attempted once |
+| `SONIOX_MODEL` | `stt-async-v6` | Soniox async speech model used when `TRANSCRIPTION_PROVIDER=soniox` |
+| `SONIOX_BASE_URL` | `https://api.soniox.com` | Base URL for the Soniox REST API |
+| `SONIOX_HTTP_TIMEOUT_SECONDS` | `900` | Total status-polling budget in seconds after a Soniox transcription is submitted |
+| `SONIOX_REQUEST_TIMEOUT_SECONDS` | `60` | Per-request upload/submit timeout (5–300) for Soniox. Transient upload failures retry up to 3 times; the paid submission is attempted once |
 | `WHISPER_MODEL_SIZE` | `medium` in `.env.example` | Whisper model size when Whisper is used locally |
 | `QUEUED_TASK_TIMEOUT_SECONDS` | `180` | Marks stale queued tasks as failed instead of leaving them stuck forever |
-| `VIDEO_JOB_USER_CONCURRENCY` | `1` | Long video renders one account may run at once. Extra videos from that account wait without taking a worker slot. `1` is the default because a render can occupy a slot for hours; set `2` to allow two at once |
+| `CLIP_EDGE_REVIEW` | `true` | After clips are picked, one small model call per clip (`CLIP_EDGE_LLM`) checks where it opens and closes and may move an edge by a few sentences; code validates every move. `false` keeps the rule-based sentence edges only |
+| `CLIP_EDGE_LLM` | `RERANK_LLM`, or `LLM` when reranking has no override | Override the model that reviews where clips open and close |
+| `CLIP_EDGE_LISTEN` | `auto` | The bundled Whisper listens to the four seconds on either side of each cut and corrects word times and a misplaced full stop the transcript has wrong there, so a clip does not end on the first word of the next sentence or lose the start of its first word (`media/edge_listen.py`). Every correction must be confirmed by the audio itself. `auto`: only when the model file is already on the machine (the backend image bakes it in); `on`: load it, downloading if needed; `off`. About 2.5 s of CPU per cut with the default model, and about 1 GB of memory in each process that renders (the model stays loaded). Corrections are held in the process that found them and found again by any other that needs them; nothing is written to the shared transcript |
+| `CLIP_EDGE_LISTEN_MODEL` | `small` | Whisper model for that check (`base` is three times faster and less accurate). Build the image with `--build-arg EDGE_LISTEN_MODEL=<name>` to bake a different one, or empty to leave it out. With `auto`, a model named here that is not the one in the image means the check stays off |
+| `VIDEO_JOB_USER_CONCURRENCY` | `1` | Long video renders one account may run at once. Extra videos from that account wait without taking a worker slot. `1` is the default because a render can occupy a slot for hours; hosted deployments set `3` |
+| `CLIP_RENDER_CONCURRENCY` | Auto (`2`–`6` by CPU cores) | How many clips of a single task render in parallel on one worker (`1`–`8`), while still saving clips in deterministic order. Leave unset/empty to auto-scale (`min(6, max(2, cpus // 4))`) |
+| `FFMPEG_VIDEO_ENCODER` | `libx264` | Video encoder for final clips: `libx264`, `auto` (probes NVENC/QSV/VAAPI with transparent fallback to `libx264`), or an explicit encoder (`h264_nvenc`, `h264_vaapi`, `h264_qsv`) |
+| `FINAL_VIDEO_PRESET` | `superfast` | `libx264` preset for final rendered clips |
+| `INTERMEDIATE_VIDEO_PRESET` | `ultrafast` | `libx264` preset for temporary intermediate cuts (deleted after the final pass) |
+| `FFMPEG_ENCODE_THREADS` | Auto (`2`–`4` by CPU cores) | Thread cap passed to each `libx264` encode (empty = auto-tuned for `CLIP_RENDER_CONCURRENCY`, `0` lets `libx264` choose automatically). Bounding threads prevents high-core servers and concurrent workers from thrashing CPU cache |
 | `VIDEO_JOB_DEFER_SECONDS` | `20` | How long a video over the per-account cap waits before a worker checks again (5–300). The waiting job is not charged again |
 | `QUEUE_DELAY_ALERT_SECONDS` | `600` | Pickup delay, from enqueue until a worker starts the job, that reports `queue_delay_exceeded` to PostHog |
 | `QUEUE_DELAY_ALERT_INTERVAL_SECONDS` | `900` | Minimum time between those queue-delay reports |
 | `EMBED_CRON_WORKER` | `1` | When `1`, the worker process also starts the cron worker on queue `supoclip_cron`. Set `0` if the optional Compose `cron-worker` service (profile `cron`) is running instead, and on video workers that run on a different machine from the API |
 | `UPLOAD_COPY_WAIT_SECONDS` | `1800` | How long a video worker on another machine waits for an upload to be copied from the API's disk to object storage before the task fails (minimum 60). See [Video workers on other machines](./render-worker.md) |
-| `MAX_VIDEO_DURATION` | `5400` | Maximum accepted upload length and baseline YouTube length in seconds |
-| `MAX_VIDEO_UPLOAD_BYTES` | `4000000000` | Maximum uploaded file size, in bytes (4 GB). Checked in the browser before the upload starts, and again by the API and presigned upload session so it cannot be bypassed. Set `NEXT_PUBLIC_MAX_VIDEO_UPLOAD_BYTES` to the same value so the pre-upload check matches before the billing summary loads. Sources above 1080p or 60 fps are scaled down to that ceiling before transcription and rendering; plans with a lower output resolution still receive that lower resolution |
-| `PRO_YOUTUBE_MAX_VIDEO_DURATION` | `5400` | Maximum YouTube length for active or trialing Pro subscriptions, in seconds |
-| `SCALE_YOUTUBE_MAX_VIDEO_DURATION` | `10800` | Maximum YouTube length for active or trialing Creator (`scale`) subscriptions, in seconds |
+| `MAX_VIDEO_DURATION` | `5400` | Maximum source length in seconds without an active paid plan (hosted mode only, `SELF_HOST=false`; self-hosted installs have no video length limit) |
+| `MAX_VIDEO_UPLOAD_BYTES` | `4000000000` | Maximum uploaded file size, in bytes (4 GB), for self-hosted installs, accounts without a paid plan, and the API-spooled `/upload` route. Paid plans use the `*_MAX_VIDEO_UPLOAD_BYTES` caps below. Checked in the browser before the upload starts, and again by the API and presigned upload session so it cannot be bypassed. Set `NEXT_PUBLIC_MAX_VIDEO_UPLOAD_BYTES` to the same value so the pre-upload check matches before the billing summary loads. Sources above 1080p or 60 fps are scaled down to that ceiling before transcription and rendering; plans with a lower output resolution still receive that lower resolution |
+| `PRO_YOUTUBE_MAX_VIDEO_DURATION` | `7200` | Maximum length of one video (any source: YouTube, Twitch, Kick, upload) for active or trialing Pro subscriptions, in seconds (hosted mode only). Keep `NEXT_PUBLIC_PRO_YOUTUBE_MAX_MINUTES` in step |
+| `SCALE_YOUTUBE_MAX_VIDEO_DURATION` | `10800` | Maximum length of one video (any source) for active or trialing Creator (`scale`) subscriptions, in seconds (hosted mode only). Keep `NEXT_PUBLIC_SCALE_YOUTUBE_MAX_MINUTES` in step |
+| `PRO_MAX_VIDEO_UPLOAD_BYTES` | `60000000000` | Maximum direct upload size in bytes for active or trialing Pro subscriptions (60 GB: two hours at about 66 Mbps, above a 4K60 recording; hosted mode only). Checked when the upload is authorized |
+| `SCALE_MAX_VIDEO_UPLOAD_BYTES` | `90000000000` | Same for Creator (`scale`) subscriptions (90 GB: three hours at about 66 Mbps) |
+| `TEAM_MAX_VIDEO_UPLOAD_BYTES` | `90000000000` | Same for Team workspaces (90 GB). Object storage refuses any upload above the largest of these caps |
 | `MAX_CLIPS` | `10` | Hard cap on clips per task in every processing mode |
 | `CLIP_DURATION` | `30` | Default clip duration target in seconds |
 
@@ -312,13 +351,15 @@ These determine whether the app behaves like an open self-hosted product or a mo
 | `TEAM_PLAN_MINUTE_LIMIT` | `3600` | Hosted-mode Team base pooled allowance, in minutes of source video per month (60 hours) |
 | `TEAM_EXTRA_SEAT_MINUTE_LIMIT` | `900` | Extra pooled minutes per month added for each seat above `TEAM_PLAN_INCLUDED_SEATS` (+15 hours) |
 | `TEAM_PLAN_AI_EDIT_LIMIT` | `300` | Hosted-mode Team pooled AI edits per month |
-| `TEAM_YOUTUBE_MAX_VIDEO_DURATION` | `10800` | Maximum YouTube video length in seconds for Team workspaces (180 minutes) |
-| `VIDEO_JOB_TEAM_CONCURRENCY` | `3` | Maximum simultaneous video jobs running for a single team workspace |
+| `TEAM_YOUTUBE_MAX_VIDEO_DURATION` | `10800` | Maximum length of one video (any source) in seconds for Team workspaces (180 minutes; hosted mode only) |
+| `VIDEO_JOB_TEAM_CONCURRENCY` | `4` | Maximum simultaneous video jobs running for a single team workspace |
 | `NEXT_PUBLIC_PRO_PRICE_MONTHLY` | `9.99` | Frontend display price for the Pro plan |
 | `NEXT_PUBLIC_SCALE_PRICE_MONTHLY` | `24.99` | Frontend display price for the Creator plan |
 | `NEXT_PUBLIC_PRO_PRICE_ANNUAL` | `99.90` | Frontend display price for a year of Pro |
 | `NEXT_PUBLIC_SCALE_PRICE_ANNUAL` | `249.90` | Frontend display price for a year of Creator |
 | `NEXT_PUBLIC_PRO_PLAN_MINUTE_LIMIT` | `600` | Frontend display allowance for the Pro plan |
+| `NEXT_PUBLIC_PRO_YOUTUBE_MAX_MINUTES` | `120` | Frontend display per-video length (minutes) for Pro |
+| `NEXT_PUBLIC_SCALE_YOUTUBE_MAX_MINUTES` | `180` | Frontend display per-video length (minutes) for Creator |
 | `NEXT_PUBLIC_SCALE_PLAN_MINUTE_LIMIT` | `1500` | Frontend display allowance for the Creator plan |
 | `NEXT_PUBLIC_TEAM_PRICE_MONTHLY` | `69` | Frontend display monthly price for the Team base plan |
 | `NEXT_PUBLIC_TEAM_PRICE_ANNUAL` | `690` | Frontend display annual price for the Team base plan |
@@ -330,6 +371,7 @@ These determine whether the app behaves like an open self-hosted product or a mo
 | `NEXT_PUBLIC_TEAM_YOUTUBE_MAX_MINUTES` | `180` | Frontend display max YouTube video length (minutes) for Team |
 | `NEXT_PUBLIC_TEAM_AI_EDIT_LIMIT` | `300` | Frontend display pooled monthly AI edits for Team |
 | `NEXT_PUBLIC_SOCIAL_PUBLISHING` | `soon` | How Creator's scheduled posting appears on pricing pages: `soon` ("Coming soon" tag, YouTube and TikTok), `live`, or `off` |
+| `NEXT_PUBLIC_LIVE_CLIPPING` | `on` (Docker builds) | Build-time. `on` lists "Clip streams while they're live" among Creator's features; `off` hides it while the `live_clipping` flag is off for everyone |
 
 Plans are metered in minutes of source video. A video's full length, rounded up
 to the minute, is charged when the task is created (YouTube length comes from
@@ -372,6 +414,12 @@ Required when `SELF_HOST=false` and you want subscription management:
 | `STRIPE_PRICE_ID` | Legacy fallback price identifier for the Pro plan |
 | `STRIPE_CHECKOUT_URL` | Optional fallback checkout URL |
 | `STRIPE_CUSTOMER_PORTAL_URL` | Optional fallback billing portal URL |
+| `STRIPE_CONNECT_PLATFORM_ACCOUNT_ID` | Optional: the Stripe account that creates creators' Connect Express accounts and pays their commission. Empty = the account new checkouts open in (`STRIPE_CHECKOUT_ACCOUNT_ID`, else the source). See `docs/creator-program.md` |
+
+The billing webhook needs `checkout.session.completed`, `checkout.session.expired`,
+`customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`,
+`invoice.payment_succeeded` and `invoice.payment_failed`. Creator commission also needs
+`charge.refunded`, `charge.dispute.created` and `charge.dispute.closed`, on every billing endpoint.
 
 #### Team plan
 
@@ -403,6 +451,22 @@ personal subscriptions.
 | `AWS_ACCESS_KEY_ID` | AWS access key ID used to send hosted billing lifecycle emails |
 | `AWS_SECRET_ACCESS_KEY` | AWS secret access key used to send hosted billing lifecycle emails |
 | `SES_FROM_EMAIL` | Verified sender address for subscription emails, default `SupoClip <onboarding@example.com>` |
+
+#### Unfinished upgrade emails
+
+An upgrade Checkout expires one hour after it opens (`expires_at`) with
+`after_expiration.recovery` enabled. When the webhook receives
+`checkout.session.expired` for a subscription Checkout that still has a free user
+behind it (most often a declined card), it calls `/billing/subscription-email`
+with `{"event":"checkout_recovery","recovery_url":...}`. The backend sends one
+short email with Stripe's recovery link, which stays valid for 30 days. It goes
+through the [product-email preferences](product-update-emails.md), so opted-out
+users get nothing. A user receives at most one per calendar month (a
+`checkout_recovery:<user>:<month>` row in `stripe_webhook_events`, released if
+sending fails so Stripe's retry can send it). Team checkouts are skipped.
+
+Subscribe every Stripe billing webhook endpoint (the root and each account route)
+to `checkout.session.expired`.
 
 #### Scheduled cancellation emails
 
@@ -475,6 +539,9 @@ that app from **Settings → Social Accounts**; tokens are stored encrypted with
 | `SOCIAL_METRICS_REFRESH_HOURS` | Minimum hours between metric pulls per post (default `6`) |
 | `SOCIAL_METRICS_MAX_POST_AGE_DAYS` | Stop refreshing metrics for posts older than this (default `60`) |
 | `SOCIAL_PERFORMANCE_MIN_POSTS` | Measured posts required before clip selection is personalized (default `3`) |
+| `YOUTUBE_DATA_RETENTION_ENABLED` | Hourly job that refreshes stored YouTube API data or deletes it within 30 days (default `true`). See [YouTube API data retention](youtube-data-retention.md). |
+| `YOUTUBE_DATA_RETENTION_DRY_RUN` | `true` makes that job only log what it would refresh and delete (default `false`) |
+| `YOUTUBE_DATA_REFRESH_AFTER_DAYS` | Age at which the job refreshes YouTube data (default `7`, at most `20`); the rest of the 30 days is for retries |
 | `SOCIAL_PUBLISH_MAX_ATTEMPTS` | Retries for transient publish failures (default `3`) |
 | `SOCIAL_PUBLISHING_ACCESS` | `off` (default), `admins`, or `all`. `off` hides Social and Analytics from users. |
 | `SOCIAL_PUBLISHING_PROVIDERS` | Comma-separated platform allowlist; defaults to `youtube,tiktok,instagram`. An explicitly empty value disables all platforms, even when credentials exist. |

@@ -316,6 +316,10 @@ def reframe(tmp_path, monkeypatch, norm):
     monkeypatch.setattr(reframing, "probe_video_geometry", geometry)
     monkeypatch.setattr(reframing, "detect_speaker_reframe_plan", planner("detected"))
     monkeypatch.setattr(reframing, "build_vertical_filter_plan", planner("built"))
+    # Pin CPU-count-derived thread counts so golden argv is identical across CI and dev hosts.
+    monkeypatch.setattr(reframing, "resolve_ffmpeg_filter_threads", lambda: 2)
+    monkeypatch.setattr("src.media.ffmpeg.resolve_ffmpeg_threads", lambda: 4)
+    monkeypatch.setattr("src.media.ffmpeg.FFMPEG_ENCODE_THREADS", 4)
 
     source = tmp_path / "source.mp4"
     source.write_bytes(b"stage one")
@@ -429,6 +433,8 @@ def optimized(source_video, tmp_path, monkeypatch, norm):
     """create_optimized_clip with every stage recorded; returns (run, calls)."""
     calls: dict = {}
     state = {"band": None, "fail_broll": False}
+    monkeypatch.setattr(video_utils.framing_report, "worker_revision", lambda: "fixture")
+    monkeypatch.setenv("GAMING_LAYOUT", "off")
 
     def record(name, result):
         def spy(*args, **kwargs):
@@ -465,7 +471,10 @@ def optimized(source_video, tmp_path, monkeypatch, norm):
         record("build_clip_speaker_turns", ([{"speaker": "A", "start": 0.0, "end": 9.3}], [])),
     )
     monkeypatch.setattr(video_utils, "build_vertical_filter_plan", record("build_vertical_filter_plan", plan))
-    monkeypatch.setattr(video_utils, "detect_burned_caption_band", lambda _path: state["band"])
+    monkeypatch.setattr(
+        video_utils, "_resolve_source_captions",
+        lambda *_a, **_k: (state["band"], "avoid" if state["band"] else "none"),
+    )
     monkeypatch.setattr("src.media.reframing.caption_probe_plan", record("caption_probe_plan", VF_PLAN))
     monkeypatch.setattr(
         "src.media.source_captions.detect_rendered_caption_band",
@@ -532,6 +541,16 @@ OPTIMIZED_CASES = {
         {},
     ),
 }
+
+
+def test_explicit_fit_records_the_requested_mode_and_sharp_picture(optimized):
+    result = optimized(9.9, 28.9, False, None, None, None, "default", "vertical_fit", RANGES, None,
+                       extend_to_sentence=False)
+    assert result["ok"]
+    framing = result["layout_report"]["vertical_layout"]["framing"]
+    assert framing["output_format"] == "vertical_fit"
+    assert framing["tiny_seconds_by_reason"] == {"explicit_fit": 18.4}
+    assert framing["shots"][0]["foreground_share"] == pytest.approx(.316, abs=.001)
 
 
 @pytest.mark.parametrize("case", sorted(OPTIMIZED_CASES))
@@ -616,7 +635,9 @@ SINGLE_CLIP_CASES = {
     "highlight_plain": (HIGHLIGHT_SEGMENT, {}, {}),
     "highlight_styled_caption_y": (
         HIGHLIGHT_SEGMENT,
-        {"caption_y": 0.71, "broll_applied": False, "vertical_layout": {"kind": "speaker"}},
+        {"caption_y": 0.71, "broll_applied": False, "vertical_layout": {
+            "kind": "speaker", "video_filter": VF_PLAN[0], "mode": VF_PLAN[1],
+            "width": 1920, "height": 1080, "duration": 9.0}},
         {"font_family": "Poppins-ExtraBold", "font_size": 40, "font_color": "#FFEEDD",
          "caption_template": "hormozi", "output_format": "vertical", "add_subtitles": True,
          "max_clip_seconds": 45.0},

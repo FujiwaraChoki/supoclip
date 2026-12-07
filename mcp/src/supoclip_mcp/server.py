@@ -486,6 +486,10 @@ async def supoclip_create_clip_task(
     instructions: str = "",
     intensity: str = "off",
     edit_style: Optional[dict] = None,
+    start_seconds: Optional[float] = None,
+    end_seconds: Optional[float] = None,
+    live_minutes: int = 0,
+    keep_clipping: bool = False,
 ) -> str:
     """Create a SupoClip task that downloads a video and generates viral short clips.
 
@@ -519,6 +523,23 @@ async def supoclip_create_clip_task(
     Both need dynamic edits on for the account (403 DYNAMIC_EDITS_NOT_AVAILABLE);
     ``supoclip_list_edit_styles`` tells you first.
 
+    Long videos: a video longer than the plan's per-video limit fails with 422
+    VIDEO_TOO_LONG (``detail.duration_seconds``, ``max_duration_seconds``,
+    ``range_allowed``). Pass ``start_seconds``/``end_seconds`` to clip one part
+    of it instead (highlights only): the part may be up to the plan's limit and
+    at least 60 s, only the part is downloaded and processed, and only its
+    minutes are charged. Clip timestamps stay on the full video's timeline.
+    An invalid part fails with 422 INVALID_SOURCE_RANGE.
+
+    Live streams (Creator plan): a link to a stream that is live right now (a
+    Twitch or Kick channel, a YouTube live or ``youtube.com/@channel/live``) fails
+    with 422 LIVE_STREAM_DETECTED (``detail.live.elapsed_seconds``,
+    ``detail.can_clip_live``) unless you say what to clip: ``live_minutes`` clips
+    its newest N minutes, ``keep_clipping`` keeps clipping until the stream ends
+    (a new task every 30 minutes, ``live_session_id`` in the result). Without the
+    Creator plan this fails with 402 LIVE_REQUIRES_CREATOR. Only the minutes of
+    stream clipped are charged.
+
     Workflows other than plain highlights may not be enabled for every account
     (403 WORKFLOW_NOT_AVAILABLE); ``supoclip_list_workflows`` tells you first.
     A failed workflow task ends with ``status: error`` and an ``error_code``
@@ -549,13 +570,20 @@ async def supoclip_create_clip_task(
         intensity: Dynamic edits: 'off' (default) | 'subtle' | 'bold' | 'max'.
         edit_style: Optional dynamic-edits settings, e.g. {"music": false, "censor": "bleep"};
             "intensity" may be set here too (the intensity argument wins when not "off").
+        start_seconds: Optional start of the part to clip, in seconds into the video
+            (default 0 when only end_seconds is given).
+        end_seconds: Optional end of the part to clip, in seconds into the video
+            (default: the video's end when only start_seconds is given).
+        live_minutes: Live streams only: clip the newest N minutes (1-360; 0 = not live,
+            or 30 with keep_clipping).
+        keep_clipping: Live streams only: keep clipping every 30 minutes until the stream ends.
 
     Returns:
         str: JSON ``{"task_id": str, "job_id": str, "message": str}`` on success.
     """
     cleaned_url = (url or "").strip()
     if len(cleaned_url) < 4:
-        raise SupoClipError("url is required. Pass a YouTube URL or direct video URL.")
+        raise SupoClipError("url is required. Pass a YouTube, Twitch or Kick URL, or a direct video URL.")
 
     if clip_length not in {"auto", "short", "medium", "long"}:
         raise SupoClipError("clip_length must be auto, short, medium, or long")
@@ -570,6 +598,20 @@ async def supoclip_create_clip_task(
     cleaned_title = title.strip()
     if cleaned_title:
         source["title"] = cleaned_title[:300]
+    for name, value in (("start_seconds", start_seconds), ("end_seconds", end_seconds)):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            raise SupoClipError(f"{name} must be zero or more seconds")
+        source[name] = value
+    if start_seconds is not None and end_seconds is not None and end_seconds <= start_seconds:
+        raise SupoClipError("end_seconds must be after start_seconds")
+    if live_minutes or keep_clipping:
+        if start_seconds is not None or end_seconds is not None:
+            raise SupoClipError("Use live_minutes/keep_clipping for a live stream, or start/end seconds, not both")
+        if isinstance(live_minutes, bool) or not isinstance(live_minutes, int) or not 0 <= live_minutes <= 360:
+            raise SupoClipError("live_minutes must be 1-360")
+        source["live"] = {"window_seconds": (live_minutes or 30) * 60, "follow": bool(keep_clipping)}
 
     body: dict = {
         "source": source,
@@ -700,6 +742,10 @@ async def supoclip_list_tasks(
         int,
         Field(default=50, description="Maximum number of tasks to return.", ge=1, le=200),
     ] = 50,
+    offset: Annotated[
+        int,
+        Field(default=0, description="Tasks to skip; pass the previous page's next_offset.", ge=0),
+    ] = 0,
 ) -> str:
     """List the authenticated user's clipping tasks, newest first.
 
@@ -707,11 +753,15 @@ async def supoclip_list_tasks(
 
     Args:
         limit: Maximum tasks to return (1-200, default 50).
+        offset: Tasks to skip (default 0). Use ``next_offset`` from the previous page.
 
     Returns:
-        str: JSON ``{"tasks": [{"id", "status", "progress", "title", ...}], "total": int}``.
+        str: JSON ``{"tasks": [{"id", "status", "progress", "title", ...}], "total": int,
+        "total_count": int, "has_more": bool, "next_offset": int | null}``. ``total`` counts
+        this page; ``total_count`` every task.
     """
-    data = await _client().request("GET", "/tasks/", params={"limit": limit})
+    params = {"limit": limit, **({"offset": offset} if offset else {})}
+    data = await _client().request("GET", "/tasks/", params=params)
     return _json(data)
 
 

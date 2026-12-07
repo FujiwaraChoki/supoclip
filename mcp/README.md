@@ -331,7 +331,7 @@ Pass the `job_id` to `supoclip_wait_for_task` as `clip_job_id` to wait for it.
 
 ## License
 
-[SupoClip Noncommercial Source License](LICENSE), issued by Shiori LLC. Individual creators may self-host for their own monetized channels; other commercial use, including by companies and agencies, requires prior written permission.
+[SupoClip Noncommercial Source License](LICENSE), issued by Yves Computer Company LLC. Individual creators may self-host for their own monetized channels; other commercial use, including by companies and agencies, requires prior written permission.
 
 Based on SupoClip. [Original repository](https://github.com/FujiwaraChoki/supoclip) · [Official website](https://www.supoclip.com/)
 
@@ -344,6 +344,32 @@ shorten the finished clips. For a series it sets each part's length (auto
 45–150s, short 30–60s, medium 45–90s, long 90–175s); for a recap or trailer it
 sets the total (recap: auto scales with the video, short ~45s, medium ~75s,
 long ~2 min; trailer: auto ~30s, short ~20s, medium ~40s, long ~1 min).
+
+### Part of a long video
+
+A video longer than your plan's per-video limit fails with `VIDEO_TOO_LONG`
+(the error includes `duration_seconds`, `max_duration_seconds` and
+`range_allowed`). Pass `start_seconds` and `end_seconds` to
+`supoclip_create_clip_task` to clip one part of it instead, for example the
+second and third hour of a stream: `start_seconds=3600, end_seconds=10800`.
+
+- Either may be left out: `start_seconds` defaults to 0, `end_seconds` to the
+  end of the video.
+- The part must be at least 60 seconds and at most the plan's per-video limit.
+  Only the part is downloaded and processed, and only its minutes are charged.
+- Highlights only. Clip timestamps stay on the full video's timeline.
+- An invalid part fails with `INVALID_SOURCE_RANGE`.
+
+### Live streams (Creator plan)
+
+A link to a stream that is live right now (a Twitch or Kick channel, a YouTube
+live or `youtube.com/@channel/live`) fails with `LIVE_STREAM_DETECTED` until you
+say what to clip:
+
+- `live_minutes=30` clips the newest 30 minutes (1-360).
+- `keep_clipping=true` keeps clipping until the stream ends: a new task every 30
+  minutes, each charged only for its new minutes. The result has `live_session_id`.
+- Without the Creator plan this fails with `LIVE_REQUIRES_CREATOR`.
 
 ## Tests
 

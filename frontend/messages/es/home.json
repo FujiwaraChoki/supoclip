@@ -95,7 +95,7 @@
   "extraWords": "Palabras o frases extra para cortar",
   "extraWordsPlaceholder": "básicamente, literalmente, la verdad",
   "generate": "Generar clips",
-  "limitNote": "{plan}: vídeos de YouTube de hasta {minutes} minutos. Cada vídeo usa su duración en minutos, comprobada antes de empezar.",
+  "limitNote": "{plan}: vídeos de hasta {minutes} minutos cada uno, enlazados o subidos. Cada vídeo usa su duración en minutos, comprobada antes de empezar.",
   "uploadLimits": "Subidas de hasta {size}. Los videos por encima de 1080p o 60 fps se reducen automáticamente, conservando la proporción.",
   "completionEmails": "Los correos de finalización siguen tu preferencia en <settings>Ajustes</settings>.",
   "recent": "Recientes",
@@ -494,5 +494,104 @@
         "description": "Destellos, cuernos y flechas que siguen la cara de quien habla"
       }
     }
+  },
+  "sourceRange": {
+    "start": "Inicio",
+    "end": "Fin",
+    "format": "Usa h:mm:ss, por ejemplo 1:30:00",
+    "first": "Primeros {minutes} min",
+    "last": "Últimos {minutes} min",
+    "selected": "Se recortarán {length}. Usa {minutes} minutos.",
+    "problems": {
+      "invalid": "Escribe una hora de inicio y una de fin.",
+      "order": "El fin tiene que ir después del inicio.",
+      "outOfBounds": "Elige tiempos entre 0:00 y {duration}.",
+      "tooShort": "Elige al menos {min} minuto.",
+      "tooLong": "Elige {max} minutos o menos."
+    }
+  },
+  "tooLongPanel": {
+    "title": "Este video de {runtime} supera tu límite de {minutes} minutos",
+    "body": "Elige una parte de hasta {minutes} minutos y recortaremos solo esa. Solo esa parte cuenta para tus minutos.",
+    "bodyUpgrade": "Elige una parte de hasta {minutes} minutos y recortaremos solo esa, o pásate a {plan} para videos de hasta {nextMinutes} minutos. Solo la parte que elijas cuenta para tus minutos.",
+    "submit": "Recortar esta parte",
+    "cancel": "Elegir otro video",
+    "label": "Parte del video que quieres recortar",
+    "upgradeTo": "Pásate a {plan} (hasta {minutes} min por video)",
+    "checkoutFailed": "No se abrió el pago. Inténtalo de nuevo en un momento.",
+    "bodyUpgradeWhole": "{plan} admite videos de hasta {nextMinutes} minutos, así que este pasa entero. O elige una parte de hasta {minutes} minutos para recortarla con tu plan actual. Solo la parte que elijas cuenta para tus minutos.",
+    "upgradeWhole": "Mejorar a {plan} y recortar los {runtime}",
+    "prorated": "Cambiar a {plan} cuesta {amount} por lo que queda de este periodo de facturación. Lo confirmas en la página siguiente."
+  },
+  "lengthErrors": {
+    "durationUnavailable": {
+      "title": "No pudimos leer la duración de este video",
+      "body": "Si es un directo que sigue en curso, espera a que termine y pega la grabación final. Si ya terminó, inténtalo de nuevo en un minuto. No se usaron minutos."
+    },
+    "tooLongNoRange": {
+      "title": "Este video supera tu límite de {minutes} minutos",
+      "body": "Dura más de lo que permite tu plan y aquí no se puede elegir una parte. Prueba con la grabación final o con un video más corto. No se usaron minutos."
+    },
+    "thePlatform": "la plataforma",
+    "live": {
+      "title": "Esta transmisión sigue en directo",
+      "body": "Una transmisión que sigue en curso aún no tiene una grabación terminada para recortar. Vuelve a pegar el enlace cuando termine y {platform} haya guardado la grabación. No se usaron minutos."
+    },
+    "upcoming": {
+      "title": "Esta transmisión aún no ha empezado",
+      "body": "No hay nada que recortar hasta que se emita. Vuelve a pegar el enlace cuando termine. No se usaron minutos."
+    },
+    "liveChannel": {
+      "title": "Eso es un canal de {platform}, no una grabación",
+      "body": "Un enlace de canal muestra lo que está en directo ahora. Abre las emisiones anteriores del canal, copia el enlace de la que quieras y pégalo aquí. No se usaron minutos.",
+      "open": "Abrir emisiones anteriores en {platform}"
+    },
+    "processing": {
+      "title": "{platform} todavía está procesando esta grabación",
+      "body": "La transmisión terminó, pero su grabación aún no está lista. Las transmisiones largas pueden tardar unas horas. Inténtalo de nuevo cuando esté lista. No se usaron minutos."
+    }
+  },
+  "askAgentInstead": "Mejor pregúntale al agente",
+  "creatorTag": "Creator",
+  "agentLapsed": "Tus chats con Agent están guardados.",
+  "agentTrialEnded": "Ya usaste tus mensajes gratis de Agent.",
+  "agentBackWithCreator": "Sigue con Creator",
+  "livePanel": {
+    "title": "{channel} está en directo",
+    "elapsed": "en directo desde hace {time}",
+    "windowLabel": "Recortar los últimos",
+    "minutes": "{count, plural, one {# minuto} other {# minutos}}",
+    "hours": "{count, plural, one {# hora} other {# horas}}",
+    "wholeStream": "Todo lo emitido",
+    "follow": "Seguir recortando hasta que acabe",
+    "locked": "Recortar directos forma parte del plan Creator.",
+    "seeCreator": "Ver Creator",
+    "submitOnce": "Recortar últimos {duration}",
+    "submitAll": "Recortar todo lo emitido",
+    "submitFollow": "Empezar a recortar en directo",
+    "tooNew": "Este directo acaba de empezar. Vuelve a intentarlo en un minuto.",
+    "platforms": {
+      "youtube": "Este directo de YouTube",
+      "twitch": "Este directo de Twitch",
+      "kick": "Este directo de Kick"
+    },
+    "upsellBody": "{plan} recorta transmisiones mientras están en directo: los últimos 15 minutos a 2 horas, o sigue recortando hasta que termine.",
+    "upgradeLive": "Mejorar a {plan} para recortar a {channel} en directo",
+    "pastBroadcasts": "O recorta una emisión anterior",
+    "prorated": "Cambiar a {plan} cuesta {amount} por lo que queda de este periodo de facturación. Lo confirmas en la página siguiente.",
+    "checkoutFailed": "No se abrió el pago. Inténtalo de nuevo en un momento."
+  },
+  "liveHint": "¿Estás en directo? Pega el enlace de tu canal para recortarlo mientras dura.",
+  "resume": {
+    "waitingTitle": "Terminando tu mejora…",
+    "waitingBody": "Tarda unos segundos.",
+    "readyTitle": "Ya tienes {plan}",
+    "readyLink": "Tu enlace está de vuelta en el cuadro. Pulsa Generar para recortar los {runtime}.",
+    "readyLinkNoRuntime": "Tu enlace está de vuelta en el cuadro. Pulsa Generar para recortarlo.",
+    "readyUpload": "Vuelve a añadir {file} para recortarlo entero.",
+    "pendingTitle": "Tu mejora todavía se está procesando",
+    "pendingBody": "Stripe aún no la ha confirmado. Recarga esta página en un minuto.",
+    "dismiss": "Cerrar",
+    "readyLive": "El enlace de tu transmisión está de vuelta en el cuadro. Elige cuánto recortar y pulsa Generar."
   }
 }

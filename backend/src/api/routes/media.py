@@ -29,6 +29,7 @@ from ...repositories.upload_repository import (
     claim_completion,
     completion_digest,
     release_completion,
+    touch_upload,
     UploadCompletionConflict,
     UploadIdempotencyConflict,
     UploadLimitReached,
@@ -477,10 +478,20 @@ async def upload_video(request: Request, db: AsyncSession = Depends(get_db)):
             published.unlink(missing_ok=True)
 
 
+async def _plan_upload_bytes(db: AsyncSession, auth_ctx: AuthContext) -> int:
+    """Upload size cap for the caller's active workspace (personal or team)."""
+    summary = await BillingService(db).get_usage_summary(
+        auth_ctx.user_id, team_id=auth_ctx.team_id
+    )
+    limit = summary.get("max_upload_bytes")
+    return limit if isinstance(limit, int) and limit > 0 else get_config().max_video_upload_bytes
+
+
 @router.post("/upload/authorize")
 @media_work
 async def authorize_upload(request: Request, db: AsyncSession = Depends(get_db)):
-    user_id = await _get_authenticated_user_id(request, db)
+    auth_ctx = await _get_auth_context(request, db)
+    user_id = auth_ctx.user_id
     storage = MediaStorage()
     if not storage.enabled:
         return {"storage": "local"}
@@ -495,7 +506,8 @@ async def authorize_upload(request: Request, db: AsyncSession = Depends(get_db))
         content_type = payload.get("contentType") or "application/octet-stream"
         if not isinstance(content_type, str) or len(content_type) > 128:
             raise ValueError("Invalid content type")
-        session_id = await reserve_upload(db, user_id, size, storage.config)
+        max_bytes = await _plan_upload_bytes(db, auth_ctx)
+        session_id = await reserve_upload(db, user_id, size, storage.config, max_bytes=max_bytes)
         authorization = {}
         def begin():
             # Retain the SDK result even if cancellation prevents delivery of
@@ -529,7 +541,25 @@ async def refresh_upload_parts(request: Request, db: AsyncSession = Depends(get_
     try:
         payload = await request.json()
         session = await get_upload(db, user_id, payload)
-        return await run_in_thread(MediaStorage().refresh_upload_parts, user_id, payload, size=session.size)
+        storage = MediaStorage()
+        parts = await run_in_thread(storage.refresh_upload_parts, user_id, payload, size=session.size)
+        # A refresh means the browser is still sending parts.
+        await touch_upload(db, session.id, storage.config)
+        return parts
+    except (ValueError, TypeError, AttributeError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@router.post("/upload/progress")
+async def report_upload_progress(request: Request, db: AsyncSession = Depends(get_db)):
+    """The browser finished a part: keep the upload's slot and stop cleanup aborting it."""
+    user_id = await _get_authenticated_user_id(request, db)
+    try:
+        payload = await request.json()
+        session = await get_upload(db, user_id, payload)
+        if not await touch_upload(db, session.id, MediaStorage().config):
+            raise ValueError("Upload expired or is unavailable; restart the upload")
+        return {"ok": True}
     except (ValueError, TypeError, AttributeError, KeyError) as exc:
         raise HTTPException(400, str(exc)) from None
 

@@ -11,13 +11,14 @@
   },
   "highlights": {
     "videos": "每月剪辑 {count} 个视频",
-    "youtube": "YouTube 视频最长 {length}",
+    "youtube": "单个视频最长 {length}",
     "fonts": "自定义字体、B-roll 和字幕模板",
     "priority": "优先处理",
     "minutes": "每月 {length} 视频",
     "hd": "720p 片段",
     "fullHd": "全高清 1080p 片段",
-    "scheduling": "自动发布和定时发布片段到 YouTube 和 TikTok"
+    "scheduling": "自动发布和定时发布片段到 YouTube 和 TikTok",
+    "live": "边直播边剪辑"
   },
   "runtime": {
     "minutes": "{count} 分钟",
@@ -36,7 +37,11 @@
   "prorated": "你会在 Stripe 确认变更，并只支付按比例计算的差价。",
   "cancelAnytime": "可随时取消 · 通过 Stripe 安全结账",
   "appStore": "你的订阅由 App Store 管理。可以在 SupoClip iOS 应用里更换方案。",
-  "selfHostLink": "或自行托管",
+  "selfHosted": {
+    "title": "自行托管",
+    "body": "在你自己的电脑上运行 SupoClip，没有订阅，也没有每月视频上限。需要自行安装；硬件和你选用的付费 AI 服务由你提供。",
+    "guide": "自行托管指南"
+  },
   "upgrade": {
     "start": {
       "eyebrow": "随时可以开始",
@@ -58,8 +63,8 @@
       "eyebrow": "这条比较长",
       "title": "{plan} 可以处理这条 {runtime} 的视频",
       "fallbackPlan": "更大的方案",
-      "body": "{plan} 支持最长 {length} 的 YouTube 视频。{next} 支持最长 {nextLength}，这个视频可以直接处理。本次尝试未消耗分钟数。",
-      "bodyNoNext": "{plan} 支持最长 {length} 的 YouTube 视频。本次尝试未消耗分钟数。"
+      "body": "{plan} 支持单个视频最长 {length}。{next} 支持最长 {nextLength}，这个视频可以直接处理。本次尝试未消耗分钟数。",
+      "bodyNoNext": "{plan} 支持单个视频最长 {length}。本次尝试未消耗分钟数。"
     },
     "fonts": {
       "eyebrow": "做成你的风格",
@@ -84,6 +89,33 @@
     "teamStart": {
       "title": "{team} 需要开通团队套餐才能制作切片",
       "body": "在这里制作的切片使用团队的共享时长，因此团队需要先开通团队套餐。"
+    },
+    "agent": {
+      "eyebrow": "Agent · Creator",
+      "title": "开口说一句，剪辑、排期、发布全搞定",
+      "titleUsed": "这是你最后一条免费的 Agent 消息",
+      "body": "Agent 包含在 Creator 方案中。告诉它你想要什么，它会剪出片段、排好一周的发布，并持续帮你发布，你只管忙自己的事。",
+      "bodyUsed": "希望它帮上了忙。Agent 包含在 Creator 方案中：从上次停下的地方继续，所有对话都会保留。",
+      "perks": {
+        "0": "Agent：替你剪辑、编辑、排期和发布",
+        "1": "一个由它填充和整理的发布日历",
+        "2": "以及 Creator 的其他全部功能，例如 1080p 全高清"
+      }
+    },
+    "preview": {
+      "eyebrow": "你的免费片段",
+      "title": "解锁其余 {count} 个片段",
+      "body": "它们已经找到并在等你。选择一个方案，就会直接在这个项目里生成。"
+    },
+    "live": {
+      "eyebrow": "直播剪辑 · Creator",
+      "title": "边直播边剪辑",
+      "body": "Creator 能在 YouTube、Twitch 和 Kick 直播进行时剪辑：现在就剪最新一段，或在直播结束前每半小时生成一批新片段。",
+      "perks": {
+        "0": "剪辑仍在进行的直播中最新的一段",
+        "1": "直播期间持续剪辑：每 30 分钟一批新片段",
+        "2": "只使用你剪辑的直播分钟数"
+      }
     }
   },
   "illustration": {
@@ -120,5 +152,9 @@
   "comingSoon": "即将推出",
   "teamWorkspaceBody": "{team} 使用共享团队订阅。团队所有者可以开通套餐或增加席位以扩充每月共享时长。",
   "manageTeamSeats": "管理团队与席位",
-  "teamAskOwner": "{team} 使用共享团队订阅。请联系团队所有者开通套餐或增加席位。"
+  "teamAskOwner": "{team} 使用共享团队订阅。请联系团队所有者开通套餐或增加席位。",
+  "gallery": {
+    "regionLabel": "使用 SupoClip 制作的示例片段",
+    "viewAll": "更多示例"
+  }
 }

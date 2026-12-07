@@ -1,8 +1,9 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
@@ -21,15 +22,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScheduledPosts } from "@/components/scheduled-posts";
 import { SocialProviderIcon } from "@/components/social-provider-icon";
-import { isSocialPublishingEnabled } from "@/hooks/use-social-access";
 import { useSession } from "@/lib/auth-client";
+import { timeAgo } from "@/lib/generations";
+import { socialSettingsKeys, useSocialSettings } from "@/lib/queries/settings-social";
 import {
   PROVIDER_LABELS,
+  connectionProfileUrl,
   connectionLabel,
   formatDateTime,
   type SocialConnection,
   type SocialProviderStatus,
 } from "@/lib/social";
+
+const NO_PROVIDERS: SocialProviderStatus[] = [];
+const NO_CONNECTIONS: SocialConnection[] = [];
 
 const SECTION_HEADING = "mb-3 text-sm font-medium uppercase tracking-wide text-muted-foreground";
 
@@ -54,50 +60,19 @@ function PageSkeleton() {
 
 function SocialSettingsContent() {
   const t = useTranslations("social");
+  const locale = useLocale();
   const { data: session, isPending } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [providers, setProviders] = useState<SocialProviderStatus[]>([]);
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [connections, setConnections] = useState<SocialConnection[]>([]);
-  const [isFetching, setIsFetching] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const settings = useSocialSettings(session?.user?.id, t("page.loadError"));
+  const providers = settings.data?.providers ?? NO_PROVIDERS;
+  const connections = settings.data?.connections ?? NO_CONNECTIONS;
+  const enabled = settings.data ? settings.data.enabled : null;
+  const isFetching = settings.isPending;
+  const [actionError, setError] = useState<string | null>(null);
+  const error = actionError ?? (settings.isError ? settings.error.message || t("page.loadError") : null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setIsFetching(true);
-    setError(null);
-    try {
-      const [providersResponse, connectionsResponse] = await Promise.all([
-        fetch("/api/social/providers", { cache: "no-store" }),
-        fetch("/api/social/connections", { cache: "no-store" }),
-      ]);
-      if (!providersResponse.ok) {
-        throw new Error(t("page.loadError"));
-      }
-      const providersData = (await providersResponse.json()) as {
-        enabled?: boolean;
-        providers: SocialProviderStatus[];
-      };
-      setEnabled(isSocialPublishingEnabled(providersData));
-      const connectionsData = connectionsResponse.ok
-        ? ((await connectionsResponse.json()) as { connections: SocialConnection[] })
-        : { connections: [] };
-      setProviders(providersData.providers ?? []);
-      setConnections(connectionsData.connections ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("page.loadError"));
-    } finally {
-      setIsFetching(false);
-    }
-  }, [t]);
-
-  useEffect(() => {
-    if (session?.user?.id) {
-      void load();
-    }
-  }, [session?.user?.id, load]);
 
   // Surface the result of an OAuth round-trip, then clean the URL.
   useEffect(() => {
@@ -115,24 +90,27 @@ function SocialSettingsContent() {
     router.replace("/settings/social");
   }, [searchParams, router, t]);
 
-  const handleDisconnect = async (connection: SocialConnection) => {
-    if (!window.confirm(t("page.disconnectConfirm", { account: connectionLabel(connection) }))) {
-      return;
-    }
-    setDisconnectingId(connection.id);
-    setError(null);
-    try {
+  const disconnect = useMutation({
+    mutationFn: async (connection: SocialConnection) => {
       const response = await fetch(`/api/social/connections/${connection.id}`, { method: "DELETE" });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
         throw new Error(data?.detail || t("page.disconnectError"));
       }
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("page.disconnectError"));
-    } finally {
-      setDisconnectingId(null);
+    },
+    onMutate: () => setError(null),
+    // Kept pending until the list has reloaded, so the button stays disabled meanwhile.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: socialSettingsKeys.all }),
+    onError: (err) => setError(err instanceof Error ? err.message : t("page.disconnectError")),
+  });
+  const disconnectingId = disconnect.isPending ? disconnect.variables.id : null;
+
+  const handleDisconnect = (connection: SocialConnection) => {
+    const confirmKey = connection.provider === "youtube" ? "page.disconnectConfirmYoutube" : "page.disconnectConfirm";
+    if (!window.confirm(t(confirmKey, { account: connectionLabel(connection) }))) {
+      return;
     }
+    disconnect.mutate(connection);
   };
 
   if (isPending) {
@@ -226,9 +204,14 @@ function SocialSettingsContent() {
                     key={provider.provider}
                     className={`flex items-center gap-3 p-3 ${provider.configured ? "" : "text-muted-foreground"}`}
                   >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/30">
-                      <SocialProviderIcon provider={provider.provider} className="size-5" />
-                    </span>
+                    {provider.provider === "youtube" ? (
+                      // The row already names YouTube; the official icon needs more room than this slot.
+                      <span className="size-8 shrink-0" aria-hidden />
+                    ) : (
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/30">
+                        <SocialProviderIcon provider={provider.provider} className="size-5" />
+                      </span>
+                    )}
                     <div className="min-w-0 flex-1 self-center">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                         <p className="text-sm font-medium">{provider.display_name}</p>
@@ -297,7 +280,7 @@ function SocialSettingsContent() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium truncate">{connectionLabel(connection)}</span>
                       <Badge variant="outline" className="gap-1.5">
-                        <SocialProviderIcon provider={connection.provider} className="size-3" />
+                        <SocialProviderIcon provider={connection.provider} href={connectionProfileUrl(connection)} className="size-3" labelled />
                         {PROVIDER_LABELS[connection.provider]}
                       </Badge>
                       <ConnectionStatusBadge status={connection.status} />
@@ -316,6 +299,11 @@ function SocialSettingsContent() {
                         </TooltipContent>
                       </Tooltip>
                     </div>
+                    {connection.provider === "youtube" && connection.last_refreshed_at && (
+                      <p className="text-xs text-muted-foreground mt-0.5" data-testid="connection-updated">
+                        {t("page.channelUpdated", { ago: timeAgo(connection.last_refreshed_at, locale) })}
+                      </p>
+                    )}
                     {connection.status === "reauth_required" && connection.last_error && (
                       <p className="text-xs text-destructive mt-1">{connection.last_error}</p>
                     )}

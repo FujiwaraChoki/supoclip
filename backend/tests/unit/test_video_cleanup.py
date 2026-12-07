@@ -11,6 +11,7 @@ from src.media.common import (
     PAUSE_TAIL_SECONDS,
 )
 from src.media.ffmpeg import crossfade_fade_for_ranges, rendered_clip_duration
+from src.media.render_ranges import resolve_render_ranges
 from src.video_utils import (
     build_clip_keep_ranges,
     build_keep_ranges_from_source_ranges,
@@ -230,7 +231,7 @@ def test_build_keep_ranges_from_source_ranges_recomputes_each_range(monkeypatch)
 @pytest.mark.asyncio
 async def test_create_single_clip_keeps_timing_fields_consistent(monkeypatch, tmp_path):
     async def fake_run_in_thread(_fn, *_args, **_kwargs):
-        if _fn is rendered_clip_duration:
+        if _fn in (rendered_clip_duration, resolve_render_ranges):
             return _fn(*_args, **_kwargs)
         return True
 

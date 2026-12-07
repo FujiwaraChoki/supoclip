@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { PebbleIcon } from "@/components/agent/agent-mark";
+import { useState, useRef, useEffect, useCallback, useMemo, useId } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
   Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
@@ -21,31 +23,40 @@ import { FONT_SEARCH_THRESHOLD, formatUploadLimit, getYouTubeThumbnailUrl, maxVi
 import { AppShell } from "@/components/app/app-shell";
 import { GenerationCard } from "@/components/app/generation-card";
 import { VideoDownloadStatus } from "@/components/app/video-download-status";
+import { SourceRangePicker } from "@/components/source-range-picker";
+import { LiveStreamPanel, useLiveSubmitLabel, type LiveUpgrade } from "@/components/live-stream-panel";
+import { defaultLiveChoice, LIVE_REQUIRES_CREATOR, liveOfferFromError, liveSourceFields, type LiveChoice, type LiveOffer } from "@/lib/live-clipping";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PaymentFailedBanner } from "@/components/payment-failed-banner";
 import { SubscriptionCancelBanner } from "@/components/subscription-cancel-banner";
+import type { LockedAgent } from "@/components/home-router";
+import { emitPebble } from "@/lib/pebble-events";
 import { UpgradeDialog, UpgradeNudge, getUpgradeState, memberLimitReason, upgradeReasonForError, useBillingPlanText, type UpgradeReason } from "@/components/billing/upgrade-prompt";
-import { getPublicBillingPlans } from "@/lib/billing-plans";
+import { getPublicBillingPlans, type PublicBillingPlan } from "@/lib/billing-plans";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
 import { useSession } from "@/lib/auth-client";
-import { useBillingSummary, type BillingSummary } from "@/hooks/use-billing-summary";
+import { billingSummaryKey, useBillingSummary, type BillingSummary } from "@/hooks/use-billing-summary";
 import { useTeamRole, type TeamRole } from "@/hooks/use-workspace";
 import { workspaceAllowance } from "@/lib/workspace-usage";
 import { billingPlanMessageKey } from "@/lib/billing-plans";
 import { hasPaidAccess } from "@/lib/subscription-status";
 import { trackEvent } from "@/lib/analytics";
-import { track } from "@/lib/datafast";
+import { startUpgrade } from "@/lib/start-upgrade";
+import { track, trackTillyGoal } from "@/lib/datafast";
 import { taskPathFromCreate } from "@/lib/task-create";
 import { formatSupportMessage, parseApiError, type ApiErrorInfo } from "@/lib/api-error";
 import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE, savedCaptionDefaults, STOCK_FONT_DEFAULTS } from "@/lib/font-options";
-import { fetchGenerations, type GenerationSummary } from "@/lib/generations";
+import type { GenerationSummary } from "@/lib/generations";
+import { createOptionKeys, fetchBrollConfigured, fetchFonts } from "@/lib/queries/create-options";
+import { useGenerations } from "@/lib/queries/generations";
+import { useFeatureFlag } from "@/lib/queries/feature-flags";
 import { CLIP_LENGTHS, isClipLength, type ClipLength } from "@/lib/clip-duration";
 import {
   INSTRUCTIONS_MAX_CHARS, isWorkflow, MIN_SOURCE_SECONDS, normalizeTopic, PART_COUNT_OPTIONS, TOPIC_MAX_CHARS, topicIssue,
@@ -53,9 +64,27 @@ import {
 } from "@/lib/workflows";
 import { detectWorkflowIntent, looksLikeInstruction, splitSourceAndInstructions, type WorkflowIntent } from "@/lib/workflow-intent";
 import { cn } from "@/lib/utils";
+import { DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
+import { checkableLink, fetchSourceCheck, isLiveOnlyLink, lengthProblemForError, liveChannelVideosUrl, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem } from "@/lib/source-check";
+import { checkoutOutcome, clearPendingGeneration, coversWholeVideo, planCoversPending, readPendingGeneration, RESUME_RETURN_PATH, savePendingGeneration, type CheckoutOutcome, type PendingGeneration } from "@/lib/pending-generation";
+import { useAwaitPlanChange } from "@/lib/queries/settings-preferences";
+import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { DEFAULT_EDIT_STYLE, isFxTemplate, type EditStyle } from "@/lib/fx/core/types";
 import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate } from "@/lib/fx/edit-style-request";
+
+const NO_FONTS: FontOption[] = [];
+const NO_TEMPLATES: CaptionTemplate[] = [];
+
+/** Recent generations on the home screen. */
+const RECENT_COUNT = 8;
+
+async function fetchCaptionTemplates(includeFx: boolean): Promise<CaptionTemplate[]> {
+  const response = await fetch(includeFx ? "/api/caption-templates?include=fx" : "/api/caption-templates");
+  if (!response.ok) throw new Error(`Failed to load caption templates (${response.status})`);
+  const data = (await response.json()) as { templates?: CaptionTemplate[] } | null;
+  return data?.templates || [];
+}
 
 interface CaptionTemplate {
   id: string;
@@ -145,7 +174,16 @@ function greetingText(t: ReturnType<typeof useTranslations<"home">>, name?: stri
   return first ? t("greeting.named", { greeting: part, name: first }) : part;
 }
 
-export default function HomeApp() {
+/**
+ * `agentLink`: where "Ask the agent instead" goes, when the agent is offered to this person.
+ * `agentLocked`: the agent needs Creator here, so the link opens the upgrade dialog instead.
+ */
+export default function HomeApp({ agentLink, agentLocked, preview }: {
+  agentLink?: string;
+  agentLocked?: LockedAgent;
+  /** Agent's onboarding: this account's first clip from its own video is free (onboarding/preview.py). */
+  preview?: { active: boolean };
+} = {}) {
   const t = useTranslations("home");
   const tCommon = useTranslations("common");
   const [url, setUrl] = useState("");
@@ -163,14 +201,11 @@ export default function HomeApp() {
   const [fontFamily, setFontFamily] = useState<string | null>(null);
   const [fontSize, setFontSize] = useState<number | null>(null);
   const [fontColor, setFontColor] = useState<string | null>(null);
-  const [availableFonts, setAvailableFonts] = useState<FontOption[]>([]);
   const [fontSearch, setFontSearch] = useState("");
-  const [fontLoadError, setFontLoadError] = useState<string | null>(null);
   const [isUploadingFont, setIsUploadingFont] = useState(false);
   const fontUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const [captionTemplate, setCaptionTemplate] = useState("default");
-  const [availableTemplates, setAvailableTemplates] = useState<CaptionTemplate[]>([]);
   // Dynamic edits: offered only when the server says the flag is on for this user (`enabled === true`).
   const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
   const fxEnabled = editStylesInfo?.enabled === true;
@@ -182,7 +217,6 @@ export default function HomeApp() {
   const clipLengthEdited = useRef(false);
   const clipLengthSave = useRef<Promise<unknown>>(Promise.resolve());
   const [addSubtitles, setAddSubtitles] = useState(true);
-  const [brollAvailable, setBrollAvailable] = useState(false);
   const [includeBroll, setIncludeBroll] = useState(false);
   const [cutLongPauses, setCutLongPauses] = useState(true);
   const [pauseThresholdMs, setPauseThresholdMs] = useState("1200");
@@ -250,7 +284,12 @@ export default function HomeApp() {
     try { window.localStorage.setItem(WORKFLOW_STORAGE_KEY, workflow); } catch { /* storage blocked: still works for this visit */ }
   }, [workflow]);
 
-  const [recent, setRecent] = useState<GenerationSummary[] | null>(null);
+  // The library's cache: shared with /list and the command palette, and live while a generation is processing.
+  const generations = useGenerations(session?.user?.id);
+  const recent = useMemo<GenerationSummary[] | null>(() => {
+    if (generations.data) return generations.data.slice(0, RECENT_COUNT);
+    return generations.isError ? [] : null;
+  }, [generations.data, generations.isError]);
   const [billingSummary, updateBillingSummary] = useBillingSummary(Boolean(session?.user?.id));
   const [upgradeReason, setUpgradeReason] = useState<UpgradeReason | null>(null);
   const [lastUpgradeReason, setLastUpgradeReason] = useState<UpgradeReason>({ kind: "start" });
@@ -261,9 +300,145 @@ export default function HomeApp() {
   const youtubeThumbnailUrl = sourceType === "youtube" ? getYouTubeThumbnailUrl(url) : null;
   // Brand mark of the pasted link; a neutral link icon until it is recognised.
   const urlSource = url.trim() ? validateVideoSourceUrl(url).source : undefined;
+  // A source over the plan's per-video limit: clip a part of it instead (see `tooLongPanel`).
+  // `uploadedUrl` keeps a file that was already uploaded, so picking a part doesn't upload it again.
+  const [rangeOffer, setRangeOffer] = useState<{ durationSeconds: number; maxSeconds: number; minSeconds: number; uploadedUrl?: string } | null>(null);
+  const [sourceRange, setSourceRange] = useState<SourceRange | null>(null);
+  const rangePanelRef = useRef<HTMLElement | null>(null);
+  // Whether the limit was found when the link was pasted or only on Generate (analytics).
+  const lengthDetectedOn = useRef<"paste" | "generate">("generate");
+  const offerRange = useCallback((offer: NonNullable<typeof rangeOffer>) => {
+    setRangeOffer(offer);
+    setSourceRange(defaultSourceRange(offer));
+    requestAnimationFrame(() => rangePanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  }, []);
+  // The link is a stream that is live right now (Creator plan): clip its newest part, or keep clipping.
+  const [liveOffer, setLiveOffer] = useState<LiveOffer | null>(null);
+  const [liveChoice, setLiveChoice] = useState<LiveChoice | null>(null);
+  const livePanelRef = useRef<HTMLElement | null>(null);
+  const liveSubmitLabel = useLiveSubmitLabel(liveOffer, liveChoice);
+  // Creator accounts (with live clipping on) learn they can paste a channel that is live.
+  const liveClippingOn = useFeatureFlag("live_clipping", Boolean(session?.user?.id));
+  // A refusal that a part of the video can't fix (a livestream, an unknown length): said plainly.
+  const [lengthError, setLengthError] = useState<LengthProblem | null>(null);
+  useEffect(() => {
+    // A different link or file starts over.
+    setRangeOffer(null);
+    setSourceRange(null);
+    setLengthError(null);
+    setLiveOffer(null);
+    setLiveChoice(null);
+  }, [url, file]);
   const uploadLimitBytes = billingSummary?.max_upload_bytes && billingSummary.max_upload_bytes > 0
     ? billingSummary.max_upload_bytes
     : maxVideoUploadBytes();
+
+  // A pasted link is measured once typing stops, so a video over the plan's limit offers a part
+  // (or the plan that takes it) and a livestream says so before the rest of the form is set up.
+  // Nothing is charged; Generate checks again. Bumping `sourceCheckRun` measures the same link
+  // again, e.g. once a new plan is in effect.
+  const [sourceCheckRun, setSourceCheckRun] = useState(0);
+  const latestWorkflow = useRef(activeWorkflow);
+  latestWorkflow.current = activeWorkflow;
+  const latestRangeOffer = useRef(rangeOffer);
+  latestRangeOffer.current = rangeOffer;
+  const latestPlan = useRef("unknown");
+  latestPlan.current = billingSummary?.plan ?? "unknown";
+  const canCheckSources = Boolean(
+    session?.user?.id && billingSummary && !preview?.active
+      && (!billingSummary.monetization_enabled || billingSummary.can_create_task),
+  );
+  useEffect(() => {
+    if (file || !canCheckSources) return;
+    const link = url.trim();
+    // Without live clipping a channel page can only be refused: say where its recordings are.
+    const channelVideos = liveClippingOn ? null : liveChannelVideosUrl(link);
+    if (channelVideos) {
+      lengthDetectedOn.current = "paste";
+      setLengthError({ kind: "live", platform: channelVideos.includes("kick.com") ? "Kick" : "Twitch", upcoming: false, videosUrl: channelVideos });
+      return;
+    }
+    if (!checkableLink(link, { live: liveClippingOn })) return;
+    // The flag can arrive after the paste: drop the refusal shown before it did.
+    if (liveClippingOn && isLiveOnlyLink(link)) setLengthError(null);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void fetchSourceCheck(link, controller.signal).then((result) => {
+        if (controller.signal.aborted || !result) return;
+        if (!result.ok) {
+          // Live: the live panel (Creator) or the offer to clip it live, before Generate.
+          const live = liveOfferFromError(result.info);
+          if (live) {
+            setLiveOffer(live);
+            setLiveChoice((current) => (live.canClipLive && current ? current : defaultLiveChoice(live)));
+            trackEvent("live_stream_detected", { platform: live.platform, can_clip_live: live.canClipLive, plan: latestPlan.current });
+            return;
+          }
+          const problem = lengthProblemForError(result.info);
+          if (problem) {
+            lengthDetectedOn.current = "paste";
+            setLengthError(problem);
+          }
+          return;
+        }
+        const offer = rangeOfferForCheck(result.check);
+        if (!offer) {
+          // The plan takes it whole now (say, right after an upgrade): nothing to pick.
+          setRangeOffer(null);
+          setSourceRange(null);
+          setLengthError(null);
+          return;
+        }
+        // Generate already got the same answer and the picker is open: leave the user's part alone.
+        if (latestRangeOffer.current) return;
+        lengthDetectedOn.current = "paste";
+        if (latestWorkflow.current === "highlights") offerRange(offer);
+        else setLengthError({ kind: "tooLongNoRange", minutes: Math.round(offer.maxSeconds / 60) });
+      });
+    }, SOURCE_CHECK_DELAY_MS);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [url, file, canCheckSources, sourceCheckRun, offerRange, liveClippingOn]);
+
+  // Back from checkout (`/?resume=generation`): put the link that sent them there back in the form.
+  const queryClient = useQueryClient();
+  const [resumed, setResumed] = useState<{ pending: PendingGeneration; outcome: CheckoutOutcome | null } | null>(null);
+  const resumeParam = searchParams.get("resume");
+  useEffect(() => {
+    if (resumeParam !== "generation") return;
+    const outcome = checkoutOutcome(searchParams);
+    const pending = readPendingGeneration();
+    clearPendingGeneration();
+    router.replace("/", { scroll: false });
+    if (!pending) return;
+    if (pending.url) setUrl(pending.url);
+    setResumed({ pending, outcome });
+    trackEvent("pending_generation_restored", { outcome: outcome ?? "returned", has_link: Boolean(pending.url), live: pending.live });
+    // Once, when the address carries it; the replace above removes it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumeParam]);
+  const upgradedBack = resumed !== null && (resumed.outcome === "success" || resumed.outcome === "upgraded");
+  const resumeReady = upgradedBack && planCoversPending(resumed.pending, billingSummary);
+  const planChangePoll = useAwaitPlanChange(
+    upgradedBack && billingSummary !== null && !resumeReady,
+    (summary) => (resumed ? planCoversPending(resumed.pending, summary) : false),
+  );
+  useEffect(() => {
+    const polled = planChangePoll.data;
+    if (!resumed || !polled || !planCoversPending(resumed.pending, polled)) return;
+    // Everything showing the plan picks it up, and the link is measured against it.
+    queryClient.setQueryData(billingSummaryKey, polled);
+  }, [planChangePoll.data, resumed, queryClient]);
+  const wasReady = useRef(false);
+  useEffect(() => {
+    if (resumeReady && !wasReady.current) setSourceCheckRun((run) => run + 1);
+    wasReady.current = resumeReady;
+  }, [resumeReady]);
+  const resumeState: "waiting" | "ready" | "pending" | null = !upgradedBack
+    ? null
+    : resumeReady ? "ready" : planChangePoll.exhausted ? "pending" : "waiting";
 
   // Product funnel: once per distinct link or file. The key stays in this tab; only the kind is sent.
   const enteredSource = useRef<string | null>(null);
@@ -274,6 +449,14 @@ export default function HomeApp() {
     if (key === enteredSource.current) return;
     enteredSource.current = key;
     trackEvent("source_entered", { source_kind: sourceKind });
+  }, [file, url, urlSource]);
+
+  // Agent's onboarding looks at a pasted link (title, length, how many clips) once typing stops.
+  useEffect(() => {
+    if (file || !urlSource) return;
+    const link = url.trim();
+    const timer = window.setTimeout(() => emitPebble("pebble:source", { url: link }), 600);
+    return () => window.clearTimeout(timer);
   }, [file, url, urlSource]);
 
   useEffect(() => {
@@ -363,58 +546,44 @@ export default function HomeApp() {
     });
   }
 
-  const refreshFonts = useCallback(async () => {
-    try {
-      setFontLoadError(null);
-      const response = await fetch("/api/fonts", { cache: "no-store" });
-      if (!response.ok) throw new Error(`Failed to load fonts (${response.status})`);
-      const data = await response.json();
-      const fonts: FontOption[] = data.fonts || [];
-      setAvailableFonts(fonts);
-
-      const styleElement = document.createElement("style");
-      styleElement.id = "custom-fonts";
-      styleElement.innerHTML = fonts.map((font) => `
+  const fontsQuery = useQuery({ queryKey: createOptionKeys.fonts, queryFn: fetchFonts });
+  const availableFonts = fontsQuery.data ?? NO_FONTS;
+  const fontLoadError = fontsQuery.isError && !fontsQuery.isFetching ? t("errors.fonts") : null;
+  useEffect(() => {
+    if (fontsQuery.error) console.error("Failed to load fonts:", fontsQuery.error);
+  }, [fontsQuery.error]);
+  useEffect(() => {
+    if (!fontsQuery.data) return;
+    const styleElement = document.createElement("style");
+    styleElement.id = "custom-fonts";
+    styleElement.innerHTML = fontsQuery.data.map((font) => `
         @font-face {
           font-family: '${font.name}';
           src: url('/api/fonts/${font.name}') format('${font.format === "otf" ? "opentype" : "truetype"}');
           font-weight: normal;
           font-style: normal;
         }`).join("\n");
-      document.getElementById("custom-fonts")?.remove();
-      document.head.appendChild(styleElement);
-    } catch (error) {
-      console.error("Failed to load fonts:", error);
-      setFontLoadError(t("errors.fonts"));
-    }
-  }, [t]);
+    document.getElementById("custom-fonts")?.remove();
+    document.head.appendChild(styleElement);
+  }, [fontsQuery.data]);
 
-  useEffect(() => { void refreshFonts(); }, [refreshFonts]);
-
+  // Animated templates are asked for only once dynamic edits are on, so nobody else ever sees their ids.
+  const templatesQuery = useQuery({
+    queryKey: createOptionKeys.captionTemplates(fxEnabled),
+    queryFn: () => fetchCaptionTemplates(fxEnabled),
+    // The standard list stays up while the one with animated templates loads.
+    placeholderData: keepPreviousData,
+  });
+  const availableTemplates = templatesQuery.data ?? NO_TEMPLATES;
   useEffect(() => {
-    // Animated templates are asked for only once dynamic edits are on, so nobody else ever sees their ids.
-    let cancelled = false;
-    fetch(fxEnabled ? "/api/caption-templates?include=fx" : "/api/caption-templates")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => { if (data && !cancelled) setAvailableTemplates(data.templates || []); })
-      .catch((error) => console.error("Failed to load caption templates:", error));
-    return () => { cancelled = true; };
-  }, [fxEnabled]);
+    if (templatesQuery.error) console.error("Failed to load caption templates:", templatesQuery.error);
+  }, [templatesQuery.error]);
 
-  useEffect(() => {
-    // B-roll is only offered when the server has a stock footage provider.
-    fetch("/api/broll/status")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => setBrollAvailable(data?.configured === true))
-      .catch(() => setBrollAvailable(false));
-  }, []);
-
-  useEffect(() => {
-    if (!session?.user?.id) return;
-    fetchGenerations()
-      .then((tasks) => setRecent(tasks.slice(0, 8)))
-      .catch((error) => { console.error("Failed to load recent generations:", error); setRecent([]); });
-  }, [session?.user?.id]);
+  // B-roll is only offered when the server has a stock footage provider.
+  const { data: brollAvailable = false } = useQuery({
+    queryKey: createOptionKeys.brollStatus,
+    queryFn: fetchBrollConfigured,
+  });
 
   const attachFile = (next: File | null) => {
     if (next && !next.type.startsWith("video/") && !/\.(mp4|mov|avi|mkv|webm|m4v)$/i.test(next.name)) {
@@ -436,7 +605,9 @@ export default function HomeApp() {
     setSourceSeconds(null);
     if (next) {
       void readVideoDuration(next).then((seconds) => {
-        if (durationFile.current === next) setSourceSeconds(seconds);
+        if (durationFile.current !== next) return;
+        setSourceSeconds(seconds);
+        if (seconds) emitPebble("pebble:file", { durationSeconds: seconds });
       });
     }
     if (!next && fileInputRef.current) fileInputRef.current.value = "";
@@ -638,7 +809,7 @@ export default function HomeApp() {
       }
       const data = await response.json();
       if (data?.font?.name) setFontFamily(data.font.name);
-      await refreshFonts();
+      await queryClient.invalidateQueries({ queryKey: createOptionKeys.fonts });
     } catch (uploadError) {
       console.error("Failed to upload font:", uploadError);
       setError(t("errors.uploadFontRetry"));
@@ -698,6 +869,68 @@ export default function HomeApp() {
   const instructionsTooLong = instructionsUsed > INSTRUCTIONS_MAX_CHARS;
   const workflowInfo = workflowsInfo?.workflows.find((entry) => entry.id === activeWorkflow);
   const minSourceSeconds = workflowInfo?.min_source_seconds ?? MIN_SOURCE_SECONDS[activeWorkflow];
+  const uploadMaxSeconds = billingSummary?.max_upload_duration_seconds ?? null;
+  useEffect(() => {
+    if (sourceType !== "upload" || sourceSeconds === null || !uploadMaxSeconds || sourceSeconds <= uploadMaxSeconds) return;
+    if (rangeOffer) return;
+    offerRange({ durationSeconds: sourceSeconds, maxSeconds: uploadMaxSeconds, minSeconds: DEFAULT_MIN_RANGE_SECONDS });
+  }, [sourceType, sourceSeconds, uploadMaxSeconds, rangeOffer, offerRange]);
+  const rangeProblem = rangeOffer && sourceRange ? sourceRangeProblem(sourceRange, rangeOffer) : null;
+  // The next plan's per-video cap as the server states it; the build-time copy only when it doesn't say.
+  const nextPlanMaxSeconds = upgradeState?.nextPlan
+    ? billingSummary?.plan_max_duration_seconds?.[upgradeState.nextPlan.id as "pro" | "scale"] ?? upgradeState.nextPlan.youtubeMaxMinutes * 60
+    : null;
+  // A team workspace's limits come from the team, so it never gets a personal plan offer.
+  const tooLongUpgradePlan = rangeOffer && !billingTeamId && upgradeState?.nextPlan && nextPlanMaxSeconds !== null && nextPlanMaxSeconds > rangeOffer.maxSeconds
+    ? upgradeState.nextPlan
+    : null;
+  // Clipping live is Creator's: straight to checkout from the live panel, coming back to this link.
+  // App Store subscribers and team workspaces get the plans dialog instead.
+  const creatorName = tCommon(`plans.${billingPlanMessageKey("scale")}`);
+  const liveUpgrade: LiveUpgrade | null = liveOffer && !liveOffer.canClipLive && billingSummary?.monetization_enabled
+    && !billingTeamId && !upgradeState?.managedByAppStore && !upgradeState?.needsPayment && billingSummary.plan !== "scale"
+    ? {
+        plan: "scale",
+        planName: creatorName,
+        showProratedPrice: Boolean(upgradeState?.isPaid && billingSummary.subscription_provider === "stripe"),
+        start: async (priceShown) => {
+          trackEvent("live_upgrade_clicked", { platform: liveOffer.platform, plan: billingSummary.plan ?? "unknown", price_shown: priceShown });
+          savePendingGeneration({ url: url.trim(), fileName: null, durationSeconds: null, live: true, plan: "scale" });
+          try {
+            await startUpgrade("scale", "live_stream", billingSummary.billing_interval ?? "month", RESUME_RETURN_PATH);
+          } catch (upgradeError) {
+            clearPendingGeneration();
+            throw upgradeError;
+          }
+        },
+      }
+    : null;
+  const analyticsSourceKind = () => (file ? "upload" as const : validateVideoSourceUrl(url).source ?? "unknown");
+  useEffect(() => {
+    // A video whose length can't be read wasn't refused for being too long.
+    if (!rangeOffer && lengthError?.kind !== "tooLongNoRange") return;
+    trackEvent("video_too_long_shown", {
+      source_kind: analyticsSourceKind(),
+      plan: billingSummary?.plan ?? "unknown",
+      duration_minutes: rangeOffer ? Math.round(rangeOffer.durationSeconds / 60) : 0,
+      max_minutes: rangeOffer ? Math.round(rangeOffer.maxSeconds / 60) : lengthError?.kind === "tooLongNoRange" ? lengthError.minutes : 0,
+      range_offered: Boolean(rangeOffer),
+      upgrade_offered: Boolean(tooLongUpgradePlan),
+      detected_on: lengthDetectedOn.current,
+    });
+    // Once per refusal; the plan and source are read as they were then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeOffer, lengthError]);
+  useEffect(() => {
+    if (lengthError?.kind !== "live" && lengthError?.kind !== "processing") return;
+    trackEvent("source_not_recording_shown", {
+      source_kind: analyticsSourceKind(),
+      state: lengthError.kind === "processing" ? "processing" : lengthError.videosUrl ? "channel" : lengthError.upcoming ? "upcoming" : "live",
+      detected_on: lengthDetectedOn.current,
+    });
+    // Once per refusal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lengthError]);
   const sourceTooShort = activeWorkflow !== "highlights" && sourceType === "upload" && sourceSeconds !== null && sourceSeconds < minSourceSeconds;
   // An explicit part count needs room for every part at its shortest (backend: D ≥ N · min · 1.25).
   const partRange = workflowsInfo?.workflows.find((entry) => entry.id === "series")?.lengths?.[workflowLengths.series ?? "auto"];
@@ -811,6 +1044,10 @@ export default function HomeApp() {
     if (!hasSource || isLoading || lengthLoading || !session?.user?.id || awaitingWorkflows || awaitingEditStyles) return;
     // Clicking Generate first blurs the link box; if that blur just held a request back, let the user see it.
     if (heldAt.current > 0 && performance.now() - heldAt.current < 800) return;
+    if (rangeOffer && rangeProblem) {
+      rangePanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
     let sourceUrl = url;
     let requestInstructions = instructions;
     if (sourceType !== "upload") {
@@ -840,7 +1077,9 @@ export default function HomeApp() {
       has_instructions: Boolean(sentInstructions),
       blocked_by_upgrade: generationRequiresUpgrade,
     });
-    if (generationRequiresUpgrade) {
+    // The free preview: plain highlights of one linked video, nothing else on top.
+    const freePreview = Boolean(preview?.active && generationRequiresUpgrade && activeWorkflow === "highlights" && !sentInstructions);
+    if (generationRequiresUpgrade && !freePreview) {
       // A limit a team admin set for this member is not something a plan fixes.
       openUpgrade(memberLimitReason(billingSummary) ?? { kind: upgradeState?.isPaid ? "limit" : "start" });
       return;
@@ -866,12 +1105,23 @@ export default function HomeApp() {
       const normalizedFilteredWords = filteredWords.split(",").map((word) => word.trim().toLowerCase()).filter(Boolean);
 
       if (sourceType === "upload" && file) {
-        setStatusMessage(t("status.uploading"));
-        videoUrl = await uploadVideoFile(file, uploadLimitBytes);
+        if (rangeOffer?.uploadedUrl) {
+          videoUrl = rangeOffer.uploadedUrl;
+        } else {
+          setStatusMessage(t("status.uploading"));
+          videoUrl = await uploadVideoFile(file, uploadLimitBytes);
+        }
       }
 
       const request: Record<string, unknown> = {
-        source: { url: videoUrl, title: sourceType === "upload" && file?.name ? file.name.slice(0, 500) : null },
+        source: {
+          url: videoUrl,
+          title: sourceType === "upload" && file?.name ? file.name.slice(0, 500) : null,
+          // Only once a part was picked: a whole-video request stays exactly as before.
+          ...sourceRangeFields(rangeOffer ? sourceRange : null),
+          // Only after the server said the link is live and the person chose what to clip.
+          ...liveSourceFields(liveOffer?.canClipLive ? liveChoice : null),
+        },
         font_options: fontOptions,
         caption_template: fxFields.caption_template,
         processing_mode: "fast",
@@ -884,7 +1134,8 @@ export default function HomeApp() {
         remove_filler_words: removeFillerWords,
         filtered_words: normalizedFilteredWords,
         // Only when intensity isn't off: an off request stays exactly today's.
-        ...(fxFields.edit_style ? { edit_style: fxFields.edit_style } : {}),
+        ...(fxFields.edit_style && !freePreview ? { edit_style: fxFields.edit_style } : {}),
+        ...(freePreview ? { preview: true } : {}),
       };
       // Plain highlights without instructions sends exactly the request it always has.
       const options: WorkflowOptions = {};
@@ -906,7 +1157,54 @@ export default function HomeApp() {
 
       if (!startResponse.ok) {
         const info = await parseApiError(startResponse, t("errors.api", { status: startResponse.status }));
-        const upgradeForError = upgradeReasonForError(info.code, info.detail, upgradeState?.nextPlan?.youtubeMaxMinutes);
+        if (freePreview && (info.code === "VIDEO_TOO_LONG" || info.code === "PREVIEW_UNAVAILABLE")) {
+          // Agent explains (in the dock) and offers the plans; the form shows the same line.
+          emitPebble("pebble:preview-error", { code: info.code ?? null, message: info.message });
+          setError(info.message);
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
+        const live = liveOfferFromError(info);
+        if (live) {
+          setLiveOffer(live);
+          setLiveChoice(defaultLiveChoice(live));
+          trackEvent("live_stream_detected", { platform: live.platform, can_clip_live: live.canClipLive, plan: billingSummary?.plan ?? "unknown" });
+          setIsLoading(false);
+          setStatusMessage("");
+          requestAnimationFrame(() => livePanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+          return;
+        }
+        if (info.code === LIVE_REQUIRES_CREATOR) {
+          openUpgrade({ kind: "live" });
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
+        const lengthProblem = lengthProblemForError(info);
+        if (lengthProblem) {
+          lengthDetectedOn.current = "generate";
+          setLengthError(lengthProblem);
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
+        const tooLong = tooLongRangeOffer(info);
+        if (!tooLong && info.code === "VIDEO_TOO_LONG" && (info.detail as Record<string, unknown> | undefined)?.range_allowed === false) {
+          lengthDetectedOn.current = "generate";
+          setLengthError({ kind: "tooLongNoRange", minutes: Math.round(Number((info.detail as Record<string, unknown>).max_duration_seconds) / 60) || 0 });
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
+        if (tooLong) {
+          lengthDetectedOn.current = "generate";
+          offerRange({ ...tooLong, ...(sourceType === "upload" ? { uploadedUrl: videoUrl } : {}) });
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
+        const upgradeForError = upgradeReasonForError(info.code, info.detail, nextPlanMaxSeconds !== null ? nextPlanMaxSeconds / 60 : undefined);
         if (upgradeForError) {
           openUpgrade(upgradeForError);
           setIsLoading(false);
@@ -917,7 +1215,21 @@ export default function HomeApp() {
       }
 
       const startResult = await startResponse.json();
-      const alreadyProcessing = Boolean(startResult.duplicate) || startResult.code === "DUPLICATE_SOURCE";
+      const alreadyProcessing = Boolean(startResult.duplicate) || startResult.code === "DUPLICATE_SOURCE" || Boolean(startResult.already_following);
+      if (liveOffer && liveChoice && !alreadyProcessing) trackEvent("live_clip_started", {
+        platform: liveOffer.platform,
+        window_minutes: Math.round(liveChoice.windowSeconds / 60),
+        follow: liveChoice.follow,
+        elapsed_minutes: Math.round(liveOffer.elapsedSeconds / 60),
+        plan: billingSummary?.plan ?? "unknown",
+      });
+      if (rangeOffer && sourceRange && !alreadyProcessing) trackEvent("source_range_chosen", {
+        source_kind: analyticsSourceKind(),
+        plan: billingSummary?.plan ?? "unknown",
+        range_minutes: Math.ceil((sourceRange.end - sourceRange.start) / 60),
+        start_minutes: Math.floor(sourceRange.start / 60),
+        duration_minutes: Math.round(rangeOffer.durationSeconds / 60),
+      });
       if (!alreadyProcessing) track("task_created", {
         // Analytics keeps ten fields, so workflow runs lead with theirs; plain highlights reports as before.
         ...(activeWorkflow !== "highlights" || sentInstructions ? {
@@ -936,6 +1248,10 @@ export default function HomeApp() {
         filtered_words: normalizedFilteredWords,
         processing_mode: "fast",
       });
+      if (freePreview && startResult.task_id && !alreadyProcessing) {
+        trackTillyGoal("preview_task_created");
+        emitPebble("pebble:preview-started", { taskId: String(startResult.task_id) });
+      }
       window.location.href = taskPathFromCreate(startResult);
     } catch (error) {
       console.error("Error processing video:", error);
@@ -983,7 +1299,8 @@ export default function HomeApp() {
             {t(`subtitleByWorkflow.${activeWorkflow}`)}
           </p>
 
-          {upgradeState && billingSummary && (billingTeamId
+          {/* While the first clip is free, Agent offers the plans when it's ready; no upsell here. */}
+          {upgradeState && billingSummary && !preview?.active && (billingTeamId
             ? <TeamStatusNudge state={upgradeState} billing={billingSummary} teamRole={teamRole} />
             : <PlanStatusNudge state={upgradeState} onUpgrade={openUpgrade} />)}
 
@@ -1057,7 +1374,7 @@ export default function HomeApp() {
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={youtubeThumbnailUrl} alt="" className="mt-0.5 hidden h-11 w-[78px] shrink-0 rounded-lg object-cover sm:block" />
                   ) : (
-                    <span className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">{urlSource ? <VideoSourceIcon source={urlSource} className="size-5" aria-hidden /> : <Link2 className="size-5" aria-hidden />}</span>
+                    <span className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">{urlSource ? <VideoSourceIcon source={urlSource} className="size-5 text-[10px]" aria-hidden /> : <Link2 className="size-5" aria-hidden />}</span>
                   )}
                   <div className="min-w-0 flex-1">
                     <label htmlFor="youtube-url" className="sr-only">{t("youtubeUrl")}</label>
@@ -1085,6 +1402,22 @@ export default function HomeApp() {
                 </>
               )}
             </div>
+
+            {liveOffer && liveChoice && (
+              <div ref={(node) => { livePanelRef.current = node; }} className="relative flex items-start gap-2 pb-3 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
+                <SourceBranch continues={activeWorkflow === "topic" || (instructionsOffered && instructionsOpen)} />
+                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><span aria-hidden className="size-2 rounded-full bg-red-500" /></span>
+                <LiveStreamPanel
+                  offer={liveOffer}
+                  choice={liveChoice}
+                  onChoiceChange={setLiveChoice}
+                  onUpgrade={() => openUpgrade({ kind: "live" })}
+                  upgrade={liveUpgrade}
+                  pastBroadcastsUrl={liveChannelVideosUrl(url)}
+                  busy={isLoading}
+                />
+              </div>
+            )}
 
             {activeWorkflow === "topic" && (
               <div className="relative flex items-start gap-2 pb-2 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
@@ -1449,7 +1782,9 @@ export default function HomeApp() {
                 <Button
                   type="submit"
                   size="icon"
-                  aria-label={t(`generateByWorkflow.${activeWorkflow}`)}
+                  data-tour="composer-generate"
+                  aria-label={liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}
+                  title={liveSubmitLabel ?? undefined}
                   disabled={!hasSource || isLoading || lengthLoading || awaitingWorkflows || awaitingEditStyles || topicProblem !== null || instructionsTooLong || advancedProblem !== null}
                   className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                 >
@@ -1459,7 +1794,86 @@ export default function HomeApp() {
             </div>
           </form>
 
+          {liveClippingOn && billingSummary?.can_clip_live && !url.trim() && !file && (
+            <p data-tour="live-hint" className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+              <span aria-hidden className="inline-flex size-1.5 shrink-0 rounded-full bg-red-500" />
+              {t("liveHint")}
+            </p>
+          )}
+          {agentLink && (
+            <p className="mt-3 text-center text-xs text-muted-foreground">
+              <Link href={agentLink} className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline">
+                <PebbleIcon className="size-3.5" />{t("askAgentInstead")}
+              </Link>
+            </p>
+          )}
+          {agentLocked && (
+            <p className="mt-3 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center text-xs text-muted-foreground">
+              {agentLocked.lapsed && <span>{t(agentLocked.reason === "trial_used" ? "agentTrialEnded" : "agentLapsed")}</span>}
+              <button
+                type="button"
+                onClick={() => openUpgrade({ kind: "agent", trialUsed: agentLocked.reason === "trial_used" })}
+                className="group inline-flex items-center gap-1.5 underline-offset-2 hover:text-foreground"
+              >
+                <PebbleIcon className="size-3.5" />
+                <span className="group-hover:underline">{t(agentLocked.lapsed ? "agentBackWithCreator" : "askAgentInstead")}</span>
+                <span className="rounded-full border border-brand/25 bg-brand/5 px-1.5 py-px text-[10px] font-medium leading-4 text-brand">{t("creatorTag")}</span>
+              </button>
+            </p>
+          )}
+
           {isLoading && statusMessage && <p role="status" className="mt-3 text-center text-sm text-muted-foreground sm:hidden">{statusMessage}</p>}
+
+          {resumed && resumeState && (
+            <ResumeBanner
+              state={resumeState}
+              pending={resumed.pending}
+              coversWhole={coversWholeVideo(resumed.pending, billingSummary)}
+              onDismiss={() => setResumed(null)}
+            />
+          )}
+
+          {rangeOffer && sourceRange && (
+            <TooLongPanel
+              ref={rangePanelRef}
+              offer={rangeOffer}
+              range={sourceRange}
+              onRangeChange={setSourceRange}
+              nextPlan={tooLongUpgradePlan}
+              nextPlanMaxSeconds={nextPlanMaxSeconds}
+              // Only an existing Stripe subscription changes plans with a prorated difference to show.
+              showProratedPrice={Boolean(upgradeState?.isPaid && billingSummary?.subscription_provider === "stripe")}
+              onUpgrade={async (nextPlan, priceShown) => {
+                trackEvent("video_too_long_upgrade_clicked", {
+                  plan: billingSummary?.plan ?? "unknown",
+                  target_plan: nextPlan.id,
+                  duration_minutes: Math.round(rangeOffer.durationSeconds / 60),
+                  covers_whole_video: nextPlanMaxSeconds !== null && rangeOffer.durationSeconds <= nextPlanMaxSeconds,
+                  price_shown: priceShown,
+                });
+                // Checkout comes back here with this link in the form, on the same billing period.
+                savePendingGeneration({
+                  url: file ? null : url.trim(),
+                  fileName: file?.name ?? null,
+                  durationSeconds: rangeOffer.durationSeconds,
+                  live: false,
+                  plan: nextPlan.id,
+                });
+                try {
+                  await startUpgrade(nextPlan.id, "video_too_long", billingSummary?.billing_interval ?? "month", RESUME_RETURN_PATH);
+                } catch (upgradeError) {
+                  clearPendingGeneration();
+                  throw upgradeError;
+                }
+              }}
+              onSubmit={() => void handleSubmit()}
+              onCancel={() => { setUrl(""); attachFile(null); }}
+              busy={isLoading}
+              problem={rangeProblem}
+            />
+          )}
+
+          {lengthError && <LengthProblemAlert problem={lengthError} />}
 
           {error && (
             <Alert className="mt-4 border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
@@ -1503,8 +1917,164 @@ export default function HomeApp() {
         reason={upgradeReason ?? lastUpgradeReason}
         billing={billingSummary}
         source="home"
+        // From a live link: checkout comes back here with the link, like the live panel's own button.
+        returnTo={(upgradeReason ?? lastUpgradeReason).kind === "live" && url.trim() ? RESUME_RETURN_PATH : undefined}
+        onCheckoutStart={(plan) => {
+          if ((upgradeReason ?? lastUpgradeReason).kind !== "live" || !url.trim()) return;
+          savePendingGeneration({ url: url.trim(), fileName: null, durationSeconds: null, live: true, plan });
+        }}
+        onCheckoutFailed={clearPendingGeneration}
       />
     </AppShell>
+  );
+}
+
+/** Shown when a source is over the plan's per-video limit: pick a part of it to clip, or compare plans. */
+function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxSeconds, showProratedPrice, onUpgrade, onSubmit, onCancel, busy, problem }: {
+  ref: React.Ref<HTMLElement>;
+  offer: { durationSeconds: number; maxSeconds: number; minSeconds: number };
+  range: SourceRange;
+  onRangeChange: (range: SourceRange) => void;
+  nextPlan: PublicBillingPlan | null;
+  /** The next plan's per-video cap in seconds, as the server states it. */
+  nextPlanMaxSeconds: number | null;
+  /** Ask Stripe what the plan change costs for the rest of this billing period. */
+  showProratedPrice: boolean;
+  onUpgrade: (plan: PublicBillingPlan, priceShown: boolean) => Promise<void>;
+  onSubmit: () => void;
+  onCancel: () => void;
+  busy: boolean;
+  problem: string | null;
+}) {
+  const t = useTranslations("home.tooLongPanel");
+  const plans = useBillingPlanText();
+  const locale = useLocale();
+  const headingId = useId();
+  const [upgrading, setUpgrading] = useState(false);
+  const [upgradeFailed, setUpgradeFailed] = useState(false);
+  const prorated = useProratedUpgradePrice(nextPlan && showProratedPrice ? nextPlan.id : null);
+  const upgrade = async (plan: PublicBillingPlan) => {
+    setUpgrading(true);
+    setUpgradeFailed(false);
+    try {
+      await onUpgrade(plan, prorated !== null);
+    } catch {
+      setUpgradeFailed(true);
+      setUpgrading(false);
+    }
+  };
+  const nextMinutes = nextPlanMaxSeconds !== null ? Math.round(nextPlanMaxSeconds / 60) : nextPlan?.youtubeMaxMinutes ?? 0;
+  // The next plan takes this whole video: say so, it's the reason to upgrade.
+  const coversWhole = Boolean(nextPlan && nextPlanMaxSeconds !== null && offer.durationSeconds <= nextPlanMaxSeconds);
+  const values = {
+    runtime: plans.formatRuntime(offer.durationSeconds),
+    minutes: Math.round(offer.maxSeconds / 60),
+    plan: nextPlan ? plans.planName(nextPlan.id) : "",
+    nextMinutes,
+  };
+  const price = prorated ? formatMoney(prorated.prorated_amount, prorated.currency, locale) : null;
+  return (
+    <section ref={ref} aria-labelledby={headingId} data-testid="source-range-panel" className="mt-4 rounded-2xl border bg-background p-4 shadow-sm sm:p-5">
+      <h2 id={headingId} className="font-display text-base font-bold tracking-tight">{t("title", values)}</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {nextPlan ? t(coversWhole ? "bodyUpgradeWhole" : "bodyUpgrade", values) : t("body", values)}
+      </p>
+      <SourceRangePicker
+        className="mt-4"
+        durationSeconds={offer.durationSeconds}
+        maxSeconds={offer.maxSeconds}
+        minSeconds={offer.minSeconds}
+        value={range}
+        onChange={onRangeChange}
+        disabled={busy}
+      />
+      <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={busy} className="sm:mr-auto">{t("cancel")}</Button>
+        {nextPlan && (
+          <Button type="button" variant="outline" onClick={() => void upgrade(nextPlan)} disabled={busy || upgrading} className="h-auto min-h-9 whitespace-normal py-2 text-center" data-testid="too-long-upgrade">
+            {upgrading ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+            {coversWhole
+              ? t("upgradeWhole", { plan: plans.planName(nextPlan.id), runtime: values.runtime })
+              : t("upgradeTo", { plan: plans.planName(nextPlan.id), minutes: nextMinutes })}
+          </Button>
+        )}
+        <Button type="button" onClick={onSubmit} disabled={busy || problem !== null} className="bg-brand text-brand-foreground hover:bg-brand/90">
+          {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+          {t("submit")}
+        </Button>
+      </div>
+      {nextPlan && price && (
+        <p data-testid="too-long-prorated" className="mt-2 text-right text-xs text-muted-foreground">
+          {t("prorated", { amount: price, plan: plans.planName(nextPlan.id) })}
+        </p>
+      )}
+      {upgradeFailed && <p role="alert" className="mt-2 text-right text-xs text-red-600 dark:text-red-400">{t("checkoutFailed")}</p>}
+    </section>
+  );
+}
+
+/** A link that can't be clipped as it is, and what to do instead. */
+function LengthProblemAlert({ problem }: { problem: LengthProblem }) {
+  const t = useTranslations("home.lengthErrors");
+  const platform = "platform" in problem && problem.platform ? problem.platform : t("thePlatform");
+  const key = problem.kind === "live"
+    ? problem.videosUrl ? "liveChannel" : problem.upcoming ? "upcoming" : "live"
+    : problem.kind;
+  return (
+    <Alert role="alert" data-testid="length-error" data-kind={key} className="mt-4">
+      <AlertCircle className="h-4 w-4" />
+      <AlertDescription className="text-sm">
+        <p className="font-medium text-foreground">
+          {problem.kind === "tooLongNoRange" ? t("tooLongNoRange.title", { minutes: problem.minutes }) : t(`${key}.title`, { platform })}
+        </p>
+        <p className="mt-1 text-muted-foreground">{t(`${key}.body`, { platform })}</p>
+        {problem.kind === "live" && problem.videosUrl && (
+          <a
+            href={problem.videosUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+          >
+            {t("liveChannel.open", { platform })} <ArrowRight className="size-3.5" />
+          </a>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** Back from checkout with the link that sent them there: waiting for the plan, then ready to clip it whole. */
+function ResumeBanner({ state, pending, coversWhole, onDismiss }: {
+  state: "waiting" | "ready" | "pending";
+  pending: PendingGeneration;
+  /** The plan now takes the whole video; otherwise the part picker below takes over. */
+  coversWhole: boolean;
+  onDismiss: () => void;
+}) {
+  const t = useTranslations("home.resume");
+  const plans = useBillingPlanText();
+  const values = {
+    plan: plans.planName(pending.plan),
+    runtime: pending.durationSeconds ? plans.formatRuntime(pending.durationSeconds) : "",
+    file: pending.fileName ?? "",
+  };
+  const body = state === "ready"
+    ? pending.live ? t("readyLive", values)
+      : pending.url ? (coversWhole && pending.durationSeconds ? t("readyLink", values) : t("readyLinkNoRuntime", values)) : t("readyUpload", values)
+    : state === "waiting" ? t("waitingBody", values) : t("pendingBody", values);
+  return (
+    <div role="status" data-testid="resume-banner" data-state={state} className="mt-4 flex items-start gap-3 rounded-2xl border bg-background p-4 shadow-sm">
+      {state === "waiting"
+        ? <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground" />
+        : <Check className="mt-0.5 size-4 shrink-0 text-brand" />}
+      <div className="min-w-0 flex-1 text-sm">
+        <p className="font-medium">{state === "ready" ? t("readyTitle", values) : state === "waiting" ? t("waitingTitle", values) : t("pendingTitle", values)}</p>
+        <p className="mt-0.5 text-muted-foreground">{body}</p>
+      </div>
+      <button type="button" onClick={onDismiss} className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("dismiss")}>
+        <X className="size-4" />
+      </button>
+    </div>
   );
 }
 

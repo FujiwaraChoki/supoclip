@@ -264,7 +264,13 @@
       "reaction": "GIF reaksi dirender di server. Gunakan ekspor latar belakang.",
       "behind": "Teks di belakang pembicara dirender di server. Gunakan ekspor latar belakang."
     },
-    "editAudio": "Efek suara dan musik"
+    "editAudio": "Efek suara dan musik",
+    "applyToClip": "Simpan perubahan ke klip",
+    "applyToClipHint": "Memperbarui video klip yang digunakan untuk publikasi dan unduhan.",
+    "saveToClip": "Simpan ke klip",
+    "savingToClip": "Menyimpan…",
+    "savedToClip": "Tersimpan ke klip",
+    "clipSaved": "Klip diperbarui — siap dipublikasikan"
   },
   "workspace": {
     "keepLocal": "Drafmu disimpan secara lokal. Simpan sebelum beralih clip.",
@@ -309,7 +315,13 @@
     "loadSaved": "Muat versi tersimpan",
     "switchClip": "Ganti klip",
     "clipOf": "dari {count}",
-    "more": "Lainnya"
+    "more": "Lainnya",
+    "saveClip": "Simpan klip",
+    "savingClip": "Menyimpan klip…",
+    "savingClipProgress": "Menyimpan klip {progress}%",
+    "clipSaved": "Klip tersimpan — siap dipublikasikan",
+    "clipUpToDate": "Klip tersimpan",
+    "saveBeforeLeave": "Draf tidak dapat disimpan. Klik Kembali lagi untuk tetap keluar."
   },
   "shortcuts": {
     "playPause": "Putar / jeda",

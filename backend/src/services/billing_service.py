@@ -23,6 +23,8 @@ PAID_PLAN_MINUTE_LIMIT_CONFIG = {
 FULL_HD_SHORT_SIDE = 1080
 HD_SHORT_SIDE = 720
 SCHEDULING_PLANS = {"scale", "team"}
+# Clipping live streams (live_source.py): Creator ("scale") and Team.
+LIVE_CLIPPING_PLANS = {"scale", "team"}
 # Periods longer than this are annual; their allowance still resets monthly.
 MAX_MONTHLY_PERIOD_DAYS = 32
 
@@ -400,8 +402,9 @@ class BillingService:
                 "workspace_type": "team" if team_id else "personal",
                 "team_id": team_id,
                 "plan": "self_host",
-                "max_youtube_duration_seconds": self.config.max_video_duration,
-                "max_upload_duration_seconds": self.config.max_video_duration,
+                # Self-hosted instances are not limited by video length.
+                "max_youtube_duration_seconds": None,
+                "max_upload_duration_seconds": None,
                 "max_upload_bytes": self.config.max_video_upload_bytes,
                 "subscription_status": "inactive",
                 "subscription_provider": None,
@@ -417,6 +420,7 @@ class BillingService:
                 "output_short_side": None,
                 "legacy_hd": False,
                 "can_schedule_posts": True,
+                "can_clip_live": True,
                 "can_create_task": True,
                 "upgrade_required": False,
                 "reason": None,
@@ -451,16 +455,21 @@ class BillingService:
         if team_id and plan != "team":
             is_paid = False
 
+        max_duration = self.config.max_youtube_video_duration_for_plan(plan, status, provider)
         common: dict[str, Any] = {
             "monetization_enabled": True,
             "workspace_type": "team" if team_id else "personal",
             "team_id": team_id,
             "plan": plan,
-            "max_youtube_duration_seconds": self.config.max_youtube_video_duration_for_plan(
-                plan, status, provider
-            ),
-            "max_upload_duration_seconds": self.config.max_video_duration,
-            "max_upload_bytes": self.config.max_video_upload_bytes,
+            "max_youtube_duration_seconds": max_duration,
+            # One per-video cap for links and uploads alike.
+            "max_upload_duration_seconds": max_duration,
+            # Each paid plan's cap, so an upgrade offer quotes the server's limit, not a build-time copy.
+            "plan_max_duration_seconds": {
+                "pro": self.config.pro_youtube_max_video_duration,
+                "scale": self.config.scale_youtube_max_video_duration,
+            },
+            "max_upload_bytes": self.config.max_upload_bytes_for_plan(plan, status, provider),
             "subscription_status": status,
             "subscription_provider": row.get("subscription_provider"),
             "period_start": start,
@@ -485,6 +494,7 @@ class BillingService:
                 "output_short_side": HD_SHORT_SIDE,
                 "legacy_hd": False,
                 "can_schedule_posts": False,
+                "can_clip_live": False,
                 "can_create_task": False,
                 "upgrade_required": True,
                 "reason": (
@@ -563,6 +573,7 @@ class BillingService:
             "output_short_side": FULL_HD_SHORT_SIDE if full_hd else HD_SHORT_SIDE,
             "legacy_hd": legacy_hd,
             "can_schedule_posts": plan in SCHEDULING_PLANS,
+            "can_clip_live": plan in LIVE_CLIPPING_PLANS,
             "can_create_task": can_create,
             "upgrade_required": team_exhausted,
             "reason": reason,

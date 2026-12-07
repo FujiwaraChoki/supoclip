@@ -29,6 +29,7 @@ from src.social.base import (
     SocialProvider,
     SocialProviderError,
 )
+from src.social.tiktok import TikTokProvider
 
 
 # ----------------------------------------------------------------------
@@ -96,6 +97,15 @@ class FakeRepo:
     async def set_account_status(self, db, account_id, status, last_error):
         self.accounts[account_id]["status"] = status
         self.accounts[account_id]["last_error"] = last_error
+
+    async def revoke_account_by_id(self, db, account_id, *, reason):
+        account = self.accounts.get(account_id)
+        if not account or account.get("revoked_at"):
+            return False
+        account.update(status="revoked", revoked_at=datetime.now(timezone.utc))
+        account["access_token_encrypted"] = ""
+        account["refresh_token_encrypted"] = None
+        return True
 
     async def revoke_account(self, db, user_id, account_id):
         account = self.accounts.get(account_id)
@@ -262,6 +272,22 @@ class FakeRepo:
         return self.provider_rows
 
 
+class FakeYouTubeData:
+    """Records the YouTube data deletions the service asks for."""
+
+    def __init__(self):
+        self.purged_accounts = []
+        self.purged_posts = []
+
+    async def purge_account(self, db, account_id):
+        self.purged_accounts.append(account_id)
+        return {"account_id": account_id, "posts": 0, "snapshots": 0, "agent_results": 0}
+
+    async def purge_posts(self, db, post_ids):
+        self.purged_posts.extend(post_ids)
+        return {"posts": len(post_ids), "snapshots": 0}
+
+
 class FakeClipRepo:
     def __init__(self, clips):
         self.clips = clips
@@ -367,6 +393,7 @@ def service(provider, tmp_path):
 
     svc = SocialService(db=None, config=config, queue_adapter=FakeQueue())
     svc.repo = FakeRepo()
+    svc.youtube_data = FakeYouTubeData()
     svc.clip_repo = FakeClipRepo(
         {
             "clip-1": {
@@ -1577,6 +1604,29 @@ async def test_tiktok_public_is_rejected_before_post_or_job_is_created(service, 
     assert service.queue_adapter.jobs == []
 
 
+@pytest.mark.parametrize("audited,allowed,expected", [
+    (True, ["PUBLIC_TO_EVERYONE", "SELF_ONLY"], "public"),
+    (True, ["SELF_ONLY"], "private"),
+    (False, ["PUBLIC_TO_EVERYONE", "SELF_ONLY"], "private"),
+])
+async def test_tiktok_omitted_privacy_uses_a_supported_default(service, monkeypatch, audited, allowed, expected):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["provider"] = "tiktok"
+    service.config.tiktok_app_audited = audited
+    service.config.tiktok_client_key = "test-key"
+    service.config.tiktok_client_secret = "test-secret"
+    tiktok = TikTokProvider(service.config)
+    monkeypatch.setattr(social_module, "get_provider", lambda name, config=None: tiktok)
+    monkeypatch.setattr(tiktok, "query_creator_info", lambda token: {"privacy_level_options": allowed})
+
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title=None, caption=None, hashtags=[], privacy_level=None, scheduled_for=None,
+    )
+
+    assert post["privacy_level"] == expected
+
+
 async def test_tiktok_retry_does_not_queue_a_visibility_the_account_no_longer_allows(service, provider):
     account = await _connect(service)
     post = await service.create_post('user-1', task_id='task-1', clip_id='clip-1', social_account_id=account['id'], title=None, caption=None, hashtags=[], privacy_level='public', scheduled_for=None)
@@ -1645,6 +1695,50 @@ async def test_queued_tiktok_post_fails_readably_while_paused(service, tiktok_fl
     assert result["status"] == "failed"
     assert result["error_message"] == social_module.TIKTOK_PAUSED_MESSAGE
     # The worker has no platform: it asked about both before refusing.
+    assert {platform for _, platform, _ in tiktok_flag["checks"][-2:]} == {"web", "ios"}
+
+
+@pytest.mark.asyncio
+async def test_instagram_flag_gates_connecting_options_and_publishing_without_paused_state(service, tiktok_flag):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["provider"] = "instagram"
+    tiktok_flag["on"] = False
+    unavailable = social_module.INSTAGRAM_UNAVAILABLE_MESSAGE
+
+    assert await service.provider_paused("instagram", "user-1") is False
+    assert await service.provider_flag_enabled("instagram", "user-1") is False
+    assert tiktok_flag["checks"][-1] == ("instagram_publishing", "web", "user-1")
+
+    with pytest.raises(social_module.SocialProviderUnavailable) as exc:
+        await service.start_connection("user-1", "instagram")
+    assert str(exc.value) == unavailable
+    with pytest.raises(social_module.SocialProviderUnavailable) as exc:
+        await service.complete_connection("user-1", "instagram", code="good-code", state="old")
+    assert str(exc.value) == unavailable
+    with pytest.raises(social_module.SocialProviderUnavailable) as exc:
+        await service.publishing_options("user-1", account["id"])
+    assert str(exc.value) == unavailable
+
+    jobs_before = len(service.queue_adapter.jobs)
+    with pytest.raises(social_module.SocialProviderUnavailable) as exc:
+        await service.create_post(
+            "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+            title=None, caption=None, hashtags=None, privacy_level="public", scheduled_for=None,
+        )
+    assert str(exc.value) == unavailable
+    assert len(service.queue_adapter.jobs) == jobs_before
+
+    # Queued post created while flag was on fails cleanly if the flag is turned off before publish.
+    tiktok_flag["on"] = True
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title=None, caption=None, hashtags=None, privacy_level="public", scheduled_for=None,
+    )
+    service.repo.posts[post["id"]]["provider"] = "instagram"
+    tiktok_flag["on"] = False
+    result = await service.publish_post(post["id"])
+    assert result["status"] == "failed"
+    assert result["error_message"] == unavailable
     assert {platform for _, platform, _ in tiktok_flag["checks"][-2:]} == {"web", "ios"}
 
 
@@ -1775,3 +1869,92 @@ async def test_publish_post_ignores_notification_email_failure(service, provider
 
     assert published["status"] == "published"
     assert service.repo.posts[post["id"]]["publish_notification_sent_at"] is None
+
+
+# ----------------------------------------------------------------------
+# YouTube API data retention
+# ----------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_disconnecting_youtube_deletes_its_api_data(service, provider):
+    account = await _connect(service)
+    assert await service.disconnect("user-1", account["id"]) is True
+    assert provider.revoked  # the grant is revoked at Google too
+    assert service.youtube_data.purged_accounts == [account["id"]]
+    # A second disconnect finds nothing to do.
+    assert await service.disconnect("user-1", account["id"]) is False
+    assert service.youtube_data.purged_accounts == [account["id"]]
+
+
+@pytest.mark.asyncio
+async def test_failed_purge_never_blocks_a_disconnect(service, provider, caplog):
+    account = await _connect(service)
+
+    async def broken(db, account_id):
+        raise RuntimeError("database went away")
+
+    service.youtube_data.purge_account = broken
+    assert await service.disconnect("user-1", account["id"]) is True
+    assert "Could not delete YouTube data" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_revoked_grant_disconnects_and_deletes_the_data(service, provider):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["token_expires_at"] = (
+        datetime.now(timezone.utc) - timedelta(minutes=1)
+    ).isoformat()
+
+    def revoked(refresh_token):
+        raise SocialProviderError(
+            "YouTube token refresh failed: invalid_grant: Token has been expired or revoked.",
+            reauth=True,
+            revoked=True,
+        )
+
+    provider.refresh_tokens = revoked
+    stored = await service.repo.get_account_with_tokens(None, account["id"])
+    with pytest.raises(SocialProviderError) as exc:
+        await service._get_valid_access_token(stored)
+    assert exc.value.revoked is True
+    assert service.repo.accounts[account["id"]]["status"] == "revoked"
+    assert service.repo.accounts[account["id"]]["refresh_token_encrypted"] is None
+    assert service.youtube_data.purged_accounts == [account["id"]]
+    # Nothing is revoked at Google: the grant is already gone.
+    assert provider.revoked == []
+
+
+@pytest.mark.asyncio
+async def test_other_refresh_failures_only_flag_the_account(service, provider):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["token_expires_at"] = (
+        datetime.now(timezone.utc) - timedelta(minutes=1)
+    ).isoformat()
+
+    def misconfigured(refresh_token):
+        raise SocialProviderError("YouTube token refresh failed: invalid_client", reauth=True)
+
+    provider.refresh_tokens = misconfigured
+    stored = await service.repo.get_account_with_tokens(None, account["id"])
+    with pytest.raises(SocialProviderError):
+        await service._get_valid_access_token(stored)
+    assert service.repo.accounts[account["id"]]["status"] == "reauth_required"
+    assert service.youtube_data.purged_accounts == []
+
+
+@pytest.mark.asyncio
+async def test_deleted_youtube_video_loses_its_statistics(service, provider):
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="t", caption="c", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+    published = await service.publish_post(post["id"])
+
+    def gone(access_token, external_post_id, account_metadata):
+        raise SocialProviderError("Video not found on YouTube", gone=True)
+
+    provider.fetch_metrics = gone
+    with pytest.raises(SocialValidationError):
+        await service.refresh_post_metrics(published, user_id="user-1")
+    assert service.youtube_data.purged_posts == [post["id"]]
+    assert service.repo.accounts[account["id"]]["status"] == "active"

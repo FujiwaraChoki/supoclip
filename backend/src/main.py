@@ -99,9 +99,19 @@ def create_app(
             except Exception:
                 logger.warning("Could not publish the API media volume id", exc_info=True)
 
+            # The agent home screen: turns and background jobs run in this process.
+            from .agent import runtime as agent_runtime
+
+            agent_runtime.start(app)
             yield
         finally:
             logger.info("🛑 Shutting down SupoClip API...")
+            try:
+                from .agent import runtime as agent_runtime
+
+                await agent_runtime.stop()
+            except Exception:
+                logger.warning("Could not stop the agent runtime", exc_info=True)
             await close_db()
             await queue_adapter.close_pool()
             logger.info("✅ Cleanup complete")
@@ -227,8 +237,11 @@ def create_app(
     from .api.routes.api_keys import router as api_keys_router
     from .api.routes.account import router as account_router
     from .api.routes.social import router as social_router
+    from .api.routes.agent import router as agent_router
+    from .api.routes.onboarding import router as onboarding_router
     from .api.routes.email_preferences import router as email_preferences_router
     from .api.routes.feature_flags import router as feature_flags_router
+    from .api.routes.live_sessions import router as live_sessions_router
     from .api.routes.fx import router as fx_router
     from .api.routes.stripe_cancellations import router as stripe_cancellations_router
     from .api.routes.teams import router as teams_router
@@ -242,8 +255,11 @@ def create_app(
     app.include_router(api_keys_router)
     app.include_router(account_router)
     app.include_router(social_router)
+    app.include_router(agent_router)
+    app.include_router(onboarding_router)
     app.include_router(email_preferences_router)
     app.include_router(feature_flags_router)
+    app.include_router(live_sessions_router)
     app.include_router(fx_router)
     app.include_router(stripe_cancellations_router)
     app.include_router(teams_router)

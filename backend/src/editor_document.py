@@ -630,8 +630,13 @@ def resolve_document_fx(document: EditDocument, style: EditStyle, *, seed: int,
             cue = cue.model_copy(update={"asset_id": match.asset_id, "url": match.url})
         auto.append(cue)
     auto = auto[: max(0, 400 - len(user_cues))]
+    # Style-only resolution on an unplanned draft uses heuristic beats; keep mood=None
+    # so enabling an active intensity later still triggers NeedsPlan instead of silently
+    # resolving with zero beats.
+    keep_unplanned_mood = not style.active and not current.beats and current.mood is None
     fx = current.model_copy(update={
-        "style": style, "seed": seed, "mood": plan.mood, "sensitivity": plan.sensitivity, "timing": plan.timing,
+        "style": style, "seed": seed, "mood": None if keep_unplanned_mood else plan.mood,
+        "sensitivity": plan.sensitivity, "timing": plan.timing,
         "cues": sorted([*user_cues, *auto], key=lambda c: (c.start, c.id)), "music": plan.music,
         "grade": plan.grade, "grain": plan.grain, "progressBar": plan.progress_bar, "loopEnding": plan.loop_ending,
         "hookTitleSuppressed": plan.hook_title_suppressed,
@@ -961,7 +966,7 @@ def render_document(
     ``editor_fx_render.render_document_fx`` and returns its outcome; any other
     draft renders exactly as before and returns None."""
     from .clip_editor import _ffprobe_size, _escape_filter_path
-    from .media.ffmpeg import audio_fade_out_filter
+    from .media.ffmpeg import audio_edge_fades
     from .media.broll_overlay import broll_input_args, broll_overlay_graph, normalize_broll_overlays
     from .video_utils import ass_fonts_dir
 
@@ -1083,7 +1088,7 @@ def render_document(
         # fades so it cannot click.
         filters.append(
             f"[audio]volume={0 if document.muted else document.volume},"
-            f"{audio_fade_out_filter(total)}[outa]"
+            f"{audio_edge_fades(total)}[outa]"
         )
     command = [
         "ffmpeg",

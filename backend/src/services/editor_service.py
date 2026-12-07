@@ -34,6 +34,7 @@ from ..editor_state import (
 from ..stream_transfer import run_stream_download
 from ..utils.async_helpers import run_in_thread
 from ..media_storage import MediaStorage, STORAGE_ERRORS, media_work
+from ..source_range import media_duration, range_transcript, transcript_on_media
 from ..stream_source import download_stream_sections
 
 
@@ -548,22 +549,30 @@ def editor_broll_from_placements(placements: list, duration: float) -> list[dict
 
 def rebased_broll(document: EditDocument, cursor: float = 0) -> list[dict]:
     """Flatten cuts into editable footage pieces while retaining their dissolve boundaries."""
-    from ..editor_document import mapped_broll
+    from ..editor_document import BROLL_MIN_SECONDS, TIME_EPSILON, mapped_broll
 
-    return [
-        {
-            "id": uuid.uuid4().hex,
-            "start": round(cursor + piece["start"], 4),
-            "end": round(cursor + piece["start"] + piece["duration"], 4),
-            "offset": round(piece["offset"], 4),
-            "query": piece["query"],
-            "footage": piece["footage"].model_dump(),
-            "fadeIn": piece["fade_in"],
-            "fadeOut": piece["fade_out"],
-            "fadeDuration": piece["fade_duration"],
-        }
-        for piece in mapped_broll(document)
-    ]
+    pieces = []
+    for piece in mapped_broll(document):
+        fade_in = piece["fade_in"]
+        fade_out = piece["fade_out"]
+        # BRollClip requires >= BROLL_MIN_SECONDS when both fades are enabled; a segment
+        # trimming < 20ms from both ends of a 0.20s B-roll can drop just below 0.20s.
+        if fade_in and fade_out and piece["duration"] < BROLL_MIN_SECONDS - TIME_EPSILON:
+            fade_out = False
+        pieces.append(
+            {
+                "id": uuid.uuid4().hex,
+                "start": round(cursor + piece["start"], 4),
+                "end": round(cursor + piece["start"] + piece["duration"], 4),
+                "offset": round(piece["offset"], 4),
+                "query": piece["query"],
+                "footage": piece["footage"].model_dump(),
+                "fadeIn": fade_in,
+                "fadeOut": fade_out,
+                "fadeDuration": piece["fade_duration"],
+            }
+        )
+    return pieces
 
 
 def rebased_caption_rows(document: EditDocument, cursor: float = 0) -> list[dict]:
@@ -585,16 +594,42 @@ def combined_caption_rows(documents: list[dict], rows: list[dict]) -> dict | Non
     return {"y": float(documents[0].get("captions", {}).get("y", 0.78)), "rows": rows[:400]}
 
 
-def rebased_caption_transforms(document: EditDocument, words: list[dict]) -> dict:
-    """Carry caption placements to the fresh word IDs in a combined source."""
+def rebased_caption_transforms(
+    document: EditDocument,
+    words: list[dict],
+    *,
+    word_offset: int = 0,
+    combined_words_per_line: int | None = None,
+) -> dict:
+    """Carry caption placements to the fresh word IDs in a combined source.
+
+    When ``combined_words_per_line`` is given (combining multiple clips into one
+    segment), placements are attached to the combined chunk start word that holds
+    each placed group so placements from clip 2+ stay aligned even when clip 1's
+    word count is not a multiple of ``wordsPerLine``.
+    """
     from ..editor_document import caption_key, mapped_words
+
     mapped = mapped_words(document)
     result = {}
-    for index in range(0, len(mapped), document.captions.wordsPerLine):
-        placement = document.captionTransforms.get(caption_key(document, mapped[index:index + document.captions.wordsPerLine]))
-        if placement is not None:
+    group_size = document.captions.wordsPerLine
+    target_size = combined_words_per_line or group_size
+    for index in range(0, len(mapped), group_size):
+        placement = document.captionTransforms.get(
+            caption_key(document, mapped[index:index + group_size])
+        )
+        if placement is None:
+            continue
+        if combined_words_per_line is None:
             key = json.dumps(["combined", words[index]["id"]], separators=(",", ":"), ensure_ascii=False)
             result[key] = placement.model_dump()
+        else:
+            global_index = word_offset + index
+            chunk_start = (global_index // target_size) * target_size
+            local_start = chunk_start - word_offset
+            target_word = words[local_start] if 0 <= local_start < len(words) else words[index]
+            key = json.dumps(["combined", target_word["id"]], separators=(",", ":"), ensure_ascii=False)
+            result.setdefault(key, placement.model_dump())
     return result
 
 
@@ -964,7 +999,9 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             source_url, source_type = task.get("source_url"), task.get("source_type")
             mode = task.get("processing_mode") or service.config.default_processing_mode
             # Editor renders are downscaled for 720p plans, so their source can be too.
-            download_quality, _ = await service._media_limits(task.get("user_id"))
+            download_quality, _ = await service._media_limits(
+                task.get("user_id"), team_id=task.get("team_id")
+            )
             cache = await service.cache_repo.get_cache(
                 db, service._build_cache_key(source_url, source_type, mode, download_quality)
             )
@@ -979,6 +1016,10 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             broll_placements = load_clip_broll(caption_path)
             # Dynamic edits the clip was generated with: they seed the draft (§14.1).
             fx_sidecar = load_clip_edit_fx(caption_path)
+            part_words = await range_transcript(db, task_id, source_settings)
+            if part_words is not None or source_settings.get("source_range"):
+                # A picked part's task stores (and was charged) the part; downloads need the VOD's length.
+                task = {**task, "source_duration_seconds": media_duration(task, source_settings)}
             await db.close()
             source, downloaded_source, local_ranges = await _editor_source(
                 service, storage, task_id, task, cached_source, ranges, download_quality
@@ -988,9 +1029,10 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             for name in EDITOR_MEDIA_NAMES:
                 (directory / name).unlink(missing_ok=True)
             clean = directory / "clean.mp4"
-            metadata_path = MediaStorage().local_path(clip["file_path"], metadata_only=True)
+            metadata_path = caption_path
             source_offsets = load_clip_output_offsets(metadata_path, ranges)
-            has_offsets = clip_source_map_path(metadata_path).exists() and "output_offsets" in json.loads(clip_source_map_path(metadata_path).read_text())
+            source_map_file = clip_source_map_path(metadata_path)
+            has_offsets = source_map_file.exists() and "output_offsets" in json.loads(source_map_file.read_text())
             if has_offsets and len(local_ranges) > 1:
                 from ..media.ffmpeg import render_source_ranges_ffmpeg
                 rendered = await run_in_thread(render_source_ranges_ffmpeg, source, local_ranges, clean, source_offsets)
@@ -1038,6 +1080,11 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 raise EditorPrepareError(SOURCE_INCOMPLETE)
             metadata["mediaVersion"] = uuid.uuid4().hex
             metadata["expectedDuration"] = round(expected, 3)
+            # Store original-video source ranges (not partial-download local_ranges) so subsequent
+            # saves slice from the original video timeline matching sourceOffsets and clip sidecars.
+            metadata["sourceRanges"] = [[round(float(a), 6), round(float(b), 6)] for a, b in ranges]
+            if source_offsets is not None:
+                metadata["sourceOffsets"] = [round(float(o), 6) for o in source_offsets]
             if (directory / "layout.mp4").exists():
                 metadata["hasLayout"] = True
                 metadata.update(json.loads((directory / "layout.json").read_text()))
@@ -1045,6 +1092,9 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             # baseline pushes over it (AR-M9).
             metadata["layoutHasZoompan"] = bool(layout_report.get("zoompan"))
             transcript = load_cached_transcript_data(source)
+            if not (transcript or {}).get("words") and part_words:
+                # A picked part's timings live in the task's checkpoint, not beside the source.
+                transcript = transcript_on_media(part_words, source)
             timed = get_words_for_keep_ranges(transcript, local_ranges, source_offsets) if transcript else []
             words = _caption_words_with_timings(
                 caption_tokens(clip.get("text") or "", timed), timed, metadata["duration"]
@@ -1084,13 +1134,16 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                         "words": [
                             {
                                 "id": f"word-{i}",
-                                "start": max(0, min(w["start"], duration - 0.01)),
-                                "end": max(0.01, min(w["end"], duration)),
+                                "start": w_start,
+                                "end": w_end,
                                 "text": w["text"][:120],
                                 "highlight": i in emphasis,
                             }
                             for i, w in enumerate(words)
                             if w["start"] < duration and w["end"] > 0
+                            for w_start in (max(0.0, min(float(w["start"]), max(0.0, duration - 0.01))),)
+                            for w_end in (max(w_start + 0.01, min(float(w["end"]), duration)),)
+                            if w_end > w_start
                         ],
                         **({"fx": seeded_fx} if seeded_fx is not None else {}),
                         **({"captionRows": caption_rows} if caption_rows is not None else {}),
@@ -1136,22 +1189,249 @@ def fx_render_inputs(document: EditDocument, asset: dict | None, directory: Path
     return studio_fx_inputs(document, asset or {}, directory, storage=storage)
 
 
+async def apply_rendered_export_to_clip(
+    task_id: str,
+    clip_id: str,
+    filename: str,
+    directory: Path,
+    output_path: Path,
+    document: EditDocument,
+    *,
+    job_id: str | None = None,
+    broll_files: dict[str, Path] | None = None,
+    fx_outcome=None,
+    applied_revision: int | None = None,
+    storage: MediaStorage | None = None,
+) -> dict:
+    """Commit a rendered Clip Studio export back to ``generated_clips``.
+
+    Updates the clip's file, transcript, hook title, duration, and metadata so
+    task playback, downloads, share links, and social publishing all use the
+    edited clip—while cloning the non-destructive editor session (``clean.mp4``,
+    draft, original baseline) and migrating its job rows atomically under the
+    new filename so polling, downloads, and further editing keep working.
+    """
+    import shutil
+    from ..broll import editor_piece_to_placement
+    from ..clip_source_map import (
+        load_clip_output_offsets,
+        save_clip_broll,
+        save_clip_edit_fx,
+        save_clip_source_ranges,
+        slice_source_ranges,
+        slice_source_timeline,
+    )
+    from ..config import get_config
+    from ..database import AsyncSessionLocal
+    from ..editor_document import document_needs_fx, edit_duration, mapped_broll, mapped_words
+    from ..media.ffmpeg import ffprobe_duration
+    from ..media_storage import STORAGE_ERRORS
+    from ..repositories.edit_transaction import task_edit_transaction
+    from ..repositories.media_repository import queue_delete
+    from .task_service import TaskService
+
+    storage = storage or MediaStorage()
+    store = get_store()
+    old_key = editor_key(task_id, clip_id, filename)
+    temp_dir = get_config().temp_dir
+    new_filename = f"edited_{uuid.uuid4().hex}.mp4"
+    clip_path = Path(temp_dir) / "clips" / new_filename
+    new_dir = editor_dir(temp_dir, task_id, clip_id, new_filename)
+    new_key = editor_key(task_id, clip_id, new_filename)
+    committed = False
+    reference: str | None = None
+
+    try:
+        try:
+            rendered_duration = float(await run_in_thread(ffprobe_duration, output_path))
+            if rendered_duration <= 0:
+                rendered_duration = edit_duration(document)
+        except Exception:
+            rendered_duration = edit_duration(document)
+
+        words = mapped_words(document)
+        fx_render = document_needs_fx(document)
+        fx_sidecar = combined_fx_sidecar(document, words, fx_outcome) if fx_render else None
+
+        clip_path.parent.mkdir(parents=True, exist_ok=True)
+        await run_in_thread(shutil.copy2, output_path, clip_path)
+
+        # Slice source ranges from the session's immutable base timeline (S0, stored at prepare time
+        # and carried forward by clone_session) so a 2nd/3rd save never slices an already-edited timeline.
+        session_state = await store.load(old_key)
+        session_asset = (session_state or {}).get("asset") or {}
+        stored_ranges = session_asset.get("sourceRanges")
+        stored_offsets = session_asset.get("sourceOffsets")
+        old_ranges: list[tuple[float, float]] = []
+        old_offsets: list[float] | None = None
+
+        if isinstance(stored_ranges, list) and stored_ranges:
+            old_ranges = [(float(pair[0]), float(pair[1])) for pair in stored_ranges if len(pair) == 2]
+            if isinstance(stored_offsets, list) and len(stored_offsets) == len(old_ranges):
+                old_offsets = [float(v) for v in stored_offsets]
+        else:
+            async with AsyncSessionLocal() as db:
+                service = TaskService(db)
+                current_clip = await service.clip_repo.get_clip_by_id(db, clip_id)
+                if not current_clip or current_clip["task_id"] != task_id or current_clip["filename"] != filename:
+                    raise ValueError("The original clip changed while saving")
+                try:
+                    raw_ranges = await run_in_thread(service._get_clip_source_ranges, current_clip)
+                    old_ranges = [(float(a), float(b)) for a, b in (raw_ranges or [])]
+                    meta_path = await run_in_thread(storage.local_path, current_clip["file_path"], metadata_only=True)
+                    old_offsets = await run_in_thread(load_clip_output_offsets, meta_path, old_ranges)
+                except STORAGE_ERRORS:
+                    # Never silently commit a clip with missing source ranges during a storage outage.
+                    raise
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "Could not read legacy source ranges for clip %s", clip_id, exc_info=True
+                    )
+                    old_ranges, old_offsets = [], None
+
+        if old_ranges:
+            sliced_all: list = []
+            offsets_all: list[float] = []
+            cursor = 0.0
+            for seg in document.segments:
+                sliced, offsets = (
+                    slice_source_timeline(old_ranges, seg.start, seg.end, old_offsets)
+                    if old_offsets
+                    else ([], [])
+                )
+                if not offsets:
+                    sliced = slice_source_ranges(old_ranges, seg.start, seg.end)
+                    off = 0.0
+                    for a, b in sliced:
+                        offsets.append(off)
+                        off += b - a
+                sliced_all += sliced
+                offsets_all += [cursor + off for off in offsets]
+                cursor += seg.end - seg.start
+            if sliced_all:
+                await run_in_thread(save_clip_source_ranges, clip_path, sliced_all, offsets_all)
+
+        broll_pieces = [
+            editor_piece_to_placement(piece)
+            for piece in mapped_broll(document)
+            if not broll_files or piece["footage"].key in broll_files
+        ]
+        if broll_pieces:
+            await run_in_thread(save_clip_broll, clip_path, broll_pieces)
+        if fx_sidecar is not None:
+            await run_in_thread(save_clip_edit_fx, clip_path, **fx_sidecar)
+
+        # Persist the rendered clip MP4 + sidecars to durable media storage (returning the stored file_path / S3 key).
+        reference = await run_in_thread(storage.persist_clip, str(clip_path), task_id)
+
+        # Carry all session media (including thumbnails.jpg, matte.mp4, and this export file) to the
+        # new prefix BEFORE updating generated_clips (which queues deletion of the old editor prefix).
+        extra_names = (f"export-{job_id}.mp4",) if job_id else ()
+        await run_in_thread(storage.copy_editor_media, directory, new_dir, extra_names=extra_names)
+        await store.clone_session(
+            old_key,
+            new_key,
+            task_id,
+            clip_id,
+            new_filename,
+            applied_revision=applied_revision,
+            previous_basis=filename,
+            source_ranges=[[round(a, 6), round(b, 6)] for a, b in old_ranges] if old_ranges else None,
+            source_offsets=[round(float(v), 6) for v in old_offsets] if old_offsets else None,
+        )
+
+        fx_meta = (
+            {
+                "fx_level": fx_sidecar["fx_level"],
+                "timing": document.fx.timing if document.fx is not None else "word",
+                "intensity": document.fx.style.intensity if document.fx is not None else "off",
+                "template": document.captions.template,
+            }
+            if fx_sidecar is not None
+            else None
+        )
+        transcript_text = " ".join(w["text"] for w in words).strip()
+        hook_title = document.hookTitle.strip() or None
+
+        async with AsyncSessionLocal() as db:
+            service = TaskService(db)
+            async with task_edit_transaction(db, task_id):
+                latest = await service.clip_repo.get_clip_by_id(db, clip_id)
+                if not latest or latest["task_id"] != task_id or latest["filename"] != filename:
+                    raise ValueError("The original clip changed while saving")
+                await service.clip_repo.update_clip(
+                    db,
+                    clip_id,
+                    new_filename,
+                    reference,
+                    "00:00",
+                    service._seconds_to_mmss(rendered_duration),
+                    rendered_duration,
+                    transcript_text,
+                    fx_meta=fx_meta,
+                    hook_title=hook_title,
+                )
+                # Move job rows atomically in the same transaction so polling/downloads never 404.
+                await store.migrate_jobs(old_key, new_key, db=db)
+                if reference != str(clip_path):
+                    await queue_delete(db, str(clip_path))
+            committed = True
+
+        result: dict = {
+            "applied": True,
+            "filename": new_filename,
+            "clip_id": clip_id,
+            "duration": round(rendered_duration, 3),
+        }
+        if applied_revision is not None:
+            result["applied_revision"] = int(applied_revision)
+        return result
+    finally:
+        if not committed:
+            try:
+                async with AsyncSessionLocal() as db:
+                    for path, prefix in [
+                        (str(clip_path), False),
+                        (reference if reference and reference != str(clip_path) else None, False),
+                        (str(new_dir), True),
+                        (storage.editor_reference(new_dir) if storage.enabled else None, True),
+                    ]:
+                        if path:
+                            await queue_delete(db, path, prefix=prefix)
+                    await db.commit()
+            except Exception:
+                logging.getLogger(__name__).warning("Could not clean up failed apply staging", exc_info=True)
+            try:
+                await store.delete(new_key)
+            except Exception:
+                pass
+
+
 @media_work
 async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: str):
     from ..config import get_config
     from ..database import AsyncSessionLocal
+    from ..editor_document import document_needs_fx, fx_render_outcome
     from ..repositories.media_repository import queue_delete
     from .task_service import TaskService
 
     job = await claim_job(task_id, clip_id, filename, job_id)
     if job is None:
         return
-    key = editor_key(task_id, clip_id, filename)
-    directory = editor_dir(get_config().temp_dir, task_id, clip_id, filename)
     store = get_store()
     storage = MediaStorage()
+    temp_dir = get_config().temp_dir
+    key = editor_key(task_id, clip_id, filename)
+    if job.get("session_id") and job["session_id"] != key:
+        moved = await store.job_session(job_id)
+        if moved:
+            key = moved["session_id"]
+            filename = moved["filename"]
+    directory = editor_dir(temp_dir, task_id, clip_id, filename)
     output = directory / f"export-{job_id}.mp4"
+    persist_dir = directory
     closed = False
+    applied_result: dict | None = None
     try:
         session = await store.load(key)
         if not session or session["asset"].get("status") != "ready":
@@ -1163,6 +1443,11 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                 raise ValueError("Clip no longer exists")
         payload = job["request"]
         document = EditDocument.model_validate(payload["document"])
+        apply_to_clip = bool(payload.get("apply_to_clip"))
+        draft_revision = payload.get("draft_revision")
+        job_result: dict = {}
+        if isinstance(draft_revision, int):
+            job_result["draft_revision"] = draft_revision
         async with tracked_render(job) as render:
             await restore_session_media(
                 storage, directory,
@@ -1171,7 +1456,7 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
             )
             broll_files = await document_footage(document)
             async with fx_render_inputs(document, session["asset"], directory, storage=storage):
-                await run_in_thread(
+                outcome = await run_in_thread(
                     render_document,
                     directory,
                     job_id,
@@ -1181,29 +1466,201 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                     should_cancel=render.stop.is_set,
                     on_progress=render.report,
                 )
+            if document_needs_fx(document):
+                fx_level, applied_warp = fx_render_outcome(outcome)
+                job_result["fx_outcome"] = {"level": fx_level, "applied_warp": applied_warp}
             await cap_export_for_plan(task_id, output)
-            await run_in_thread(storage.persist_editor_export, directory, job_id)
-        finished = await store.finish_job(job_id, job["claim"], "completed")
+            # If another Save clip migrated this job to a newer session while we rendered,
+            # persist the export file under the session that currently owns this job row.
+            current_owner = await store.job_session(job_id)
+            if current_owner and current_owner["filename"] != filename:
+                import shutil
+
+                persist_dir = editor_dir(temp_dir, task_id, clip_id, current_owner["filename"])
+                persist_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(output, persist_dir / output.name)
+            await run_in_thread(storage.persist_editor_export, persist_dir, job_id)
+            if apply_to_clip:
+                if render.stop.is_set():
+                    raise InterruptedError()
+                applied = await apply_rendered_export_to_clip(
+                    task_id,
+                    clip_id,
+                    filename,
+                    directory,
+                    output,
+                    document,
+                    job_id=job_id,
+                    broll_files=broll_files,
+                    fx_outcome=outcome,
+                    applied_revision=draft_revision if isinstance(draft_revision, int) else None,
+                    storage=storage,
+                )
+                job_result.update(applied)
+                applied_result = dict(job_result)
+        finished = await store.finish_job(job_id, job["claim"], "completed", result=job_result)
         closed = True
-        if not finished and storage.enabled:
+        if not finished and applied_result is None and storage.enabled:
             # Cancelled or timed out while the file uploaded. Nothing links to it.
             async with AsyncSessionLocal() as db:
-                await queue_delete(db, storage.editor_reference(directory, output.name))
+                await queue_delete(db, storage.editor_reference(persist_dir, output.name))
                 await db.commit()
     except InterruptedError:
         closed = True
-        await store.finish_job(job_id, job["claim"], "cancelled")
+        if applied_result is not None:
+            try:
+                await asyncio.shield(
+                    store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+                )
+            except BaseException:
+                logging.getLogger(__name__).warning("Could not close applied export job %s", job_id, exc_info=True)
+        else:
+            await store.finish_job(job_id, job["claim"], "cancelled")
     except Exception:
         closed = True
-        logging.getLogger(__name__).exception("Editor export failed")
-        await store.finish_job(
-            job_id, job["claim"], "failed", error="Export failed. Your draft is safe; retry the export."
-        )
+        if applied_result is not None:
+            logging.getLogger(__name__).warning("Post-commit error finishing applied export %s", job_id, exc_info=True)
+            try:
+                await asyncio.shield(
+                    store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+                )
+            except BaseException:
+                logging.getLogger(__name__).warning("Could not close applied export job %s", job_id, exc_info=True)
+        else:
+            logging.getLogger(__name__).exception("Editor export failed")
+            await store.finish_job(
+                job_id, job["claim"], "failed", error="Export failed. Your draft is safe; retry the export."
+            )
     finally:
         if not closed:
-            await release_job(job)
+            if applied_result is not None:
+                try:
+                    await asyncio.shield(
+                        store.finish_job(job_id, job["claim"], "completed", result=applied_result)
+                    )
+                except BaseException:
+                    logging.getLogger(__name__).warning("Could not close applied export job %s", job_id, exc_info=True)
+            else:
+                await release_job(job)
         if storage.enabled:
             # The download comes from object storage; this copy was scratch.
+            output.unlink(missing_ok=True)
+            if persist_dir != directory:
+                (persist_dir / output.name).unlink(missing_ok=True)
+
+
+@media_work
+async def apply_editor_export(
+    ctx, task_id: str, clip_id: str, filename: str, source_job_id: str, apply_job_id: str
+):
+    """Apply an already-completed export file back to ``generated_clips`` on the video worker."""
+    from ..config import get_config
+
+    job = await claim_job(task_id, clip_id, filename, apply_job_id)
+    if job is None:
+        return
+    key = editor_key(task_id, clip_id, filename)
+    directory = editor_dir(get_config().temp_dir, task_id, clip_id, filename)
+    store = get_store()
+    storage = MediaStorage()
+    output = directory / f"export-{source_job_id}.mp4"
+    downloaded_scratch = False
+    closed = False
+    applied_result: dict | None = None
+    try:
+        source_job = await store.job_with_request_for_clip(task_id, clip_id, source_job_id)
+        if source_job is None or source_job["status"] != "completed":
+            raise ValueError("Export is not available to apply")
+        if source_job.get("applied") and source_job.get("filename"):
+            already = {
+                "applied": True,
+                "filename": source_job["filename"],
+                "clip_id": clip_id,
+                "duration": source_job.get("duration"),
+                **({"applied_revision": source_job["applied_revision"]} if source_job.get("applied_revision") is not None else {}),
+            }
+            await store.finish_job(apply_job_id, job["claim"], "completed", result=already)
+            closed = True
+            return
+        req = source_job.get("request") or {}
+        document = EditDocument.model_validate(req["document"])
+        draft_revision = source_job.get("draft_revision")
+        if not isinstance(draft_revision, int):
+            draft_revision = req.get("draft_revision") if isinstance(req.get("draft_revision"), int) else None
+        fx_outcome = source_job.get("fx_outcome")
+
+        async with tracked_render(job) as render:
+            if not output.exists():
+                if storage.enabled or storage.bucket:
+                    ref = storage.editor_reference(directory, output.name)
+                    ok = await run_in_thread(storage.fetch, ref, output)
+                    if ok:
+                        downloaded_scratch = True
+            if not output.exists():
+                raise ValueError("Export file is no longer available; run a new save")
+            if render.stop.is_set():
+                raise InterruptedError()
+            applied_result = await apply_rendered_export_to_clip(
+                task_id,
+                clip_id,
+                filename,
+                directory,
+                output,
+                document,
+                job_id=source_job_id,
+                fx_outcome=fx_outcome,
+                applied_revision=draft_revision,
+                storage=storage,
+            )
+            new_key = editor_key(task_id, clip_id, applied_result["filename"])
+            updated_source_result = {
+                **({"fx_outcome": fx_outcome} if fx_outcome else {}),
+                **({"draft_revision": draft_revision} if draft_revision is not None else {}),
+                **applied_result,
+            }
+            await store.update_job_result(new_key, source_job_id, updated_source_result)
+        await store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+        closed = True
+    except InterruptedError:
+        closed = True
+        if applied_result is not None:
+            try:
+                await asyncio.shield(
+                    store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+                )
+            except BaseException:
+                logging.getLogger(__name__).warning("Could not close apply job %s", apply_job_id, exc_info=True)
+        else:
+            await store.finish_job(apply_job_id, job["claim"], "cancelled")
+    except Exception as exc:
+        closed = True
+        if applied_result is not None:
+            try:
+                await asyncio.shield(
+                    store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+                )
+            except BaseException:
+                logging.getLogger(__name__).warning("Could not close apply job %s", apply_job_id, exc_info=True)
+        else:
+            logging.getLogger(__name__).exception("Applying editor export failed")
+            await store.finish_job(
+                apply_job_id,
+                job["claim"],
+                "failed",
+                error=str(exc) if isinstance(exc, ValueError) else "Could not save export to clip. Try again.",
+            )
+    finally:
+        if not closed:
+            if applied_result is not None:
+                try:
+                    await asyncio.shield(
+                        store.finish_job(apply_job_id, job["claim"], "completed", result=applied_result)
+                    )
+                except BaseException:
+                    logging.getLogger(__name__).warning("Could not close apply job %s", apply_job_id, exc_info=True)
+            else:
+                await release_job(job)
+        if downloaded_scratch and storage.enabled:
             output.unlink(missing_ok=True)
 
 
@@ -1281,13 +1738,13 @@ def combined_fx(documents: list[EditDocument], parts: list[dict]) -> dict | None
 
 
 def combined_fx_sidecar(document: EditDocument, words: list[dict], outcome) -> dict:
-    """``save_clip_edit_fx`` arguments for a combined clip with dynamic edits (AR-M14): its plan in combined-clean S,
+    """``save_clip_edit_fx`` arguments for a combined or edited clip with dynamic edits (AR-M14): its plan in S,
     the level and the warp the render applied, so later trims and re-renders can map F → E."""
     from ..edit_fx.beats import words_hash
     from ..edit_fx.contracts import EditBeats, FxPlan
-    from ..editor_document import edit_duration, fx_render_outcome, mapped_fx
+    from ..editor_document import DocFx, edit_duration, fx_render_outcome, mapped_fx
 
-    fx = document.fx
+    fx = document.fx or DocFx()
     level, applied_warp = fx_render_outcome(outcome)
     plan = FxPlan(
         style=fx.style,
@@ -1352,9 +1809,12 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
         # for a dead worker's.
         async with tracked_render(job) as fetching:
             for entry in entries:
+                entry_state = entry.get("state") or {}
                 await restore_session_media(
-                    storage, editor_dir(get_config().temp_dir, task_id, entry["id"], entry["filename"]),
-                    version=(entry.get("state") or {}).get("mediaVersion"),
+                    storage,
+                    editor_dir(get_config().temp_dir, task_id, entry["id"], entry["filename"]),
+                    has_layout=bool(entry_state.get("hasLayout")),
+                    version=entry_state.get("mediaVersion"),
                 )
             if fetching.stop.is_set():
                 raise InterruptedError()
@@ -1366,15 +1826,36 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
         combined_offsets = []
         all_caption_transforms = {}
         cursor = 0.0
-        width, height = entries[0]["state"]["width"], entries[0]["state"]["height"]
+        first_doc = EditDocument.model_validate(entries[0]["document"])
+        first_dir = editor_dir(get_config().temp_dir, task_id, entries[0]["id"], entries[0]["filename"])
+
+        def _entry_has_layout(entry: dict) -> bool:
+            entry_doc = EditDocument.model_validate(entry["document"])
+            entry_dir = editor_dir(get_config().temp_dir, task_id, entry["id"], entry["filename"])
+            return (
+                bool((entry.get("state") or {}).get("hasLayout"))
+                and entry_doc.framing.fit == "auto"
+                and entry_doc.framing.aspect == "vertical"
+                and (entry_dir / "layout.mp4").exists()
+            )
+
+        # Only use layout.mp4 when every combined clip has one; mixing a 9:16 layout with a
+        # 16:9 clean source would letterbox the landscape entry and drop its crop.
+        all_use_layout = all(_entry_has_layout(entry) for entry in entries)
+        if all_use_layout:
+            from ..clip_editor import _ffprobe_size
+            width, height = await run_in_thread(_ffprobe_size, first_dir / "layout.mp4")
+        else:
+            width, height = entries[0]["state"]["width"], entries[0]["state"]["height"]
         scale = min(1, 1920 / max(width, height))
         width, height = int(width * scale) // 2 * 2, int(height * scale) // 2 * 2
+        combined_words_per_line = first_doc.captions.wordsPerLine
         for i, entry in enumerate(entries):
             source_dir = editor_dir(
                 get_config().temp_dir, task_id, entry["id"], entry["filename"]
             )
-            commands += ["-i", str(source_dir / "clean.mp4")]
             document = EditDocument.model_validate(entry["document"])
+            commands += ["-i", str(source_dir / ("layout.mp4" if all_use_layout else "clean.mp4"))]
             # Each draft's B-roll stays editable in the combined clip.
             all_broll += rebased_broll(document, cursor)
             # And its interview caption rows, where they place its captions.
@@ -1391,7 +1872,14 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                 }
                 for w in mapped_words(document)
             ]
-            all_caption_transforms.update(rebased_caption_transforms(document, entry_words))
+            all_caption_transforms.update(
+                rebased_caption_transforms(
+                    document,
+                    entry_words,
+                    word_offset=len(all_words),
+                    combined_words_per_line=combined_words_per_line,
+                )
+            )
             all_words += entry_words
             for j, segment in enumerate(document.segments):
                 key = f"{i}_{j}"
@@ -1418,8 +1906,16 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                 combined_offsets += [cursor + offset for offset in offsets]
                 cursor += segment.end - segment.start
         filters.append("".join(joins) + f"concat=n={len(joins)}:v=1:a=1[v][a]")
+        all_words = all_words[:5000]
+        all_broll = all_broll[:60]
+        combined_framing = dict(entries[0]["document"].get("framing") or {})
+        # Combined clips have no separate layout.mp4; using "cover" prevents
+        # unintended letterboxing when the first draft had fit="auto".
+        if combined_framing.get("fit") == "auto":
+            combined_framing["fit"] = "cover"
         initial = {
             **entries[0]["document"],
+            "framing": combined_framing,
             "segments": [{"id": "combined", "start": 0, "end": cursor}],
             "words": all_words,
             "broll": all_broll,
@@ -1484,8 +1980,15 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                         should_cancel=render.stop.is_set,
                         on_progress=lambda percent: render.report(50 + percent // 2),
                     )
-                fx_sidecar = combined_fx_sidecar(document, all_words, outcome) if fx_render and document.fx is not None else None
+                fx_sidecar = combined_fx_sidecar(document, all_words, outcome) if fx_render else None
                 await cap_export_for_plan(task_id, work / f"export-{job_id}.mp4")
+                from ..media.ffmpeg import ffprobe_duration
+                try:
+                    rendered_duration = float(await run_in_thread(ffprobe_duration, work / f"export-{job_id}.mp4"))
+                    if rendered_duration <= 0:
+                        rendered_duration = cursor
+                except Exception:
+                    rendered_duration = cursor
                 new_filename = f"combined_{uuid.uuid4().hex}.mp4"
                 clip_path = Path(get_config().temp_dir) / "clips" / new_filename
                 clip_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1534,8 +2037,8 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                             new_filename,
                             reference,
                             "00:00",
-                            service._seconds_to_mmss(cursor),
-                            cursor,
+                            service._seconds_to_mmss(rendered_duration),
+                            rendered_duration,
                             " ".join(w["text"] for w in all_words),
                             0,
                             "Combined in the clip editor",
@@ -1544,8 +2047,8 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                             # Every clip with dynamic edits in its sidecar carries fx_meta (§3.4).
                             **({"fx_meta": {
                                 "fx_level": fx_sidecar["fx_level"],
-                                "timing": document.fx.timing,
-                                "intensity": document.fx.style.intensity,
+                                "timing": document.fx.timing if document.fx is not None else "word",
+                                "intensity": document.fx.style.intensity if document.fx is not None else "off",
                                 "template": document.captions.template,
                             }} if fx_sidecar is not None else {}),
                         )

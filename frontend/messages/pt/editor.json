@@ -264,7 +264,13 @@
       "reaction": "GIFs de reação são renderizados no servidor. Use a exportação em segundo plano.",
       "behind": "Texto atrás da pessoa é renderizado no servidor. Use a exportação em segundo plano."
     },
-    "editAudio": "Efeitos sonoros e música"
+    "editAudio": "Efeitos sonoros e música",
+    "applyToClip": "Salvar alterações no clipe",
+    "applyToClipHint": "Atualiza o vídeo do clipe usado para publicação e downloads.",
+    "saveToClip": "Salvar no clipe",
+    "savingToClip": "Salvando…",
+    "savedToClip": "Salvo no clipe",
+    "clipSaved": "Clipe atualizado — pronto para publicar"
   },
   "workspace": {
     "keepLocal": "Seu rascunho ficou neste dispositivo. Salve antes de trocar de clipe.",
@@ -309,7 +315,13 @@
     "loadSaved": "Carregar versão salva",
     "switchClip": "Trocar de clipe",
     "clipOf": "de {count}",
-    "more": "Mais"
+    "more": "Mais",
+    "saveClip": "Salvar clipe",
+    "savingClip": "Salvando clipe…",
+    "savingClipProgress": "Salvando clipe {progress}%",
+    "clipSaved": "Clipe salvo — pronto para publicar",
+    "clipUpToDate": "Clipe salvo",
+    "saveBeforeLeave": "Não foi possível salvar seu rascunho. Clique em Voltar novamente para sair mesmo assim."
   },
   "shortcuts": {
     "playPause": "Reproduzir / pausar",

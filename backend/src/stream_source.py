@@ -134,6 +134,38 @@ class StreamDurationUnavailableError(StreamSourceError):
     """
 
 
+class StreamLiveError(StreamSourceError):
+    """Metadata says the VOD is still being recorded (an ongoing broadcast).
+
+    ``channel_url`` is the channel that is live, when known, so a caller with
+    live clipping on can offer to clip the stream instead (live_source.py).
+    """
+
+    def __init__(self, source: str, channel_url: Optional[str] = None):
+        super().__init__(LIVE_MESSAGE)
+        self.source = source
+        self.channel_url = channel_url
+
+
+class LiveChannelError(ValueError):
+    """A channel link, which plays the live stream rather than a recording.
+
+    A ValueError like every other rejected URL, so existing callers keep
+    working; the API reads ``source``/``channel`` to point at the channel's videos.
+    """
+
+    def __init__(self, source: str, channel: str):
+        super().__init__(LIVE_MESSAGE)
+        self.source = source
+        self.channel = channel
+
+    @property
+    def videos_url(self) -> str:
+        if self.source == "twitch":
+            return f"https://www.twitch.tv/{self.channel}/videos"
+        return f"https://kick.com/{self.channel}/videos"
+
+
 class _NoDuration(RuntimeError):
     pass
 
@@ -153,6 +185,9 @@ class _Operation:
     local_media: Optional[Path] = None
     touched: float = field(default_factory=time.monotonic)
     budget: Optional[TransferBudget] = None
+    # The VOD of a stream that is still live (live_source.py). Its playlist keeps
+    # growing, so actor results never match it; only yt-dlp providers run.
+    live: bool = False
 
 
 _operations: dict[tuple[str, str], _Operation] = {}
@@ -177,7 +212,7 @@ def detect_stream_source(url: str) -> tuple[str, str, str]:
         if m := _TWITCH_CHANNEL_CLIP.fullmatch(path):
             return "twitch", "clip", m.group("id")
         if path != "/" and _TWITCH_CHANNEL.fullmatch(path) and path.lower() not in {"/videos", "/directory", "/search", "/settings"}:
-            raise ValueError(LIVE_MESSAGE)
+            raise LiveChannelError("twitch", path.strip("/").split("/")[0])
         raise ValueError(TWITCH_UNSUPPORTED_MESSAGE)
     if host == "clips.twitch.tv":
         if m := _TWITCH_CLIP.fullmatch(path):
@@ -193,7 +228,7 @@ def detect_stream_source(url: str) -> tuple[str, str, str]:
             if re.fullmatch(r"clip_[A-Za-z0-9_-]+", clip):
                 return "kick", "clip", clip
             if path.lower() not in {"/video", "/videos", "/categories", "/browse", "/search"}:
-                raise ValueError(LIVE_MESSAGE)
+                raise LiveChannelError("kick", path.strip("/").split("/")[0])
         raise ValueError(KICK_UNSUPPORTED_MESSAGE)
     raise ValueError(UNSUPPORTED_SOURCE_MESSAGE)
 
@@ -261,6 +296,26 @@ def _reject_unavailable(info: dict) -> None:
         raise StreamSourceError(PRIVATE_VOD_MESSAGE)
     if availability in _REGION_AVAILABILITY:
         raise StreamSourceError(REGION_VOD_MESSAGE)
+
+
+_CHANNEL_LOGIN = re.compile(r"^[A-Za-z0-9_-]{2,40}$")
+
+
+def _live_channel_url(source: str, url: str, info: dict) -> Optional[str]:
+    """The channel page of a VOD that is still recording: Kick has it in the link, Twitch in the metadata."""
+    if source == "kick":
+        path = (urlparse(str(url)).path or "").strip("/").split("/")
+        login = path[0] if len(path) >= 3 and path[1] == "videos" else None
+        return f"https://kick.com/{login.lower()}" if login and _CHANNEL_LOGIN.fullmatch(login) else None
+    login = info.get("uploader_id") or info.get("channel_id") or info.get("uploader")
+    if isinstance(login, str) and _CHANNEL_LOGIN.fullmatch(login) and "-" not in login:
+        return f"https://www.twitch.tv/{login.lower()}"
+    return None
+
+
+def _still_recording(info: dict) -> bool:
+    status = str(info.get("live_status") or "").lower()
+    return info.get("is_live") is True or status in {"is_live", "is_upcoming"}
 
 
 def transfer_budget_seconds(duration: Optional[float], *, ranges=None, audio: bool = False) -> float:
@@ -712,7 +767,7 @@ def _clamp_to_playlist(ranges, total: float):
     return clamped
 
 
-def _normalize_span(source: Path, dest: Path) -> None:
+def _normalize_span(source: Path, dest: Path, *, audio: bool = False) -> None:
     """Remux a downloaded span so its first timestamp is zero.
 
     MPEG-TS starts at an arbitrary PTS and fragmented MP4 keeps each fragment's
@@ -720,7 +775,9 @@ def _normalize_span(source: Path, dest: Path) -> None:
     wrong origin.
     """
     result = subprocess.run(
-        ["ffmpeg", "-y", "-nostdin", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
+        ["ffmpeg", "-y", "-nostdin", "-i", str(source),
+         # An audio-only rendition (a picked part's analysis audio) has no picture.
+         *(["-map", "0:a:0"] if audio else ["-map", "0:v:0", "-map", "0:a:0?"]),
          "-c", "copy", "-avoid_negative_ts", "make_zero", str(dest)],
         capture_output=True, text=True,
     )
@@ -728,7 +785,7 @@ def _normalize_span(source: Path, dest: Path) -> None:
         raise RuntimeError("could not remux a downloaded section")
 
 
-def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, ranges, *, session: str) -> tuple[list[tuple[CachedPiece, float, float]], float]:
+def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, ranges, *, session: str, audio: bool = False) -> tuple[list[tuple[CachedPiece, float, float]], float]:
     """Download only the HLS fragments under ``ranges``.
 
     ``source`` is extracted platform metadata or a playlist URL (Apify media).
@@ -742,7 +799,7 @@ def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, range
     if isinstance(source, dict) and not source.get("formats") and not source.get("url"):
         raise _NoHlsSections("no formats to choose from")
     work_dir.mkdir(parents=True, exist_ok=True)
-    with bounded_client(_ydl_options(provider, work_dir / "unused.%(ext)s", session=session, media=True)) as ydl:
+    with bounded_client(_ydl_options(provider, work_dir / "unused.%(ext)s", audio=audio, session=session, media=True)) as ydl:
         try:
             info = (
                 copy.deepcopy(source) if isinstance(source, dict)
@@ -813,7 +870,7 @@ def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, range
                     if part not in init_files.values():
                         part.unlink()
             span_path = work_dir / f"span-{number:03d}.mkv"
-            _normalize_span(raw, span_path)
+            _normalize_span(raw, span_path, audio=audio and _audio_only(raw))
             raw.unlink()
             start, end = segments[first].start, segments[last].end
             actual, wanted = _probe(span_path), end - start
@@ -827,6 +884,33 @@ def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, range
             raise RuntimeError(f"no downloaded section covers {a:.1f}-{b:.1f}s")
         slices.append((piece, a, b))
     return slices, total
+
+
+def _audio_only(path: Path) -> bool:
+    """True when a downloaded span holds no video stream."""
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=index",
+         "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True,
+    )
+    return result.returncode == 0 and not result.stdout.strip()
+
+
+def _cut_audio_part(slices, call_dir: Path) -> Path:
+    """The audio of one picked part, with a timeline back to the source."""
+    from .source_range import SourceRange, cut_audio_range
+
+    if len(slices) != 1:
+        raise StreamSourceError("An audio part must be one continuous range")
+    piece, start, end = slices[0]
+    return cut_audio_range(
+        piece.path, call_dir / "selected-audio.m4a", SourceRange(start, end), offset=piece.start,
+    )
+
+
+def _assemble_audio(slices, call_dir: Path) -> Path:
+    with local_work():
+        return _cut_audio_part(slices, call_dir)
 
 
 def _assemble(slices, call_dir: Path) -> Path:
@@ -860,13 +944,13 @@ def _ytdlp_media(url, provider, state: _Operation, attempt_dir, call_dir, templa
             watch = _TransferWatch(stall_seconds=idle, overall_seconds=allowance)
             if ranges and state.local_media is not None and state.local_media.exists():
                 with local_work():
-                    return _from_local(state.local_media, call_dir, audio=False, ranges=wanted)
+                    return _from_local(state.local_media, call_dir, audio=audio, ranges=wanted)
             if ranges:
                 # Fetch only the fragments under the clips. Downloading a long
                 # VOD whole takes longer than the transfer allows and can exceed
                 # the byte budget (a 1-hour 1080p60 Twitch VOD is ~3.3 GB).
                 try:
-                    slices, _total = _hls_section_pieces(info, provider, attempt_dir / "hls", wanted, session=session)
+                    slices, _total = _hls_section_pieces(info, provider, attempt_dir / "hls", wanted, session=session, audio=audio)
                 except _NoHlsSections as exc:
                     _log_stream(
                         logging.INFO, "whole_file", provider=provider, source=source, kind=kind,
@@ -874,14 +958,14 @@ def _ytdlp_media(url, provider, state: _Operation, attempt_dir, call_dir, templa
                     )
                     shutil.rmtree(attempt_dir / "hls", ignore_errors=True)
                 else:
-                    return _assemble(slices, call_dir)
+                    return _assemble_audio(slices, call_dir) if audio else _assemble(slices, call_dir)
             full_template = attempt_dir / "source.%(ext)s"
             _download_info(info, provider, full_template, audio=audio, ranges=None, session=session, watch=watch)
             with local_work():
                 result = _finish(attempt_dir, call_dir, None)
                 if not audio:
                     state.local_media = result
-                return _from_local(result, call_dir, audio=False, ranges=wanted) if ranges else result
+                return _from_local(result, call_dir, audio=audio, ranges=wanted) if ranges else result
         except (ProviderSkipped, StreamSourceError):
             raise
         except Exception as exc:
@@ -1053,6 +1137,10 @@ def _parsebird_file(info: dict, state: _Operation, op_dir: Path) -> Path:
 
 
 def _from_local(source: Path, call_dir: Path, *, audio: bool, ranges) -> Path:
+    if ranges and audio:
+        total = _probe(source)
+        wanted = _clamp_ranges(ranges, total)
+        return _cut_audio_part([(CachedPiece(0.0, total or wanted[-1][1], source), a, b) for a, b in wanted], call_dir)
     if ranges:
         total = _probe(source)
         wanted = _clamp_ranges(ranges, total)
@@ -1096,7 +1184,7 @@ def _actor_media(url, provider, state: _Operation, op_dir, call_dir, attempt_dir
     if ranges:
         slices = _actor_hls_sections(media, state, attempt_dir, wanted, actual, session=session)
         if slices is not None:
-            return _assemble(slices, call_dir)
+            return _assemble_audio(slices, call_dir) if audio else _assemble(slices, call_dir)
     # Actor media URLs are fetched directly first; the proxy only if that fails.
     try:
         _download_url(media, "direct", attempt_dir / "source.%(ext)s", audio=audio, ranges=None, session=session)
@@ -1118,7 +1206,7 @@ def _actor_media(url, provider, state: _Operation, op_dir, call_dir, attempt_dir
             raise RuntimeError("stream duration does not match the requested video")
         if not audio:
             state.local_media = result
-        return _from_local(result, call_dir, audio=False, ranges=wanted) if ranges else result
+        return _from_local(result, call_dir, audio=audio, ranges=wanted) if ranges else result
 
 
 def _actor_hls_sections(media: str, state: _Operation, attempt_dir: Path, wanted, actual, *, session: str):
@@ -1180,6 +1268,11 @@ def fetch_stream_info(url: str, *, deadline_seconds: float = PREFLIGHT_DEADLINE_
             else:
                 info = _extract(url, provider, session=f"preflight{source_id}", deadline=deadline)
             _reject_unavailable(info)
+            if _still_recording(info):
+                # An ongoing broadcast's VOD reports its length so far; clipping it
+                # would charge for, and cut, a recording that isn't finished.
+                _log_stream(logging.INFO, "metadata_live", provider=provider, source=source, kind=kind, host=host)
+                raise StreamLiveError(source, _live_channel_url(source, url, info))
             duration = _number(info.get("duration"))
             if not duration or duration <= 0:
                 raise _NoDuration("provider returned no duration")
@@ -1246,7 +1339,7 @@ def _download_unbounded(url: str, *, audio=False, ranges=None, expected_duration
     op_dir = _work_root() / task_key / op_key
     call_dir = op_dir / uuid.uuid4().hex[:12]
     call_dir.mkdir(parents=True, exist_ok=True)
-    providers = _provider_order(source)
+    providers = _live_provider_order(source) if state.live else _provider_order(source)
     if state.preferred in providers:
         providers = providers[providers.index(state.preferred):]
     try:
@@ -1341,11 +1434,26 @@ def _try_providers(url, source, kind, providers, state: _Operation, op_dir, call
     raise StreamSourceError(public)
 
 
-def _download(url: str, *, audio=False, ranges=None, expected_duration=None, max_duration=None, task_id=None, operation=None) -> Path:
+def _live_provider_order(source: str) -> list[str]:
+    """yt-dlp providers only, the server's own IP first when ``LIVE_PREFER_DIRECT``.
+
+    An in-progress VOD is served by the platform CDN like any VOD; the proxy
+    stays as the fallback, so its bytes are only spent when direct fails.
+    """
+    providers = [p for p in _provider_order(source) if p in YTDLP_PROVIDERS]
+    if getattr(get_config(), "live_prefer_direct", True):
+        direct = [p for p in providers if p != "proxy"] or ["direct"]
+        providers = direct + [p for p in providers if p == "proxy"]
+    return providers
+
+
+def _download(url: str, *, audio=False, ranges=None, expected_duration=None, max_duration=None, task_id=None, operation=None, live: bool = False) -> Path:
     # Persist the allowance across audio, sections, full fallback and repeated calls.
     task_key = task_id or f"unscoped-{uuid.uuid4().hex}"
     op_key = operation or f"edit-{uuid.uuid4().hex[:12]}"
     state = _operation(_safe_component(task_key), _safe_component(op_key))
+    if live:
+        state.live = True
     if state.budget is None:
         state.budget = TransferBudget(get_config().youtube_download_max_bytes)
     source, kind, _source_id = detect_stream_source(url)
@@ -1374,7 +1482,22 @@ def download_stream_video(url, duration=None, task_id=None, *, max_duration=None
     return _download(url, expected_duration=duration, max_duration=max_duration, task_id=task_id, operation=operation)
 
 
-def download_stream_sections(url, segments, duration=None, task_id=None, *, max_duration=None, operation=None):
+def download_stream_range_audio(url, source_range, task_id=None, *, operation=None):
+    """Audio of a picked part of a VOD (only its HLS fragments where possible).
+
+    The plan cap was checked against the part's length at admission, so the
+    whole VOD's length is not held against it here. A part of a live stream
+    marks the operation live, so its later section downloads skip the actors too.
+    """
+    ranges = [(float(source_range.start), float(source_range.end))]
+    return _download(
+        url, audio=True, ranges=ranges, expected_duration=source_range.source_duration,
+        max_duration=None, task_id=task_id, operation=operation,
+        live=bool(getattr(source_range, "live", False)),
+    )
+
+
+def download_stream_sections(url, segments, duration=None, task_id=None, *, max_duration=None, operation=None, live: bool = False):
     ranges = merge_ranges(
         ranges_from_segments(segments),
         padding=get_config().youtube_section_padding_seconds,
@@ -1382,7 +1505,7 @@ def download_stream_sections(url, segments, duration=None, task_id=None, *, max_
     )
     if not ranges:
         raise StreamSourceError("No valid video sections were selected")
-    return _download(url, ranges=ranges, expected_duration=duration, max_duration=max_duration, task_id=task_id, operation=operation)
+    return _download(url, ranges=ranges, expected_duration=duration, max_duration=max_duration, task_id=task_id, operation=operation, live=live)
 
 
 def clear_stream_task_cache(task_id: Optional[str], operation: Optional[str] = None) -> None:

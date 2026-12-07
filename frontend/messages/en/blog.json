@@ -163,7 +163,7 @@
     "choose": {
       "heading": "Which should you choose?",
       "p1": "Choose SupoClip for a library of podcasts, interviews, webinars, or stream VODs that you want to repurpose through a customizable pipeline. It brings together clip discovery, scoring, captions, and vertical framing while giving you the freedom to inspect and extend the application.",
-      "p2": "If your essential requirement is clipping a broadcast while it is still running and automatically posting the results, evaluate supo.live’s advertised live workflow. SupoClip’s recorded-video workflow should not be treated as a verified replacement for those features."
+      "p2": "If your essential requirement is clipping a broadcast while it is still running, SupoClip does that too on Creator and Team: it clips the newest part of a YouTube, Twitch or Kick stream, or keeps clipping every 30 minutes until the stream ends. Compare that with supo.live’s advertised live workflow before you choose."
     },
     "start": {
       "heading": "Start building a clipping workflow you control",
@@ -184,11 +184,11 @@
       },
       "1": {
         "question": "Is SupoClip free to self-host?",
-        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC. Running it still involves hardware or hosting, storage, transcription, and any paid LLM usage. Hosted SupoClip has its own service terms and pricing."
+        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC. Running it still involves hardware or hosting, storage, transcription, and any paid LLM usage. Hosted SupoClip has its own service terms and pricing."
       },
       "2": {
         "question": "Can SupoClip replace live-stream clipping and automatic posting?",
-        "answer": "This comparison recommends SupoClip for recorded videos and stream VODs. Supo.live advertises clipping during live broadcasts and scheduled social posting; those capabilities are not claimed as SupoClip equivalents here."
+        "answer": "Largely, yes. SupoClip clips recorded videos and stream VODs on every plan, and on Creator and Team it also clips YouTube, Twitch and Kick streams while they are live and schedules posts to connected accounts. Supo.live advertises clipping during live broadcasts and scheduled social posting too; compare the details that matter to you."
       }
     },
     "closing": "Explore our <openSource>open-source video clipper guide</openSource> or read the <comparison>SupoClip vs OpusClip comparison</comparison>."
@@ -330,7 +330,7 @@
     "faqs": {
       "0": {
         "question": "Is self-hosted SupoClip free?",
-        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC. You still pay for your own hardware or server, and for any cloud transcription or LLM usage you configure. A Whisper + Ollama setup avoids per-request AI fees but needs enough local compute."
+        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC. You still pay for your own hardware or server, and for any cloud transcription or LLM usage you configure. A Whisper + Ollama setup avoids per-request AI fees but needs enough local compute."
       },
       "1": {
         "question": "Can SupoClip run without any cloud AI services?",
@@ -438,7 +438,7 @@
       "li5": "<strong>Change the database password.</strong> <code>docker-compose.yml</code> hardcodes <code>supoclip_password</code> in four places: <code>POSTGRES_PASSWORD</code> in the <code>postgres</code> service and <code>DATABASE_URL</code> in the <code>frontend</code>, <code>backend</code>, and <code>worker</code> services. Editing <code>POSTGRES_PASSWORD</code> in <code>.env</code> alone changes none of them. Override all four, as shown below.",
       "li6": "<strong>Set <code>REDIS_PASSWORD</code></strong>; the Redis container enables AUTH when it is non-empty.",
       "li7": "<strong>Close sign-ups</strong> with <code>DISABLE_SIGN_UP=true</code> if the instance is just for your team.",
-      "li8": "<strong>Review the limits:</strong> <code>MAX_VIDEO_DURATION</code> (default 5400 s, 90 minutes) and <code>MAX_VIDEO_UPLOAD_BYTES</code> (default 4 GB).",
+      "li8": "<strong>Review upload size limits:</strong> <code>MAX_VIDEO_UPLOAD_BYTES</code> (default 4 GB). Self-hosted installs have no video length limit.",
       "labelReset": "docker-compose.override.yml (Compose v2.24+)",
       "passwordIntro": "For the database password, put a new value in <code>POSTGRES_PASSWORD</code> in <code>.env</code>. Generate it with <code>openssl rand -hex 24</code>, because hex needs no escaping inside a URL. Then point all four settings at it in the same override file:",
       "labelPassword": "docker-compose.override.yml (merge into any override you already have)",
@@ -557,11 +557,11 @@
     "faqs": {
       "0": {
         "question": "Is a self-hosted OpusClip alternative really free?",
-        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC. You still provide compute, storage, maintenance, and any paid transcription or AI usage. Compare those costs with a hosted plan before deciding."
+        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC. You still provide compute, storage, maintenance, and any paid transcription or AI usage. Compare those costs with a hosted plan before deciding."
       },
       "1": {
         "question": "Is SupoClip completely free?",
-        "answer": "Self-hosting has no license fee or plan limits for noncommercial use or for individual creators, including on monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC. You still pay for your own infrastructure and any transcription or LLM provider you configure. The hosted app requires a paid plan."
+        "answer": "Self-hosting has no license fee or plan limits for noncommercial use or for individual creators, including on monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC. You still pay for your own infrastructure and any transcription or LLM provider you configure. The hosted app requires a paid plan."
       },
       "2": {
         "question": "Does SupoClip add a watermark?",

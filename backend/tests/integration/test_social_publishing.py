@@ -413,6 +413,49 @@ async def test_providers_report_tiktok_paused_by_its_flag(app, client, auth_head
 
 
 @pytest.mark.asyncio
+async def test_providers_gate_instagram_behind_flag_with_admin_bypass(
+    app, client, db_session, auth_headers, feature_flag, monkeypatch
+):
+    from src import feature_flags
+    from tests.integration.test_feature_flags import headers_for
+
+    await create_user(db_session, user_id="user-1", is_admin=False)
+    await create_user(db_session, user_id="admin-1", is_admin=True)
+
+    config = app.state.config
+    monkeypatch.setattr(config, "social_publishing_access", "all")
+    monkeypatch.setattr(config, "social_publishing_providers", frozenset({"youtube", "instagram"}))
+    for field in ("youtube_oauth_client_id", "youtube_oauth_client_secret", "instagram_app_id", "instagram_app_secret"):
+        monkeypatch.setattr(config, field, "test-credential")
+
+    async def providers(headers):
+        feature_flags.clear_cache()
+        response = await client.get("/social/providers", headers=headers)
+        assert response.status_code == 200, response.text
+        return {row["provider"]: row for row in response.json()["providers"]}
+
+    # Seeded off with admins_bypass=True: regular users see Coming soon (no paused banner),
+    # while admins can connect and test Instagram Reels.
+    user_rows = await providers(auth_headers)
+    assert user_rows["instagram"]["configured"] is False
+    assert "paused" not in user_rows["instagram"]
+    blocked = await client.post("/social/connections/instagram/authorize", headers=auth_headers)
+    assert blocked.status_code == 503 and "not available" in blocked.json()["detail"]
+
+    admin_headers = headers_for("admin-1")
+    admin_rows = await providers(admin_headers)
+    assert admin_rows["instagram"]["configured"] is True
+    assert "paused" not in admin_rows["instagram"]
+    started = await client.post("/social/connections/instagram/authorize", headers=admin_headers)
+    assert started.status_code == 200
+
+    await feature_flag("instagram_publishing", web_enabled=True)
+    user_rows = await providers(auth_headers)
+    assert user_rows["instagram"]["configured"] is True
+    feature_flags.clear_cache()
+
+
+@pytest.mark.asyncio
 async def test_publish_notification_respects_user_setting_and_stamps_once(
     social_setup, client, db_session, auth_headers, monkeypatch,
 ):
@@ -471,3 +514,53 @@ async def test_publish_notification_respects_user_setting_and_stamps_once(
         )
     ).fetchone()
     assert second_row.publish_notification_sent_at is not None
+
+
+@pytest.mark.asyncio
+async def test_calendar_window_and_rescheduling_a_scheduled_post(
+    social_setup, client, db_session, auth_headers,
+):
+    """The posting calendar reads one window in time order and moves or rewords scheduled posts only."""
+    _provider, payload = social_setup
+    when = datetime.now(timezone.utc) + timedelta(days=2)
+    created = await client.post(
+        "/social/posts", headers=auth_headers,
+        json={**payload, "scheduled_for": when.isoformat(), "caption": "first"},
+    )
+    assert created.status_code == 200
+    post_id = created.json()["post"]["id"]
+
+    window = {"starts_at": (when - timedelta(days=1)).isoformat(), "ends_at": (when + timedelta(days=1)).isoformat()}
+    listed = await client.get("/social/posts", headers=auth_headers, params=window)
+    assert [p["id"] for p in listed.json()["posts"]] == [post_id]
+    outside = await client.get(
+        "/social/posts", headers=auth_headers,
+        params={"starts_at": (when + timedelta(days=3)).isoformat(), "ends_at": (when + timedelta(days=4)).isoformat()},
+    )
+    assert outside.json()["posts"] == []
+    too_wide = await client.get(
+        "/social/posts", headers=auth_headers,
+        params={"starts_at": when.isoformat(), "ends_at": (when + timedelta(days=200)).isoformat()},
+    )
+    assert too_wide.status_code == 400
+
+    later = when + timedelta(days=1, hours=3)
+    moved = await client.patch(
+        f"/social/posts/{post_id}", headers=auth_headers,
+        json={"scheduled_for": later.isoformat(), "caption": "  new words  ", "hashtags": ["#Clips", "clips"]},
+    )
+    assert moved.status_code == 200, moved.text
+    post = moved.json()["post"]
+    assert post["caption"] == "new words"
+    assert datetime.fromisoformat(post["scheduled_for"]) == later.replace(microsecond=later.microsecond)
+
+    past = await client.patch(
+        f"/social/posts/{post_id}", headers=auth_headers,
+        json={"scheduled_for": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()},
+    )
+    assert past.status_code == 400
+
+    cancelled = await client.post(f"/social/posts/{post_id}/cancel", headers=auth_headers)
+    assert cancelled.status_code == 200
+    after_cancel = await client.patch(f"/social/posts/{post_id}", headers=auth_headers, json={"caption": "late"})
+    assert after_cancel.status_code == 400

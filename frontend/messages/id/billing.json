@@ -11,13 +11,14 @@
   },
   "highlights": {
     "videos": "{count} video di-clip setiap bulan",
-    "youtube": "Video YouTube sampai {length}",
+    "youtube": "Video sampai {length} per video",
     "fonts": "Font kustom, B-roll, dan template caption",
     "priority": "Pemrosesan prioritas",
     "minutes": "{length} video setiap bulan",
     "hd": "Clip 720p",
     "fullHd": "Clip Full HD 1080p",
-    "scheduling": "Posting otomatis dan jadwalkan clip ke YouTube dan TikTok"
+    "scheduling": "Posting otomatis dan jadwalkan clip ke YouTube dan TikTok",
+    "live": "Klip stream saat sedang live"
   },
   "runtime": {
     "minutes": "{count} mnt",
@@ -36,7 +37,11 @@
   "prorated": "Kamu mengonfirmasi perubahan di Stripe dan hanya membayar selisih prorata.",
   "cancelAnytime": "Batalkan kapan saja · Checkout aman dengan Stripe",
   "appStore": "Langgananmu dikelola lewat App Store. Kamu bisa ganti paket di aplikasi iOS SupoClip.",
-  "selfHostLink": "Atau host sendiri",
+  "selfHosted": {
+    "title": "Host sendiri",
+    "body": "Jalankan SupoClip di komputermu sendiri, tanpa langganan atau batas video bulanan. Perlu penyiapan; kamu menyediakan perangkat dan layanan AI berbayar yang kamu pilih.",
+    "guide": "Panduan host sendiri"
+  },
   "upgrade": {
     "start": {
       "eyebrow": "Siap kapan kamu siap",
@@ -58,8 +63,8 @@
       "eyebrow": "Yang panjang",
       "title": "{plan} bisa menerima video {runtime} ini",
       "fallbackPlan": "Paket yang lebih besar",
-      "body": "{plan} mencakup video YouTube sampai {length}. {next} menangani sampai {nextLength}, jadi yang ini langsung lolos. Percobaan ini tidak memakai menit.",
-      "bodyNoNext": "{plan} mencakup video YouTube sampai {length}. Percobaan ini tidak memakai menit."
+      "body": "{plan} menerima video sampai {length}. {next} menangani sampai {nextLength}, jadi yang ini langsung lolos. Percobaan ini tidak memakai menit.",
+      "bodyNoNext": "{plan} menerima video sampai {length}. Percobaan ini tidak memakai menit."
     },
     "fonts": {
       "eyebrow": "Jadikan milikmu",
@@ -84,6 +89,33 @@
     "teamStart": {
       "title": "{team} butuh paket Tim untuk membuat klip",
       "body": "Klip yang dibuat di sini memakai jam bersama tim, jadi tim perlu paket Tim yang aktif lebih dulu."
+    },
+    "agent": {
+      "eyebrow": "Agent · Creator",
+      "title": "Klip, rencanakan, dan posting cukup dengan meminta",
+      "titleUsed": "Itu pesan Agent gratis terakhirmu",
+      "body": "Agent termasuk dalam Creator. Bilang saja maumu, lalu ia membuat klip, menyusun jadwal minggumu, dan terus memposting sementara kamu menjalani harimu.",
+      "bodyUsed": "Semoga membantu. Agent termasuk dalam Creator: lanjutkan dari terakhir kali, semua percakapan tetap tersimpan.",
+      "perks": {
+        "0": "Agent: membuat klip, mengedit, menjadwalkan, dan memposting untukmu",
+        "1": "Kalender posting yang ia isi dan rapikan",
+        "2": "Plus semua fitur Creator lainnya, seperti Full HD 1080p"
+      }
+    },
+    "preview": {
+      "eyebrow": "Klip gratismu",
+      "title": "Buka {count} klip lainnya",
+      "body": "Semuanya sudah ditemukan dan menunggu. Pilih paket dan semuanya dibuat langsung di proyek ini."
+    },
+    "live": {
+      "eyebrow": "Klip live · Creator",
+      "title": "Klip stream saat sedang live",
+      "body": "Creator mengklip stream YouTube, Twitch, dan Kick saat berlangsung: bagian terbaru sekarang, atau batch baru setiap setengah jam sampai stream selesai.",
+      "perks": {
+        "0": "Klip bagian terbaru dari stream yang masih berjalan",
+        "1": "Terus klip selama live: klip baru setiap 30 menit",
+        "2": "Hanya menit stream yang kamu klip yang terpakai"
+      }
     }
   },
   "illustration": {
@@ -120,5 +152,9 @@
   "comingSoon": "Segera hadir",
   "teamWorkspaceBody": "{team} menggunakan langganan Tim bersama. Pemilik dapat mengaktifkan paket atau menambah kursi untuk memperluas jam bulanan.",
   "manageTeamSeats": "Kelola tim & kursi",
-  "teamAskOwner": "{team} menggunakan langganan Tim bersama. Minta pemilik tim untuk mengaktifkan paket atau menambah kursi."
+  "teamAskOwner": "{team} menggunakan langganan Tim bersama. Minta pemilik tim untuk mengaktifkan paket atau menambah kursi.",
+  "gallery": {
+    "regionLabel": "Contoh clip yang dibuat dengan SupoClip",
+    "viewAll": "Contoh lainnya"
+  }
 }

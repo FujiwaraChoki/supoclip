@@ -101,6 +101,15 @@ export function socialPublishingStage(): SocialPublishingStage {
   return "soon";
 }
 
+/**
+ * Whether plan pages list live clipping on Creator. It ships behind the `live_clipping`
+ * feature flag; Docker builds set NEXT_PUBLIC_LIVE_CLIPPING=on (off hides it).
+ */
+export function liveClippingAdvertised(): boolean {
+  const value = process.env.NEXT_PUBLIC_LIVE_CLIPPING?.trim().toLowerCase();
+  return value === "on" || value === "1" || value === "live";
+}
+
 export function isBillingInterval(value: unknown): value is BillingInterval {
   return value === "month" || value === "year";
 }
@@ -188,8 +197,8 @@ export function getPublicBillingPlans(): PublicBillingPlan[] {
   // Mirrors the backend's PRO_/SCALE_PLAN_MINUTE_LIMIT defaults.
   const proMinutes = parseInt(process.env.NEXT_PUBLIC_PRO_PLAN_MINUTE_LIMIT || "600", 10);
   const scaleMinutes = parseInt(process.env.NEXT_PUBLIC_SCALE_PLAN_MINUTE_LIMIT || "1500", 10);
-  // Mirrors the backend's PRO_/SCALE_YOUTUBE_MAX_VIDEO_DURATION defaults.
-  const proYoutubeMinutes = parseInt(process.env.NEXT_PUBLIC_PRO_YOUTUBE_MAX_MINUTES || "90", 10);
+  // Per-video length cap, any source. Mirrors the backend's PRO_/SCALE_YOUTUBE_MAX_VIDEO_DURATION defaults.
+  const proYoutubeMinutes = parseInt(process.env.NEXT_PUBLIC_PRO_YOUTUBE_MAX_MINUTES || "120", 10);
   const scaleYoutubeMinutes = parseInt(process.env.NEXT_PUBLIC_SCALE_YOUTUBE_MAX_MINUTES || "180", 10);
 
   return [
@@ -206,7 +215,7 @@ export function getPublicBillingPlans(): PublicBillingPlan[] {
       highlights: [
         `${formatMinutes(proMinutes)} of video every month`,
         "720p clips",
-        `YouTube videos up to ${formatMinutes(proYoutubeMinutes)}`,
+        `Videos up to ${formatMinutes(proYoutubeMinutes)} each`,
         "Custom fonts, B-roll and caption templates",
       ],
       cta: "Upgrade to Pro",
@@ -225,7 +234,7 @@ export function getPublicBillingPlans(): PublicBillingPlan[] {
       highlights: [
         `${formatMinutes(scaleMinutes)} of video every month`,
         "Full HD 1080p clips",
-        `YouTube videos up to ${formatMinutes(scaleYoutubeMinutes)}`,
+        `Videos up to ${formatMinutes(scaleYoutubeMinutes)} each`,
         "Priority processing",
       ],
       cta: "Upgrade to Creator",

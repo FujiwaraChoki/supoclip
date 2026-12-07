@@ -1,9 +1,9 @@
 {
   "metadata": {
-    "title": "SupoClip – Open-Source AI Video Clipper for Shorts",
-    "description": "Turn long videos and Twitch or Kick VODs into captioned YouTube Shorts, TikToks, and Reels with open-source AI clipping, virality scoring, and face-aware 9:16 crops.",
-    "openGraphDescription": "Turn long videos and Twitch or Kick VODs into captioned YouTube Shorts, TikToks, and Reels with open-source AI clipping.",
-    "twitterDescription": "Open-source AI clipping, virality scoring, captions, and face-aware vertical crops.",
+    "title": "SupoClip – Turn Long Videos into Captioned Shorts & TikToks",
+    "description": "Paste a YouTube, Twitch, or Kick link or upload a video. SupoClip cuts vertical 9:16 clips with speaker tracking, word-by-word captions, and zero watermarks. First clip free.",
+    "openGraphDescription": "Turn long YouTube videos, Twitch/Kick VODs, and uploads into captioned 9:16 clips with zero watermarks. First clip free, or self-host with Docker.",
+    "twitterDescription": "Turn long videos into captioned 9:16 Shorts and TikToks with zero watermarks. First clip free, or self-host with Docker.",
     "keywords": {
       "clipper": "AI video clipper",
       "openSource": "open-source video clipper",
@@ -24,18 +24,18 @@
     }
   },
   "community": {
-    "eyebrow": "SupoClip on Discord",
-    "title": "Make better clips together.",
-    "body": "Get a second opinion on a cut, trade editing tips, and tell us what would make SupoClip better.",
-    "join": "Join on Discord",
+    "eyebrow": "SupoClip Discord",
+    "title": "Where SupoClip creators hang out",
+    "body": "Drop a clip for feedback, see how other creators style captions and hooks, or tell the builders directly what we should ship next.",
+    "join": "Join the Discord",
     "activities": {
-      "showcase": "Share a clip and get feedback",
-      "tips": "Swap editing tips",
-      "ideas": "Vote on feature ideas"
+      "showcase": "Post a clip and get honest feedback",
+      "tips": "Swap caption styles and workflow setups",
+      "ideas": "Request features straight to the team"
     }
   },
   "footer": {
-    "tagline": "Open-source AI video clipper. Use the hosted app or run it on your own infrastructure.",
+    "tagline": "Turn long videos and VODs into finished vertical clips. Use the hosted app or self-host with Docker.",
     "licenseNotice": "Individual creators can self-host and monetize for free. Companies, agencies, and paid hosting require <license>written permission</license>.",
     "github": "GitHub",
     "ios": "iOS App",
@@ -46,13 +46,23 @@
       "product": "Product"
     },
     "columnLinks": "{heading} links",
-    "operator": "A product by {company}."
+    "operator": "SupoClip is operated by {company}."
   },
   "creator": {
     "codeLead": "Code",
     "codeTail": "applied: 20% off your first 3 months.",
     "start": "Start clipping",
     "dismiss": "Dismiss"
+  },
+  "sale": {
+    "pill": "Black Friday: {percent}% off Pro and Creator until {date}",
+    "badge": "{percent}% off",
+    "noteYearly": "{percent}% off your first year, then ${price}/yr",
+    "headline": "{percent}% off Pro and Creator",
+    "note": "Black Friday, until {date}. See pricing",
+    "dismiss": "Dismiss",
+    "badgeYearly": "{percent}% off yearly",
+    "noteMonthly": "{percent}% off your first {months} months, then ${price}/mo"
   },
   "related": {
     "continueExploring": "Continue exploring",
@@ -96,6 +106,18 @@
       "eyebrow": "Self-hosting guide",
       "title": "Self-host SupoClip with Docker Compose",
       "description": "Requirements, environment variables, first boot, a fully local setup, and production checks."
+    },
+    "blog_supoclip_vs_opusclip_klap_vizard": {
+      "eyebrow": "Comparison",
+      "title": "SupoClip vs OpusClip vs Klap vs Vizard",
+      "label": "SupoClip vs OpusClip, Klap, Vizard",
+      "description": "Free plans, price per hour or clip, exports and publishing across four AI clippers."
+    },
+    "blog_free_opusclip_alternatives": {
+      "eyebrow": "Comparison",
+      "title": "Best free OpusClip alternatives",
+      "label": "Free OpusClip alternatives",
+      "description": "What the free tiers of hosted clippers include, and open-source tools with no watermark."
     },
     "blog_supoclip_vs_opusclip": {
       "label": "SupoClip vs OpusClip",
@@ -157,6 +179,12 @@
       "label": "Twitch VOD to Shorts",
       "description": "Review spoken highlights, preserve gameplay context, and export vertical clips."
     },
+    "blog_how_to_make_money_clipping": {
+      "eyebrow": "Make money clipping",
+      "title": "How to make money clipping",
+      "label": "Make money clipping",
+      "description": "How Whop Content Rewards, client retainers, and platform rules actually pay—with an interactive calculator."
+    },
     "blog_how_to_clip_gta_6": {
       "eyebrow": "GTA 6 clipping",
       "title": "How to clip GTA 6",
@@ -189,6 +217,9 @@
     },
     "faq": {
       "label": "FAQ"
+    },
+    "examples": {
+      "label": "Example clips"
     }
   },
   "nav": {
@@ -201,30 +232,31 @@
     "changelog": "Changelog",
     "affiliate": "Affiliate",
     "signIn": "Sign In",
-    "getStarted": "Get Started",
-    "openHosted": "Open Hosted App",
+    "getStarted": "Try free",
+    "openHosted": "Try the hosted app",
     "toggleMenu": "Toggle menu",
     "publishing": "Publishing",
-    "faq": "FAQ"
+    "faq": "FAQ",
+    "examples": "Examples"
   },
   "hero": {
-    "badge": "Open source and self-hostable. Also on iPhone.",
-    "titleLine1": "One long video.",
-    "titleLine2": "A week of shorts.",
-    "body": "SupoClip finds the moments worth posting in your videos, VODs, and uploads, reframes them to 9:16 with word-synced captions, and schedules them to YouTube Shorts.",
-    "startClipping": "Start clipping",
-    "useHosted": "Use Hosted App",
-    "viewSource": "View Source",
+    "badge": "First clip free, no card needed · Never watermarked · Also on iPhone",
+    "titleLine1": "Long videos into",
+    "titleLine2": "ready-to-post clips.",
+    "body": "Paste a YouTube, Twitch, or Kick link, or upload your own file. SupoClip finds the best moments, crops around the speaker in 9:16, adds word-by-word captions, and posts straight to YouTube Shorts and TikTok.",
+    "startClipping": "Make your first clip free",
+    "useHosted": "Try the hosted app",
+    "viewSource": "Self-host on GitHub",
     "appStoreAria": "Download SupoClip on the App Store",
     "appStoreAlt": "Download on the App Store",
-    "productHuntAlt": "SupoClip - Open-source AI clipper: long videos into viral shorts | Product Hunt",
+    "productHuntAlt": "SupoClip - Turn long videos into captioned vertical clips | Product Hunt",
     "sources": {
       "upload": "Your own files",
-      "label": "Clip from"
+      "label": "Works with"
     },
     "publishTo": "Post to",
     "stage": {
-      "howMade": "How these clips were made",
+      "howMade": "See how these were made",
       "pause": "Pause clip",
       "play": "Play clip",
       "unmute": "Unmute clip",
@@ -232,30 +264,30 @@
       "youtubeShorts": "YouTube Shorts",
       "scheduled": "Scheduled",
       "steps": {
-        "source": "Your long video",
-        "clip": "The clip SupoClip found",
-        "post": "Scheduled to YouTube"
+        "source": "Paste a link or upload",
+        "clip": "Get captioned 9:16 clips",
+        "post": "Post or schedule"
       },
-      "longForm": "Long video",
-      "captions": "Word-synced captions",
+      "longForm": "Source video",
+      "captions": "Word-by-word captions",
       "queued": "{count, plural, one {# clip queued} other {# clips queued}}"
     }
   },
   "steps": {
     "eyebrow": "How it works",
-    "title": "From raw recording to posted, in three steps",
+    "title": "What happens after you paste a link",
     "items": {
       "drop": {
-        "title": "Drop a link or file",
-        "description": "Paste a YouTube, Twitch, or Kick link, or drag in your own recording."
+        "title": "Paste a link or upload a file",
+        "description": "Drop in a YouTube video, Twitch or Kick VOD, or upload your own recording up to 3 hours long."
       },
       "gold": {
-        "title": "AI finds the moments",
-        "description": "Word-level transcription and virality scoring surface the stretches that stand on their own."
+        "title": "SupoClip cuts and ranks every moment",
+        "description": "It transcribes every word, picks complete thoughts that start and end on full sentences, crops to 9:16, and scores each clip out of 100."
       },
       "export": {
-        "title": "Post or schedule",
-        "description": "Tweak anything in the editor, then download, publish now, or schedule to YouTube Shorts."
+        "title": "Edit, download, or schedule",
+        "description": "Tweak cuts or captions in the browser editor, download clean MP4s with no watermark, or schedule straight to YouTube Shorts and TikTok."
       }
     }
   },
@@ -273,11 +305,11 @@
     }
   },
   "features": {
-    "title": "An editor's eye, on autopilot",
-    "body": "Everything between the raw recording and a clip worth posting is handled for you, and still yours to tweak.",
-    "eyebrow": "Features",
-    "captionSample": "Captions that land on every single word",
-    "ownFonts": "Your fonts",
+    "title": "The slow parts of clipping, handled properly",
+    "body": "Cuts, speaker framing, captions, and exports happen automatically, so you spend your time picking the best clips instead of scrubbing timelines.",
+    "eyebrow": "What SupoClip does",
+    "captionSample": "Captions timed to every spoken word",
+    "ownFonts": "+ Upload your font",
     "scores": {
       "hook": "Hook",
       "engagement": "Engagement",
@@ -288,56 +320,56 @@
       "shorts": "YouTube Shorts",
       "tiktok": "TikTok",
       "reels": "Instagram Reels",
-      "broll": "Optional B-roll from Pexels"
+      "broll": "Optional stock B-roll via Pexels"
     },
     "items": {
       "reframe": {
-        "title": "Face-aware reframing",
-        "description": "Faces are tracked through every shot, so the vertical crop follows the speaker instead of cutting them off."
+        "title": "Speaker-tracking 9:16 crops",
+        "description": "Follows whoever is talking across scene cuts, stacks two-person calls cleanly, and keeps slides or charts readable instead of cropping them out."
       },
       "captions": {
-        "title": "Captions on every word",
-        "description": "Word-level timestamps keep animated captions in lockstep with the voice."
+        "title": "Word-by-word captions",
+        "description": "Highlights each word right as it is spoken across 99+ auto-detected languages, and skips or replaces burned-in subtitles so text never stacks."
       },
       "virality": {
-        "title": "Virality scoring",
-        "description": "Every moment is rated for hook, engagement, value, and shareability, out of 100."
+        "title": "Ranked by hook and payoff",
+        "description": "Every clip gets a score out of 100 across hook, engagement, value, and shareability, putting your strongest clips at the top."
       },
       "hooks": {
-        "title": "Hook titles",
-        "description": "A short AI-written title sits at the top for the first seconds to stop the scroll."
+        "title": "Opening hook titles",
+        "description": "Adds a short headline at the start of the clip to pull viewers in, placed clear of the speaker's face and any game UI."
       },
       "templates": {
-        "title": "Caption templates",
-        "description": "Animation styles, font presets, and your own fonts keep every clip on brand."
+        "title": "Reusable caption styles",
+        "description": "Start from a built-in style or upload your own .ttf or .otf font so every clip matches your channel automatically."
       },
       "export": {
-        "title": "Export presets",
-        "description": "One-click encodes for Shorts, TikTok, and Reels, with stock B-roll when a clip needs it."
+        "title": "Ready for every platform, zero watermarks",
+        "description": "Export clean 9:16 MP4s sized for Shorts, TikTok, and Reels, with optional Pexels B-roll and never a SupoClip watermark."
       }
     }
   },
   "dynamicEdits": {
     "eyebrow": "Dynamic edits",
-    "title": "Clips that look cut by a pro editor",
-    "body": "Pick an edit intensity. The AI finds the moments that matter and hits them with captions, punch-ins, sound and music. Same clip, four looks: switch while it plays.",
+    "title": "From clean podcast cuts to high-energy edits",
+    "body": "Pick how heavily you want your clips edited: Off, Subtle, Bold, or Max. SupoClip adds punch-ins, animated captions, sound effects, and background music to match. Switch levels below while the clip plays.",
     "switcherLabel": "Edit intensity",
     "intensity": {
       "off": {
         "label": "Off",
-        "description": "Clean cuts and your usual captions, with nothing added."
+        "description": "Just the cut and your caption template. No zooms, sound effects, or music."
       },
       "subtle": {
         "label": "Subtle",
-        "description": "A podcast-clip feel: a reframe now and then, over a quiet music bed."
+        "description": "Clean podcast feel with occasional gentle reframes over a quiet music bed."
       },
       "bold": {
         "label": "Bold",
-        "description": "Hormozi-style punch-ins that hold, word-by-word captions with a keyword box, and the occasional hit on a cut."
+        "description": "Hormozi-style punch-ins, word-by-word captions with keyword boxes, and light cut hits."
       },
       "max": {
         "label": "Max",
-        "description": "MrBeast-style heavy captions, more reframes and pushes, flashes at cuts, sound effects and a music bed."
+        "description": "MrBeast-style heavy captions, frequent punch-ins, cut flashes, sound effects, and a full music bed."
       }
     },
     "player": {
@@ -349,73 +381,92 @@
       "tapForSound": "Tap for sound"
     },
     "broll": {
-      "title": "At Max, with b-roll",
-      "caption": "The episode's own cutaways fill the vertical frame instead of shrinking into a strip, with the captions, hits and music running on top."
+      "title": "Max intensity + B-roll",
+      "caption": "Cutaways from the source episode fill the full 9:16 frame instead of shrinking into a horizontal bar, with captions, hits, and music layered on top."
     },
     "points": {
       "captions": {
-        "title": "Captions that land word by word",
-        "description": "Animated styles put the key word in a box, drop in an emoji, or tuck a word behind the speaker's head. Swearing is bleeped and shown as f***."
+        "title": "Expressive animated captions",
+        "description": "Box key words, pop in relevant emojis, or layer big opening text behind the speaker. Profanity is automatically bleeped and shown as f***."
       },
       "motion": {
-        "title": "Punch-ins and reframes on the beat",
-        "description": "The AI picks the lines that matter, and the frame pushes in, cuts closer or flashes right on them."
+        "title": "Punch-ins on the lines that hit",
+        "description": "SupoClip spots the key lines in the transcript and pushes in, cuts tighter, or flashes right on the delivery."
       },
       "sound": {
-        "title": "Sound and music under the voice",
-        "description": "Hits on the cuts and a music bed in the clip's mood, from chill to aggressive, mixed under every word."
+        "title": "Sound effects and matched music",
+        "description": "Cut hits and whooshes paired with a background track in the clip's mood, mixed cleanly under the voice."
       },
       "studio": {
-        "title": "Everything stays editable",
-        "description": "Change the intensity of clips you already have, or fine-tune a single effect in the clip studio."
+        "title": "Changeable after the render",
+        "description": "Switch intensity on any finished clip without starting over, or tweak individual zooms, captions, and audio in the editor."
       }
     },
-    "source": "Both clips were made by SupoClip from <link>{title}</link>."
+    "source": "Both clips above were made by SupoClip from <link>{title}</link>."
   },
   "editor": {
-    "eyebrow": "Editor",
-    "title": "A whole editor, built in",
-    "body": "Every clip opens in a studio made for short-form. Cut, fix a word, restyle captions, reframe, and export without leaving SupoClip.",
-    "tryIt": "This preview works. Click the tabs, switch the framing, drag the sliders.",
+    "eyebrow": "Built-in studio",
+    "title": "Edit every clip without switching apps",
+    "body": "Most AI clippers hand you an almost-good clip you still have to fix in CapCut or Premiere. Every SupoClip output opens in a browser studio where you can fix a word, adjust the trim, change framing, and re-export in seconds.",
+    "tryIt": "Interactive preview. Click the tabs, switch aspect ratios, or drag the sliders.",
     "points": {
       "timeline": {
-        "title": "Timeline cuts",
-        "description": "Trim on a thumbnail and waveform timeline, split at the playhead, then reorder, duplicate, or drop segments. Every cut stays reversible."
+        "title": "Trim and split on the timeline",
+        "description": "Cut on a thumbnail and waveform track, split at the playhead, and reorder or drop segments. Every cut is reversible."
       },
       "transcript": {
-        "title": "Word-level transcript",
-        "description": "Fix a misheard word without touching its timing, or rewrite the script and keep the rest in sync."
+        "title": "Fix typos in the transcript",
+        "description": "Correct a misheard name or line without breaking word timing. Your captions stay synced to the audio."
       },
       "captions": {
-        "title": "Caption styling",
-        "description": "Fonts, colors, size, position, and the active-word highlight. Save a style and apply it to every clip."
+        "title": "Full caption styling",
+        "description": "Adjust font, colors, size, screen position, and active-word highlights, then save the look as a reusable template."
       },
       "framing": {
-        "title": "Framing",
-        "description": "Drag to keep the subject in frame, zoom in, and switch between vertical, square, or the original format."
+        "title": "Manual pan, zoom, and aspect",
+        "description": "Drag the crop to recenter any shot, zoom in, or switch between 9:16 vertical, 1:1 square, and original 16:9."
       },
       "audio": {
-        "title": "Audio and effects",
-        "description": "Set the volume or mute, and adjust brightness, contrast, saturation, blur, and hue while captions stay crisp."
+        "title": "Audio and color tweaks",
+        "description": "Adjust volume or mute, and tweak brightness, contrast, saturation, blur, or hue while captions stay crisp."
       },
       "combine": {
-        "title": "Combine clips",
-        "description": "Pick two or more clips and merge them into a new one. The originals stay as they are."
+        "title": "Stitch clips together",
+        "description": "Select two or more clips and merge them into a new edit. Your original clips stay untouched."
       },
       "drafts": {
-        "title": "Drafts that save themselves",
-        "description": "Autosave, undo and redo, and keyboard shortcuts. Generated clips are never overwritten."
+        "title": "Autosave and full undo",
+        "description": "Edits save automatically with undo, redo, and keyboard shortcuts, and your generated originals are never overwritten."
       },
       "export": {
-        "title": "Export for each platform",
-        "description": "TikTok, Reels, and Shorts presets. Render in your browser or in the background, one clip or all of them."
+        "title": "Single or batch exports",
+        "description": "Render in your browser or in the background for Shorts, TikTok, and Reels, one clip at a time or all at once."
       }
     }
   },
+  "live": {
+    "eyebrow": "Live clipping",
+    "title": "Clip your stream while it's still live.",
+    "body": "Paste your channel link mid-stream. SupoClip finds the best moments in what has aired so far, so your clips are ready before you go offline.",
+    "points": {
+      "newest": "Clips the newest part of the stream: the last 15 minutes to 2 hours, or everything so far",
+      "follow": "Turn on keep clipping and a new batch of clips arrives every 30 minutes until the stream ends",
+      "platforms": "Works with live streams on YouTube, Twitch and Kick",
+      "plan": "Included in {plan}. Only the minutes you clip are used"
+    },
+    "stage": {
+      "live": "Live",
+      "finding": "Finding moments",
+      "found": "Clip found",
+      "clipsSoFar": "Clips so far",
+      "pause": "Pause the live clipping animation",
+      "play": "Play the live clipping animation"
+    }
+  },
   "publish": {
-    "eyebrow": "New: publishing",
-    "title": "Clip it once. Post it all week.",
-    "body": "Connect your YouTube channel or TikTok account and every clip can go out on its own schedule. Pick a time, review the AI-drafted title and caption, and SupoClip posts it for you.",
+    "eyebrow": "Publishing & scheduling",
+    "title": "Schedule a week of clips in one sitting",
+    "body": "Connect your YouTube channel and TikTok account once. Review the AI-drafted title and caption, drop each clip onto the calendar, and SupoClip posts them on time even with your laptop closed.",
     "platforms": {
       "youtube": "YouTube Shorts",
       "tiktok": "TikTok",
@@ -427,19 +478,19 @@
     },
     "points": {
       "schedule": {
-        "title": "Post now or pick a slot",
-        "description": "Line up a week of clips in one sitting. Each one goes out on time, even with your laptop closed."
+        "title": "Post now or fill your calendar",
+        "description": "Publish right away on Pro, or queue up days of clips on Creator and drag posts to new slots on your calendar anytime."
       },
       "drafts": {
-        "title": "Titles and captions drafted for you",
-        "description": "AI writes a first draft from the transcript. Edit it, or post it as is."
+        "title": "Titles and descriptions pre-written",
+        "description": "SupoClip drafts a title, caption, and hashtags from the transcript so you edit a finished draft instead of starting from scratch."
       },
       "learn": {
-        "title": "Learns what your audience watches",
-        "description": "Views flow back into SupoClip, so future picks lean toward what performs on your channel."
+        "title": "Learns from your real views",
+        "description": "View counts sync back from your channel so SupoClip sees which hooks and topics actually perform for your audience."
       }
     },
-    "plan": "Scheduling is included in Creator. Publishing right away works on Pro.",
+    "plan": "Direct publishing to YouTube Shorts and TikTok is included on Pro. Scheduled posting and the calendar come with Creator and Team.",
     "calendar": {
       "week": "This week",
       "published": "Published",
@@ -448,8 +499,8 @@
     }
   },
   "pricing": {
-    "title": "Simple pricing, no surprises",
-    "body": "Free to self-host. Hosted plans start at ${price}/month, with processing and hosting handled for you. Change or cancel anytime.",
+    "title": "Pay for source hours, not per clip",
+    "body": "Get your first clip free from your own video, with no card needed. Hosted plans start at ${price}/month with zero watermarks, or self-host for $0.",
     "popular": "Most Popular",
     "period": {
       "forever": "forever",
@@ -458,7 +509,7 @@
     },
     "generationsPerMonth": "{count} generations per month",
     "selfHost": {
-      "description": "Run on your own computer. No subscription or monthly video limit.",
+      "description": "Run SupoClip on your own machine with Docker. Free for personal use and solo creators.",
       "features": {
         "crop": "Face-centered cropping",
         "subtitles": "Word-synced subtitles",
@@ -467,15 +518,15 @@
         "source": "Full source code access"
       },
       "cta": "View on GitHub",
-      "setup": "Setup required. You provide the hardware and any paid AI services you choose."
+      "setup": "Requires Docker plus your own hardware and AI/transcription API keys, or local Ollama and Whisper."
     },
     "pro": {
-      "description": "For creators who clip consistently each month.",
-      "cta": "Upgrade to Pro"
+      "description": "For weekly uploads, podcasts, and steady short-form posting.",
+      "cta": "Start with Pro"
     },
     "scale": {
-      "description": "For creators publishing every day.",
-      "cta": "Upgrade to Creator"
+      "description": "For daily creators who want 1080p, scheduled posting, and the AI agent.",
+      "cta": "Start with Creator"
     },
     "hosted": {
       "tracking": "Face tracking, captions and virality scoring",
@@ -486,95 +537,99 @@
       "priority": "Priority processing",
       "earlyAccess": "Early access to new features"
     },
-    "clipsNote": "Each video becomes as many clips as it has good moments.",
-    "selfHostNote": "Self-hosting? All features are free and unlimited.",
-    "selfHostGuide": "See the self-hosting guide",
+    "clipsNote": "A 1-hour video uses 1 hour of your monthly allowance, whether SupoClip finds 4 clips or 15. Never watermarked.",
+    "selfHostNote": "Want to run it on your own server or laptop?",
+    "selfHostGuide": "Read the Docker self-hosting guide",
     "billedYearly": "${price}/mo, billed yearly",
     "usageExample": {
-      "videos": "About {count} source videos a month. Each one becomes several clips."
+      "videos": "Roughly {count} half-hour videos a month. Each one turns into multiple clips."
     },
     "publishPlatforms": "Post clips to YouTube Shorts and TikTok",
     "schedulingPlatforms": "Schedule clips to YouTube Shorts and TikTok",
     "schedulingSoon": "Scheduling to Instagram",
     "team": {
       "badge": "Teams & Agencies",
-      "description": "For clipping crews, agencies, and creators with editors.",
+      "description": "Built for clipping agencies, podcast networks, and creators working with editors.",
       "seatAddon": "Includes {seats} seats · +${price}/extra seat (+{hours}h)",
       "seatsLabel": "{count} seats",
       "decreaseSeats": "Decrease seats",
       "increaseSeats": "Increase seats",
-      "cta": "Start a Team",
+      "cta": "Start a Team plan",
       "features": {
         "pooledHours": "{hours} pooled hours of video/month",
         "seats": "{seats} seats with shared clip library",
-        "quality": "Full HD {resolution} clips · YouTube up to {hours}h",
+        "quality": "Full HD {resolution} clips · videos up to {hours}h each",
         "sharedWorkspace": "Social scheduling & {aiEdits} pooled AI edits/mo",
         "roles": "Owner, Admin & Member roles + faster concurrency",
         "aiEdits": "{aiEdits} pooled AI edits/mo"
       }
+    },
+    "limits": {
+      "monthly": "Video per month",
+      "perVideo": "Max length per video"
     }
   },
   "faq": {
     "eyebrow": "FAQ",
-    "title": "Questions, answered",
-    "body": "The short version of what people ask before they start clipping.",
+    "title": "What people ask first",
+    "body": "Straight answers on billing, clip quality, watermarks, languages, and self-hosting.",
     "items": {
       "sources": {
         "question": "What videos can I clip?",
-        "answer": "YouTube videos, Twitch and Kick VODs or clips, and files you upload yourself. Paste a link or drag in a recording, and SupoClip takes it from there."
+        "answer": "Paste any YouTube link, Twitch or Kick VOD or clip, or upload your own video file (up to 60 GB on Pro and 90 GB on Creator or Team). On Creator and Team you can also clip a stream while it's still live. It works with podcasts, interviews, livestreams, vlogs, gameplay, and webinars."
       },
       "selection": {
-        "question": "How does SupoClip choose the clips?",
-        "answer": "It transcribes the video word by word, then an AI model reads the whole transcript and picks moments that stand on their own. Each one is scored for hook, engagement, value, and shareability, and you can trim, split, or merge any clip afterwards."
+        "question": "How does SupoClip decide where to cut?",
+        "answer": "It transcribes the audio word by word, finds complete stories and standalone takes that start and end on full sentences, and scores each clip out of 100 for hook, engagement, value, and shareability. You can still trim, split, or merge any clip in the editor."
       },
       "minutes": {
-        "question": "How are minutes counted?",
-        "answer": "Plans are measured in minutes of source video, not in clips. Pro includes {proHours} hours a month and Creator {creatorHours} hours. A 30-minute video uses 30 minutes, however many clips come out of it. Allowances reset every month, on yearly plans too."
+        "question": "How do monthly hours work? Do you charge per clip?",
+        "answer": "No. Plans count minutes of source video, never the number of clips generated. Pro includes {proHours} hours a month and Creator includes {creatorHours} hours, resetting monthly on annual plans too. A 30-minute video uses 30 minutes whether SupoClip pulls 3 clips or 15. Single videos can be up to {proMinutes} minutes on Pro and {creatorMinutes} minutes on Creator."
       },
       "publishing": {
-        "question": "Can SupoClip post to TikTok and Instagram?",
-        "answer": "Yes, you can publish straight to TikTok and YouTube Shorts, or schedule posts with Creator. Instagram publishing is coming soon. Until then, download clips with the Reels export preset and upload them to Instagram yourself."
+        "question": "Can SupoClip post directly to YouTube, TikTok, and Instagram?",
+        "answer": "Direct publishing to YouTube Shorts and TikTok is live on Pro, and scheduled posting with the calendar is included on Creator and Team. Instagram Reels publishing is coming soon. Until then, export with the Reels preset and upload it yourself."
       },
       "watermark": {
-        "question": "Do clips have a watermark?",
-        "answer": "No. SupoClip never adds a watermark, on hosted plans or when you self-host."
+        "question": "Will my clips have a SupoClip watermark?",
+        "answer": "Never. Not on your free first clip, not on Pro or Creator, and not when you self-host. There is no watermark step in the render pipeline."
       },
       "languages": {
         "question": "Which languages does SupoClip support?",
-        "answer": "SupoClip supports 99+ spoken languages through Universal-2, including English, Spanish, Portuguese, German, French, Chinese, Japanese, Hindi, Arabic, and Indonesian. The spoken language is detected automatically, and clips and captions follow the source language. See the FAQ for the full list and language-specific limits."
+        "answer": "SupoClip supports 99+ spoken languages via AssemblyAI Universal-2, including English, Spanish, Portuguese, German, French, Chinese, Japanese, Hindi, Arabic, and Indonesian. The language is detected automatically, and clips and captions stay in your video's spoken language."
       },
       "selfHost": {
-        "question": "Is it really free to self-host?",
-        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC."
+        "question": "Can I really self-host SupoClip for free?",
+        "answer": "Yes for noncommercial use, forks, and individual creators making clips for their own monetized channels. You bring your own hardware and API keys (or local Ollama and Whisper models). Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC."
       },
       "cancel": {
-        "question": "Can I cancel anytime?",
-        "answer": "Yes. Change or cancel your plan from settings whenever you like. If you subscribed in the iPhone app, manage it through the App Store."
+        "question": "Can I test it before paying, and cancel anytime?",
+        "answer": "Yes. Every new account gets its first clip free from your own video, with no credit card needed. If you subscribe, you can switch plans or cancel anytime in Settings, or through the App Store if you subscribed on iPhone."
       }
     }
   },
   "openSource": {
     "badge": "SupoClip Noncommercial Source License",
-    "title": "Built in the open",
-    "body": "Browse the code and self-host SupoClip for noncommercial use, or as an individual creator for your own monetized channels.",
+    "title": "Full source code, ready to self-host",
+    "body": "Prefer your own hardware or local models? Clone the repo, add your API keys (or point it at Ollama and Whisper), and run SupoClip locally with Docker Compose. Free for personal use and solo creators.",
     "commandLabel": "self-host",
-    "comment": "# add a transcription + LLM provider to .env",
+    "comment": "# add your transcription + LLM keys (or Ollama) to .env",
     "facts": {
-      "license": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC.",
-      "docker": "One Docker Compose command to run it yourself",
-      "models": "Bring your own models: Gemini, OpenAI, Anthropic, or Ollama"
+      "license": "Free to self-host and fork for noncommercial use and for individual creators running their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Yves Computer Company LLC.",
+      "docker": "Spins up with one docker compose command (API, worker, frontend, Postgres, and Redis included)",
+      "models": "Pick your own AI stack: Gemini, OpenAI, Anthropic, OpenRouter, or fully local with Ollama"
     },
     "ready": "SupoClip is running on localhost:3107"
   },
   "guides": {
-    "eyebrow": "Guides and comparisons",
-    "title": "Learn the complete clipping workflow",
-    "body": "Practical, source-backed pages for choosing a video clipper, self-hosting SupoClip, and turning long recordings into short-form content.",
+    "eyebrow": "Guides & comparisons",
+    "title": "Playbooks for podcasts, streams, and self-hosting",
+    "body": "Straightforward guides on clipping long recordings, self-hosting with Docker, and comparing SupoClip side by side with other tools.",
     "read": "Read guide"
   },
   "cta": {
-    "title": "Your next video is already a week of content.",
-    "body": "Paste a link and see what SupoClip finds. Use the hosted app, or self-host it for noncommercial use or as an individual creator."
+    "title": "Try it on your last video. First clip is free.",
+    "body": "Paste a YouTube, Twitch, or Kick link or upload a file. No credit card needed for your first clip, zero watermarks, or self-host free for personal and solo creator use."
   },
   "faqPage": {
     "title": "Languages, captions, and clipping",

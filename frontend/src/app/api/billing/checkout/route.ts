@@ -1,4 +1,5 @@
 import { destinationCheckoutTax } from "@/lib/stripe-billing-safety";
+import { safeReturnPath, withQuery } from "@/lib/return-path";
 import { accountPortalConfiguration } from "@/lib/stripe-accounts";
 import { stripeAccountsEnabled } from "@/lib/stripe-accounts";
 import { billingAccountRoute } from "@/server/stripe-account-routing";
@@ -20,9 +21,26 @@ import {
   subscriptionNeedsPayment,
 } from "@/lib/subscription-status";
 import type Stripe from "stripe";
+import { HOSTED_APP_URL } from "@/lib/site";
+import { pixPaymentMethodOptions } from "@/server/pix-mandate";
+import { checkoutSale, planChangeSale } from "@/server/sale-coupon";
+
+// The Stripe account (Yves Computer Company LLC) also sells other products, so SupoClip's look is set per session
+// instead of in the account's branding settings. The icon comes from the hosted site so Stripe can
+// always fetch it, including from local and self-hosted checkouts.
+const CHECKOUT_BRANDING: Stripe.Checkout.SessionCreateParams.BrandingSettings = {
+  display_name: "SupoClip",
+  icon: { type: "url", url: `${HOSTED_APP_URL}/logo.png` },
+  button_color: "#eb5116",
+  background_color: "#ffffff",
+  font_family: "inter",
+  border_style: "rounded",
+};
 
 const APP_STORE_MANAGED_MESSAGE = "Your subscription is managed through the App Store";
 const PAID_SUBSCRIPTION_STATUSES = new Set(["active", "trialing"]);
+/** Stripe accepts 30 minutes to 24 hours. */
+const CHECKOUT_EXPIRES_AFTER_SECONDS = 60 * 60;
 
 export async function POST(request: Request) {
   if (!monetizationEnabled) {
@@ -37,6 +55,8 @@ export async function POST(request: Request) {
   let requestedPlan = "pro";
   let interval: BillingInterval = "month";
   let enteredCode: string | null = null;
+  // Where checkout comes back to (the onboarding's preview project); Settings otherwise.
+  let returnPath = "/settings";
   try {
     const body = await request.json();
     if (typeof body?.plan === "string") {
@@ -51,6 +71,7 @@ export async function POST(request: Request) {
     if (typeof body?.code === "string" && body.code.trim()) {
       enteredCode = body.code.trim();
     }
+    returnPath = safeReturnPath(body?.return_to) ?? returnPath;
   } catch {
     requestedPlan = "pro";
   }
@@ -133,6 +154,9 @@ export async function POST(request: Request) {
         subscriptionId: user.stripe_subscription_id,
         priceId,
         appUrl,
+        returnPath,
+        plan: billingPlan.id,
+        interval,
       });
       if (planChange.ok) trackCheckout("plan_change");
       return planChange;
@@ -175,6 +199,9 @@ export async function POST(request: Request) {
           subscriptionId: existing.id,
           priceId,
           appUrl,
+          returnPath,
+          plan: billingPlan.id,
+          interval,
         });
         if (planChange.ok) trackCheckout("plan_change");
         return planChange;
@@ -216,6 +243,11 @@ export async function POST(request: Request) {
       .get("cookie")
       ?.match(/(?:^|;\s*)tilly_visitor_id=([^;]+)/)?.[1];
 
+    const paymentMethodOptions = await pixPaymentMethodOptions(stripe, priceId, interval);
+    // A running sale beats a creator code on the intervals it covers (Checkout takes one
+    // discount); the creator keeps the attribution.
+    const sale = await checkoutSale(stripe, interval);
+
     const checkoutSession = await stripe.checkout.sessions.create({
       mode: "subscription",
       ...checkoutTax,
@@ -226,16 +258,29 @@ export async function POST(request: Request) {
         plan: billingPlan.id,
         interval,
         ...(offer ? { creator_code: offer.code } : {}),
+        ...(sale ? { sale: sale.id } : {}),
         ...(tillyVisitorId
           ? { tilly_visitor_id: decodeURIComponent(tillyVisitorId).slice(0, 100) }
           : {}),
       },
       line_items: [{ price: priceId, quantity: 1 }],
-      ...(offer
-        ? { discounts: [{ promotion_code: offer.promotionCodeId }] }
+      // Creator commission follows the subscription after the discount ends.
+      ...(offer?.affiliateUserId
+        ? { subscription_data: { metadata: { userId: session.user.id, creator_code: offer.code } } }
         : {}),
-      success_url: `${appUrl}/settings?billing=success`,
-      cancel_url: `${appUrl}/settings?billing=cancelled`,
+      branding_settings: CHECKOUT_BRANDING,
+      ...(paymentMethodOptions ? { payment_method_options: paymentMethodOptions } : {}),
+      ...(sale
+        ? { discounts: [{ coupon: sale.couponId }] }
+        : offer
+          ? { discounts: [{ promotion_code: offer.promotionCodeId }] }
+          : {}),
+      // An unfinished checkout (often a declined card) expires after an hour, and the
+      // checkout.session.expired webhook emails its recovery link while the intent is fresh.
+      expires_at: Math.floor(Date.now() / 1000) + CHECKOUT_EXPIRES_AFTER_SECONDS,
+      after_expiration: { recovery: { enabled: true } },
+      success_url: `${appUrl}${withQuery(returnPath, "billing", "success")}`,
+      cancel_url: `${appUrl}${withQuery(returnPath, "billing", "cancelled")}`,
     });
 
     if (!checkoutSession.url) {
@@ -271,9 +316,20 @@ async function createPlanChangeSession(
     subscriptionId,
     priceId,
     appUrl,
-  }: { customerId: string; subscriptionId: string; priceId: string; appUrl: string }
+    returnPath,
+    plan,
+    interval,
+  }: {
+    customerId: string;
+    subscriptionId: string;
+    priceId: string;
+    appUrl: string;
+    returnPath: string;
+    plan: string;
+    interval: BillingInterval;
+  }
 ) {
-  const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["discounts.source.coupon"] });
   const item = subscription.items.data[0];
   if (!item) {
     return NextResponse.json({ error: "Subscription has no items" }, { status: 500 });
@@ -282,9 +338,13 @@ async function createPlanChangeSession(
     return NextResponse.json({ error: "You're already on this plan" }, { status: 409 });
   }
 
-  const returnUrl = `${appUrl}/settings`;
-  try {
-    const portalSession = await stripe.billingPortal.sessions.create({
+  // Pro subscribers moving to Creator during a sale get its coupon here, like a new checkout does.
+  const sale = await planChangeSale(stripe, subscription, plan, interval);
+
+  // Back to where the change started (an over-the-limit video on Home), Settings by default.
+  const returnUrl = `${appUrl}${returnPath}`;
+  const confirmChange = (discounted: boolean) =>
+    stripe.billingPortal.sessions.create({
       ...accountPortalConfiguration(),
       customer: customerId,
       return_url: returnUrl,
@@ -293,13 +353,25 @@ async function createPlanChangeSession(
         subscription_update_confirm: {
           subscription: subscriptionId,
           items: [{ id: item.id, price: priceId, quantity: 1 }],
+          ...(sale && discounted ? { discounts: [{ coupon: sale.couponId }] } : {}),
         },
         after_completion: {
           type: "redirect",
-          redirect: { return_url: `${appUrl}/settings?billing=upgraded` },
+          redirect: { return_url: `${appUrl}${withQuery(returnPath, "billing", "upgraded")}` },
         },
       },
     });
+  try {
+    let portalSession;
+    try {
+      portalSession = await confirmChange(true);
+    } catch (error) {
+      if (!sale) throw error;
+      // The change still goes through at the regular price (Stripe's confirmation page states it)
+      // rather than dropping the customer into the plain portal.
+      console.error("Failed to create plan change portal session with the sale coupon", error);
+      portalSession = await confirmChange(false);
+    }
     return NextResponse.json({ url: portalSession.url });
   } catch (error) {
     // Portal configs without plan switching enabled reject the flow; the plain

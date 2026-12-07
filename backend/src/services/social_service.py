@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..analytics import capture_event
 from ..config import Config, get_config
 from .. import feature_flags
-from ..feature_flags import PLATFORMS, TIKTOK_PUBLISHING, Platform
+from ..feature_flags import INSTAGRAM_PUBLISHING, PLATFORMS, TIKTOK_PUBLISHING, Platform
 from .billing_service import BillingService
 from .social_publish_email_service import (
     SocialPublishEmailService,
@@ -36,6 +36,7 @@ from .social_publish_email_service import (
 from ..media_storage import STORAGE_ERRORS, MediaStorage, is_s3, media_work
 from ..repositories.clip_repository import ClipRepository
 from ..repositories.social_repository import SocialRepository, TERMINAL_POST_STATUSES
+from ..repositories.youtube_data_repository import YOUTUBE, YouTubeDataRepository
 from ..repositories.task_repository import TaskRepository
 from ..runtime_settings import decrypt_setting_value, encrypt_setting_value
 from ..social import (
@@ -56,6 +57,13 @@ TIKTOK_PAUSED_MESSAGE = (
     "TikTok publishing is paused while we fix an issue with TikTok. "
     "Your other platforms work as usual."
 )
+INSTAGRAM_UNAVAILABLE_MESSAGE = (
+    "Instagram Reels publishing is not available on your account yet."
+)
+_PROVIDER_FLAG_GATES: dict[str, tuple[str, str]] = {
+    "tiktok": (TIKTOK_PUBLISHING, TIKTOK_PAUSED_MESSAGE),
+    "instagram": (INSTAGRAM_PUBLISHING, INSTAGRAM_UNAVAILABLE_MESSAGE),
+}
 
 PUBLISH_JOB_NAME = "publish_social_post"
 OAUTH_STATE_TTL_SECONDS = 600
@@ -80,6 +88,9 @@ MOBILE_STATE_PREFIX = "m."
 MOBILE_CLIENTS = frozenset({"ios"})
 MAX_TITLE_LENGTH = 255
 MAX_CAPTION_LENGTH = 2200
+# How far ahead a post may be scheduled.
+MAX_SCHEDULE_DAYS = 365
+REVOKED_GRANT_MESSAGE = "YouTube access was removed. Reconnect the account to publish."
 _HASHTAG_RE = re.compile(r"[^0-9A-Za-z_À-￿]+")
 
 
@@ -120,6 +131,7 @@ class SocialService:
         self.config = config or get_config()
         self.queue_adapter = queue_adapter or JobQueue
         self.repo = SocialRepository
+        self.youtube_data = YouTubeDataRepository
         self.clip_repo = ClipRepository
         self.task_repo = TaskRepository
         self.storage = MediaStorage(self.config)
@@ -166,27 +178,37 @@ class SocialService:
         )
         return bool(summary.get("can_schedule_posts"))
 
+    async def provider_flag_enabled(self, name: str, user_id: Optional[str]) -> bool:
+        """Whether a provider's feature flag (if any) allows this caller on this platform."""
+        gate = _PROVIDER_FLAG_GATES.get((name or "").strip().lower())
+        if gate is None:
+            return True
+        flag_key, _ = gate
+        return await feature_flags.is_enabled(
+            self.db, flag_key, platform=self.platform, user_id=user_id
+        )
+
     async def provider_paused(self, name: str, user_id: Optional[str]) -> bool:
         """TikTok is paused by the ``tiktok_publishing`` feature flag (switched in /admin)."""
         if (name or "").strip().lower() != "tiktok":
             return False
-        return not await feature_flags.is_enabled(
-            self.db, TIKTOK_PUBLISHING, platform=self.platform, user_id=user_id
-        )
+        return not await self.provider_flag_enabled("tiktok", user_id)
 
     async def _ensure_not_paused(
         self, name: str, user_id: Optional[str], *, any_platform: bool = False
     ) -> None:
-        """Refuse a paused platform. The worker has no platform, so either one being on lets it publish."""
-        if (name or "").strip().lower() != "tiktok":
+        """Refuse a disabled/paused platform. The worker has no platform, so either one being on lets it publish."""
+        gate = _PROVIDER_FLAG_GATES.get((name or "").strip().lower())
+        if gate is None:
             return
+        flag_key, message = gate
         platforms = PLATFORMS if any_platform else (self.platform,)
         for platform in platforms:
             if await feature_flags.is_enabled(
-                self.db, TIKTOK_PUBLISHING, platform=platform, user_id=user_id
+                self.db, flag_key, platform=platform, user_id=user_id
             ):
                 return
-        raise SocialProviderUnavailable(TIKTOK_PAUSED_MESSAGE)
+        raise SocialProviderUnavailable(message)
 
     def _provider(self, name: str) -> SocialProvider:
         normalized = (name or "").strip().lower()
@@ -377,7 +399,65 @@ class SocialService:
                 _decrypt_or_none(account.get("access_token_encrypted")),
                 _decrypt_or_none(account.get("refresh_token_encrypted")),
             )
+            if account["provider"] == YOUTUBE:
+                await self.purge_youtube_account(account["id"], reason="disconnected")
         return removed
+
+    async def purge_youtube_account(self, account_id: str, *, reason: str) -> Optional[Dict[str, Any]]:
+        """Delete a disconnected YouTube account's API data.
+
+        Failures are only logged: the retention job retries every account that
+        is disconnected but not yet purged.
+        """
+        try:
+            purged = await self.youtube_data.purge_account(self.db, account_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Could not delete YouTube data of social account %s (%s): %s",
+                account_id,
+                type(exc).__name__,
+                redact(exc),
+            )
+            return None
+        if purged:
+            logger.info(
+                "Deleted YouTube data of social account %s (%s): %s posts, %s snapshots, %s agent results",
+                account_id,
+                reason,
+                purged["posts"],
+                purged["snapshots"],
+                purged["agent_results"],
+            )
+        return purged
+
+    async def handle_revoked_grant(self, account: Dict[str, Any]) -> None:
+        """The user removed our access at Google: disconnect and delete the data."""
+        await self.retire_youtube_account(account["id"], reason="grant revoked", revoke_grant=False)
+
+    async def retire_youtube_account(
+        self, account_id: str, *, reason: str, revoke_grant: bool
+    ) -> None:
+        """Disconnect a YouTube account on our side and delete its API data.
+
+        ``revoke_grant`` also ends the grant at Google, for a grant that still
+        works (data we could not refresh in time, a deleted channel).
+        """
+        account = (
+            await self.repo.get_account_with_tokens(self.db, account_id) if revoke_grant else None
+        )
+        revoked = await self.repo.revoke_account_by_id(
+            self.db,
+            account_id,
+            reason="YouTube was disconnected before publishing. Reconnect it to publish.",
+        )
+        if revoked and account:
+            await self._revoke_at_provider(
+                account["provider"],
+                account_id,
+                _decrypt_or_none(account.get("access_token_encrypted")),
+                _decrypt_or_none(account.get("refresh_token_encrypted")),
+            )
+        await self.purge_youtube_account(account_id, reason=reason)
 
     async def disconnect_all(
         self, user_id: str, *, team_id: Optional[str] = None
@@ -443,6 +523,9 @@ class SocialService:
         try:
             tokens = await self._call_provider(provider.refresh_tokens, refresh_token)
         except SocialProviderError as exc:
+            if exc.revoked and provider.name == YOUTUBE:
+                await self.handle_revoked_grant(account)
+                raise SocialProviderError(REVOKED_GRANT_MESSAGE, reauth=True, revoked=True) from None
             if exc.reauth:
                 await self.repo.set_account_status(
                     self.db, account["id"], "reauth_required", str(exc)
@@ -573,11 +656,15 @@ class SocialService:
             options = await self.publishing_options(
                 user_id, account["id"], team_id=team_id
             )
-            if normalized_privacy not in options["privacy_levels"]:
-                raise SocialValidationError(
-                    "This TikTok account does not currently allow that visibility. "
-                    "Refresh its publishing options or check its privacy settings in TikTok."
-                )
+            allowed = options["privacy_levels"]
+            if normalized_privacy not in allowed:
+                if privacy_level is None and "private" in allowed:
+                    normalized_privacy = "private"
+                else:
+                    raise SocialValidationError(
+                        "This TikTok account does not currently allow that visibility. "
+                        "Refresh its publishing options or check its privacy settings in TikTok."
+                    )
 
         clean_title = (title or clip.get("hook_title") or f"Clip {clip.get('clip_order', '')}").strip()
         clean_title = clean_title[:MAX_TITLE_LENGTH]
@@ -658,7 +745,21 @@ class SocialService:
         status: Optional[str] = None,
         limit: int = 100,
         team_id: Optional[str] = None,
+        starts_at: Optional[str] = None,
+        ends_at: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
+        window = {}
+        for name, value in (("starts_at", starts_at), ("ends_at", ends_at)):
+            if value:
+                parsed = _parse_datetime(value)
+                if parsed is None:
+                    raise SocialValidationError(f"{name} must be an ISO-8601 timestamp")
+                window[name] = parsed
+        if "starts_at" in window and "ends_at" in window:
+            if window["ends_at"] <= window["starts_at"]:
+                raise SocialValidationError("ends_at must be after starts_at")
+            if window["ends_at"] - window["starts_at"] > timedelta(days=100):
+                raise SocialValidationError("Ask for at most 100 days of posts at a time")
         return await self.repo.list_posts(
             self.db,
             user_id,
@@ -666,8 +767,65 @@ class SocialService:
             clip_id=clip_id,
             status=status,
             limit=limit,
+            **window,
             **_team_kw(team_id),
         )
+
+    async def update_post(
+        self,
+        user_id: str,
+        post_id: str,
+        *,
+        scheduled_for: Optional[str] = None,
+        title: Optional[str] = None,
+        caption: Optional[str] = None,
+        hashtags: Optional[List[str]] = None,
+        team_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Move or reword a scheduled post (the posting calendar, the agent)."""
+        post = await self.repo.get_user_post(self.db, user_id, post_id, **_team_kw(team_id))
+        if not post:
+            raise SocialNotFound("Post not found")
+        if post["status"] != "scheduled":
+            raise SocialValidationError(
+                f"Only scheduled posts can be changed (status is {post['status']})."
+            )
+        fields: Dict[str, Any] = {}
+        if scheduled_for is not None:
+            when = _parse_schedule(scheduled_for)
+            if when is None or when <= datetime.now(timezone.utc) + timedelta(seconds=30):
+                raise SocialValidationError(
+                    "Pick a time in the future. To post right away, publish the clip instead."
+                )
+            if when > datetime.now(timezone.utc) + timedelta(days=MAX_SCHEDULE_DAYS):
+                raise SocialValidationError(
+                    f"Posts can be scheduled at most {MAX_SCHEDULE_DAYS} days ahead."
+                )
+            if not await self.can_schedule(user_id, team_id=team_id):
+                raise SocialPlanRequired(
+                    "Scheduling posts requires an active Team plan."
+                    if team_id
+                    else "Scheduling posts is available on the Creator plan."
+                )
+            fields["scheduled_for"] = when
+        if title is not None:
+            clean_title = title.strip()[:MAX_TITLE_LENGTH]
+            if not clean_title:
+                raise SocialValidationError("The title can't be empty.")
+            fields["title"] = clean_title
+        if caption is not None:
+            fields["caption"] = caption.strip()[:MAX_CAPTION_LENGTH]
+        if hashtags is not None:
+            fields["hashtags"] = normalize_hashtags(hashtags)
+        if not fields:
+            return post
+        if not await self.repo.update_scheduled_post(
+            self.db, user_id, post_id, fields=fields, **_team_kw(team_id)
+        ):
+            raise SocialValidationError("This post is already going out and can't be changed.")
+        updated = await self.repo.get_post(self.db, post_id)
+        assert updated is not None
+        return updated
 
     async def get_post(
         self, user_id: str, post_id: str, *, team_id: Optional[str] = None
@@ -1174,7 +1332,10 @@ class SocialService:
                 dict(account.get("metadata") or {}),
             )
         except SocialProviderError as exc:
-            if exc.reauth:
+            if exc.gone and post["provider"] == YOUTUBE:
+                # The video was deleted on YouTube: its id and statistics go too.
+                await self.youtube_data.purge_posts(self.db, [post["id"]])
+            elif exc.reauth and not exc.revoked:
                 await self.repo.set_account_status(
                     self.db, account["id"], "reauth_required", str(exc)
                 )

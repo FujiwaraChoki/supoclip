@@ -59,7 +59,7 @@ def render_spies(monkeypatch, tmp_path):
     monkeypatch.setattr(video_utils, "ffprobe_video_size", lambda _path: (1920, 1080))
     monkeypatch.setattr(video_utils, "build_clip_speaker_turns", record("speakers", ([], [])))
     monkeypatch.setattr(video_utils, "build_vertical_filter_plan", lambda *_a, **_k: ("crop", "fill", None))
-    monkeypatch.setattr(video_utils, "detect_burned_caption_band", lambda _path: None)
+    monkeypatch.setattr(video_utils, "_resolve_source_captions", lambda *_a, **_k: (None, "none"))
     monkeypatch.setattr(video_utils, "build_assemblyai_ass_subtitles", record("captions", True))
     monkeypatch.setattr(video_utils, "render_reframed_clip_ffmpeg", render_final)
     return calls
@@ -233,6 +233,9 @@ def test_the_vertical_plan_is_reported_for_the_editor(video_path, tmp_path, rend
         video_path, 19.9, 31.95, tmp_path / "out.mp4", True, None, None, None, "default", "vertical",
         RANGES, "A hook", extend_to_sentence=False, layout_report=report,
     )
+    framing = report["vertical_layout"].pop("framing")
+    assert framing["worker_revision"] and framing["output_format"] == "vertical"
+    assert framing["tiny_foreground_seconds"] == 0
     assert report["vertical_layout"] == {
         "kind": "speaker",
         "video_filter": "crop=606:1080:10:0,scale=1080:1920",

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Clapperboard, Loader2, ListPlus, Replace, Search, Trash2, Crosshair } from "lucide-react";
 import { toast } from "sonner";
@@ -63,20 +63,34 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
     if (!clip) setReplacing(false);
   }, [clip]);
 
+  const searchControl = useRef<AbortController | null>(null);
+  useEffect(() => () => searchControl.current?.abort(), []);
+
   const search = async (next = 1, text = query) => {
     const q = text.trim();
     if (!q) return;
+    searchControl.current?.abort();
+    const control = new AbortController();
+    searchControl.current = control;
     setSearching(true);
     try {
       const params = new URLSearchParams({ q, page: String(next), aspect: doc.framing.aspect });
-      const data = await editorRequest<{ results: BRollFootage[] }>(`${endpoint}/broll/search?${params}`);
+      const data = await editorRequest<{ results: BRollFootage[] }>(
+        `${endpoint}/broll/search?${params}`,
+        "GET",
+        undefined,
+        control.signal,
+      );
+      if (control.signal.aborted) return;
       setResults((current) => (next === 1 ? data.results : [...current, ...data.results]));
       setSearched(q);
       setPage(next);
     } catch (e) {
-      toast.error(e instanceof Error ? editorMessage(t, e.message) : t("broll.searchFailed"));
+      if (!control.signal.aborted) {
+        toast.error(e instanceof Error ? editorMessage(t, e.message) : t("broll.searchFailed"));
+      }
     } finally {
-      setSearching(false);
+      if (searchControl.current === control) setSearching(false);
     }
   };
 
@@ -251,6 +265,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
                   aria-label={t(`broll.${edge}Seconds`)}
                   value={Number(clip[edge].toFixed(2))}
                   onChange={(e) => {
+                    if (e.target.value === "") return;
                     const value = Number(e.target.value);
                     if (!Number.isFinite(value)) return;
                     update(
@@ -261,6 +276,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
                           edge === "start" ? value : clip.start,
                           edge === "end" ? value : clip.end,
                           asset.duration,
+                          edge,
                         ),
                       "broll-time",
                     );

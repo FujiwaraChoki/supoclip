@@ -6,9 +6,15 @@ import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { intlLocale } from "@/i18n/config";
 import { HOSTED_APP_URL, getSiteUrl } from "@/lib/blog-posts";
-import { COMPANY_NAME, COMPANY_REGISTERED_ADDRESS, COMPANY_REGISTRATION_NUMBER } from "@/lib/site";
+import {
+  COMPANY_FORMER_NAME,
+  COMPANY_LEGAL_EMAIL,
+  COMPANY_NAME,
+  COMPANY_REGISTERED_ADDRESS,
+  COMPANY_REGISTRATION_NUMBER,
+} from "@/lib/site";
 
-const LAST_UPDATED = "2026-10-31";
+const LAST_UPDATED = "2026-12-05";
 const CONTACT_EMAIL = "privacy@supoclip.com";
 
 function formatLegalDate(locale: string) {
@@ -97,12 +103,20 @@ export default async function PrivacyPolicyPage() {
 
         <div className="mt-12 space-y-10">
           <Section title={t("privacy.overview.title")}>
-            <p>{t("privacy.overview.p1", { company: COMPANY_NAME })}</p>
             <p>
-              {t("operatorDetails", {
+              {t("privacy.overview.p1", { company: COMPANY_NAME, formerCompany: COMPANY_FORMER_NAME })}
+            </p>
+            <p>
+              {t.rich("operatorDetails", {
                 company: COMPANY_NAME,
                 registration: COMPANY_REGISTRATION_NUMBER,
                 address: COMPANY_REGISTERED_ADDRESS,
+                legalEmail: COMPANY_LEGAL_EMAIL,
+                legal: (chunks) => (
+                  <a className="text-foreground underline" href={`mailto:${COMPANY_LEGAL_EMAIL}`}>
+                    {chunks}
+                  </a>
+                ),
               })}
             </p>
             <p>{t("privacy.overview.p2")}</p>
