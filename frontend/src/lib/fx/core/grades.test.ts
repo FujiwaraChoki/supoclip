@@ -72,5 +72,5 @@ describe("grades", () => {
       if (g === "none") continue;
       expectGolden(`grade__${g}`, renderSceneToPng(bareScene({ grade: g, width: 540, height: 960, face_track: faceTrack() }), 1));
     }
-  });
+  }, 30_000); // one full-size frame per grade; a shared CI runner needs more than the default 5 s
 });
