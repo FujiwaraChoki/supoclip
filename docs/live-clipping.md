@@ -61,6 +61,9 @@ account runs out of minutes (402) or loses the plan, the flag is turned off,
 `LIVE_FOLLOW_MAX_HOURS` of stream are covered since the session's first part, or the stream can't be reached six
 checks in a row. Parts already created keep processing and keep their clips.
 
+The same tables and cron step also clip a finished video over the plan's limit in parts
+(`kind = 'recording'`): see [whole-video-parts.md](whole-video-parts.md).
+
 ### Refusals
 
 | Code | When |

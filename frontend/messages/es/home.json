@@ -521,7 +521,11 @@
     "checkoutFailed": "No se abrió el pago. Inténtalo de nuevo en un momento.",
     "bodyUpgradeWhole": "{plan} admite videos de hasta {nextMinutes} minutos, así que este pasa entero. O elige una parte de hasta {minutes} minutos para recortarla con tu plan actual. Solo la parte que elijas cuenta para tus minutos.",
     "upgradeWhole": "Mejorar a {plan} y recortar los {runtime}",
-    "prorated": "Cambiar a {plan} cuesta {amount} por lo que queda de este periodo de facturación. Lo confirmas en la página siguiente."
+    "prorated": "Cambiar a {plan} cuesta {amount} por lo que queda de este periodo de facturación. Lo confirmas en la página siguiente.",
+    "wholeTitle": "O recorta las {runtime} completas en {parts} partes",
+    "wholeBody": "Partes de unos {partMinutes} minutos, que empiezan una tras otra. Usa {totalMinutes} minutos, la duración del video.",
+    "wholeSubmit": "Recortar las {parts} partes",
+    "wholeOnCreator": "Con {plan} puedes recortarlo entero en {parts} partes."
   },
   "lengthErrors": {
     "durationUnavailable": {

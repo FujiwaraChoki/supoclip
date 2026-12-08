@@ -1245,6 +1245,42 @@ describe("a video over the per-video limit", () => {
     expect(storage.get("supoclip:pending-generation")).toBeUndefined();
   });
 
+  it("clips the whole video in parts when the plan offers it", async () => {
+    await renderHome();
+    respond({
+      "/api/tasks/source-check": check({
+        duration_seconds: 28_800, max_duration_seconds: 10_800,
+        parts_offer: { parts: 9, part_seconds: 3600, minutes: 480, allowed: true },
+      }),
+    });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const panel = await screen.findByTestId("source-range-panel");
+    const whole = within(panel).getByTestId("whole-video-parts");
+    expect(whole).toHaveTextContent("Or clip all 8 h in 9 parts");
+    expect(whole).toHaveTextContent("Uses 480 minutes");
+
+    fireEvent.click(within(whole).getByRole("button", { name: "Clip all 9 parts" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0].source).toMatchObject({ url: LINK, parts: "all" });
+    expect(created[0].source).not.toHaveProperty("start_seconds");
+    expect(eventsNamed("whole_video_parts_chosen")[0][1]).toMatchObject({ parts: 9, duration_minutes: 480 });
+  });
+
+  it("tells other plans that Creator clips the whole video", async () => {
+    summaryResponse = { ...billingSummary, max_youtube_duration_seconds: 7200, plan_max_duration_seconds: { pro: 7200, scale: 10_800 } };
+    await renderHome();
+    respond({
+      "/api/tasks/source-check": check({
+        duration_seconds: 28_800,
+        parts_offer: { parts: 9, part_seconds: 3600, minutes: 480, allowed: false },
+      }),
+    });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const panel = await screen.findByTestId("source-range-panel");
+    expect(panel).toHaveTextContent("On Creator, you can clip all of it in 9 parts.");
+    expect(within(panel).queryByTestId("whole-video-parts")).toBeNull();
+  });
+
   it("quotes the server's limit for the next plan", async () => {
     summaryResponse = { ...billingSummary, plan_max_duration_seconds: { pro: 7200, scale: 14_400 } };
     await renderHome();

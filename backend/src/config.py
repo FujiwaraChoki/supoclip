@@ -115,6 +115,11 @@ class Config:
             0, min(300, self._get_int_env("LIVE_FOLLOW_OVERLAP_SECONDS", 90))
         )
         self.live_follow_max_hours = max(1, self._get_int_env("LIVE_FOLLOW_MAX_HOURS", 12))
+        # A video over the plan's per-video limit clipped whole (recording_parts.py): parts
+        # of about this many minutes (never over the limit), with the live overlap above.
+        self.whole_video_part_seconds = 60 * max(
+            20, min(180, self._get_int_env("WHOLE_VIDEO_PART_MINUTES", 60))
+        )
         self.apify_twitch_actor = os.getenv("APIFY_TWITCH_ACTOR", "abotapi/twitch-scraper").strip()
         self.apify_kick_hls_actor = os.getenv("APIFY_KICK_HLS_ACTOR", "hipersoft/kick-downloader").strip()
         self.apify_kick_mp4_actor = os.getenv("APIFY_KICK_MP4_ACTOR", "parsebird/kick-video-downloader").strip()

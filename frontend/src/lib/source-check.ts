@@ -16,7 +16,12 @@ export type SourceCheck = {
   max_duration_seconds: number | null;
   fits: boolean;
   min_range_seconds: number;
+  /** Only when the whole video can be clipped in parts (Creator; `allowed` false on other plans). */
+  parts_offer?: { parts: number; part_seconds: number; minutes: number; allowed: boolean };
 };
+
+/** Clipping the whole video as a row of parts instead of picking one (Creator, `source.parts = "all"`). */
+export type PartsOffer = { parts: number; partSeconds: number; minutes: number; allowed: boolean };
 
 /** Why a video can't be clipped as it is, when picking a part of it wouldn't help. */
 export type LengthProblem =
@@ -85,11 +90,18 @@ export function lengthProblemForError(info: Pick<ApiErrorInfo, "code" | "detail"
 }
 
 /** A checked video over the plan's limit, as the range picker takes it. */
-export function rangeOfferForCheck(check: SourceCheck): { durationSeconds: number; maxSeconds: number; minSeconds: number } | null {
+export function rangeOfferForCheck(check: SourceCheck): { durationSeconds: number; maxSeconds: number; minSeconds: number; partsOffer?: PartsOffer } | null {
   const max = check.max_duration_seconds;
   if (check.fits || !max || max <= 0 || !(check.duration_seconds > max)) return null;
   const minSeconds = check.min_range_seconds > 0 ? check.min_range_seconds : DEFAULT_MIN_RANGE_SECONDS;
-  return { durationSeconds: check.duration_seconds, maxSeconds: max, minSeconds };
+  const partsOffer = partsOfferForCheck(check);
+  return { durationSeconds: check.duration_seconds, maxSeconds: max, minSeconds, ...(partsOffer ? { partsOffer } : {}) };
+}
+
+function partsOfferForCheck(check: SourceCheck): PartsOffer | null {
+  const offer = check.parts_offer;
+  if (!offer || !(offer.parts > 1) || !(offer.minutes > 0) || !(offer.part_seconds > 0)) return null;
+  return { parts: offer.parts, partSeconds: offer.part_seconds, minutes: offer.minutes, allowed: offer.allowed === true };
 }
 
 export type SourceCheckResult =

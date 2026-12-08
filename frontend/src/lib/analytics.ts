@@ -41,6 +41,7 @@ export type ProductEvents = {
   live_upgrade_clicked: { platform: "youtube" | "twitch" | "kick"; plan: string; price_shown: boolean };
   /** A task was created for a part of a video that was over the limit. */
   source_range_chosen: { source_kind: SourceKind | "unknown"; plan: string; range_minutes: number; start_minutes: number; duration_minutes: number };
+  whole_video_parts_chosen: { source_kind: SourceKind | "unknown"; plan: string; parts: number; duration_minutes: number };
   /** The pasted link was a stream that is live right now (the live panel opened). */
   live_stream_detected: { platform: "youtube" | "twitch" | "kick"; can_clip_live: boolean; plan: string };
   /** A live part (or continuous live clipping) was started from the live panel. */
