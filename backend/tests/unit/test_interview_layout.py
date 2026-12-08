@@ -316,7 +316,7 @@ def test_a_handheld_two_shot_is_followed_and_a_tripod_one_is_still():
     moving = [(i / 3, [drift(HOST, i), drift(GUEST, i)]) for i in range(30)]
     context = [SceneEvidence(t) for t, _ in moving]
     graph = plan_interview_layout(W, H, 10, [], moving, context)["video_filter"]
-    assert "crop=" in graph and ":x='trunc(" in graph and ":y='trunc(" in graph
+    assert "crop=" in graph and ":x='if(isnan(t)" in graph and ":y='if(isnan(t)" in graph
     still = plan(INTERVIEW, [5, 9, 14], 18)["video_filter"]
     assert "trunc(" not in still
 

@@ -28,6 +28,7 @@ import cv2
 import numpy as np
 
 from .common import FACE_PRESENCE_MIN_AREA, UPSCALE_SHARPEN_FILTER, VERTICAL_SCALE_CHAIN, logger
+from .crop_expression import build_crop_x_expression
 from .ffmpeg import clamp_even, round_to_even
 from .timeline import get_words_for_keep_ranges
 from .transcription import load_cached_transcript_data
@@ -717,47 +718,6 @@ def build_speaker_segments(
         else:
             segments.append((a, b, x))
     return segments
-
-
-def build_crop_x_expression(pieces: Sequence[Tuple[float, float, float, float]]) -> str:
-    """Crop-x expression from linear pieces (start, end, x_start, x_end).
-
-    Each piece is gated by a time window, so constant pieces give hard cuts and
-    sloped ones a tracked pan. ffmpeg's expression parser recurses once per
-    chained operator and rejects roughly 100 terms in a row, so the sum is
-    grouped as a balanced tree: nesting grows with log2(pieces). The result is
-    rounded to an even x for clean chroma subsampling.
-    """
-    if not pieces:
-        return "0"
-    if len(pieces) == 1 and pieces[0][2] == pieces[0][3]:
-        return str(int(round(pieces[0][2] / 2.0)) * 2)
-
-    terms: List[str] = []
-    last = len(pieces) - 1
-    for index, (a, b, x0, x1) in enumerate(pieces):
-        if index == 0:
-            window = f"(1-gte(t\\,{b:.3f}))"  # also covers ffmpeg's t=NAN init
-        elif index == last:
-            window = f"gte(t\\,{a:.3f})"
-        else:
-            window = f"(gte(t\\,{a:.3f})-gte(t\\,{b:.3f}))"
-        if abs(x1 - x0) < 0.5 or b - a <= 1e-3:
-            value = f"{int(round(x0))}"
-        else:
-            value = f"({x0:.1f}+({x1 - x0:.1f})*(t-{a:.3f})/{b - a:.3f})"
-        terms.append(f"{window}*{value}")
-
-    def join(items: List[str]) -> str:
-        if len(items) <= 4:
-            return "+".join(items)
-        middle = len(items) // 2
-        return f"({join(items[:middle])})+({join(items[middle:])})"
-
-    # ffmpeg evaluates x once with t=NAN while configuring; (t-a) in a sloped
-    # piece would make the whole sum NaN, so answer with the first x there.
-    first_x = int(round(pieces[0][2] / 2.0)) * 2
-    return f"if(isnan(t)\\,{first_x}\\,trunc(({join(terms)})/2)*2)"
 
 
 def build_step_x_expression(segments: Sequence[Tuple[float, float, int]]) -> str:
