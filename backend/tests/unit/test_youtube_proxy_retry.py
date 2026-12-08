@@ -2,8 +2,10 @@
 
 import copy
 import logging
+import ssl
 
 import pytest
+from yt_dlp.networking.exceptions import CertificateVerifyError, SSLError
 
 from src import youtube_proxy as proxy
 from src.config import Config, set_config_override
@@ -184,3 +186,48 @@ def test_retry_has_no_socket_budget_after_overall_deadline(monkeypatch):
         proxy._with_proxy_retry(fail, task_id="task", video_id=VIDEO_ID,
                                budget=proxy.ByteBudget(100), cleanup=lambda: None)
     assert len(attempts) == 1
+
+
+def _wrapped(wrapper, cause):
+    try:
+        raise cause
+    except Exception as exc:
+        try:
+            raise wrapper(cause=exc) from exc
+        except Exception as wrapped:
+            return wrapped
+
+
+_TLS_EOF = "[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1006)"
+
+
+@pytest.mark.parametrize("kind", ["audio", "section"])
+@pytest.mark.parametrize("error", [
+    lambda: _wrapped(SSLError, ssl.SSLEOFError(8, _TLS_EOF)),
+    lambda: RuntimeError(f"ERROR: [youtube] abc: Unable to download webpage: {_TLS_EOF}"),
+], ids=["ssl-chain", "text-only"])
+def test_tls_eof_from_a_dropped_exit_retries_on_a_new_session(downloads, kind, error):
+    state, run = downloads
+    state["error"] = error()
+    budget = proxy.ByteBudget(1000)
+    assert run(kind, budget).exists()
+    first, retry = state["metadata"]
+    assert first["proxy"] != retry["proxy"]
+    # The dropped attempt's bytes still count against the job.
+    assert budget.total == (15 if kind == "section" else 10)
+
+
+@pytest.mark.parametrize("error", [
+    lambda: _wrapped(CertificateVerifyError, ssl.SSLCertVerificationError(
+        1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate (_ssl.c:1006)",
+    )),
+    lambda: RuntimeError(
+        "Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed (_ssl.c:1006)"
+    ),
+], ids=["ssl-chain", "text-only"])
+def test_certificate_verification_failures_do_not_retry(downloads, error):
+    state, run = downloads
+    state["error"] = error()
+    with pytest.raises(type(state["error"])):
+        run("audio")
+    assert len(state["metadata"]) == 1
