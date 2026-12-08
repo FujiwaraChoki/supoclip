@@ -521,7 +521,11 @@
     "checkoutFailed": "Checkout didn't open. Try again in a moment.",
     "bodyUpgradeWhole": "{plan} takes videos up to {nextMinutes} minutes, so this whole one goes through. Or pick a part up to {minutes} minutes to clip on your current plan. Only the part you pick counts toward your minutes.",
     "upgradeWhole": "Upgrade to {plan} and clip all {runtime}",
-    "prorated": "Switching to {plan} costs {amount} for the rest of this billing period. You confirm it on the next page."
+    "prorated": "Switching to {plan} costs {amount} for the rest of this billing period. You confirm it on the next page.",
+    "wholeTitle": "Or clip all {runtime} in {parts} parts",
+    "wholeBody": "Parts of about {partMinutes} minutes, started one after another. Uses {totalMinutes} minutes, the video's own length.",
+    "wholeSubmit": "Clip all {parts} parts",
+    "wholeOnCreator": "On {plan}, you can clip all of it in {parts} parts."
   },
   "lengthErrors": {
     "durationUnavailable": {

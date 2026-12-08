@@ -39,13 +39,16 @@ export type LiveSessionInfo = {
   next_check_at: string | null;
   stream_started_at?: string | null;
   interval_seconds: number;
+  /** `recording`: a whole video over the plan's limit, clipped in parts (not live). */
+  kind?: "live" | "recording";
+  parts_total?: number;
   parts?: LiveSessionPart[];
   part_number?: number;
 };
 
 const REFRESH_MS = 60_000;
 
-/** A continuous live clipping session, on the task page of any of its parts. */
+/** A continuous live clipping session, or a whole video clipped in parts, on the task page of any of its parts. */
 export function LiveSessionPanel({ taskId, session: initial, readOnly }: {
   taskId: string;
   session: LiveSessionInfo;
@@ -77,7 +80,7 @@ export function LiveSessionPanel({ taskId, session: initial, readOnly }: {
       const response = await fetch(`/api/live-sessions/${session.id}/stop`, { method: "POST" });
       if (!response.ok) throw new Error(String(response.status));
       setSession({ ...(await response.json()), part_number: session.part_number });
-      toast.success(t("stopped"));
+      toast.success(t(session.kind === "recording" ? "recording.stopped" : "stopped"));
     } catch {
       toast.error(t("stopFailed"));
     } finally {
@@ -86,34 +89,48 @@ export function LiveSessionPanel({ taskId, session: initial, readOnly }: {
   };
 
   const active = session.status === "active";
+  const recording = session.kind === "recording";
   const channel = session.channel || session.title || t("thisStream");
   const next = session.next_check_at ? new Date(session.next_check_at) : null;
-  const detail = active
-    ? next && next.getTime() > Date.now()
-      ? t("nextPart", { time: next.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })
-      : t("nextPartSoon")
-    : session.stop_reason ? t(`stopReason.${session.stop_reason}`) : null;
+  const total = session.parts_total ?? session.parts_created;
+  const detail = recording
+    ? active
+      ? t("recording.progress", { created: session.parts_created, total })
+      : session.stop_reason ? t(`recording.stopReason.${session.stop_reason}`) : null
+    : active
+      ? next && next.getTime() > Date.now()
+        ? t("nextPart", { time: next.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })
+        : t("nextPartSoon")
+      : session.stop_reason ? t(`stopReason.${session.stop_reason}`) : null;
+  const title = recording
+    ? t(active ? "recording.title" : "recording.titleDone", { title: session.title || t("recording.thisVideo"), total })
+    : t(active ? "title" : "titleStopped", { channel });
   const parts = session.parts ?? [];
 
   return (
-    <section data-testid="live-session-panel" data-tour="live-session" className="mb-6 rounded-xl border px-4 py-3 text-sm">
+    <section
+      data-testid="live-session-panel"
+      data-kind={recording ? "recording" : "live"}
+      data-tour={recording ? undefined : "live-session"}
+      className="mb-6 rounded-xl border px-4 py-3 text-sm"
+    >
       <div className="flex items-center gap-2">
-        <span aria-hidden className={cn("size-2 shrink-0 rounded-full", active ? "bg-red-500" : "bg-muted-foreground/40")} />
+        <span aria-hidden className={cn("size-2 shrink-0 rounded-full", active ? (recording ? "bg-brand" : "bg-red-500") : "bg-muted-foreground/40")} />
         <p className="min-w-0 truncate">
-          <span className="font-medium">{active ? t("title", { channel }) : t("titleStopped", { channel })}</span>
+          <span className="font-medium">{title}</span>
           {detail && <span className="text-muted-foreground"> · {detail}</span>}
         </p>
         {active && !readOnly && (
           <Button type="button" size="sm" variant="ghost" className="ml-auto h-7 px-2" onClick={() => void stop()} disabled={stopping}>
             {stopping ? <Loader2 className="size-3.5 animate-spin" /> : null}
-            {t("stop")}
+            {t(recording ? "recording.stop" : "stop")}
           </Button>
         )}
       </div>
       {parts.length > 1 && (
         <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 pl-4 text-muted-foreground">
-        <span>{t("partsSoFar")}</span>
-        <ol aria-label={t("partsLabel")} className="contents">
+        <span>{t(recording ? "recording.parts" : "partsSoFar")}</span>
+        <ol aria-label={t(recording ? "recording.partsLabel" : "partsLabel")} className="contents">
           {parts.map((part) => {
             const label = t("part", { number: part.part_number });
             const current = part.task_id === taskId;

@@ -330,6 +330,25 @@
     "stopped": "Live clipping stopped",
     "stopFailed": "Couldn't stop live clipping. Try again.",
     "partsLabel": "Parts of this stream",
-    "partsSoFar": "Parts so far:"
+    "partsSoFar": "Parts so far:",
+    "recording": {
+      "title": "Clipping {title} in {total} parts",
+      "titleDone": "Clipped {title} in {total} parts",
+      "thisVideo": "this video",
+      "progress": "{created} of {total} parts started",
+      "parts": "Parts:",
+      "partsLabel": "Parts of this video",
+      "stop": "Stop adding parts",
+      "stopped": "No more parts will be added",
+      "stopReason": {
+        "complete": "all parts started",
+        "user": "stopped by you",
+        "minutes": "out of minutes this month",
+        "plan": "needs Creator",
+        "errors": "video unreachable",
+        "error": "next part couldn't start",
+        "disabled": "paused"
+      }
+    }
   }
 }

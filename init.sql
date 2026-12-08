@@ -521,6 +521,15 @@ VALUES (
     false,
     true
 );
+-- Clipping a whole long video in parts (Creator plan): off on web and iOS until rollout. Admins bypass.
+INSERT INTO feature_flags (key, description, web_enabled, ios_enabled, admins_bypass)
+VALUES (
+    'whole_video_parts',
+    'Creator plan: clip a video longer than the per-video limit whole, as parts of about an hour each.',
+    false,
+    false,
+    true
+);
 -- Onboarding guided by Agent with a free preview clip: on for web, off for iOS.
 INSERT INTO feature_flags (key, description, web_enabled, ios_enabled, admins_bypass)
 VALUES (

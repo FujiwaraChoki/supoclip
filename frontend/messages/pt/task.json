@@ -330,6 +330,25 @@
     "stopped": "Corte ao vivo parado",
     "stopFailed": "Não foi possível parar o corte ao vivo. Tente de novo.",
     "partsLabel": "Partes desta live",
-    "partsSoFar": "Partes até agora:"
+    "partsSoFar": "Partes até agora:",
+    "recording": {
+      "title": "Recortando {title} em {total} partes",
+      "titleDone": "{title} recortado em {total} partes",
+      "thisVideo": "este vídeo",
+      "progress": "{created} de {total} partes iniciadas",
+      "parts": "Partes:",
+      "partsLabel": "Partes deste vídeo",
+      "stop": "Parar de adicionar partes",
+      "stopped": "Nenhuma parte nova será adicionada",
+      "stopReason": {
+        "complete": "todas as partes iniciadas",
+        "user": "parado por você",
+        "minutes": "sem minutos neste mês",
+        "plan": "requer Creator",
+        "errors": "vídeo inacessível",
+        "error": "a próxima parte não pôde começar",
+        "disabled": "pausado"
+      }
+    }
   }
 }

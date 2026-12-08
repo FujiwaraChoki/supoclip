@@ -122,11 +122,18 @@ from ...source_range import (
     workflow_supports_range,
 )
 from dataclasses import dataclass, replace as dataclass_replace
-from ...feature_flags import LIVE_CLIPPING
+from ...feature_flags import LIVE_CLIPPING, WHOLE_VIDEO_PARTS
 from ...live_source import (
     LiveSourceError, LiveStream, LiveWindow, live_channel_url, measure_recording_edge, resolve_live_stream, window_for,
 )
-from ...live_sessions import LivePart, find_active_session, live_clipping_allowed, part_options, start_session
+from ...live_sessions import (
+    LivePart, find_active_session, live_clipping_allowed, part_options, session_parts, start_recording_session,
+    start_session,
+)
+from ...recording_parts import (
+    KIND_RECORDING, MAX_PARTS, PARTS_ALL, RECORDING_PLATFORMS, RecordingPart, part_length, plan_recording,
+    recording_offer,
+)
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -1025,6 +1032,214 @@ async def _bind_existing_task(db, user_id, idempotency, response):
     return await _replay_task(db, user_id, idempotency) or response
 
 
+class _BodyRequest:
+    """The caller's request with another JSON body (and its own idempotency key), for ``_create_task``."""
+
+    def __init__(self, request: Request, body: Dict[str, Any], idempotency_key: Optional[str]):
+        headers = {str(key).lower(): value for key, value in request.headers.items()}
+        headers.pop("idempotency-key", None)
+        if idempotency_key:
+            headers["idempotency-key"] = idempotency_key
+        self.headers = headers
+        self.app = request.app
+        self._body = body
+
+    async def json(self) -> Dict[str, Any]:
+        return self._body
+
+
+WHOLE_VIDEO_REQUIRES_CREATOR_MESSAGE = (
+    "Clipping a whole long video in parts is part of the Creator plan. Pick a part of the video instead, "
+    "or upgrade to clip all of it."
+)
+
+
+async def _whole_video_enabled(db, request: Request, user_id: str) -> bool:
+    if db is None:
+        return False
+    try:
+        return await feature_enabled(db, WHOLE_VIDEO_PARTS, platform=client_platform(request), user_id=user_id)
+    except Exception:  # noqa: BLE001 - an unreadable flag keeps the option off
+        logger.warning("Could not read the whole_video_parts flag", exc_info=True)
+        return False
+
+
+def _recording_id(url: str, source_type: str) -> str:
+    """What identifies one video across links to it, for the one-session-per-video rule.
+
+    Prefixed so it never matches a live session's recording id (one active session per id).
+    """
+    if source_type == "youtube":
+        from ...youtube_utils import get_youtube_video_id
+
+        video_id = get_youtube_video_id(url)
+    else:
+        try:
+            _source, kind, platform_id = detect_stream_source(url)
+            video_id = f"{kind}:{platform_id}"
+        except ValueError:
+            video_id = None
+    return f"parts:{video_id or hashlib.sha256(url.encode()).hexdigest()[:64]}"[:100]
+
+
+async def _source_facts(request: Request, db, user_id: str, team_id: Optional[str], url: str,
+                        source_type: str, *, admit: bool) -> Dict[str, Any]:
+    """Title and length of a link, from a short-lived cache or a metadata preflight (nothing charged)."""
+    facts = await _cached_source_facts(url)
+    if facts is not None:
+        return facts
+    if admit:
+        await _admit_source_check(user_id)
+    try:
+        if source_type == "youtube":
+            metadata = await _preflight_youtube_source(url, None)
+        else:
+            metadata = await _preflight_stream_source(url, source_type, None)
+    except HTTPException as exc:
+        # A live video or a VOD still recording: offer the live stream when that's on.
+        await _offer_live_instead(request, db, user_id, team_id, url, exc)
+        raise
+    facts = {
+        "source_type": source_type,
+        "title": metadata.get("title"),
+        "duration_seconds": float(metadata["duration"]),
+    }
+    await _cache_source_facts(url, facts)
+    return facts
+
+
+def _whole_video_parts_info(session_id: str, planned, part_seconds: float, duration: float) -> Dict[str, Any]:
+    return {
+        "session_id": session_id,
+        "count": len(planned),
+        "part_seconds": int(part_seconds),
+        "minutes": int(math.ceil(duration / 60.0)),
+    }
+
+
+async def _create_whole_video(
+    request: Request, db: AsyncSession, attempt: SourceAttempt, data: Dict[str, Any], auth_ctx: AuthContext,
+) -> Dict[str, Any]:
+    """``source.parts = "all"``: clip a video over the plan's per-video limit whole, in parts.
+
+    Part 1 is created here through ``_create_task`` like any picked part, and a
+    recording session (live_sessions.py, ``kind = 'recording'``) lets the cron
+    add the other parts within a minute. The whole video's minutes are checked
+    up front so it doesn't stop halfway; each part is charged when it is created.
+    """
+    raw_source = dict(data["source"])
+    user_id, team_id = auth_ctx.user_id, auth_ctx.team_id
+    if any(raw_source.get(key) not in (None, False) for key in ("start_seconds", "end_seconds", "live")):
+        raise HTTPException(
+            status_code=422,
+            detail="Clip the whole video in parts, or pick one part of it (start_seconds/end_seconds), not both.",
+        )
+    if data.get("preview") is True:
+        raise HTTPException(status_code=422, detail="A free preview makes highlights from a whole video.")
+    if data.get("workflow") not in (None, "highlights") or data.get("instructions"):
+        raise HTTPException(status_code=422, detail=SourceRangeError(
+            "Clipping a whole video in parts works with highlights. Choose highlights, or pick one part."
+        ).to_detail())
+    if not await _whole_video_enabled(db, request, user_id):
+        raise HTTPException(status_code=403, detail={
+            "code": "WHOLE_VIDEO_NOT_AVAILABLE",
+            "message": "Clipping a whole long video in parts isn't available on your account yet. Pick a part instead.",
+        })
+    allowed, summary = await live_clipping_allowed(db, user_id, team_id)
+    if not allowed:
+        raise HTTPException(status_code=403, detail={
+            "code": "WHOLE_VIDEO_REQUIRES_CREATOR",
+            "message": WHOLE_VIDEO_REQUIRES_CREATOR_MESSAGE,
+        })
+
+    url = raw_source["url"].strip()
+    try:
+        source_type = VideoService.determine_source_type(url)
+    except ValueError as exc:
+        raise _source_type_error(exc) from None
+    if source_type not in RECORDING_PLATFORMS:
+        raise HTTPException(
+            status_code=422,
+            detail="Clipping a whole video in parts works with YouTube, Twitch and Kick links. Pick a part of an upload.",
+        )
+    if source_type == "youtube":
+        url = canonical_youtube_url(url) or url
+    facts = await _source_facts(request, db, user_id, team_id, url, source_type, admit=False)
+    duration = float(facts["duration_seconds"])
+    title = raw_source.get("title") or facts.get("title")
+    limit = summary.get("max_youtube_duration_seconds")
+    body = {key: value for key, value in data.items() if key != "source"}
+    source = {key: value for key, value in raw_source.items() if key != "parts"}
+    source["url"] = url
+    idempotency_key = _request_idempotency_key(request)
+
+    if not limit or duration <= limit:
+        # The plan takes this video whole: an ordinary task.
+        return await _create_task(
+            _BodyRequest(request, {**body, "source": source}, idempotency_key), db, attempt, auth_ctx=auth_ctx,
+        )
+
+    config = get_config()
+    part_seconds = part_length(limit, config.whole_video_part_seconds)
+    planned = plan_recording(duration, part_seconds, config.live_follow_overlap_seconds)
+    if not planned or len(planned) > MAX_PARTS:
+        raise HTTPException(status_code=422, detail={
+            **video_too_long_detail(duration, limit, platform=source_type.title()),
+            "message": f"This video is too long to clip whole (at most {MAX_PARTS} parts). Pick a part of it.",
+        })
+
+    recording_id = _recording_id(url, source_type)
+    existing = await find_active_session(db, user_id, team_id, source_type, recording_id)
+    if existing is not None and getattr(existing, "kind", None) == KIND_RECORDING:
+        parts = [part for part in await session_parts(db, str(existing.id)) if part["task_id"]]
+        return {
+            "task_id": parts[0]["task_id"] if parts else None,
+            "parts": _whole_video_parts_info(str(existing.id), planned, part_seconds, duration),
+            "already_clipping": True,
+            "message": "Already clipping this video in parts",
+        }
+
+    # Every minute of the video up front: a whole video that runs out halfway helps nobody.
+    billing_service = BillingService(db)
+    try:
+        if team_id:
+            await billing_service.assert_can_create_task(user_id, duration, team_id=team_id)
+        else:
+            await billing_service.assert_can_create_task(user_id, duration)
+    except BillingLimitExceeded as exc:
+        raise HTTPException(status_code=402, detail={
+            "code": "SUBSCRIPTION_REQUIRED",
+            "message": exc.summary.get("reason") or "Choose a paid plan to process videos.",
+            "billing": jsonable_encoder(exc.summary),
+        }) from None
+
+    first = planned[0]
+    first_source = {
+        **source,
+        "start_seconds": first.start,
+        "end_seconds": first.end,
+        **({"title": f"{title} · Part 1"} if title else {}),
+    }
+    response = await _create_task(
+        _BodyRequest(request, {**body, "source": first_source}, f"{idempotency_key}:part-1" if idempotency_key else None),
+        db, attempt, auth_ctx=auth_ctx,
+    )
+    session_id = await start_recording_session(
+        db, user_id=user_id, team_id=team_id, platform=source_type, url=url, recording_id=recording_id,
+        title=title, recording_seconds=duration, part_seconds=part_seconds, options=part_options(data),
+        first=first, first_task_id=response["task_id"],
+    )
+    capture_event("whole_video_parts_started", user_id, {
+        "task_id": response["task_id"],
+        "source_kind": source_kind(source_type, url),
+        "duration_minutes": int(math.ceil(duration / 60.0)),
+        "parts": len(planned),
+        "plan": summary.get("plan"),
+        "client": request_client(request),
+    })
+    return {**response, "parts": _whole_video_parts_info(session_id, planned, part_seconds, duration)}
+
+
 @router.post("/")
 async def create_task(request: Request, db: AsyncSession = Depends(get_db)):
     """
@@ -1044,8 +1259,13 @@ async def create_task(request: Request, db: AsyncSession = Depends(get_db)):
 async def _create_task(
     request: Request, db: AsyncSession, attempt: SourceAttempt, *,
     auth_ctx: Optional[AuthContext] = None, live_part: Optional[LivePart] = None,
+    recording_part: Optional[RecordingPart] = None,
 ):
-    """``auth_ctx`` and ``live_part`` are only passed by the live-session cron (live_sessions.py)."""
+    """``auth_ctx``, ``live_part`` and ``recording_part`` are only passed internally.
+
+    The live-session cron (live_sessions.py) passes them for the parts it adds;
+    ``_create_whole_video`` passes ``auth_ctx`` for a whole video's first part.
+    """
     data = await _read_json_object(request)
 
     raw_source = data.get("source")
@@ -1060,6 +1280,13 @@ async def _create_task(
     live_request = _parse_live_request(raw_source)
     if auth_ctx is None:
         auth_ctx = await _get_auth_context(request, db)
+    if raw_source.get("parts") is not None:
+        if raw_source.get("parts") != PARTS_ALL:
+            raise HTTPException(status_code=422, detail='source.parts must be "all"')
+        return await _create_whole_video(request, db, attempt, data, auth_ctx)
+    if recording_part is not None:
+        # A part of a whole video the cron is adding: the range comes from the session's plan.
+        requested_range = RequestedRange(float(recording_part.part.start), float(recording_part.part.end))
     user_id = auth_ctx.user_id
     team_id = auth_ctx.team_id
     attempt.note_user(user_id)
@@ -1307,6 +1534,10 @@ async def _create_task(
             source_range = dataclass_replace(source_range, live=True, fresh_after=live_capture.window.fresh_after)
             # A continuous part overlaps the previous one; only new stream is billed.
             duration_seconds = max(1.0, min(source_range.length, live_capture.window.billed_seconds))
+        if recording_part is not None and source_range is not None:
+            # Same for a whole video's parts: the overlap was billed with the previous part.
+            source_range = dataclass_replace(source_range, fresh_after=recording_part.part.fresh_after)
+            duration_seconds = max(1.0, min(source_range.length, recording_part.part.billed_seconds))
 
         try:
             check_source_duration(workflow_spec, duration_seconds)
@@ -1453,6 +1684,7 @@ async def _create_task(
                     "source_kind": source_kind(source_type, raw_source["url"]),
                     "source_duration_seconds": math.ceil(duration_seconds),
                     **({"source_range": True} if source_range else {}),
+                    **({"whole_video_part": recording_part.part.number} if recording_part is not None else {}),
                     **({"live": "part" if live_capture.part else ("follow" if live_capture.follow else "snapshot"),
                         "live_platform": live_capture.stream.platform} if live_capture is not None else {}),
                     "has_instructions": bool(workflow_spec.options.instructions),
@@ -1607,32 +1839,23 @@ async def check_source(request: Request, db: AsyncSession = Depends(get_db)):
     summary = await BillingService(db).get_usage_summary(user_id, team_id=team_id)
     limit = summary.get("max_youtube_duration_seconds")
 
-    facts = await _cached_source_facts(url)
-    if facts is None:
-        await _admit_source_check(user_id)
-        try:
-            if source_type == "youtube":
-                metadata = await _preflight_youtube_source(url, None)
-            else:
-                metadata = await _preflight_stream_source(url, source_type, None)
-        except HTTPException as exc:
-            # A live video or a VOD still recording: offer the live stream when that's on.
-            await _offer_live_instead(request, db, user_id, team_id, url, exc)
-            raise
-        facts = {
-            "source_type": source_type,
-            "title": metadata.get("title"),
-            "duration_seconds": float(metadata["duration"]),
-        }
-        await _cache_source_facts(url, facts)
-
+    facts = await _source_facts(request, db, user_id, team_id, url, source_type, admit=True)
     duration = float(facts["duration_seconds"])
-    return {
+    fits = not limit or duration <= limit
+    response = {
         **facts,
         "max_duration_seconds": limit,
-        "fits": not limit or duration <= limit,
+        "fits": fits,
         "min_range_seconds": MIN_SOURCE_RANGE_SECONDS,
     }
+    if not fits and await _whole_video_enabled(db, request, user_id):
+        # Creator can clip all of it in parts; other plans are told that Creator can.
+        config = get_config()
+        offer = recording_offer(duration, limit, config.whole_video_part_seconds, config.live_follow_overlap_seconds)
+        if offer is not None:
+            allowed, _summary = await live_clipping_allowed(db, user_id, team_id)
+            response["parts_offer"] = {**offer, "allowed": allowed}
+    return response
 
 
 @router.get("/billing/summary")
@@ -1749,7 +1972,8 @@ async def get_task(
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
 
-        if task.get("live") and db is not None:
+        if (task.get("live") or task.get("source_start_seconds") is not None) and db is not None:
+            # A live part, or a part of a whole video clipped in parts (recording_parts.py).
             task["live_session"] = await _live_session_for_task(db, task_id)
         return task
 
@@ -1761,7 +1985,7 @@ async def get_task(
 
 
 async def _live_session_for_task(db, task_id: str) -> Optional[Dict[str, Any]]:
-    """The continuous live session this task is a part of, with every part so far."""
+    """The session (live, or a whole video in parts) this task is a part of, with every part so far."""
     from ...live_sessions import session_for_task, session_parts, session_public
 
     try:
