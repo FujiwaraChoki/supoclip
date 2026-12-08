@@ -18,6 +18,7 @@ import subprocess
 import time
 import uuid
 
+from ..pipeline_profile import profile_async
 from ..stream_transfer import run_stream_download
 from ..utils.async_helpers import run_in_thread
 from ..download_progress import (
@@ -1158,6 +1159,7 @@ class VideoService:
         }
 
     @staticmethod
+    @profile_async("workflow_plan")
     async def _plan_workflow_segments(
         *,
         workflow_spec: WorkflowSpec,
@@ -1316,6 +1318,7 @@ class VideoService:
         return ffprobe_duration(path)
 
     @staticmethod
+    @profile_async("download")
     async def download_video(
         url: str,
         task_id: Optional[str] = None,
@@ -1407,6 +1410,7 @@ class VideoService:
         return video_path
 
     @staticmethod
+    @profile_async("prepare_source")
     async def prepare_source(path: Path) -> Path:
         """Scale a local source down to at most 1080p and 60 fps.
 
@@ -1435,6 +1439,7 @@ class VideoService:
             return "YouTube Video"
 
     @staticmethod
+    @profile_async("transcription")
     async def generate_transcript(
         video_path: Path,
         processing_mode: str = "balanced",
@@ -1460,6 +1465,7 @@ class VideoService:
         return transcript
 
     @staticmethod
+    @profile_async("highlight_analysis")
     async def analyze_transcript(
         transcript: str,
         clip_signals: Optional[str] = None,
@@ -1532,6 +1538,7 @@ class VideoService:
             return []
 
     @staticmethod
+    @profile_async("render_batch")
     async def create_video_clips(
         video_path: Path,
         segments: List[Dict[str, Any]],
@@ -1742,6 +1749,7 @@ class VideoService:
         return planned_segments
 
     @staticmethod
+    @profile_async("render_clip")
     async def create_single_clip(
         video_path: Path,
         segment: Dict[str, Any],
@@ -2017,6 +2025,7 @@ class VideoService:
         return source
 
     @staticmethod
+    @profile_async("highlight_selection")
     async def _select_highlight_segments(
         *,
         video_path: Path,
@@ -2222,6 +2231,7 @@ class VideoService:
         return relevant_parts, segments_json, clip_limit, final_plan
 
     @staticmethod
+    @profile_async("job_attempt")
     async def process_video_complete(
         url: str,
         source_type: str,
