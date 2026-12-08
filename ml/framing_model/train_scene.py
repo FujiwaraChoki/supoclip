@@ -205,8 +205,12 @@ def evaluate(model: nn.Module, loader: DataLoader, device: torch.device) -> Dict
         "safe_hook_y_mae": round(float(np.mean(hy_errs)), 4),
         "safe_caption_y_mae": round(float(np.mean(cy_errs)), 4),
         "y_obstruction_mae": round(float(np.mean(obs_errs)), 4),
-        "scene_report": classification_report(scene_true, scene_pred, target_names=list(SCENE_CLASSES), digits=3, zero_division=0),
-        "framing_report": classification_report(frame_true, frame_pred, target_names=list(FRAMING_CLASSES), digits=3, zero_division=0),
+        "scene_report": classification_report(
+            scene_true, scene_pred, labels=list(range(len(SCENE_CLASSES))), target_names=list(SCENE_CLASSES), digits=3, zero_division=0
+        ),
+        "framing_report": classification_report(
+            frame_true, frame_pred, labels=list(range(len(FRAMING_CLASSES))), target_names=list(FRAMING_CLASSES), digits=3, zero_division=0
+        ),
     }
 
 

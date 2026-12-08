@@ -850,17 +850,58 @@ def build_clip_edge_prompt(clips: List[Dict[str, Any]]) -> str:
 async def review_clip_edges(clips: List[Dict[str, Any]]) -> Dict[int, tuple[int, int]]:
     """Ask the model where each clip should open and close: {clip number: (opening id, closing id)}.
 
+    When ``MULTIMODAL_CLIP_MODEL_URL`` is configured and a clip supplies visual
+    context (``video_path`` or ``keyframes_b64``), tries the multimodal editor
+    (``media/multimodal_clip_editor.py``, e.g. Qwen4-35B-A3B) first so boundaries
+    and hook titles see both keyframes and audio dynamics, falling back seamlessly
+    to the text-only edge reviewer whenever unavailable.
+
     One small call per clip, a few at a time: asked about a dozen clips at once the model waves them all
     through. A clip whose call fails is left out (its resolved edges stand); ids outside a clip's own lists
     are dropped here, everything else (sentence starts, durations) is checked by the caller.
     """
     if not clips:
         return {}
+    from .media.multimodal_clip_editor import (
+        multimodal_clip_editor_enabled,
+        review_clip_multimodal,
+    )
+
+    multimodal_results: Dict[int, tuple[int, int]] = {}
+    remaining: List[Dict[str, Any]] = []
+    if multimodal_clip_editor_enabled():
+        for clip in clips:
+            if clip.get("video_path") or clip.get("keyframes_b64"):
+                verdict = await asyncio.to_thread(
+                    review_clip_multimodal,
+                    video_path=clip.get("video_path"),
+                    keyframes_b64=clip.get("keyframes_b64"),
+                    start_sec=float(clip.get("start_sec", 0.0)),
+                    end_sec=float(clip.get("end_sec", 0.0)),
+                    title=str(clip.get("title") or ""),
+                    about=str(clip.get("about") or ""),
+                    opening=clip["opening"],
+                    closing=clip["closing"],
+                    first_id=int(clip["first"]),
+                    last_id=int(clip["last"]),
+                    mean_energy=clip.get("mean_energy"),
+                    peak_energy=clip.get("peak_energy"),
+                )
+                if verdict is not None:
+                    clip["multimodal_verdict"] = verdict
+                    multimodal_results[clip["clip"]] = (verdict.opening_id, verdict.closing_id)
+                    continue
+            remaining.append(clip)
+    else:
+        remaining = list(clips)
+
+    if not remaining:
+        return multimodal_results
     try:
         agent = get_clip_edge_agent()
     except Exception as error:
         logger.warning("Clip edge review unavailable (%s); keeping the resolved edges", type(error).__name__)
-        return {}
+        return multimodal_results
     gate = asyncio.Semaphore(CLIP_EDGE_CONCURRENCY)
 
     async def review(clip: Dict[str, Any]) -> Optional[tuple[int, int]]:
@@ -879,8 +920,11 @@ async def review_clip_edges(clips: List[Dict[str, Any]]) -> Dict[int, tuple[int,
                 return item.opening_id, item.closing_id
         return None
 
-    answers = await asyncio.gather(*(review(clip) for clip in clips))
-    return {clip["clip"]: answer for clip, answer in zip(clips, answers) if answer is not None}
+    answers = await asyncio.gather(*(review(clip) for clip in remaining))
+    for clip, answer in zip(remaining, answers):
+        if answer is not None:
+            multimodal_results[clip["clip"]] = answer
+    return multimodal_results
 
 
 class BRollCue(BaseModel):
