@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-08
 
-- **Under the hood:** A slow image test of the color grades no longer fails the frontend checks at random when the test machine is busy. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+- **Under the hood:** A slow image test of the color grades no longer fails the frontend checks at random when the test machine is busy. ([#655](https://github.com/FujiwaraChoki/supoclip/pull/655))
 
 ## 2026-12-05
 
