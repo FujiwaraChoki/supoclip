@@ -332,9 +332,8 @@
     "partsLabel": "Bagian stream ini",
     "partsSoFar": "Bagian sejauh ini:",
     "recording": {
-      "title": "Mengklip {title} dalam {total} bagian",
-      "titleDone": "{title} diklip dalam {total} bagian",
-      "thisVideo": "video ini",
+      "title": "Mengklip seluruh video dalam {total} bagian",
+      "titleDone": "Seluruh video diklip dalam {total} bagian",
       "progress": "{created} dari {total} bagian dimulai",
       "parts": "Bagian:",
       "partsLabel": "Bagian video ini",

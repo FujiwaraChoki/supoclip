@@ -332,9 +332,8 @@
     "partsLabel": "Partes de este directo",
     "partsSoFar": "Partes hasta ahora:",
     "recording": {
-      "title": "Recortando {title} en {total} partes",
-      "titleDone": "{title} recortado en {total} partes",
-      "thisVideo": "este video",
+      "title": "Recortando el video completo en {total} partes",
+      "titleDone": "Video completo recortado en {total} partes",
       "progress": "{created} de {total} partes iniciadas",
       "parts": "Partes:",
       "partsLabel": "Partes de este video",

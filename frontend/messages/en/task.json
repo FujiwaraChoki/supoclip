@@ -332,9 +332,8 @@
     "partsLabel": "Parts of this stream",
     "partsSoFar": "Parts so far:",
     "recording": {
-      "title": "Clipping {title} in {total} parts",
-      "titleDone": "Clipped {title} in {total} parts",
-      "thisVideo": "this video",
+      "title": "Clipping the whole video in {total} parts",
+      "titleDone": "Clipped the whole video in {total} parts",
       "progress": "{created} of {total} parts started",
       "parts": "Parts:",
       "partsLabel": "Parts of this video",

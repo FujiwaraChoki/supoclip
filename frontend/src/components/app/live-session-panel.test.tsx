@@ -48,7 +48,7 @@ describe("LiveSessionPanel", () => {
     render(<LiveSessionPanel taskId="task-1" session={recording} />);
     const panel = screen.getByTestId("live-session-panel");
     expect(panel).toHaveAttribute("data-kind", "recording");
-    expect(panel).toHaveTextContent("Clipping Sunday stream in 9 parts · 5 of 9 parts started");
+    expect(panel).toHaveTextContent("Clipping the whole video in 9 parts · 5 of 9 parts started");
     expect(panel).toHaveTextContent("Parts:");
     expect(within(panel).getByRole("list", { name: "Parts of this video" })).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Stop adding parts" })).toBeEnabled();
@@ -56,6 +56,6 @@ describe("LiveSessionPanel", () => {
 
   it("says when every part of a whole video has started", () => {
     render(<LiveSessionPanel taskId="task-1" session={{ ...SESSION, kind: "recording", parts_total: 9, status: "ended", stop_reason: "complete" }} />);
-    expect(screen.getByTestId("live-session-panel")).toHaveTextContent("Clipped Sunday stream in 9 parts · all parts started");
+    expect(screen.getByTestId("live-session-panel")).toHaveTextContent("Clipped the whole video in 9 parts · all parts started");
   });
 });

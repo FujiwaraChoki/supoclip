@@ -103,7 +103,8 @@ export function LiveSessionPanel({ taskId, session: initial, readOnly }: {
         : t("nextPartSoon")
       : session.stop_reason ? t(`stopReason.${session.stop_reason}`) : null;
   const title = recording
-    ? t(active ? "recording.title" : "recording.titleDone", { title: session.title || t("recording.thisVideo"), total })
+    // The video's own title is the page heading; repeating it here would push the progress off the line.
+    ? t(active ? "recording.title" : "recording.titleDone", { total })
     : t(active ? "title" : "titleStopped", { channel });
   const parts = session.parts ?? [];
 

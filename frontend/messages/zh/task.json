@@ -332,9 +332,8 @@
     "partsLabel": "这场直播的各部分",
     "partsSoFar": "目前的部分：",
     "recording": {
-      "title": "正在把 {title} 分成 {total} 段剪辑",
-      "titleDone": "已把 {title} 分成 {total} 段剪辑",
-      "thisVideo": "这个视频",
+      "title": "正在把整个视频分成 {total} 段剪辑",
+      "titleDone": "已把整个视频分成 {total} 段剪辑",
       "progress": "已开始 {created}/{total} 段",
       "parts": "分段：",
       "partsLabel": "这个视频的分段",
