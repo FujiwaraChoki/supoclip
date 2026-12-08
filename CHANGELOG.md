@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-08
+
+- **Fixed:** A YouTube download, including a part of a live stream, no longer fails when the download connection drops during its secure handshake. SupoClip now retries it on a fresh connection, as it already did for other dropped connections. ([#654](https://github.com/FujiwaraChoki/supoclip/pull/654))
+
 ## 2026-12-05
 
 - **Improved:** SupoClip’s Terms of Service, Privacy Policy, site footer, and emails now show the operator’s new legal name, Yves Computer Company LLC. The legal pages also list the company’s address for legal notices. ([#649](https://github.com/FujiwaraChoki/supoclip/pull/649))
