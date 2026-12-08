@@ -1,0 +1,9 @@
+# Personal deployment performance baseline
+
+Set PIPELINE_PROFILE=1 in the video worker container environment (and API if profiling API-side media calls). Restart only after running jobs drain. Default is off. No database or frontend changes. Existing JSON logging and trace context are reused; new fields include only fixed stage names, elapsed milliseconds and outcome. Existing logs can still contain identifiers, so retain them locally. Export only the aggregate report.
+
+From backend/: python scripts/pipeline_profile_report.py logs/backend.log. Alternatively pipe raw JSON worker logs into the script (strip Docker Compose prefixes using --no-log-prefix if collecting via Compose). Returned means a function returned, not necessarily that the business operation succeeded. Nested and concurrent stage wall times overlap; do not sum them. Cache hits that bypass a stage are not measured. FFmpeg subprocesses using other call sites (including the FX pipe) are not covered by the generic command timing.
+
+Existing benchmarks: scripts/fx/bench_fx.py exercises real clip generation with synthetic transcript and effects; scripts/workflow_eval.py evaluates workflow planning. Preserve both. Suggested baseline: run existing FX benchmark on the target worker, then process authorized podcast, gaming and screen-recording inputs through the application with identical settings; compare cold and warm runs separately. Record hardware, container limits, source duration, clip count, output settings and provider charges locally. Do not publish private media or logs.
+
+Run uv run pytest tests/unit/test_pipeline_profile.py tests/unit/test_pipeline_profile_report.py. No tests or benchmark results are claimed until executed. Next: inspect actual legacy and FX render paths, benchmark a lossless/single-final-encode experiment against existing output and preserve fallback. Avoid changing default codecs before validating visual parity and synchronization.

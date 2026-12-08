@@ -168,6 +168,9 @@ class JsonLogFormatter(logging.Formatter):
             "stream_elapsed_ms",
             "stream_attempt",
             "stream_fallback",
+            "pipeline_stage",
+            "pipeline_elapsed_ms",
+            "pipeline_outcome",
         ):
             value = getattr(record, key, None)
             if value not in (None, ""):

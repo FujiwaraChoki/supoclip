@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Tuple
 from ..clip_source_map import normalize_source_ranges
 from ..config import get_config
+from ..pipeline_profile import stage
 import json
 import os
 import re
@@ -172,12 +173,17 @@ def clamp_even(value: int, minimum: int, maximum: int) -> int:
 
 def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
     """Run ffmpeg/ffprobe and log stderr on failure."""
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
+    tool = Path(command[0]).name if command else ""
+    stage_name = {"ffmpeg": "ffmpeg_command", "ffprobe": "ffprobe_command"}.get(tool, "media_command")
+    with stage(stage_name) as timing:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if timing is not None and result.returncode != 0:
+            timing["value"] = "nonzero_exit"
     if result.returncode != 0:
         logger.error("Command failed: %s\n%s", " ".join(command), result.stderr[-4000:])
     return result
