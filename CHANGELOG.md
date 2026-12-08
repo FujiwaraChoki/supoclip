@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-08
+
+- **Under the hood:** A slow image test of the color grades no longer fails the frontend checks at random when the test machine is busy. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+
 ## 2026-12-05
 
 - **Improved:** SupoClip’s Terms of Service, Privacy Policy, site footer, and emails now show the operator’s new legal name, Yves Computer Company LLC. The legal pages also list the company’s address for legal notices. ([#649](https://github.com/FujiwaraChoki/supoclip/pull/649))
