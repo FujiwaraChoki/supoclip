@@ -27,17 +27,36 @@ async function proxySocialRequest(
   const body =
     request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();
 
+  const ifNoneMatch = request.method === "GET" ? request.headers.get("if-none-match") : null;
+  const ifModifiedSince = request.method === "GET" ? request.headers.get("if-modified-since") : null;
   const upstream = await fetchBackend(targetPath, {
     method: request.method,
     userId: session.user.id,
     extraHeaders: {
       ...(body ? { "Content-Type": request.headers.get("content-type") || "application/json" } : {}),
+      ...(ifNoneMatch ? { "If-None-Match": ifNoneMatch } : {}),
+      ...(ifModifiedSince ? { "If-Modified-Since": ifModifiedSince } : {}),
     },
     body,
     cache: "no-store",
   });
 
-  return createTextProxyResponse(upstream);
+  if (upstream.status === 304) {
+    void upstream.body?.cancel();
+    const headers = new Headers();
+    for (const name of ["etag", "cache-control", "vary", "x-trace-id"]) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    return new Response(null, { status: 304, headers });
+  }
+
+  const response = await createTextProxyResponse(upstream);
+  for (const name of ["etag", "cache-control", "vary"]) {
+    const value = upstream.headers.get(name);
+    if (value) response.headers.set(name, value);
+  }
+  return response;
 }
 
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
