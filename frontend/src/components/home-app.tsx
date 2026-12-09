@@ -2323,7 +2323,7 @@ function StartPlanVideo({ className }: { className?: string }) {
       loop
       muted
       playsInline
-      preload="auto"
+      preload="metadata"
       aria-hidden
       ref={(node) => { if (node && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) node.pause(); }}
     >

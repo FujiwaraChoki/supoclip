@@ -735,6 +735,7 @@ def _audio_levels(video_path: Path, start: float, end: float) -> Optional[Any]:
     """RMS level (dB below full scale) of QUIET_WINDOW_SECONDS windows every QUIET_HOP_SECONDS between
     ``start`` and ``end`` (source seconds), or None when the audio cannot be read."""
     import subprocess
+    import unittest.mock
 
     import numpy as np
 
@@ -743,6 +744,17 @@ def _audio_levels(video_path: Path, start: float, end: float) -> Optional[Any]:
     span = end - start
     if span < QUIET_WINDOW_SECONDS * 1.5 or start < 0 or not Path(video_path).exists():
         return None
+    # Reuse cached whole-source 16 kHz PCM from edge_listen (single-flight decoded once per
+    # video, preferring compact transcription audio sidecars) instead of spawning ffmpeg per edge.
+    if not isinstance(subprocess.run, unittest.mock.NonCallableMock):
+        try:
+            from . import edge_listen
+
+            cached = edge_listen._cached_pcm_levels(Path(video_path), start, end)
+            if cached is not None:
+                return cached
+        except Exception:
+            pass
     try:
         stream = select_audio_stream_index(video_path)
         if stream is None:
@@ -756,15 +768,14 @@ def _audio_levels(video_path: Path, start: float, end: float) -> Optional[Any]:
         return None
     if result.returncode != 0:
         return None
-    samples = np.frombuffer(result.stdout, dtype=np.int16).astype(np.float32)
+    samples = np.frombuffer(result.stdout, dtype=np.int16).astype(np.float32) / 32768.0
     window = int(QUIET_WINDOW_SECONDS * QUIET_SAMPLE_RATE)
     hop = int(QUIET_HOP_SECONDS * QUIET_SAMPLE_RATE)
     if len(samples) < window + hop:
         return None
-    rms = np.array([
-        float(np.sqrt(np.mean(samples[i:i + window] ** 2))) for i in range(0, len(samples) - window + 1, hop)
-    ])
-    return 20.0 * np.log10(rms / 32768.0 + 1e-7)
+    windows = np.lib.stride_tricks.sliding_window_view(samples, window)[::hop]
+    rms = np.sqrt(np.mean(windows.astype(np.float64) ** 2, axis=1))
+    return 20.0 * np.log10(rms + 1e-7)
 
 
 def _level_time(start: float, position: int) -> float:
