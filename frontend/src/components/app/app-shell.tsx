@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -23,11 +24,12 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
-import { FeatureTourHost } from "@/components/feature-tour";
-import { PebbleGuide } from "@/components/onboarding/pebble-guide";
 import { usePebbleFlow } from "@/components/onboarding/pebble-flow";
 import { pebbleDockActive } from "@/components/onboarding/pebble-dock";
 import { useOnboardingStatus } from "@/hooks/use-onboarding-status";
+
+const FeatureTourHost = dynamic(() => import("@/components/feature-tour").then((m) => m.FeatureTourHost), { ssr: false });
+const PebbleGuide = dynamic(() => import("@/components/onboarding/pebble-guide").then((m) => m.PebbleGuide), { ssr: false });
 
 // Agent's onboarding covers what the welcome tour shows.
 const PEBBLE_SKIPS_TOURS = ["welcome"] as const;
@@ -188,18 +190,22 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
       </nav> : null}
 
       {user ? <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} /> : null}
-      <PebbleGuide pathname={pathname} navigate={navigate} immersive={immersive} />
-      <FeatureTourHost
-        enabled={Boolean(user) && !immersive && !pebbleGuiding}
-        skip={guided ? PEBBLE_SKIPS_TOURS : undefined}
-        pathname={pathname}
-        navigate={navigate}
-        canStart={tour !== undefined && pathname === "/"}
-        busy={tour?.busy}
-        onWorkflow={tour?.onWorkflow}
-        onEnd={tour?.onEnd}
-        onSettingsSection={tour?.onSettingsSection}
-      />
+      {guided && !onboarding?.completed ? (
+        <PebbleGuide pathname={pathname} navigate={navigate} immersive={immersive} />
+      ) : null}
+      {Boolean(user) && !immersive && !pebbleGuiding ? (
+        <FeatureTourHost
+          enabled
+          skip={guided ? PEBBLE_SKIPS_TOURS : undefined}
+          pathname={pathname}
+          navigate={navigate}
+          canStart={tour !== undefined && pathname === "/"}
+          busy={tour?.busy}
+          onWorkflow={tour?.onWorkflow}
+          onEnd={tour?.onEnd}
+          onSettingsSection={tour?.onSettingsSection}
+        />
+      ) : null}
     </div>
   );
 }
