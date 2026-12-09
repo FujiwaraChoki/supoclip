@@ -144,6 +144,7 @@ class ContextAnalyzer:
         self.previous: Optional[np.ndarray] = None
         self.previous_flow: Optional[np.ndarray] = None
         self.histogram: Optional[np.ndarray] = None
+        self._last_static_visual: Optional[tuple] = None
 
     @staticmethod
     def _text_components_and_lines(
@@ -151,6 +152,7 @@ class ContextAnalyzer:
     ) -> tuple[list[tuple[float, float, int, int, int]], list[tuple[int, int, int, int]]]:
         """Compute both text components and chained text lines in 2 threshold/CCL passes instead of 3."""
         h, _ = gray.shape
+        max_ch = h * 0.075
         components: list[tuple[float, float, int, int, int]] = []
         letters: list[tuple[int, int, int, int]] = []
         for pass_idx, image in enumerate((gray, 255 - gray)):
@@ -162,19 +164,37 @@ class ContextAnalyzer:
             else:
                 count, _, stats, _ = cv2.connectedComponentsWithStats(binary)
                 centers = None
-            max_ch = h * 0.075
-            for i in range(1, count):
-                x, y, cw, ch, area = stats[i]
-                if ch > max_ch or cw <= 0 or ch < 3:
-                    continue
-                fill = area / max(1, cw * ch)
-                if not (0.15 <= fill <= 0.9):
-                    continue
-                if pass_idx == 0 and 1 <= cw <= ch * 1.5:
-                    cx, cy = centers[i]
-                    components.append((float(cx), float(cy), int(x), int(cw), int(ch)))
-                if ch >= 4 and cw <= ch * 3:
-                    letters.append((int(x), int(y), int(x + cw), int(y + ch)))
+            if count <= 1:
+                continue
+            st = stats[1:]
+            xs = st[:, 0]
+            ys = st[:, 1]
+            cws = st[:, 2]
+            chs = st[:, 3]
+            areas = st[:, 4]
+            denom = np.maximum(1, cws * chs)
+            fill = areas / denom
+            valid = (chs >= 3) & (chs <= max_ch) & (cws > 0) & (fill >= 0.15) & (fill <= 0.9)
+            if pass_idx == 0:
+                comp_idxs = np.flatnonzero(valid & (cws >= 1) & (cws <= chs * 1.5))
+                if comp_idxs.size:
+                    c_xy = centers[comp_idxs + 1]
+                    components.extend(
+                        zip(
+                            c_xy[:, 0].tolist(),
+                            c_xy[:, 1].tolist(),
+                            xs[comp_idxs].tolist(),
+                            cws[comp_idxs].tolist(),
+                            chs[comp_idxs].tolist(),
+                        )
+                    )
+            let_idxs = np.flatnonzero(valid & (chs >= 4) & (cws <= chs * 3))
+            if let_idxs.size:
+                lx0 = xs[let_idxs].tolist()
+                ly0 = ys[let_idxs].tolist()
+                lx1 = (xs[let_idxs] + cws[let_idxs]).tolist()
+                ly1 = (ys[let_idxs] + chs[let_idxs]).tolist()
+                letters.extend(zip(lx0, ly0, lx1, ly1))
         letters.sort()
         parent = list(range(len(letters)))
 
@@ -373,9 +393,21 @@ class ContextAnalyzer:
             return 0.5
         canny = cv2.Canny(gray, 50, 150) if edges is None else edges
         edge_cols = (canny > 0).sum(axis=0).astype(np.float32)
-        hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (0, 0), 2), cv2.COLOR_BGR2HSV).astype(np.float32)
-        colour = hsv[..., 1] * hsv[..., 2] / 255.0
-        colour = np.maximum(colour - float(np.median(colour)), 0).sum(axis=0)
+        h = frame.shape[0]
+        if w >= 320 and h >= 180:
+            small_bgr = cv2.resize(frame, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+            hsv = cv2.cvtColor(cv2.GaussianBlur(small_bgr, (0, 0), 1.0), cv2.COLOR_BGR2HSV).astype(np.float32)
+            colour_small = hsv[..., 1] * hsv[..., 2] / 255.0
+            colour_cols = np.maximum(colour_small - float(np.median(colour_small)), 0).sum(axis=0)
+            colour = np.interp(
+                np.linspace(0.0, len(colour_cols) - 1, w),
+                np.arange(len(colour_cols), dtype=np.float32),
+                colour_cols,
+            ).astype(np.float32)
+        else:
+            hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (0, 0), 2), cv2.COLOR_BGR2HSV).astype(np.float32)
+            colour = hsv[..., 1] * hsv[..., 2] / 255.0
+            colour = np.maximum(colour - float(np.median(colour)), 0).sum(axis=0)
         score = edge_cols / max(float(edge_cols.mean()), 1e-6) + colour / max(float(colour.mean()), 1e-6)
         score *= 1 - FOCUS_CENTRE_BIAS * np.abs(np.arange(w) - (w - 1) / 2) / (w / 2)
         sums = np.convolve(score, np.ones(window, dtype=np.float32), "valid")
@@ -413,71 +445,79 @@ class ContextAnalyzer:
         flow_left = int(round(left * (fw_flow / float(w))))
         flow_right = int(round(right * (fw_flow / float(w))))
 
-        hist = cv2.calcHist([frame], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3)
+        hist_src = cv2.resize(frame, (120, 68), interpolation=cv2.INTER_AREA) if w >= 240 and h >= 136 else frame
+        hist = cv2.calcHist([hist_src], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3)
         cv2.normalize(hist, hist)
         motion = outside = spread = camera = 0.0
         quadrants = ()
         action_x = None
         delta = 0.0
         cut = False
+        near_static = False
         if self.previous is not None and self.previous_flow is not None:
             prev_flow = self.previous_flow
-            delta = float(np.mean(cv2.absdiff(prev_flow, flow_gray)))
-            hist_distance = cv2.compareHist(self.histogram, hist, cv2.HISTCMP_BHATTACHARYYA)
-            cut = delta > 24 and hist_distance > 0.55
-            min_dist = max(4, int(round(10 * flow_scale)))
-            points = cv2.goodFeaturesToTrack(
-                prev_flow, maxCorners=120, qualityLevel=0.02, minDistance=min_dist
-            )
-            transform = None
-            if not cut and points is not None and len(points) >= 12:
-                moved, status, errors = cv2.calcOpticalFlowPyrLK(prev_flow, flow_gray, points, None)
-                if moved is not None and status is not None:
-                    back, back_status, _ = cv2.calcOpticalFlowPyrLK(flow_gray, prev_flow, moved, None)
-                    valid = status.ravel() == 1
-                    if back is not None and back_status is not None:
-                        valid &= back_status.ravel() == 1
-                        valid &= np.linalg.norm((back - points).reshape(-1, 2), axis=1) < (1.5 * flow_scale + 0.5)
-                    else:
-                        valid[:] = False
-                    if errors is not None:
-                        valid &= errors.ravel() < 20
-                    if delta > 24 and (hist_distance > 0.12 or delta > 40) and np.mean(valid) < 0.2:
-                        cut = True
-                    source, target = points[valid], moved[valid]
-                    if not cut and len(source) >= 12:
-                        candidate, inliers = cv2.estimateAffinePartial2D(
-                            source, target, method=cv2.RANSAC,
-                            ransacReprojThreshold=max(1.25, 2.5 * flow_scale),
-                        )
-                        if candidate is not None and inliers is not None and np.mean(inliers) >= 0.5:
-                            scale = float(np.linalg.norm(candidate[:, 0]))
-                            support = source[inliers.ravel() == 1].reshape(-1, 2)
-                            coverage = np.ptp(support, axis=0)
-                            if 0.85 < scale < 1.18 and coverage[0] > fw_flow * 0.55 and coverage[1] > fh_flow * 0.55:
-                                transform = candidate
-                                camera = float(np.linalg.norm(candidate[:, 2]) / fw_flow)
-            if not cut:
-                valid_pixels = np.ones_like(flow_gray, dtype=np.uint8)
-                if transform is not None:
-                    prev_flow = cv2.warpAffine(prev_flow, transform, (fw_flow, fh_flow))
-                    valid_pixels = cv2.warpAffine(valid_pixels, transform, (fw_flow, fh_flow))
-                blur_k = (5, 5) if flow_scale < 1.0 else (7, 7)
-                diff = cv2.absdiff(cv2.GaussianBlur(prev_flow, blur_k, 0),
-                                   cv2.GaussianBlur(flow_gray, blur_k, 0))
-                active = ((diff > 22) & (valid_pixels > 0)).astype(np.float32)
-                active[:int(fh_flow * 0.08)] = 0  # scoreboards / broadcast overlays
-                active[int(fh_flow * 0.92):] = 0
-                quadrants = tuple(float(part.mean()) for row in np.array_split(active, 2)
-                                  for part in np.array_split(row, 2, axis=1) if part.size)
-                motion = float(active.mean())
-                total = float(active.sum())
-                energy = active.sum(axis=0)
-                if motion >= COVER_MIN_MOTION and np.count_nonzero(energy > fh_flow * 0.035) < fw_flow * 0.5:
-                    action_x = float(np.dot(energy, np.arange(fw_flow)) / (max(total, 1) * fw_flow))
-                outside = float((active[:, :flow_left].sum() + active[:, flow_right:].sum()) / max(1, total))
-                columns = np.array_split(active, 6, axis=1)
-                spread = sum(float(column.mean()) > 0.035 for column in columns) / 6
+            abs_flow_diff = cv2.absdiff(prev_flow, flow_gray)
+            delta = float(np.mean(abs_flow_diff))
+            max_flow_diff = int(abs_flow_diff.max()) if abs_flow_diff.size else 0
+            if delta < 1.0 and max_flow_diff < 18:
+                near_static = True
+                quadrants = (0.0, 0.0, 0.0, 0.0)
+            else:
+                hist_distance = cv2.compareHist(self.histogram, hist, cv2.HISTCMP_BHATTACHARYYA)
+                cut = delta > 24 and hist_distance > 0.55
+                min_dist = max(4, int(round(10 * flow_scale)))
+                points = cv2.goodFeaturesToTrack(
+                    prev_flow, maxCorners=120, qualityLevel=0.02, minDistance=min_dist
+                )
+                transform = None
+                if not cut and points is not None and len(points) >= 12:
+                    moved, status, errors = cv2.calcOpticalFlowPyrLK(prev_flow, flow_gray, points, None)
+                    if moved is not None and status is not None:
+                        back, back_status, _ = cv2.calcOpticalFlowPyrLK(flow_gray, prev_flow, moved, None)
+                        valid = status.ravel() == 1
+                        if back is not None and back_status is not None:
+                            valid &= back_status.ravel() == 1
+                            valid &= np.linalg.norm((back - points).reshape(-1, 2), axis=1) < (1.5 * flow_scale + 0.5)
+                        else:
+                            valid[:] = False
+                        if errors is not None:
+                            valid &= errors.ravel() < 20
+                        if delta > 24 and (hist_distance > 0.12 or delta > 40) and np.mean(valid) < 0.2:
+                            cut = True
+                        source, target = points[valid], moved[valid]
+                        if not cut and len(source) >= 12:
+                            candidate, inliers = cv2.estimateAffinePartial2D(
+                                source, target, method=cv2.RANSAC,
+                                ransacReprojThreshold=max(1.25, 2.5 * flow_scale),
+                            )
+                            if candidate is not None and inliers is not None and np.mean(inliers) >= 0.5:
+                                scale = float(np.linalg.norm(candidate[:, 0]))
+                                support = source[inliers.ravel() == 1].reshape(-1, 2)
+                                coverage = np.ptp(support, axis=0)
+                                if 0.85 < scale < 1.18 and coverage[0] > fw_flow * 0.55 and coverage[1] > fh_flow * 0.55:
+                                    transform = candidate
+                                    camera = float(np.linalg.norm(candidate[:, 2]) / fw_flow)
+                if not cut:
+                    valid_pixels = np.ones_like(flow_gray, dtype=np.uint8)
+                    if transform is not None:
+                        prev_flow = cv2.warpAffine(prev_flow, transform, (fw_flow, fh_flow))
+                        valid_pixels = cv2.warpAffine(valid_pixels, transform, (fw_flow, fh_flow))
+                    blur_k = (5, 5) if flow_scale < 1.0 else (7, 7)
+                    diff = cv2.absdiff(cv2.GaussianBlur(prev_flow, blur_k, 0),
+                                       cv2.GaussianBlur(flow_gray, blur_k, 0))
+                    active = ((diff > 22) & (valid_pixels > 0)).astype(np.float32)
+                    active[:int(fh_flow * 0.08)] = 0  # scoreboards / broadcast overlays
+                    active[int(fh_flow * 0.92):] = 0
+                    quadrants = tuple(float(part.mean()) for row in np.array_split(active, 2)
+                                      for part in np.array_split(row, 2, axis=1) if part.size)
+                    motion = float(active.mean())
+                    total = float(active.sum())
+                    energy = active.sum(axis=0)
+                    if motion >= COVER_MIN_MOTION and np.count_nonzero(energy > fh_flow * 0.035) < fw_flow * 0.5:
+                        action_x = float(np.dot(energy, np.arange(fw_flow)) / (max(total, 1) * fw_flow))
+                    outside = float((active[:, :flow_left].sum() + active[:, flow_right:].sum()) / max(1, total))
+                    columns = np.array_split(active, 6, axis=1)
+                    spread = sum(float(column.mean()) > 0.035 for column in columns) / 6
         self.previous, self.previous_flow, self.histogram = gray, flow_gray, hist
         components: list[tuple[float, float, int, int, int]] = []
         cut_lines, protect_left, protect_right = 0, 0.0, 1.0
@@ -485,17 +525,23 @@ class ContextAnalyzer:
         block = 0
         focus = 0.5
         try:
-            if (
+            default_text = (
                 ContextAnalyzer._text_components is _DEFAULT_TEXT_COMPONENTS
                 and ContextAnalyzer._text_lines is _DEFAULT_TEXT_LINES
-            ):
-                components, lines = self._text_components_and_lines(gray)
+            )
+            if near_static and default_text and self._last_static_visual is not None:
+                components, lines, block, focus, detail_left, detail_right = self._last_static_visual
             else:
-                components = self._text_components(gray)
-                lines = self._text_lines(gray)
-            canny_edges = cv2.Canny(gray, 50, 150)
-            focus = self._focus_center(frame, gray, crop_width, edges=canny_edges)
-            block = self._text_block(lines, w)
+                if default_text:
+                    components, lines = self._text_components_and_lines(gray)
+                else:
+                    components = self._text_components(gray)
+                    lines = self._text_lines(gray)
+                canny_edges = cv2.Canny(gray, 50, 150)
+                focus = self._focus_center(frame, gray, crop_width, edges=canny_edges)
+                block = self._text_block(lines, w)
+                detail_left, detail_right = self._detail_span(gray, edges=canny_edges)
+                self._last_static_visual = (components, lines, block, focus, detail_left, detail_right)
             margin = max(2, int(w * 0.005))
             cut_lines = sum(
                 any(x0 < edge - margin and x1 > edge + margin for edge in (left, right) if 0 < edge < w)
@@ -505,13 +551,13 @@ class ContextAnalyzer:
             protected += [(b[0], b[0] + b[2]) for b in significant]
             protect_left = min((a for a, _ in protected), default=w / 2) / w
             protect_right = max((b for _, b in protected), default=w / 2) / w
-            detail_left, detail_right = self._detail_span(gray, edges=canny_edges)
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("Text/detail measurement failed at %.2fs (%s); ignoring it", time, exc)
             cut_lines, protect_left, protect_right = 0, 0.0, 1.0
             detail_left, detail_right = 0.0, 1.0
             block = 0
             focus = 0.5
+            self._last_static_visual = None
         return SceneEvidence(
             time, area, span, len(significant), center, motion, outside, spread, camera,
             self._text_rows(components, w, left, right), cut, delta,

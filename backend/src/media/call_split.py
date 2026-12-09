@@ -71,6 +71,9 @@ MAX_PANEL_UPSCALE = 2.6     # never enlarge a pane more than this
 CAPTION_Y = 0.5             # captions on the seam between the two panels, clear of both faces
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
 def read_probe_frames(
     input_path: Path,
     duration: float,
@@ -82,17 +85,40 @@ def read_probe_frames(
 ) -> Optional[np.ndarray]:
     """Small grey frames spread over the clip, (N, h, PROBE_W) uint8, or None when they cannot be read."""
     from .ffmpeg import build_analysis_range_args, ffprobe_video_size
+    from .frame_pack import fast_decode_input_args, get_clip_frame_pack
+
+    if duration <= 0:
+        return None
+    if subprocess.run is _DEFAULT_SUBPROCESS_RUN and Path(input_path).is_file():
+        pack = get_clip_frame_pack(
+            input_path,
+            clip_start=clip_start,
+            clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
+        )
+        if pack is not None and pack.count >= MIN_FRAMES:
+            out_h = max(2, round_to_even(int(round(PROBE_W * pack.source_height / pack.source_width))))
+            sampled = pack.sample_grey(
+                max_frames=PROBE_MAX_FRAMES,
+                max_fps=PROBE_MAX_FPS,
+                out_width=PROBE_W,
+                out_height=out_h,
+            )
+            if len(sampled) >= MIN_FRAMES:
+                return sampled
 
     width, height = ffprobe_video_size(input_path)
-    if width <= 0 or height <= 0 or duration <= 0:
+    if width <= 0 or height <= 0:
         return None
     out_h = max(2, round_to_even(int(round(PROBE_W * height / width))))
     fps = min(PROBE_MAX_FPS, PROBE_MAX_FRAMES / max(duration, 1e-3))
     vf_base = f"fps={fps:.4f},scale={PROBE_W}:{out_h}:flags=area,format=gray"
+    decode_args = fast_decode_input_args()
     try:
         if keep_ranges and len(keep_ranges) >= 2:
             in_args, flt_args = build_analysis_range_args(input_path, keep_ranges, vf_base, output_offsets)
-            cmd = ["ffmpeg", "-v", "error", "-nostdin", *in_args, "-an", "-sn", *flt_args, "-f", "rawvideo", "-"]
+            cmd = ["ffmpeg", "-v", "error", "-nostdin", *decode_args, *in_args, "-an", "-sn", *flt_args, "-f", "rawvideo", "-"]
         else:
             seek_args = (
                 ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
@@ -100,7 +126,7 @@ def read_probe_frames(
                 else []
             )
             cmd = [
-                "ffmpeg", "-v", "error", "-nostdin", "-threads", "2", *seek_args,
+                "ffmpeg", "-v", "error", "-nostdin", *decode_args, *seek_args,
                 "-i", str(input_path), "-an", "-sn",
                 "-vf", vf_base, "-f", "rawvideo", "-",
             ]

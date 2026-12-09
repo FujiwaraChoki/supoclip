@@ -219,6 +219,7 @@ def analyze_speaker_clip(
     motion grid (every frame) and scene cuts. Coordinates are in source px."""
     from .face_detection import open_profile_haar_cascade
     from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
+    from .frame_pack import fast_decode_input_args
     from .reframing import _open_face_detectors, _scene_cuts_from_diffs
 
     if width <= 0 or height <= 0:
@@ -229,7 +230,8 @@ def analyze_speaker_clip(
     scale = width / float(proc_w)
     grid_h, grid_w = max(1, proc_h // SPEAKER_MOTION_CELL), max(1, proc_w // SPEAKER_MOTION_CELL)
 
-    vf_base = f"fps={SPEAKER_ANALYSIS_FPS:.3f},scale={proc_w}:{proc_h}:flags=bilinear"
+    vf_base = f"fps={SPEAKER_ANALYSIS_FPS:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
+    decode_args = fast_decode_input_args()
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(
             input_path,
@@ -239,6 +241,7 @@ def analyze_speaker_clip(
         )
         command = [
             "ffmpeg", "-v", "error", "-an", "-sn",
+            *decode_args,
             *in_args,
             *flt_args,
             "-pix_fmt", "bgr24", "-f", "rawvideo",
@@ -250,7 +253,7 @@ def analyze_speaker_clip(
             seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
         command = [
             "ffmpeg", "-v", "error", "-an", "-sn",
-            "-threads", "2",
+            *decode_args,
             *seek_args,
             "-i", str(input_path),
             "-vf", vf_base,
@@ -270,6 +273,8 @@ def analyze_speaker_clip(
     diffs: List[Tuple[float, float]] = []
     prev_gray = None
     prev_small = None
+    last_detect_small = None
+    last_detected_faces: Optional[List[Tuple[float, float, float, float]]] = None
     index = 0
     try:
         while True:
@@ -291,7 +296,17 @@ def analyze_speaker_clip(
                 diffs.append((t, float(np.mean(np.abs(small - prev_small)))))
             prev_small = small
             if index % SPEAKER_DETECT_EVERY == 0:
-                faces = _detect_all_faces(frame, face_detector, (frontal, profile))
+                reuse = False
+                if last_detect_small is not None and last_detected_faces is not None:
+                    d_arr = np.abs(small - last_detect_small)
+                    if float(np.mean(d_arr)) < 1.2 and int(d_arr.max()) < 16:
+                        reuse = True
+                if reuse and last_detected_faces is not None:
+                    faces = last_detected_faces
+                else:
+                    faces = _detect_all_faces(frame, face_detector, (frontal, profile))
+                    last_detect_small = small
+                    last_detected_faces = faces
                 face_samples.append(
                     (t, [(x * scale, y * scale, bw * scale, bh * scale) for x, y, bw, bh in faces])
                 )

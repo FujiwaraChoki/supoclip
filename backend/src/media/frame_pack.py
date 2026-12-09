@@ -1,0 +1,374 @@
+"""Unified single-pass decoded frame cache for CV, reframing, and layout analysis.
+
+Multiple analysis stages run on the same clip (letterbox detection, vertical
+face/context tracking, side-by-side call-split probing, reaction inset
+measurement, and facing probes). Decoding the same clip slice once at analysis
+resolution into a bounded, read-only ``ClipFramePack`` eliminates redundant
+video decode passes across those stages while preserving exact framing outputs.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import subprocess
+import threading
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import cv2
+import numpy as np
+
+from .common import logger
+from .ffmpeg import build_analysis_range_args, ffprobe_video_size, round_to_even
+
+DEFAULT_PACK_FPS = 3.0
+DEFAULT_PACK_WIDTH = 480
+MAX_CACHE_ENTRIES = 6
+MAX_CACHE_BYTES = 180 * 1024 * 1024   # 180 MiB total across cached clips
+MAX_SINGLE_PACK_BYTES = 96 * 1024 * 1024  # skip caching very long clips (>~4 min @ 3fps 480x270)
+
+
+def resolve_analysis_decode_threads() -> int:
+    """Thread count for fast analysis-only video decodes (bounded to avoid oversubscription)."""
+    raw = os.getenv("FFMPEG_ANALYSIS_THREADS", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val >= 0:
+                return val
+        except ValueError:
+            pass
+    cpus = os.cpu_count() or 4
+    return min(8, max(2, cpus // 2))
+
+
+def fast_decode_input_args(*, skip_loop_filter: bool = True) -> List[str]:
+    """Input-side ffmpeg flags for fast analysis decodes (never affects final encode quality)."""
+    args = ["-threads", str(resolve_analysis_decode_threads()), "-flags2", "fast"]
+    if skip_loop_filter:
+        args.extend(["-skip_loop_filter", "all"])
+    return args
+
+
+def _file_sig(path: Path) -> Optional[Tuple[str, int, int]]:
+    try:
+        resolved = Path(path).resolve()
+        st = resolved.stat()
+    except OSError:
+        return None
+    if not resolved.is_file():
+        return None
+    return (str(resolved), int(st.st_size), int(st.st_mtime_ns))
+
+
+def _slice_key(
+    sig: Tuple[str, int, int],
+    *,
+    sample_fps: float,
+    proc_width: int,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> tuple:
+    ranges_key = (
+        tuple((int(round(a * 1000)), int(round(b * 1000))) for a, b in keep_ranges)
+        if keep_ranges and len(keep_ranges) >= 2
+        else None
+    )
+    offsets_key = (
+        tuple(int(round(o * 1000)) for o in output_offsets)
+        if ranges_key is not None and output_offsets is not None
+        else None
+    )
+    dur_key = (
+        None
+        if ranges_key is not None
+        else (int(round(clip_duration * 1000)) if clip_duration is not None else None)
+    )
+    start_key = 0 if ranges_key is not None else int(round(max(0.0, clip_start) * 1000))
+    return (
+        sig,
+        int(round(sample_fps * 1000)),
+        int(proc_width),
+        start_key,
+        dur_key,
+        ranges_key,
+        offsets_key,
+    )
+
+
+@dataclass(frozen=True)
+class ClipFramePack:
+    """Read-only sampled BGR frames decoded once for a clip slice."""
+
+    source_width: int
+    source_height: int
+    width: int
+    height: int
+    fps: float
+    frames: np.ndarray  # shape (N, height, width, 3), uint8 BGR
+
+    @property
+    def nbytes(self) -> int:
+        return int(self.frames.nbytes)
+
+    @property
+    def count(self) -> int:
+        return int(len(self.frames))
+
+    def sample_uniform_bgr(
+        self, count: int, out_width: Optional[int] = None, out_height: Optional[int] = None
+    ) -> np.ndarray:
+        """Pick ``count`` evenly spread BGR frames (midpoint-sampled like ``(i + 0.5) / count``)."""
+        n = len(self.frames)
+        if n == 0 or count <= 0:
+            h = out_height or self.height
+            w = out_width or self.width
+            return np.empty((0, h, w, 3), dtype=np.uint8)
+        indices = [
+            min(n - 1, max(0, int((i + 0.5) * n / count)))
+            for i in range(count)
+        ]
+        target_w = out_width or self.width
+        target_h = out_height or self.height
+        if target_w == self.width and target_h == self.height:
+            return np.stack([self.frames[idx] for idx in indices])
+        interp = cv2.INTER_AREA if target_w < self.width else cv2.INTER_LINEAR
+        return np.stack([
+            cv2.resize(self.frames[idx], (target_w, target_h), interpolation=interp)
+            for idx in indices
+        ])
+
+    def sample_grey(
+        self,
+        *,
+        max_frames: int,
+        max_fps: float,
+        out_width: int,
+        out_height: int,
+    ) -> np.ndarray:
+        """Return up to ``max_frames`` grey frames at <= ``max_fps`` resized to ``(out_width, out_height)``."""
+        n = len(self.frames)
+        if n == 0:
+            return np.empty((0, out_height, out_width), dtype=np.uint8)
+        duration = n / max(self.fps, 1e-6)
+        target_fps = min(max_fps, max_frames / max(duration, 1e-3))
+        target_count = max(1, min(n, max_frames, int(round(duration * target_fps))))
+        if target_count >= n:
+            indices = list(range(n))
+        else:
+            indices = [min(n - 1, int(round(i * (n - 1) / max(1, target_count - 1)))) for i in range(target_count)]
+        interp = cv2.INTER_AREA if out_width < self.width else cv2.INTER_LINEAR
+        out = np.empty((len(indices), out_height, out_width), dtype=np.uint8)
+        for pos, idx in enumerate(indices):
+            frame = self.frames[idx]
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            if self.width != out_width or self.height != out_height:
+                gray = cv2.resize(gray, (out_width, out_height), interpolation=interp)
+            out[pos] = gray
+        return out
+
+    def slice_bgr(
+        self,
+        start: float,
+        end: float,
+        count: int,
+        out_width: Optional[int] = None,
+        out_height: Optional[int] = None,
+    ) -> np.ndarray:
+        """Return up to ``count`` BGR frames spanning ``[start, end]`` in clip seconds."""
+        n = len(self.frames)
+        if n == 0 or count <= 0 or end <= start:
+            h = out_height or self.height
+            w = out_width or self.width
+            return np.empty((0, h, w, 3), dtype=np.uint8)
+        lo = max(0, int(round(start * self.fps)))
+        hi = min(n - 1, int(round(end * self.fps)))
+        if hi < lo:
+            lo = hi = min(n - 1, max(0, lo))
+        span_n = hi - lo + 1
+        pick = min(count, span_n)
+        if pick <= 1:
+            indices = [lo]
+        else:
+            indices = [lo + int(round(i * (span_n - 1) / (pick - 1))) for i in range(pick)]
+        target_w = out_width or self.width
+        target_h = out_height or self.height
+        if target_w == self.width and target_h == self.height:
+            return np.stack([self.frames[idx] for idx in indices])
+        interp = cv2.INTER_AREA if target_w < self.width else cv2.INTER_LINEAR
+        return np.stack([
+            cv2.resize(self.frames[idx], (target_w, target_h), interpolation=interp)
+            for idx in indices
+        ])
+
+
+_LOCK = threading.Lock()
+_CACHE: "OrderedDict[tuple, ClipFramePack]" = OrderedDict()
+_CACHE_BYTES = 0
+_INFLIGHT: Dict[tuple, threading.Event] = {}
+
+
+def clear_frame_pack_cache() -> None:
+    """Drop all cached frame packs (primarily for tests and memory cleanup)."""
+    global _CACHE_BYTES
+    with _LOCK:
+        _CACHE.clear()
+        _CACHE_BYTES = 0
+
+
+def _cache_store(key: tuple, pack: ClipFramePack) -> None:
+    global _CACHE_BYTES
+    if pack.nbytes > MAX_SINGLE_PACK_BYTES:
+        return
+    with _LOCK:
+        old = _CACHE.pop(key, None)
+        if old is not None:
+            _CACHE_BYTES -= old.nbytes
+        _CACHE[key] = pack
+        _CACHE_BYTES += pack.nbytes
+        while len(_CACHE) > MAX_CACHE_ENTRIES or _CACHE_BYTES > MAX_CACHE_BYTES:
+            _, evicted = _CACHE.popitem(last=False)
+            _CACHE_BYTES -= evicted.nbytes
+
+
+def _decode_pack(
+    input_path: Path,
+    *,
+    sample_fps: float,
+    proc_width: int,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[ClipFramePack]:
+    width, height = ffprobe_video_size(input_path)
+    if width <= 0 or height <= 0:
+        return None
+    proc_w = round_to_even(min(proc_width, width))
+    proc_h = round_to_even(max(2, int(round(proc_w * height / width))))
+    frame_bytes = proc_w * proc_h * 3
+
+    # Estimate size before decoding; avoid buffering huge clips in RAM.
+    if clip_duration is not None and clip_duration > 0:
+        est_frames = int(clip_duration * sample_fps) + 4
+        if est_frames * frame_bytes > MAX_SINGLE_PACK_BYTES:
+            return None
+
+    vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
+    decode_args = fast_decode_input_args()
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(
+            input_path,
+            list(keep_ranges),
+            vf_base,
+            list(output_offsets) if output_offsets is not None else None,
+        )
+        command = [
+            "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
+            *decode_args,
+            *in_args,
+            *flt_args,
+            "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+        ]
+    else:
+        seek_args: List[str] = []
+        if clip_duration is not None:
+            seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+        command = [
+            "ffmpeg", "-v", "error", "-nostdin", "-an", "-sn",
+            *decode_args,
+            *seek_args,
+            "-i", str(input_path),
+            "-vf", vf_base,
+            "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+        ]
+    timeout = max(60, int((clip_duration or 60.0) * 3))
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.debug("ClipFramePack decode failed (%s)", exc)
+        return None
+    if result.returncode != 0 or not result.stdout:
+        return None
+    count = len(result.stdout) // frame_bytes
+    if count <= 0:
+        return None
+    if len(result.stdout) % frame_bytes != 0:
+        # Incomplete trailing frame indicates truncated stream; reject to match analyze_vertical_clip.
+        return None
+    arr = np.frombuffer(result.stdout, dtype=np.uint8).reshape(count, proc_h, proc_w, 3).copy()
+    arr.flags.writeable = False
+    return ClipFramePack(
+        source_width=width,
+        source_height=height,
+        width=proc_w,
+        height=proc_h,
+        fps=float(sample_fps),
+        frames=arr,
+    )
+
+
+def get_clip_frame_pack(
+    input_path: Path,
+    *,
+    sample_fps: float = DEFAULT_PACK_FPS,
+    proc_width: int = DEFAULT_PACK_WIDTH,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+    create: bool = True,
+) -> Optional[ClipFramePack]:
+    """Fetch (or decode once and cache) a ``ClipFramePack`` for this clip slice.
+
+    When ``create=False``, performs a cache-only lookup and returns None on miss.
+    """
+    sig = _file_sig(input_path)
+    if sig is None:
+        return None
+    key = _slice_key(
+        sig,
+        sample_fps=sample_fps,
+        proc_width=proc_width,
+        clip_start=clip_start,
+        clip_duration=clip_duration,
+        keep_ranges=keep_ranges,
+        output_offsets=output_offsets,
+    )
+    while True:
+        with _LOCK:
+            cached = _CACHE.get(key)
+            if cached is not None:
+                _CACHE.move_to_end(key)
+                return cached
+            if not create:
+                return None
+            inflight = _INFLIGHT.get(key)
+            if inflight is None:
+                my_ev = threading.Event()
+                _INFLIGHT[key] = my_ev
+                break
+        inflight.wait(timeout=120.0)
+
+    try:
+        pack = _decode_pack(
+            input_path,
+            sample_fps=sample_fps,
+            proc_width=proc_width,
+            clip_start=clip_start,
+            clip_duration=clip_duration,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
+        )
+        if pack is not None:
+            _cache_store(key, pack)
+        return pack
+    finally:
+        with _LOCK:
+            ev = _INFLIGHT.pop(key, None)
+            if ev is not None:
+                ev.set()

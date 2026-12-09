@@ -57,9 +57,11 @@ def _probe(path: Path) -> Optional[Tuple[int, float]]:
 
 def _frames(path: Path, seek: list[str], seconds: float) -> np.ndarray:
     """Small grey frames of one end of the clip, every frame, in order."""
+    from .frame_pack import fast_decode_input_args
+
     result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-an", "-sn", "-threads", "2", *seek, "-i", str(path), "-t", f"{seconds:.3f}",
-         "-vf", f"scale={PROBE_W}:{PROBE_H}:flags=area", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+        ["ffmpeg", "-v", "error", "-an", "-sn", *fast_decode_input_args(), *seek, "-i", str(path), "-t", f"{seconds:.3f}",
+         "-vf", f"scale={PROBE_W}:{PROBE_H}:flags=fast_bilinear", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
         capture_output=True, timeout=120,
     )
     size = PROBE_W * PROBE_H

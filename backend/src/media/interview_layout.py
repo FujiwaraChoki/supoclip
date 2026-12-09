@@ -535,6 +535,7 @@ def probe_eye_ratios(
 ) -> Optional[List[Optional[Tuple[float, float]]]]:
     """``eye_ratios`` of a stretch of the clip, from a few of its frames. None when they cannot be read."""
     from .face_detection import open_yunet_detector
+    from .frame_pack import fast_decode_input_args, get_clip_frame_pack
 
     span = end - start
     if span <= 0 or width < 2 or height < 2:
@@ -544,20 +545,29 @@ def probe_eye_ratios(
         return None
     probe_w = int(round_to_even(min(FACING_PROBE_WIDTH, width)))
     probe_h = int(round_to_even(height * probe_w / width))
-    command = [
-        "ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{start:.3f}", "-t", f"{span:.3f}", "-i", str(input_path),
-        "-vf", f"fps={FACING_PROBE_FRAMES / span:.4f},scale={probe_w}:{probe_h}",
-        "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-    ]
-    try:
-        result = subprocess.run(command, capture_output=True, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    size = probe_w * probe_h * 3
-    count = len(result.stdout) // size if result.returncode == 0 else 0
-    if count < 1:
-        return None
-    frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, probe_h, probe_w, 3)
+    frames = None
+    if subprocess.run is _DEFAULT_SUBPROCESS_RUN and Path(input_path).is_file():
+        pack = get_clip_frame_pack(input_path, create=False)
+        if pack is not None and pack.source_width == width and pack.source_height == height:
+            sliced = pack.slice_bgr(start, end, FACING_PROBE_FRAMES, out_width=probe_w, out_height=probe_h)
+            if len(sliced) >= 2:
+                frames = sliced
+    if frames is None:
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn", *fast_decode_input_args(),
+            "-ss", f"{start:.3f}", "-t", f"{span:.3f}", "-i", str(input_path),
+            "-vf", f"fps={FACING_PROBE_FRAMES / span:.4f},scale={probe_w}:{probe_h}:flags=fast_bilinear",
+            "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+        ]
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        size = probe_w * probe_h * 3
+        count = len(result.stdout) // size if result.returncode == 0 else 0
+        if count < 1:
+            return None
+        frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, probe_h, probe_w, 3)
     try:
         detections = [detector.detect(frame, landmarks=True) for frame in frames]
     except Exception as exc:  # noqa: BLE001 - an unknown answer keeps the two-shot as it was
@@ -1489,6 +1499,39 @@ def _reported(segment: Segment) -> Dict[str, Any]:
     }
 
 
+from collections import OrderedDict
+import threading
+
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_FC_LOCK = threading.Lock()
+_FC_CACHE: "OrderedDict[tuple, Tuple[List[float], np.ndarray]]" = OrderedDict()
+_FC_INFLIGHT: Dict[tuple, threading.Event] = {}
+_FC_CACHE_MAX = 6
+
+
+def _frame_changes_cache_key(
+    input_path: Path,
+    clip_start: float,
+    clip_duration: Optional[float],
+    keep_ranges: Optional[Sequence[Tuple[float, float]]],
+    output_offsets: Optional[Sequence[float]],
+) -> Optional[tuple]:
+    from .frame_pack import _file_sig, _slice_key
+
+    sig = _file_sig(input_path)
+    if sig is None:
+        return None
+    return _slice_key(
+        sig,
+        sample_fps=0.0,
+        proc_width=CUT_PROBE_W,
+        clip_start=clip_start,
+        clip_duration=clip_duration,
+        keep_ranges=keep_ranges,
+        output_offsets=output_offsets,
+    )
+
+
 def frame_changes(
     input_path: Path,
     *,
@@ -1499,57 +1542,94 @@ def frame_changes(
 ) -> Tuple[List[float], np.ndarray]:
     """Presentation time and a 64x36 grey thumbnail of every frame.
 
-    One tiny full-rate decode; ``precise_cuts`` reads the edits from it.
+    One tiny full-rate decode (cached per clip slice across cut checks);
+    ``precise_cuts`` reads the edits from it.
     """
     from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
+    from .frame_pack import fast_decode_input_args
 
-    vf_base = f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=area,format=gray,showinfo"
-    if keep_ranges and len(keep_ranges) >= 2:
-        in_args, flt_args = build_analysis_range_args(
-            input_path,
-            list(keep_ranges),
-            f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=area,format=gray",
-            list(output_offsets) if output_offsets is not None else None,
-        )
-        flt_args = [
-            "-filter_complex",
-            flt_args[1].replace("[aout]", ",showinfo[aout]"),
-            "-map",
-            "[aout]",
-        ]
-        command = [
-            "ffmpeg", "-v", "info", "-nostdin", "-an", "-sn",
-            *in_args,
-            *flt_args,
-            "-fps_mode", "passthrough",
-            "-threads", str(resolve_ffmpeg_threads()),
-            "-f", "rawvideo", "-",
-        ]
-    else:
-        seek_args: List[str] = []
-        if clip_duration is not None:
-            seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
-        command = [
-            "ffmpeg", "-v", "info", "-nostdin", "-an", "-sn",
-            "-threads", "2",
-            *seek_args,
-            "-i", str(input_path),
-            "-vf", vf_base,
-            # One output frame per decoded frame, so frames and times pair up.
-            "-fps_mode", "passthrough",
-            "-threads", str(resolve_ffmpeg_threads()),
-            "-f", "rawvideo", "-",
-        ]
-    with tempfile.NamedTemporaryFile(suffix=".log") as log:
-        with open(log.name, "wb") as errors:
-            proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=errors, timeout=300)
-        if proc.returncode != 0:
-            raise RuntimeError("cut probe decode failed")
-        times = [float(m) for m in re.findall(rb"pts_time:\s*(-?[\d.]+)", Path(log.name).read_bytes())]
-    size = CUT_PROBE_W * CUT_PROBE_H
-    count = min(len(times), len(proc.stdout) // size)
-    frames = np.frombuffer(proc.stdout[: count * size], np.uint8).reshape(count, size)
-    return times[:count], frames
+    cache_key = (
+        _frame_changes_cache_key(input_path, clip_start, clip_duration, keep_ranges, output_offsets)
+        if subprocess.run is _DEFAULT_SUBPROCESS_RUN
+        else None
+    )
+    if cache_key is not None:
+        while True:
+            with _FC_LOCK:
+                cached = _FC_CACHE.get(cache_key)
+                if cached is not None:
+                    _FC_CACHE.move_to_end(cache_key)
+                    return list(cached[0]), cached[1]
+                wait_ev = _FC_INFLIGHT.get(cache_key)
+                if wait_ev is None:
+                    _FC_INFLIGHT[cache_key] = threading.Event()
+                    break
+            wait_ev.wait(timeout=120.0)
+
+    try:
+        vf_base = f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=fast_bilinear,format=gray,showinfo"
+        decode_args = fast_decode_input_args()
+        if keep_ranges and len(keep_ranges) >= 2:
+            in_args, flt_args = build_analysis_range_args(
+                input_path,
+                list(keep_ranges),
+                f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=fast_bilinear,format=gray",
+                list(output_offsets) if output_offsets is not None else None,
+            )
+            flt_args = [
+                "-filter_complex",
+                flt_args[1].replace("[aout]", ",showinfo[aout]"),
+                "-map",
+                "[aout]",
+            ]
+            command = [
+                "ffmpeg", "-v", "info", "-nostdin", "-an", "-sn",
+                *decode_args,
+                *in_args,
+                *flt_args,
+                "-fps_mode", "passthrough",
+                "-threads", str(resolve_ffmpeg_threads()),
+                "-f", "rawvideo", "-",
+            ]
+        else:
+            seek_args: List[str] = []
+            if clip_duration is not None:
+                seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+            command = [
+                "ffmpeg", "-v", "info", "-nostdin", "-an", "-sn",
+                *decode_args,
+                *seek_args,
+                "-i", str(input_path),
+                "-vf", vf_base,
+                # One output frame per decoded frame, so frames and times pair up.
+                "-fps_mode", "passthrough",
+                "-threads", str(resolve_ffmpeg_threads()),
+                "-f", "rawvideo", "-",
+            ]
+        with tempfile.NamedTemporaryFile(suffix=".log") as log:
+            with open(log.name, "wb") as errors:
+                proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=errors, timeout=300)
+            if proc.returncode != 0:
+                raise RuntimeError("cut probe decode failed")
+            times = [float(m) for m in re.findall(rb"pts_time:\s*(-?[\d.]+)", Path(log.name).read_bytes())]
+        size = CUT_PROBE_W * CUT_PROBE_H
+        count = min(len(times), len(proc.stdout) // size)
+        frames = np.frombuffer(proc.stdout[: count * size], np.uint8).reshape(count, size).copy()
+        frames.flags.writeable = False
+        result_times = times[:count]
+        if cache_key is not None and count > 0:
+            with _FC_LOCK:
+                _FC_CACHE[cache_key] = (list(result_times), frames)
+                _FC_CACHE.move_to_end(cache_key)
+                while len(_FC_CACHE) > _FC_CACHE_MAX:
+                    _FC_CACHE.popitem(last=False)
+        return result_times, frames
+    finally:
+        if cache_key is not None:
+            with _FC_LOCK:
+                ev = _FC_INFLIGHT.pop(cache_key, None)
+                if ev is not None:
+                    ev.set()
 
 
 def precise_cuts(

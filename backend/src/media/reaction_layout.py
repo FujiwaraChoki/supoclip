@@ -104,31 +104,66 @@ def measure_reaction_inset(
     and cuts in the underlying source. No video-specific pixel positions are
     supplied by the caller.
     """
+    from .frame_pack import get_clip_frame_pack
     from .source_captions import _clip_moment_to_source_time
 
-    cap = cv2.VideoCapture(str(path))
-    frames = []
-    try:
-        for m in np.linspace(0.0, max(0., duration - .2), 6):
-            t = (
-                _clip_moment_to_source_time(
-                    float(m), clip_start=clip_start, keep_ranges=keep_ranges, output_offsets=output_offsets
+    scale_x = 1.0
+    scale_y = 1.0
+    eff_w, eff_h = width, height
+    eff_face = face
+    frames: List[np.ndarray] = []
+
+    if Path(path).is_file():
+        pack = get_clip_frame_pack(
+            path,
+            clip_start=clip_start,
+            clip_duration=duration if (not (keep_ranges and len(keep_ranges) >= 2) and clip_start > 0) else None,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
+            create=False,
+        )
+        if pack is not None and pack.count >= 4 and pack.source_width == width and pack.source_height == height:
+            sampled = pack.sample_uniform_bgr(6)
+            if len(sampled) >= 4:
+                frames = [f.astype(np.float32) for f in sampled]
+                eff_w, eff_h = pack.width, pack.height
+                scale_x = width / float(eff_w)
+                scale_y = height / float(eff_h)
+                eff_face = (
+                    face[0] / scale_x,
+                    face[1] / scale_y,
+                    face[2] / scale_x,
+                    face[3] / scale_y,
                 )
-                if (keep_ranges and len(keep_ranges) >= 2)
-                else clip_start + float(m)
-            )
-            cap.set(cv2.CAP_PROP_POS_MSEC, float(t) * 1000)
-            ok, frame = cap.read()
-            if ok and frame.shape[:2] == (height, width):
-                frames.append(frame.astype(np.float32))
-    finally:
-        cap.release()
+
+    if len(frames) < 4:
+        frames = []
+        scale_x = 1.0
+        scale_y = 1.0
+        eff_w, eff_h = width, height
+        eff_face = face
+        cap = cv2.VideoCapture(str(path))
+        try:
+            for m in np.linspace(0.0, max(0., duration - .2), 6):
+                t = (
+                    _clip_moment_to_source_time(
+                        float(m), clip_start=clip_start, keep_ranges=keep_ranges, output_offsets=output_offsets
+                    )
+                    if (keep_ranges and len(keep_ranges) >= 2)
+                    else clip_start + float(m)
+                )
+                cap.set(cv2.CAP_PROP_POS_MSEC, float(t) * 1000)
+                ok, frame = cap.read()
+                if ok and frame.shape[:2] == (height, width):
+                    frames.append(frame.astype(np.float32))
+        finally:
+            cap.release()
     if len(frames) < 4:
         return None
-    fx, fy, fw, fh = face
+    fx, fy, fw, fh = eff_face
     cx, cy = fx + fw / 2, fy + fh / 2
-    right = cx > width / 2
-    edge_height = min(height, int(cy + fh))
+    right = cx > eff_w / 2
+    edge_height = min(eff_h, int(cy + fh))
     vertical = np.median([
         np.abs(np.diff(f[:edge_height], axis=1)).mean(axis=(0, 2)) for f in frames
     ], axis=0)
@@ -136,15 +171,16 @@ def measure_reaction_inset(
     inner_x = _edge_peak(vertical, int(a), int(b))
     if inner_x is None:
         return None
-    left, crop_w = (inner_x, width - inner_x) if right else (0, inner_x)
+    left, crop_w = (inner_x, eff_w - inner_x) if right else (0, inner_x)
     horizontal = np.median([
         np.abs(np.diff(f[:, left:left + crop_w], axis=0)).mean(axis=(1, 2)) for f in frames
     ], axis=0)
     bottom = _edge_peak(horizontal, int(cy + fh * .8), int(cy + fh * 3))
-    if bottom is None or not (.14 * width <= crop_w <= .45 * width and .15 * height <= bottom <= .5 * height):
+    if bottom is None or not (.14 * eff_w <= crop_w <= .45 * eff_w and .15 * eff_h <= bottom <= .5 * eff_h):
         return None
-    region = (float(left), 0., float(crop_w), float(bottom))
-    if not _inside(face, region) or fy + fh > bottom or fx < left or fx + fw > left + crop_w:
+    region = (float(left * scale_x), 0., float(crop_w * scale_x), float(bottom * scale_y))
+    orig_fx, orig_fy, orig_fw, orig_fh = face
+    if not _inside(face, region) or orig_fy + orig_fh > region[3] or orig_fx < region[0] or orig_fx + orig_fw > region[0] + region[2]:
         return None
     return region
 
