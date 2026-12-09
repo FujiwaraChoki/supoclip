@@ -138,3 +138,20 @@ it("hides Load more when the whole library fits on one page", async () => {
   expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument();
 });
+
+it("focuses search on / when the key event's target is not an element", async () => {
+  const errors: unknown[] = [];
+  const onError = (event: ErrorEvent) => errors.push(event.error);
+  window.addEventListener("error", onError);
+  try {
+    render(<ListPage />);
+    expect(await screen.findByRole("link", { name: /Podcast \(recut\)/ })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "/" });
+
+    expect(errors).toEqual([]);
+    expect(screen.getByRole("textbox", { name: "Search generations" })).toHaveFocus();
+  } finally {
+    window.removeEventListener("error", onError);
+  }
+});

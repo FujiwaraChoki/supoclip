@@ -11,6 +11,7 @@ import {
 import { useSession } from "@/lib/auth-client";
 import { useBillingSummary } from "@/hooks/use-billing-summary";
 import { useSocialAccess } from "@/hooks/use-social-access";
+import { closestFromEvent } from "@/lib/event-target";
 import { timeAgo, type GenerationSummary } from "@/lib/generations";
 import { useGenerations } from "@/lib/queries/generations";
 import { StatusBadge } from "@/components/app/status-badge";
@@ -86,8 +87,7 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
         setPaletteOpen((open) => !open);
         return;
       }
-      const target = event.target as HTMLElement | null;
-      const typing = target?.closest("input, textarea, select, [contenteditable=true], [role=dialog]");
+      const typing = closestFromEvent(event, "input, textarea, select, [contenteditable=true], [role=dialog]");
       if (!typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "n") {
         event.preventDefault();
         router.push("/");
