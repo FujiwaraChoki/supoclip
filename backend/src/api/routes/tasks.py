@@ -72,6 +72,8 @@ from ...source_identity import (
     source_key_for_url,
 )
 from ...workers.job_queue import JobQueue
+from ..pool_timeout import pool_busy
+from ...workers.progress import ProgressTracker
 from ..clip_thumbnails import (
     ClipThumbnailGenerationError,
     ClipThumbnailNotFoundError,
@@ -81,8 +83,6 @@ from ..clip_thumbnails import (
     resolve_or_generate_clip_thumbnail,
     thumbnail_etag,
 )
-from ..pool_timeout import pool_busy
-from ...workers.progress import ProgressTracker
 from ...config import get_config
 from ...youtube_utils import async_get_youtube_video_info, canonical_youtube_url, has_verified_duration
 from ...youtube_proxy import YouTubeAgeRestrictedError, YouTubeGeoRestrictedError
@@ -1974,61 +1974,6 @@ async def get_shared_clip_file(
     )
 
 
-async def _serve_clip_thumbnail(
-    request: Request,
-    clip: Dict[str, Any],
-    *,
-    width: Optional[int],
-    public: bool,
-) -> Response:
-    bucket_width = normalize_thumbnail_width(width)
-    etag = thumbnail_etag(str(clip["id"]), clip.get("filename"), bucket_width)
-    versioned = bool(request.query_params.get("v"))
-    visibility = "public" if public else "private"
-    cache_control = (
-        f"{visibility}, max-age=86400, immutable"
-        if versioned
-        else f"{visibility}, max-age=3600, stale-while-revalidate=86400"
-    )
-    headers = {"ETag": etag, "Cache-Control": cache_control}
-    if _thumb_etag_matches(request.headers.get("if-none-match"), etag):
-        return Response(status_code=304, headers=headers)
-
-    try:
-        image_bytes, media_type = await run_in_thread(
-            resolve_or_generate_clip_thumbnail, clip, width=bucket_width
-        )
-    except ClipThumbnailNotFoundError:
-        raise HTTPException(status_code=404, detail="Clip file not found") from None
-    except ClipThumbnailGenerationError as exc:
-        logger.warning("Could not generate thumbnail for clip %s: %s", clip.get("id"), exc)
-        raise HTTPException(status_code=404, detail="Clip thumbnail unavailable") from None
-
-    return Response(content=image_bytes, media_type=media_type, headers=headers)
-
-
-@router.get("/shared/{share_token}/clips/{clip_id}/thumbnail")
-async def get_shared_clip_thumbnail(
-    share_token: str,
-    clip_id: str,
-    request: Request,
-    w: Optional[int] = Query(None, ge=160, le=720),
-    db: AsyncSession = Depends(get_db, scope="function"),
-):
-    """Serve a compact cached WebP poster thumbnail for a shared clip."""
-    task_service = TaskService(db)
-    task_id = await task_service.task_repo.get_shared_task_id(db, share_token)
-    if not task_id:
-        raise HTTPException(status_code=404, detail="Shared result not found")
-
-    clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
-    if not clip or clip.get("task_id") != task_id:
-        raise HTTPException(status_code=404, detail="Clip not found")
-
-    await db.close()
-    return await _serve_clip_thumbnail(request, clip, width=w, public=True)
-
-
 @router.get("/{task_id}")
 async def get_task(
     task_id: str, request: Request, db: AsyncSession = Depends(get_db)
@@ -2382,6 +2327,61 @@ async def get_clip_file(
     except Exception as e:
         logger.error(f"Error serving clip file: {e}")
         raise HTTPException(status_code=500, detail=f"Error serving clip file: {str(e)}")
+
+
+async def _serve_clip_thumbnail(
+    request: Request,
+    clip: Dict[str, Any],
+    *,
+    width: Optional[int],
+    public: bool,
+) -> Response:
+    bucket_width = normalize_thumbnail_width(width)
+    etag = thumbnail_etag(str(clip["id"]), clip.get("filename"), bucket_width)
+    versioned = bool(request.query_params.get("v"))
+    visibility = "public" if public else "private"
+    cache_control = (
+        f"{visibility}, max-age=86400, immutable"
+        if versioned
+        else f"{visibility}, max-age=3600, stale-while-revalidate=86400"
+    )
+    headers = {"ETag": etag, "Cache-Control": cache_control}
+    if _thumb_etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+
+    try:
+        image_bytes, media_type = await run_in_thread(
+            resolve_or_generate_clip_thumbnail, clip, width=bucket_width
+        )
+    except ClipThumbnailNotFoundError:
+        raise HTTPException(status_code=404, detail="Clip file not found") from None
+    except ClipThumbnailGenerationError as exc:
+        logger.warning("Could not generate thumbnail for clip %s: %s", clip.get("id"), exc)
+        raise HTTPException(status_code=404, detail="Clip thumbnail unavailable") from None
+
+    return Response(content=image_bytes, media_type=media_type, headers=headers)
+
+
+@router.get("/shared/{share_token}/clips/{clip_id}/thumbnail")
+async def get_shared_clip_thumbnail(
+    share_token: str,
+    clip_id: str,
+    request: Request,
+    w: Optional[int] = Query(None, ge=160, le=720),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Serve a compact cached WebP poster thumbnail for a shared clip."""
+    task_service = TaskService(db)
+    task_id = await task_service.task_repo.get_shared_task_id(db, share_token)
+    if not task_id:
+        raise HTTPException(status_code=404, detail="Shared result not found")
+
+    clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
+    if not clip or clip.get("task_id") != task_id:
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    await db.close()
+    return await _serve_clip_thumbnail(request, clip, width=w, public=True)
 
 
 @router.get("/{task_id}/clips/{clip_id}/thumbnail")
