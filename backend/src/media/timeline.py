@@ -2,6 +2,7 @@
 
 from typing import Any
 from ..clip_cleanup import DEFAULT_PAUSE_THRESHOLD_MS, default_filtered_words
+from collections import OrderedDict
 from typing import Dict
 from typing import List
 from typing import Optional
@@ -10,6 +11,9 @@ from typing import Tuple
 from ..clip_cleanup import clip_cleanup_enabled
 from ..clip_source_map import normalize_source_ranges
 import re
+import subprocess
+import threading
+import numpy as np
 from .common import (
     CLIP_CAP_SENTENCE_BACKOFF_FRACTION,
     CLIP_END_NEXT_WORD_GUARD_SECONDS,
@@ -32,7 +36,6 @@ from .common import (
 from .ffmpeg import (
     ffprobe_duration,
     output_offsets_for_ranges,
-    run_ffmpeg_command,
     select_audio_stream_index,
 )
 from .gap_activity import active_gap_ranges
@@ -867,24 +870,24 @@ def parse_timestamp_to_seconds(timestamp_str: str) -> float:
     """Parse timestamp string to seconds."""
     try:
         timestamp_str = timestamp_str.strip()
-        logger.info(f"Parsing timestamp: '{timestamp_str}'")  # Debug logging
+        logger.debug("Parsing timestamp: '%s'", timestamp_str)
 
         if ":" in timestamp_str:
             parts = timestamp_str.split(":")
             if len(parts) == 2:
                 minutes, seconds = map(int, parts)
                 result = minutes * 60 + seconds
-                logger.info(f"Parsed '{timestamp_str}' -> {result}s")
+                logger.debug("Parsed '%s' -> %ss", timestamp_str, result)
                 return result
             elif len(parts) == 3:  # HH:MM:SS format
                 hours, minutes, seconds = map(int, parts)
                 result = hours * 3600 + minutes * 60 + seconds
-                logger.info(f"Parsed '{timestamp_str}' -> {result}s")
+                logger.debug("Parsed '%s' -> %ss", timestamp_str, result)
                 return result
 
         # Try parsing as pure seconds
         result = float(timestamp_str)
-        logger.info(f"Parsed '{timestamp_str}' as seconds -> {result}s")
+        logger.debug("Parsed '%s' as seconds -> %ss", timestamp_str, result)
         return result
 
     except (ValueError, IndexError) as e:
@@ -930,8 +933,88 @@ def parse_transcript_lines(transcript: str) -> List[Dict[str, Any]]:
     return lines
 
 
-def detect_audio_peak_times(video_path: Path, max_peaks: int = 8) -> List[float]:
-    """Find approximate one-second audio energy peaks with ffmpeg astats."""
+# Audio energy peaks: RMS over short windows of mono PCM, the loudest windows kept
+# at least AUDIO_PEAK_MIN_SPACING_SECONDS apart. 8 kHz keeps speech, laughs and
+# claps (energy under 4 kHz) while decoding a one-hour source in about two seconds.
+AUDIO_PEAK_SAMPLE_RATE = 8000
+AUDIO_PEAK_WINDOW_SECONDS = 0.05
+AUDIO_PEAK_MIN_SPACING_SECONDS = 4.0
+AUDIO_PEAK_TIMEOUT_SECONDS = 600
+_AUDIO_PEAK_CHUNK_WINDOWS = 200  # windows read from ffmpeg per chunk (10 s of audio)
+_AUDIO_PEAK_CACHE_MAX = 64
+_AUDIO_PEAK_LOCK = threading.Lock()
+_AUDIO_PEAK_CACHE: "OrderedDict[tuple, List[float]]" = OrderedDict()
+_AUDIO_PEAK_INFLIGHT: Dict[tuple, threading.Event] = {}
+
+
+def _audio_peak_key(video_path: Path, max_peaks: int) -> Optional[tuple]:
+    try:
+        stat = Path(video_path).stat()
+    except OSError:
+        return None
+    return (str(Path(video_path)), stat.st_mtime_ns, stat.st_size, int(max_peaks))
+
+
+def _window_rms_levels(command: List[str], sample_rate: int) -> Optional[np.ndarray]:
+    """RMS of every AUDIO_PEAK_WINDOW_SECONDS window of the mono s16le PCM ffmpeg writes.
+
+    The PCM is read in chunks, so a long source never sits in memory whole.
+    None when ffmpeg fails.
+    """
+    window = max(1, int(round(sample_rate * AUDIO_PEAK_WINDOW_SECONDS)))
+    chunk_bytes = window * _AUDIO_PEAK_CHUNK_WINDOWS * 2
+    levels: List[np.ndarray] = []
+    carry = b""
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    timer = threading.Timer(AUDIO_PEAK_TIMEOUT_SECONDS, process.kill)
+    timer.start()
+    try:
+        assert process.stdout is not None
+        while True:
+            data = process.stdout.read(chunk_bytes)
+            if not data:
+                break
+            data = carry + data
+            usable = (len(data) // (window * 2)) * window * 2
+            carry = data[usable:]
+            if usable:
+                samples = np.frombuffer(data[:usable], dtype=np.int16).astype(np.float32)
+                frames = samples.reshape(-1, window)
+                levels.append(np.sqrt(np.einsum("ij,ij->i", frames, frames) / window))
+        returncode = process.wait()
+    finally:
+        timer.cancel()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    if returncode != 0:
+        return None
+    if len(carry) >= 2:
+        tail = np.frombuffer(carry[: len(carry) // 2 * 2], dtype=np.int16).astype(np.float32)
+        levels.append(np.array([np.sqrt(float(np.mean(tail * tail)))], dtype=np.float32))
+    return np.concatenate(levels) if levels else np.zeros(0, dtype=np.float32)
+
+
+def _loudest_spaced_windows(levels: np.ndarray, max_peaks: int) -> List[float]:
+    """Start times of the loudest windows, at least AUDIO_PEAK_MIN_SPACING_SECONDS apart, in time order."""
+    peaks: List[float] = []
+    if levels.size == 0 or max_peaks <= 0:
+        return peaks
+    for index in np.argsort(-levels, kind="stable"):
+        if levels[index] <= 0:
+            break  # silence is never a peak
+        timestamp = round(float(index) * AUDIO_PEAK_WINDOW_SECONDS, 3)
+        if all(abs(timestamp - existing) >= AUDIO_PEAK_MIN_SPACING_SECONDS for existing in peaks):
+            peaks.append(timestamp)
+            if len(peaks) >= max_peaks:
+                break
+    return sorted(peaks)
+
+
+def _measure_audio_peak_times(video_path: Path, max_peaks: int) -> List[float]:
     sidecar_mp3 = video_path.with_name(f"{video_path.stem}.transcription.mp3")
     if sidecar_mp3.exists() and sidecar_mp3.stat().st_size > 0:
         probe_target = sidecar_mp3
@@ -942,49 +1025,67 @@ def detect_audio_peak_times(video_path: Path, max_peaks: int = 8) -> List[float]
             return []
         probe_target = video_path
         map_args = ["-map", f"0:a:{audio_stream}"]
-    result = run_ffmpeg_command(
+    levels = _window_rms_levels(
         [
-            "ffmpeg",
-            "-i",
-            str(probe_target),
+            "ffmpeg", "-v", "error", "-nostdin",
+            "-i", str(probe_target),
             *map_args,
-            "-vn",
-            "-af",
-            "astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
-            "-f",
-            "null",
+            "-vn", "-sn", "-dn",
+            "-ac", "1", "-ar", str(AUDIO_PEAK_SAMPLE_RATE),
+            "-f", "s16le", "-acodec", "pcm_s16le",
             "-",
         ],
-        timeout=600,
+        AUDIO_PEAK_SAMPLE_RATE,
     )
-    if result.returncode != 0:
+    if levels is None:
         return []
+    return _loudest_spaced_windows(levels, max_peaks)
 
-    current_time: Optional[float] = None
-    samples: List[Tuple[float, float]] = []
-    for line in result.stderr.splitlines():
-        time_match = re.search(r"pts_time:([0-9.]+)", line)
-        if time_match:
-            current_time = float(time_match.group(1))
-            continue
-        rms_match = re.search(r"lavfi\.astats\.Overall\.RMS_level=([-0-9.]+)", line)
-        if rms_match and current_time is not None:
-            try:
-                samples.append((current_time, float(rms_match.group(1))))
-            except ValueError:
-                pass
-            current_time = None
 
-    if not samples:
-        return []
-    samples.sort(key=lambda item: item[1], reverse=True)
-    peaks: List[float] = []
-    for timestamp, _ in samples:
-        if all(abs(timestamp - existing) >= 4.0 for existing in peaks):
-            peaks.append(timestamp)
-        if len(peaks) >= max_peaks:
-            break
-    return sorted(peaks)
+def detect_audio_peak_times(video_path: Path, max_peaks: int = 8) -> List[float]:
+    """Find the loudest moments of the source's dialogue track (seconds, time order).
+
+    One ffmpeg decode to 8 kHz mono PCM, measured in 50 ms windows with NumPy.
+    Results are cached per file (path, size, mtime), and concurrent callers for
+    the same file wait for one measurement, so a prefetch started next to
+    transcription (``prefetch_audio_peak_times``) is reused by the analysis.
+    """
+    video_path = Path(video_path)
+    key = _audio_peak_key(video_path, max_peaks)
+    if key is None:
+        return _measure_audio_peak_times(video_path, max_peaks)
+    while True:
+        with _AUDIO_PEAK_LOCK:
+            if key in _AUDIO_PEAK_CACHE:
+                _AUDIO_PEAK_CACHE.move_to_end(key)
+                return list(_AUDIO_PEAK_CACHE[key])
+            inflight = _AUDIO_PEAK_INFLIGHT.get(key)
+            if inflight is None:
+                inflight = threading.Event()
+                _AUDIO_PEAK_INFLIGHT[key] = inflight
+                break
+        inflight.wait(timeout=AUDIO_PEAK_TIMEOUT_SECONDS)
+    try:
+        peaks = _measure_audio_peak_times(video_path, max_peaks)
+        with _AUDIO_PEAK_LOCK:
+            _AUDIO_PEAK_CACHE[key] = list(peaks)
+            _AUDIO_PEAK_CACHE.move_to_end(key)
+            while len(_AUDIO_PEAK_CACHE) > _AUDIO_PEAK_CACHE_MAX:
+                _AUDIO_PEAK_CACHE.popitem(last=False)
+        return peaks
+    finally:
+        with _AUDIO_PEAK_LOCK:
+            event = _AUDIO_PEAK_INFLIGHT.pop(key, None)
+        if event is not None:
+            event.set()
+
+
+def prefetch_audio_peak_times(video_path: Path) -> None:
+    """Measure ``detect_audio_peak_times`` ahead of the analysis. Never raises."""
+    try:
+        detect_audio_peak_times(Path(video_path))
+    except Exception as exc:  # noqa: BLE001 - the analysis measures again on demand
+        logger.debug("Audio peak prefetch failed: %s", exc)
 
 
 def build_clip_signal_summary(video_path: Path, transcript: str) -> str:

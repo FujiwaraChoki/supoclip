@@ -23,6 +23,7 @@ from .config import Config, get_config, set_config_override
 from .database import AsyncSessionLocal, close_db, configure_database, get_db, init_db
 from .runtime_settings import load_runtime_settings_cache
 from .workers.job_queue import JobQueue
+from .api.compression import CompressionMiddleware
 from .api.routes import tasks
 from .api.routes.admin import router as admin_router
 from .observability import (
@@ -125,6 +126,11 @@ def create_app(
     app.state.queue_adapter = queue_adapter
     app.state.config = runtime_config
 
+    # Innermost middleware so JSON responses compress in one shot with exact
+    # Content-Length before CORS and BaseHTTPMiddleware wrap the response,
+    # while SSE (`text/event-stream`) and binary media pass straight through.
+    app.add_middleware(CompressionMiddleware, minimum_size=512)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=runtime_config.cors_origins,
@@ -140,8 +146,10 @@ def create_app(
             "x-trace-id",
             "user_id",
             "Idempotency-Key",
+            "If-None-Match",
+            "If-Modified-Since",
         ],
-        expose_headers=["x-trace-id"],
+        expose_headers=["x-trace-id", "ETag", "Content-Encoding"],
     )
 
     @app.middleware("http")

@@ -131,6 +131,7 @@ interface Clip extends WorkflowClipFields {
   clip_order: number;
   created_at: string;
   video_url: string;
+  thumbnail_url?: string | null;
   // Virality scores
   virality_score: number;
   hook_score: number;
@@ -1382,6 +1383,7 @@ export default function TaskPage() {
                   moment={moment}
                   sourceUrl={task?.source_url}
                   backdropVideo={sortedClips[0] ? getClipUrl(sortedClips[0].video_url, sortedClips[0].filename) : null}
+                  backdropPoster={sortedClips[0]?.thumbnail_url ? getClipUrl(sortedClips[0].thumbnail_url) : null}
                   index={index}
                   onUnlock={askToUnlock}
                 />

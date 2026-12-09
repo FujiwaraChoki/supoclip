@@ -141,6 +141,9 @@ def probe_frames(
     return np.stack(frames) if frames else np.empty((0, probe_h, FACE_PROBE_W, 3), dtype=np.uint8)
 
 
+_DEFAULT_PROBE_FRAMES = probe_frames
+
+
 def largest_face_height(frames: np.ndarray) -> float:
     """Height of the clip's large faces as a share of the frame height (0 without faces).
 
@@ -198,14 +201,29 @@ def detect_letterbox(
     if duration <= 0:
         return None
     probe_h = max(2, int(round(height * FACE_PROBE_W / width / 2)) * 2)
-    probe_kwargs: dict = {}
-    if keep_ranges and len(keep_ranges) >= 2:
-        probe_kwargs["keep_ranges"] = keep_ranges
-        if output_offsets is not None:
-            probe_kwargs["output_offsets"] = output_offsets
-    elif clip_start:
-        probe_kwargs["clip_start"] = clip_start
-    colour = probe_frames(input_path, duration, probe_h, **probe_kwargs)
+    colour: Optional[np.ndarray] = None
+    if probe_frames is _DEFAULT_PROBE_FRAMES and Path(input_path).is_file():
+        from .frame_pack import get_clip_frame_pack
+
+        pack = get_clip_frame_pack(
+            input_path,
+            clip_start=clip_start,
+            clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
+            create=True,
+        )
+        if pack is not None and pack.count >= 3:
+            colour = pack.sample_uniform_bgr(PROBE_FRAMES)
+    if colour is None:
+        probe_kwargs: dict = {}
+        if keep_ranges and len(keep_ranges) >= 2:
+            probe_kwargs["keep_ranges"] = keep_ranges
+            if output_offsets is not None:
+                probe_kwargs["output_offsets"] = output_offsets
+        elif clip_start:
+            probe_kwargs["clip_start"] = clip_start
+        colour = probe_frames(input_path, duration, probe_h, **probe_kwargs)
     if not len(colour):
         return None
     grey = colour.mean(axis=3).astype(np.uint8)
@@ -213,7 +231,8 @@ def detect_letterbox(
     if bars is None:
         return None
     # One probe row of margin into the picture: the bar's edge is soft after scaling.
-    margin = height / probe_h
+    actual_h = max(1, int(colour.shape[1]))
+    margin = height / actual_h
     top = int((bars[0] * height + margin) // 2 * 2) if bars[0] else 0
     bottom = int((bars[1] * height + margin) // 2 * 2) if bars[1] else 0
     if height - top - bottom < 16:

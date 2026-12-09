@@ -1387,9 +1387,47 @@ class TaskService(ClipEditingMixin):
             and TaskCompletionEmailService(self.config).is_configured
         )
 
-    async def get_task_with_clips(self, task_id: str) -> Optional[Dict[str, Any]]:
-        """Get task details with all clips."""
-        task = await self.task_repo.get_task_by_id(self.db, task_id)
+    async def _hydrate_clips(self, clips: list[Dict[str, Any]]) -> list[Dict[str, Any]]:
+        """Strip internal file paths and load optional caption settings concurrently."""
+        if not clips:
+            return []
+        storage = MediaStorage()
+
+        async def _load_caption_settings(clip: Dict[str, Any]):
+            file_path = clip.get("file_path")
+            if not file_path:
+                return None
+            return await run_in_thread(storage.caption_settings, file_path)
+
+        caption_settings_list = await asyncio.gather(
+            *(_load_caption_settings(clip) for clip in clips)
+        )
+        return [
+            {
+                **{key: value for key, value in clip.items() if key != "file_path"},
+                "caption_settings": caption_settings,
+            }
+            for clip, caption_settings in zip(clips, caption_settings_list)
+        ]
+
+    async def get_task_clips(self, task_id: str) -> list[Dict[str, Any]]:
+        """Get hydrated public clip payloads for a task without reloading task metadata."""
+        clips = await self.clip_repo.get_clips_by_task(self.db, task_id)
+        return await self._hydrate_clips(clips)
+
+    async def get_task_with_clips(
+        self,
+        task_id: str,
+        *,
+        include_clips: bool = True,
+        task: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Get task details with optional clips.
+
+        Callers that already authorized and loaded the task row can pass
+        ``task`` to avoid a duplicate database round-trip.
+        """
+        task = dict(task) if task is not None else await self.task_repo.get_task_by_id(self.db, task_id)
 
         if not task:
             return None
@@ -1433,19 +1471,14 @@ class TaskService(ClipEditingMixin):
             if not task:
                 return None
 
-        # Get clips
-        clips = await self.clip_repo.get_clips_by_task(self.db, task_id)
-        task["clips"] = [
-            {
-                **{key: value for key, value in clip.items() if key != "file_path"},
-                "caption_settings": await run_in_thread(
-                    MediaStorage().caption_settings,
-                    clip["file_path"],
-                ) if clip.get("file_path") else None,
-            }
-            for clip in clips
-        ]
-        task["clips_count"] = len(clips)
+        if include_clips:
+            clips = await self.clip_repo.get_clips_by_task(self.db, task_id)
+            task["clips"] = await self._hydrate_clips(clips)
+            task["clips_count"] = len(clips)
+        else:
+            count = await self.clip_repo.get_clips_count(self.db, task_id)
+            task["clips_count"] = int(count or 0)
+
         settings = await self._load_task_source_settings(task_id)
         # The picked part (null for a whole video): clip times are on the source's
         # timeline, so these only label the task and bound its links.
