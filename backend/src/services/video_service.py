@@ -136,7 +136,7 @@ from ..media.render_ranges import (
     resolve_render_ranges,
     segment_bounds,
 )
-from ..media.timeline import get_words_for_keep_ranges
+from ..media.timeline import get_words_for_keep_ranges, prefetch_audio_peak_times
 from ..media.visual_suitability import (
     is_visually_static,
     segment_static_analysis,
@@ -1035,16 +1035,36 @@ class VideoService:
     @staticmethod
     def _log_static_parts(video_path: Path, segments: List[Dict[str, Any]]) -> None:
         """Warn about series parts that hold a still picture; parts are never dropped."""
-        for segment in segments:
+        if not segments:
+            return
+
+        def _check(segment: Dict[str, Any]) -> tuple[Optional[bool], Optional[Exception]]:
             try:
-                if VideoService._picture_is_static(video_path, segment.get("source_ranges") or []):
-                    logger.warning(
-                        "Part %s holds one still picture for most of its length; keeping it",
-                        segment.get("part_number"),
-                    )
+                return (
+                    bool(VideoService._picture_is_static(video_path, segment.get("source_ranges") or [])),
+                    None,
+                )
             except Exception as exc:
+                return None, exc
+
+        if len(segments) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+
+            workers = min(8, max(2, os.cpu_count() or 4), len(segments))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                outcomes = list(pool.map(_check, segments))
+        else:
+            outcomes = [_check(segments[0])]
+
+        for segment, (is_static, exc) in zip(segments, outcomes):
+            if exc is not None:
                 logger.warning(
                     "Visual check unavailable for part %s: %s", segment.get("part_number"), exc
+                )
+            elif is_static:
+                logger.warning(
+                    "Part %s holds one still picture for most of its length; keeping it",
+                    segment.get("part_number"),
                 )
 
     @staticmethod
@@ -1692,9 +1712,14 @@ class VideoService:
         ``fx_words``, downloaded reactions to ``fx_reaction_files``, and ``edit_style`` (the current style). A
         segment whose job is missing or not FX-active renders legacy (rule 1) with its FX keys removed.
         """
-        planned_segments: List[Dict[str, Any]] = []
-        for index, segment in enumerate(segments):
-            segment = dict(segment)
+        # Plan independent clips concurrently so LLM beat generation, face tracking
+        # and reaction fetches overlap across the batch while keeping output order.
+        fx_concurrency = max(1, min(8, len(segments)))
+        gate = asyncio.Semaphore(fx_concurrency)
+        beats_lock = asyncio.Lock()
+
+        async def _plan_one(index: int, raw_segment: Dict[str, Any]) -> Dict[str, Any]:
+            segment = dict(raw_segment)
             job = fx_jobs.get(index)
             stored = {key: segment.pop(key, None) for key in ("edit_fx", "edit_beats", "edit_style", "face_track")}
             segment.pop("edit_fx_warp", None)
@@ -1702,43 +1727,43 @@ class VideoService:
                 segment.pop(key, None)
             if job is None or not fx_active(job.style, caption_template):
                 # Rule 1: off + legacy template is checked first, so FX → legacy never resolves.
-                planned_segments.append(segment)
-                continue
-            try:
-                resolved = await run_in_thread(
-                    resolve_render_ranges,
-                    video_path,
-                    segment,
-                    cleanup_settings,
-                    float(segment.get("max_seconds") or max_clip_seconds),
-                )
-                planned, _ = await plan_clip_fx(
-                    video_path=video_path,
-                    keep_ranges=resolved.keep_ranges,
-                    output_offsets=resolved.output_offsets,
-                    group_output_starts=resolved.group_output_starts,
-                    style=job.style,
-                    template=caption_template,
-                    task_id=job.task_id,
-                    clip_index=job.clip_index,
-                    hook_title=burned_hook_title(segment),
-                    max_clip_seconds=float(segment.get("max_seconds") or max_clip_seconds),
-                    # Placements are already planned above; their windows keep cues off the cutaways.
-                    broll=_ready(list(segment.get("broll") or [])),
-                    stored=stored,
-                    cached_beats=job.cached_beats,
-                    recompute_cleanup=bool(segment.pop("fx_cleanup_recomputed", False)),
-                )
-                if planned.rule == "llm" and planned.beats is not None and job.on_beats is not None:
-                    try:
-                        await job.on_beats(job.clip_index, planned.beats.model_dump(mode="json"))
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("Could not checkpoint the beats of clip %d: %s", index + 1, exc)
-                plan, files = await _attach_reaction_files(planned.plan, fx_scratch or Path(get_config().temp_dir))
-            except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip (§0.4.7)
-                logger.warning("fx_planning_failed clip=%d (%s); rendering without effects", index + 1, exc)
-                planned_segments.append(segment)
-                continue
+                return segment
+            async with gate:
+                try:
+                    resolved = await run_in_thread(
+                        resolve_render_ranges,
+                        video_path,
+                        segment,
+                        cleanup_settings,
+                        float(segment.get("max_seconds") or max_clip_seconds),
+                    )
+                    planned, _ = await plan_clip_fx(
+                        video_path=video_path,
+                        keep_ranges=resolved.keep_ranges,
+                        output_offsets=resolved.output_offsets,
+                        group_output_starts=resolved.group_output_starts,
+                        style=job.style,
+                        template=caption_template,
+                        task_id=job.task_id,
+                        clip_index=job.clip_index,
+                        hook_title=burned_hook_title(segment),
+                        max_clip_seconds=float(segment.get("max_seconds") or max_clip_seconds),
+                        # Placements are already planned above; their windows keep cues off the cutaways.
+                        broll=_ready(list(segment.get("broll") or [])),
+                        stored=stored,
+                        cached_beats=job.cached_beats,
+                        recompute_cleanup=bool(segment.pop("fx_cleanup_recomputed", False)),
+                    )
+                    if planned.rule == "llm" and planned.beats is not None and job.on_beats is not None:
+                        async with beats_lock:
+                            try:
+                                await job.on_beats(job.clip_index, planned.beats.model_dump(mode="json"))
+                            except Exception as exc:  # noqa: BLE001
+                                logger.warning("Could not checkpoint the beats of clip %d: %s", index + 1, exc)
+                    plan, files = await _attach_reaction_files(planned.plan, fx_scratch or Path(get_config().temp_dir))
+                except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip (§0.4.7)
+                    logger.warning("fx_planning_failed clip=%d (%s); rendering without effects", index + 1, exc)
+                    return segment
             segment["edit_fx"] = plan.model_dump(mode="json")
             segment["edit_beats"] = planned.beats.model_dump(mode="json") if planned.beats is not None else None
             segment["edit_style"] = job.style.to_json()
@@ -1746,8 +1771,11 @@ class VideoService:
             segment["fx_reaction_files"] = {cue_id: str(path) for cue_id, path in files.items()}
             if planned.face_track:
                 segment["face_track"] = planned.face_track
-            planned_segments.append(segment)
-        return planned_segments
+            return segment
+
+        if len(segments) <= 1:
+            return [await _plan_one(0, segments[0])] if segments else []
+        return list(await asyncio.gather(*(_plan_one(i, seg) for i, seg in enumerate(segments))))
 
     @staticmethod
     async def create_single_clip(
@@ -2190,12 +2218,6 @@ class VideoService:
         except Exception:
             # A heuristic must never fail the task; keep the AI's openings.
             logger.exception("Opening review failed; keeping the selected openings")
-        try:
-            if not prepared_segments:
-                segments_json = await VideoService._review_segment_edges(segments_json, video_path, clip_length)
-        except Exception:
-            # Never fail the task over an edge: the rule-based sentence edges stand.
-            logger.exception("Edge review failed; keeping the resolved edges")
 
         clip_limit = max_final_clips_for_duration(file_duration, runtime_config.max_clips)
         if processing_mode == "fast":
@@ -2204,9 +2226,18 @@ class VideoService:
             # The creator's count replaces the length-based default, up to the server's limit.
             clip_limit = min(max_clips, max(clip_limit, runtime_config.max_clips))
         # Retain a bounded reserve until picture checks finish, so a rejected
-        # slate can be replaced by the next already-ranked candidate.
+        # slate can be replaced by the next already-ranked candidate. Cap before
+        # edge review so tail segments that are immediately dropped never trigger
+        # extra LLM edge-review calls.
         if not prepared_segments:
             segments_json = segments_json[: min(24, max(1, clip_limit) * 2)]
+
+        try:
+            if not prepared_segments:
+                segments_json = await VideoService._review_segment_edges(segments_json, video_path, clip_length)
+        except Exception:
+            # Never fail the task over an edge: the rule-based sentence edges stand.
+            logger.exception("Edge review failed; keeping the resolved edges")
 
         if not segments_json:
             logger.warning(
@@ -2229,6 +2260,31 @@ class VideoService:
             segments_json = [fallback]
 
         return relevant_parts, segments_json, clip_limit, final_plan
+
+    @staticmethod
+    async def _persist_source_metadata(video_path: Path) -> None:
+        """Store the source's word-timing sidecars (object storage and the YouTube cache)."""
+        try:
+            await run_in_thread(MediaStorage().save_source_metadata, video_path)
+        except Exception:
+            logger.warning("Source word timings retained locally for upload retry")
+        await run_in_thread(persist_cache_sidecar, video_path)
+
+    @staticmethod
+    async def _drain_background(task: Optional[asyncio.Task]) -> None:
+        """Let a background task finish, ignoring its outcome (failure paths only)."""
+        if task is None:
+            return
+        try:
+            await asyncio.shield(task)
+        except BaseException:  # noqa: BLE001 - the pipeline's own error wins
+            pass
+
+    @staticmethod
+    def _stop_background(task: Optional[asyncio.Task]) -> None:
+        """Stop waiting for an optional prefetch the pipeline no longer needs."""
+        if task is not None and not task.done():
+            task.cancel()
 
     @staticmethod
     async def process_video_complete(
@@ -2282,6 +2338,9 @@ class VideoService:
         live_now = False
         checkpoint = dict(checkpoint or {})
         range_dir: Optional[Path] = None
+        # Background work that overlaps the pipeline's critical path (see below).
+        metadata_task: Optional[asyncio.Task] = None
+        peaks_task: Optional[asyncio.Task] = None
         if source_range is not None:
             range_dir = Path(get_config().temp_dir) / "source-ranges" / f"{task_id or 'job'}-{uuid.uuid4().hex[:12]}"
             range_dir.mkdir(parents=True, exist_ok=True)
@@ -2485,11 +2544,11 @@ class VideoService:
 
             if should_cancel and await should_cancel():
                 raise Exception("Task cancelled")
-            # Uploads only. YouTube and streams already downloaded above.
-            if source_type not in {"youtube", "twitch", "kick"} and await upload_needs_remote_copy(url):
-                if progress_callback:
-                    await progress_callback(12, "Storing upload...", "processing")
-                await persist_local_upload(url)
+            # Uploads only. YouTube and streams already downloaded above. The copy
+            # itself starts below, once it is known whether it can overlap transcription.
+            upload_copy_owed = (
+                source_type not in {"youtube", "twitch", "kick"} and await upload_needs_remote_copy(url)
+            )
             # The full file a picked part was cut from; clips render from it.
             range_render_source: Optional[Path] = None
             source_to_prepare = video_path
@@ -2525,10 +2584,29 @@ class VideoService:
             if should_cancel and await should_cancel():
                 raise Exception("Task cancelled")
 
+            overlap_prepare = not audio_first and needs_transcription
+            if upload_copy_owed and not overlap_prepare:
+                if progress_callback:
+                    await progress_callback(12, "Storing upload...", "processing")
+                await persist_local_upload(url)
+            # Otherwise ``prepare_source`` (which copies the upload to object storage
+            # first, see ensure_local_upload_durable) runs next to transcription below,
+            # so a fresh multi-GB upload no longer delays the transcript.
+
+            # Audio energy peaks feed the highlight analysis's clip signals. Measuring
+            # them decodes the whole audio track, so it runs next to transcription and
+            # the analysis reuses the cached result (media.timeline.detect_audio_peak_times).
+            if (
+                (workflow_spec is None or workflow_spec.workflow == "highlights")
+                and not (checkpoint.get("segments") or checkpoint.get("candidates"))
+                and (needs_transcription or not (checkpoint.get("analysis") or cached_analysis_json))
+            ):
+                peaks_task = asyncio.create_task(asyncio.to_thread(prefetch_audio_peak_times, video_path))
+
             # Overlap 1080p/60fps normalization with transcription for uploads
             # and cached full files. Normalization writes a temp file and swaps
             # the path atomically while transcript caches are keyed by path.
-            if not audio_first and needs_transcription:
+            if overlap_prepare:
                 if progress_callback:
                     await progress_callback(15, "Preparing video...", "processing")
                     await progress_callback(30, "Generating transcript...", "processing")
@@ -2603,12 +2681,10 @@ class VideoService:
                     "transcript_data": await run_in_thread(load_cached_transcript_data, video_path),
                 })
 
-            # Preserve paid word timings before any analysis/cancellation path.
-            try:
-                await run_in_thread(MediaStorage().save_source_metadata, video_path)
-            except Exception:
-                logger.warning("Source word timings retained locally for upload retry")
-            await run_in_thread(persist_cache_sidecar, video_path)
+            # Preserve paid word timings before any analysis/cancellation path. The
+            # upload runs next to the analysis and is awaited before this pipeline
+            # returns, and before any cleanup when it fails.
+            metadata_task = asyncio.create_task(VideoService._persist_source_metadata(video_path))
 
             workflow = workflow_spec.workflow if workflow_spec is not None else "highlights"
             workflow_result: Optional[WorkflowResult] = None
@@ -2989,6 +3065,8 @@ class VideoService:
                     }
                     # Frozen for retries: finished parts stay valid only against these exact cuts.
                     await save_checkpoint({"workflow_final": workflow_final})
+                await metadata_task
+                VideoService._stop_background(peaks_task)
                 return {
                     "segments": segments_json,
                     "segments_to_render": segments_json,
@@ -3004,6 +3082,8 @@ class VideoService:
                 }
 
             await save_checkpoint({"segments": segments_json})
+            await metadata_task
+            VideoService._stop_background(peaks_task)
 
             return {
                 "segments": segments_json,
@@ -3026,6 +3106,10 @@ class VideoService:
             }
 
         except (Exception, asyncio.CancelledError) as e:
+            VideoService._stop_background(peaks_task)
+            # Paid word timings are kept even when the pipeline fails; the media
+            # they describe must not be removed while they upload.
+            await VideoService._drain_background(metadata_task)
             if range_dir is not None:
                 shutil.rmtree(range_dir, ignore_errors=True)
             if source_type == "youtube" and video_path is not None:
