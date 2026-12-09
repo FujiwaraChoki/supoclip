@@ -2,6 +2,7 @@
 Task repository - handles all database operations for tasks.
 """
 
+from ..api.clip_thumbnails import clip_thumbnail_url
 from .edit_transaction import commit_unless_editing
 from .minute_usage_repository import charged_duration, record_minute_usage, refund_failed_minute_usage
 from .task_idempotency_repository import TaskIdempotencyReplay, claim_key
@@ -842,6 +843,15 @@ class TaskRepository:
                     "source_url": row.source_url,
                     "top_virality_score": row.top_virality_score,
                     "cover_clip_id": row.cover_clip_id,
+                    "cover_thumbnail_url": (
+                        clip_thumbnail_url(
+                            row.id,
+                            row.cover_clip_id,
+                            row.updated_at.isoformat() if getattr(row, "updated_at", None) else row.cover_clip_id,
+                        )
+                        if row.cover_clip_id
+                        else None
+                    ),
                     "workflow": getattr(row, "workflow", None) or "highlights",
                     "workflow_title": plan.get("title"),
                     "part_count": (len(parts) if isinstance(parts, list) else 0) or None,
