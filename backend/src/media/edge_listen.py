@@ -189,17 +189,21 @@ CLEAN_POST_QUIET_SECONDS = 0.20
 _SPEECH_LIMITS: Dict[Tuple[str, str, str, float], float] = {}
 
 
+_WHOLE_PCM_INFLIGHT: Dict[Tuple[str, int, int], threading.Event] = {}
+
+
 def _audio_source_for(video_path: Path) -> Tuple[Path, bool]:
-    """Return ``(path_to_decode, is_audio_only_sidecar)`` preferring the compact ``.transcription.mp3``."""
+    """Return ``(path_to_decode, is_audio_only_sidecar)`` preferring any compact transcription sidecar."""
     audio_src = Path(video_path)
-    sidecar_mp3 = audio_src.with_name(f"{audio_src.stem}.transcription.mp3")
-    if sidecar_mp3.is_file() and sidecar_mp3.stat().st_size > 0:
-        return sidecar_mp3, True
+    for ext in (".transcription.opus", ".transcription.ogg", ".transcription.m4a", ".transcription.mp3"):
+        sidecar = audio_src.with_name(f"{audio_src.stem}{ext}")
+        if sidecar.is_file() and sidecar.stat().st_size > 0:
+            return sidecar, True
     return audio_src, False
 
 
 def _whole_pcm_for(video_path: Path) -> Optional[Any]:
-    """Decode and cache full 16kHz mono float32 PCM once for short/medium sources (<= 8 min)."""
+    """Decode and cache full 16kHz mono float32 PCM once (single-flight) for sources <= 8 min."""
     import numpy as np
     from .ffmpeg import ffprobe_duration, select_audio_stream_index
 
@@ -209,45 +213,56 @@ def _whole_pcm_for(video_path: Path) -> Optional[Any]:
     except OSError:
         return None
     cache_key = (str(src.resolve()), int(st.st_size), int(st.st_mtime_ns))
-    with _STATE_LOCK:
-        cached = _WHOLE_PCM_CACHE.get(cache_key)
-        if cached is not None:
-            _WHOLE_PCM_CACHE.move_to_end(cache_key)
-            return cached
+    while True:
+        with _STATE_LOCK:
+            cached = _WHOLE_PCM_CACHE.get(cache_key)
+            if cached is not None:
+                _WHOLE_PCM_CACHE.move_to_end(cache_key)
+                return cached
+            wait_ev = _WHOLE_PCM_INFLIGHT.get(cache_key)
+            if wait_ev is None:
+                _WHOLE_PCM_INFLIGHT[cache_key] = threading.Event()
+                break
+        wait_ev.wait(timeout=60.0)
+
+    audio = None
     try:
         dur = ffprobe_duration(src)
+        if 0.0 < dur <= _WHOLE_PCM_MAX_SECONDS:
+            if is_sidecar:
+                cmd = [
+                    "ffmpeg", "-v", "error", "-nostdin", "-i", str(src),
+                    "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-",
+                ]
+            else:
+                stream = select_audio_stream_index(video_path)
+                cmd = (
+                    [
+                        "ffmpeg", "-v", "error", "-nostdin", "-i", str(src),
+                        "-map", f"0:a:{stream}", "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
+                        "-f", "s16le", "-",
+                    ]
+                    if stream is not None
+                    else None
+                )
+            if cmd is not None:
+                raw = subprocess.run(cmd, capture_output=True, timeout=60)
+                if raw.returncode == 0 and raw.stdout:
+                    decoded = np.frombuffer(raw.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+                    if len(decoded) >= SAMPLE_RATE:
+                        audio = decoded
     except Exception:
-        return None
-    if not (0.0 < dur <= _WHOLE_PCM_MAX_SECONDS):
-        return None
-    try:
-        if is_sidecar:
-            cmd = [
-                "ffmpeg", "-v", "error", "-nostdin", "-i", str(src),
-                "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-",
-            ]
-        else:
-            stream = select_audio_stream_index(video_path)
-            if stream is None:
-                return None
-            cmd = [
-                "ffmpeg", "-v", "error", "-nostdin", "-i", str(src),
-                "-map", f"0:a:{stream}", "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
-                "-f", "s16le", "-",
-            ]
-        raw = subprocess.run(cmd, capture_output=True, timeout=60)
-    except Exception:
-        return None
-    if raw.returncode != 0 or not raw.stdout:
-        return None
-    audio = np.frombuffer(raw.stdout, dtype=np.int16).astype(np.float32) / 32768.0
-    if len(audio) < SAMPLE_RATE:
-        return None
-    with _STATE_LOCK:
-        _WHOLE_PCM_CACHE[cache_key] = audio
-        _WHOLE_PCM_CACHE.move_to_end(cache_key)
-        while len(_WHOLE_PCM_CACHE) > _WHOLE_PCM_CACHE_MAX:
-            _WHOLE_PCM_CACHE.popitem(last=False)
+        audio = None
+    finally:
+        with _STATE_LOCK:
+            if audio is not None:
+                _WHOLE_PCM_CACHE[cache_key] = audio
+                _WHOLE_PCM_CACHE.move_to_end(cache_key)
+                while len(_WHOLE_PCM_CACHE) > _WHOLE_PCM_CACHE_MAX:
+                    _WHOLE_PCM_CACHE.popitem(last=False)
+            ev = _WHOLE_PCM_INFLIGHT.pop(cache_key, None)
+            if ev is not None:
+                ev.set()
     return audio
 
 
@@ -356,7 +371,7 @@ def _cached_pcm_levels(video_path: Path, read_from: float, read_to: float) -> Op
                 break
     if buf_audio is None:
         whole = _whole_pcm_for(video_path)
-        if whole is not None and len(whole) / float(SAMPLE_RATE) >= read_to - 1e-4:
+        if whole is not None and len(whole) / float(SAMPLE_RATE) > read_from + QUIET_WINDOW_SECONDS * 1.5:
             buf_start, buf_audio = 0.0, whole
     if buf_audio is None or buf_start is None:
         return None
