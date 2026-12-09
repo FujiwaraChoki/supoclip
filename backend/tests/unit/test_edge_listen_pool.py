@@ -177,3 +177,48 @@ def test_cached_pcm_levels_match_ffmpeg_audio_levels_and_silence_skips_whisper(t
     monkeypatch.setattr("src.media.ffmpeg.select_audio_stream_index", lambda _p: 0)
     assert edge_listen.hear(silent, 2.0, "en") == []
 
+
+def test_acoustic_clean_cut_gate_skips_clean_pauses_and_runs_whisper_on_ambiguous_edges(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    sr = edge_listen.SAMPLE_RATE
+    # 4s synthetic track: quiet [0.0..1.0], speech [1.0..2.0], quiet [2.0..4.0].
+    t = np.arange(4 * sr) / sr
+    pcm = np.zeros(4 * sr, dtype=np.float32)
+    speech_mask = (t >= 1.0) & (t <= 2.0)
+    pcm[speech_mask] = (0.3 * np.sin(2 * np.pi * 220 * t[speech_mask])).astype(np.float32)
+
+    fake_vid = tmp_path / "clip.mp4"
+    fake_vid.write_bytes(b"0")
+    monkeypatch.setattr(edge_listen, "_read_pcm_window", lambda _p, s, e: pcm[int(s * sr):int(e * sr)])
+
+    clean_words = [
+        SimpleNamespace(text="prev.", start=0.1, end=0.5),
+        SimpleNamespace(text="Hello", start=1.0, end=1.4),
+        SimpleNamespace(text="world.", start=1.5, end=2.0),
+        SimpleNamespace(text="Next", start=2.6, end=3.0),
+    ]
+    # Clean opening (0.5s pause + quiet audio before 1.0 + onset at 1.0) -> clean!
+    assert edge_listen._edge_is_acoustically_clean(fake_vid, clean_words, 1, "before", 1.0) is True
+    # Clean closing (0.6s pause + quiet audio after 2.0 + offset at 2.0) -> clean!
+    assert edge_listen._edge_is_acoustically_clean(fake_vid, clean_words, 2, "after", 2.0) is True
+
+    # Misaligned opening (transcript says 1.25s, audio already loud since 1.0s) -> NOT clean -> Whisper runs!
+    misaligned = list(clean_words)
+    misaligned[1] = SimpleNamespace(text="Hello", start=1.25, end=1.5)
+    assert edge_listen._edge_is_acoustically_clean(fake_vid, misaligned, 1, "before", 1.25) is False
+
+    # Run-on closing (next word starts 0.05s later) -> NOT clean -> Whisper runs!
+    run_on = list(clean_words)
+    run_on[3] = SimpleNamespace(text="Next", start=2.05, end=2.4)
+    assert edge_listen._edge_is_acoustically_clean(fake_vid, run_on, 2, "after", 2.0) is False
+
+    # Steady pure tone over 8s has no speech modulation -> _has_speech_energy returns False.
+    t8 = np.arange(8 * sr) / sr
+    steady_tone = (0.2 * np.sin(2 * np.pi * 440 * t8)).astype(np.float32)
+    assert edge_listen._has_speech_energy(steady_tone) is False
+    # Modulated speech-like bursts over 8s -> _has_speech_energy returns True.
+    modulated = np.where((t8 % 1.0) < 0.5, steady_tone, 0.0).astype(np.float32)
+    assert edge_listen._has_speech_energy(modulated) is True
+
+

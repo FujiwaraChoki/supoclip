@@ -168,10 +168,156 @@ _HEARD_SPANS: "OrderedDict[Tuple[str, Optional[str], str], List[Tuple[float, flo
 # measure word-edge RMS dB in memory instead of spawning one ffmpeg process per word endpoint.
 _PCM_CACHE_MAX = 16
 _PCM_CACHE: "OrderedDict[Tuple[str, int, int], Tuple[float, Any]]" = OrderedDict()
+# Bounded LRU of whole-file 16kHz mono float32 PCM for compact sources (<= 8 min, <= ~31 MiB)
+# so multiple clip edges slice RAM in <0.1 ms instead of spawning ffmpeg per edge.
+_WHOLE_PCM_MAX_SECONDS = 480.0
+_WHOLE_PCM_CACHE_MAX = 2
+_WHOLE_PCM_CACHE: "OrderedDict[Tuple[str, int, int], Any]" = OrderedDict()
 # Below this peak amplitude (-60 dBFS), the 8s window is digital silence and holds no audible speech.
 SILENCE_PEAK_THRESHOLD = 1e-3
+# Real speech has syllabic amplitude modulation across an 8s window (typically 6-18 dB std);
+# a flat steady tone or uniform hum (< 1.0 dB std) holds no speech.
+NON_SPEECH_DB_STD_MIN = 1.0
+# Acoustic clean-cut gate thresholds: when both the transcript gap and the local audio envelope
+# independently confirm a quiet boundary matching the word edge within RETIME_MIN_SECONDS,
+# running Whisper cannot improve the cut.
+CLEAN_OPENING_GAP_SECONDS = 0.20
+CLEAN_CLOSING_GAP_SECONDS = 0.25
+CLEAN_PRE_QUIET_SECONDS = 0.15
+CLEAN_POST_QUIET_SECONDS = 0.20
 # (sidecar path, edge word identity) -> seconds the cut must not cross: untimed speech next to that word.
 _SPEECH_LIMITS: Dict[Tuple[str, str, str, float], float] = {}
+
+
+def _audio_source_for(video_path: Path) -> Tuple[Path, bool]:
+    """Return ``(path_to_decode, is_audio_only_sidecar)`` preferring the compact ``.transcription.mp3``."""
+    audio_src = Path(video_path)
+    sidecar_mp3 = audio_src.with_name(f"{audio_src.stem}.transcription.mp3")
+    if sidecar_mp3.is_file() and sidecar_mp3.stat().st_size > 0:
+        return sidecar_mp3, True
+    return audio_src, False
+
+
+def _whole_pcm_for(video_path: Path) -> Optional[Any]:
+    """Decode and cache full 16kHz mono float32 PCM once for short/medium sources (<= 8 min)."""
+    import numpy as np
+    from .ffmpeg import ffprobe_duration, select_audio_stream_index
+
+    src, is_sidecar = _audio_source_for(video_path)
+    try:
+        st = src.stat()
+    except OSError:
+        return None
+    cache_key = (str(src.resolve()), int(st.st_size), int(st.st_mtime_ns))
+    with _STATE_LOCK:
+        cached = _WHOLE_PCM_CACHE.get(cache_key)
+        if cached is not None:
+            _WHOLE_PCM_CACHE.move_to_end(cache_key)
+            return cached
+    try:
+        dur = ffprobe_duration(src)
+    except Exception:
+        return None
+    if not (0.0 < dur <= _WHOLE_PCM_MAX_SECONDS):
+        return None
+    try:
+        if is_sidecar:
+            cmd = [
+                "ffmpeg", "-v", "error", "-nostdin", "-i", str(src),
+                "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-",
+            ]
+        else:
+            stream = select_audio_stream_index(video_path)
+            if stream is None:
+                return None
+            cmd = [
+                "ffmpeg", "-v", "error", "-nostdin", "-i", str(src),
+                "-map", f"0:a:{stream}", "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
+                "-f", "s16le", "-",
+            ]
+        raw = subprocess.run(cmd, capture_output=True, timeout=60)
+    except Exception:
+        return None
+    if raw.returncode != 0 or not raw.stdout:
+        return None
+    audio = np.frombuffer(raw.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    if len(audio) < SAMPLE_RATE:
+        return None
+    with _STATE_LOCK:
+        _WHOLE_PCM_CACHE[cache_key] = audio
+        _WHOLE_PCM_CACHE.move_to_end(cache_key)
+        while len(_WHOLE_PCM_CACHE) > _WHOLE_PCM_CACHE_MAX:
+            _WHOLE_PCM_CACHE.popitem(last=False)
+    return audio
+
+
+def _read_pcm_window(video_path: Path, start: float, end: float) -> Optional[Any]:
+    """Read ``[start, end]`` as 16kHz mono float32 PCM, slicing the whole-file cache when available."""
+    import numpy as np
+    from .ffmpeg import select_audio_stream_index
+
+    whole = _whole_pcm_for(video_path)
+    if whole is not None:
+        i0 = max(0, int(round(start * SAMPLE_RATE)))
+        i1 = min(len(whole), int(round(end * SAMPLE_RATE)))
+        if i1 > i0:
+            return whole[i0:i1]
+
+    src, is_sidecar = _audio_source_for(video_path)
+    if is_sidecar:
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+             "-i", str(src), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
+             "-f", "s16le", "-"],
+            capture_output=True, timeout=60,
+        )
+    else:
+        stream = select_audio_stream_index(video_path)
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+             "-i", str(src), "-map", f"0:a:{stream or 0}", "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
+             "-f", "s16le", "-"],
+            capture_output=True, timeout=60,
+        )
+    if raw.returncode != 0 or not raw.stdout:
+        return None
+    return np.frombuffer(raw.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def _rms_db_windows(audio: Any) -> Optional[Any]:
+    """Vectorized 20ms-window / 5ms-hop RMS dB envelope matching ``sentence_bounds._audio_levels``."""
+    import numpy as np
+    from .sentence_bounds import QUIET_HOP_SECONDS, QUIET_SAMPLE_RATE, QUIET_WINDOW_SECONDS
+
+    if QUIET_SAMPLE_RATE != SAMPLE_RATE:
+        return None
+    window = int(QUIET_WINDOW_SECONDS * SAMPLE_RATE)
+    hop = int(QUIET_HOP_SECONDS * SAMPLE_RATE)
+    if len(audio) < window + hop:
+        return None
+    windows = np.lib.stride_tricks.sliding_window_view(audio, window)[::hop]
+    rms = np.sqrt(np.mean(windows.astype(np.float64) ** 2, axis=1))
+    return 20.0 * np.log10(rms + 1e-7)
+
+
+def _has_speech_energy(audio: Any) -> bool:
+    """Fast (<0.2ms) check: False on digital silence or flat non-speech steady tones."""
+    import numpy as np
+
+    if audio is None or len(audio) < SAMPLE_RATE // 4:
+        return False
+    if float(np.max(np.abs(audio))) < SILENCE_PEAK_THRESHOLD:
+        return False
+    # Check 50ms frame RMS dB variation over multi-second windows: real speech modulates across
+    # syllables; a flat steady tone or uniform hum (< 1.0 dB std over >= 3s) holds no speech.
+    step = SAMPLE_RATE // 20
+    n = len(audio) // step
+    if n >= 60:
+        blocks = audio[: n * step].reshape(n, step).astype(np.float64)
+        db = 20.0 * np.log10(np.sqrt(np.mean(blocks * blocks, axis=1)) + 1e-7)
+        if float(np.std(db)) < NON_SPEECH_DB_STD_MIN:
+            return False
+    return True
 
 
 def _store_pcm(video_path: Path, start: float, audio: Any) -> None:
@@ -208,16 +354,16 @@ def _cached_pcm_levels(video_path: Path, read_from: float, read_to: float) -> Op
             if s0 <= read_from + 1e-4 and s1 >= read_to - 1e-4:
                 buf_start, buf_audio = s0, audio
                 break
+    if buf_audio is None:
+        whole = _whole_pcm_for(video_path)
+        if whole is not None and len(whole) / float(SAMPLE_RATE) >= read_to - 1e-4:
+            buf_start, buf_audio = 0.0, whole
     if buf_audio is None or buf_start is None:
         return None
     i0 = max(0, int(round((read_from - buf_start) * SAMPLE_RATE)))
     i1 = min(len(buf_audio), int(round((read_to - buf_start) * SAMPLE_RATE)))
     chunk = buf_audio[i0:i1]
-    if len(chunk) < window + hop:
-        return None
-    windows = np.lib.stride_tricks.sliding_window_view(chunk, window)[::hop]
-    rms = np.sqrt(np.mean(windows.astype(np.float64) ** 2, axis=1))
-    return 20.0 * np.log10(rms + 1e-7)
+    return _rms_db_windows(chunk)
 
 
 @dataclass(frozen=True)
@@ -296,31 +442,10 @@ def hear(video_path: Path, centre: float, language: Optional[str]) -> Optional[L
     end = centre + WINDOW_SECONDS
     heard: Optional[List[Heard]] = None
     try:
-        from .ffmpeg import select_audio_stream_index
-
-        # Reuse the lightweight .transcription.mp3 sidecar when present to avoid
-        # seeking/demuxing a large 1080p/4K source video for every clip edge.
-        audio_src = Path(video_path)
-        sidecar_mp3 = audio_src.with_name(f"{audio_src.stem}.transcription.mp3")
-        if sidecar_mp3.is_file() and sidecar_mp3.stat().st_size > 0:
-            raw = subprocess.run(
-                ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
-                 "-i", str(sidecar_mp3), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
-                 "-f", "s16le", "-"],
-                capture_output=True, timeout=60,
-            )
-        else:
-            stream = select_audio_stream_index(video_path)
-            raw = subprocess.run(
-                ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
-                 "-i", str(video_path), "-map", f"0:a:{stream or 0}", "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
-                 "-f", "s16le", "-"],
-                capture_output=True, timeout=60,
-            )
-        audio = np.frombuffer(raw.stdout, dtype=np.int16).astype(np.float32) / 32768.0
-        if raw.returncode == 0 and len(audio) >= SAMPLE_RATE:
+        audio = _read_pcm_window(video_path, start, end)
+        if audio is not None and len(audio) >= SAMPLE_RATE:
             _store_pcm(video_path, start, audio)
-            if float(np.max(np.abs(audio))) < SILENCE_PEAK_THRESHOLD:
+            if not _has_speech_energy(audio):
                 heard = []
             else:
                 with _borrowed_model(model_name) as model:
@@ -368,6 +493,72 @@ def hear(video_path: Path, centre: float, language: Optional[str]) -> Optional[L
             if ev is not None:
                 ev.set()
     return heard
+
+
+_DEFAULT_HEAR = hear
+
+
+def _edge_is_acoustically_clean(
+    video_path: Path, words: Sequence[Any], edge: int, side: str, centre: float,
+) -> bool:
+    """True when both the transcript gap and the local audio envelope confirm a clean cut.
+
+    A clean opening edge has a clear inter-word pause in the transcript, quiet audio immediately
+    before ``centre``, and an acoustic speech onset within ``RETIME_MIN_SECONDS`` of ``centre``.
+    A clean closing edge has a clear pause after the sentence in the transcript, quiet audio
+    immediately after ``centre``, and an acoustic speech offset within ``RETIME_MIN_SECONDS`` of
+    ``centre``. When either check is uncertain (mid-word cut, run-on speech, late punctuation,
+    overlap), returns False so Whisper runs normally.
+    """
+    from .sentence_bounds import QUIET_HOP_SECONDS, QUIET_WINDOW_SECONDS
+
+    if side == "before":
+        if edge > 0 and float(words[edge].start) - float(words[edge - 1].end) < CLEAN_OPENING_GAP_SECONDS:
+            return False
+    else:
+        if edge + 1 < len(words) and float(words[edge + 1].start) - float(words[edge].end) < CLEAN_CLOSING_GAP_SECONDS:
+            return False
+
+    read_from = max(0.0, centre - 0.6)
+    read_to = centre + 0.8
+    audio = _read_pcm_window(video_path, read_from, read_to)
+    if audio is None or len(audio) < SAMPLE_RATE // 2:
+        return False
+    import numpy as np
+
+    if float(np.max(np.abs(audio))) < SILENCE_PEAK_THRESHOLD:
+        return True
+    levels = _rms_db_windows(audio)
+    if levels is None or len(levels) < 4 * OFFSET_QUIET_FRAMES:
+        return False
+    level_list = list(levels)
+    rel_centre = centre - read_from
+    if side == "before":
+        quiet_share = loud_share(
+            level_list, QUIET_HOP_SECONDS,
+            max(0.0, rel_centre - CLEAN_PRE_QUIET_SECONDS - 0.04),
+            max(0.0, rel_centre - 0.04),
+        )
+        if quiet_share is None or quiet_share > 0.05:
+            return False
+        measured = sound_edge(level_list, QUIET_HOP_SECONDS, rel_centre, onset=True)
+        if measured is None:
+            return False
+        abs_edge = read_from + measured + QUIET_WINDOW_SECONDS / 2
+        return abs(abs_edge - centre) < RETIME_MIN_SECONDS
+    else:
+        quiet_share = loud_share(
+            level_list, QUIET_HOP_SECONDS,
+            rel_centre + 0.04,
+            rel_centre + 0.04 + CLEAN_POST_QUIET_SECONDS,
+        )
+        if quiet_share is None or quiet_share > 0.05:
+            return False
+        measured = sound_edge(level_list, QUIET_HOP_SECONDS, rel_centre, onset=False)
+        if measured is None:
+            return False
+        abs_edge = read_from + measured + QUIET_WINDOW_SECONDS / 2
+        return abs(abs_edge - centre) < RETIME_MIN_SECONDS
 
 
 def align(words: Sequence[str], heard: Sequence[str]) -> Dict[int, int]:
@@ -729,6 +920,15 @@ def retime_around(video_path: Path, index: Any, first: int, last: int) -> bool:
             for side, edge in (("before", index.unit(first).w0), ("after", index.unit(last).w1))
             if 0 <= edge < len(words)
         ]
+        # Fast acoustic gate: skip Whisper on edges that are already verified quiet & aligned.
+        if hear is _DEFAULT_HEAR:
+            edges = [
+                (side, edge, centre)
+                for side, edge, centre in edges
+                if not _edge_is_acoustically_clean(Path(video_path), words, edge, side, centre)
+            ]
+        if not edges:
+            return False
         # When two recogniser instances are available and the clip's opening and closing edges
         # are far enough apart that they won't share one cached window, hear both concurrently.
         prefetched: Dict[str, Optional[List[Heard]]] = {}
