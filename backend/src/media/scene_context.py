@@ -145,6 +145,7 @@ class ContextAnalyzer:
         self.previous_flow: Optional[np.ndarray] = None
         self.histogram: Optional[np.ndarray] = None
         self._last_static_visual: Optional[tuple] = None
+        self._frame_count: int = 0
 
     @staticmethod
     def _text_components_and_lines(
@@ -196,7 +197,8 @@ class ContextAnalyzer:
                 ly1 = (ys[let_idxs] + chs[let_idxs]).tolist()
                 letters.extend(zip(lx0, ly0, lx1, ly1))
         letters.sort()
-        parent = list(range(len(letters)))
+        n_letters = len(letters)
+        parent = list(range(n_letters))
 
         def root(i: int) -> int:
             while parent[i] != i:
@@ -204,14 +206,20 @@ class ContextAnalyzer:
                 i = parent[i]
             return i
 
-        for i, (x0, y0, x1, y1) in enumerate(letters):
+        for i in range(n_letters):
+            x0, y0, x1, y1 = letters[i]
             ch = y1 - y0
-            for j in range(i + 1, len(letters)):
+            max_u0 = x1 + ch * 1.2
+            min_other = 0.6 * ch
+            max_other = ch / 0.6
+            y_sum = y0 + y1
+            y_tol = ch * 0.6
+            for j in range(i + 1, n_letters):
                 u0, v0, u1, v1 = letters[j]
-                if u0 - x1 > ch * 1.2:
+                if u0 > max_u0:
                     break
                 other = v1 - v0
-                if 0.6 * ch <= other <= ch / 0.6 and abs((v0 + v1) - (y0 + y1)) <= ch * 0.6:
+                if min_other <= other <= max_other and abs((v0 + v1) - y_sum) <= y_tol:
                     parent[root(j)] = root(i)
         groups: dict[int, list[tuple[int, int, int, int]]] = {}
         for i, box in enumerate(letters):
@@ -275,7 +283,8 @@ class ContextAnalyzer:
                 if 4 <= ch <= h * 0.075 and cw <= ch * 3 and 0.15 <= area / (cw * ch) <= 0.9:
                     letters.append((int(x), int(y), int(x + cw), int(y + ch)))
         letters.sort()
-        parent = list(range(len(letters)))
+        n_letters = len(letters)
+        parent = list(range(n_letters))
 
         def root(i: int) -> int:
             while parent[i] != i:
@@ -283,14 +292,20 @@ class ContextAnalyzer:
                 i = parent[i]
             return i
 
-        for i, (x0, y0, x1, y1) in enumerate(letters):
+        for i in range(n_letters):
+            x0, y0, x1, y1 = letters[i]
             ch = y1 - y0
-            for j in range(i + 1, len(letters)):
+            max_u0 = x1 + ch * 1.2
+            min_other = 0.6 * ch
+            max_other = ch / 0.6
+            y_sum = y0 + y1
+            y_tol = ch * 0.6
+            for j in range(i + 1, n_letters):
                 u0, v0, u1, v1 = letters[j]
-                if u0 - x1 > ch * 1.2:
+                if u0 > max_u0:
                     break
                 other = v1 - v0
-                if 0.6 * ch <= other <= ch / 0.6 and abs((v0 + v1) - (y0 + y1)) <= ch * 0.6:
+                if min_other <= other <= max_other and abs((v0 + v1) - y_sum) <= y_tol:
                     parent[root(j)] = root(i)
         groups: dict[int, list[tuple[int, int, int, int]]] = {}
         for i, box in enumerate(letters):
@@ -393,9 +408,25 @@ class ContextAnalyzer:
             return 0.5
         canny = cv2.Canny(gray, 50, 150) if edges is None else edges
         edge_cols = (canny > 0).sum(axis=0).astype(np.float32)
-        hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (0, 0), 2), cv2.COLOR_BGR2HSV).astype(np.float32)
-        colour = hsv[..., 1] * hsv[..., 2] / 255.0
-        colour = np.maximum(colour - float(np.median(colour)), 0).sum(axis=0)
+        if w >= 320:
+            # Compute blurred HSV saturation/value at half resolution (~4x fewer pixels)
+            # and linearly project column scores back to full width.
+            half_w = max(2, w // 2)
+            half_h = max(2, frame.shape[0] // 2)
+            small_bgr = cv2.resize(frame, (half_w, half_h), interpolation=cv2.INTER_AREA)
+            hsv = cv2.cvtColor(cv2.GaussianBlur(small_bgr, (0, 0), 1.0), cv2.COLOR_BGR2HSV).astype(np.float32)
+            colour_small = hsv[..., 1] * hsv[..., 2] / 255.0
+            colour_med = float(np.median(colour_small[::2, ::2]))
+            colour_cols_small = np.maximum(colour_small - colour_med, 0).sum(axis=0)
+            colour = np.interp(
+                np.linspace(0, half_w - 1, w),
+                np.arange(half_w),
+                colour_cols_small,
+            ).astype(np.float32)
+        else:
+            hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (0, 0), 2), cv2.COLOR_BGR2HSV).astype(np.float32)
+            colour = hsv[..., 1] * hsv[..., 2] / 255.0
+            colour = np.maximum(colour - float(np.median(colour)), 0).sum(axis=0)
         score = edge_cols / max(float(edge_cols.mean()), 1e-6) + colour / max(float(colour.mean()), 1e-6)
         score *= 1 - FOCUS_CENTRE_BIAS * np.abs(np.arange(w) - (w - 1) / 2) / (w / 2)
         sums = np.convolve(score, np.ones(window, dtype=np.float32), "valid")
@@ -433,7 +464,12 @@ class ContextAnalyzer:
         flow_left = int(round(left * (fw_flow / float(w))))
         flow_right = int(round(right * (fw_flow / float(w))))
 
-        hist = cv2.calcHist([frame], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3)
+        hist_img = (
+            cv2.resize(frame, (120, 68), interpolation=cv2.INTER_AREA)
+            if w > 160
+            else frame
+        )
+        hist = cv2.calcHist([hist_img], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3)
         cv2.normalize(hist, hist)
         motion = outside = spread = camera = 0.0
         quadrants = ()
@@ -454,7 +490,7 @@ class ContextAnalyzer:
                 cut = delta > 24 and hist_distance > 0.55
                 min_dist = max(4, int(round(10 * flow_scale)))
                 points = cv2.goodFeaturesToTrack(
-                    prev_flow, maxCorners=120, qualityLevel=0.02, minDistance=min_dist
+                    prev_flow, maxCorners=60, qualityLevel=0.02, minDistance=min_dist
                 )
                 transform = None
                 if not cut and points is not None and len(points) >= 12:
@@ -516,7 +552,15 @@ class ContextAnalyzer:
                 ContextAnalyzer._text_components is _DEFAULT_TEXT_COMPONENTS
                 and ContextAnalyzer._text_lines is _DEFAULT_TEXT_LINES
             )
-            if near_static and default_text and self._last_static_visual is not None:
+            frame_idx = self._frame_count
+            self._frame_count += 1
+            calm_odd = (
+                not cut
+                and frame_idx % 2 == 1
+                and delta < 6.0
+                and self._last_static_visual is not None
+            )
+            if (near_static or calm_odd) and default_text and self._last_static_visual is not None:
                 components, lines, block, focus, detail_left, detail_right = self._last_static_visual
             else:
                 if default_text:
@@ -525,7 +569,11 @@ class ContextAnalyzer:
                     components = self._text_components(gray)
                     lines = self._text_lines(gray)
                 canny_edges = cv2.Canny(gray, 50, 150)
-                focus = self._focus_center(frame, gray, crop_width, edges=canny_edges)
+                focus = (
+                    0.5
+                    if area >= 0.008 and frame_idx > 0
+                    else self._focus_center(frame, gray, crop_width, edges=canny_edges)
+                )
                 block = self._text_block(lines, w)
                 detail_left, detail_right = self._detail_span(gray, edges=canny_edges)
                 self._last_static_visual = (components, lines, block, focus, detail_left, detail_right)

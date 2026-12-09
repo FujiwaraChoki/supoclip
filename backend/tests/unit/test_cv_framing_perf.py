@@ -190,3 +190,66 @@ def test_clip_frame_pack_evicts_over_budget():
         frame_pack._cache_store((f"fake_{i}", 1, 1, 3000, 480, 0, None, None, None), pack)
     assert len(frame_pack._CACHE) <= frame_pack.MAX_CACHE_ENTRIES
     frame_pack.clear_frame_pack_cache()
+
+
+@needs_ffmpeg
+def test_detect_letterbox_reuses_clip_frame_pack_and_detects_bars(tmp_path):
+    video = tmp_path / "letterboxed.mp4"
+    res = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i",
+            "testsrc2=size=640x240:rate=24:duration=4,pad=640:360:0:60:black",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            str(video),
+        ],
+        capture_output=True,
+        timeout=60,
+    )
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")
+    frame_pack.clear_frame_pack_cache()
+
+    bars = letterbox.detect_letterbox(video, 640, 360, clip_start=0.0, clip_duration=4.0)
+    assert bars is not None
+    top, bottom = bars
+    assert 50 <= top <= 72 and 50 <= bottom <= 72
+    # The ClipFramePack populated by detect_letterbox is now warm for downstream stages.
+    pack = frame_pack.get_clip_frame_pack(video, clip_start=0.0, clip_duration=4.0, create=False)
+    assert pack is not None and pack.count >= 10
+
+
+@needs_ffmpeg
+def test_look_cuts_on_real_cuts_uses_local_windows_for_sparse_candidates(tmp_path, monkeypatch):
+    video = tmp_path / "cut_clip.mp4"
+    res = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=red:s=320x180:r=24:d=5",
+            "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=24:d=5",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map", "[v]",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            str(video),
+        ],
+        capture_output=True,
+        timeout=60,
+    )
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")
+    interview_layout._FC_CACHE.clear()
+
+    seen_durations: list[float] = []
+    real_fc = interview_layout.frame_changes
+
+    def spy_fc(path, *, clip_start=0.0, clip_duration=None, **kwargs):
+        seen_durations.append(float(clip_duration or 0.0))
+        return real_fc(path, clip_start=clip_start, clip_duration=clip_duration, **kwargs)
+
+    monkeypatch.setattr(interview_layout, "frame_changes", spy_fc)
+    monkeypatch.setattr(interview_layout, "_DEFAULT_FRAME_CHANGES", spy_fc)
+
+    confirmed = reframing._look_cuts_on_real_cuts(
+        video, [5.1], 10.0, clip_start=0.0, clip_duration=10.0
+    )
+    assert confirmed == [5.1]
+    assert seen_durations and all(d < 3.0 for d in seen_durations)
+

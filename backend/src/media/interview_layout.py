@@ -1598,12 +1598,10 @@ def frame_changes(
                 "-threads", str(resolve_ffmpeg_threads()),
                 "-f", "rawvideo", "-",
             ]
-        with tempfile.NamedTemporaryFile(suffix=".log") as log:
-            with open(log.name, "wb") as errors:
-                proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=errors, timeout=300)
-            if proc.returncode != 0:
-                raise RuntimeError("cut probe decode failed")
-            times = [float(m) for m in re.findall(rb"pts_time:\s*(-?[\d.]+)", Path(log.name).read_bytes())]
+        proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        if proc.returncode != 0:
+            raise RuntimeError("cut probe decode failed")
+        times = [float(m) for m in re.findall(rb"pts_time:\s*(-?[\d.]+)", proc.stderr)]
         size = CUT_PROBE_W * CUT_PROBE_H
         count = min(len(times), len(proc.stdout) // size)
         frames = np.frombuffer(proc.stdout[: count * size], np.uint8).reshape(count, size).copy()
@@ -1622,6 +1620,9 @@ def frame_changes(
                 ev = _FC_INFLIGHT.pop(cache_key, None)
                 if ev is not None:
                     ev.set()
+
+
+_DEFAULT_FRAME_CHANGES = frame_changes
 
 
 def precise_cuts(

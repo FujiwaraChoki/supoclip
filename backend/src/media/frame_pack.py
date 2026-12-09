@@ -45,12 +45,12 @@ def resolve_analysis_decode_threads() -> int:
         except ValueError:
             pass
     cpus = os.cpu_count() or 4
-    return min(4, max(2, cpus // 8))
+    return min(8, max(2, cpus // 4))
 
 
 def fast_decode_input_args() -> List[str]:
-    """Input-side ffmpeg flags for analysis decodes (bit-exact: only the decoder thread count changes)."""
-    return ["-threads", str(resolve_analysis_decode_threads())]
+    """Fast analysis-only input-side ffmpeg flags (never affects final render quality)."""
+    return ["-threads", str(resolve_analysis_decode_threads()), "-flags2", "fast", "-skip_loop_filter", "all"]
 
 
 def _file_sig(path: Path) -> Optional[Tuple[str, int, int]]:
@@ -259,7 +259,7 @@ def _decode_pack(
         if est_frames * frame_bytes > MAX_SINGLE_PACK_BYTES:
             return None
 
-    vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=bilinear"
+    vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
     decode_args = fast_decode_input_args()
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(
