@@ -535,7 +535,7 @@ def probe_eye_ratios(
 ) -> Optional[List[Optional[Tuple[float, float]]]]:
     """``eye_ratios`` of a stretch of the clip, from a few of its frames. None when they cannot be read."""
     from .face_detection import open_yunet_detector
-    from .frame_pack import fast_decode_input_args
+    from .frame_pack import fast_decode_input_args, lookup_cached_frames_in_range
 
     span = end - start
     if span <= 0 or width < 2 or height < 2:
@@ -543,23 +543,31 @@ def probe_eye_ratios(
     detector = open_yunet_detector()
     if detector is None:
         return None
+    # Reuse warm ClipFramePack frames in RAM when faces are large enough for 480w landmarks
+    # (>=6% of frame width), avoiding a redundant full-span 960w ffmpeg decode.
+    frames: Optional[np.ndarray] = None
     probe_w = int(round_to_even(min(FACING_PROBE_WIDTH, width)))
-    probe_h = int(round_to_even(height * probe_w / width))
-    command = [
-        "ffmpeg", "-v", "error", "-an", "-sn", *fast_decode_input_args(),
-        "-ss", f"{start:.3f}", "-t", f"{span:.3f}", "-i", str(input_path),
-        "-vf", f"fps={FACING_PROBE_FRAMES / span:.4f},scale={probe_w}:{probe_h}",
-        "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-    ]
-    try:
-        result = subprocess.run(command, capture_output=True, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    size = probe_w * probe_h * 3
-    count = len(result.stdout) // size if result.returncode == 0 else 0
-    if count < 1:
-        return None
-    frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, probe_h, probe_w, 3)
+    if Path(input_path).is_file() and (not boxes or min(b[2] for b in boxes) >= width * 0.06):
+        cached = lookup_cached_frames_in_range(input_path, start, end, FACING_PROBE_FRAMES)
+        if cached is not None:
+            frames, probe_w = cached
+    if frames is None:
+        probe_h = int(round_to_even(height * probe_w / width))
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn", *fast_decode_input_args(duration_hint=span),
+            "-ss", f"{start:.3f}", "-t", f"{span:.3f}", "-i", str(input_path),
+            "-vf", f"fps={FACING_PROBE_FRAMES / span:.4f},scale={probe_w}:{probe_h}:flags=fast_bilinear",
+            "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+        ]
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        size = probe_w * probe_h * 3
+        count = len(result.stdout) // size if result.returncode == 0 else 0
+        if count < 1:
+            return None
+        frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, probe_h, probe_w, 3)
     try:
         detections = [detector.detect(frame, landmarks=True) for frame in frames]
     except Exception as exc:  # noqa: BLE001 - an unknown answer keeps the two-shot as it was
@@ -1537,12 +1545,13 @@ def frame_changes(
     One tiny full-rate decode (cached per clip slice across cut checks);
     ``precise_cuts`` reads the edits from it.
     """
+    import unittest.mock
     from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
     from .frame_pack import fast_decode_input_args
 
     cache_key = (
         _frame_changes_cache_key(input_path, clip_start, clip_duration, keep_ranges, output_offsets)
-        if subprocess.run is _DEFAULT_SUBPROCESS_RUN
+        if not isinstance(subprocess.run, unittest.mock.NonCallableMock)
         else None
     )
     if cache_key is not None:
@@ -1559,8 +1568,8 @@ def frame_changes(
             wait_ev.wait(timeout=120.0)
 
     try:
-        vf_base = f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=area,format=gray,showinfo"
-        decode_args = fast_decode_input_args()
+        vf_base = f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=fast_bilinear,format=gray,showinfo"
+        decode_args = fast_decode_input_args(duration_hint=clip_duration)
         if keep_ranges and len(keep_ranges) >= 2:
             in_args, flt_args = build_analysis_range_args(
                 input_path,
@@ -1692,7 +1701,11 @@ def dense_face_samples(
     elif clip_duration is not None:
         kwargs["clip_start"] = clip_start
         kwargs["clip_duration"] = clip_duration
-    return list(analyze_vertical_clip(input_path, sample_fps=DENSE_FPS, analyze_context=False, **kwargs)[2])
+    return list(
+        analyze_vertical_clip(
+            input_path, sample_fps=DENSE_FPS, proc_width=320, analyze_context=False, **kwargs
+        )[2]
+    )
 
 
 def _on_exact_cuts(

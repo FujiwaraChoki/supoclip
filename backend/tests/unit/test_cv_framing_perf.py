@@ -253,3 +253,23 @@ def test_look_cuts_on_real_cuts_uses_local_windows_for_sparse_candidates(tmp_pat
     assert confirmed == [5.1]
     assert seen_durations and all(d < 3.0 for d in seen_durations)
 
+
+@needs_ffmpeg
+def test_frame_pack_lookup_helpers_and_short_slice_thread_cap(tmp_path):
+    video = tmp_path / "lookup.mp4"
+    _make_sample_video(video, duration=4.0)
+    frame_pack.clear_frame_pack_cache()
+
+    pack = frame_pack.get_clip_frame_pack(video, clip_start=0.0, clip_duration=4.0)
+    assert pack is not None
+    fr = frame_pack.lookup_cached_frame_at(video, 1.5)
+    assert fr is not None and fr.shape[:2] == (pack.height, pack.width)
+    ranged = frame_pack.lookup_cached_frames_in_range(video, 0.5, 3.5, 4)
+    assert ranged is not None
+    arr, pw = ranged
+    assert len(arr) == 4 and pw == pack.width
+    # Short probes (<=3s) cap decoder threads to 2 to avoid thread-pool startup overhead.
+    short_args = frame_pack.fast_decode_input_args(duration_hint=1.4)
+    assert short_args[:2] == ["-threads", "2"]
+
+

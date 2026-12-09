@@ -557,7 +557,7 @@ class ContextAnalyzer:
             calm_odd = (
                 not cut
                 and frame_idx % 2 == 1
-                and delta < 6.0
+                and delta < 14.0
                 and self._last_static_visual is not None
             )
             if (near_static or calm_odd) and default_text and self._last_static_visual is not None:

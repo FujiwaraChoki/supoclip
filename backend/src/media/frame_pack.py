@@ -45,12 +45,16 @@ def resolve_analysis_decode_threads() -> int:
         except ValueError:
             pass
     cpus = os.cpu_count() or 4
-    return min(8, max(2, cpus // 4))
+    return min(4, max(2, cpus // 4))
 
 
-def fast_decode_input_args() -> List[str]:
-    """Fast analysis-only input-side ffmpeg flags (never affects final render quality)."""
-    return ["-threads", str(resolve_analysis_decode_threads()), "-flags2", "fast", "-skip_loop_filter", "all"]
+def fast_decode_input_args(duration_hint: Optional[float] = None) -> List[str]:
+    """Fast analysis-only input-side ffmpeg flags (never affects final render quality).
+
+    Short slices (<=3s) cap decoder threads to 2 so thread-pool startup never exceeds decode time.
+    """
+    threads = 2 if (duration_hint is not None and duration_hint <= 3.0) else resolve_analysis_decode_threads()
+    return ["-threads", str(threads), "-flags2", "fast", "-skip_loop_filter", "all"]
 
 
 def _file_sig(path: Path) -> Optional[Tuple[str, int, int]]:
@@ -260,7 +264,7 @@ def _decode_pack(
             return None
 
     vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
-    decode_args = fast_decode_input_args()
+    decode_args = fast_decode_input_args(duration_hint=clip_duration)
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(
             input_path,
@@ -409,3 +413,73 @@ def get_clip_frame_pack(
             ev = _INFLIGHT.pop(key, None)
             if ev is not None:
                 ev.set()
+
+
+def _source_time_to_clip_time(
+    key: tuple, source_seconds: float, pack: ClipFramePack,
+) -> Optional[float]:
+    """Map a source timestamp into a cached pack's clip timeline, or None if uncovered."""
+    _sig, _fps_ms, _pw, start_ms, dur_ms, ranges_key, offsets_key = key
+    if ranges_key:
+        cursor = 0.0
+        for idx, (r0_ms, r1_ms) in enumerate(ranges_key):
+            r0, r1 = r0_ms / 1000.0, r1_ms / 1000.0
+            off = (offsets_key[idx] / 1000.0) if (offsets_key and idx < len(offsets_key)) else cursor
+            if r0 - 0.15 <= source_seconds <= r1 + 0.15:
+                return max(0.0, off + max(0.0, min(r1 - r0, source_seconds - r0)))
+            cursor = off + max(0.0, r1 - r0)
+        return None
+    s0 = start_ms / 1000.0
+    span = (dur_ms / 1000.0) if dur_ms is not None else (pack.count / max(pack.fps, 1e-6))
+    if s0 - 0.15 <= source_seconds <= s0 + span + 0.15:
+        return max(0.0, source_seconds - s0)
+    return None
+
+
+def lookup_cached_frame_at(
+    input_path: Path, source_seconds: float, max_delta: float = 0.40,
+) -> Optional[np.ndarray]:
+    """Return a cached BGR frame near ``source_seconds`` from any warm pack of ``input_path``, or None."""
+    sig = _file_sig(input_path)
+    if sig is None:
+        return None
+    with _LOCK:
+        items = list(_CACHE.items())
+    best_frame: Optional[np.ndarray] = None
+    best_err = max_delta + 1e-6
+    for key, pack in reversed(items):
+        if key[0] != sig or pack.count == 0 or pack.fps <= 0:
+            continue
+        clip_t = _source_time_to_clip_time(key, source_seconds, pack)
+        if clip_t is None:
+            continue
+        idx = max(0, min(pack.count - 1, int(round(clip_t * pack.fps - 0.5))))
+        err = abs((idx + 0.5) / pack.fps - clip_t)
+        if err < best_err:
+            best_err = err
+            best_frame = pack.frames[idx]
+    return best_frame
+
+
+def lookup_cached_frames_in_range(
+    input_path: Path, src_start: float, src_end: float, count: int,
+) -> Optional[Tuple[np.ndarray, int]]:
+    """Return ``(frames_bgr, pack_width)`` spanning ``[src_start, src_end]`` from a warm pack, or None."""
+    if src_end <= src_start or count <= 0:
+        return None
+    sig = _file_sig(input_path)
+    if sig is None:
+        return None
+    with _LOCK:
+        items = list(_CACHE.items())
+    for key, pack in reversed(items):
+        if key[0] != sig or pack.count < 2 or pack.fps <= 0:
+            continue
+        c0 = _source_time_to_clip_time(key, src_start, pack)
+        c1 = _source_time_to_clip_time(key, src_end, pack)
+        if c0 is None or c1 is None or c1 <= c0:
+            continue
+        sliced = pack.slice_bgr(c0, c1, count)
+        if len(sliced) >= min(2, count):
+            return sliced, pack.width
+    return None

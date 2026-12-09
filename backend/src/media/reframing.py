@@ -1007,7 +1007,11 @@ def analyze_vertical_clip(
         keep_ranges=keep_ranges,
         output_offsets=output_offsets,
     )
-    use_pack = subprocess.Popen is _DEFAULT_POPEN and Path(input_path).is_file()
+    use_pack = (
+        isinstance(subprocess.Popen, type)
+        and issubclass(subprocess.Popen, _DEFAULT_POPEN)
+        and Path(input_path).is_file()
+    )
     # The same slice analyzed again (a re-plan, the gaming or reaction passes) reads the frames decoded
     # the first time; otherwise the decode streams into the analysis as before and is kept for the
     # stages after this one (call split, inner picture).
@@ -1028,7 +1032,7 @@ def analyze_vertical_clip(
         frame_bytes = proc_w * proc_h * 3
 
         vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
-        decode_args = fast_decode_input_args()
+        decode_args = fast_decode_input_args(duration_hint=clip_duration)
         if keep_ranges and len(keep_ranges) >= 2:
             in_args, flt_args = build_analysis_range_args(
                 input_path, keep_ranges, vf_base, output_offsets
@@ -1117,12 +1121,16 @@ def analyze_vertical_clip(
                 max_diff = int(delta_arr.max())
                 diffs.append((t, mean_diff))
                 # A frame identical to the last one (a held slide, a frozen picture) has the same faces.
-                # On calm odd frames (low motion, no scene cut), reuse the previous frame's face boxes
-                # to halve YuNet compute while keeping instant 3 fps responsiveness on cuts and fast motion.
-                if prev_boxes is not None and (
-                    max_diff < 6
-                    or (default_detector and idx % 2 == 1 and mean_diff < 5.0 and max_diff < 36)
-                ):
+                # Within a continuous shot (below scene-cut threshold), stride YuNet on odd frames to
+                # halve face-detection cost while reacting instantaneously on cuts and large moves.
+                stride_reuse = (
+                    default_detector
+                    and (
+                        (sample_fps <= 3.5 and idx % 2 == 1 and mean_diff < 14.0)
+                        or (sample_fps > 3.5 and idx % 2 == 1 and mean_diff < 4.5 and max_diff < 32)
+                    )
+                )
+                if prev_boxes is not None and (max_diff < 6 or stride_reuse):
                     reuse_faces = True
             prev_small = small
             thumbs.append(small)
