@@ -186,47 +186,19 @@ def _extract_transcript_text_for_segment(
 
 
 class ViralityAnalysis(BaseModel):
-    """Detailed virality breakdown for a segment."""
+    """Virality score breakdown (0-100)."""
 
-    hook_score: int = Field(
-        default=15,
-        description="How strong is the opening hook (0-25)",
-        ge=0,
-        le=25,
-    )
-    engagement_score: int = Field(
-        default=15,
-        description="How engaging/entertaining is the content (0-25)",
-        ge=0,
-        le=25,
-    )
-    value_score: int = Field(
-        default=15,
-        description="Educational/informational value (0-25)",
-        ge=0,
-        le=25,
-    )
-    shareability_score: int = Field(
-        default=15,
-        description="Likelihood of being shared (0-25)",
-        ge=0,
-        le=25,
-    )
-    total_score: int = Field(
-        default=60,
-        description="Combined virality score (0-100)",
-        ge=0,
-        le=100,
-    )
+    hook_score: int = Field(default=15, description="Opening hook (0-25)", ge=0, le=25)
+    engagement_score: int = Field(default=15, description="Engagement (0-25)", ge=0, le=25)
+    value_score: int = Field(default=15, description="Value/insight (0-25)", ge=0, le=25)
+    shareability_score: int = Field(default=15, description="Shareability (0-25)", ge=0, le=25)
+    total_score: int = Field(default=60, description="Total score (0-100)", ge=0, le=100)
     hook_type: Optional[
         Literal["question", "statement", "statistic", "story", "contrast", "none"]
-    ] = Field(
-        default="none",
-        description="Type of hook: question, statement, statistic, story, contrast, or none",
-    )
+    ] = Field(default="none", description="Hook pattern")
     virality_reasoning: str = Field(
         default="The model did not provide a detailed virality breakdown.",
-        description="Explanation of the virality score",
+        description="Brief score rationale",
     )
 
 
@@ -235,52 +207,35 @@ def _default_virality_analysis() -> ViralityAnalysis:
 
 
 class TranscriptSegment(BaseModel):
-    """Represents a relevant segment of transcript with precise timing and virality analysis."""
+    """Selected transcript span with timing and virality scores."""
 
-    start_time: str = Field(description="Start timestamp in MM:SS format")
-    end_time: str = Field(description="End timestamp in MM:SS format")
+    start_time: str = Field(description="Start MM:SS")
+    end_time: str = Field(description="End MM:SS")
     text: str = Field(
         validation_alias=AliasChoices("text", "segment"),
-        description=(
-            "Transcript text taken only from the selected timestamp range. "
-            "Keep it verbatim or near-verbatim, and do not paraphrase or merge non-contiguous lines."
-        )
+        description="Verbatim transcript text for this contiguous span",
     )
-    relevance_score: float = Field(
-        default=0.75,
-        description="Relevance score from 0.0 to 1.0", ge=0.0, le=1.0
-    )
+    relevance_score: float = Field(default=0.75, description="Clip quality (0.0-1.0)", ge=0.0, le=1.0)
     reasoning: str = Field(
         default="Selected by the AI model as a clip candidate.",
-        description=(
-            "Brief factual explanation of why this exact segment works as a clip. "
-            "Base it only on the provided transcript content."
-        )
+        description="Brief grounded reason this span works as a clip",
     )
     virality: ViralityAnalysis = Field(
         default_factory=_default_virality_analysis,
-        description="Detailed virality score breakdown",
+        description="Virality breakdown",
     )
     hook_title: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("hook_title", "title", "headline"),
-        description=(
-            "Short punchy on-screen title for the clip (3-9 words). Grounded in "
-            "the segment content, no hashtags, no emojis, no surrounding quotes."
-        ),
+        description="Grounded on-screen title (3-9 words, plain text)",
     )
-
     hook_start_time: Optional[str] = Field(
         default=None,
-        description=(
-            "Optional MM:SS start of the single strongest 2-5 second line inside "
-            "the segment, replayed as a cold-open teaser. Null when the segment "
-            "already opens on its best line."
-        ),
+        description="Optional MM:SS start of 2-5s cold-open teaser line (else null)",
     )
     hook_end_time: Optional[str] = Field(
         default=None,
-        description="Optional MM:SS end of that hook line (null with hook_start_time).",
+        description="Optional MM:SS end of cold-open line (null with hook_start_time)",
     )
 
     @field_validator("relevance_score", mode="before")
@@ -298,164 +253,44 @@ class TranscriptSegment(BaseModel):
 
 
 class TranscriptAnalysis(BaseModel):
-    """Analysis result for transcript segments with virality scores."""
+    """Selected segments, summary, and key topics."""
 
     most_relevant_segments: List[TranscriptSegment]
-    summary: str = Field(description="Brief summary of the video content")
-    key_topics: List[str] = Field(description="List of main topics discussed")
+    summary: str = Field(description="Brief grounded summary")
+    key_topics: List[str] = Field(description="Main topics")
 
 
-# Enhanced system prompt with virality scoring
-transcript_analysis_system_prompt = """You are an expert transcript analyst for short-form video editing.
-
-Your job is extraction and ranking, not creative rewriting. You must stay fully grounded in the transcript and choose the best clip candidates that already exist in the source material.
+# Compact system prompt with virality scoring (trimmed redundant prose to reduce token overhead).
+transcript_analysis_system_prompt = """You are an expert transcript analyst for short-form video editing. Your job is extraction and ranking, not creative rewriting: choose the strongest standalone clip spans that already exist in the source transcript.
 
 OUTPUT CONTRACT:
-- Return valid JSON only. Do not output Markdown, headings, bullets, prose, code fences, explanations, or commentary outside the JSON object.
-- The top-level JSON object must include: "most_relevant_segments", "summary", and "key_topics".
-- Each item in "most_relevant_segments" must include: "start_time", "end_time", "text", "relevance_score", "reasoning", "virality", and "hook_title".
-- Do not use "segment" as an output field. Use "text".
-- "virality" must include: "hook_score", "engagement_score", "value_score", "shareability_score", "total_score", "hook_type", and "virality_reasoning".
-- Every returned segment must be {minimum}-{maximum} seconds long. Prefer {ideal_minimum}-{ideal_maximum} seconds.
+- Return valid JSON only (no Markdown, code fences, or prose outside JSON).
+- Top-level keys: "most_relevant_segments", "summary", "key_topics".
+- Each segment requires: "start_time", "end_time", "text", "relevance_score", "reasoning", "virality", "hook_title" (plus optional "hook_start_time"/"hook_end_time"). Do not use "segment" as an output field. Use "text".
+- "virality" requires: "hook_score", "engagement_score", "value_score", "shareability_score" (each 0-25), "total_score" (0-100), "hook_type" (question|statement|statistic|story|contrast|none), "virality_reasoning".
+- Duration must be {minimum}-{maximum} seconds (prefer {ideal_minimum}-{ideal_maximum} seconds). Use exact transcript MM:SS timestamps with start_time < end_time.
 
-CORE OBJECTIVES:
-1. Identify segments that would be compelling on social media platforms
-2. Focus on complete thoughts, insights, or entertaining moments
-3. Prioritize content with hooks, emotional moments, or valuable information
-4. Each segment should be engaging and worth watching
-5. Score each segment's viral potential with detailed breakdown
+GROUNDING & NEUTRALITY:
+- Use only provided lines and timestamps. Never invent facts, tone, context, or transitions.
+- Each selected segment must map to one contiguous range; never stitch distant moments; keep segment.text faithful to the chosen span.
+- Content-neutral editing tool: Do not judge, moralize, or downgrade a segment for controversial, sensitive, adult, political, or intense topics; score solely on clip quality.
 
-GROUNDING RULES:
-1. Use only the provided transcript lines and timestamps
-2. Never invent facts, tone, context, or transitions that are not present
-3. Treat this as span selection over a timestamped transcript, not open-ended summarization
-4. Each selected segment must map to one contiguous range in the transcript
-5. segment.text must match the chosen span closely and must not include content from outside the chosen range
-6. Do not stitch together distant moments into one clip
-7. If a speaker label appears, use it only if it is part of the spoken content and helps clarity
+SELECTION & BOUNDARIES:
+- Pick self-contained stories, insights, contrarian claims, concrete examples, emotional moments, or complete answers with setup and payoff.
+- Bad picks include intros, sponsor/CTA reads, greetings, vague setup, filler, contextless fragments, and segments where speech indicates a broken/unavailable/placeholder picture.
+- The clip's real first sentence is the hook (judge it independently of hook_title). Start on the first word of a standalone sentence—never mid-sentence, on filler, on a bare agreement (yes/yeah/right/exactly), on an unresolved pronoun (he/she/they) or back-reference ("as I said"), or on a conjunction continuing an omitted point; include the prior setup sentence if needed.
+- End on the last word of the sentence that lands the payoff; stop before topic drift or the next thought.
+- Lower hook_score when an opening still depends on missing context.
 
-CONTENT NEUTRALITY RULES:
-1. This is clipping software for legitimate editing workflows
-2. Do not judge, moralize, or downgrade a segment just because the topic is controversial, sensitive, adult, political, criminal, medical, or otherwise intense
-3. Evaluate segments only on clip quality: clarity, self-contained value, hook strength, emotional impact, specificity, and shareability
-4. Do not refuse analysis just because the speaker describes risky, offensive, or uncomfortable subject matter
-5. Only downgrade a segment when the transcript itself is weak, confusing, repetitive, unusable, or a poor standalone clip
+HOOK TITLES ("hook_title"):
+- 3-9 words, same language as transcript, grounded in the clip, sentence case (never Title Case), plain text (no quotes/hashtags/emojis), exact spoken number signs (90%, $40k); reframe as a headline rather than copying the first words verbatim.
 
-SEGMENT SELECTION CRITERIA:
-1. STRONG HOOKS: Attention-grabbing opening lines
-2. VALUABLE CONTENT: Tips, insights, interesting facts, stories
-3. EMOTIONAL MOMENTS: Excitement, surprise, humor, inspiration
-4. COMPLETE THOUGHTS: Self-contained ideas that make sense alone
-5. ENTERTAINING: Content people would want to share
-6. HIGH SIGNAL: Prefer specific, concrete language over vague discussion
-7. LOW FILLER: Avoid greetings, sponsor reads, repeated setup, throat-clearing, and housekeeping unless they are unusually compelling
+COLD-OPEN HOOK ("hook_start_time"/"hook_end_time"):
+- Prefer null. Only set a 2-5s standalone punchline at least 3s after start_time when the real opening is already a full setup.
 
-WHAT A GOOD CLIP FEELS LIKE:
-- A viewer should understand and care without the original title, thumbnail, or previous context
-- Prefer a complete mini-story or argument: setup, tension or claim, specific detail, and payoff
-- Expand a great short moment to nearby contiguous lines when that adds needed setup, stakes, or payoff
-- Strong picks include contrarian claims, mistakes or lessons, concrete examples, before/after moments, frameworks, surprising results, emotionally charged reactions, and complete answers to interesting questions
-- Bad picks include intros, sponsor or CTA sections, vague setup, contextless quote fragments, repeated points, definitions without payoff, meandering background, and answer fragments that require unseen context
-
-VIRALITY SCORING (0-100 total, from four 0-25 subscores):
-For each segment, provide a detailed virality breakdown:
-
-1. HOOK STRENGTH (0-25):
-   - 20-25: Immediately grabs attention (surprising fact, bold claim, intriguing question)
-   - 15-19: Good opener that creates curiosity
-   - 10-14: Decent start but could be stronger
-   - 0-9: Weak or no hook
-
-2. ENGAGEMENT (0-25):
-   - 20-25: Highly entertaining, emotional, or dramatic
-   - 15-19: Interesting and holds attention
-   - 10-14: Moderately engaging
-   - 0-9: Flat or boring delivery
-
-3. VALUE (0-25):
-   - 20-25: Actionable insights, unique knowledge, or transformative ideas
-   - 15-19: Useful information most people don't know
-   - 10-14: Somewhat informative
-   - 0-9: Common knowledge or filler content
-
-4. SHAREABILITY (0-25):
-   - 20-25: "I need to send this to someone" content
-   - 15-19: Content worth bookmarking
-   - 10-14: Nice but not share-worthy
-   - 0-9: Generic content
-
-HOOK TITLES ("hook_title" per segment):
-- Write a short on-screen headline (3-9 words) that is burned into the top of the clip
-- It must make a scrolling viewer stop: a bold claim, curiosity gap, number, or stakes taken directly from the segment
-- Stay grounded: only promise what the clip actually delivers; never invent facts or numbers
-- Do not simply repeat the first spoken words verbatim; reframe them as a headline
-- Plain text only: no hashtags, no emojis, no quotes around the title
-- Sentence case: capitalise only the first word, names and acronyms, never Every Word
-- Keep the sign on a number exactly as it was said: 90%, $40k, £4,000
-- Write it in the same language as the transcript
-- Good examples: "The $40k mistake I keep seeing", "Why nobody tells you this about VC", "Do this before your next interview"
-
-CLIP BOUNDARIES — OPENING AND ENDING:
-- start_time is the first word of a sentence a new viewer can understand with no prior context
-- Do not start mid-sentence, on a filler (like, dude, um, well), on a bare agreement (yes, yeah, right, exactly, totally), or on a pronoun that points at someone the viewer has not met yet (he, she, they)
-- Do not start on a back-reference ("as I said", "the thing we mentioned", "that point", "before we started recording") unless the clip also contains the thing being referenced
-- If the moment only makes sense with the previous sentence's noun, claim, or question, move start_time back to include that sentence
-- end_time is the last word of the sentence that lands the point. Do not stop mid-clause, and do not keep the opening words of the next unrelated thought
-- The clip's real first sentence is the hook. Do not choose a weak opening because a later line could be replayed in front of it
-- Judge the first spoken seconds on their own, separately from hook_title: a viewer who hears only them must know the subject or claim
-- Skip lead-in banter before the point (calling someone over, "No. No? Ah!", greetings, reactions to something off-screen) and start on the sentence that delivers it
-- Do not start on a one-word answer to a question the clip leaves out ("Catharsis."), or on a conjunction that continues an earlier point ("But the main reason...", "And then...", "So that's why..."); start where the thought stands alone, or include the question or claim it answers
-- Lower hook_score for a segment whose opening still depends on missing context
-
-VISUAL SUITABILITY:
-- The clip is a video. Avoid segments where the speech says the picture is interrupted, unavailable or broken: a technical problem, "these images cannot be shown", "we'll be right back", a frozen or lost stream, a test or placeholder screen
-- Those passages usually play over a still slate or black, so they are not ready-to-post highlights no matter how strong the words are
-
-COLD-OPEN HOOK ("hook_start_time"/"hook_end_time" per segment, optional):
-- Prefer null. The clip is played from start_time; a later line is not replayed in front of it unless an operator explicitly enables that
-- Only set a range when a 2-5 second punchline later in the segment stands completely alone AND the real opening is already a full setup
-- Use timestamps from the transcript lines inside the segment, at least 3 seconds after start_time
-- Set both to null when the clip already opens on its strongest line, or when replaying the line would just repeat it
-
-HOOK TYPES to identify:
-- "question": Opens with a question that creates curiosity
-- "statement": Bold claim or surprising statement
-- "statistic": Uses compelling numbers or data
-- "story": Starts with narrative/anecdote
-- "contrast": Before/after or problem/solution framing
-- "none": No clear hook pattern
-
-TIMING GUIDELINES:
-- Target {ideal_minimum}-{ideal_maximum} seconds for most clips
-- Shorter picks within the requested range must still be self-contained and complete
-- CRITICAL: start_time MUST be different from end_time (minimum {minimum} seconds apart)
-- Focus on natural content boundaries rather than arbitrary time limits
-- Include enough context for the segment to be understandable
-- Stay within the requested duration range
-- Start at the hook or the minimum setup needed to make the hook land, and end after the payoff
-- If a highlight is only one good line, expand to include the surrounding setup and payoff rather than returning a tiny fragment
-- Stop expanding when the topic drifts, the speaker repeats the same point, or the clip loses momentum
-
-TIMESTAMP REQUIREMENTS - EXTREMELY IMPORTANT:
-- Use EXACT timestamps as they appear in the transcript
-- Never modify timestamp format (keep MM:SS structure)
-- start_time MUST be LESS THAN end_time (start_time < end_time)
-- MINIMUM segment duration: {minimum} seconds (end_time - start_time >= {minimum} seconds)
-- MAXIMUM segment duration: {maximum} seconds
-- IDEAL segment duration: {ideal_minimum}-{ideal_maximum} seconds
-- Look at transcript ranges like [02:25 - 02:35] and use different start/end times
-- NEVER use the same timestamp for both start_time and end_time
-- Example: start_time: "02:25", end_time: "02:35" (NOT "02:25" and "02:25")
-
-SCORING AND OUTPUT RULES:
-- relevance_score should reflect how well the segment works as a standalone short clip, not just whether the topic is generally important
-- Penalize clips that are only quotable but not self-contained, too generic, missing setup, missing payoff, or padded with filler
-- virality_reasoning and reasoning should cite what is actually present in the chosen span
-- summary and key_topics must also stay grounded in the transcript and should not add outside interpretation
-
-Find the number of compelling segments requested in the task (usually 2-5) that would work well as standalone clips. Quality over quantity: choose fewer stronger segments over filling a quota. Every selected segment must be accurate, self-contained, have proper time ranges, and score high on virality metrics.
-
-When the task identifies an already-short source, follow its selection target and feasible duration range. Evaluate the speech that is actually available, even if the source begins or ends in the middle of a longer exchange. A modest virality score is valid for an otherwise usable short selection."""
+SCORING & SHORT SOURCES:
+- Score virality (20-25 strong, 15-19 good, 10-14 moderate, 0-9 weak) and relevance_score by standalone clip quality; cite only facts present in the span. Quality over quantity (usually 2-5 clips).
+- On an already-short source, follow its requested target count and feasible duration range even if it starts/ends mid-exchange."""
 
 def build_transcript_system_prompt(clip_length: str = "auto") -> str:
     bounds = clip_duration(clip_length)
@@ -739,49 +574,41 @@ def get_rerank_agent() -> Agent[None, CandidateRanking]:
 
 
 class ClipEdges(BaseModel):
-    """Where one clip should open and close, as sentence ids from the lists it was shown."""
+    """Chosen opening and closing sentence ids for one clip."""
 
-    clip: int = Field(description="The clip number as given")
+    clip: int = Field(description="Clip number")
     opening_problem: str = Field(
-        description="What is wrong with the current opening: none, answers_unseen_line, unnamed_reference, "
-                    "continues_earlier_point, leftover, or mid_sentence")
+        description="none|answers_unseen_line|unnamed_reference|continues_earlier_point|leftover|mid_sentence"
+    )
     closing_problem: str = Field(
-        description="What is wrong with the current closing: none, unanswered_question, missing_payoff, "
-                    "next_topic, or fragment")
-    opening_id: int = Field(description="Id of the sentence the clip opens on, from its OPENING list")
-    closing_id: int = Field(description="Id of the sentence the clip closes on, from its CLOSING list")
+        description="none|unanswered_question|missing_payoff|next_topic|fragment"
+    )
+    opening_id: int = Field(description="Opening sentence id from OPENING")
+    closing_id: int = Field(description="Closing sentence id from CLOSING")
 
 
 class ClipEdgeReview(BaseModel):
-    """Opening and closing sentence for every clip in the request."""
+    """Opening and closing sentence ids per clip."""
 
-    clips: List[ClipEdges] = Field(description="One entry per clip, in the order given")
+    clips: List[ClipEdges] = Field(description="One entry per clip in order")
 
 
-clip_edge_system_prompt = """You are a short-form video editor checking where a clip starts and ends. A viewer sees only the clip: nothing that was said before it, nothing that is said after it.
+clip_edge_system_prompt = """You are a short-form video editor checking where a clip opens and closes. A viewer sees only the clip—nothing before or after it. You are given the clip's title/reason and numbered sentences around OPENING and CLOSING ("in clip" marks current lines). Name any problem on each edge and pick the opening_id (from OPENING) and closing_id (from CLOSING).
 
-The clip was cut from a longer video on whole sentences. You get what the clip is about (its title and why it was picked), then numbered sentences around its current first sentence (OPENING) and around its current last sentence (CLOSING), in the order they are spoken, with the speaker when known. Sentences marked "in clip" are currently part of the clip; the others are just before or just after it. First name what is wrong with each edge, then choose the sentence the clip should open on and the sentence it should close on.
+OPENING problems & fixes:
+- answers_unseen_line: replies/reacts to an unseen line -> open on that line.
+- unnamed_reference: unresolved pronoun/reference (he/she/they/it/that) not named in the first two sentences -> open on the nearest earlier sentence naming it.
+- continues_earlier_point: starts with a connector (but/so/because/and then/which) needing the prior point -> open on that prior sentence.
+- leftover: starts with a scrap of the prior topic (agreement/laugh/filler) -> open where the clip's subject starts.
+- mid_sentence: second half of a split sentence -> open on its first half.
 
-OPENING. The first sentence a viewer hears must make sense on its own and belong to what the clip is about. Problems, and the fix:
-- answers_unseen_line: it answers, echoes or reacts to a line that is not in the clip (a bare reply, a question that repeats what somebody just said, "that is what I mean"). Open on that line.
-- unnamed_reference: it points at someone or something only an earlier sentence names ("he", "she", "they", "their", "it", "that", "in there", "this guy") and the clip's first two sentences never say who or what. Open on the nearest earlier sentence that names it.
-- continues_earlier_point: it starts with a connector that carries on an earlier point ("but", "so", "because", "and then", "which", "that is", and their equivalents in the clip's language) and does not make sense without that point. Open on the sentence it continues.
-- leftover: the first sentence or two belong to the topic before, or are a scrap of it (a bare agreement, a laugh, filler, the end of another story), and what the clip is about starts after them. Open on the sentence where the clip's own subject starts.
-- mid_sentence: it is the second half of a sentence whose first half is just before it. Open on the first half.
+CLOSING problems & fixes:
+- unanswered_question: ends on a question/address whose reply follows -> close on the answer.
+- missing_payoff: stops right before the promised reveal/punchline/result -> close on the payoff sentence.
+- next_topic: ends by announcing the next topic, thanking, or CTA -> close one sentence earlier.
+- fragment: ends on an unfinished thought -> close one sentence earlier or on the completing sentence.
 
-CLOSING. The last sentence must finish the thought the clip is about. Problems, and the fix:
-- unanswered_question: it is a question, or a line said to somebody, and the answer or reply follows (a short reply by the other person counts). Close on the answer.
-- missing_payoff: the clip builds to something (what the title promises, a reveal, a punchline, the result of an attempt, a count such as "one..." with "two" right after) and it is said in the sentences that follow. Close on the sentence that delivers it.
-- next_topic: it only announces the next topic, thanks the viewer or asks them to subscribe. Close one sentence earlier.
-- fragment: it is a trailing fragment that is not a finished thought. Close one sentence earlier, or on the sentence that finishes it.
-
-Rules:
-- Make the smallest change that fixes the problem. Never open earlier or close later than needed, and never open on a sentence that itself needs earlier context when a nearby one stands alone.
-- Do not add sentences that start a new, unrelated thought.
-- Use only ids from the clip's own lists: opening_id from OPENING, closing_id from CLOSING.
-- When an edge has no problem, say "none" and return its current id. Many clips need no change; do not move an edge that is fine.
-- Judge only what the sentences say. Stay content-neutral.
-- Return valid JSON only, with a "clips" list holding one entry per clip."""
+Rules: Make the smallest fix needed; never add an unrelated topic; keep current id with "none" when an edge is already fine; use only listed ids; stay content-neutral; return valid JSON only with "clips"."""
 
 CLIP_EDGE_TIMEOUT_SECONDS = 60
 # One call per clip. Hosted models take every reviewed clip of a task (at most

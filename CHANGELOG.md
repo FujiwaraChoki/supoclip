@@ -18,6 +18,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **Improved:** Project lists, task pages, shared links, and Clip Studio load and refresh faster while using a fraction of the network bandwidth. API responses now compress with Brotli or GZip, skip resending unchanged data via `ETag` / `304 Not Modified`, load clip metadata in parallel, and read only the columns needed for task listings. ([#658](https://github.com/FujiwaraChoki/supoclip/pull/658))
 - **Improved:** Custom and bundled caption fonts now stream with `ETag` / `304 Not Modified` caching instead of re-downloading on every reload, and Clip Studio asset lists, social publishing status, live sessions, and billing summaries skip resending unchanged data. ([#664](https://github.com/FujiwaraChoki/supoclip/pull/664))
 - **Improved:** Task pages load faster and stay responsive while clips are rendering by reusing clips from the main task response, pausing background polling while live updates are streaming or tabs are hidden, deferring restyle and publish metadata until opened, and avoiding full clip-grid re-renders on progress ticks. ([#665](https://github.com/FujiwaraChoki/supoclip/pull/665))
+- **Improved:** AI clip selection and multi-clip rendering finish faster: highlight analysis and edge-review system prompts are now 2–3.5× smaller without changing selection rules, and high-core workers automatically render up to 8 clips at once so typical batches finish in a single wave. ([#671](https://github.com/FujiwaraChoki/supoclip/pull/671))
 
 ## 2026-12-08
 
