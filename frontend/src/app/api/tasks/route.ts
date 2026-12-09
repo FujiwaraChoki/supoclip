@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { createProxyResponse, fetchBackend } from "@/server/backend-api";
+import { conditionalRequestHeaders, createProxyResponse, fetchBackend } from "@/server/backend-api";
 import { getServerSession } from "@/server/session";
 
 const PAGING_PARAMS = ["limit", "offset"] as const;
@@ -20,9 +20,11 @@ export async function GET(request: Request) {
   }
   const query = paging.toString();
 
+  const conditionalHeaders = conditionalRequestHeaders(request);
   const upstream = await fetchBackend(query ? `/tasks/?${query}` : "/tasks/", {
     method: "GET",
     userId: session.user.id,
+    ...(Object.keys(conditionalHeaders).length > 0 ? { extraHeaders: conditionalHeaders } : {}),
     cache: "no-store",
   });
 

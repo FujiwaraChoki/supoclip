@@ -779,21 +779,44 @@ class TaskRepository:
         )
         try:
             async with db.begin_nested():
+                # Project only list-view columns (avoid pulling large JSONB columns
+                # like source_metadata, workflow_plan, preview, edit_style, and
+                # stage_timings_json for up to 50 rows) and aggregate clip stats in
+                # one lateral pass instead of 3 correlated subqueries per row.
                 # Series, recap and trailer covers are the first output (Part 1),
                 # not the best-scored one: they have no scores.
                 result = await db.execute(
                     text(f"""
-                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
-                               u.name as created_by_name,
-                               (SELECT COUNT(*) FROM generated_clips WHERE task_id = t.id) as clips_count,
-                               (SELECT MAX(virality_score) FROM generated_clips WHERE task_id = t.id) as top_virality_score,
-                               (SELECT id FROM generated_clips WHERE task_id = t.id
-                                ORDER BY CASE WHEN t.workflow IN ('series', 'recap', 'trailer') THEN clip_order END ASC NULLS LAST,
-                                         virality_score DESC NULLS LAST, clip_order ASC
-                                LIMIT 1) as cover_clip_id
+                        SELECT t.id, t.user_id, t.team_id, t.source_id, t.status,
+                               t.processing_mode, t.completion_notification_sent_at,
+                               t.workflow,
+                               t.workflow_plan->>'title' AS workflow_title,
+                               CASE
+                                   WHEN jsonb_typeof(t.workflow_plan->'parts') = 'array'
+                                   THEN NULLIF(jsonb_array_length(t.workflow_plan->'parts'), 0)
+                                   ELSE NULL
+                               END AS part_count,
+                               t.created_at, t.updated_at,
+                               s.title AS source_title, s.type AS source_type, s.url AS source_url,
+                               u.name AS created_by_name,
+                               COALESCE(clip_stats.clips_count, 0) AS clips_count,
+                               clip_stats.top_virality_score,
+                               clip_stats.cover_clip_id
                         FROM tasks t
                         LEFT JOIN sources s ON t.source_id = s.id
                         LEFT JOIN users u ON t.user_id = u.id
+                        LEFT JOIN LATERAL (
+                            SELECT COUNT(*) AS clips_count,
+                                   MAX(gc.virality_score) AS top_virality_score,
+                                   (ARRAY_AGG(
+                                       gc.id
+                                       ORDER BY CASE WHEN t.workflow IN ('series', 'recap', 'trailer') THEN gc.clip_order END ASC NULLS LAST,
+                                                gc.virality_score DESC NULLS LAST,
+                                                gc.clip_order ASC
+                                   ))[1] AS cover_clip_id
+                            FROM generated_clips gc
+                            WHERE gc.task_id = t.id
+                        ) clip_stats ON TRUE
                         WHERE {where_clause}
                         ORDER BY t.created_at DESC, t.id DESC
                         LIMIT :limit OFFSET :offset
@@ -806,13 +829,24 @@ class TaskRepository:
             fallback_where = "t.team_id = :team_id" if team_id else "t.user_id = :user_id"
             result = await db.execute(
                 text(f"""
-                    SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
-                           (SELECT COUNT(*) FROM generated_clips WHERE task_id = t.id) as clips_count,
-                           (SELECT MAX(virality_score) FROM generated_clips WHERE task_id = t.id) as top_virality_score,
-                           (SELECT id FROM generated_clips WHERE task_id = t.id
-                            ORDER BY virality_score DESC NULLS LAST, clip_order ASC LIMIT 1) as cover_clip_id
+                    SELECT t.id, t.user_id, t.source_id, t.status,
+                           t.created_at, t.updated_at,
+                           s.title AS source_title, s.type AS source_type, s.url AS source_url,
+                           COALESCE(clip_stats.clips_count, 0) AS clips_count,
+                           clip_stats.top_virality_score,
+                           clip_stats.cover_clip_id
                     FROM tasks t
                     LEFT JOIN sources s ON t.source_id = s.id
+                    LEFT JOIN LATERAL (
+                        SELECT COUNT(*) AS clips_count,
+                               MAX(gc.virality_score) AS top_virality_score,
+                               (ARRAY_AGG(
+                                   gc.id
+                                   ORDER BY gc.virality_score DESC NULLS LAST, gc.clip_order ASC
+                               ))[1] AS cover_clip_id
+                        FROM generated_clips gc
+                        WHERE gc.task_id = t.id
+                    ) clip_stats ON TRUE
                     WHERE {fallback_where}
                     ORDER BY t.created_at DESC, t.id DESC
                     LIMIT :limit OFFSET :offset
@@ -822,9 +856,14 @@ class TaskRepository:
 
         tasks = []
         for row in result.fetchall():
-            plan = getattr(row, "workflow_plan", None)
-            plan = plan if isinstance(plan, dict) else {}
-            parts = plan.get("parts")
+            workflow_title = getattr(row, "workflow_title", None)
+            part_count = getattr(row, "part_count", None)
+            if workflow_title is None and part_count is None:
+                plan = getattr(row, "workflow_plan", None)
+                if isinstance(plan, dict):
+                    workflow_title = plan.get("title")
+                    parts = plan.get("parts")
+                    part_count = (len(parts) if isinstance(parts, list) else 0) or None
             tasks.append(
                 {
                     "id": row.id,
@@ -853,8 +892,8 @@ class TaskRepository:
                         else None
                     ),
                     "workflow": getattr(row, "workflow", None) or "highlights",
-                    "workflow_title": plan.get("title"),
-                    "part_count": (len(parts) if isinstance(parts, list) else 0) or None,
+                    "workflow_title": workflow_title,
+                    "part_count": part_count,
                     "created_at": row.created_at,
                     "updated_at": row.updated_at,
                 }

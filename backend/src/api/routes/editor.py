@@ -32,6 +32,7 @@ from ...services.ai_edit_allowance_service import (
 )
 from ...workers.job_queue import JobQueue
 from ...utils.async_helpers import run_in_thread
+from ..http_cache import json_response_with_etag
 from ..pool_timeout import PoolTimeoutRoute
 from .tasks import _require_task_access, _require_task_owner, _read_json_object
 
@@ -218,7 +219,7 @@ async def get_editor(
     state["basis"] = clip["filename"]
     await reap_jobs(session.key)
     state["jobs"] = await get_store().jobs(session.key)
-    return state
+    return json_response_with_etag(request, state, cache_control="private, no-cache")
 
 
 def _incomplete_source(clip: dict, state: dict) -> dict | None:

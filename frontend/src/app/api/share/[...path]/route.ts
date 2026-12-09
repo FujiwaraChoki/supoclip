@@ -1,4 +1,4 @@
-import { createProxyResponse, fetchBackend } from "@/server/backend-api";
+import { conditionalRequestHeaders, createProxyResponse, fetchBackend } from "@/server/backend-api";
 
 // Share tokens, clip IDs, and the fixed "clips"/"file" segments are all URL-safe;
 // anything else (".." traversal, encoded slashes) must not reach the backend URL.
@@ -42,6 +42,7 @@ export async function GET(
       ...(request.headers.get("if-range")
         ? { "If-Range": request.headers.get("if-range") as string }
         : {}),
+      ...conditionalRequestHeaders(request),
     },
     cache: "no-store",
   });
