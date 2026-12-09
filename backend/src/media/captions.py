@@ -176,23 +176,23 @@ def emoji_rendering_supported() -> bool:
                 frame = root / "probe.png"
                 ass.write_text(
                     "[Script Info]\n"
-                    "ScriptType: v4.00+\nPlayResX: 120\nPlayResY: 120\n\n"
+                    "ScriptType: v4.00+\nPlayResX: 64\nPlayResY: 64\n\n"
                     "[V4+ Styles]\n"
                     "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, "
                     "BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, Encoding\n"
-                    f"Style: D,{EMOJI_FONT_NAME},90,&H00FFFFFF,&H00000000,&H00000000,0,1,0,0,5,1\n\n"
+                    f"Style: D,{EMOJI_FONT_NAME},48,&H00FFFFFF,&H00000000,&H00000000,0,1,0,0,5,1\n\n"
                     "[Events]\n"
                     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
                     "Effect, Text\n"
-                    "Dialogue: 0,0:00:00.00,0:00:01.00,D,,0,0,0,,"
-                    "{\\pos(60,60)}\U0001F525\n",
+                    "Dialogue: 0,0:00:00.00,0:00:00.10,D,,0,0,0,,"
+                    "{\\pos(32,32)}\U0001F525\n",
                     encoding="utf-8",
                 )
                 fonts = FONTS_DIR if FONTS_DIR.exists() else None
                 fragment = subtitles_filter_fragment(ass, fonts)
                 command = [
-                    "ffmpeg", "-y",
-                    "-f", "lavfi", "-i", "color=c=black:s=120x120:d=1",
+                    "ffmpeg", "-y", "-threads", "1",
+                    "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1:r=10",
                     "-vf", fragment,
                     "-frames:v", "1",
                     str(frame),
@@ -203,7 +203,7 @@ def emoji_rendering_supported() -> bool:
                         raise RuntimeError("probe frame unreadable")
                     arr = image.astype(np.int16)
                     spread = arr.max(axis=2) - arr.min(axis=2)  # 0 for grey/tofu
-                    result = int((spread > 40).sum()) > 30
+                    result = int((spread > 40).sum()) > 10
         except Exception as exc:
             logger.info("Emoji support probe failed (%s); disabling caption emojis", exc)
             result = False
