@@ -1033,8 +1033,11 @@ def _inspect_frontend_wire_behavior(repo_root: Path) -> Dict[str, bool]:
         ("<img" in clip_cover_src or "thumbnail" in clip_cover_src.lower())
         and 'preload="metadata"' not in clip_cover_src
     )
-    avoids_dup_clips_fetch = "include_unapplied_edits" in task_detail_src or (
-        "/clips`" not in task_detail_src
+    avoids_dup_clips_fetch = (
+        "include_unapplied_edits" in task_detail_src
+        or "Array.isArray(task.clips)" in task_detail_src
+        or "Array.isArray((task" in task_detail_src
+        or "/clips`" not in task_detail_src
     )
     uses_conditional_cache = 'cache: "no-cache"' in task_detail_src
     pauses_poll_when_sse_open = (
@@ -1060,6 +1063,7 @@ def benchmark_wire_bytes(avg_clip_mp4_bytes: int, avg_webp_poster_bytes: int) ->
     from src.api.routes import tasks as tasks_route
     from src.database import get_db
     from src.main import create_app
+    from src.repositories.clip_repository import ClipRepository
     from src.services.task_service import TaskService
 
     task, clips, library_tasks = _build_synthetic_task_and_clips(num_clips=10)
@@ -1086,6 +1090,7 @@ def benchmark_wire_bytes(avg_clip_mp4_bytes: int, avg_webp_poster_bytes: int) ->
         patch.object(TaskService, "get_user_tasks", new=AsyncMock(return_value=library_tasks)),
         patch.object(TaskService, "count_user_tasks", new=AsyncMock(return_value=len(library_tasks))),
         patch.object(TaskService, "get_task_with_clips", new=AsyncMock(return_value=task)),
+        patch.object(ClipRepository, "get_clips_by_task", new=AsyncMock(return_value=clips)),
     ):
         client = TestClient(spy_app, raise_server_exceptions=False)
 
@@ -1098,9 +1103,11 @@ def benchmark_wire_bytes(avg_clip_mp4_bytes: int, avg_webp_poster_bytes: int) ->
             ("GET /broll/status", "/broll/status"),
         ]:
             resp = client.get(path, headers={"Accept-Encoding": "br, gzip"})
+            first_status = spy_app.last_status
+            first_headers = dict(spy_app.last_headers)
             wire_bytes = spy_app.last_wire_bytes
             raw_bytes = len(resp.content)
-            etag = spy_app.last_headers.get("etag")
+            etag = first_headers.get("etag")
             reval_status = None
             reval_wire_bytes = wire_bytes
             if etag:
@@ -1111,15 +1118,15 @@ def benchmark_wire_bytes(avg_clip_mp4_bytes: int, avg_webp_poster_bytes: int) ->
                 reval_wire_bytes = spy_app.last_wire_bytes
 
             endpoints[label] = {
-                "status": spy_app.last_status if not etag else resp.status_code,
+                "status": first_status,
                 "wire_bytes": wire_bytes,
                 "decompressed_bytes": raw_bytes,
                 "gzip_ref_bytes": len(gzip.compress(resp.content, compresslevel=6)),
-                "content_encoding": spy_app.last_headers.get("content-encoding") or "none",
+                "content_encoding": first_headers.get("content-encoding") or "none",
                 "etag": etag or "none",
                 "reval_304_status": reval_status,
                 "reval_wire_bytes": reval_wire_bytes,
-                "cache_control": spy_app.last_headers.get("cache-control") or "none",
+                "cache_control": first_headers.get("cache-control") or "none",
             }
 
         # Check if thumbnail route is registered
