@@ -19,7 +19,7 @@ export interface GenerationSummary extends WorkflowSummaryFields {
 }
 
 export async function fetchGenerations(): Promise<GenerationSummary[]> {
-  const response = await fetch("/api/tasks/", { cache: "no-store" });
+  const response = await fetch("/api/tasks/", { cache: "no-cache" });
   if (!response.ok) throw new Error(`Failed to fetch tasks: ${response.status}`);
   const data = await response.json();
   return (data.tasks || []) as GenerationSummary[];
@@ -36,7 +36,7 @@ export interface GenerationPage {
 export const GENERATION_PAGE_SIZE = 50;
 
 export async function fetchGenerationPage(offset: number, limit = GENERATION_PAGE_SIZE): Promise<GenerationPage> {
-  const response = await fetch(`/api/tasks/?limit=${limit}&offset=${offset}`, { cache: "no-store" });
+  const response = await fetch(`/api/tasks/?limit=${limit}&offset=${offset}`, { cache: "no-cache" });
   if (!response.ok) throw new Error(`Failed to fetch tasks: ${response.status}`);
   const data = await response.json();
   const generations = (data.tasks || []) as GenerationSummary[];

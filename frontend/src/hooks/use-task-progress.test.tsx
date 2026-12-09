@@ -51,4 +51,50 @@ describe("generation progress recovery", () => {
     expect(source.close).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("stops 5s polling while SSE is open and active, and runs a 30s idle safety reconcile", async () => {
+    const refresh = vi.fn().mockResolvedValue(true);
+    const onProgress = vi.fn();
+    const { unmount } = renderHook(() =>
+      useTaskProgress({ taskId: "one", active: true, refresh, onProgress, onClip: vi.fn() }),
+    );
+    const source = FakeEventSource.instances[0];
+
+    act(() => { source.onopen?.(); });
+    // Active SSE progress ticks every 5s should trigger zero redundant HTTP reconciles.
+    for (let tick = 1; tick <= 4; tick += 1) {
+      await act(async () => {
+        source.emit("progress", { status: "processing", progress: tick * 20 });
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+    }
+    expect(onProgress).toHaveBeenCalledTimes(4);
+    expect(refresh).not.toHaveBeenCalled();
+
+    // After 30s of complete SSE silence, a single safety-net reconcile runs.
+    await act(async () => { await vi.advanceTimersByTimeAsync(25_000); });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("pauses periodic polling while the tab is hidden and reconciles when visible again", async () => {
+    const refresh = vi.fn().mockResolvedValue(true);
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    try {
+      const { unmount } = renderHook(() =>
+        useTaskProgress({ taskId: "one", active: true, refresh, onProgress: vi.fn(), onClip: vi.fn() }),
+      );
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(refresh).not.toHaveBeenCalled();
+
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(refresh).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility);
+      else Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    }
+  });
 });

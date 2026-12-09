@@ -48,8 +48,12 @@ export const SOCIAL_POSTS_SCHEDULED_POLL_MS = 30000;
 
 const NO_POSTS: SocialPost[] = [];
 
+/** Static/slow-changing page metadata cache duration. */
+const TASK_METADATA_STALE_MS = 5 * 60_000;
+const SOCIAL_CONTEXT_STALE_MS = 60_000;
+
 type ClipLike = { id: string; clip_order: number };
-type TaskLike = { id?: string; status: string; progress?: number; progress_message?: string };
+type TaskLike = { id?: string; status: string; progress?: number; progress_message?: string; clips?: unknown };
 
 async function supportError(response: Response, fallback: string) {
   return new Error(formatSupportMessage(await parseApiError(response, fallback)));
@@ -74,19 +78,26 @@ export async function fetchTaskDetail<TTask extends TaskLike, TClip extends Clip
 }): Promise<TaskDetail<TTask, TClip>> {
   loadsStarted += 1;
   const loadNumber = loadsStarted;
-  let taskResponse = await fetch(`/api/tasks/${taskId}`, { cache: "no-store" });
+  // `cache: "no-cache"` always revalidates with the server while allowing ETag / 304 Not Modified.
+  let taskResponse = await fetch(`/api/tasks/${taskId}`, { cache: "no-cache" });
   for (let attempt = 0; taskResponse.status === 404 && attempt < notFoundRetries; attempt += 1) {
     console.log(`Task not found yet, retrying in ${(attempt + 1) * 500}ms... (${attempt + 1}/${notFoundRetries})`);
     await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 500));
-    taskResponse = await fetch(`/api/tasks/${taskId}`, { cache: "no-store" });
+    taskResponse = await fetch(`/api/tasks/${taskId}`, { cache: "no-cache" });
   }
   if (!taskResponse.ok) throw await supportError(taskResponse, errorText("task", taskResponse.status));
   const task = (await taskResponse.json()) as TTask;
 
-  // Queued retries can already have completed clips, including after reload.
-  const clipsResponse = await fetch(`/api/tasks/${taskId}/clips`, { cache: "no-store" });
-  if (!clipsResponse.ok) throw await supportError(clipsResponse, errorText("clips", clipsResponse.status));
-  const nextClips = (((await clipsResponse.json()) as { clips?: TClip[] }).clips ?? []) as TClip[];
+  // Reuse clips already embedded in `GET /api/tasks/{id}` to avoid a duplicate sequential `/clips` round-trip.
+  // Falls back to `/clips` when the response omits `clips` (older backends or test mocks).
+  let nextClips: TClip[];
+  if (Array.isArray(task.clips)) {
+    nextClips = task.clips as TClip[];
+  } else {
+    const clipsResponse = await fetch(`/api/tasks/${taskId}/clips`, { cache: "no-cache" });
+    if (!clipsResponse.ok) throw await supportError(clipsResponse, errorText("clips", clipsResponse.status));
+    nextClips = (((await clipsResponse.json()) as { clips?: TClip[] }).clips ?? []) as TClip[];
+  }
 
   if (task.status !== "processing") return { task, clips: nextClips, loadNumber };
   // Read the cache now, not before the requests: clips and progress that arrived over SSE meanwhile stay.
@@ -164,49 +175,58 @@ async function okJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function useTaskFonts() {
+export function useTaskFonts(enabled = true) {
   return useQuery({
     queryKey: taskPageKeys.fonts,
     queryFn: async () => {
       try {
-        return (await okJson<{ fonts?: FontOption[] }>("/api/fonts", { cache: "no-store" })).fonts ?? [];
+        return (await okJson<{ fonts?: FontOption[] }>("/api/fonts", { cache: "no-cache" })).fonts ?? [];
       } catch (loadError) {
         console.error("Failed to load fonts:", loadError);
         throw loadError;
       }
     },
+    enabled,
+    staleTime: TASK_METADATA_STALE_MS,
   });
 }
 
 /** Caption templates; animated ones are asked for only while dynamic edits are on. Keeps the last list while switching. */
-export function useCaptionTemplates(withFx: boolean) {
+export function useCaptionTemplates(withFx: boolean, enabled = true) {
   return useQuery({
     queryKey: taskPageKeys.captionTemplates(withFx),
     queryFn: async () => {
       try {
-        return (await okJson<{ templates?: CaptionTemplateOption[] }>(withFx ? "/api/caption-templates?include=fx" : "/api/caption-templates")).templates ?? [];
+        return (await okJson<{ templates?: CaptionTemplateOption[] }>(
+          withFx ? "/api/caption-templates?include=fx" : "/api/caption-templates",
+          { cache: "no-cache" },
+        )).templates ?? [];
       } catch (error) {
         console.error("Failed to load caption templates:", error);
         throw error;
       }
     },
+    enabled,
+    staleTime: TASK_METADATA_STALE_MS,
     placeholderData: keepPreviousData,
   });
 }
 
 /** Whether B-roll is configured on this server; any failure reads as "no". */
-export function useBrollAvailable() {
+export function useBrollAvailable(enabled = true) {
   const { data } = useQuery({
     queryKey: taskPageKeys.brollStatus,
     queryFn: async () => {
       try {
-        const response = await fetch("/api/broll/status");
+        const response = await fetch("/api/broll/status", { cache: "no-cache" });
         if (!response.ok) return false;
         return ((await response.json()) as { configured?: unknown } | null)?.configured === true;
       } catch {
         return false;
       }
     },
+    enabled,
+    staleTime: TASK_METADATA_STALE_MS,
   });
   return data === true;
 }
@@ -215,13 +235,15 @@ export function useBrollAvailable() {
 export function useSocialPublishContext(enabled: boolean) {
   const connections = useQuery({
     queryKey: taskPageKeys.socialConnections,
-    queryFn: async () => (await okJson<{ connections?: SocialConnection[] }>("/api/social/connections", { cache: "no-store" })).connections ?? [],
+    queryFn: async () => (await okJson<{ connections?: SocialConnection[] }>("/api/social/connections", { cache: "no-cache" })).connections ?? [],
     enabled,
+    staleTime: SOCIAL_CONTEXT_STALE_MS,
   });
   const providers = useQuery({
     queryKey: taskPageKeys.socialProviders,
-    queryFn: async () => (await okJson<{ providers?: SocialProviderStatus[] }>("/api/social/providers", { cache: "no-store" })).providers ?? [],
+    queryFn: async () => (await okJson<{ providers?: SocialProviderStatus[] }>("/api/social/providers", { cache: "no-cache" })).providers ?? [],
     enabled,
+    staleTime: SOCIAL_CONTEXT_STALE_MS,
   });
   return { connections: connections.data, providers: providers.data };
 }
@@ -238,7 +260,7 @@ export function useTaskSocialPosts(taskId: string, enabled: boolean) {
   const query = useQuery({
     queryKey: taskDetailKeys.socialPosts(taskId),
     queryFn: async () =>
-      (await okJson<{ posts?: SocialPost[] }>(`/api/social/posts?task_id=${taskId}`, { cache: "no-store" })).posts ?? NO_POSTS,
+      (await okJson<{ posts?: SocialPost[] }>(`/api/social/posts?task_id=${taskId}`, { cache: "no-cache" })).posts ?? NO_POSTS,
     enabled: enabled && Boolean(taskId),
     refetchInterval: (query) => socialPostsPollInterval(query.state.data),
     // An upload's outcome toast should land even while the tab is in the background.
