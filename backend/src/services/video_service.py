@@ -120,6 +120,7 @@ from ..source_range import SourceRange, cut_audio_range, private_link, segment_e
 from ..media.mp4_fragments import fragmented_mp4_duration
 from ..media.ffmpeg import (
     cap_video_short_side,
+    clip_thumbnail_path,
     ffprobe_duration,
     ffprobe_video_size,
     output_offsets_for_ranges,
@@ -1655,6 +1656,12 @@ class VideoService:
                 video_path, segments, fx_jobs, caption_template, cleanup_settings, max_clip_seconds, fx_scratch,
             )
 
+        extra_batch_kwargs: Dict[str, Any] = {}
+        if fx_jobs:
+            extra_batch_kwargs["fx_enabled"] = True
+        if max_short_side and "max_short_side" in inspect.signature(create_clips_with_transitions).parameters:
+            extra_batch_kwargs["max_short_side"] = max_short_side
+
         clips_info = await run_in_thread(
             create_clips_with_transitions,
             video_path,
@@ -1668,19 +1675,20 @@ class VideoService:
             add_subtitles,
             cleanup_settings,
             max_clip_seconds=max_clip_seconds,
-            **({"fx_enabled": True} if fx_jobs else {}),
+            **extra_batch_kwargs,
         )
 
         if max_short_side:
             for clip_info in clips_info:
                 try:
-                    await run_in_thread(cap_video_short_side, Path(clip_info["path"]), max_short_side)
-                    # The re-encode can shift the length by a frame.
-                    clip_info["duration"] = await run_in_thread(
-                        rendered_clip_duration,
-                        Path(clip_info["path"]),
-                        clip_info.get("keep_ranges") or [],
-                    )
+                    changed = await run_in_thread(cap_video_short_side, Path(clip_info["path"]), max_short_side)
+                    if changed:
+                        # The re-encode can shift the length by a frame.
+                        clip_info["duration"] = await run_in_thread(
+                            rendered_clip_duration,
+                            Path(clip_info["path"]),
+                            clip_info.get("keep_ranges") or [],
+                        )
                 except Exception as e:
                     logger.warning(f"Keeping full-size clip {clip_info.get('filename')}: {e}")
 
@@ -1943,6 +1951,7 @@ class VideoService:
                 try:
                     clip_path.unlink(missing_ok=True)
                     clip_path.with_suffix(".source_map.json").unlink(missing_ok=True)
+                    clip_thumbnail_path(clip_path).unlink(missing_ok=True)
                 except OSError:
                     logger.warning("Could not remove cancelled clip %s", clip_path)
                 raise

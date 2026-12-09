@@ -13,6 +13,7 @@ import { PostHogIdentity } from "@/components/posthog-identity";
 import { ThemeProvider } from "@/components/theme-provider";
 import { QueryProvider } from "@/components/query-provider";
 import { intlLocale } from "@/i18n/config";
+import { CORE_CLIENT_NAMESPACES, pickMessages } from "@/i18n/client-messages";
 import { APP_STORE_ID, COMPANY_NAME, getSiteUrl } from "@/lib/site";
 
 const geistSans = Geist({
@@ -90,7 +91,7 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const locale = await getLocale();
-  const messages = await getMessages();
+  const messages = pickMessages(await getMessages(), CORE_CLIENT_NAMESPACES);
 
   return (
     <html lang={intlLocale(locale)} suppressHydrationWarning>
