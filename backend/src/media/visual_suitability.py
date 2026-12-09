@@ -17,11 +17,18 @@ tagesschau "Endlager" clip scores 1.0, the same as the interruption card). So
 a static segment is only rejected when its held picture shows no face.
 """
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
+
+
+def _analysis_decode_args() -> List[str]:
+    """Input-side threading for analysis decodes. Threaded H.264 decoding is bit-exact, so frames match."""
+    cpus = os.cpu_count() or 4
+    return ["-threads", str(min(4, max(2, cpus // 4)))]
 
 STATIC_SAMPLE_FPS = 2.0
 STATIC_SAMPLE_WIDTH = 32
@@ -91,7 +98,7 @@ def sample_grey_frames(video_path: Path, start: float, end: float) -> List[np.nd
     width, height = STATIC_SAMPLE_WIDTH, STATIC_SAMPLE_HEIGHT
     command = [
         "ffmpeg", "-v", "error", "-nostdin",
-        "-threads", "2",
+        *_analysis_decode_args(),
         "-ss", f"{max(0.0, start):.3f}", "-t", f"{duration:.3f}",
         "-i", str(video_path),
         "-an", "-sn",
@@ -150,7 +157,7 @@ def _decode_frame_bgr(video_path: Path, time: float) -> Optional[np.ndarray]:
     width = STATIC_FACE_FRAME_WIDTH
     command = [
         "ffmpeg", "-v", "error", "-nostdin",
-        "-threads", "2",
+        *_analysis_decode_args(),
         "-ss", f"{max(0.0, time):.3f}", "-i", str(video_path),
         "-frames:v", "1", "-an", "-sn",
         "-vf", f"scale={width}:-2:flags=bilinear", "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
@@ -162,6 +169,33 @@ def _decode_frame_bgr(video_path: Path, time: float) -> Optional[np.ndarray]:
     if height <= 0:
         return None
     return np.frombuffer(result.stdout[: height * width * 3], dtype=np.uint8).reshape(height, width, 3)
+
+
+_DEFAULT_DECODE_FRAME_BGR = _decode_frame_bgr
+
+
+def _grab_frames_bgr_cv2(video_path: Path, timestamps: Sequence[float]) -> List[Optional[np.ndarray]]:
+    """Grab multiple BGR frames at ``STATIC_FACE_FRAME_WIDTH`` via one OpenCV VideoCapture handle."""
+    import cv2
+
+    results: List[Optional[np.ndarray]] = [None] * len(timestamps)
+    cap = cv2.VideoCapture(str(video_path))
+    try:
+        if not cap.isOpened():
+            return results
+        target_w = STATIC_FACE_FRAME_WIDTH
+        for idx, ts in enumerate(timestamps):
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, float(ts)) * 1000.0)
+            ok, frame = cap.read()
+            if ok and frame is not None and frame.size > 0:
+                h, w = frame.shape[:2]
+                if w > 0 and h > 0:
+                    target_h = max(2, int(round(h * target_w / float(w))) // 2 * 2)
+                    interp = cv2.INTER_AREA if target_w < w else cv2.INTER_LINEAR
+                    results[idx] = cv2.resize(frame, (target_w, target_h), interpolation=interp)
+    finally:
+        cap.release()
+    return results
 
 
 def still_picture_shows_face(
@@ -199,10 +233,14 @@ def still_picture_shows_face(
         detector = open_yunet_detector()
         if detector is None:
             raise RuntimeError("YuNet face detector unavailable")
-    for pick in picks:
-        if pick >= len(times):
-            continue
-        frame = _decode_frame_bgr(video_path, times[pick])
+    pick_times = [times[pick] for pick in picks if pick < len(times)]
+    decoded_frames: List[Optional[np.ndarray]] = []
+    if _decode_frame_bgr is _DEFAULT_DECODE_FRAME_BGR and Path(video_path).is_file():
+        decoded_frames = _grab_frames_bgr_cv2(video_path, pick_times)
+    for idx, ts in enumerate(pick_times):
+        frame = decoded_frames[idx] if idx < len(decoded_frames) else None
+        if frame is None:
+            frame = _decode_frame_bgr(video_path, ts)
         if frame is None:
             continue
         for _x, _y, face_width, _h, score in detector.detect(frame):
@@ -236,14 +274,16 @@ def segment_shows_interruption_notice(video_path: Path, ranges: Sequence[Tuple[f
 def _segment_shows_interruption_notice(video_path: Path, ranges: Sequence[Tuple[float, float]]) -> bool:
     """Read up to three picture samples locally; motion/zoom cannot disguise a notice.
 
-    A majority must contain an explicit interruption message. Runs the first two
-    samples concurrently and short-circuits on 2/2 or 0/2, only decoding the
+    A majority must contain an explicit interruption message. Grabs the first two
+    samples via one in-process OpenCV handle (zero ffmpeg spawns), pre-screens
+    flat/no-stroke frames, deduplicates identical frames, and runs in-process
+    libtesseract (falling back to CLI tesseract when unavailable). Only reads the
     third sample on a 1-1 tie.
     """
     from concurrent.futures import ThreadPoolExecutor
-    import os
     import shutil
     import cv2
+    from .screen_text import has_text_stroke_signal, ocr_gray_text
 
     binary = shutil.which("tesseract")
     total = sum(max(0., end - start) for start, end in ranges)
@@ -260,31 +300,70 @@ def _segment_shows_interruption_notice(video_path: Path, ranges: Sequence[Tuple[
             cursor += end - start
         return None
 
-    def _check_sample(fraction: float) -> Optional[bool]:
-        timestamp = _timestamp_for(fraction)
-        if timestamp is None:
-            return None
-        frame = _decode_frame_bgr(video_path, timestamp)
-        if frame is None:
+    def _ocr_frame_is_notice(frame: Optional[np.ndarray]) -> bool:
+        if frame is None or frame.size == 0:
             return False
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        gray = cv2.resize(gray, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
-        ok, encoded = cv2.imencode(".bmp", gray)
-        if not ok:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        if not has_text_stroke_signal(gray):
             return False
-        result = subprocess.run([binary, "stdin", "stdout", "-l", "eng", "--psm", "11"],
-                                input=encoded.tobytes(), capture_output=True, timeout=10,
-                                env=ocr_env)
-        if result.returncode:
-            return False
-        return is_interruption_notice(result.stdout.decode("utf-8", "replace"))
+        up = cv2.resize(gray, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
+        text = ocr_gray_text(up)
+        if text is None:
+            ok, encoded = cv2.imencode(".bmp", up)
+            if not ok:
+                return False
+            result = subprocess.run(
+                [binary, "stdin", "stdout", "-l", "eng", "--psm", "11"],
+                input=encoded.tobytes(), capture_output=True, timeout=10,
+                env=ocr_env,
+            )
+            if result.returncode:
+                return False
+            text = result.stdout.decode("utf-8", "replace")
+        return is_interruption_notice(text)
+
+    ts_list = [_timestamp_for(f) for f in fractions]
+    first_two_ts = [t for t in ts_list[:2] if t is not None]
+    if not first_two_ts:
+        return False
+
+    if _decode_frame_bgr is _DEFAULT_DECODE_FRAME_BGR:
+        first_two_frames = _grab_frames_bgr_cv2(video_path, first_two_ts)
+        for idx, ts in enumerate(first_two_ts):
+            if first_two_frames[idx] is None:
+                first_two_frames[idx] = _decode_frame_bgr(video_path, ts)
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first_two_frames = list(pool.map(lambda t: _decode_frame_bgr(video_path, t), first_two_ts))
+
+    # Frame-diff shortcut: if the first two samples show the exact same held card/picture,
+    # run OCR once instead of twice.
+    if (
+        len(first_two_frames) == 2
+        and first_two_frames[0] is not None
+        and first_two_frames[1] is not None
+        and first_two_frames[0].shape == first_two_frames[1].shape
+    ):
+        from .screen_text import dedup_thumb, same_picture
+
+        if same_picture(dedup_thumb(first_two_frames[0]), dedup_thumb(first_two_frames[1])):
+            return _ocr_frame_is_notice(first_two_frames[0])
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first_two = list(pool.map(_check_sample, fractions[:2]))
+        first_two = list(pool.map(_ocr_frame_is_notice, first_two_frames))
     matches = sum(1 for r in first_two if r is True)
     if matches >= 2:
         return True
     if matches == 0:
         return False
-    third = _check_sample(fractions[2])
-    return matches + int(third is True) >= 2
+    third_ts = ts_list[2]
+    if third_ts is None:
+        return False
+    third_frame = (
+        _grab_frames_bgr_cv2(video_path, [third_ts])[0]
+        if _decode_frame_bgr is _DEFAULT_DECODE_FRAME_BGR
+        else None
+    )
+    if third_frame is None:
+        third_frame = _decode_frame_bgr(video_path, third_ts)
+    return matches + int(_ocr_frame_is_notice(third_frame)) >= 2

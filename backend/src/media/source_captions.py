@@ -74,28 +74,42 @@ def caption_lines_in_frame(frame: np.ndarray) -> List[Band]:
     return _caption_lines_polarity(gray, value) + _caption_lines_polarity(255 - gray)
 
 
+def _analysis_decode_args() -> List[str]:
+    """Input-side threading for analysis decodes. Threaded H.264 decoding is bit-exact, so frames match."""
+    cpus = os.cpu_count() or 4
+    return ["-threads", str(min(4, max(2, cpus // 4)))]
+
+
 def _caption_lines_polarity(gray: np.ndarray, value: Optional[np.ndarray] = None) -> List[Band]:
     h, w = gray.shape
     top, bottom = int(h * SEARCH_TOP), int(h * SEARCH_BOTTOM)
     region = gray[top:bottom]
 
     bright = (gray if value is None else value)[top:bottom] >= 195
+    if int(np.count_nonzero(bright)) < 30:
+        return []       # fewer bright pixels than five glyphs of six pixels need
     dark = cv2.dilate((region <= 70).astype(np.uint8), np.ones((5, 5), np.uint8))
     strokes = (bright & (dark > 0)).astype(np.uint8)
+    if int(np.count_nonzero(strokes)) < 30:
+        return []
 
     # Glyph-sized pieces of outlined bright stroke.
     count, _, stats, centers = cv2.connectedComponentsWithStats(strokes)
+    if count <= 5:
+        return []
+    st = stats[1:]
+    xs, ys, cws, chs, areas = st[:, 0], st[:, 1], st[:, 2], st[:, 3], st[:, 4]
+    min_glyph, max_glyph = h * 0.008, h * MAX_GLYPH_HEIGHT
+    keep = np.flatnonzero((chs >= min_glyph) & (chs <= max_glyph) & (cws <= chs * 3) & (areas >= 6))
+    if keep.size < 5:
+        return []
     glyph_mask = np.zeros_like(strokes)
     glyphs: List[Tuple[float, float]] = []
-    min_glyph, max_glyph = h * 0.008, h * MAX_GLYPH_HEIGHT
-    for index in range(1, count):
-        x, y, cw, ch, area = stats[index]
-        if not (min_glyph <= ch <= max_glyph and cw <= ch * 3 and area >= 6):
-            continue
+    for idx in keep.tolist():
+        x, y, cw, ch = int(xs[idx]), int(ys[idx]), int(cws[idx]), int(chs[idx])
         glyph_mask[y:y + ch, x:x + cw] = 1
-        glyphs.append((float(centers[index][0]), float(centers[index][1])))
-    if len(glyphs) < 5:
-        return []
+        c = centers[idx + 1]
+        glyphs.append((float(c[0]), float(c[1])))
 
     # Join glyphs into lines.
     kernel = cv2.getStructuringElement(
@@ -230,7 +244,7 @@ def detect_rendered_caption_band(
             seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
         command = [
             "ffmpeg", "-v", "error", "-nostdin",
-            "-threads", "2",
+            *_analysis_decode_args(),
             *seek_args,
             "-i", str(video_path),
             "-an", "-sn",
@@ -815,13 +829,14 @@ def _scan_text_moments(
             probe.release()
     if width <= 0 or height <= 0 or duration <= 0:
         return [], []
-    out_h = max(2, int(round(height * out_w / width)) // 2 * 2)
     scan_fps = STRIP_FPS if need_strip else SCAN_FPS
+    out_h = max(2, int(round(height * out_w / width)) // 2 * 2)
     vf_base = f"fps={scan_fps},scale={out_w}:{out_h}:flags=bilinear"
+    decode_args = _analysis_decode_args()
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
         cmd = [
-            "ffmpeg", "-v", "error", "-nostdin", *in_args, "-an", "-sn",
+            "ffmpeg", "-v", "error", "-nostdin", *decode_args, *in_args, "-an", "-sn",
             *flt_args, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ]
     else:
@@ -831,7 +846,7 @@ def _scan_text_moments(
             else []
         )
         cmd = [
-            "ffmpeg", "-v", "error", "-nostdin", "-threads", "2", *seek_args,
+            "ffmpeg", "-v", "error", "-nostdin", *decode_args, *seek_args,
             "-i", str(video_path), "-an", "-sn",
             "-vf", vf_base, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ]
@@ -845,9 +860,23 @@ def _scan_text_moments(
         return [], []
     frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, out_h, out_w, 3)
 
+    from .screen_text import dedup_thumb, same_picture
+
     step = max(1, scan_fps // SCAN_FPS)
     outlined_frames = frames[::step]
-    hits = [bool(caption_lines_in_frame(frame)) for frame in outlined_frames]
+    # A frame showing the same picture as the last one read gets the same answer: a held shot under a
+    # still caption is read once, not once per sample.
+    hits: List[bool] = []
+    prev_thumb: Optional[np.ndarray] = None
+    prev_hit = False
+    for frame in outlined_frames:
+        thumb = dedup_thumb(frame, (SEARCH_TOP, SEARCH_BOTTOM))
+        if same_picture(thumb, prev_thumb):
+            hits.append(prev_hit)
+            continue
+        prev_thumb = thumb
+        prev_hit = bool(caption_lines_in_frame(frame))
+        hits.append(prev_hit)
     outlined_moments: List[float] = []
     index = 0
     n_out = len(outlined_frames)
@@ -963,9 +992,14 @@ def analyze_source_captions(
         def grab_frames(moments_list: Sequence[float]) -> None:
             if capture is None:
                 return
-            for m in sorted(set(moments_list)):
-                if m not in grabbed:
-                    grabbed[m] = _frame_at(capture, _src_t(m))
+            from .screen_text import grab_frames_at
+
+            todo = {m: max(0.0, _src_t(m)) for m in set(moments_list) if m not in grabbed}
+            if not todo:
+                return
+            frames_at = grab_frames_at(capture, list(todo.values()))
+            for m, src_t in todo.items():
+                grabbed[m] = frames_at.get(src_t)
 
         def read_batch(
             moments_list: Sequence[float],
@@ -988,6 +1022,29 @@ def analyze_source_captions(
                 if to_grab:
                     grab_frames(to_grab)
 
+            # Frame-diff deduplication within this batch when using fast OCR: near-identical
+            # frames in the target band share one OCR pass and reuse the parsed lines.
+            unique_moments: List[float] = []
+            dup_of: Dict[float, float] = {}
+            if use_fast_ocr and len(moments_list) > 1:
+                from .screen_text import dedup_thumb, same_picture
+
+                thumbs: List[Tuple[float, np.ndarray]] = []
+                for m in moments_list:
+                    img = grabbed.get(m)
+                    thumb = dedup_thumb(img, region) if img is not None else None
+                    if thumb is None:
+                        unique_moments.append(m)
+                        continue
+                    matched = next((prev_m for prev_m, prev in thumbs if same_picture(thumb, prev)), None)
+                    if matched is not None:
+                        dup_of[m] = matched
+                    else:
+                        thumbs.append((m, thumb))
+                        unique_moments.append(m)
+            else:
+                unique_moments = list(moments_list)
+
             def _one(moment: float) -> Tuple[float, List[Dict[str, Any]]]:
                 img = grabbed.get(moment)
                 src_t = _src_t(moment)
@@ -999,10 +1056,14 @@ def analyze_source_captions(
                     ocr_words = read(video_path, src_t, region)
                 return moment, _frame_lines_from_words_and_frame(ocr_words, img if include_shape else None)
 
-            if read is not None and len(moments_list) > 1 and ocr_workers > 1:
-                with ThreadPoolExecutor(max_workers=min(ocr_workers, len(moments_list))) as pool:
-                    return dict(pool.map(_one, moments_list))
-            return dict(_one(m) for m in moments_list)
+            if read is not None and len(unique_moments) > 1 and ocr_workers > 1:
+                with ThreadPoolExecutor(max_workers=min(ocr_workers, len(unique_moments))) as pool:
+                    out_map = dict(pool.map(_one, unique_moments))
+            else:
+                out_map = dict(_one(m) for m in unique_moments)
+            for dup_m, src_m in dup_of.items():
+                out_map[dup_m] = [dict(line) for line in out_map.get(src_m, [])]
+            return out_map
 
         first = sorted({sampled[int(len(sampled) * (step + 0.5) / FIRST_LOOK_SAMPLES)]
                         for step in range(min(FIRST_LOOK_SAMPLES, len(sampled)))})
@@ -1380,10 +1441,11 @@ def caption_presence(
     x, y, w, h = box
     out_w = max(2, min(w, 640) // 2 * 2)
     out_h = max(2, int(round(h * out_w / w)) // 2 * 2)
-    vf_base = f"crop={w}:{h}:{x}:{y},fps={PRESENCE_FPS},scale={out_w}:{out_h}:flags=bilinear,format=gray"
+    vf_base = f"fps={PRESENCE_FPS},crop={w}:{h}:{x}:{y},scale={out_w}:{out_h}:flags=bilinear,format=gray"
+    decode_args = _analysis_decode_args()
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", *in_args, "-an", "-sn", *flt_args, "-f", "rawvideo", "-"]
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", *decode_args, *in_args, "-an", "-sn", *flt_args, "-f", "rawvideo", "-"]
         dur = (
             max(0.0, float(output_offsets[-1]) + keep_ranges[-1][1] - keep_ranges[-1][0])
             if output_offsets is not None and len(output_offsets) == len(keep_ranges)
@@ -1391,14 +1453,14 @@ def caption_presence(
         )
     elif clip_duration is not None:
         cmd = [
-            "ffmpeg", "-v", "error", "-nostdin", "-threads", "2",
+            "ffmpeg", "-v", "error", "-nostdin", *decode_args,
             "-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}",
             "-i", str(video_path), "-an", "-sn", "-vf", vf_base, "-f", "rawvideo", "-",
         ]
         dur = float(clip_duration)
     else:
         cmd = [
-            "ffmpeg", "-v", "error", "-nostdin", "-threads", "2",
+            "ffmpeg", "-v", "error", "-nostdin", *decode_args,
             "-i", str(video_path), "-an", "-sn", "-vf", vf_base, "-f", "rawvideo", "-",
         ]
         dur = ffprobe_duration(video_path)

@@ -12,8 +12,12 @@ timeout returns None, and callers keep their no-OCR behaviour.
 
 from __future__ import annotations
 
+import atexit
+import ctypes
+import ctypes.util
 import logging
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -160,13 +164,300 @@ def _ocr_cache_store(key: tuple, words: Optional[List[ScreenWord]]) -> None:
             _OCR_CACHE.popitem(last=False)
 
 
+_TSV_HEADER = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+# Pre-screen: an OCR page with fewer than this many neighbouring-pixel steps of at least
+# _MIN_STROKE_STEP grey levels cannot hold a word the OCR reads at MIN_CONFIDENCE. Deliberately
+# far below what any legible word produces, so only flat frames (cards, black, blur) skip the OCR.
+_MIN_STROKE_STEP = 12
+_MIN_STROKE_PIXELS = 40
+_MIN_DYNAMIC_RANGE = 12
+# Frame dedup: two frames are the same picture when no pixel of a DEDUP_WIDTH-wide thumbnail moves
+# more than DEDUP_MAX_DIFF grey levels. At 320 px a pixel covers ~6x6 px of a 1080p frame, so one
+# changed letter of a subtitle moves pixels by far more than this; compression noise does not.
+DEDUP_WIDTH = 320
+DEDUP_MAX_DIFF = 20
+DEDUP_MAX_MEAN = 1.0
+
+
+def dedup_thumb(image: np.ndarray, region: Optional[Tuple[float, float]] = None) -> Optional[np.ndarray]:
+    """Grey thumbnail (``DEDUP_WIDTH`` wide) of ``region`` of ``image`` for exact-picture comparisons."""
+    if image is None or image.size == 0:
+        return None
+    height, width = image.shape[:2]
+    if region is not None:
+        top = max(0, min(height - 1, int(height * region[0])))
+        bottom = max(top + 1, min(height, int(round(height * region[1]))))
+        image = image[top:bottom]
+        height = image.shape[0]
+    gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    if width <= DEDUP_WIDTH:
+        return gray.astype(np.int16)
+    out_h = max(1, int(round(height * DEDUP_WIDTH / width)))
+    return cv2.resize(gray, (DEDUP_WIDTH, out_h), interpolation=cv2.INTER_AREA).astype(np.int16)
+
+
+def same_picture(first: Optional[np.ndarray], second: Optional[np.ndarray]) -> bool:
+    """Whether two ``dedup_thumb`` thumbnails show the same picture (no pixel moved past the noise)."""
+    if first is None or second is None or first.shape != second.shape:
+        return False
+    diff = np.abs(first - second)
+    return int(diff.max()) < DEDUP_MAX_DIFF and float(diff.mean()) < DEDUP_MAX_MEAN
+
+
+# A seek decodes from the keyframe before the target; for moments this close together (on average),
+# decoding straight through from the first one is cheaper than one seek each.
+SEQUENTIAL_GRAB_MAX_GAP_SECONDS = 4.0
+
+
+def grab_frames_at(capture: "cv2.VideoCapture", seconds: Sequence[float]) -> dict:
+    """Frames at ``seconds`` (source seconds) from an open capture, ``{seconds: frame or None}``.
+
+    The frames are exactly those ``capture.set(CAP_PROP_POS_MSEC, s * 1000); capture.read()`` returns
+    (OpenCV seeks to frame ``int(s * fps + 0.5)``): when the moments are dense the capture seeks once and
+    decodes straight through to the last one, else it seeks to each.
+    """
+    wanted = sorted({max(0.0, float(s)) for s in seconds})
+    found: dict = {}
+    if not wanted:
+        return found
+    fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+    span = wanted[-1] - wanted[0]
+    if fps > 0 and len(wanted) >= 3 and span <= SEQUENTIAL_GRAB_MAX_GAP_SECONDS * (len(wanted) - 1):
+        by_index: dict = {}
+        for moment in wanted:
+            by_index.setdefault(int(moment * fps + 0.5), []).append(moment)
+        index, last = min(by_index), max(by_index)
+        if capture.set(cv2.CAP_PROP_POS_FRAMES, index):
+            while index <= last and capture.grab():
+                if index in by_index:
+                    ok, frame = capture.retrieve()
+                    for moment in by_index[index]:
+                        found[moment] = frame if ok and frame is not None and frame.size > 0 else None
+                index += 1
+    for moment in wanted:
+        if moment not in found:
+            capture.set(cv2.CAP_PROP_POS_MSEC, moment * 1000.0)
+            ok, frame = capture.read()
+            found[moment] = frame if ok and frame is not None and frame.size > 0 else None
+    return found
+
+
+class _LibTesseractPool:
+    """Thread-safe bounded pool of persistent in-process libtesseract TessBaseAPI handles.
+
+    Eliminates the ~120ms subprocess spawn + LSTM model load cost on every frame
+    while keeping zero external Python dependencies. Automatically degrades to
+    None when libtesseract is unavailable, letting callers fall back to the CLI.
+    """
+
+    def __init__(self, max_handles: Optional[int] = None):
+        self._max_handles = max_handles or min(6, max(2, (os.cpu_count() or 4) // 2))
+        self._init_lock = threading.Lock()
+        self._initialized = False
+        self._available = False
+        self._lib: Optional[ctypes.CDLL] = None
+        self._pool: "queue.Queue[int]" = queue.Queue()
+        self._created = 0
+        self._all_handles: List[int] = []
+
+    def _ensure_loaded(self) -> bool:
+        if self._initialized:
+            return self._available
+        with self._init_lock:
+            if self._initialized:
+                return self._available
+            try:
+                lib_path = ctypes.util.find_library("tesseract")
+                if not lib_path:
+                    self._available = False
+                    return False
+                lib = ctypes.CDLL(lib_path)
+                lib.TessBaseAPICreate.restype = ctypes.c_void_p
+                lib.TessBaseAPIInit3.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+                lib.TessBaseAPIInit3.restype = ctypes.c_int
+                lib.TessBaseAPISetPageSegMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                lib.TessBaseAPISetVariable.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+                lib.TessBaseAPISetVariable.restype = ctypes.c_int
+                lib.TessBaseAPISetImage.argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                ]
+                lib.TessBaseAPISetSourceResolution.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                lib.TessBaseAPIGetTsvText.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                lib.TessBaseAPIGetTsvText.restype = ctypes.c_void_p
+                lib.TessBaseAPIGetUTF8Text.argtypes = [ctypes.c_void_p]
+                lib.TessBaseAPIGetUTF8Text.restype = ctypes.c_void_p
+                lib.TessDeleteText.argtypes = [ctypes.c_void_p]
+                lib.TessBaseAPIDelete.argtypes = [ctypes.c_void_p]
+                self._lib = lib
+                # The CLI ran with OMP_THREAD_LIMIT=1. In process, the same limit is set per calling thread on
+                # the OpenMP runtime tesseract links (``omp_set_num_threads`` is a per-thread setting), so
+                # parallel reads do not each fan out to every core, and other OpenMP users are untouched.
+                self._omp_set_num_threads = None
+                gomp_path = ctypes.util.find_library("gomp")
+                if gomp_path:
+                    try:
+                        gomp = ctypes.CDLL(gomp_path)
+                        gomp.omp_set_num_threads.argtypes = [ctypes.c_int]
+                        gomp.omp_set_num_threads.restype = None
+                        self._omp_set_num_threads = gomp.omp_set_num_threads
+                    except (OSError, AttributeError):
+                        self._omp_set_num_threads = None
+                self._available = True
+                atexit.register(self.close)
+            except Exception as exc:  # noqa: BLE001 - fall back to subprocess tesseract
+                logger.debug("In-process libtesseract unavailable (%s); using CLI fallback", exc)
+                self._available = False
+            finally:
+                self._initialized = True
+            return self._available
+
+    def _create_handle(self) -> Optional[int]:
+        assert self._lib is not None
+        api = self._lib.TessBaseAPICreate()
+        if not api:
+            return None
+        rc = self._lib.TessBaseAPIInit3(api, None, b"eng")
+        if rc != 0:
+            self._lib.TessBaseAPIDelete(api)
+            return None
+        # Same settings as the CLI call it replaces (``--psm 11``, all other defaults), so reads match.
+        self._lib.TessBaseAPISetPageSegMode(api, 11)  # PSM_SPARSE_TEXT
+        self._lib.TessBaseAPISetVariable(api, b"debug_file", b"/dev/null")
+        return int(api)
+
+    def _acquire(self) -> Optional[int]:
+        if not self._ensure_loaded():
+            return None
+        try:
+            return self._pool.get_nowait()
+        except queue.Empty:
+            pass
+        create = False
+        with self._init_lock:
+            if self._created < self._max_handles:
+                self._created += 1
+                create = True
+        if create:
+            handle = self._create_handle()
+            if handle is None:
+                with self._init_lock:
+                    self._created -= 1
+                    self._available = False
+                return None
+            with self._init_lock:
+                self._all_handles.append(handle)
+            return handle
+        return self._pool.get()
+
+    def _release(self, handle: int) -> None:
+        self._pool.put(handle)
+
+    def _single_thread(self) -> None:
+        setter = getattr(self, "_omp_set_num_threads", None)
+        if setter is not None:
+            try:
+                setter(1)
+            except Exception:  # noqa: BLE001 - only a performance hint
+                pass
+
+    def run_tsv(self, gray_uint8: np.ndarray) -> Optional[str]:
+        handle = self._acquire()
+        if handle is None or self._lib is None:
+            return None
+        try:
+            img = np.ascontiguousarray(gray_uint8, dtype=np.uint8)
+            h, w = img.shape[:2]
+            self._single_thread()
+            self._lib.TessBaseAPISetImage(handle, img.ctypes.data, w, h, 1, w)
+            ptr = self._lib.TessBaseAPIGetTsvText(handle, 0)
+            if not ptr:
+                return None
+            try:
+                body = ctypes.string_at(ptr).decode("utf-8", "replace")
+            finally:
+                self._lib.TessDeleteText(ptr)
+            return _TSV_HEADER + body
+        except Exception as exc:  # noqa: BLE001 - caller falls back to CLI
+            logger.debug("In-process libtesseract TSV failed (%s)", exc)
+            return None
+        finally:
+            self._release(handle)
+
+    def run_text(self, gray_uint8: np.ndarray) -> Optional[str]:
+        handle = self._acquire()
+        if handle is None or self._lib is None:
+            return None
+        try:
+            img = np.ascontiguousarray(gray_uint8, dtype=np.uint8)
+            h, w = img.shape[:2]
+            self._single_thread()
+            self._lib.TessBaseAPISetImage(handle, img.ctypes.data, w, h, 1, w)
+            ptr = self._lib.TessBaseAPIGetUTF8Text(handle)
+            if not ptr:
+                return None
+            try:
+                return ctypes.string_at(ptr).decode("utf-8", "replace")
+            finally:
+                self._lib.TessDeleteText(ptr)
+        except Exception as exc:  # noqa: BLE001 - caller falls back to CLI
+            logger.debug("In-process libtesseract UTF8 failed (%s)", exc)
+            return None
+        finally:
+            self._release(handle)
+
+    def close(self) -> None:
+        if self._lib is None:
+            return
+        with self._init_lock:
+            handles = list(self._all_handles)
+            self._all_handles.clear()
+            while not self._pool.empty():
+                try:
+                    self._pool.get_nowait()
+                except queue.Empty:
+                    break
+            for handle in handles:
+                try:
+                    self._lib.TessBaseAPIDelete(handle)
+                except Exception:
+                    pass
+
+
+_TESS_POOL = _LibTesseractPool()
+
+
+def ocr_gray_tsv(gray_uint8: np.ndarray) -> Optional[str]:
+    """Run in-process libtesseract TSV on a contiguous uint8 grayscale array, or None if unavailable."""
+    return _TESS_POOL.run_tsv(gray_uint8)
+
+
+def ocr_gray_text(gray_uint8: np.ndarray) -> Optional[str]:
+    """Run in-process libtesseract UTF-8 text OCR on a uint8 grayscale array, or None if unavailable."""
+    return _TESS_POOL.run_text(gray_uint8)
+
+
+def has_text_stroke_signal(gray_uint8: np.ndarray) -> bool:
+    """Cheap pre-screen (~1 ms): False only when the image is too flat to hold a legible word.
+
+    Measured on the image itself (no downscale, which would soften thin strokes), every other row.
+    """
+    if gray_uint8 is None or gray_uint8.size == 0:
+        return False
+    if int(gray_uint8.max()) - int(gray_uint8.min()) < _MIN_DYNAMIC_RANGE:
+        return False
+    rows = gray_uint8[::2].astype(np.int16)
+    steps = np.abs(np.diff(rows, axis=1))
+    return int(np.count_nonzero(steps >= _MIN_STROKE_STEP)) >= _MIN_STROKE_PIXELS
+
+
 def _tesseract_tsv(png: bytes) -> str:
     binary = shutil.which("tesseract")
     if binary is None:
         raise RuntimeError("tesseract is not installed")
     with _OCR_SEMAPHORE:
         read = subprocess.run(
-            [binary, "stdin", "stdout", "--psm", "11", "tsv"], input=png, capture_output=True, timeout=45,
+            [binary, "stdin", "stdout", "--psm", "11", "tsv"],
+            input=png, capture_output=True, timeout=45,
             env={**os.environ, "OMP_THREAD_LIMIT": "1"},
         )
     if read.returncode != 0:
@@ -178,12 +469,12 @@ _DEFAULT_TESSERACT_TSV = _tesseract_tsv
 
 
 def _parse_stacked_words(
-    tsv: str, out_w: int, out_h: int, top: float, bottom: float,
+    tsv: str, out_w: int, out_h: int, top: float, bottom: float, max_stack_index: int = 2,
 ) -> List[ScreenWord]:
     found: List[ScreenWord] = []
     for word in parse_tsv(tsv, out_w, out_h):
-        # The page stacks three readings of the same band: as it is, inverted, and bright ink on white.
-        shift = float(min(2, int(word.top)))
+        # The page stacks 2 or 3 readings of the same band: as it is, inverted, and (when bright pixels exist) bright ink.
+        shift = float(min(max_stack_index, int(word.top)))
         if word.bottom > shift + 1.0 + 1e-6:
             continue        # a box that runs from one reading into the next is not a word
         placed = ScreenWord(
@@ -193,6 +484,46 @@ def _parse_stacked_words(
         if not any(_same_place(placed, other) for other in found):
             found.append(placed)
     return found
+
+
+def build_ocr_page_gray(
+    frame_bgr: np.ndarray, region: Optional[Tuple[float, float]] = None,
+) -> Optional[Tuple[Optional[np.ndarray], int, int, float, float, int]]:
+    """Build the stacked grayscale OCR page in memory without PNG encoding.
+
+    Returns ``(stacked_or_None_if_blank, out_w, out_h, top, bottom, n_stacks)``
+    or None when the input image/region is invalid.
+    """
+    if frame_bgr is None or frame_bgr.size == 0:
+        return None
+    height, width = frame_bgr.shape[:2]
+    if width <= 0 or height <= 0:
+        return None
+    top, bottom = region if region else (0.0, 1.0)
+    top, bottom = max(0.0, min(top, 1.0)), max(0.0, min(bottom, 1.0))
+    if bottom - top <= 0.01:
+        return None
+    band_h = max(2, int(round(height * (bottom - top))) // 2 * 2)
+    band_y = min(int(round(height * top)), height - band_h)
+    out_w = READ_WIDTH
+    out_h = max(2, int(round(band_h * out_w / width)) // 2 * 2)
+    cropped = frame_bgr[band_y:band_y + band_h, 0:width]
+    gray = cropped if cropped.ndim == 2 else cv2.cvtColor(cropped, cv2.COLOR_BGR2GRAY)
+    if not has_text_stroke_signal(gray):
+        return None, out_w, out_h, top, bottom, 0
+    interp = cv2.INTER_AREA if out_w < width else cv2.INTER_CUBIC
+    plain = cv2.resize(gray, (out_w, out_h), interpolation=interp)
+    inverted = 255 - plain
+    bright_mask = plain >= BRIGHT_INK_LEVEL
+    if bright_mask.any():
+        ink = np.where(bright_mask, 0, 255).astype(np.uint8)
+        stacked = np.vstack((plain, inverted, ink))
+        n_stacks = 3
+    else:
+        # Without a single bright pixel the bright-ink reading is a blank white page: no words to find there.
+        stacked = np.vstack((plain, inverted))
+        n_stacks = 2
+    return stacked, out_w, out_h, top, bottom, n_stacks
 
 
 def build_ocr_page_png(
@@ -228,13 +559,26 @@ def build_ocr_page_png(
 def read_frame_words_from_image(
     frame_bgr: np.ndarray, region: Optional[Tuple[float, float]] = None,
 ) -> Optional[List[ScreenWord]]:
-    """OCR a pre-decoded BGR frame without spawning ffprobe or ffmpeg."""
+    """OCR a pre-decoded BGR frame without spawning ffprobe, ffmpeg, or (when libtesseract is present) tesseract."""
     try:
-        built = build_ocr_page_png(frame_bgr, region)
+        built = build_ocr_page_gray(frame_bgr, region)
         if built is None:
             return None
-        png, out_w, out_h, top, bottom = built
-        return _parse_stacked_words(_tesseract_tsv(png), out_w, out_h, top, bottom)
+        stacked, out_w, out_h, top, bottom, n_stacks = built
+        if stacked is None or n_stacks == 0:
+            return []
+        max_idx = max(0, n_stacks - 1)
+        if _tesseract_tsv is _DEFAULT_TESSERACT_TSV:
+            tsv = ocr_gray_tsv(stacked)
+            if tsv is not None:
+                return _parse_stacked_words(tsv, out_w, out_h, top, bottom, max_stack_index=max_idx)
+            # CLI fallback using zero-compression PGM instead of PNG.
+            pgm = f"P5\n{stacked.shape[1]} {stacked.shape[0]}\n255\n".encode("ascii") + np.ascontiguousarray(stacked).tobytes()
+            return _parse_stacked_words(_tesseract_tsv(pgm), out_w, out_h, top, bottom, max_stack_index=max_idx)
+        ok, encoded = cv2.imencode(".png", stacked, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+        if not ok:
+            return None
+        return _parse_stacked_words(_tesseract_tsv(encoded.tobytes()), out_w, out_h, top, bottom, max_stack_index=max_idx)
     except Exception as exc:  # noqa: BLE001 - unknown is an answer; the caller keeps its default
         logger.debug("Screen text unavailable from frame (%s)", exc)
         return None
@@ -414,16 +758,34 @@ class FrameReader:
                     capture = cv2.VideoCapture(str(path))
                     try:
                         if capture.isOpened():
-                            for key in sorted(uncached_keys):
-                                capture.set(cv2.CAP_PROP_POS_MSEC, max(0.0, self._source_time(key)) * 1000.0)
-                                ok, frame_bgr = capture.read()
-                                if ok and frame_bgr is not None and frame_bgr.size > 0:
+                            source_times = {key: max(0.0, self._source_time(key)) for key in uncached_keys}
+                            frames_at = grab_frames_at(capture, list(source_times.values()))
+                            for key, src_t in source_times.items():
+                                frame_bgr = frames_at.get(src_t)
+                                if frame_bgr is not None:
                                     grabbed[key] = frame_bgr
                     finally:
                         capture.release()
             except Exception as exc:  # noqa: BLE001 - fall back to self._read per frame
                 logger.debug("Batch OpenCV OCR grab failed (%s); falling back per frame", exc)
                 grabbed.clear()
+
+        # Frame-diff deduplication: static/near-identical grabbed frames reuse one OCR result.
+        unique_keys: List[float] = []
+        dup_of: dict[float, float] = {}
+        thumbs: List[Tuple[float, np.ndarray]] = []
+        for key in uncached_keys:
+            frame_bgr = grabbed.get(key)
+            thumb = dedup_thumb(frame_bgr) if frame_bgr is not None else None
+            if thumb is None:
+                unique_keys.append(key)
+                continue
+            matched_key = next((prev_key for prev_key, prev in thumbs if same_picture(thumb, prev)), None)
+            if matched_key is not None:
+                dup_of[key] = matched_key
+            else:
+                thumbs.append((key, thumb))
+                unique_keys.append(key)
 
         def _one(key: float) -> Tuple[float, Optional[List[ScreenWord]]]:
             src_t = self._source_time(key)
@@ -434,15 +796,22 @@ class FrameReader:
                 return key, read_frame_words_from_image(frame_bgr)
             return key, self._read(self.video_path, src_t)
 
-        workers = min(6, max(1, os.cpu_count() or 4), len(uncached_keys))
+        workers = min(6, max(1, os.cpu_count() or 4), len(unique_keys))
         if workers > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                for key, words in pool.map(_one, uncached_keys):
+                for key, words in pool.map(_one, unique_keys):
                     self._frames[key] = words
         else:
-            for key in uncached_keys:
+            for key in unique_keys:
                 _, words = _one(key)
                 self._frames[key] = words
+
+        sig = _ocr_file_sig(self.video_path) if use_cache else None
+        for dup_key, src_key in dup_of.items():
+            words = self._frames.get(src_key)
+            self._frames[dup_key] = list(words) if words is not None else None
+            if sig is not None and words is not None:
+                _ocr_cache_store(_ocr_cache_key(sig, self._source_time(dup_key), None), words)
 
     def __call__(self, moment: float) -> Optional[List[ScreenWord]]:
         key = self._quantize(moment)
