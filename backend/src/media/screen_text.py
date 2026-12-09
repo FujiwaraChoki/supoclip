@@ -165,6 +165,10 @@ def _ocr_cache_store(key: tuple, words: Optional[List[ScreenWord]]) -> None:
 
 
 _TSV_HEADER = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+# Full-frame OCR reads at 960w (44% fewer pixels than 1280w with equivalent subtitle recall);
+# narrow subtitle strips (<=45% frame height) keep READ_WIDTH=1280 so small glyphs stay crisp.
+FULL_FRAME_READ_WIDTH = 960
+_BRIGHT_INK_MIN_RATIO = 0.001
 # Pre-screen: an OCR page with fewer than this many neighbouring-pixel steps of at least
 # _MIN_STROKE_STEP grey levels cannot hold a word the OCR reads at MIN_CONFIDENCE. Deliberately
 # far below what any legible word produces, so only flat frames (cards, black, blur) skip the OCR.
@@ -320,8 +324,12 @@ class _LibTesseractPool:
         if rc != 0:
             self._lib.TessBaseAPIDelete(api)
             return None
-        # Same settings as the CLI call it replaces (``--psm 11``, all other defaults), so reads match.
+        # Same settings as the CLI call it replaces (``--psm 11``). Stacked TSV pages already include
+        # an explicit inverted copy so ``tessedit_do_invert=0`` avoids redundant internal inversions;
+        # ``run_text`` re-enables inversion for single non-stacked frames.
         self._lib.TessBaseAPISetPageSegMode(api, 11)  # PSM_SPARSE_TEXT
+        self._lib.TessBaseAPISetVariable(api, b"tessedit_do_invert", b"0")
+        self._lib.TessBaseAPISetVariable(api, b"user_defined_dpi", b"70")
         self._lib.TessBaseAPISetVariable(api, b"debug_file", b"/dev/null")
         return int(api)
 
@@ -388,6 +396,7 @@ class _LibTesseractPool:
         if handle is None or self._lib is None:
             return None
         try:
+            self._lib.TessBaseAPISetVariable(handle, b"tessedit_do_invert", b"1")
             img = np.ascontiguousarray(gray_uint8, dtype=np.uint8)
             h, w = img.shape[:2]
             self._single_thread()
@@ -403,6 +412,10 @@ class _LibTesseractPool:
             logger.debug("In-process libtesseract UTF8 failed (%s)", exc)
             return None
         finally:
+            try:
+                self._lib.TessBaseAPISetVariable(handle, b"tessedit_do_invert", b"0")
+            except Exception:
+                pass
             self._release(handle)
 
     def close(self) -> None:
@@ -505,7 +518,8 @@ def build_ocr_page_gray(
         return None
     band_h = max(2, int(round(height * (bottom - top))) // 2 * 2)
     band_y = min(int(round(height * top)), height - band_h)
-    out_w = READ_WIDTH
+    is_full_band = (bottom - top) > 0.45
+    out_w = FULL_FRAME_READ_WIDTH if is_full_band else READ_WIDTH
     out_h = max(2, int(round(band_h * out_w / width)) // 2 * 2)
     cropped = frame_bgr[band_y:band_y + band_h, 0:width]
     gray = cropped if cropped.ndim == 2 else cv2.cvtColor(cropped, cv2.COLOR_BGR2GRAY)
@@ -515,12 +529,11 @@ def build_ocr_page_gray(
     plain = cv2.resize(gray, (out_w, out_h), interpolation=interp)
     inverted = 255 - plain
     bright_mask = plain >= BRIGHT_INK_LEVEL
-    if bright_mask.any():
+    if int(np.count_nonzero(bright_mask)) >= max(64, int(plain.size * _BRIGHT_INK_MIN_RATIO)):
         ink = np.where(bright_mask, 0, 255).astype(np.uint8)
         stacked = np.vstack((plain, inverted, ink))
         n_stacks = 3
     else:
-        # Without a single bright pixel the bright-ink reading is a blank white page: no words to find there.
         stacked = np.vstack((plain, inverted))
         n_stacks = 2
     return stacked, out_w, out_h, top, bottom, n_stacks

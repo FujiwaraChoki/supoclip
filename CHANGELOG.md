@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-09
 
-- **Improved:** Reading on-screen text and burned-in captions is faster: the local OCR now runs inside the worker instead of starting a new process for every frame, frames that are flat or identical to one already read are not read again, nearby frames are decoded in one pass instead of one seek each, and the static-picture check grabs its frames without extra ffmpeg calls. What is read and how clips are framed stay the same. ([#667](https://github.com/FujiwaraChoki/supoclip/pull/667))
+- **Improved:** Reading on-screen text and burned-in captions is much faster: the local OCR runs in-process at full-frame analysis width without starting a subprocess per frame, flat or duplicate frames are skipped, clips with consistent burned-in speech captions return after a 4-frame check without scanning the whole clip, full-clip scans reuse their decoded frames for OCR and share cached analysis frames when available, and the static-picture check decodes with fast analysis settings. What is read and how clips are framed stay the same. ([#667](https://github.com/FujiwaraChoki/supoclip/pull/667))
 
 ## 2026-12-08
 

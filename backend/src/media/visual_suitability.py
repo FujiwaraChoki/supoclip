@@ -96,6 +96,28 @@ def sample_grey_frames(video_path: Path, start: float, end: float) -> List[np.nd
     if duration <= 0:
         return []
     width, height = STATIC_SAMPLE_WIDTH, STATIC_SAMPLE_HEIGHT
+    if Path(video_path).is_file():
+        try:
+            from .frame_pack import get_clip_frame_pack
+
+            pack = get_clip_frame_pack(
+                video_path,
+                clip_start=max(0.0, start),
+                clip_duration=duration,
+                create=False,
+            )
+            if pack is not None and pack.count >= 2:
+                max_f = max(2, int(np.ceil(duration * STATIC_SAMPLE_FPS)))
+                sampled = pack.sample_grey(
+                    max_frames=max_f,
+                    max_fps=STATIC_SAMPLE_FPS,
+                    out_width=width,
+                    out_height=height,
+                )
+                if len(sampled):
+                    return list(sampled)
+        except ImportError:
+            pass
     command = [
         "ffmpeg", "-v", "error", "-nostdin",
         *_analysis_decode_args(),
@@ -306,10 +328,9 @@ def _segment_shows_interruption_notice(video_path: Path, ranges: Sequence[Tuple[
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
         if not has_text_stroke_signal(gray):
             return False
-        up = cv2.resize(gray, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
-        text = ocr_gray_text(up)
+        text = ocr_gray_text(gray)
         if text is None:
-            ok, encoded = cv2.imencode(".bmp", up)
+            ok, encoded = cv2.imencode(".bmp", gray)
             if not ok:
                 return False
             result = subprocess.run(

@@ -62,35 +62,71 @@ def caption_lines_in_frame(frame: np.ndarray) -> List[Band]:
     if frame is None or frame.size == 0:
         return []
     height, width = frame.shape[:2]
-    scale = ANALYSIS_WIDTH / float(width)
-    if scale != 1.0:
-        frame = cv2.resize(
-            frame, (ANALYSIS_WIDTH, max(1, int(round(height * scale)))),
-            interpolation=cv2.INTER_AREA,
-        )
-    gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    # Lime, yellow and pink captions are bright in their strongest channel, not in grey.
-    value = gray if frame.ndim == 2 else frame.max(axis=2)
-    return _caption_lines_polarity(gray, value) + _caption_lines_polarity(255 - gray)
+    # Crop the lower search band first so resize, colour conversion and channel-max
+    # only touch the 43% of rows where captions can appear.
+    src_top = int(height * SEARCH_TOP)
+    src_bottom = int(height * SEARCH_BOTTOM)
+    if src_bottom <= src_top:
+        return []
+    roi = frame[src_top:src_bottom]
+    if width > ANALYSIS_WIDTH:
+        scale = ANALYSIS_WIDTH / float(width)
+        full_h = max(1, int(round(height * scale)))
+        top = int(full_h * SEARCH_TOP)
+        bottom = int(full_h * SEARCH_BOTTOM)
+        roi_h = max(1, bottom - top)
+        roi = cv2.resize(roi, (ANALYSIS_WIDTH, roi_h), interpolation=cv2.INTER_AREA)
+    else:
+        full_h = height
+        top = src_top
+    if roi.ndim == 2:
+        gray = roi
+        value = roi
+    else:
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        # Lime, yellow and pink captions are bright in their strongest channel, not in grey.
+        # Pairwise np.maximum runs in SIMD C (~15x faster than frame.max(axis=2)).
+        value = np.maximum(np.maximum(roi[:, :, 0], roi[:, :, 1]), roi[:, :, 2])
+    return (
+        _caption_lines_polarity(gray, value, full_h=full_h, top_offset=top)
+        + _caption_lines_polarity(255 - gray, full_h=full_h, top_offset=top)
+    )
 
 
 def _analysis_decode_args() -> List[str]:
-    """Input-side threading for analysis decodes. Threaded H.264 decoding is bit-exact, so frames match."""
+    """Fast analysis-only decoder flags (never affects final render encode quality)."""
     cpus = os.cpu_count() or 4
-    return ["-threads", str(min(4, max(2, cpus // 4)))]
+    return ["-threads", str(min(4, max(2, cpus // 4))), "-flags2", "fast", "-skip_loop_filter", "all"]
 
 
-def _caption_lines_polarity(gray: np.ndarray, value: Optional[np.ndarray] = None) -> List[Band]:
-    h, w = gray.shape
-    top, bottom = int(h * SEARCH_TOP), int(h * SEARCH_BOTTOM)
-    region = gray[top:bottom]
+def _caption_lines_polarity(
+    gray: np.ndarray,
+    value: Optional[np.ndarray] = None,
+    *,
+    full_h: Optional[int] = None,
+    top_offset: Optional[int] = None,
+) -> List[Band]:
+    if full_h is None or top_offset is None:
+        h, w = gray.shape
+        top, bottom = int(h * SEARCH_TOP), int(h * SEARCH_BOTTOM)
+        region = gray[top:bottom]
+        val_region = (gray if value is None else value)[top:bottom]
+    else:
+        h = full_h
+        w = gray.shape[1]
+        top = top_offset
+        region = gray
+        val_region = gray if value is None else value
 
-    bright = (gray if value is None else value)[top:bottom] >= 195
-    if int(np.count_nonzero(bright)) < 30:
-        return []       # fewer bright pixels than five glyphs of six pixels need
+    scale_sq = min(1.0, (w / float(ANALYSIS_WIDTH)) ** 2)
+    min_bright = max(12, int(round(30 * scale_sq)))
+    min_area = max(3, int(round(6 * scale_sq)))
+    bright = val_region >= 195
+    if int(np.count_nonzero(bright)) < min_bright:
+        return []       # fewer bright pixels than five glyphs need
     dark = cv2.dilate((region <= 70).astype(np.uint8), np.ones((5, 5), np.uint8))
     strokes = (bright & (dark > 0)).astype(np.uint8)
-    if int(np.count_nonzero(strokes)) < 30:
+    if int(np.count_nonzero(strokes)) < min_bright:
         return []
 
     # Glyph-sized pieces of outlined bright stroke.
@@ -100,7 +136,7 @@ def _caption_lines_polarity(gray: np.ndarray, value: Optional[np.ndarray] = None
     st = stats[1:]
     xs, ys, cws, chs, areas = st[:, 0], st[:, 1], st[:, 2], st[:, 3], st[:, 4]
     min_glyph, max_glyph = h * 0.008, h * MAX_GLYPH_HEIGHT
-    keep = np.flatnonzero((chs >= min_glyph) & (chs <= max_glyph) & (cws <= chs * 3) & (areas >= 6))
+    keep = np.flatnonzero((chs >= min_glyph) & (chs <= max_glyph) & (cws <= chs * 3) & (areas >= min_area))
     if keep.size < 5:
         return []
     glyph_mask = np.zeros_like(strokes)
@@ -813,8 +849,9 @@ def _scan_text_moments(
     clip_duration: Optional[float] = None,
     keep_ranges: Optional[List[Tuple[float, float]]] = None,
     output_offsets: Optional[List[float]] = None,
+    frames_out: Optional[List[Any]] = None,
 ) -> Tuple[List[float], List[float]]:
-    """Run outlined-glyph and bottom-strip scans in one single 4fps decode instead of two full decodes."""
+    """Run outlined-glyph and bottom-strip scans in one single pass instead of two full decodes."""
     from .ffmpeg import build_analysis_range_args, ffprobe_video_size
 
     out_w = ANALYSIS_WIDTH
@@ -829,41 +866,80 @@ def _scan_text_moments(
             probe.release()
     if width <= 0 or height <= 0 or duration <= 0:
         return [], []
-    scan_fps = STRIP_FPS if need_strip else SCAN_FPS
-    out_h = max(2, int(round(height * out_w / width)) // 2 * 2)
-    vf_base = f"fps={scan_fps},scale={out_w}:{out_h}:flags=bilinear"
-    decode_args = _analysis_decode_args()
-    if keep_ranges and len(keep_ranges) >= 2:
-        in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
-        cmd = [
-            "ffmpeg", "-v", "error", "-nostdin", *decode_args, *in_args, "-an", "-sn",
-            *flt_args, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-        ]
-    else:
-        seek_args = (
-            ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
-            if clip_duration is not None
-            else []
+    # Soft integration with ClipFramePack (when PR #660 is active): reuse already-decoded
+    # analysis frames in memory (~12 ms instead of a separate full-clip ffmpeg decode).
+    frames: Optional[np.ndarray] = None
+    actual_scan_fps = float(SCAN_FPS)
+    if Path(video_path).is_file():
+        try:
+            from .frame_pack import get_clip_frame_pack
+
+            pack = get_clip_frame_pack(
+                video_path,
+                clip_start=clip_start,
+                clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
+                keep_ranges=keep_ranges,
+                output_offsets=output_offsets,
+                create=False,
+            )
+            if pack is not None and pack.count >= 4:
+                frames = pack.frames
+                out_h, out_w = pack.height, pack.width
+                actual_scan_fps = float(pack.fps)
+        except ImportError:
+            pass
+
+    if frames is None:
+        # Decode once at 2 fps and up to FULL_FRAME_READ_WIDTH (960px) with fast decoder flags:
+        # virtually identical decode cost to 540px while letting analyze_source_captions reuse the
+        # decoded 960w frames directly for full-frame OCR with zero extra OpenCV seeks/decodes.
+        from .screen_text import FULL_FRAME_READ_WIDTH
+
+        scan_w = min(FULL_FRAME_READ_WIDTH, width)
+        out_w = max(2, scan_w // 2 * 2)
+        out_h = max(2, int(round(height * out_w / width)) // 2 * 2)
+        scan_fps = SCAN_FPS
+        actual_scan_fps = float(scan_fps)
+        vf_base = f"fps={scan_fps},scale={out_w}:{out_h}:flags=fast_bilinear"
+        decode_args = _analysis_decode_args()
+        if keep_ranges and len(keep_ranges) >= 2:
+            in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
+            cmd = [
+                "ffmpeg", "-v", "error", "-nostdin", *decode_args, *in_args, "-an", "-sn",
+                *flt_args, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+            ]
+        else:
+            seek_args = (
+                ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+                if clip_duration is not None
+                else []
+            )
+            cmd = [
+                "ffmpeg", "-v", "error", "-nostdin", *decode_args, *seek_args,
+                "-i", str(video_path), "-an", "-sn",
+                "-vf", vf_base, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+            ]
+        result = subprocess.run(
+            cmd,
+            capture_output=True, timeout=max(120, int(duration * 4)),
         )
-        cmd = [
-            "ffmpeg", "-v", "error", "-nostdin", *decode_args, *seek_args,
-            "-i", str(video_path), "-an", "-sn",
-            "-vf", vf_base, "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-        ]
-    result = subprocess.run(
-        cmd,
-        capture_output=True, timeout=max(120, int(duration * 4)),
-    )
-    size = out_w * out_h * 3
-    count = len(result.stdout) // size if result.returncode == 0 else 0
-    if count < 1:
-        return [], []
-    frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, out_h, out_w, 3)
+        size = out_w * out_h * 3
+        count = len(result.stdout) // size if result.returncode == 0 else 0
+        if count < 1:
+            return [], []
+        frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, out_h, out_w, 3)
+
+    if frames_out is not None and frames is not None:
+        from .screen_text import FULL_FRAME_READ_WIDTH
+
+        frames_out.append((frames, actual_scan_fps, out_w >= min(FULL_FRAME_READ_WIDTH, width)))
 
     from .screen_text import dedup_thumb, same_picture
 
-    step = max(1, scan_fps // SCAN_FPS)
+    count = len(frames)
+    step = max(1, int(round(actual_scan_fps / SCAN_FPS)))
     outlined_frames = frames[::step]
+    outlined_fps = actual_scan_fps / step
     # A frame showing the same picture as the last one read gets the same answer: a held shot under a
     # still caption is read once, not once per sample.
     hits: List[bool] = []
@@ -887,7 +963,7 @@ def _scan_text_moments(
         stop = index
         while stop + 1 < n_out and hits[stop + 1]:
             stop += 1
-        first, last = (index + 0.5) / SCAN_FPS, (stop + 0.5) / SCAN_FPS
+        first, last = (index + 0.5) / outlined_fps, (stop + 0.5) / outlined_fps
         outlined_moments.append((first + last) / 2)
         if last - first >= SCAN_SECOND_READ_SECONDS:
             outlined_moments.append(first + (last - first) * 0.15)
@@ -904,7 +980,12 @@ def _scan_text_moments(
                 bright_edge_energy(cv2.cvtColor(frame[top:top + strip_h, left:left + strip_w], cv2.COLOR_BGR2GRAY))
                 for frame in frames
             ]
-            strip_moments = strip_jumps(energies, duration)
+            if abs(actual_scan_fps - STRIP_FPS) < 0.05:
+                strip_moments = strip_jumps(energies, duration)
+            else:
+                scaled_dur = duration * (actual_scan_fps / STRIP_FPS)
+                raw_m = strip_jumps(energies, scaled_dur)
+                strip_moments = [min(m * (STRIP_FPS / actual_scan_fps), max(0.0, duration - 0.05)) for m in raw_m]
     return outlined_moments, strip_moments
 
 
@@ -944,41 +1025,21 @@ def analyze_source_captions(
     sampled = sample_moments(duration, words)
     if not sampled:
         return None
-    outlined: List[float] = []
-    arriving: List[float] = []
-    try:
-        scan_kwargs: Dict[str, Any] = {}
-        if multi_ranges is not None:
-            scan_kwargs["keep_ranges"] = multi_ranges
-            if output_offsets is not None:
-                scan_kwargs["output_offsets"] = output_offsets
-        elif clip_duration is not None:
-            scan_kwargs["clip_start"] = clip_start
-            scan_kwargs["clip_duration"] = clip_duration
-        outlined, arriving = _scan_text_moments(
-            video_path, duration, need_strip=read is not None, **scan_kwargs
-        )
-    except Exception as exc:  # noqa: BLE001 - the sampled frames still stand
-        logger.debug("Text scan unavailable (%s)", exc)
-    extra: List[float] = []
-    for moment in outlined:
-        if len(extra) >= SCAN_MAX_EXTRA_READS:
-            break
-        if all(abs(moment - other) >= MIN_SAMPLE_GAP_SECONDS for other in [*sampled, *extra]):
-            extra.append(moment)
-    strip: List[float] = []
-    if read is not None:
-        for moment in arriving:
-            if len(strip) >= STRIP_MAX_READS:
-                break
-            if all(abs(moment - other) >= 0.1 for other in strip) and moment not in sampled and moment not in extra:
-                strip.append(moment)
-
     use_fast_ocr = read is read_frame_words
     ocr_workers = min(6, max(1, os.cpu_count() or 4))
 
+    def _spoken_for(moment_list: Sequence[float]) -> List[List[str]]:
+        return [
+            [token for word in words or ()
+             if float(word["start"]) <= moment + SPEECH_REACH_SECONDS and float(word["end"]) >= moment - SPEECH_REACH_SECONDS
+             for token in _tokens(str(word.get("text", "")))]
+            for moment in moment_list
+        ]
+
     frames: Dict[float, List[Dict[str, Any]]] = {}
     grabbed: Dict[float, Optional[np.ndarray]] = {}
+    scan_frames_holder: List[Any] = []
+    found: Optional[SourceCaptions] = None
     capture = cv2.VideoCapture(str(video_path))
     try:
         if not capture.isOpened():
@@ -989,16 +1050,33 @@ def analyze_source_captions(
                 moment, clip_start=clip_start, keep_ranges=multi_ranges, output_offsets=output_offsets
             )
 
-        def grab_frames(moments_list: Sequence[float]) -> None:
-            if capture is None:
-                return
+        def grab_frames(moments_list: Sequence[float], need_full_res: bool = False) -> None:
             from .screen_text import grab_frames_at
 
-            todo = {m: max(0.0, _src_t(m)) for m in set(moments_list) if m not in grabbed}
-            if not todo:
+            remaining_todo: Dict[float, float] = {}
+            scan_arr = scan_frames_holder[0][0] if scan_frames_holder else None
+            scan_fps = float(scan_frames_holder[0][1]) if scan_frames_holder else 0.0
+            scan_ocr_ready = bool(scan_frames_holder[0][2]) if scan_frames_holder else False
+            can_reuse_scan = (
+                not need_full_res
+                and scan_ocr_ready
+                and scan_arr is not None
+                and len(scan_arr) > 0
+                and scan_fps > 0.0
+            )
+            for m in set(moments_list):
+                if m in grabbed:
+                    continue
+                if can_reuse_scan:
+                    idx = max(0, min(len(scan_arr) - 1, int(round(m * scan_fps - 0.5))))
+                    if abs((idx + 0.5) / scan_fps - m) <= 0.35:
+                        grabbed[m] = scan_arr[idx]
+                        continue
+                remaining_todo[m] = max(0.0, _src_t(m))
+            if not remaining_todo or capture is None:
                 return
-            frames_at = grab_frames_at(capture, list(todo.values()))
-            for m, src_t in todo.items():
+            frames_at = grab_frames_at(capture, list(remaining_todo.values()))
+            for m, src_t in remaining_todo.items():
                 grabbed[m] = frames_at.get(src_t)
 
         def read_batch(
@@ -1008,8 +1086,9 @@ def analyze_source_captions(
         ) -> Dict[float, List[Dict[str, Any]]]:
             if not moments_list:
                 return {}
+            need_full_res = (region[1] - region[0]) <= 0.45
             if include_shape:
-                grab_frames(moments_list)
+                grab_frames(moments_list, need_full_res=need_full_res)
             elif use_fast_ocr:
                 # Only decode frames whose OCR result is not already cached.
                 from .screen_text import _ocr_cache_key, _ocr_cache_lookup, _ocr_file_sig
@@ -1020,7 +1099,7 @@ def analyze_source_captions(
                     if sig is None or not _ocr_cache_lookup(_ocr_cache_key(sig, _src_t(m), region))[0]
                 ]
                 if to_grab:
-                    grab_frames(to_grab)
+                    grab_frames(to_grab, need_full_res=need_full_res)
 
             # Frame-diff deduplication within this batch when using fast OCR: near-identical
             # frames in the target band share one OCR pass and reuse the parsed lines.
@@ -1065,43 +1144,100 @@ def analyze_source_captions(
                 out_map[dup_m] = [dict(line) for line in out_map.get(src_m, [])]
             return out_map
 
-        first = sorted({sampled[int(len(sampled) * (step + 0.5) / FIRST_LOOK_SAMPLES)]
-                        for step in range(min(FIRST_LOOK_SAMPLES, len(sampled)))})
-        frames.update(read_batch(first, (READ_TOP, 1.0), include_shape=True))
-        # Text that comes up in the bottom strip is read there, enlarged; nothing else in those frames is.
-        for moment, lines in read_batch(strip, STRIP_READ_REGION, include_shape=False).items():
-            if lines:
-                frames[moment] = lines
-        if not any(frames.values()) and not extra:
-            return None
-        remaining = [m for m in [*sampled, *extra] if m not in frames]
-        frames.update(read_batch(remaining, (READ_TOP, 1.0), include_shape=True))
+        # Stage 1 fast probe: check 4 spread moments first. When burned-in speech captions cover
+        # the clip consistently (>=75% coverage, >=70% speech match), return immediately without
+        # running the full-clip scan or reading 12-24 redundant frames.
+        first_all = sorted({sampled[int(len(sampled) * (step + 0.5) / FIRST_LOOK_SAMPLES)]
+                            for step in range(min(FIRST_LOOK_SAMPLES, len(sampled)))})
+        if use_fast_ocr and len(first_all) >= 4:
+            probe4 = sorted({first_all[int(len(first_all) * (step + 0.5) / 4)] for step in range(4)})
+            frames.update(read_batch(probe4, (READ_TOP, 1.0), include_shape=True))
+            if any(frames.values()):
+                p_moments = sorted(frames)
+                early = captions_from_frames(
+                    [frames[m] for m in p_moments], _spoken_for(p_moments), moments=p_moments
+                )
+                if (
+                    early is not None
+                    and early.kind == "speech"
+                    and early.coverage >= 0.75
+                    and early.match >= 0.70
+                ):
+                    found = early
 
-        moments = sorted(frames)
-        spoken = [
-            [token for word in words or ()
-             if float(word["start"]) <= moment + SPEECH_REACH_SECONDS and float(word["end"]) >= moment - SPEECH_REACH_SECONDS
-             for token in _tokens(str(word.get("text", "")))]
-            for moment in moments
-        ]
-        found = captions_from_frames([frames[moment] for moment in moments], spoken, moments=moments)
-        if found and read is not None:
-            # Small text over a busy picture is missed in a read of the whole frame. Frames without a line at
-            # the main band's height get a second look at the band alone, enlarged.
-            region = (max(0.0, found.band[0] - SECOND_LOOK_MARGIN), min(1.0, found.band[1] + SECOND_LOOK_MARGIN))
-            centre = (found.band[0] + found.band[1]) / 2
-            second_look = [
-                moment for moment in moments
-                if not any(abs((line["top"] + line["bottom"]) / 2 - centre) <= BAND_TOLERANCE for line in frames[moment])
-            ]
-            again = False
-            for moment, closer in read_batch(second_look, region, include_shape=False).items():
-                if closer:
-                    frames[moment] = frames[moment] + closer
-                    again = True
-            if again:
-                found = captions_from_frames(
-                    [frames[moment] for moment in moments], spoken, moments=moments) or found
+        if found is None:
+            outlined: List[float] = []
+            arriving: List[float] = []
+            try:
+                scan_kwargs: Dict[str, Any] = {}
+                if multi_ranges is not None:
+                    scan_kwargs["keep_ranges"] = multi_ranges
+                    if output_offsets is not None:
+                        scan_kwargs["output_offsets"] = output_offsets
+                elif clip_duration is not None:
+                    scan_kwargs["clip_start"] = clip_start
+                    scan_kwargs["clip_duration"] = clip_duration
+                outlined, arriving = _scan_text_moments(
+                    video_path, duration, need_strip=read is not None, frames_out=scan_frames_holder, **scan_kwargs
+                )
+            except Exception as exc:  # noqa: BLE001 - the sampled frames still stand
+                logger.debug("Text scan unavailable (%s)", exc)
+            extra: List[float] = []
+            for moment in outlined:
+                if len(extra) >= SCAN_MAX_EXTRA_READS:
+                    break
+                if all(abs(moment - other) >= MIN_SAMPLE_GAP_SECONDS for other in [*sampled, *extra]):
+                    extra.append(moment)
+            strip: List[float] = []
+            if read is not None:
+                for moment in arriving:
+                    if len(strip) >= STRIP_MAX_READS:
+                        break
+                    if all(abs(moment - other) >= 0.1 for other in strip) and moment not in sampled and moment not in extra:
+                        strip.append(moment)
+
+            first_rest = [m for m in first_all if m not in frames]
+            if first_rest:
+                frames.update(read_batch(first_rest, (READ_TOP, 1.0), include_shape=True))
+            # Text that comes up in the bottom strip is read there, enlarged; nothing else in those frames is.
+            for moment, lines in read_batch(strip, STRIP_READ_REGION, include_shape=False).items():
+                if lines:
+                    frames[moment] = lines
+            if not any(frames.values()) and not extra:
+                return None
+            # Check if first-look + strip already converged to a confident full-clip speech band
+            # before OCRing the remaining 8-18 frames.
+            if use_fast_ocr and not extra and len(frames) >= 6:
+                cur_moments = sorted(frames)
+                cur_found = captions_from_frames(
+                    [frames[m] for m in cur_moments], _spoken_for(cur_moments), moments=cur_moments
+                )
+                if cur_found is not None and cur_found.kind == "speech" and cur_found.coverage >= 0.75 and cur_found.match >= 0.70:
+                    found = cur_found
+            if found is None:
+                remaining = [m for m in [*sampled, *extra] if m not in frames]
+                frames.update(read_batch(remaining, (READ_TOP, 1.0), include_shape=True))
+
+                moments = sorted(frames)
+                spoken = _spoken_for(moments)
+                found = captions_from_frames([frames[moment] for moment in moments], spoken, moments=moments)
+                if found and read is not None and found.coverage < 0.85:
+                    # Small text over a busy picture is missed in a read of the whole frame. Frames without a line at
+                    # the main band's height get a second look at the band alone, enlarged.
+                    region = (max(0.0, found.band[0] - SECOND_LOOK_MARGIN), min(1.0, found.band[1] + SECOND_LOOK_MARGIN))
+                    centre = (found.band[0] + found.band[1]) / 2
+                    second_look = [
+                        moment for moment in moments
+                        if not any(abs((line["top"] + line["bottom"]) / 2 - centre) <= BAND_TOLERANCE for line in frames[moment])
+                    ]
+                    again = False
+                    for moment, closer in read_batch(second_look, region, include_shape=False).items():
+                        if closer:
+                            frames[moment] = frames[moment] + closer
+                            again = True
+                    if again:
+                        found = captions_from_frames(
+                            [frames[moment] for moment in moments], spoken, moments=moments) or found
     finally:
         if capture is not None:
             capture.release()

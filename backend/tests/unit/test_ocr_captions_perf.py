@@ -165,3 +165,52 @@ def test_interruption_notice_fast_path_detects_notice_and_skips_blank(tmp_path):
         check=True,
     )
     assert visual_suitability.segment_shows_interruption_notice(notice_vid, [(0.0, 4.0)]) is True
+
+
+@needs_tesseract
+@needs_ffmpeg
+def test_analyze_source_captions_stage1_early_exit_skips_full_scan(tmp_path, monkeypatch):
+    video = tmp_path / "burned_speech.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i",
+            "color=c=navy:s=1280x720:r=24:d=12,"
+            "drawtext=text='Quarterly earnings report today':fontcolor=white:borderw=4:bordercolor=black:fontsize=46:x=240:y=600",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            str(video),
+        ],
+        check=True,
+    )
+    words = []
+    for sec in range(12):
+        for j, tok in enumerate(["Quarterly", "earnings", "report", "today"]):
+            words.append({"text": tok, "start": sec + j * 0.2, "end": sec + j * 0.2 + 0.18})
+
+    scan_called = 0
+    real_scan = source_captions._scan_text_moments
+
+    def _spy_scan(*args, **kwargs):
+        nonlocal scan_called
+        scan_called += 1
+        return real_scan(*args, **kwargs)
+
+    monkeypatch.setattr(source_captions, "_scan_text_moments", _spy_scan)
+    screen_text._OCR_CACHE.clear()
+    found = source_captions.analyze_source_captions(video, words, clip_start=0.0, clip_duration=12.0)
+    assert found is not None
+    assert found.kind == "speech"
+    assert found.coverage >= 0.75
+    assert scan_called == 0
+
+
+def test_caption_lines_in_frame_consistent_across_resolutions():
+    full = _subtitled_frame("Breaking news report live today")
+    small = cv2.resize(full, (480, 270), interpolation=cv2.INTER_AREA)
+    bands_full = source_captions.caption_lines_in_frame(full)
+    bands_small = source_captions.caption_lines_in_frame(small)
+    assert bands_full
+    assert bands_small
+    assert abs(bands_full[0][0] - bands_small[0][0]) < 0.05
+    assert abs(bands_full[0][1] - bands_small[0][1]) < 0.05
+
