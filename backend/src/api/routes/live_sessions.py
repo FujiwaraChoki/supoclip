@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...database import get_db
 from ...live_sessions import list_sessions, load_session, session_parts, session_public, stop_session
+from ..conditional import conditional_json_response
 from .tasks import _get_auth_context
 
 router = APIRouter(prefix="/live-sessions", tags=["live sessions"])
@@ -18,12 +19,16 @@ async def get_live_sessions(request: Request, db: AsyncSession = Depends(get_db)
     """The workspace's recent sessions, newest first (active ones carry their parts)."""
     auth = await _get_auth_context(request, db)
     rows = await list_sessions(db, auth.user_id, auth.team_id)
-    return {
-        "sessions": [
-            session_public(row, await session_parts(db, str(row.id)) if row.status == "active" else None)
-            for row in rows
-        ]
-    }
+    return conditional_json_response(
+        request,
+        {
+            "sessions": [
+                session_public(row, await session_parts(db, str(row.id)) if row.status == "active" else None)
+                for row in rows
+            ]
+        },
+        cache_control="private, no-cache",
+    )
 
 
 @router.get("/{session_id}")
@@ -32,7 +37,11 @@ async def get_live_session(session_id: str, request: Request, db: AsyncSession =
     row = await load_session(db, session_id, auth.user_id, auth.team_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Live session not found")
-    return session_public(row, await session_parts(db, session_id))
+    return conditional_json_response(
+        request,
+        session_public(row, await session_parts(db, session_id)),
+        cache_control="private, no-cache",
+    )
 
 
 @router.post("/{session_id}/stop")

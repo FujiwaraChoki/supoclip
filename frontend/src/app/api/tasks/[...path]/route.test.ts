@@ -116,3 +116,28 @@ it("keeps redirects for editor files outside the media allowlist", async () => {
   expect(response.status).toBe(307);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("forwards If-None-Match and passes through 304 Not Modified on task detail", async () => {
+  vi.mocked(fetchBackend).mockResolvedValue(
+    new Response(null, {
+      status: 304,
+      headers: { ETag: 'W/"task-etag"', "Cache-Control": "private, no-cache", Vary: "Accept-Encoding" },
+    }),
+  );
+  const request = new Request("https://app.example/api/tasks/task-1?include_unapplied_edits=1", {
+    headers: { "If-None-Match": 'W/"task-etag"' },
+  });
+
+  const response = await GET(request, context(["task-1"]));
+
+  expect(response.status).toBe(304);
+  expect(response.headers.get("etag")).toBe('W/"task-etag"');
+  expect(fetchBackend).toHaveBeenCalledWith(
+    "/tasks/task-1?include_unapplied_edits=1",
+    expect.objectContaining({
+      method: "GET",
+      userId: "owner",
+      extraHeaders: expect.objectContaining({ "If-None-Match": 'W/"task-etag"' }),
+    }),
+  );
+});

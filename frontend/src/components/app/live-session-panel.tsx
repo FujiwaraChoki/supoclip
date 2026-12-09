@@ -61,7 +61,7 @@ export function LiveSessionPanel({ taskId, session: initial, readOnly }: {
 
   const refresh = useCallback(async () => {
     try {
-      const response = await fetch(`/api/live-sessions/${session.id}`, { cache: "no-store" });
+      const response = await fetch(`/api/live-sessions/${session.id}`, { cache: "no-cache" });
       if (response.ok) setSession({ ...(await response.json()), part_number: session.part_number });
     } catch {
       // A missed refresh keeps the last state on screen; the next one tries again.
@@ -70,8 +70,18 @@ export function LiveSessionPanel({ taskId, session: initial, readOnly }: {
 
   useEffect(() => {
     if (session.status !== "active") return;
-    const timer = window.setInterval(() => void refresh(), REFRESH_MS);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refresh();
+    }, REFRESH_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refresh, session.status]);
 
   const stop = async () => {

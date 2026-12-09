@@ -3,7 +3,8 @@
 import { removeTaskDrafts } from "@/lib/editor/draft-cache";
 import { CaptionSizeControl } from "@/components/caption-size-control";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { memo, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -71,14 +72,16 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import Link from "next/link";
 import { ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
-import { LiveSessionPanel, type LiveSessionInfo, type LiveTaskInfo } from "@/components/app/live-session-panel";
+import type { LiveSessionInfo, LiveTaskInfo } from "@/components/app/live-session-panel";
 import { orderedParts, seriesPartTotal, SeriesView, unfinishedSeries } from "@/components/app/series-view";
-import { HeroClipView } from "@/components/app/hero-clip-view";
 import { LockedMomentTile, PreviewBanner, usePreviewUnlock } from "@/components/app/preview-locked";
 import { isLockedPreview, previewOf, requestUnlockWhenPaid } from "@/lib/onboarding";
 import { hasPaidAccess } from "@/lib/subscription-status";
 import { DownloadAllButton } from "@/components/app/download-all-button";
 import { buildRecreateBody, createActionId, isWorkflowErrorCode, WorkflowFailure } from "@/components/app/workflow-failure";
+
+const LiveSessionPanel = dynamic(() => import("@/components/app/live-session-panel").then((m) => m.LiveSessionPanel));
+const HeroClipView = dynamic(() => import("@/components/app/hero-clip-view").then((m) => m.HeroClipView));
 import { availableWorkflows, useWorkflowsInfo } from "@/components/workflow-picker";
 import { intlLocale } from "@/i18n/config";
 import { timeAgoLabel } from "@/lib/generations";
@@ -128,6 +131,7 @@ interface Clip extends WorkflowClipFields {
   clip_order: number;
   created_at: string;
   video_url: string;
+  thumbnail_url?: string | null;
   // Virality scores
   virality_score: number;
   hook_score: number;
@@ -278,6 +282,77 @@ function originalVideoUrl(task: Pick<TaskDetails, "source_type" | "source_url" |
   }
 }
 
+const TaskClipTile = memo(function TaskClipTile({
+  clip,
+  index,
+  taskId,
+  busy,
+  rendering,
+  renderingLabel,
+  best,
+  editable,
+  partTotal,
+  onOpenIndex,
+  onDownloadClip,
+  onRequestDelete,
+}: {
+  clip: Clip;
+  index: number;
+  taskId: string;
+  busy: boolean;
+  rendering: boolean;
+  renderingLabel: string;
+  best: boolean;
+  editable: boolean;
+  partTotal?: number;
+  onOpenIndex: (index: number) => void;
+  onDownloadClip: (clip: Clip) => void;
+  onRequestDelete?: (clipId: string) => void;
+}) {
+  const handleOpen = useCallback(() => onOpenIndex(index), [onOpenIndex, index]);
+  const handleDownload = useCallback(() => onDownloadClip(clip), [onDownloadClip, clip]);
+  const handleDelete = useMemo(
+    () => (onRequestDelete ? () => onRequestDelete(clip.id) : undefined),
+    [onRequestDelete, clip.id],
+  );
+
+  if (rendering) {
+    return (
+      <div className="relative" aria-busy="true">
+        <ClipTile
+          clip={clip}
+          taskId={taskId}
+          busy
+          best={best}
+          partTotal={partTotal}
+          onOpen={handleOpen}
+          onDownload={handleDownload}
+          editable={false}
+        />
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-[9/16] items-center justify-center rounded-xl bg-background/60 backdrop-blur-[2px]">
+          <span className="flex items-center gap-1.5 rounded-full bg-background/90 px-2.5 py-1 text-xs font-medium shadow-sm">
+            <Loader2 className="size-3.5 animate-spin" />{renderingLabel}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <ClipTile
+      clip={clip}
+      taskId={taskId}
+      busy={busy}
+      best={best}
+      partTotal={partTotal}
+      onOpen={handleOpen}
+      onDownload={handleDownload}
+      onDelete={handleDelete}
+      editable={editable}
+    />
+  );
+});
+
 export default function TaskPage() {
   const t = useTranslations("task");
   const tHome = useTranslations("home");
@@ -337,11 +412,12 @@ export default function TaskPage() {
   const [storedEditStyle, setStoredEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
   const [projectEditStyle, setProjectEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
   const [clipJob, setClipJob] = useState<ClipJob | null>(null);
-  const brollAvailable = useBrollAvailable();
   const [projectFilteredWords, setProjectFilteredWords] = useState("");
   const [isApplyingSettings, setIsApplyingSettings] = useState(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
-  const availableFonts = useTaskFonts().data ?? NO_FONTS;
+  // Restyle-sheet metadata loads only when the user actually opens the sheet.
+  const brollAvailable = useBrollAvailable(settingsSheetOpen);
+  const availableFonts = useTaskFonts(settingsSheetOpen).data ?? NO_FONTS;
   const [deletingFontName, setDeletingFontName] = useState<string | null>(null);
   const [fontToDelete, setFontToDelete] = useState<FontOption | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -371,9 +447,14 @@ export default function TaskPage() {
 
   const taskApiUrl = "/api/tasks";
 
-  // Publishing context loads once the task is done; posts poll while one is in flight or scheduled.
+  // Publishing context loads when a publish button is visible (series/hero views or focused clip dialog);
+  // posts poll while one is in flight or scheduled so outcome toasts always land.
+  const workflow = taskWorkflow(task);
+  const isSeries = workflow === "series";
+  const heroClip = SINGLE_OUTPUT.has(workflow) && clips.length === 1 ? clips[0] : null;
   const socialEnabled = Boolean(session?.user?.id) && task?.status === "completed";
-  const socialContext = useSocialPublishContext(socialEnabled);
+  const publishSurfaceVisible = focusIndex !== null || isSeries || Boolean(heroClip);
+  const socialContext = useSocialPublishContext(socialEnabled && publishSurfaceVisible);
   const socialConnections = socialContext.connections ?? NO_CONNECTIONS;
   const socialProviders = socialContext.providers ?? NO_PROVIDERS;
   const { posts: socialPosts, reload: loadSocialPosts } = useTaskSocialPosts(taskId, socialEnabled);
@@ -871,6 +952,39 @@ export default function TaskPage() {
     }
   };
 
+  const handleDownloadClipRef = useRef<(clip: Clip) => void>(() => {});
+  handleDownloadClipRef.current = handleDownloadClip;
+  const stableDownloadClip = useCallback((clip: Clip) => {
+    handleDownloadClipRef.current(clip);
+  }, []);
+  const handleOpenClipIndex = useCallback((index: number) => {
+    setFocusIndex(index);
+  }, []);
+  const handleRequestDeleteClip = useCallback((clipId: string) => {
+    setDeletingClipId(clipId);
+  }, []);
+
+  const plan = task?.workflow_plan ?? null;
+  // Series keep story order and recaps/trailers are one video, so only highlights and topic clips sort.
+  const sortable = !isSeries && !SINGLE_OUTPUT.has(workflow);
+  const sortedClips = useMemo(
+    () =>
+      isSeries
+        ? orderedParts(clips)
+        : sortable && sortBy === "score"
+          ? [...clips].sort((a, b) => (b.virality_score ?? 0) - (a.virality_score ?? 0) || a.clip_order - b.clip_order)
+          : clips,
+    [isSeries, sortable, sortBy, clips],
+  );
+  const bestScore = useMemo(
+    () => (SCORED.has(workflow) ? clips.reduce((best, clip) => Math.max(best, clip.virality_score || 0), 0) : 0),
+    [workflow, clips],
+  );
+  const totalSeconds = useMemo(
+    () => clips.reduce((sum, clip) => sum + (clip.duration || 0), 0),
+    [clips],
+  );
+
   if (taskQuery.isPending) return <PageLoading />;
   if (error) return <PageError message={error} retry={() => void reloadTask()} />;
 
@@ -878,22 +992,8 @@ export default function TaskPage() {
   const sourceVideoUrl = task ? originalVideoUrl(task) : null;
   const hasClips = task?.status === "completed" && clips.length > 0;
   const isActive = task?.status === "processing" || task?.status === "queued";
-  const workflow = taskWorkflow(task);
-  const plan = task?.workflow_plan ?? null;
-  const isSeries = workflow === "series";
-  // Series keep story order and recaps/trailers are one video, so only highlights and topic clips sort.
-  const sortable = !isSeries && !SINGLE_OUTPUT.has(workflow);
-  const sortedClips = isSeries
-    ? orderedParts(clips)
-    : sortable && sortBy === "score"
-      ? [...clips].sort((a, b) => (b.virality_score ?? 0) - (a.virality_score ?? 0) || a.clip_order - b.clip_order)
-      : clips;
   const focusedClip = focusIndex !== null ? (sortedClips[focusIndex] ?? null) : null;
-  const bestScore = SCORED.has(workflow) ? clips.reduce((best, clip) => Math.max(best, clip.virality_score || 0), 0) : 0;
-  const totalSeconds = clips.reduce((sum, clip) => sum + (clip.duration || 0), 0);
   const partTotal = isSeries ? seriesPartTotal(plan, clips) : undefined;
-  // A split recap or trailer is no longer one video; show its pieces as a grid.
-  const heroClip = SINGLE_OUTPUT.has(workflow) && clips.length === 1 ? clips[0] : null;
   const seriesIncomplete = isSeries && unfinishedSeries(task?.status, plan, clips) !== null;
   const topicName = plan?.topic?.query || task?.workflow_options?.topic || plan?.title || "";
   const instructions = task?.workflow_options?.instructions?.trim();
@@ -957,36 +1057,24 @@ export default function TaskPage() {
   ) : null;
 
   const focusedRendering = focusedClip ? renderingClip(focusedClip) : false;
-  const renderTile = (clip: Clip, index: number) => renderingClip(clip) ? (
-    <div key={clip.id} className="relative" aria-busy="true">
-      <ClipTile
-        clip={clip}
-        taskId={task?.id ?? String(params.id)}
-        busy
-        best={bestScore > 0 && clip.virality_score === bestScore}
-        partTotal={partTotal}
-        onOpen={() => setFocusIndex(index)}
-        onDownload={() => handleDownloadClip(clip)}
-        editable={false}
-      />
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-[9/16] items-center justify-center rounded-xl bg-background/60 backdrop-blur-[2px]">
-        <span className="flex items-center gap-1.5 rounded-full bg-background/90 px-2.5 py-1 text-xs font-medium shadow-sm">
-          <Loader2 className="size-3.5 animate-spin" />{t("fx.rendering")}
-        </span>
-      </div>
-    </div>
-  ) : (
-    <ClipTile
+  const tileTaskId = task?.id ?? String(params.id);
+  const tileEditable = task?.status === "completed" && !readOnly && !lockedPreview;
+  const tileRenderingLabel = t("fx.rendering");
+  const renderTile = (clip: Clip, index: number) => (
+    <TaskClipTile
       key={clip.id}
       clip={clip}
-      taskId={task?.id ?? String(params.id)}
+      index={index}
+      taskId={tileTaskId}
       busy={pendingAction === clip.id}
+      rendering={renderingClip(clip)}
+      renderingLabel={tileRenderingLabel}
       best={bestScore > 0 && clip.virality_score === bestScore}
       partTotal={partTotal}
-      onOpen={() => setFocusIndex(index)}
-      onDownload={() => handleDownloadClip(clip)}
-      onDelete={readOnly ? undefined : () => setDeletingClipId(clip.id)}
-      editable={task?.status === "completed" && !readOnly && !lockedPreview}
+      editable={tileEditable}
+      onOpenIndex={handleOpenClipIndex}
+      onDownloadClip={stableDownloadClip}
+      onRequestDelete={readOnly ? undefined : handleRequestDeleteClip}
     />
   );
 
@@ -1295,6 +1383,7 @@ export default function TaskPage() {
                   moment={moment}
                   sourceUrl={task?.source_url}
                   backdropVideo={sortedClips[0] ? getClipUrl(sortedClips[0].video_url, sortedClips[0].filename) : null}
+                  backdropPoster={sortedClips[0]?.thumbnail_url ? getClipUrl(sortedClips[0].thumbnail_url) : null}
                   index={index}
                   onUnlock={askToUnlock}
                 />
@@ -1304,32 +1393,32 @@ export default function TaskPage() {
         )}
       </div>
 
-      <ClipFocus
-        clip={focusedClip}
-        taskId={task?.id ?? String(params.id)}
-        index={focusIndex ?? 0}
-        total={sortedClips.length}
-        busy={focusedClip ? pendingAction === focusedClip.id || focusedRendering : false}
-        editable={task?.status === "completed" && !readOnly && !focusedRendering && !lockedPreview}
-        onNavigate={(delta) => setFocusIndex((i) => (i === null ? i : (i + delta + sortedClips.length) % sortedClips.length))}
-        onClose={() => setFocusIndex(null)}
-        onDownload={() => focusedClip && handleDownloadClip(focusedClip)}
-        onDelete={readOnly || focusedRendering ? undefined : () => { if (focusedClip) { setDeletingClipId(focusedClip.id); setFocusIndex(null); } }}
-        hookTypeLabel={getHookTypeLabel}
-        actions={focusedClip ? publishButton(focusedClip) : null}
-      >
-        {focusedClip && clipFxNotes(focusedClip.fx_meta).length > 0 && (
-          <ul className="space-y-1 text-xs text-muted-foreground">
-            {clipFxNotes(focusedClip.fx_meta).map((note) => <li key={note}>{t(`fx.${note}`)}</li>)}
-          </ul>
-        )}
-        {focusedClip && (
+      {focusedClip && (
+        <ClipFocus
+          clip={focusedClip}
+          taskId={task?.id ?? String(params.id)}
+          index={focusIndex ?? 0}
+          total={sortedClips.length}
+          busy={pendingAction === focusedClip.id || focusedRendering}
+          editable={task?.status === "completed" && !readOnly && !focusedRendering && !lockedPreview}
+          onNavigate={(delta) => setFocusIndex((i) => (i === null ? i : (i + delta + sortedClips.length) % sortedClips.length))}
+          onClose={() => setFocusIndex(null)}
+          onDownload={() => handleDownloadClip(focusedClip)}
+          onDelete={readOnly || focusedRendering ? undefined : () => { setDeletingClipId(focusedClip.id); setFocusIndex(null); }}
+          hookTypeLabel={getHookTypeLabel}
+          actions={publishButton(focusedClip)}
+        >
+          {clipFxNotes(focusedClip.fx_meta).length > 0 && (
+            <ul className="space-y-1 text-xs text-muted-foreground">
+              {clipFxNotes(focusedClip.fx_meta).map((note) => <li key={note}>{t(`fx.${note}`)}</li>)}
+            </ul>
+          )}
           <ClipPostList
             posts={socialPosts.filter((post) => post.clip_id === focusedClip.id)}
             onChanged={loadSocialPosts}
           />
-        )}
-      </ClipFocus>
+        </ClipFocus>
+      )}
 
       <Sheet open={settingsSheetOpen} onOpenChange={setSettingsSheetOpen}>
         <SheetContent side="right" className="overflow-y-auto sm:max-w-md">
@@ -1579,14 +1668,16 @@ export default function TaskPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <UpgradeDialog
-        open={upgradeReason !== null}
-        onOpenChange={(open) => { if (!open) setUpgradeReason(null); }}
-        reason={upgradeReason ?? { kind: "limit" }}
-        billing={billingSummary}
-        source={upgradeReason?.kind === "preview" ? "preview" : "task_resume"}
-        returnTo={upgradeReason?.kind === "preview" ? `/tasks/${taskId}` : undefined}
-      />
+      {upgradeReason !== null && (
+        <UpgradeDialog
+          open
+          onOpenChange={(open) => { if (!open) setUpgradeReason(null); }}
+          reason={upgradeReason}
+          billing={billingSummary}
+          source={upgradeReason.kind === "preview" ? "preview" : "task_resume"}
+          returnTo={upgradeReason.kind === "preview" ? `/tasks/${taskId}` : undefined}
+        />
+      )}
     </main>
   );
 }

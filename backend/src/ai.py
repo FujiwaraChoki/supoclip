@@ -395,7 +395,9 @@ def _build_transcript_model(
             provider_model_name,
             provider=AnthropicProvider(api_key=runtime_config.anthropic_api_key),
             profile=profile,
-            settings={"max_tokens": 8192},
+            # The system prompt is the same for every window, edge review and
+            # workflow pass of a task: cache it so later calls skip re-reading it.
+            settings={"max_tokens": 8192, "anthropic_cache_instructions": True},
         )
     if provider == "openai-responses":
         if not provider_model_name:
@@ -609,7 +611,11 @@ CLOSING problems & fixes:
 Rules: Make the smallest fix needed; never add an unrelated topic; keep current id with "none" when an edge is already fine; use only listed ids; stay content-neutral; return valid JSON only with "clips"."""
 
 CLIP_EDGE_TIMEOUT_SECONDS = 60
-CLIP_EDGE_CONCURRENCY = 8
+# One call per clip. Hosted models take every reviewed clip of a task (at most
+# video_service.EDGE_REVIEW_MAX_CLIPS = 24) in a single concurrent round instead
+# of 8 at a time: each round is a full model round trip on the task's critical path.
+CLIP_EDGE_CONCURRENCY = 24
+OLLAMA_CLIP_EDGE_CONCURRENCY = 8
 
 _edge_agent: Optional[Agent[None, ClipEdgeReview]] = None
 _edge_agent_signature: Optional[tuple[str | None, ...]] = None
@@ -688,7 +694,13 @@ async def review_clip_edges(clips: List[Dict[str, Any]]) -> Dict[int, tuple[int,
     except Exception as error:
         logger.warning("Clip edge review unavailable (%s); keeping the resolved edges", type(error).__name__)
         return {}
-    gate = asyncio.Semaphore(CLIP_EDGE_CONCURRENCY)
+    edge_model = (
+        str(getattr(get_config(), "clip_edge_llm", None) or getattr(get_config(), "rerank_llm", None)
+            or getattr(get_config(), "llm", None) or "")
+    )
+    gate = asyncio.Semaphore(
+        OLLAMA_CLIP_EDGE_CONCURRENCY if edge_model.strip().lower().startswith("ollama:") else CLIP_EDGE_CONCURRENCY
+    )
 
     async def review(clip: Dict[str, Any]) -> Optional[tuple[int, int]]:
         async with gate:
