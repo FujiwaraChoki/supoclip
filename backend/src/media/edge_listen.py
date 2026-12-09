@@ -26,14 +26,16 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import re
 import subprocess
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -54,16 +56,168 @@ _SENTENCE_END = re.compile(r"[.!?…。！？]+[\"'”’)\]]*$")
 _TRAILING_MARKS = re.compile(r"[.!?…。！？,;:]+(?=[\"'”’)\]]*$)")
 _LETTERS = re.compile(r"[^\W_]+", re.UNICODE)
 
-_LOCK = threading.Lock()            # the recogniser runs one window at a time
+_LOCK = threading.Lock()            # guards the recogniser pool below
 _STATE_LOCK = threading.Lock()      # renders run in worker threads: the two caches below are shared
+
+# Recognisers. One instance decodes one window at a time (Whisper hooks its decoder for each call), so
+# clips rendered at the same time each borrow their own instance instead of queueing behind one.
+_POOL: Dict[str, "queue.Queue[Any]"] = {}
+_POOL_CREATED: Dict[str, int] = {}
+
+
+def listen_workers() -> int:
+    """How many recogniser instances may run at once (``CLIP_EDGE_LISTEN_WORKERS``, default ``auto``).
+
+    Each instance holds its own copy of the model weights (about 1 GB for ``small``), so ``auto`` allows
+    a second one only on a machine with the cores and the memory for it.
+    """
+    raw = (os.getenv("CLIP_EDGE_LISTEN_WORKERS") or "auto").strip().lower()
+    if raw.isdigit():
+        return max(1, int(raw))
+    cpus = os.cpu_count() or 1
+    try:
+        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, ValueError, OSError):
+        memory = 0
+    return 2 if cpus >= 16 and memory >= 16 * 1024 ** 3 else 1
+
+
+def _remember_audio_features(model: Any) -> Any:
+    """Have ``model`` encode a window once instead of twice.
+
+    With word timestamps, Whisper encodes the same 30-second mel once to decode it and again to align
+    the words (``timing.find_alignment`` calls ``model(mel, tokens)``). The encoder is deterministic, so
+    when it is handed the very same mel again on the same thread its previous output is returned: the
+    words and their times are exactly the same, at about half the encoder work.
+    """
+    import torch
+
+    encoder = getattr(model, "encoder", None)
+    if encoder is None or getattr(encoder, "_remembers_audio_features", False):
+        return model
+
+    class _RememberingEncoder(torch.nn.Module):
+        _remembers_audio_features = True
+
+        def __init__(self, inner: Any):
+            super().__init__()
+            self.inner = inner
+            self._last = threading.local()
+
+        def forward(self, mel: Any) -> Any:
+            last = getattr(self._last, "pair", None)
+            if last is not None:
+                seen, features = last
+                if (seen.shape == mel.shape and seen.dtype == mel.dtype and seen.device == mel.device
+                        and torch.equal(seen, mel)):
+                    return features
+            features = self.inner(mel)
+            self._last.pair = (mel.detach().clone(), features)
+            return features
+
+        def __deepcopy__(self, memo: Dict[int, Any]) -> Any:
+            import copy
+
+            return _RememberingEncoder(copy.deepcopy(self.inner, memo))
+
+    model.encoder = _RememberingEncoder(encoder)
+    return model
+
+
+@contextmanager
+def _borrowed_model(model_name: str) -> Iterator[Any]:
+    """A recogniser for ``model_name`` that nobody else uses until it is given back."""
+    from .transcription import _get_whisper_model
+
+    with _LOCK:
+        idle = _POOL.setdefault(model_name, queue.Queue())
+        try:
+            model = idle.get_nowait()
+            create = False
+        except queue.Empty:
+            model = None
+            create = _POOL_CREATED.get(model_name, 0) < listen_workers()
+            if create:
+                _POOL_CREATED[model_name] = _POOL_CREATED.get(model_name, 0) + 1
+    if model is None and create:
+        try:
+            if _POOL_CREATED[model_name] == 1:
+                model = _get_whisper_model(model_name)        # the process's cached instance
+            else:
+                import copy
+
+                model = copy.deepcopy(_get_whisper_model(model_name))
+            model = _remember_audio_features(model)
+        except BaseException:
+            with _LOCK:
+                _POOL_CREATED[model_name] -= 1
+            raise
+    elif model is None:
+        model = idle.get()      # every instance is busy: wait for one
+    try:
+        yield model
+    finally:
+        idle.put(model)
 _HEAR_INFLIGHT: Dict[Tuple[str, int, Optional[str], str], threading.Event] = {}
 SPEECH_LIMITS_SIZE = 512
 _HEARD: Dict[Tuple[str, int, Optional[str], str], List["Heard"]] = {}
 # Bounded LRU of decoded Whisper spans per (video_path, language, model_name): (start, end, words)
 _HEARD_SPANS_MAX_VIDEOS = 16
 _HEARD_SPANS: "OrderedDict[Tuple[str, Optional[str], str], List[Tuple[float, float, List['Heard']]]]" = OrderedDict()
+# Bounded LRU of decoded 16kHz mono float32 PCM windows from ``hear()`` so ``_levels_around`` can
+# measure word-edge RMS dB in memory instead of spawning one ffmpeg process per word endpoint.
+_PCM_CACHE_MAX = 16
+_PCM_CACHE: "OrderedDict[Tuple[str, int, int], Tuple[float, Any]]" = OrderedDict()
+# Below this peak amplitude (-60 dBFS), the 8s window is digital silence and holds no audible speech.
+SILENCE_PEAK_THRESHOLD = 1e-3
 # (sidecar path, edge word identity) -> seconds the cut must not cross: untimed speech next to that word.
 _SPEECH_LIMITS: Dict[Tuple[str, str, str, float], float] = {}
+
+
+def _store_pcm(video_path: Path, start: float, audio: Any) -> None:
+    if audio is None or len(audio) == 0:
+        return
+    key = (str(video_path), int(round(start * 1000)), len(audio))
+    with _STATE_LOCK:
+        _PCM_CACHE[key] = (float(start), audio)
+        _PCM_CACHE.move_to_end(key)
+        while len(_PCM_CACHE) > _PCM_CACHE_MAX:
+            _PCM_CACHE.popitem(last=False)
+
+
+def _cached_pcm_levels(video_path: Path, read_from: float, read_to: float) -> Optional[Any]:
+    """Compute exact RMS dB windows from cached 16kHz PCM if ``[read_from, read_to]`` is covered."""
+    import numpy as np
+    from .sentence_bounds import QUIET_HOP_SECONDS, QUIET_SAMPLE_RATE, QUIET_WINDOW_SECONDS
+
+    if QUIET_SAMPLE_RATE != SAMPLE_RATE:
+        return None
+    video_str = str(video_path)
+    window = int(QUIET_WINDOW_SECONDS * SAMPLE_RATE)
+    hop = int(QUIET_HOP_SECONDS * SAMPLE_RATE)
+    if read_to - read_from < QUIET_WINDOW_SECONDS * 1.5 or read_from < 0:
+        return None
+
+    buf_start: Optional[float] = None
+    buf_audio = None
+    with _STATE_LOCK:
+        for (path_s, _ms, _n), (s0, audio) in reversed(_PCM_CACHE.items()):
+            if path_s != video_str:
+                continue
+            s1 = s0 + len(audio) / float(SAMPLE_RATE)
+            if s0 <= read_from + 1e-4 and s1 >= read_to - 1e-4:
+                buf_start, buf_audio = s0, audio
+                break
+    if buf_audio is None or buf_start is None:
+        return None
+    i0 = max(0, int(round((read_from - buf_start) * SAMPLE_RATE)))
+    i1 = min(len(buf_audio), int(round((read_to - buf_start) * SAMPLE_RATE)))
+    chunk = buf_audio[i0:i1]
+    if len(chunk) < window + hop:
+        return None
+    windows = np.lib.stride_tricks.sliding_window_view(chunk, window)[::hop]
+    rms = np.sqrt(np.mean(windows.astype(np.float64) ** 2, axis=1))
+    return 20.0 * np.log10(rms + 1e-7)
 
 
 @dataclass(frozen=True)
@@ -143,7 +297,6 @@ def hear(video_path: Path, centre: float, language: Optional[str]) -> Optional[L
     heard: Optional[List[Heard]] = None
     try:
         from .ffmpeg import select_audio_stream_index
-        from .transcription import _get_whisper_model
 
         # Reuse the lightweight .transcription.mp3 sidecar when present to avoid
         # seeking/demuxing a large 1080p/4K source video for every clip edge.
@@ -166,28 +319,31 @@ def hear(video_path: Path, centre: float, language: Optional[str]) -> Optional[L
             )
         audio = np.frombuffer(raw.stdout, dtype=np.int16).astype(np.float32) / 32768.0
         if raw.returncode == 0 and len(audio) >= SAMPLE_RATE:
-            with _LOCK:
-                model = _get_whisper_model(model_name)
-                is_cuda = str(getattr(model, "device", "cpu")).startswith("cuda")
-                if not is_cuda:
-                    try:
-                        import torch
+            _store_pcm(video_path, start, audio)
+            if float(np.max(np.abs(audio))) < SILENCE_PEAK_THRESHOLD:
+                heard = []
+            else:
+                with _borrowed_model(model_name) as model:
+                    is_cuda = str(getattr(model, "device", "cpu")).startswith("cuda")
+                    if not is_cuda:
+                        try:
+                            import torch
 
-                        # Cap CPU threads to avoid SMT contention on high-core boxes.
-                        target_threads = min(8, max(2, (os.cpu_count() or 4) // 4))
-                        if torch.get_num_threads() > target_threads:
-                            torch.set_num_threads(target_threads)
-                    except Exception:
-                        pass
-                result = model.transcribe(
-                    audio, language=(language or None), word_timestamps=True, condition_on_previous_text=False,
-                    temperature=0.0, fp16=is_cuda, verbose=None,
-                )
-            heard = [
-                Heard(str(word["word"]).strip(), start + float(word["start"]), start + float(word["end"]))
-                for segment in result.get("segments") or () for word in segment.get("words") or ()
-                if str(word.get("word", "")).strip()
-            ]
+                            # Cap CPU threads to avoid SMT contention on high-core boxes.
+                            target_threads = min(8, max(2, (os.cpu_count() or 4) // 4))
+                            if torch.get_num_threads() > target_threads:
+                                torch.set_num_threads(target_threads)
+                        except Exception:
+                            pass
+                    result = model.transcribe(
+                        audio, language=(language or None), word_timestamps=True, condition_on_previous_text=False,
+                        temperature=0.0, fp16=is_cuda, verbose=None,
+                    )
+                heard = [
+                    Heard(str(word["word"]).strip(), start + float(word["start"]), start + float(word["end"]))
+                    for segment in result.get("segments") or () for word in segment.get("words") or ()
+                    if str(word.get("word", "")).strip()
+                ]
     except Exception as exc:  # noqa: BLE001 - no second opinion; the transcript stands
         logger.debug("Edge audio not heard at %.2fs of %s (%s)", centre, video_path, exc)
         heard = None
@@ -434,10 +590,16 @@ def run_on_boundary(
 
 
 def _levels_around(video_path: Path, start: float, end: float) -> Tuple[Optional[Any], float]:
-    from .sentence_bounds import _audio_levels
+    from . import sentence_bounds
 
     read_from = max(0.0, start - 0.6)
-    return _audio_levels(video_path, read_from, end + 0.8), read_from
+    read_to = end + 0.8
+    fn = sentence_bounds._audio_levels
+    if getattr(fn, "__name__", None) == "_audio_levels" and getattr(fn, "__module__", None) == sentence_bounds.__name__:
+        cached = _cached_pcm_levels(video_path, read_from, read_to)
+        if cached is not None:
+            return cached, read_from
+    return fn(video_path, read_from, read_to), read_from
 
 
 def _measured(video_path: Path, kind: str, heard_time: float) -> Optional[float]:
@@ -562,11 +724,27 @@ def retime_around(video_path: Path, index: Any, first: int, last: int) -> bool:
         sidecar = str(Path(video_path).with_suffix(".transcript_cache.json"))
         words = index.words
         changed = False
-        for side, edge in (("before", index.unit(first).w0), ("after", index.unit(last).w1)):
-            if not 0 <= edge < len(words):
-                continue
-            centre = words[edge].start if side == "before" else words[edge].end
-            heard = hear(Path(video_path), float(centre), index.language)
+        edges = [
+            (side, edge, float(words[edge].start if side == "before" else words[edge].end))
+            for side, edge in (("before", index.unit(first).w0), ("after", index.unit(last).w1))
+            if 0 <= edge < len(words)
+        ]
+        # When two recogniser instances are available and the clip's opening and closing edges
+        # are far enough apart that they won't share one cached window, hear both concurrently.
+        prefetched: Dict[str, Optional[List[Heard]]] = {}
+        if len(edges) == 2 and listen_workers() >= 2 and abs(edges[1][2] - edges[0][2]) > WINDOW_SECONDS:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futs = {
+                    side: pool.submit(hear, Path(video_path), centre, index.language)
+                    for side, _edge, centre in edges
+                }
+                for side, fut in futs.items():
+                    prefetched[side] = fut.result()
+
+        for side, edge, centre in edges:
+            heard = prefetched[side] if side in prefetched else hear(Path(video_path), centre, index.language)
             if not heard:
                 continue
             low = edge
