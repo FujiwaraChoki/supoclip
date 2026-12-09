@@ -1708,6 +1708,9 @@ def dense_face_samples(
     )
 
 
+_DEFAULT_DENSE_FACE_SAMPLES = dense_face_samples
+
+
 def _on_exact_cuts(
     build: Any, scene_cuts: Sequence[float], duration: float, input_path: Optional[Path], probe: Any = None
 ) -> Optional[List[Segment]]:
@@ -1849,8 +1852,30 @@ def plan_interview_layout(
         slice_kwargs["clip_duration"] = clip_duration
 
     def dense(start: float, end: float) -> List[FaceFrame]:
-        if input_path is None or duration > DENSE_MAX_SECONDS:
+        if input_path is None or duration > DENSE_MAX_SECONDS or end <= start:
             return []
+        # For single-range clips where the two-shot spans less than 65% of the clip, decode
+        # only that segment at DENSE_FPS instead of the whole clip (~3x fewer frames & YuNet calls).
+        if (
+            not (keep_ranges and len(keep_ranges) >= 2)
+            and (end - start) < duration * 0.65
+            and dense_face_samples is _DEFAULT_DENSE_FACE_SAMPLES
+            and Path(input_path).is_file()
+        ):
+            seg_cache: Dict[Tuple[float, float], List[FaceFrame]] = fine.setdefault("seg_samples", {})
+            skey = (round(start, 2), round(end, 2))
+            if skey not in seg_cache:
+                try:
+                    raw = dense_face_samples(
+                        input_path,
+                        clip_start=clip_start + start,
+                        clip_duration=max(0.1, end - start),
+                    )
+                    seg_cache[skey] = [(start + t, faces) for t, faces in raw]
+                except Exception as exc:
+                    logger.warning("Fine face sampling failed (%s); switching on the coarse samples", exc)
+                    seg_cache[skey] = []
+            return list(seg_cache[skey])
         if "samples" not in fine:
             try:
                 fine["samples"] = dense_face_samples(input_path, **slice_kwargs)

@@ -1127,7 +1127,7 @@ def analyze_vertical_clip(
                     default_detector
                     and (
                         (sample_fps <= 3.5 and idx % 2 == 1 and mean_diff < 14.0)
-                        or (sample_fps > 3.5 and idx % 2 == 1 and mean_diff < 4.5 and max_diff < 32)
+                        or (sample_fps > 3.5 and idx % 3 != 0 and mean_diff < 8.0 and max_diff < 40)
                     )
                 )
                 if prev_boxes is not None and (max_diff < 6 or stride_reuse):

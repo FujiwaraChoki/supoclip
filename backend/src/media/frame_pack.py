@@ -25,9 +25,9 @@ from .ffmpeg import build_analysis_range_args, ffprobe_video_size, round_to_even
 
 DEFAULT_PACK_FPS = 3.0
 DEFAULT_PACK_WIDTH = 480
-MAX_CACHE_ENTRIES = 6
-MAX_CACHE_BYTES = 180 * 1024 * 1024   # 180 MiB total across cached clips
-MAX_SINGLE_PACK_BYTES = 96 * 1024 * 1024  # skip caching very long clips (>~4 min @ 3fps 480x270)
+MAX_CACHE_ENTRIES = 8
+MAX_CACHE_BYTES = 256 * 1024 * 1024   # 256 MiB total across cached clips
+MAX_SINGLE_PACK_BYTES = 128 * 1024 * 1024  # skip caching very long clips (>~5 min @ 3fps 480x270)
 
 
 def resolve_analysis_decode_threads() -> int:
@@ -380,6 +380,15 @@ def get_clip_frame_pack(
         keep_ranges=keep_ranges,
         output_offsets=output_offsets,
     )
+    # Fast cache hit check before entering single-flight wait loop.
+    with _LOCK:
+        cached = _CACHE.get(key)
+        if cached is not None:
+            _CACHE.move_to_end(key)
+            return cached
+        if not create:
+            return None
+
     while True:
         with _LOCK:
             cached = _CACHE.get(key)
