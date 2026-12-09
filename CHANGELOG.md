@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-09
 
-- **Improved:** Clip edge listening (`edge_listen`) and gap activity checks run dramatically faster without losing cut accuracy: edges that already land on a clear acoustic pause skip Whisper via a sub-millisecond RMS check, compact source audio is decoded to 16 kHz PCM once per video and reused across every edge check, non-speech/silent windows skip Whisper immediately, Whisper encodes each ambiguous window once instead of twice, and multi-core workers pool multiple recogniser instances in parallel. ([#669](https://github.com/FujiwaraChoki/supoclip/pull/669))
+- **Improved:** Clip edge listening (`edge_listen`) and gap activity checks run orders of magnitude faster without losing cut accuracy: compact source audio is decoded to 16 kHz PCM once per video and reused across every edge check, clean pauses skip re-alignment immediately, ambiguous and run-on word boundaries snap directly to sub-millisecond acoustic speech onsets/offsets and energy valleys on the cached PCM envelope (with full CPU Whisper still available via `EDGE_LISTEN_WHISPER=1` or `CLIP_EDGE_LISTEN=on`, backed by encoder memoization and a bounded worker pool), and gap checks decode with bounded threading. ([#669](https://github.com/FujiwaraChoki/supoclip/pull/669))
 
 ## 2026-12-08
 

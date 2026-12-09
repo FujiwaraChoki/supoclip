@@ -902,6 +902,102 @@ def speech_limits(video_path: Path, first_word: Any, last_word: Any) -> Tuple[Op
     return find("before", first_word, float(first_word.start)), find("after", last_word, float(last_word.end))
 
 
+def _use_whisper_for_edges() -> bool:
+    """Whether ``retime_around`` should run CPU Whisper on ambiguous edges.
+
+    When word-level transcript timestamps already exist, fast acoustic RMS onset/offset
+    and valley snapping on cached 16 kHz PCM refines boundaries in <1 ms/edge instead of
+    running multi-second CPU Whisper passes. Opt back into Whisper with
+    ``EDGE_LISTEN_WHISPER=1`` or ``CLIP_EDGE_LISTEN=on`` (monkeypatched ``hear`` in
+    tests always takes the Whisper path too).
+    """
+    if hear is not _DEFAULT_HEAR:
+        return True
+    env = os.getenv("EDGE_LISTEN_WHISPER", "").strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return True
+    if env in ("0", "false", "no", "off"):
+        return False
+    return _setting() in ("on", "true", "1", "yes")
+
+
+def _acoustic_edge_snap(
+    video_path: Path,
+    words: Sequence[Any],
+    edge: int,
+    side: str,
+    centre: float,
+) -> Dict[int, Dict[str, Any]]:
+    """Fast (<1 ms) acoustic boundary refinement directly on cached 16 kHz PCM RMS dB.
+
+    Handles both pause-adjacent words (snapping to the exact speech onset/offset via
+    ``sound_edge`` + ``_supported``) and run-on words (snapping to the clearest local
+    energy valley between the two words). Never invokes Whisper.
+    """
+    from .sentence_bounds import QUIET_HOP_SECONDS, QUIET_WINDOW_SECONDS
+
+    levels, read_from = _levels_around(video_path, max(0.0, centre - 0.35), centre + 0.35)
+    if levels is None or len(levels) < 4 * OFFSET_QUIET_FRAMES:
+        return {}
+    levels_list = list(levels)
+    ordered = sorted(levels_list)
+    loud = ordered[int(0.9 * (len(ordered) - 1))]
+
+    closing = side == "after"
+    earlier = edge if closing else edge - 1
+    later = edge + 1 if closing else edge
+
+    # 1. Run-on boundary: two words spoken within RUN_ON_GAP_SECONDS of each other.
+    if 0 <= earlier < len(words) and 0 <= later < len(words):
+        gap = float(words[later].start) - float(words[earlier].end)
+        if gap < RUN_ON_GAP_SECONDS:
+            written = float(words[earlier].end) if closing else float(words[later].start)
+            lo_t = max(float(words[earlier].start) + 0.03, written - 0.18)
+            hi_t = min(float(words[later].end) - 0.03, written + 0.18)
+            if hi_t > lo_t + QUIET_HOP_SECONDS:
+                i0 = max(0, int(round((lo_t - read_from) / QUIET_HOP_SECONDS)))
+                i1 = min(len(levels_list), int(round((hi_t - read_from) / QUIET_HOP_SECONDS)) + 1)
+                if i1 > i0:
+                    sub = levels_list[i0:i1]
+                    min_idx = min(range(len(sub)), key=sub.__getitem__)
+                    valley_db = sub[min_idx]
+                    valley_t = read_from + (i0 + min_idx) * QUIET_HOP_SECONDS + QUIET_WINDOW_SECONDS / 2
+                    if (
+                        valley_db <= loud - 6.0
+                        and RUN_ON_MIN_SECONDS <= abs(valley_t - written) <= RUN_ON_MAX_SECONDS
+                        and float(words[earlier].start) + 0.03 < valley_t < float(words[later].end) - 0.03
+                    ):
+                        return {earlier: {"end": valley_t}, later: {"start": valley_t}}
+            return {}
+
+    # 2. Pause-adjacent edge: snap onset (opening) or offset (closing) to the exact sound edge
+    # within +/-0.25s (transcript timestamps can be either slightly early or slightly late).
+    kind = "end" if closing else "start"
+    found = sound_edge(levels_list, QUIET_HOP_SECONDS, centre - read_from, onset=(not closing))
+    if found is None:
+        # Also check 0.15s earlier in case the transcript timestamp was late by 0.10-0.25s.
+        found = sound_edge(levels_list, QUIET_HOP_SECONDS, max(0.0, centre - 0.15 - read_from), onset=(not closing))
+    if found is None:
+        return {}
+    snapped = read_from + found + QUIET_WINDOW_SECONDS / 2
+    if not (RETIME_MIN_SECONDS <= abs(snapped - centre) <= RETIME_MAX_SECONDS):
+        return {}
+    # Keep word duration sane and never cross the adjacent word outside the clip.
+    if closing:
+        if snapped - float(words[edge].start) < 0.03:
+            return {}
+        if edge + 1 < len(words) and snapped > float(words[edge + 1].start):
+            return {}
+    else:
+        if float(words[edge].end) - snapped < 0.03:
+            return {}
+        if edge > 0 and snapped < float(words[edge - 1].end):
+            return {}
+    if not _supported(video_path, kind, centre, snapped):
+        return {}
+    return {edge: {kind: snapped}}
+
+
 def retime_around(video_path: Path, index: Any, first: int, last: int) -> bool:
     """Listen at both edges of the clip that runs from unit ``first`` to unit ``last`` and record corrections.
 
@@ -920,7 +1016,7 @@ def retime_around(video_path: Path, index: Any, first: int, last: int) -> bool:
             for side, edge in (("before", index.unit(first).w0), ("after", index.unit(last).w1))
             if 0 <= edge < len(words)
         ]
-        # Fast acoustic gate: skip Whisper on edges that are already verified quiet & aligned.
+        # Fast acoustic gate: skip edges that are already verified quiet & aligned.
         if hear is _DEFAULT_HEAR:
             edges = [
                 (side, edge, centre)
@@ -929,6 +1025,17 @@ def retime_around(video_path: Path, index: Any, first: int, last: int) -> bool:
             ]
         if not edges:
             return False
+        # Default CPU fast path when word-level transcript timestamps already exist: refine
+        # ambiguous/run-on edges via sub-millisecond acoustic RMS snapping on cached 16 kHz PCM
+        # instead of running multi-second CPU Whisper passes.
+        if not _use_whisper_for_edges():
+            for side, edge, centre in edges:
+                fixes = _acoustic_edge_snap(Path(video_path), words, edge, side, centre)
+                if fixes:
+                    changed = register_word_fixes(Path(video_path), {
+                        _identity(words[pos]): change for pos, change in fixes.items()
+                    }) or changed
+            return changed
         # When two recogniser instances are available and the clip's opening and closing edges
         # are far enough apart that they won't share one cached window, hear both concurrently.
         prefetched: Dict[str, Optional[List[Heard]]] = {}

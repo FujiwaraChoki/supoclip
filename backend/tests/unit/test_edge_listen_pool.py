@@ -222,3 +222,58 @@ def test_acoustic_clean_cut_gate_skips_clean_pauses_and_runs_whisper_on_ambiguou
     assert edge_listen._has_speech_energy(modulated) is True
 
 
+def test_default_auto_mode_snaps_misaligned_and_run_on_edges_acoustically_without_whisper(tmp_path, monkeypatch):
+    import json
+    from src.media import sentence_bounds, transcription
+
+    sr = edge_listen.SAMPLE_RATE
+    # 6s synthetic PCM:
+    # - silence [0..1.0], speech [1.0..2.0], quiet dip [2.15..2.22], speech [2.22..3.2], silence [3.2..6.0]
+    t = np.arange(6 * sr) / sr
+    pcm = np.zeros(6 * sr, dtype=np.float32)
+    m1 = (t >= 1.0) & (t < 2.15)
+    m2 = (t >= 2.22) & (t < 3.20)
+    pcm[m1] = (0.3 * np.sin(2 * np.pi * 220 * t[m1])).astype(np.float32)
+    pcm[m2] = (0.3 * np.sin(2 * np.pi * 240 * t[m2])).astype(np.float32)
+
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"0")
+    payload = {
+        "version": 2,
+        "language_code": "en",
+        "utterances": [],
+        "words": [
+            {"text": "Hello", "start": 1150, "end": 1600, "confidence": 0.99, "speaker": "A"},
+            {"text": "world.", "start": 1600, "end": 2050, "confidence": 0.99, "speaker": "A"},
+            {"text": "Next", "start": 2050, "end": 3200, "confidence": 0.99, "speaker": "A"},
+        ],
+    }
+    video.with_suffix(".transcript_cache.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    edge_listen._PCM_CACHE.clear()
+    edge_listen._store_pcm(video, 0.0, pcm)
+    monkeypatch.setattr(edge_listen, "available", lambda: True)
+    monkeypatch.setattr(edge_listen, "_setting", lambda: "auto")
+    monkeypatch.delenv("EDGE_LISTEN_WHISPER", raising=False)
+    monkeypatch.setattr(
+        "src.media.transcription._get_whisper_model",
+        lambda _name: (_ for _ in ()).throw(AssertionError("Whisper must not load in default acoustic mode")),
+    )
+
+    index = sentence_bounds.unit_index_for(video)
+    changed = edge_listen.retime_around(video, index, 1, 1)
+    assert changed is True
+    updated = transcription.load_cached_transcript_data(video)["words"]
+    # Opening word snapped back toward true 1.0s onset, closing run-on snapped toward 2.18s quiet valley.
+    assert updated[0]["start"] < 1100
+    assert 2120 <= updated[1]["end"] <= 2250
+    assert updated[1]["end"] == updated[2]["start"]
+
+    # Opt-in env var enables Whisper mode cleanly.
+    monkeypatch.setenv("EDGE_LISTEN_WHISPER", "1")
+    assert edge_listen._use_whisper_for_edges() is True
+    monkeypatch.delenv("EDGE_LISTEN_WHISPER", raising=False)
+    assert edge_listen._use_whisper_for_edges() is False
+
+
+
