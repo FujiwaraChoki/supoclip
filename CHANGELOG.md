@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-09
+
+- **Improved:** AI clip selection and multi-clip rendering finish faster: highlight analysis and edge-review system prompts are now 2–3.5× smaller without changing selection rules, and high-core workers automatically render up to 8 clips at once so typical batches finish in a single wave. ([#671](https://github.com/FujiwaraChoki/supoclip/pull/671))
+
 ## 2026-12-08
 
 - **New:** On Creator, a video longer than your per-video limit can now be clipped all the way through. When you paste a long stream or VOD, choose "Clip all parts": SupoClip cuts it into parts of about an hour, starts them one after another, and links every part from each part's page. It uses the video's own length in minutes, with no minute counted twice where parts overlap. Rolling out gradually. ([#656](https://github.com/FujiwaraChoki/supoclip/pull/656))
