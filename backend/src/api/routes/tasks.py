@@ -4,7 +4,7 @@ Task API routes using refactored architecture.
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from ...media_storage import MediaStorage, STORAGE_ERRORS, is_s3, media_work
 from sqlalchemy.exc import TimeoutError as PoolTimeout
@@ -72,6 +72,15 @@ from ...source_identity import (
     source_key_for_url,
 )
 from ...workers.job_queue import JobQueue
+from ..clip_thumbnails import (
+    ClipThumbnailGenerationError,
+    ClipThumbnailNotFoundError,
+    clip_thumbnail_url,
+    etag_matches as _thumb_etag_matches,
+    normalize_thumbnail_width,
+    resolve_or_generate_clip_thumbnail,
+    thumbnail_etag,
+)
 from ..pool_timeout import pool_busy
 from ...workers.progress import ProgressTracker
 from ...config import get_config
@@ -906,6 +915,12 @@ def _build_public_task(task: Dict[str, Any], share_token: str) -> Dict[str, Any]
         public_clip["workflow_meta"] = _public_workflow_meta(clip.get("workflow_meta"))
         public_clip["video_url"] = (
             f"/tasks/shared/{share_token}/clips/{clip['id']}/file"
+        )
+        public_clip["thumbnail_url"] = clip_thumbnail_url(
+            str(task.get("id") or ""),
+            str(clip["id"]),
+            clip.get("filename"),
+            share_token=share_token,
         )
         public_task["clips"].append(public_clip)
     return public_task
@@ -1959,6 +1974,61 @@ async def get_shared_clip_file(
     )
 
 
+async def _serve_clip_thumbnail(
+    request: Request,
+    clip: Dict[str, Any],
+    *,
+    width: Optional[int],
+    public: bool,
+) -> Response:
+    bucket_width = normalize_thumbnail_width(width)
+    etag = thumbnail_etag(str(clip["id"]), clip.get("filename"), bucket_width)
+    versioned = bool(request.query_params.get("v"))
+    visibility = "public" if public else "private"
+    cache_control = (
+        f"{visibility}, max-age=86400, immutable"
+        if versioned
+        else f"{visibility}, max-age=3600, stale-while-revalidate=86400"
+    )
+    headers = {"ETag": etag, "Cache-Control": cache_control}
+    if _thumb_etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+
+    try:
+        image_bytes, media_type = await run_in_thread(
+            resolve_or_generate_clip_thumbnail, clip, width=bucket_width
+        )
+    except ClipThumbnailNotFoundError:
+        raise HTTPException(status_code=404, detail="Clip file not found") from None
+    except ClipThumbnailGenerationError as exc:
+        logger.warning("Could not generate thumbnail for clip %s: %s", clip.get("id"), exc)
+        raise HTTPException(status_code=404, detail="Clip thumbnail unavailable") from None
+
+    return Response(content=image_bytes, media_type=media_type, headers=headers)
+
+
+@router.get("/shared/{share_token}/clips/{clip_id}/thumbnail")
+async def get_shared_clip_thumbnail(
+    share_token: str,
+    clip_id: str,
+    request: Request,
+    w: Optional[int] = Query(None, ge=160, le=720),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Serve a compact cached WebP poster thumbnail for a shared clip."""
+    task_service = TaskService(db)
+    task_id = await task_service.task_repo.get_shared_task_id(db, share_token)
+    if not task_id:
+        raise HTTPException(status_code=404, detail="Shared result not found")
+
+    clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
+    if not clip or clip.get("task_id") != task_id:
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    await db.close()
+    return await _serve_clip_thumbnail(request, clip, width=w, public=True)
+
+
 @router.get("/{task_id}")
 async def get_task(
     task_id: str, request: Request, db: AsyncSession = Depends(get_db)
@@ -2077,11 +2147,38 @@ async def unshare_task(
     return {"message": "Share link disabled"}
 
 
+_SSE_CLIP_OMIT_FIELDS = frozenset({"file_path", "reasoning", "caption_settings"})
+
+
+def _sse_json(payload: Dict[str, Any]) -> str:
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def _compact_sse_event(task_id: str, progress_data: Dict[str, Any]) -> Dict[str, Any]:
+    event_type = progress_data.get("event_type", "progress")
+    if event_type == "clip_ready" and isinstance(progress_data.get("clip"), dict):
+        raw_clip = progress_data["clip"]
+        slim_clip = {
+            key: value
+            for key, value in raw_clip.items()
+            if key not in _SSE_CLIP_OMIT_FIELDS and value is not None
+        }
+        if slim_clip.get("id") and "thumbnail_url" not in slim_clip:
+            slim_clip["thumbnail_url"] = clip_thumbnail_url(
+                task_id, str(slim_clip["id"]), slim_clip.get("filename")
+            )
+        return {
+            **{key: value for key, value in progress_data.items() if key != "clip" and value is not None},
+            "clip": slim_clip,
+        }
+    return {key: value for key, value in progress_data.items() if value is not None}
+
+
 @router.get("/{task_id}/progress")
 async def get_task_progress_sse(task_id: str, request: Request):
     """
     SSE endpoint for real-time progress updates.
-    Streams progress updates as Server-Sent Events.
+    Streams compact, deduplicated progress updates as Server-Sent Events.
     """
 
     async with AsyncSessionLocal() as local_db:
@@ -2090,22 +2187,18 @@ async def get_task_progress_sse(task_id: str, request: Request):
 
     async def event_generator():
         """Generate SSE events for task progress."""
-        # Send initial task status
-        yield {
-            "event": "status",
-            "data": json.dumps(
-                {
-                    "task_id": task_id,
-                    "status": task.get("status"),
-                    "progress": task.get("progress", 0),
-                    "message": task.get("progress_message", ""),
-                }
-            ),
+        initial = {
+            "task_id": task_id,
+            "status": task.get("status"),
+            "progress": task.get("progress", 0),
+            "message": task.get("progress_message", ""),
         }
+        yield {"event": "status", "data": _sse_json(initial)}
+        last_progress_sig = (initial["status"], initial["progress"], initial["message"])
 
         # If task is already completed or error, close connection
         if task.get("status") in ["completed", "error", "cancelled"]:
-            yield {"event": "close", "data": json.dumps({"status": task.get("status")})}
+            yield {"event": "close", "data": _sse_json({"status": task.get("status")})}
             return
 
         # Connect to Redis for real-time updates
@@ -2122,19 +2215,40 @@ async def get_task_progress_sse(task_id: str, request: Request):
             async with aclosing(ProgressTracker.subscribe_to_progress(redis_client, task_id)) as updates:
                 async for progress_data in updates:
                     event_type = progress_data.get("event_type", "progress")
-                    yield {"event": event_type, "data": json.dumps(progress_data)}
+                    if event_type == "progress":
+                        sig = (
+                            progress_data.get("status"),
+                            progress_data.get("progress"),
+                            progress_data.get("message", ""),
+                        )
+                        if sig == last_progress_sig and progress_data.get("status") not in [
+                            "completed",
+                            "error",
+                            "cancelled",
+                        ]:
+                            continue
+                        last_progress_sig = sig
+
+                    compact = _compact_sse_event(task_id, progress_data)
+                    yield {"event": event_type, "data": _sse_json(compact)}
 
                     # Close connection if task is done
                     if progress_data.get("status") in ["completed", "error", "cancelled"]:
                         yield {
                             "event": "close",
-                            "data": json.dumps({"status": progress_data.get("status")}),
+                            "data": _sse_json({"status": progress_data.get("status")}),
                         }
                         break
         finally:
             await redis_client.aclose()
 
-    return EventSourceResponse(event_generator())
+    return EventSourceResponse(
+        event_generator(),
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.patch("/{task_id}")
@@ -2268,6 +2382,33 @@ async def get_clip_file(
     except Exception as e:
         logger.error(f"Error serving clip file: {e}")
         raise HTTPException(status_code=500, detail=f"Error serving clip file: {str(e)}")
+
+
+@router.get("/{task_id}/clips/{clip_id}/thumbnail")
+async def get_clip_thumbnail(
+    task_id: str,
+    clip_id: str,
+    request: Request,
+    w: Optional[int] = Query(None, ge=160, le=720),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Serve a compact cached WebP poster thumbnail for an authenticated clip."""
+    try:
+        task_service = TaskService(db)
+        await _require_task_reader(request, task_service, db, task_id)
+        clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
+        if not clip or clip.get("task_id") != task_id:
+            raise HTTPException(status_code=404, detail="Clip not found")
+
+        await db.close()
+        return await _serve_clip_thumbnail(request, clip, width=w, public=False)
+    except HTTPException:
+        raise
+    except PoolTimeout:
+        raise pool_busy(request) from None
+    except Exception as e:
+        logger.error(f"Error serving clip thumbnail: {e}")
+        raise HTTPException(status_code=500, detail=f"Error serving clip thumbnail: {str(e)}")
 
 
 async def _prepare_clip_archive(request: Request, db: AsyncSession, task_id: str):
