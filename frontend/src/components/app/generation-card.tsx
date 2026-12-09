@@ -1,16 +1,17 @@
 "use client";
 
+import { memo } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { AlertTriangle, Check, Loader2 } from "lucide-react";
 import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
 import { StatusBadge, ACTIVE_TASK_STATUSES } from "@/components/app/status-badge";
 import { VIDEO_SOURCE_LABELS, VideoSourceIcon, videoSourceKind } from "@/components/video-source-icon";
-import { coverClipUrl, timeAgoLabel, type GenerationSummary } from "@/lib/generations";
+import { coverClipUrl, coverThumbnailUrl, timeAgoLabel, type GenerationSummary } from "@/lib/generations";
 import { cn } from "@/lib/utils";
 import { SCORED, taskWorkflow } from "@/lib/workflows";
 
-export function GenerationCard({ generation, selected, onToggle, selectionDisabled, showStatus, className }: {
+export const GenerationCard = memo(function GenerationCard({ generation, selected, onToggle, selectionDisabled, showStatus, className }: {
   generation: GenerationSummary;
   /** Always show the status badge (management views); otherwise only non-completed states. */
   showStatus?: boolean;
@@ -35,6 +36,7 @@ export function GenerationCard({ generation, selected, onToggle, selectionDisabl
       <Link href={`/tasks/${generation.id}`} className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
         <ClipCover
           src={coverClipUrl(generation)}
+          poster={coverThumbnailUrl(generation)}
           className={cn(
             "aspect-[3/4] rounded-xl ring-1 ring-black/5 transition-all duration-200 group-hover:shadow-lg group-hover:ring-black/10",
             selected && "ring-2 ring-foreground",
@@ -100,4 +102,4 @@ export function GenerationCard({ generation, selected, onToggle, selectionDisabl
       )}
     </div>
   );
-}
+});
