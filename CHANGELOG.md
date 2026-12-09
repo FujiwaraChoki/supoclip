@@ -8,6 +8,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 - **Improved:** Vertical clip framing analyzes videos much faster by decoding each clip once with fast analysis settings into a bounded in-memory frame pack shared across letterbox detection, face tracking, call-split, facing probes, and downstream OCR checks, capping decoder threads on short edge-shot probes, scoping dense interview face sampling to two-shot segments, verifying candidate hard cuts on narrow local windows, running face detection at 320px with intra-shot adaptive striding, and speeding up scene-context analysis while keeping framing quality intact. ([#660](https://github.com/FujiwaraChoki/supoclip/pull/660))
 - **Improved:** Project and library pages now load lightweight poster thumbnails instead of downloading full clip videos up front, streaming video previews only when you hover or play a clip. ([#661](https://github.com/FujiwaraChoki/supoclip/pull/661))
+- **Improved:** Clip rendering and preview generation finish significantly faster. Each clip now writes a compact WebP poster thumbnail in the same single render pass (also reused immediately for completion emails), pre-render layout and caption checks run in parallel, batch clip renders run concurrently without a redundant second pass on 720p exports, and H.264 encoding uses faster single-pass settings that also shrink output file sizes. ([#663](https://github.com/FujiwaraChoki/supoclip/pull/663))
 
 ## 2026-12-08
 
