@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-09
+
+- **Improved:** Project lists, task pages, shared links, and Clip Studio load and refresh faster while using a fraction of the network bandwidth. API responses now compress with Brotli or GZip, skip resending unchanged data via `ETag` / `304 Not Modified`, load clip metadata in parallel, and read only the columns needed for task listings. ([#658](https://github.com/FujiwaraChoki/supoclip/pull/658))
+
 ## 2026-12-08
 
 - **New:** On Creator, a video longer than your per-video limit can now be clipped all the way through. When you paste a long stream or VOD, choose "Clip all parts": SupoClip cuts it into parts of about an hour, starts them one after another, and links every part from each part's page. It uses the video's own length in minutes, with no minute counted twice where parts overlap. Rolling out gradually. ([#656](https://github.com/FujiwaraChoki/supoclip/pull/656))
