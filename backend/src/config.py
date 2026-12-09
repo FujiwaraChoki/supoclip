@@ -259,13 +259,13 @@ class Config:
             1, self._get_int_env("VIDEO_JOB_TEAM_CONCURRENCY", 4)
         )
         # How many clips of one task render concurrently on a worker. Auto-scales
-        # with available CPU cores (2–6) unless CLIP_RENDER_CONCURRENCY is explicitly set.
+        # with available CPU cores (2–8) unless CLIP_RENDER_CONCURRENCY is explicitly set.
         cpu_count = os.cpu_count() or 4
         configured_clip_concurrency = self._get_int_env("CLIP_RENDER_CONCURRENCY", 0)
         if configured_clip_concurrency > 0:
-            self.clip_render_concurrency = min(8, max(1, configured_clip_concurrency))
+            self.clip_render_concurrency = min(12, max(1, configured_clip_concurrency))
         else:
-            self.clip_render_concurrency = min(6, max(2, cpu_count // 4))
+            self.clip_render_concurrency = min(8, max(2, cpu_count // 4))
         self.ffmpeg_video_encoder = (
             os.getenv("FFMPEG_VIDEO_ENCODER", "libx264").strip().lower() or "libx264"
         )
