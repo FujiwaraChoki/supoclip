@@ -332,19 +332,25 @@ def test_final_x264_params_applied_in_build_final_video_encode_args():
 
 def test_inject_bounded_thread_args_scales_for_single_and_concurrent_renders(monkeypatch):
     monkeypatch.delenv("FFMPEG_FILTER_THREADS", raising=False)
+    monkeypatch.delenv("FFMPEG_ENCODE_THREADS", raising=False)
+    monkeypatch.setattr(media_ffmpeg.os, "cpu_count", lambda: 32)
     base_cmd = ["ffmpeg", "-y", "-i", "in.mp4", "-vf", "scale=1080:1920", "-c:v", "libx264", "-threads", "4", "out.mp4"]
 
+    # 1..4 active encodes on 32 CPUs -> enc=8, filter=4, decoder=4.
     single = media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=1)
-    assert single[single.index("-filter_threads") + 1] == "2"
-    assert single[single.index("-filter_complex_threads") + 1] == "2"
+    assert single[single.index("-filter_threads") + 1] == "4"
+    assert single[single.index("-filter_complex_threads") + 1] == "4"
     first_i = single.index("-i")
-    assert single[first_i - 2 : first_i] == ["-threads", "2"]
+    assert single[first_i - 2 : first_i] == ["-threads", "4"]
+    assert single[single.index("-c:v") :] == ["-c:v", "libx264", "-threads", "8", "out.mp4"]
 
-    concurrent = media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=4)
-    assert concurrent[concurrent.index("-filter_threads") + 1] == "2"
-    assert concurrent[concurrent.index("-filter_complex_threads") + 1] == "2"
-    c_first_i = concurrent.index("-i")
-    assert concurrent[c_first_i - 2 : c_first_i] == ["-threads", "2"]
+    # 8 active encodes on 32 CPUs -> enc=4, filter=2, decoder=2.
+    heavy = media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=8)
+    assert heavy[heavy.index("-filter_threads") + 1] == "2"
+    assert heavy[heavy.index("-filter_complex_threads") + 1] == "2"
+    h_first_i = heavy.index("-i")
+    assert heavy[h_first_i - 2 : h_first_i] == ["-threads", "2"]
+    assert heavy[heavy.index("-c:v") :] == ["-c:v", "libx264", "-threads", "4", "out.mp4"]
 
     # Stream-copy, rawvideo/null probes, and ffprobe are left untouched.
     copy_cmd = ["ffmpeg", "-y", "-i", "in.mp4", "-c", "copy", "out.mp4"]
@@ -364,13 +370,18 @@ def test_optimize_render_filtergraph_rewrites_heavy_filters_and_respects_optout(
     cmd = [
         "ffmpeg", "-y", "-i", "in.mp4",
         "-filter_complex",
-        "[0:v]split=2[bg][ft];"
+        "[0:v]delogo=x=80:y=870:w=1760:h=140:enable='between(t,0,10)',"
+        "split[whole][patch];[patch]crop=1760:140:80:870,gblur=sigma=12[soft];"
+        "[whole][soft]overlay=80:870:enable='between(t,0,10)'[painted];"
+        "[painted]split=2[bg][ft];"
         "[bg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,gblur=sigma=7:steps=2,scale=1080:1920:flags=bilinear[bgo];"
         "[ft]crop=608:1080:0:0,scale=1080:1920:flags=lanczos,format=yuv420p,convolution=0m=0 -18 0 -18 172 -18 0 -18 0:0rdiv=0.01,setsar=1[fto]",
         "-c:v", "libx264", "out.mp4",
     ]
     opt = media_ffmpeg.optimize_render_filtergraph(cmd)
     fc = opt[opt.index("-filter_complex") + 1]
+    assert "delogo=x=80:y=870:w=1760:h=140:enable='between(t,0,10)'[painted]" in fc
+    assert "gblur=sigma=12" not in fc
     assert "convolution=" not in fc
     assert "flags=lanczos" not in fc
     assert "gblur=sigma=7" not in fc
