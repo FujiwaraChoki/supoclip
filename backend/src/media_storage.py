@@ -31,7 +31,7 @@ from .config import get_config
 from .editor_document import atomic_json
 from .media.upload_limits import upload_too_large_detail
 
-SIDECARS = (".source_map.json", ".transcript_cache.json")
+SIDECARS = (".source_map.json", ".transcript_cache.json", ".thumb.webp")
 PART_BYTES = 64 * 1024 * 1024
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".3gp", ".3g2", ".mts", ".m2ts", ".ts", ".mpg", ".mpeg", ".wmv", ".flv", ".ogv", ".vob", ".mxf", ".asf"}
 STORAGE_ERRORS = (Boto3Error, BotoCoreError, ClientError, OSError)
@@ -305,6 +305,14 @@ class MediaStorage:
             # Listing clips should remain available during a storage outage.
             logging.getLogger(__name__).warning("Could not retrieve optional clip caption settings")
             return None
+
+    def download_clip_thumbnail(self, reference: str, target: Path) -> bool:
+        """Download an optional pre-generated ``.thumb.webp`` sidecar for an S3 clip."""
+        if not self.enabled or not is_s3(reference):
+            return False
+        key = self.parse(reference)
+        thumb_key = str(PurePosixPath(key).with_suffix(".thumb.webp"))
+        return self._download(thumb_key, target, optional=True)
 
     @contextmanager
     def read_path(self, reference: str, *, metadata_only=False):

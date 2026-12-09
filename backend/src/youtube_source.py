@@ -439,16 +439,27 @@ def copy_transcript_sidecar(source: Path, dest: Path, time_map: Optional[TimeMap
     cache = source.with_suffix(".transcript_cache.json")
     if not cache.exists():
         return
+    dest_cache = dest.with_suffix(".transcript_cache.json")
+    source_map = load_time_map(source)
+    if source_map is None and time_map is None:
+        try:
+            with cache.open("rb") as handle:
+                prefix = handle.read(64).lstrip()
+            if prefix.startswith(b"{"):
+                if cache.resolve() != dest_cache.resolve():
+                    shutil.copyfile(cache, dest_cache)
+                return
+        except OSError:
+            return
     try:
         payload = json.loads(cache.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return
-    source_map = load_time_map(source)
     if source_map is not None:
         payload = unshift_transcript(payload, source_map)
     if time_map is not None:
         payload = shift_transcript(payload, time_map)
-    dest.with_suffix(".transcript_cache.json").write_text(json.dumps(payload), encoding="utf-8")
+    dest_cache.write_text(json.dumps(payload), encoding="utf-8")
 
 
 def localize_segment(segment: dict, time_map: TimeMap) -> dict:
@@ -791,14 +802,22 @@ def _restore_remote_cache(video_id: str, directory: Path) -> None:
     if not remote:
         return
     local = _load_manifest(directory, video_id)
-    for name in _manifest_files(_merge_manifests(local, remote)):
-        dest = directory / name
-        if dest.exists():
-            continue
+    missing = [
+        name for name in _manifest_files(_merge_manifests(local, remote))
+        if not (directory / name).exists()
+    ]
+
+    def _download_one(name: str) -> None:
         try:
-            storage._download(storage.key(CACHE_DIRNAME, video_id, name), dest, optional=True)
+            storage._download(storage.key(CACHE_DIRNAME, video_id, name), directory / name, optional=True)
         except Exception as exc:
             logger.warning("Could not restore %s for %s: %s", name, video_id, redact_secrets(str(exc)))
+
+    if len(missing) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
+            list(pool.map(_download_one, missing))
+    elif missing:
+        _download_one(missing[0])
     # Only entries whose file arrived are recorded, so a failed fetch is tried again.
     merged = _merge_manifests(local, remote, usable=lambda name: (directory / name).is_file())
     if merged != local or not have_manifest:
@@ -940,10 +959,15 @@ def adopt_full_download(
         # Same source timeline, so an upgraded file keeps the word timings.
         copy_transcript_sidecar(previous, dest)
     _discard_staged_download(video_id, source, dest)
-    _persist_named(video_id, dest)
     transcript = dest.with_suffix(".transcript_cache.json")
     if transcript.exists():
-        _persist_named(video_id, transcript)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_media = pool.submit(_persist_named, video_id, dest)
+            f_transcript = pool.submit(_persist_named, video_id, transcript)
+            f_media.result()
+            f_transcript.result()
+    else:
+        _persist_named(video_id, dest)
     _persist_manifest(video_id, directory)
     log_youtube_attempt(
         provider="cache",
@@ -1283,19 +1307,53 @@ def assemble_timeline(
         ]
         trimmed = [job[1] for job in trim_jobs]
         bounds = [(slice_start, slice_end) for _, slice_start, slice_end in slices]
+        durations = [end - start for start, end in bounds]
         workers = min(4, max(1, os.cpu_count() or 2), len(trim_jobs))
-        if workers > 1:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = [
-                    pool.submit(_trim_local, src, out, offset, dur)
-                    for src, out, offset, dur in trim_jobs
-                ]
-                for future in futures:
-                    future.result()
-        else:
-            for src, out, offset, dur in trim_jobs:
-                _trim_local(src, out, offset, dur)
-        _concat_local(trimmed, dest, durations=[end - start for start, end in bounds])
+
+        # When every slice covers a whole cached piece from frame 0, stream-copying
+        # the video avoids re-encoding every piece with libx264. If mixed codecs
+        # prevent concat, fall back cleanly to the uniform re-encode path below.
+        all_whole = (
+            _trim_local is _DEFAULT_TRIM_LOCAL
+            and all(
+                abs(slice_start - piece.start) < 0.05 and abs(slice_end - piece.end) < 0.05
+                for piece, slice_start, slice_end in slices
+            )
+        )
+        remuxed = False
+        if all_whole:
+            try:
+                if workers > 1:
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        futures = [
+                            pool.submit(_remux_whole_piece, src, out, dur)
+                            for src, out, _offset, dur in trim_jobs
+                        ]
+                        for future in futures:
+                            future.result()
+                else:
+                    for src, out, _offset, dur in trim_jobs:
+                        _remux_whole_piece(src, out, dur)
+                _concat_local(trimmed, dest, durations=durations)
+                remuxed = True
+            except YouTubeDownloadError:
+                for path in trimmed:
+                    path.unlink(missing_ok=True)
+                dest.unlink(missing_ok=True)
+
+        if not remuxed:
+            if workers > 1:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = [
+                        pool.submit(_trim_local, src, out, offset, dur)
+                        for src, out, offset, dur in trim_jobs
+                    ]
+                    for future in futures:
+                        future.result()
+            else:
+                for src, out, offset, dur in trim_jobs:
+                    _trim_local(src, out, offset, dur)
+            _concat_local(trimmed, dest, durations=durations)
     finally:
         for path in trimmed:
             path.unlink(missing_ok=True)
@@ -1311,6 +1369,22 @@ def _trim_video_settings() -> tuple[str, str]:
     except Exception:
         preset = os.getenv("INTERMEDIATE_VIDEO_PRESET", "ultrafast").strip() or "ultrafast"
         return preset, "16"
+
+
+def _remux_whole_piece(source: Path, dest: Path, duration: float) -> None:
+    """Remux a whole cached piece without re-encoding video, normalizing audio to PCM."""
+    command = [
+        "ffmpeg", "-y", "-nostdin",
+        "-i", str(source),
+        "-t", f"{duration:.3f}",
+        "-map", "0:v:0", "-map", "0:a:0",
+        "-c:v", "copy",
+        "-c:a", "pcm_s16le", "-ar", "48000",
+        str(dest),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0 or not dest.exists():
+        raise YouTubeDownloadError("Could not remux a cached section locally")
 
 
 def _trim_local(source: Path, dest: Path, offset: float, duration: float) -> None:
@@ -1331,6 +1405,9 @@ def _trim_local(source: Path, dest: Path, offset: float, duration: float) -> Non
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0 or not dest.exists():
         raise YouTubeDownloadError("Could not trim a cached section locally")
+
+
+_DEFAULT_TRIM_LOCAL = _trim_local
 
 
 def _concat_local(files: list[Path], dest: Path, *, durations: Optional[list[float]] = None) -> None:
