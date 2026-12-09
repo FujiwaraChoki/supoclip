@@ -44,7 +44,9 @@ import numpy as np
 # Ensure backend package is importable (respect explicit PYTHONPATH if set)
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
-BACKEND_DIR = REPO_ROOT / "backend"
+# NPW_BACKEND_DIR lets one script benchmark any checkout (A/B across PR branches).
+BACKEND_DIR = Path(os.environ.get("NPW_BACKEND_DIR", str(REPO_ROOT / "backend"))).resolve()
+REPO_ROOT = BACKEND_DIR.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
