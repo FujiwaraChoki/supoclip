@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-09
 
-- **Improved:** Reading on-screen text and burned-in captions is much faster: the local OCR runs in-process at full-frame analysis width without starting a subprocess per frame, flat or duplicate frames are skipped, clips with consistent burned-in speech captions return after a 4-frame check without scanning the whole clip, full-clip scans reuse their decoded frames for OCR and share cached analysis frames when available, and the static-picture check decodes with fast analysis settings. What is read and how clips are framed stay the same. ([#667](https://github.com/FujiwaraChoki/supoclip/pull/667))
+- **Improved:** Reading on-screen text, burned-in captions, and visual suitability runs much faster: local OCR runs in-process at 640w for full-frame reads (1280w for narrow subtitle strips) without starting subprocesses, reuses cached `ClipFramePack` frames without extra `VideoCapture` opens, exits after a 4-frame check on consistent burned-in captions or clean clips, vectorizes glyph scans, and shares a single whole-video grey strip across candidate segment suitability checks. What is read and how clips are framed stay the same. ([#667](https://github.com/FujiwaraChoki/supoclip/pull/667))
 
 ## 2026-12-08
 

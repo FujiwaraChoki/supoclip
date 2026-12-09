@@ -930,9 +930,7 @@ def _scan_text_moments(
         frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, out_h, out_w, 3)
 
     if frames_out is not None and frames is not None:
-        from .screen_text import FULL_FRAME_READ_WIDTH
-
-        frames_out.append((frames, actual_scan_fps, out_w >= min(FULL_FRAME_READ_WIDTH, width)))
+        frames_out.append((frames, actual_scan_fps, True))
 
     from .screen_text import dedup_thumb, same_picture
 
@@ -1039,11 +1037,37 @@ def analyze_source_captions(
     frames: Dict[float, List[Dict[str, Any]]] = {}
     grabbed: Dict[float, Optional[np.ndarray]] = {}
     scan_frames_holder: List[Any] = []
+    # Soft integration with ClipFramePack (when PR #660 is active): reuse already-decoded
+    # analysis frames directly for Stage-1 probe + full-frame OCR with zero VideoCapture opens.
+    if Path(video_path).is_file():
+        try:
+            from .frame_pack import get_clip_frame_pack
+
+            warm_pack = get_clip_frame_pack(
+                video_path,
+                clip_start=clip_start,
+                clip_duration=clip_duration if multi_ranges is None else None,
+                keep_ranges=multi_ranges,
+                output_offsets=output_offsets,
+                create=False,
+            )
+            if warm_pack is not None and warm_pack.count >= 4:
+                scan_frames_holder.append((warm_pack.frames, float(warm_pack.fps), True))
+        except ImportError:
+            pass
     found: Optional[SourceCaptions] = None
-    capture = cv2.VideoCapture(str(video_path))
+    capture: Optional[cv2.VideoCapture] = None
+    capture_tried = False
     try:
-        if not capture.isOpened():
-            capture = None
+        def _get_capture() -> Optional[cv2.VideoCapture]:
+            nonlocal capture, capture_tried
+            if not capture_tried:
+                capture_tried = True
+                cap = cv2.VideoCapture(str(video_path))
+                capture = cap if cap.isOpened() else None
+                if capture is None:
+                    cap.release()
+            return capture
 
         def _src_t(moment: float) -> float:
             return _clip_moment_to_source_time(
@@ -1069,13 +1093,16 @@ def analyze_source_captions(
                     continue
                 if can_reuse_scan:
                     idx = max(0, min(len(scan_arr) - 1, int(round(m * scan_fps - 0.5))))
-                    if abs((idx + 0.5) / scan_fps - m) <= 0.35:
+                    if abs((idx + 0.5) / scan_fps - m) <= 0.40:
                         grabbed[m] = scan_arr[idx]
                         continue
                 remaining_todo[m] = max(0.0, _src_t(m))
-            if not remaining_todo or capture is None:
+            if not remaining_todo:
                 return
-            frames_at = grab_frames_at(capture, list(remaining_todo.values()))
+            cap = _get_capture()
+            if cap is None:
+                return
+            frames_at = grab_frames_at(cap, list(remaining_todo.values()))
             for m, src_t in remaining_todo.items():
                 grabbed[m] = frames_at.get(src_t)
 
@@ -1083,10 +1110,10 @@ def analyze_source_captions(
             moments_list: Sequence[float],
             region: Tuple[float, float] = (READ_TOP, 1.0),
             include_shape: bool = True,
+            need_full_res: bool = False,
         ) -> Dict[float, List[Dict[str, Any]]]:
             if not moments_list:
                 return {}
-            need_full_res = (region[1] - region[0]) <= 0.45
             if include_shape:
                 grab_frames(moments_list, need_full_res=need_full_res)
             elif use_fast_ocr:
@@ -1144,9 +1171,9 @@ def analyze_source_captions(
                 out_map[dup_m] = [dict(line) for line in out_map.get(src_m, [])]
             return out_map
 
-        # Stage 1 fast probe: check 4 spread moments first. When burned-in speech captions cover
-        # the clip consistently (>=75% coverage, >=70% speech match), return immediately without
-        # running the full-clip scan or reading 12-24 redundant frames.
+        # Stage 1 fast probe: check 4 spread moments first. When burned-in captions (speech
+        # or consistent full-clip text) already cover >=75% of the clip cleanly, return
+        # immediately without running the full-clip scan or reading 12-24 redundant frames.
         first_all = sorted({sampled[int(len(sampled) * (step + 0.5) / FIRST_LOOK_SAMPLES)]
                             for step in range(min(FIRST_LOOK_SAMPLES, len(sampled)))})
         if use_fast_ocr and len(first_all) >= 4:
@@ -1157,11 +1184,9 @@ def analyze_source_captions(
                 early = captions_from_frames(
                     [frames[m] for m in p_moments], _spoken_for(p_moments), moments=p_moments
                 )
-                if (
-                    early is not None
-                    and early.kind == "speech"
-                    and early.coverage >= 0.75
-                    and early.match >= 0.70
+                if early is not None and early.coverage >= 0.75 and (
+                    (early.kind == "speech" and early.match >= 0.55)
+                    or early.kind == "text"
                 ):
                     found = early
 
@@ -1196,6 +1221,17 @@ def analyze_source_captions(
                     if all(abs(moment - other) >= 0.1 for other in strip) and moment not in sampled and moment not in extra:
                         strip.append(moment)
 
+            # Fast clean-clip exit: when the 4-frame full-clip OCR probe found zero text AND
+            # the whole-clip scan found no outlined text rows, check only any bottom-strip jumps
+            # (reusing scan frames in memory) and return None immediately if still empty.
+            if use_fast_ocr and len(frames) >= 4 and not any(frames.values()) and not extra:
+                for moment, lines in read_batch(strip, STRIP_READ_REGION, include_shape=False).items():
+                    if lines:
+                        frames[moment] = lines
+                if not any(frames.values()):
+                    return None
+                strip = []
+
             first_rest = [m for m in first_all if m not in frames]
             if first_rest:
                 frames.update(read_batch(first_rest, (READ_TOP, 1.0), include_shape=True))
@@ -1205,14 +1241,17 @@ def analyze_source_captions(
                     frames[moment] = lines
             if not any(frames.values()) and not extra:
                 return None
-            # Check if first-look + strip already converged to a confident full-clip speech band
+            # Check if first-look + strip already converged to a confident full-clip band
             # before OCRing the remaining 8-18 frames.
             if use_fast_ocr and not extra and len(frames) >= 6:
                 cur_moments = sorted(frames)
                 cur_found = captions_from_frames(
                     [frames[m] for m in cur_moments], _spoken_for(cur_moments), moments=cur_moments
                 )
-                if cur_found is not None and cur_found.kind == "speech" and cur_found.coverage >= 0.75 and cur_found.match >= 0.70:
+                if cur_found is not None and cur_found.coverage >= 0.75 and (
+                    (cur_found.kind == "speech" and cur_found.match >= 0.55)
+                    or cur_found.kind == "text"
+                ):
                     found = cur_found
             if found is None:
                 remaining = [m for m in [*sampled, *extra] if m not in frames]
@@ -1231,7 +1270,7 @@ def analyze_source_captions(
                         if not any(abs((line["top"] + line["bottom"]) / 2 - centre) <= BAND_TOLERANCE for line in frames[moment])
                     ]
                     again = False
-                    for moment, closer in read_batch(second_look, region, include_shape=False).items():
+                    for moment, closer in read_batch(second_look, region, include_shape=False, need_full_res=True).items():
                         if closer:
                             frames[moment] = frames[moment] + closer
                             again = True

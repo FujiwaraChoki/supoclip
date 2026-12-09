@@ -165,9 +165,9 @@ def _ocr_cache_store(key: tuple, words: Optional[List[ScreenWord]]) -> None:
 
 
 _TSV_HEADER = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
-# Full-frame OCR reads at 960w (44% fewer pixels than 1280w with equivalent subtitle recall);
+# Full-frame OCR reads at 640w (4x fewer pixels than 1280w with full caption/headline recall);
 # narrow subtitle strips (<=45% frame height) keep READ_WIDTH=1280 so small glyphs stay crisp.
-FULL_FRAME_READ_WIDTH = 960
+FULL_FRAME_READ_WIDTH = 640
 _BRIGHT_INK_MIN_RATIO = 0.001
 # Pre-screen: an OCR page with fewer than this many neighbouring-pixel steps of at least
 # _MIN_STROKE_STEP grey levels cannot hold a word the OCR reads at MIN_CONFIDENCE. Deliberately
@@ -768,17 +768,34 @@ class FrameReader:
             try:
                 path = Path(self.video_path)
                 if path.is_file():
-                    capture = cv2.VideoCapture(str(path))
+                    source_times = {key: max(0.0, self._source_time(key)) for key in uncached_keys}
+                    missing_keys: List[float] = []
+                    # Soft reuse of any warm ClipFramePack (when PR #660 is active): zero VideoCapture opens/seeks.
+                    lookup_fn = None
                     try:
-                        if capture.isOpened():
-                            source_times = {key: max(0.0, self._source_time(key)) for key in uncached_keys}
-                            frames_at = grab_frames_at(capture, list(source_times.values()))
-                            for key, src_t in source_times.items():
-                                frame_bgr = frames_at.get(src_t)
-                                if frame_bgr is not None:
-                                    grabbed[key] = frame_bgr
-                    finally:
-                        capture.release()
+                        from . import frame_pack as _fp
+
+                        lookup_fn = getattr(_fp, "lookup_cached_frame_at", None)
+                    except ImportError:
+                        lookup_fn = None
+                    for key in uncached_keys:
+                        cached_fr = lookup_fn(path, source_times[key]) if lookup_fn is not None else None
+                        if cached_fr is not None:
+                            grabbed[key] = cached_fr
+                        else:
+                            missing_keys.append(key)
+                    if missing_keys:
+                        capture = cv2.VideoCapture(str(path))
+                        try:
+                            if capture.isOpened():
+                                missing_times = {key: source_times[key] for key in missing_keys}
+                                frames_at = grab_frames_at(capture, list(missing_times.values()))
+                                for key, src_t in missing_times.items():
+                                    frame_bgr = frames_at.get(src_t)
+                                    if frame_bgr is not None:
+                                        grabbed[key] = frame_bgr
+                        finally:
+                            capture.release()
             except Exception as exc:  # noqa: BLE001 - fall back to self._read per frame
                 logger.debug("Batch OpenCV OCR grab failed (%s); falling back per frame", exc)
                 grabbed.clear()
