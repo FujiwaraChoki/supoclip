@@ -72,6 +72,7 @@ from ...source_identity import (
     source_key_for_url,
 )
 from ...workers.job_queue import JobQueue
+from ..http_cache import json_response_with_etag
 from ..pool_timeout import pool_busy
 from ...workers.progress import ProgressTracker
 from ...config import get_config
@@ -945,16 +946,20 @@ async def list_tasks(
             else 0 < limit == len(tasks)
         )
 
-        return {
-            "tasks": tasks,
-            "total": len(tasks),
-            "team_id": auth_ctx.team_id,
-            "total_count": total_count,
-            "limit": limit,
-            "offset": offset,
-            "has_more": has_more,
-            "next_offset": offset + len(tasks) if has_more and tasks else None,
-        }
+        return json_response_with_etag(
+            request,
+            {
+                "tasks": tasks,
+                "total": len(tasks),
+                "team_id": auth_ctx.team_id,
+                "total_count": total_count,
+                "limit": limit,
+                "offset": offset,
+                "has_more": has_more,
+                "next_offset": offset + len(tasks) if has_more and tasks else None,
+            },
+            cache_control="private, no-cache",
+        )
 
     except Exception as e:
         logger.error(f"Error retrieving user tasks: {e}")
@@ -1883,7 +1888,8 @@ async def get_billing_summary(request: Request, db: AsyncSession = Depends(get_d
 async def get_workflows(request: Request, db: AsyncSession = Depends(get_db)):
     """What the authenticated user can make on this platform, with each workflow's limits."""
     user_id = await _get_user_id_from_headers(request, db)
-    return workflows_info(await allowed_workflows(db, user_id, platform=client_platform(request)))
+    payload = workflows_info(await allowed_workflows(db, user_id, platform=client_platform(request)))
+    return json_response_with_etag(request, payload, cache_control="private, no-cache")
 
 
 # Declared before "/{task_id}", which would otherwise capture "edit-styles" as a task id.
@@ -1897,7 +1903,7 @@ async def get_edit_styles(request: Request, db: AsyncSession = Depends(get_db)):
     user_id = await _get_user_id_from_headers(request, db)
     defaults = EditStyle().model_dump()
     defaults.pop("intensity")
-    return {
+    payload = {
         "enabled": await _dynamic_edits_enabled(db, request, user_id),
         "intensities": list(INTENSITIES),
         "defaults": defaults,
@@ -1908,10 +1914,13 @@ async def get_edit_styles(request: Request, db: AsyncSession = Depends(get_db)):
         "templates": list(LISTED_FX_CAPTION_TEMPLATES),
         "reactions_available": _reactions_available(),
     }
+    return json_response_with_etag(request, payload, cache_control="private, no-cache")
 
 
 @router.get("/shared/{share_token}")
-async def get_shared_task(share_token: str, db: AsyncSession = Depends(get_db)):
+async def get_shared_task(
+    share_token: str, request: Request, db: AsyncSession = Depends(get_db)
+):
     """Get the read-only generation result associated with an opaque share token."""
     task_service = TaskService(db)
     task_id = await task_service.task_repo.get_shared_task_id(db, share_token)
@@ -1922,7 +1931,11 @@ async def get_shared_task(share_token: str, db: AsyncSession = Depends(get_db)):
     if not task or task.get("status") != "completed":
         raise HTTPException(status_code=404, detail="Shared result not found")
 
-    return _build_public_task(task, share_token)
+    return json_response_with_etag(
+        request,
+        _build_public_task(task, share_token),
+        cache_control="public, max-age=60, stale-while-revalidate=300",
+    )
 
 
 @router.get("/shared/{share_token}/clips/{clip_id}/file")
@@ -1959,15 +1972,68 @@ async def get_shared_clip_file(
     )
 
 
+_SUMMARY_TASK_OMIT = frozenset({"stage_timings_json", "generated_clips_ids"})
+_SUMMARY_CLIP_OMIT = frozenset({"reasoning", "caption_settings"})
+
+
+def _summarize_clip(clip: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: value for key, value in clip.items() if key not in _SUMMARY_CLIP_OMIT}
+
+
+def _summarize_task(task: Dict[str, Any]) -> Dict[str, Any]:
+    summarized = {key: value for key, value in task.items() if key not in _SUMMARY_TASK_OMIT}
+    if isinstance(summarized.get("clips"), list):
+        summarized["clips"] = [_summarize_clip(clip) for clip in summarized["clips"]]
+    return summarized
+
+
+async def _attach_unapplied_edits(
+    task_id: str, clips: list[Dict[str, Any]], db: Optional[AsyncSession]
+) -> list[Dict[str, Any]]:
+    if not clips:
+        return clips
+    try:
+        from ...editor_state import get_store
+
+        if db is not None:
+            await db.close()
+        unapplied = await get_store().unapplied_clip_ids(
+            task_id,
+            {c["id"]: c["filename"] for c in clips if c.get("id") and c.get("filename")},
+        )
+        if unapplied:
+            return [
+                {**c, "has_unapplied_edits": True} if c.get("id") in unapplied else c
+                for c in clips
+            ]
+    except Exception:
+        logger.debug("Could not check unapplied editor edits for task %s", task_id, exc_info=True)
+    return clips
+
+
 @router.get("/{task_id}")
 async def get_task(
-    task_id: str, request: Request, db: AsyncSession = Depends(get_db)
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    include_clips: bool = Query(True),
+    include_unapplied_edits: bool = Query(False),
+    view: Optional[str] = Query(None),
 ):
-    """Get task details."""
+    """Get task details.
+
+    Optional query parameters reduce wire transfer for polling and task-page loads:
+    - ``include_clips=0`` omits the embedded ``clips`` list (keeps ``clips_count``).
+    - ``include_unapplied_edits=1`` annotates embedded clips with ``has_unapplied_edits``
+      so clients do not need a second ``GET /tasks/{id}/clips`` request.
+    - ``view=summary`` omits bulky diagnostic and per-clip metadata fields.
+    """
     try:
         task_service = TaskService(db)
-        await _require_task_reader(request, task_service, db, task_id)
-        task = await task_service.get_task_with_clips(task_id)
+        authorized_task = await _require_task_reader(request, task_service, db, task_id)
+        task = await task_service.get_task_with_clips(
+            task_id, include_clips=include_clips, task=authorized_task
+        )
 
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
@@ -1975,7 +2041,14 @@ async def get_task(
         if (task.get("live") or task.get("source_start_seconds") is not None) and db is not None:
             # A live part, or a part of a whole video clipped in parts (recording_parts.py).
             task["live_session"] = await _live_session_for_task(db, task_id)
-        return task
+
+        if include_clips and include_unapplied_edits and task.get("clips"):
+            task["clips"] = await _attach_unapplied_edits(task_id, task["clips"], db)
+
+        if view == "summary":
+            task = _summarize_task(task)
+
+        return json_response_with_etag(request, task, cache_control="private, no-cache")
 
     except HTTPException:
         raise
@@ -2000,40 +2073,29 @@ async def _live_session_for_task(db, task_id: str) -> Optional[Dict[str, Any]]:
 
 @router.get("/{task_id}/clips")
 async def get_task_clips(
-    task_id: str, request: Request, db: AsyncSession = Depends(get_db)
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    view: Optional[str] = Query(None),
 ):
     """Get all clips for a task."""
     try:
         task_service = TaskService(db)
         await _require_task_reader(request, task_service, db, task_id)
-        task = await task_service.get_task_with_clips(task_id)
+        clips = await task_service.get_task_clips(task_id)
+        clips = await _attach_unapplied_edits(task_id, clips, db)
+        if view == "summary":
+            clips = [_summarize_clip(clip) for clip in clips]
 
-        if not task:
-            raise HTTPException(status_code=404, detail="Task not found")
-
-        clips = task.get("clips", [])
-        if clips:
-            try:
-                from ...editor_state import get_store
-
-                await db.close()
-                unapplied = await get_store().unapplied_clip_ids(
-                    task_id,
-                    {c["id"]: c["filename"] for c in clips if c.get("id") and c.get("filename")},
-                )
-                if unapplied:
-                    clips = [
-                        {**c, "has_unapplied_edits": True} if c.get("id") in unapplied else c
-                        for c in clips
-                    ]
-            except Exception:
-                logger.debug("Could not check unapplied editor edits for task %s", task_id, exc_info=True)
-
-        return {
-            "task_id": task_id,
-            "clips": clips,
-            "total_clips": len(clips),
-        }
+        return json_response_with_etag(
+            request,
+            {
+                "task_id": task_id,
+                "clips": clips,
+                "total_clips": len(clips),
+            },
+            cache_control="private, no-cache",
+        )
 
     except HTTPException:
         raise
