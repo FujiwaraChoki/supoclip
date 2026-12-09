@@ -219,6 +219,7 @@ def analyze_speaker_clip(
     motion grid (every frame) and scene cuts. Coordinates are in source px."""
     from .face_detection import open_profile_haar_cascade
     from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
+    from .frame_pack import fast_decode_input_args
     from .reframing import _open_face_detectors, _scene_cuts_from_diffs
 
     if width <= 0 or height <= 0:
@@ -230,6 +231,7 @@ def analyze_speaker_clip(
     grid_h, grid_w = max(1, proc_h // SPEAKER_MOTION_CELL), max(1, proc_w // SPEAKER_MOTION_CELL)
 
     vf_base = f"fps={SPEAKER_ANALYSIS_FPS:.3f},scale={proc_w}:{proc_h}:flags=bilinear"
+    decode_args = fast_decode_input_args()
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(
             input_path,
@@ -239,6 +241,7 @@ def analyze_speaker_clip(
         )
         command = [
             "ffmpeg", "-v", "error", "-an", "-sn",
+            *decode_args,
             *in_args,
             *flt_args,
             "-pix_fmt", "bgr24", "-f", "rawvideo",
@@ -250,7 +253,7 @@ def analyze_speaker_clip(
             seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
         command = [
             "ffmpeg", "-v", "error", "-an", "-sn",
-            "-threads", "2",
+            *decode_args,
             *seek_args,
             "-i", str(input_path),
             "-vf", vf_base,
