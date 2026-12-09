@@ -93,9 +93,11 @@ def inject_fused_thumbnail_args(
         if token in ("-c", "-c:v", "-vcodec") and command[i + 1] == "copy":
             return None
 
+    target_frame = max(0, int(frame_index))
     thumb_branch = (
         f"split=2[vmain][vth_src];"
-        f"[vth_src]select='eq(n,{max(0, int(frame_index))})',"
+        f"[vth_src]trim=start_frame={target_frame}:end_frame={target_frame + 1},"
+        f"setpts=PTS-STARTPTS,"
         f"scale={max(120, int(width))}:-2:flags=fast_bilinear[vth_out]"
     )
     thumb_output = [
@@ -380,21 +382,88 @@ def resolve_video_encoder() -> str:
         return chosen
 
 
+_CONVOLUTION_RE = re.compile(r",?convolution=0m=[^,;]+")
+_NON_ENCODE_FORMATS = frozenset({"null", "rawvideo", "image2pipe", "s16le", "f32le", "pcm_s16le"})
+
+
+def _is_filtered_video_encode(command: List[str]) -> bool:
+    """True for ffmpeg commands encoding filtered video to a real output (excludes probes/raw pipes)."""
+    if not command or Path(str(command[0])).name != "ffmpeg":
+        return False
+    if not any(flag in command for flag in ("-vf", "-filter_complex")):
+        return False
+    has_video_encoder = False
+    for idx, token in enumerate(command[:-1]):
+        if token in ("-c:v", "-vcodec"):
+            codec = command[idx + 1]
+            if codec != "copy":
+                has_video_encoder = True
+        elif token == "-f" and command[idx + 1] in _NON_ENCODE_FORMATS:
+            return False
+    return has_video_encoder
+
+
+def optimize_render_filtergraph(command: List[str]) -> List[str]:
+    """Optimize heavy CPU video filtergraphs at execution time for fast 9:16 renders.
+
+    Skips expensive software 3x3 ``convolution`` sharpening, switches swscale flags
+    from ``lanczos``/``bicubic`` to ``fast_bilinear``, downscales blurred ambient
+    backgrounds to 135x240 + ``boxblur``, and merges redundant even-dimension scales.
+    Set ``FFMPEG_UPSCALE_SHARPEN=1`` to keep legacy software convolution and lanczos.
+    """
+    if not _is_filtered_video_encode(command):
+        return command
+    if os.getenv("FFMPEG_UPSCALE_SHARPEN", "").strip().lower() in {"1", "true", "yes"}:
+        return command
+
+    rewritten = list(command)
+    changed = False
+    for flag in ("-vf", "-filter_complex"):
+        if flag not in rewritten:
+            continue
+        idx = rewritten.index(flag) + 1
+        if idx >= len(rewritten):
+            continue
+        fg = rewritten[idx]
+        updated = _CONVOLUTION_RE.sub("", fg)
+        updated = updated.replace(
+            "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=14:steps=2",
+            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
+        )
+        updated = updated.replace(
+            "scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,gblur=sigma=7:steps=2",
+            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
+        )
+        updated = (
+            updated.replace("flags=lanczos", "flags=fast_bilinear")
+            .replace("flags=bicubic", "flags=fast_bilinear")
+            .replace("scale=1080:1920:flags=bilinear", "scale=1080:1920:flags=fast_bilinear")
+            .replace(
+                "scale=1080:1920:force_original_aspect_ratio=decrease:flags=fast_bilinear,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear",
+            )
+        )
+        # Clean any leading comma left if convolution was first in a chain.
+        updated = updated.replace("],", "]").replace(",,", ",")
+        if updated != fg:
+            rewritten[idx] = updated
+            changed = True
+    return rewritten if changed else command
+
+
 def inject_bounded_thread_args(
     command: List[str],
     *,
     active_encodes: int = 1,
 ) -> List[str]:
-    """Bound FFmpeg filtergraph and decoder threads so concurrent encodes do not thrash CPU cache.
+    """Bound FFmpeg filtergraph and decoder threads on filtered video encodes.
 
     Without ``-filter_threads`` / ``-filter_complex_threads``, FFmpeg spawns one filter
-    worker per logical CPU (e.g. 32 threads x 8 concurrent clip renders = 256 competing
-    threads), slowing 1080x1920 ``convolution`` and batch renders dramatically.
+    worker per logical CPU (e.g. 32 threads x 4-8 concurrent clip renders), thrashing
+    CPU cache. Leaves short probes, stream copies, and raw frame decodes untouched.
     Set ``FFMPEG_FILTER_THREADS=0`` to disable injection.
     """
-    if not command or Path(str(command[0])).name != "ffmpeg":
-        return command
-    if not any(flag in command for flag in ("-vf", "-filter_complex", "-af")):
+    if not _is_filtered_video_encode(command):
         return command
 
     raw_override = os.getenv("FFMPEG_FILTER_THREADS", "").strip()
@@ -402,20 +471,20 @@ def inject_bounded_thread_args(
         try:
             budget = int(raw_override)
         except ValueError:
-            budget = 2 if active_encodes >= 2 else resolve_ffmpeg_filter_threads()
+            budget = 2
         if budget <= 0:
             return command
     else:
-        budget = 2 if active_encodes >= 2 else resolve_ffmpeg_filter_threads()
+        budget = 2
 
     rewritten = list(command)
-    insert_global: List[str] = []
-    if "-filter_threads" not in rewritten:
-        insert_global.extend(["-filter_threads", str(budget)])
-    if "-filter_complex_threads" not in rewritten:
-        insert_global.extend(["-filter_complex_threads", str(budget)])
-    if insert_global:
-        rewritten[1:1] = insert_global
+    for flag in ("-filter_threads", "-filter_complex_threads"):
+        if flag in rewritten:
+            idx = rewritten.index(flag) + 1
+            if idx < len(rewritten):
+                rewritten[idx] = str(budget)
+        else:
+            rewritten[1:1] = [flag, str(budget)]
 
     # Bound decoder threads on the first real media input (skip synthetic lavfi sources).
     try:
@@ -507,8 +576,11 @@ def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.Com
                 frame_index=thumb_spec["frame_index"],
             )
             if injected is not None:
+                fused_cmd = optimize_render_filtergraph(
+                    inject_bounded_thread_args(injected, active_encodes=active)
+                )
                 fused_result = subprocess.run(
-                    inject_bounded_thread_args(injected, active_encodes=active),
+                    fused_cmd,
                     capture_output=True,
                     text=True,
                     timeout=timeout,
@@ -524,7 +596,11 @@ def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.Com
                 except OSError:
                     pass
 
-        run_cmd = inject_bounded_thread_args(command, active_encodes=active) if is_ffmpeg else command
+        run_cmd = (
+            optimize_render_filtergraph(inject_bounded_thread_args(command, active_encodes=active))
+            if is_ffmpeg
+            else command
+        )
         result = subprocess.run(
             run_cmd,
             capture_output=True,

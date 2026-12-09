@@ -167,16 +167,16 @@ def _parse_int_env(raw: Optional[str], default: int) -> int:
         return default
 
 
-FINAL_VIDEO_CRF = max(14, min(28, _parse_int_env(os.getenv("FINAL_VIDEO_CRF"), 21)))
+FINAL_VIDEO_CRF = max(14, min(28, _parse_int_env(os.getenv("FINAL_VIDEO_CRF"), 24)))
 
 FINAL_VIDEO_PRESET = os.getenv("FINAL_VIDEO_PRESET", "superfast").strip() or "superfast"
 
-# Fast single-pass libx264 tuning: keeps CABAC + deblock (High profile, ~20% smaller MP4s
-# than CRF 19) while skipping expensive multi-frame lookahead/ME/B-frame search.
+# Fast single-pass libx264 tuning: matches ultrafast motion/partition speed while
+# keeping CABAC entropy coding (~20% smaller MP4s than CRF 19 baseline).
 FINAL_X264_PARAMS = (
     os.getenv(
         "FINAL_X264_PARAMS",
-        "keyint=120:min-keyint=30:scenecut=40:rc-lookahead=10:subme=1:me=dia:refs=1:trellis=0:weightp=0:bframes=0:mbtree=0",
+        "keyint=120:min-keyint=30:scenecut=0:rc-lookahead=0:subme=0:me=dia:refs=1:trellis=0:weightp=0:bframes=0:mbtree=0:aq-mode=0:deblock=0:8x8dct=0:partitions=none:cabac=1",
     ).strip()
     or "keyint=120:min-keyint=30:scenecut=40"
 )

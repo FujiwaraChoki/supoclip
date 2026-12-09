@@ -57,7 +57,7 @@ def test_inject_fused_thumbnail_args_rewrites_vf_and_filter_complex(tmp_path):
     assert "-filter_complex_threads" in rewritten
     fc = rewritten[rewritten.index("-filter_complex") + 1]
     assert "split=2[vmain][vth_src]" in fc
-    assert "select='eq(n,12)'" in fc
+    assert "trim=start_frame=12:end_frame=13" in fc
     assert "scale=360:-2:flags=fast_bilinear[vth_out]" in fc
     assert "-map" in rewritten and "[vmain]" in rewritten
     assert "[vth_out]" in rewritten and "libwebp" in rewritten
@@ -335,10 +335,10 @@ def test_inject_bounded_thread_args_scales_for_single_and_concurrent_renders(mon
     base_cmd = ["ffmpeg", "-y", "-i", "in.mp4", "-vf", "scale=1080:1920", "-c:v", "libx264", "-threads", "4", "out.mp4"]
 
     single = media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=1)
-    assert "-filter_threads" in single
-    assert "-filter_complex_threads" in single
+    assert single[single.index("-filter_threads") + 1] == "2"
+    assert single[single.index("-filter_complex_threads") + 1] == "2"
     first_i = single.index("-i")
-    assert single[first_i - 2 : first_i] == ["-threads", str(media_ffmpeg.resolve_ffmpeg_filter_threads())]
+    assert single[first_i - 2 : first_i] == ["-threads", "2"]
 
     concurrent = media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=4)
     assert concurrent[concurrent.index("-filter_threads") + 1] == "2"
@@ -346,15 +346,39 @@ def test_inject_bounded_thread_args_scales_for_single_and_concurrent_renders(mon
     c_first_i = concurrent.index("-i")
     assert concurrent[c_first_i - 2 : c_first_i] == ["-threads", "2"]
 
-    # Stream-copy / non-filtered commands and ffprobe are left untouched.
+    # Stream-copy, rawvideo/null probes, and ffprobe are left untouched.
     copy_cmd = ["ffmpeg", "-y", "-i", "in.mp4", "-c", "copy", "out.mp4"]
     assert media_ffmpeg.inject_bounded_thread_args(copy_cmd, active_encodes=4) == copy_cmd
+    raw_cmd = ["ffmpeg", "-y", "-i", "in.mp4", "-vf", "scale=320:-2", "-f", "rawvideo", "-"]
+    assert media_ffmpeg.inject_bounded_thread_args(raw_cmd, active_encodes=4) == raw_cmd
     probe_cmd = ["ffprobe", "-v", "error", "in.mp4"]
     assert media_ffmpeg.inject_bounded_thread_args(probe_cmd, active_encodes=4) == probe_cmd
 
     # Env override FFMPEG_FILTER_THREADS=0 disables injection.
     monkeypatch.setenv("FFMPEG_FILTER_THREADS", "0")
     assert media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=4) == base_cmd
+
+
+def test_optimize_render_filtergraph_rewrites_heavy_filters_and_respects_optout(monkeypatch):
+    monkeypatch.delenv("FFMPEG_UPSCALE_SHARPEN", raising=False)
+    cmd = [
+        "ffmpeg", "-y", "-i", "in.mp4",
+        "-filter_complex",
+        "[0:v]split=2[bg][ft];"
+        "[bg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,gblur=sigma=7:steps=2,scale=1080:1920:flags=bilinear[bgo];"
+        "[ft]crop=608:1080:0:0,scale=1080:1920:flags=lanczos,format=yuv420p,convolution=0m=0 -18 0 -18 172 -18 0 -18 0:0rdiv=0.01,setsar=1[fto]",
+        "-c:v", "libx264", "out.mp4",
+    ]
+    opt = media_ffmpeg.optimize_render_filtergraph(cmd)
+    fc = opt[opt.index("-filter_complex") + 1]
+    assert "convolution=" not in fc
+    assert "flags=lanczos" not in fc
+    assert "gblur=sigma=7" not in fc
+    assert "scale=135:240" in fc and "boxblur=2:1" in fc
+    assert "scale=1080:1920:flags=fast_bilinear" in fc
+
+    monkeypatch.setenv("FFMPEG_UPSCALE_SHARPEN", "1")
+    assert media_ffmpeg.optimize_render_filtergraph(cmd) == cmd
 
 
 def test_probe_hw_encoder_skips_unlisted_encoders_without_probe_spawn(monkeypatch):
