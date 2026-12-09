@@ -262,7 +262,7 @@ function StudioMock() {
                   muted
                   loop
                   playsInline
-                  preload="metadata"
+                  preload="none"
                   aria-label={clip.hook}
                   onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
                   onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}

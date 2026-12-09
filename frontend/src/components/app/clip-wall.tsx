@@ -30,6 +30,7 @@ export interface WallClip extends WorkflowClipFields {
   relevance_score: number;
   clip_order: number;
   video_url: string;
+  thumbnail_url?: string | null;
   virality_score: number;
   hook_score: number;
   engagement_score: number;
@@ -115,6 +116,7 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
       >
         <ClipCover
           src={getClipUrl(clip.video_url, clip.filename)}
+          poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : null}
           className="aspect-[9/16] rounded-xl ring-1 ring-black/5 transition-shadow duration-200 group-hover:shadow-xl"
         >
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25" />
@@ -220,7 +222,13 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
         {clip && (
           <>
             <div className="relative flex items-center justify-center bg-stone-950 p-3 md:p-4">
-              <DynamicVideoPlayer key={clip.id} src={getClipUrl(clip.video_url, clip.filename)} autoPlay className="h-[min(58dvh,560px)]! md:h-[min(80dvh,640px)]!" />
+              <DynamicVideoPlayer
+                key={clip.id}
+                src={getClipUrl(clip.video_url, clip.filename)}
+                poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : undefined}
+                autoPlay
+                className="h-[min(58dvh,560px)]! md:h-[min(80dvh,640px)]!"
+              />
             </div>
             <div className="flex min-h-0 flex-col overflow-y-auto">
               <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">

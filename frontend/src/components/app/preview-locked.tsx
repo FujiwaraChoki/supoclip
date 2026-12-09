@@ -13,16 +13,19 @@ import { emitPebble } from "@/lib/pebble-events";
 import { getYouTubeThumbnailUrl } from "@/lib/video-upload";
 
 /** A moment the free preview found but didn't make: its hook and score, the picture blurred. */
-export function LockedMomentTile({ moment, sourceUrl, backdropVideo, index, onUnlock }: {
+export function LockedMomentTile({ moment, sourceUrl, backdropVideo: _backdropVideo, backdropPoster, index, onUnlock }: {
   moment: LockedMoment;
   sourceUrl?: string | null;
-  /** The free clip's video, shown blurred behind uploads (they have no thumbnail). */
+  /** Deprecated: kept for caller compatibility; blurred video downloads are avoided. */
   backdropVideo?: string | null;
+  /** Lightweight poster image shown blurred behind uploads when no source thumbnail exists. */
+  backdropPoster?: string | null;
   index: number;
   onUnlock: () => void;
 }) {
+  void _backdropVideo;
   const t = useTranslations("onboarding.preview");
-  const thumbnail = sourceUrl ? getYouTubeThumbnailUrl(sourceUrl) : null;
+  const thumbnail = (sourceUrl ? getYouTubeThumbnailUrl(sourceUrl) : null) ?? backdropPoster ?? null;
   return (
     <motion.button
       type="button"
@@ -34,19 +37,20 @@ export function LockedMomentTile({ moment, sourceUrl, backdropVideo, index, onUn
       aria-label={t("lockedLabel", { hook: moment.hook_title ?? "" })}
     >
       <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-stone-900 ring-1 ring-black/5 transition-transform group-hover:-translate-y-0.5">
-        {thumbnail && (
+        {thumbnail ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={thumbnail} alt="" className="absolute inset-0 size-full scale-125 object-cover opacity-70 blur-xl" style={{ objectPosition: `${30 + ((index * 17) % 40)}% 50%` }} />
-        )}
-        {!thumbnail && backdropVideo && (
-          <video
-            src={`${backdropVideo}#t=${(2 + index * 5.5).toFixed(1)}`}
-            muted
-            playsInline
-            preload="metadata"
+          <img
+            src={thumbnail}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="absolute inset-0 size-full scale-125 object-cover opacity-70 blur-xl"
+            style={{ objectPosition: `${30 + ((index * 17) % 40)}% 50%` }}
+          />
+        ) : (
+          <div
             aria-hidden
-            tabIndex={-1}
-            className="absolute inset-0 size-full scale-125 object-cover opacity-75 blur-xl"
+            className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,oklch(0.42_0.06_40/0.55),oklch(0.16_0.01_50))]"
           />
         )}
         <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-black/10 to-black/60" />

@@ -1,3 +1,5 @@
+import { getClipUrl } from "@/lib/clip-actions";
+import { getYouTubeThumbnailUrl } from "@/lib/video-upload";
 import type { WorkflowSummaryFields } from "@/lib/workflows";
 
 export interface GenerationSummary extends WorkflowSummaryFields {
@@ -11,6 +13,7 @@ export interface GenerationSummary extends WorkflowSummaryFields {
   clips_count: number;
   top_virality_score?: number | null;
   cover_clip_id?: string | null;
+  cover_thumbnail_url?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -46,6 +49,15 @@ export async function fetchGenerationPage(offset: number, limit = GENERATION_PAG
 
 export function coverClipUrl(generation: Pick<GenerationSummary, "id" | "cover_clip_id">) {
   return generation.cover_clip_id ? `/api/tasks/${generation.id}/clips/${generation.cover_clip_id}/file` : null;
+}
+
+export function coverThumbnailUrl(
+  generation: Pick<GenerationSummary, "cover_thumbnail_url" | "source_url">,
+): string | null {
+  if (generation.cover_thumbnail_url) {
+    return getClipUrl(generation.cover_thumbnail_url);
+  }
+  return generation.source_url ? getYouTubeThumbnailUrl(generation.source_url) : null;
 }
 
 export function formatClipDuration(seconds: number) {
