@@ -268,7 +268,7 @@ OUTPUT CONTRACT:
 - Top-level keys: "most_relevant_segments", "summary", "key_topics".
 - Each segment requires: "start_time", "end_time", "text", "relevance_score", "reasoning", "virality", "hook_title" (plus optional "hook_start_time"/"hook_end_time"). Do not use "segment" as an output field. Use "text".
 - "virality" requires: "hook_score", "engagement_score", "value_score", "shareability_score" (each 0-25), "total_score" (0-100), "hook_type" (question|statement|statistic|story|contrast|none), "virality_reasoning".
-- Duration: {minimum}-{maximum} seconds (prefer {ideal_minimum}-{ideal_maximum} seconds). Use exact transcript MM:SS timestamps with start_time < end_time.
+- Duration must be {minimum}-{maximum} seconds (prefer {ideal_minimum}-{ideal_maximum} seconds). Use exact transcript MM:SS timestamps with start_time < end_time.
 
 GROUNDING & NEUTRALITY:
 - Use only provided lines and timestamps. Never invent facts, tone, context, or transitions.
