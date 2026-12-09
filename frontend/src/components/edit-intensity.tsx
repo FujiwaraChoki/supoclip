@@ -19,7 +19,7 @@ export const editStylesInfoKey = ["edit-styles-info"] as const;
  * any other non-OK answer (a 404 from an older backend) means "not enabled".
  */
 async function loadEditStylesInfo(): Promise<EditStylesInfo> {
-  const response = await fetch("/api/tasks/edit-styles", { cache: "no-store" });
+  const response = await fetch("/api/tasks/edit-styles", { cache: "no-cache" });
   if (response.status >= 500) throw new Error(`Failed to fetch edit styles: ${response.status}`);
   return response.ok ? parseEditStylesInfo(await response.json()) : EDIT_STYLES_UNAVAILABLE;
 }

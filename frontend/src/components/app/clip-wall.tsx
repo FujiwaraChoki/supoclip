@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   Check, ChevronLeft, ChevronRight, Download, Flame, Loader2, MessageSquare,
@@ -90,7 +90,7 @@ function sourceMoments(clip: WallClip): SourceRange[] | null {
   return Array.isArray(ranges) && ranges.length > 1 ? ranges : null;
 }
 
-export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete }: {
+export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete }: {
   clip: WallClip;
   taskId: string;
   busy: boolean;
@@ -168,7 +168,7 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
       </div>
     </article>
   );
-}
+});
 
 const BREAKDOWN = [
   { key: "hook_score", labelKey: "hook", icon: MessageSquare },
@@ -393,7 +393,7 @@ function usePhaseClock(key: string, clip: number | undefined, initialSince: numb
   return clock;
 }
 
-export function ProcessingPanel({ status, progress, message, phaseSince, sourceSeconds, upload = false, outputs, remainingSeconds, clipProgress, workflow = "highlights" }: {
+export const ProcessingPanel = memo(function ProcessingPanel({ status, progress, message, phaseSince, sourceSeconds, upload = false, outputs, remainingSeconds, clipProgress, workflow = "highlights" }: {
   status: string;
   progress: number;
   message: string;
@@ -475,7 +475,7 @@ export function ProcessingPanel({ status, progress, message, phaseSince, sourceS
       <p className="mt-3 text-xs text-muted-foreground">{t("leavePage")}</p>
     </section>
   );
-}
+});
 
 function stepLabel(t: TaskT, workflow: Workflow, step: (typeof STEPS)[number]["id"]) {
   const key = `stepsByWorkflow.${workflow}.${step}`;

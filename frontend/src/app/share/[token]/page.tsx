@@ -54,7 +54,7 @@ export default function SharedGenerationPage() {
     queryKey: ["shared-task", token],
     queryFn: async () => {
       const response = await fetch(`/api/share/${encodeURIComponent(token)}`, {
-        cache: "no-store",
+        cache: "no-cache",
       });
       if (!response.ok) {
         const parsed = await parseApiError(response, t("unavailable"));
