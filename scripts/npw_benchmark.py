@@ -1268,7 +1268,11 @@ def print_report(pipe: Dict[str, Any], wire: Dict[str, Any], baseline: Optional[
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="SupoClip NPW E2E Benchmark & Wire-Bytes Profiler")
-    parser.add_argument("--cache-dir", type=Path, default=Path("/tmp/npw-bench-data"))
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=Path.home() / ".cache" / "supoclip-npw-bench",
+    )
     parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument("--compare", type=Path, default=None)
     parser.add_argument("--wire-only", action="store_true")
