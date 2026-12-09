@@ -30,6 +30,7 @@ interface SharedClip extends WorkflowClipFields {
   clip_order: number;
   virality_score: number;
   hook_title: string | null;
+  thumbnail_url?: string | null;
 }
 
 /** The public subset: `workflow` and a reduced `workflow_plan`, never options or errors. */
@@ -73,6 +74,15 @@ export default function SharedGenerationPage() {
 
   const clipFileUrl = (clipId: string) =>
     `/api/share/${encodeURIComponent(token)}/clips/${encodeURIComponent(clipId)}/file`;
+
+  const clipThumbnailUrl = (clip: SharedClip) => {
+    if (!clip.thumbnail_url) return null;
+    if (clip.thumbnail_url.startsWith("/api/")) return clip.thumbnail_url;
+    if (clip.thumbnail_url.startsWith("/tasks/shared/")) {
+      return `/api/share/${clip.thumbnail_url.slice("/tasks/shared/".length)}`;
+    }
+    return `/api/share/${encodeURIComponent(token)}/clips/${encodeURIComponent(clip.id)}/thumbnail`;
+  };
 
   const download = (clip: SharedClip) => {
     const link = document.createElement("a");
@@ -136,6 +146,7 @@ export default function SharedGenerationPage() {
     .map((clip) => ({
       ...clip,
       video_url: clipFileUrl(clip.id),
+      thumbnail_url: clipThumbnailUrl(clip),
       hook_score: 0,
       engagement_score: 0,
       value_score: 0,
