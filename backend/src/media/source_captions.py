@@ -880,7 +880,7 @@ def _scan_text_moments(
                 clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
                 keep_ranges=keep_ranges,
                 output_offsets=output_offsets,
-                create=False,
+                create=True,
             )
             if pack is not None and pack.count >= 4:
                 frames = pack.frames
@@ -1037,8 +1037,9 @@ def analyze_source_captions(
     frames: Dict[float, List[Dict[str, Any]]] = {}
     grabbed: Dict[float, Optional[np.ndarray]] = {}
     scan_frames_holder: List[Any] = []
-    # Soft integration with ClipFramePack (when PR #660 is active): reuse already-decoded
-    # analysis frames directly for Stage-1 probe + full-frame OCR with zero VideoCapture opens.
+    # Soft integration with ClipFramePack (when PR #660 is active): single-flight with
+    # describe_vertical_layout (which runs concurrently in video_utils.py) so both share
+    # one analysis decode and zero VideoCapture opens.
     if Path(video_path).is_file():
         try:
             from .frame_pack import get_clip_frame_pack
@@ -1049,7 +1050,7 @@ def analyze_source_captions(
                 clip_duration=clip_duration if multi_ranges is None else None,
                 keep_ranges=multi_ranges,
                 output_offsets=output_offsets,
-                create=False,
+                create=True,
             )
             if warm_pack is not None and warm_pack.count >= 4:
                 scan_frames_holder.append((warm_pack.frames, float(warm_pack.fps), True))
