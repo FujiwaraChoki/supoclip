@@ -170,10 +170,18 @@ def _clear_process_caches() -> None:
     try:
         from src.media import edge_listen
 
-        for attr in ("_HEARD", "_HEARD_SPANS", "_SPEECH_LIMITS"):
+        for attr in ("_HEARD", "_HEARD_SPANS", "_SPEECH_LIMITS", "_PCM_CACHE", "_WHOLE_PCM_CACHE"):
             obj = getattr(edge_listen, attr, None)
             if hasattr(obj, "clear"):
                 obj.clear()
+    except Exception:
+        pass
+    try:
+        from src.media import frame_pack
+
+        clear_fn = getattr(frame_pack, "clear_frame_pack_cache", None)
+        if callable(clear_fn):
+            clear_fn()
     except Exception:
         pass
 
