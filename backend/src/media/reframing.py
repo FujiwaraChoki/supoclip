@@ -944,19 +944,27 @@ def analyze_vertical_clip(
     if cv2.getNumThreads() > 2:
         cv2.setNumThreads(2)
 
-    from .frame_pack import fast_decode_input_args, get_clip_frame_pack
+    from .frame_pack import (
+        MAX_SINGLE_PACK_BYTES,
+        fast_decode_input_args,
+        get_clip_frame_pack,
+        store_clip_frame_pack,
+    )
 
-    pack = None
-    if subprocess.Popen is _DEFAULT_POPEN and Path(input_path).is_file():
-        pack = get_clip_frame_pack(
-            input_path,
-            sample_fps=sample_fps,
-            proc_width=proc_width,
-            clip_start=clip_start,
-            clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
-            keep_ranges=keep_ranges,
-            output_offsets=output_offsets,
-        )
+    pack_kwargs: Dict[str, Any] = dict(
+        sample_fps=sample_fps,
+        proc_width=proc_width,
+        clip_start=clip_start,
+        clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
+        keep_ranges=keep_ranges,
+        output_offsets=output_offsets,
+    )
+    use_pack = subprocess.Popen is _DEFAULT_POPEN and Path(input_path).is_file()
+    # The same slice analyzed again (a re-plan, the gaming or reaction passes) reads the frames decoded
+    # the first time; otherwise the decode streams into the analysis as before and is kept for the
+    # stages after this one (call split, inner picture).
+    pack = get_clip_frame_pack(input_path, create=False, **pack_kwargs) if use_pack else None
+    collected: Optional[List[np.ndarray]] = [] if (use_pack and pack is None) else None
 
     if pack is not None:
         width, height = pack.source_width, pack.source_height
@@ -971,7 +979,7 @@ def analyze_vertical_clip(
         proc_h = round_to_even(max(2, int(round(proc_w * height / width))))
         frame_bytes = proc_w * proc_h * 3
 
-        vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
+        vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=bilinear"
         decode_args = fast_decode_input_args()
         if keep_ranges and len(keep_ranges) >= 2:
             in_args, flt_args = build_analysis_range_args(
@@ -1022,6 +1030,7 @@ def analyze_vertical_clip(
     step_small = max(1, int(round(sample_fps)))
 
     def _iter_frames():
+        nonlocal collected
         if pack is not None:
             for i in range(pack.count):
                 yield pack.frames[i]
@@ -1033,70 +1042,32 @@ def analyze_vertical_clip(
                 break
             if len(raw) < frame_bytes:
                 raise RuntimeError("Video analysis decoder returned an incomplete frame")
-            yield np.frombuffer(raw, dtype=np.uint8).reshape(proc_h, proc_w, 3)
+            frame = np.frombuffer(raw, dtype=np.uint8).reshape(proc_h, proc_w, 3)
+            if collected is not None:
+                if (len(collected) + 1) * frame_bytes > MAX_SINGLE_PACK_BYTES:
+                    collected.clear()
+                    collected = None
+                else:
+                    collected.append(frame)
+            yield frame
 
     try:
         face_detector, haar = _open_face_detectors()
-        precomputed_boxes: Optional[List[Optional[List[Tuple[float, float, float, float]]]]] = None
-        if (
-            pack is not None
-            and pack.count >= 16
-            and face_detector is not None
-            and _open_face_detectors is _DEFAULT_OPEN_FACE_DETECTORS
-            and _detect_face_boxes is _DEFAULT_DETECT_FACE_BOXES
-        ):
-            # Pre-compute 32x18 thumbs to identify unique frames needing YuNet, then
-            # run thread-local YuNet detectors in parallel across CPU cores.
-            pack_thumbs: List[np.ndarray] = [
-                cv2.resize(pack.frames[i], (32, 18)).astype(np.int16) for i in range(pack.count)
-            ]
-            detect_indices: List[int] = [0]
-            last_det_thumb = pack_thumbs[0]
-            for i in range(1, pack.count):
-                delta_arr = np.abs(pack_thumbs[i] - last_det_thumb)
-                if float(np.mean(delta_arr)) >= 1.0 or int(delta_arr.max()) >= 14:
-                    detect_indices.append(i)
-                    last_det_thumb = pack_thumbs[i]
-
-            workers = min(4, max(1, (os.cpu_count() or 4) // 2), len(detect_indices))
-            if workers > 1 and len(detect_indices) >= 8:
-                from concurrent.futures import ThreadPoolExecutor
-                from .face_detection import open_yunet_detector
-
-                def _detect_one(frame_idx: int) -> Tuple[int, List[Tuple[float, float, float, float]]]:
-                    det = open_yunet_detector()
-                    return frame_idx, _detect_face_boxes(pack.frames[frame_idx], det, haar)
-
-                precomputed_boxes = [None] * pack.count
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    for frame_idx, fboxes in pool.map(_detect_one, detect_indices):
-                        precomputed_boxes[frame_idx] = fboxes
-                last_b: List[Tuple[float, float, float, float]] = []
-                for i in range(pack.count):
-                    if precomputed_boxes[i] is not None:
-                        last_b = precomputed_boxes[i]  # type: ignore[assignment]
-                    else:
-                        precomputed_boxes[i] = last_b
-
         for frame in _iter_frames():
             t = idx / sample_fps
             small = cv2.resize(frame, (32, 18)).astype(np.int16)
-            small_diff: Optional[float] = None
             reuse_faces = False
             if prev_small is not None:
                 delta_arr = np.abs(small - prev_small)
-                small_diff = float(np.mean(delta_arr))
-                diffs.append((t, small_diff))
-                if prev_boxes is not None and small_diff < 1.0 and int(delta_arr.max()) < 14:
+                diffs.append((t, float(np.mean(delta_arr))))
+                # A frame identical to the last one (a held slide, a frozen picture) has the same faces.
+                if prev_boxes is not None and int(delta_arr.max()) < 6:
                     reuse_faces = True
             prev_small = small
             thumbs.append(small)
             thumb_times.append(t)
 
-            if precomputed_boxes is not None:
-                boxes = precomputed_boxes[idx] or []
-                prev_boxes = boxes
-            elif reuse_faces and prev_boxes is not None:
+            if reuse_faces and prev_boxes is not None:
                 boxes = prev_boxes
             else:
                 boxes = _detect_face_boxes(frame, face_detector, haar)
@@ -1133,6 +1104,10 @@ def analyze_vertical_clip(
 
     if proc is not None and proc.returncode != 0:
         raise RuntimeError("Video analysis decoder failed; partial analysis discarded")
+    if collected:
+        store_clip_frame_pack(
+            input_path, collected, source_width=width, source_height=height, **pack_kwargs
+        )
     cuts = sorted(set(_scene_cuts_from_diffs(diffs)) | set(context_scene_cuts(context)))
     finds = [
         c for c in _scene_cuts_from_look(thumb_times, thumbs)
@@ -1674,7 +1649,7 @@ def read_small_frames(input_path: Path, duration: float) -> Optional[np.ndarray]
     try:
         result = subprocess.run(
             ["ffmpeg", "-v", "error", "-nostdin", *fast_decode_input_args(), "-i", str(input_path), "-an", "-sn",
-             "-vf", f"fps=1,scale={out_w}:{out_h}:flags=fast_bilinear,format=gray", "-f", "rawvideo", "-"],
+             "-vf", f"fps=1,scale={out_w}:{out_h},format=gray", "-f", "rawvideo", "-"],
             capture_output=True, timeout=max(60, int(duration * 2)),
         )
     except Exception:  # noqa: BLE001 - the plan stands as it is
@@ -1724,8 +1699,6 @@ def keep_crops_inside_picture(
             kept.append({**shot, **inside} if abs(centre - wanted) > 1e-4 else shot)
     return kept
 
-
-_DEFAULT_DETECT_FACE_BOXES = _detect_face_boxes
 
 
 

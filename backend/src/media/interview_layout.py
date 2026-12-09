@@ -535,7 +535,7 @@ def probe_eye_ratios(
 ) -> Optional[List[Optional[Tuple[float, float]]]]:
     """``eye_ratios`` of a stretch of the clip, from a few of its frames. None when they cannot be read."""
     from .face_detection import open_yunet_detector
-    from .frame_pack import fast_decode_input_args, get_clip_frame_pack
+    from .frame_pack import fast_decode_input_args
 
     span = end - start
     if span <= 0 or width < 2 or height < 2:
@@ -545,29 +545,21 @@ def probe_eye_ratios(
         return None
     probe_w = int(round_to_even(min(FACING_PROBE_WIDTH, width)))
     probe_h = int(round_to_even(height * probe_w / width))
-    frames = None
-    if subprocess.run is _DEFAULT_SUBPROCESS_RUN and Path(input_path).is_file():
-        pack = get_clip_frame_pack(input_path, create=False)
-        if pack is not None and pack.source_width == width and pack.source_height == height:
-            sliced = pack.slice_bgr(start, end, FACING_PROBE_FRAMES, out_width=probe_w, out_height=probe_h)
-            if len(sliced) >= 2:
-                frames = sliced
-    if frames is None:
-        command = [
-            "ffmpeg", "-v", "error", "-an", "-sn", *fast_decode_input_args(),
-            "-ss", f"{start:.3f}", "-t", f"{span:.3f}", "-i", str(input_path),
-            "-vf", f"fps={FACING_PROBE_FRAMES / span:.4f},scale={probe_w}:{probe_h}:flags=fast_bilinear",
-            "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
-        ]
-        try:
-            result = subprocess.run(command, capture_output=True, timeout=120)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        size = probe_w * probe_h * 3
-        count = len(result.stdout) // size if result.returncode == 0 else 0
-        if count < 1:
-            return None
-        frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, probe_h, probe_w, 3)
+    command = [
+        "ffmpeg", "-v", "error", "-an", "-sn", *fast_decode_input_args(),
+        "-ss", f"{start:.3f}", "-t", f"{span:.3f}", "-i", str(input_path),
+        "-vf", f"fps={FACING_PROBE_FRAMES / span:.4f},scale={probe_w}:{probe_h}",
+        "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    size = probe_w * probe_h * 3
+    count = len(result.stdout) // size if result.returncode == 0 else 0
+    if count < 1:
+        return None
+    frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, probe_h, probe_w, 3)
     try:
         detections = [detector.detect(frame, landmarks=True) for frame in frames]
     except Exception as exc:  # noqa: BLE001 - an unknown answer keeps the two-shot as it was
@@ -1567,13 +1559,13 @@ def frame_changes(
             wait_ev.wait(timeout=120.0)
 
     try:
-        vf_base = f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=fast_bilinear,format=gray,showinfo"
+        vf_base = f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=area,format=gray,showinfo"
         decode_args = fast_decode_input_args()
         if keep_ranges and len(keep_ranges) >= 2:
             in_args, flt_args = build_analysis_range_args(
                 input_path,
                 list(keep_ranges),
-                f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=fast_bilinear,format=gray",
+                f"scale={CUT_PROBE_W}:{CUT_PROBE_H}:flags=area,format=gray",
                 list(output_offsets) if output_offsets is not None else None,
             )
             flt_args = [

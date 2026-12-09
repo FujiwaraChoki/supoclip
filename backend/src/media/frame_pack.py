@@ -31,25 +31,26 @@ MAX_SINGLE_PACK_BYTES = 96 * 1024 * 1024  # skip caching very long clips (>~4 mi
 
 
 def resolve_analysis_decode_threads() -> int:
-    """Thread count for fast analysis-only video decodes (bounded to avoid oversubscription)."""
+    """Decoder threads for analysis-only video decodes.
+
+    Several clips are analyzed at once on a worker, so this stays small (it was a fixed 2); threaded
+    H.264 decoding returns exactly the same frames.
+    """
     raw = os.getenv("FFMPEG_ANALYSIS_THREADS", "").strip()
     if raw:
         try:
             val = int(raw)
-            if val >= 0:
+            if val >= 1:
                 return val
         except ValueError:
             pass
     cpus = os.cpu_count() or 4
-    return min(8, max(2, cpus // 2))
+    return min(4, max(2, cpus // 8))
 
 
-def fast_decode_input_args(*, skip_loop_filter: bool = True) -> List[str]:
-    """Input-side ffmpeg flags for fast analysis decodes (never affects final encode quality)."""
-    args = ["-threads", str(resolve_analysis_decode_threads()), "-flags2", "fast"]
-    if skip_loop_filter:
-        args.extend(["-skip_loop_filter", "all"])
-    return args
+def fast_decode_input_args() -> List[str]:
+    """Input-side ffmpeg flags for analysis decodes (bit-exact: only the decoder thread count changes)."""
+    return ["-threads", str(resolve_analysis_decode_threads())]
 
 
 def _file_sig(path: Path) -> Optional[Tuple[str, int, int]]:
@@ -258,7 +259,7 @@ def _decode_pack(
         if est_frames * frame_bytes > MAX_SINGLE_PACK_BYTES:
             return None
 
-    vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear"
+    vf_base = f"fps={sample_fps:.3f},scale={proc_w}:{proc_h}:flags=bilinear"
     decode_args = fast_decode_input_args()
     if keep_ranges and len(keep_ranges) >= 2:
         in_args, flt_args = build_analysis_range_args(
@@ -310,6 +311,42 @@ def _decode_pack(
         fps=float(sample_fps),
         frames=arr,
     )
+
+
+def store_clip_frame_pack(
+    input_path: Path,
+    frames: Sequence[np.ndarray],
+    *,
+    source_width: int,
+    source_height: int,
+    sample_fps: float = DEFAULT_PACK_FPS,
+    proc_width: int = DEFAULT_PACK_WIDTH,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[ClipFramePack]:
+    """Cache frames a caller already decoded (streamed) as this slice's pack, for the stages after it."""
+    sig = _file_sig(input_path)
+    if sig is None or not frames:
+        return None
+    first = frames[0]
+    if first.ndim != 3 or any(f.shape != first.shape for f in frames):
+        return None
+    if len(frames) * first.nbytes > MAX_SINGLE_PACK_BYTES:
+        return None
+    arr = np.stack(frames)
+    arr.flags.writeable = False
+    pack = ClipFramePack(
+        source_width=int(source_width), source_height=int(source_height),
+        width=int(first.shape[1]), height=int(first.shape[0]), fps=float(sample_fps), frames=arr,
+    )
+    key = _slice_key(
+        sig, sample_fps=sample_fps, proc_width=proc_width, clip_start=clip_start,
+        clip_duration=clip_duration, keep_ranges=keep_ranges, output_offsets=output_offsets,
+    )
+    _cache_store(key, pack)
+    return pack
 
 
 def get_clip_frame_pack(

@@ -96,6 +96,7 @@ def read_probe_frames(
             clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
             keep_ranges=keep_ranges,
             output_offsets=output_offsets,
+            create=False,
         )
         if pack is not None and pack.count >= MIN_FRAMES:
             out_h = max(2, round_to_even(int(round(PROBE_W * pack.source_height / pack.source_width))))

@@ -42,40 +42,32 @@ def _make_sample_video(path: Path, *, duration: float = 4.0, width: int = 640, h
 
 
 @needs_ffmpeg
-def test_clip_frame_pack_shared_across_letterbox_reframing_and_call_split(tmp_path, monkeypatch):
+def test_analysis_frames_are_decoded_once_and_reused_with_identical_results(tmp_path, monkeypatch):
     video = tmp_path / "shared.mp4"
     _make_sample_video(video, duration=4.0)
     frame_pack.clear_frame_pack_cache()
 
-    decode_calls = 0
-    real_decode = frame_pack._decode_pack
+    def no_decode(*_args, **_kwargs):
+        raise AssertionError("the pack must come from the streamed analysis decode")
 
-    def counting_decode(*args, **kwargs):
-        nonlocal decode_calls
-        decode_calls += 1
-        return real_decode(*args, **kwargs)
+    monkeypatch.setattr(frame_pack, "_decode_pack", no_decode)
 
-    monkeypatch.setattr(frame_pack, "_decode_pack", counting_decode)
+    # The first analysis streams its decode as before and keeps the frames for the stages after it.
+    first = reframing.analyze_vertical_clip(video, clip_start=0.0, clip_duration=4.0)
+    track, _cuts, face_samples, ctx = first
+    assert len(track) >= 10 and len(face_samples) == len(track) == len(ctx)
+    pack = frame_pack.get_clip_frame_pack(video, clip_start=0.0, clip_duration=4.0, create=False)
+    assert pack is not None and pack.count == len(track)
 
-    # Stage 1: letterbox populates the pack for this clip slice.
-    bars = letterbox.detect_letterbox(video, 640, 360, clip_start=0.0, clip_duration=4.0)
-    assert bars is None
-    assert decode_calls == 1
+    # The same slice analyzed again reads the kept frames and gets exactly the same answer.
+    again = reframing.analyze_vertical_clip(video, clip_start=0.0, clip_duration=4.0)
+    assert again[0] == first[0] and again[1] == first[1] and again[2] == first[2]
+    assert again[3] == first[3]
 
-    # Stage 2: analyze_vertical_clip reuses the exact same ClipFramePack with zero extra decode.
-    track, _cuts, face_samples, ctx = reframing.analyze_vertical_clip(
-        video, clip_start=0.0, clip_duration=4.0
-    )
-    assert len(track) >= 10
-    assert len(face_samples) == len(track)
-    assert len(ctx) == len(track)
-    assert decode_calls == 1
-
-    # Stage 3: call_split.read_probe_frames reuses the same ClipFramePack with zero extra decode.
+    # The call-split probe samples the kept frames instead of decoding the clip again.
     grey = call_split.read_probe_frames(video, 4.0, clip_start=0.0, clip_duration=4.0)
     assert grey is not None and len(grey) >= call_split.MIN_FRAMES
     assert grey.shape[2] == call_split.PROBE_W
-    assert decode_calls == 1
 
 
 @needs_ffmpeg

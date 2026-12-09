@@ -393,21 +393,9 @@ class ContextAnalyzer:
             return 0.5
         canny = cv2.Canny(gray, 50, 150) if edges is None else edges
         edge_cols = (canny > 0).sum(axis=0).astype(np.float32)
-        h = frame.shape[0]
-        if w >= 320 and h >= 180:
-            small_bgr = cv2.resize(frame, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
-            hsv = cv2.cvtColor(cv2.GaussianBlur(small_bgr, (0, 0), 1.0), cv2.COLOR_BGR2HSV).astype(np.float32)
-            colour_small = hsv[..., 1] * hsv[..., 2] / 255.0
-            colour_cols = np.maximum(colour_small - float(np.median(colour_small)), 0).sum(axis=0)
-            colour = np.interp(
-                np.linspace(0.0, len(colour_cols) - 1, w),
-                np.arange(len(colour_cols), dtype=np.float32),
-                colour_cols,
-            ).astype(np.float32)
-        else:
-            hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (0, 0), 2), cv2.COLOR_BGR2HSV).astype(np.float32)
-            colour = hsv[..., 1] * hsv[..., 2] / 255.0
-            colour = np.maximum(colour - float(np.median(colour)), 0).sum(axis=0)
+        hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (0, 0), 2), cv2.COLOR_BGR2HSV).astype(np.float32)
+        colour = hsv[..., 1] * hsv[..., 2] / 255.0
+        colour = np.maximum(colour - float(np.median(colour)), 0).sum(axis=0)
         score = edge_cols / max(float(edge_cols.mean()), 1e-6) + colour / max(float(colour.mean()), 1e-6)
         score *= 1 - FOCUS_CENTRE_BIAS * np.abs(np.arange(w) - (w - 1) / 2) / (w / 2)
         sums = np.convolve(score, np.ones(window, dtype=np.float32), "valid")
@@ -445,8 +433,7 @@ class ContextAnalyzer:
         flow_left = int(round(left * (fw_flow / float(w))))
         flow_right = int(round(right * (fw_flow / float(w))))
 
-        hist_src = cv2.resize(frame, (120, 68), interpolation=cv2.INTER_AREA) if w >= 240 and h >= 136 else frame
-        hist = cv2.calcHist([hist_src], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3)
+        hist = cv2.calcHist([frame], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3)
         cv2.normalize(hist, hist)
         motion = outside = spread = camera = 0.0
         quadrants = ()

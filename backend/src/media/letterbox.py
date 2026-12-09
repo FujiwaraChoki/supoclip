@@ -124,17 +124,14 @@ def probe_frames(
         return np.stack(frames)
 
     # Fallback to ffmpeg seeks when OpenCV cannot decode the container.
-    from .frame_pack import fast_decode_input_args
-
-    decode_args = fast_decode_input_args()
     size = FACE_PROBE_W * probe_h * 3
     frames = []
     for index in range(PROBE_FRAMES):
         at = _source_time(duration * (index + 0.5) / PROBE_FRAMES)
         try:
             result = subprocess.run(
-                ["ffmpeg", "-v", "error", "-an", "-sn", *decode_args, "-ss", f"{at:.3f}", "-i", str(input_path), "-frames:v", "1",
-                 "-vf", f"scale={FACE_PROBE_W}:{probe_h}:flags=fast_bilinear", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+                ["ffmpeg", "-v", "error", "-an", "-sn", "-threads", "2", "-ss", f"{at:.3f}", "-i", str(input_path), "-frames:v", "1",
+                 "-vf", f"scale={FACE_PROBE_W}:{probe_h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
                 capture_output=True, timeout=60,
             )
         except (OSError, subprocess.SubprocessError):
@@ -142,9 +139,6 @@ def probe_frames(
         if result.returncode == 0 and len(result.stdout) >= size:
             frames.append(np.frombuffer(result.stdout[:size], dtype=np.uint8).reshape(probe_h, FACE_PROBE_W, 3))
     return np.stack(frames) if frames else np.empty((0, probe_h, FACE_PROBE_W, 3), dtype=np.uint8)
-
-
-_DEFAULT_PROBE_FRAMES = probe_frames
 
 
 def largest_face_height(frames: np.ndarray) -> float:
@@ -204,37 +198,22 @@ def detect_letterbox(
     if duration <= 0:
         return None
     probe_h = max(2, int(round(height * FACE_PROBE_W / width / 2)) * 2)
-    colour = None
-    if probe_frames is _DEFAULT_PROBE_FRAMES and Path(input_path).is_file():
-        from .frame_pack import get_clip_frame_pack
-
-        pack = get_clip_frame_pack(
-            input_path,
-            clip_start=clip_start,
-            clip_duration=clip_duration if not (keep_ranges and len(keep_ranges) >= 2) else None,
-            keep_ranges=keep_ranges,
-            output_offsets=output_offsets,
-        )
-        if pack is not None and pack.count >= 3:
-            colour = pack.sample_uniform_bgr(PROBE_FRAMES)
-    if colour is None:
-        probe_kwargs: dict = {}
-        if keep_ranges and len(keep_ranges) >= 2:
-            probe_kwargs["keep_ranges"] = keep_ranges
-            if output_offsets is not None:
-                probe_kwargs["output_offsets"] = output_offsets
-        elif clip_start:
-            probe_kwargs["clip_start"] = clip_start
-        colour = probe_frames(input_path, duration, probe_h, **probe_kwargs)
+    probe_kwargs: dict = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        probe_kwargs["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            probe_kwargs["output_offsets"] = output_offsets
+    elif clip_start:
+        probe_kwargs["clip_start"] = clip_start
+    colour = probe_frames(input_path, duration, probe_h, **probe_kwargs)
     if not len(colour):
         return None
-    actual_h = colour.shape[1]
     grey = colour.mean(axis=3).astype(np.uint8)
     bars = bars_from_frames(grey)
     if bars is None:
         return None
     # One probe row of margin into the picture: the bar's edge is soft after scaling.
-    margin = height / actual_h
+    margin = height / probe_h
     top = int((bars[0] * height + margin) // 2 * 2) if bars[0] else 0
     bottom = int((bars[1] * height + margin) // 2 * 2) if bars[1] else 0
     if height - top - bottom < 16:

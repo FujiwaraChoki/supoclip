@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-09
 
-- **Improved:** Vertical clip framing analyzes videos much faster by decoding each clip once into a shared in-memory frame pack across letterbox, scene-context, call-split, reaction, and interview checks, parallelizing face detection across cores, and caching frame-accurate cut probes. ([#660](https://github.com/FujiwaraChoki/supoclip/pull/660))
+- **Improved:** Vertical clip framing analyzes videos faster by keeping the frames decoded for tracking in a bounded in-memory pack reused by downstream call-split and inner-picture checks, caching frame-accurate cut probes, vectorizing scene-context text filtering, and skipping redundant work on identical static frames without changing framing decisions. ([#660](https://github.com/FujiwaraChoki/supoclip/pull/660))
 
 ## 2026-12-08
 
