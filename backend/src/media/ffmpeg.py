@@ -303,8 +303,45 @@ def resolve_ffmpeg_filter_threads(explicit: Optional[int] = None) -> int:
     return max(2, min(4, resolve_ffmpeg_threads(explicit)))
 
 
+_AVAILABLE_ENCODERS_LOCK = threading.Lock()
+_AVAILABLE_ENCODERS: Optional[frozenset[str]] = None
+_ACTIVE_FFMPEG_LOCK = threading.Lock()
+_ACTIVE_FFMPEG_COUNT = 0
+
+
+def _available_ffmpeg_encoders() -> Optional[frozenset[str]]:
+    """Cached set of video encoders compiled into the local ffmpeg binary."""
+    global _AVAILABLE_ENCODERS
+    if _AVAILABLE_ENCODERS is not None:
+        return _AVAILABLE_ENCODERS
+    with _AVAILABLE_ENCODERS_LOCK:
+        if _AVAILABLE_ENCODERS is not None:
+            return _AVAILABLE_ENCODERS
+        try:
+            res = subprocess.run(
+                ["ffmpeg", "-hide_banner", "-encoders"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if res.returncode != 0:
+                return None
+            found = set()
+            for line in res.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].startswith("V"):
+                    found.add(parts[1].strip().lower())
+            _AVAILABLE_ENCODERS = frozenset(found)
+            return _AVAILABLE_ENCODERS
+        except Exception:
+            return None
+
+
 def _probe_hw_encoder(encoder: str) -> bool:
     """Quick 1-frame runtime test to verify a hardware H.264 encoder works here."""
+    available = _available_ffmpeg_encoders()
+    if available is not None and encoder.strip().lower() not in available:
+        return False
     try:
         cmd = [
             "ffmpeg", "-v", "error", "-nostdin",
@@ -329,7 +366,7 @@ def resolve_video_encoder() -> str:
         if cached is not None:
             return cached
         candidates = (
-            ("h264_nvenc", "h264_qsv", "h264_vaapi")
+            ("h264_nvenc", "h264_qsv", "h264_vaapi", "h264_amf", "h264_videotoolbox")
             if requested == "auto"
             else (requested,)
         )
@@ -341,6 +378,61 @@ def resolve_video_encoder() -> str:
                 break
         _HW_ENCODER_CACHE[requested] = chosen
         return chosen
+
+
+def inject_bounded_thread_args(
+    command: List[str],
+    *,
+    active_encodes: int = 1,
+) -> List[str]:
+    """Bound FFmpeg filtergraph and decoder threads so concurrent encodes do not thrash CPU cache.
+
+    Without ``-filter_threads`` / ``-filter_complex_threads``, FFmpeg spawns one filter
+    worker per logical CPU (e.g. 32 threads x 8 concurrent clip renders = 256 competing
+    threads), slowing 1080x1920 ``convolution`` and batch renders dramatically.
+    Set ``FFMPEG_FILTER_THREADS=0`` to disable injection.
+    """
+    if not command or Path(str(command[0])).name != "ffmpeg":
+        return command
+    if not any(flag in command for flag in ("-vf", "-filter_complex", "-af")):
+        return command
+
+    raw_override = os.getenv("FFMPEG_FILTER_THREADS", "").strip()
+    if raw_override:
+        try:
+            budget = int(raw_override)
+        except ValueError:
+            budget = 2 if active_encodes >= 2 else resolve_ffmpeg_filter_threads()
+        if budget <= 0:
+            return command
+    else:
+        budget = 2 if active_encodes >= 2 else resolve_ffmpeg_filter_threads()
+
+    rewritten = list(command)
+    insert_global: List[str] = []
+    if "-filter_threads" not in rewritten:
+        insert_global.extend(["-filter_threads", str(budget)])
+    if "-filter_complex_threads" not in rewritten:
+        insert_global.extend(["-filter_complex_threads", str(budget)])
+    if insert_global:
+        rewritten[1:1] = insert_global
+
+    # Bound decoder threads on the first real media input (skip synthetic lavfi sources).
+    try:
+        first_i = rewritten.index("-i")
+    except ValueError:
+        first_i = -1
+    if first_i > 0:
+        pre_input = rewritten[:first_i]
+        is_lavfi = (
+            first_i >= 2
+            and rewritten[first_i - 2] == "-f"
+            and rewritten[first_i - 1] == "lavfi"
+        )
+        if not is_lavfi and "-threads" not in pre_input:
+            rewritten[first_i:first_i] = ["-threads", str(budget)]
+
+    return rewritten
 
 
 def encode_thread_args(threads: Optional[int] = None) -> List[str]:
@@ -395,43 +487,57 @@ def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.Com
     the same render pass (with automatic retry of the original command if the
     augmented invocation fails).
     """
-    thumb_spec = getattr(_FUSED_THUMBNAIL_LOCAL, "spec", None)
-    if thumb_spec is not None and command and str(command[-1]) == thumb_spec["target"]:
-        injected = inject_fused_thumbnail_args(
-            command,
-            Path(thumb_spec["target"]),
-            thumb_spec["thumb"],
-            width=thumb_spec["width"],
-            quality=thumb_spec["quality"],
-            frame_index=thumb_spec["frame_index"],
-        )
-        if injected is not None:
-            fused_result = subprocess.run(
-                injected,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-            if fused_result.returncode == 0:
-                return fused_result
-            logger.warning(
-                "Fused thumbnail render failed (rc=%s); retrying clip render without fused thumbnail",
-                fused_result.returncode,
-            )
-            try:
-                Path(thumb_spec["thumb"]).unlink(missing_ok=True)
-            except OSError:
-                pass
+    global _ACTIVE_FFMPEG_COUNT
+    is_ffmpeg = bool(command and Path(str(command[0])).name == "ffmpeg")
+    active = 1
+    if is_ffmpeg:
+        with _ACTIVE_FFMPEG_LOCK:
+            _ACTIVE_FFMPEG_COUNT += 1
+            active = _ACTIVE_FFMPEG_COUNT
 
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-    if result.returncode != 0:
-        logger.error("Command failed: %s\n%s", " ".join(command), result.stderr[-4000:])
-    return result
+    try:
+        thumb_spec = getattr(_FUSED_THUMBNAIL_LOCAL, "spec", None)
+        if thumb_spec is not None and command and str(command[-1]) == thumb_spec["target"]:
+            injected = inject_fused_thumbnail_args(
+                command,
+                Path(thumb_spec["target"]),
+                thumb_spec["thumb"],
+                width=thumb_spec["width"],
+                quality=thumb_spec["quality"],
+                frame_index=thumb_spec["frame_index"],
+            )
+            if injected is not None:
+                fused_result = subprocess.run(
+                    inject_bounded_thread_args(injected, active_encodes=active),
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                )
+                if fused_result.returncode == 0:
+                    return fused_result
+                logger.warning(
+                    "Fused thumbnail render failed (rc=%s); retrying clip render without fused thumbnail",
+                    fused_result.returncode,
+                )
+                try:
+                    Path(thumb_spec["thumb"]).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        run_cmd = inject_bounded_thread_args(command, active_encodes=active) if is_ffmpeg else command
+        result = subprocess.run(
+            run_cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if result.returncode != 0:
+            logger.error("Command failed: %s\n%s", " ".join(run_cmd), result.stderr[-4000:])
+        return result
+    finally:
+        if is_ffmpeg:
+            with _ACTIVE_FFMPEG_LOCK:
+                _ACTIVE_FFMPEG_COUNT = max(0, _ACTIVE_FFMPEG_COUNT - 1)
 
 
 _DEFAULT_RUN_FFMPEG_COMMAND = run_ffmpeg_command

@@ -108,7 +108,8 @@ def test_run_ffmpeg_command_retries_original_when_fused_thumbnail_fails(tmp_path
     assert res.returncode == 0
     assert len(seen_cmds) == 2
     assert "libwebp" in seen_cmds[0]
-    assert seen_cmds[1] == orig_cmd
+    assert "libwebp" not in seen_cmds[1]
+    assert seen_cmds[1] == media_ffmpeg.inject_bounded_thread_args(orig_cmd, active_encodes=1)
     assert not out_thumb.exists()
 
 
@@ -327,3 +328,44 @@ def test_final_x264_params_applied_in_build_final_video_encode_args():
     assert args[args.index("-preset") + 1] == media_common.FINAL_VIDEO_PRESET
     assert args[args.index("-crf") + 1] == str(media_common.FINAL_VIDEO_CRF)
     assert args[args.index("-x264-params") + 1] == media_common.FINAL_X264_PARAMS
+
+
+def test_inject_bounded_thread_args_scales_for_single_and_concurrent_renders(monkeypatch):
+    monkeypatch.delenv("FFMPEG_FILTER_THREADS", raising=False)
+    base_cmd = ["ffmpeg", "-y", "-i", "in.mp4", "-vf", "scale=1080:1920", "-c:v", "libx264", "-threads", "4", "out.mp4"]
+
+    single = media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=1)
+    assert "-filter_threads" in single
+    assert "-filter_complex_threads" in single
+    first_i = single.index("-i")
+    assert single[first_i - 2 : first_i] == ["-threads", str(media_ffmpeg.resolve_ffmpeg_filter_threads())]
+
+    concurrent = media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=4)
+    assert concurrent[concurrent.index("-filter_threads") + 1] == "2"
+    assert concurrent[concurrent.index("-filter_complex_threads") + 1] == "2"
+    c_first_i = concurrent.index("-i")
+    assert concurrent[c_first_i - 2 : c_first_i] == ["-threads", "2"]
+
+    # Stream-copy / non-filtered commands and ffprobe are left untouched.
+    copy_cmd = ["ffmpeg", "-y", "-i", "in.mp4", "-c", "copy", "out.mp4"]
+    assert media_ffmpeg.inject_bounded_thread_args(copy_cmd, active_encodes=4) == copy_cmd
+    probe_cmd = ["ffprobe", "-v", "error", "in.mp4"]
+    assert media_ffmpeg.inject_bounded_thread_args(probe_cmd, active_encodes=4) == probe_cmd
+
+    # Env override FFMPEG_FILTER_THREADS=0 disables injection.
+    monkeypatch.setenv("FFMPEG_FILTER_THREADS", "0")
+    assert media_ffmpeg.inject_bounded_thread_args(base_cmd, active_encodes=4) == base_cmd
+
+
+def test_probe_hw_encoder_skips_unlisted_encoders_without_probe_spawn(monkeypatch):
+    monkeypatch.setattr(media_ffmpeg, "_AVAILABLE_ENCODERS", frozenset({"libx264"}))
+    called = False
+
+    def fail_run(*_a, **_kw):
+        nonlocal called
+        called = True
+        raise AssertionError("should not spawn probe for unlisted encoder")
+
+    monkeypatch.setattr(media_ffmpeg.subprocess, "run", fail_run)
+    assert media_ffmpeg._probe_hw_encoder("h264_nvenc") is False
+    assert called is False
