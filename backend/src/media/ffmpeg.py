@@ -14,6 +14,7 @@ from ..config import get_config
 import json
 import os
 import re
+import struct
 import subprocess
 import tempfile
 import threading
@@ -25,12 +26,228 @@ from .common import (
     FFMPEG_ENCODE_THREADS,
     FINAL_VIDEO_CRF,
     FINAL_VIDEO_PRESET,
+    FINAL_X264_PARAMS,
     INTERMEDIATE_CRF,
     INTERMEDIATE_VIDEO_PRESET,
     FINAL_AUDIO_FILTER,
     OUTPUT_FPS,
     logger,
 )
+
+THUMBNAIL_SUFFIX = ".thumb.webp"
+THUMBNAIL_DEFAULT_WIDTH = 360
+THUMBNAIL_DEFAULT_QUALITY = 75
+_FUSED_THUMBNAIL_LOCAL = threading.local()
+_MP4_DURATION_SUFFIXES = frozenset({".mp4", ".m4v", ".mov", ".m4a"})
+
+
+def clip_thumbnail_path(clip_path: Path) -> Path:
+    """Sidecar WebP poster path alongside a rendered clip (``<clip_stem>.thumb.webp``)."""
+    return Path(clip_path).with_suffix(THUMBNAIL_SUFFIX)
+
+
+@contextmanager
+def fused_webp_thumbnail(
+    target_video_path: Path,
+    thumb_path: Path,
+    *,
+    width: int = THUMBNAIL_DEFAULT_WIDTH,
+    quality: int = THUMBNAIL_DEFAULT_QUALITY,
+    frame_index: int = 15,
+) -> Iterator[None]:
+    """Attach a fused single-pass WebP thumbnail output to the matching ffmpeg render."""
+    previous = getattr(_FUSED_THUMBNAIL_LOCAL, "spec", None)
+    _FUSED_THUMBNAIL_LOCAL.spec = {
+        "target": str(Path(target_video_path)),
+        "thumb": Path(thumb_path),
+        "width": max(120, int(width)),
+        "quality": max(1, min(100, int(quality))),
+        "frame_index": max(0, int(frame_index)),
+    }
+    try:
+        yield
+    finally:
+        _FUSED_THUMBNAIL_LOCAL.spec = previous
+
+
+def inject_fused_thumbnail_args(
+    command: List[str],
+    target_video_path: Path,
+    thumb_path: Path,
+    *,
+    width: int = THUMBNAIL_DEFAULT_WIDTH,
+    quality: int = THUMBNAIL_DEFAULT_QUALITY,
+    frame_index: int = 15,
+) -> Optional[List[str]]:
+    """Rewrite a single-output ffmpeg render command to also emit a 360w WebP poster in one pass.
+
+    Returns the rewritten argv, or None when the command shape is not eligible
+    (e.g. stream copy, non-ffmpeg, or unmatched output path).
+    """
+    if not command or Path(str(command[0])).name != "ffmpeg":
+        return None
+    if str(command[-1]) != str(Path(target_video_path)):
+        return None
+    # Stream-copy commands have no decoded video stream to split.
+    for i, token in enumerate(command[:-1]):
+        if token in ("-c", "-c:v", "-vcodec") and command[i + 1] == "copy":
+            return None
+
+    thumb_branch = (
+        f"split=2[vmain][vth_src];"
+        f"[vth_src]select='eq(n,{max(0, int(frame_index))})',"
+        f"scale={max(120, int(width))}:-2:flags=fast_bilinear[vth_out]"
+    )
+    thumb_output = [
+        "-map", "[vth_out]",
+        "-frames:v", "1",
+        "-c:v", "libwebp",
+        "-quality", str(max(1, min(100, int(quality)))),
+        str(thumb_path),
+    ]
+
+    if "-filter_complex" in command:
+        fc_idx = command.index("-filter_complex")
+        if fc_idx + 1 >= len(command):
+            return None
+        # Find the first filtergraph video pad mapped to the output (e.g. [v], [vout], [st_vx2]).
+        video_map_idx = None
+        video_label = None
+        for idx in range(fc_idx + 2, len(command) - 1):
+            if command[idx] == "-map":
+                candidate = command[idx + 1]
+                if candidate.startswith("[") and candidate.endswith("]"):
+                    video_map_idx = idx + 1
+                    video_label = candidate
+                    break
+        if video_map_idx is None or not video_label:
+            return None
+        rewritten = list(command)
+        rewritten[fc_idx + 1] = f"{rewritten[fc_idx + 1]};{video_label}{thumb_branch}"
+        rewritten[video_map_idx] = "[vmain]"
+        rewritten.extend(thumb_output)
+        return rewritten
+
+    if "-vf" in command:
+        vf_idx = command.index("-vf")
+        if vf_idx + 1 >= len(command):
+            return None
+        vf_chain = command[vf_idx + 1]
+        rewritten = list(command)
+        # Convert -vf into -filter_complex so a second output can tap the post-caption stream.
+        rewritten[vf_idx] = "-filter_complex"
+        rewritten[vf_idx + 1] = f"[0:v:0]{vf_chain},{thumb_branch}"
+        if "-filter_threads" in rewritten and "-filter_complex_threads" not in rewritten:
+            ft_idx = rewritten.index("-filter_threads")
+            if ft_idx + 1 < len(rewritten):
+                rewritten[ft_idx] = "-filter_complex_threads"
+
+        # Rewrite explicit video -map or inject explicit video+audio maps so ffmpeg maps [vmain].
+        has_any_map = False
+        replaced_video_map = False
+        for idx in range(len(rewritten) - 1):
+            if rewritten[idx] == "-map":
+                has_any_map = True
+                target_map = rewritten[idx + 1]
+                if target_map in ("0:v", "0:v:0", "0:v:0?"):
+                    rewritten[idx + 1] = "[vmain]"
+                    replaced_video_map = True
+                    break
+        if not has_any_map:
+            insert_at = vf_idx + 2
+            injected_maps = ["-map", "[vmain]"]
+            if "-an" not in rewritten:
+                injected_maps += ["-map", "0:a?"]
+            rewritten[insert_at:insert_at] = injected_maps
+        elif not replaced_video_map:
+            return None
+
+        rewritten.extend(thumb_output)
+        return rewritten
+
+    return None
+
+
+def _mp4_mvhd_duration(video_path: Path) -> Optional[float]:
+    """Read duration in seconds directly from a local MP4's ``moov/mvhd`` box (~0.05 ms).
+
+    Returns None for fragmented MP4s (containing ``mvex``), non-MP4 files, or
+    any box structure that cannot be parsed cleanly so callers fall back to ffprobe.
+    """
+    if video_path.suffix.lower() not in _MP4_DURATION_SUFFIXES:
+        return None
+    try:
+        file_size = video_path.stat().st_size
+        if file_size < 32:
+            return None
+        with video_path.open("rb") as fh:
+            pos = 0
+            moov_start = None
+            moov_end = None
+            while pos + 8 <= file_size:
+                fh.seek(pos)
+                header = fh.read(8)
+                if len(header) < 8:
+                    break
+                size, box_type = struct.unpack(">I4s", header)
+                header_len = 8
+                if size == 1:
+                    ext = fh.read(8)
+                    if len(ext) < 8:
+                        break
+                    size = struct.unpack(">Q", ext)[0]
+                    header_len = 16
+                elif size == 0:
+                    size = file_size - pos
+                if size < header_len or pos + size > file_size:
+                    break
+                if box_type == b"moov":
+                    moov_start = pos + header_len
+                    moov_end = pos + size
+                    break
+                pos += size
+            if moov_start is None or moov_end is None:
+                return None
+            # Scan direct children of moov (typically tiny: a few KB).
+            child_pos = moov_start
+            duration_seconds: Optional[float] = None
+            while child_pos + 8 <= moov_end:
+                fh.seek(child_pos)
+                header = fh.read(8)
+                if len(header) < 8:
+                    break
+                size, box_type = struct.unpack(">I4s", header)
+                header_len = 8
+                if size == 1:
+                    ext = fh.read(8)
+                    if len(ext) < 8:
+                        break
+                    size = struct.unpack(">Q", ext)[0]
+                    header_len = 16
+                elif size == 0:
+                    size = moov_end - child_pos
+                if size < header_len or child_pos + size > moov_end:
+                    break
+                if box_type == b"mvex":
+                    # Fragmented MP4: mvhd duration may be 0 or incomplete; use ffprobe.
+                    return None
+                if box_type == b"mvhd":
+                    payload_len = size - header_len
+                    if payload_len >= 20:
+                        data = fh.read(min(payload_len, 32))
+                        version = data[0]
+                        if version == 0 and len(data) >= 20:
+                            timescale, duration = struct.unpack(">II", data[12:20])
+                        elif version == 1 and len(data) >= 32:
+                            timescale, duration = struct.unpack(">IQ", data[20:32])
+                        else:
+                            return None
+                        if timescale > 0 and duration > 0:
+                            duration_seconds = duration / float(timescale)
+                child_pos += size
+            return duration_seconds
+    except OSError:
+        return None
 
 _PROBE_CACHE_MAX = 512
 _PROBE_CACHE_LOCK = threading.Lock()
@@ -171,7 +388,41 @@ def clamp_even(value: int, minimum: int, maximum: int) -> int:
 
 
 def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
-    """Run ffmpeg/ffprobe and log stderr on failure."""
+    """Run ffmpeg/ffprobe and log stderr on failure.
+
+    When a caller activates ``fused_webp_thumbnail`` for this output path, the
+    ffmpeg command is transparently augmented to emit the 360w WebP poster in
+    the same render pass (with automatic retry of the original command if the
+    augmented invocation fails).
+    """
+    thumb_spec = getattr(_FUSED_THUMBNAIL_LOCAL, "spec", None)
+    if thumb_spec is not None and command and str(command[-1]) == thumb_spec["target"]:
+        injected = inject_fused_thumbnail_args(
+            command,
+            Path(thumb_spec["target"]),
+            thumb_spec["thumb"],
+            width=thumb_spec["width"],
+            quality=thumb_spec["quality"],
+            frame_index=thumb_spec["frame_index"],
+        )
+        if injected is not None:
+            fused_result = subprocess.run(
+                injected,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            if fused_result.returncode == 0:
+                return fused_result
+            logger.warning(
+                "Fused thumbnail render failed (rc=%s); retrying clip render without fused thumbnail",
+                fused_result.returncode,
+            )
+            try:
+                Path(thumb_spec["thumb"]).unlink(missing_ok=True)
+            except OSError:
+                pass
+
     result = subprocess.run(
         command,
         capture_output=True,
@@ -499,18 +750,38 @@ def ffprobe_video_size(video_path: Path) -> Tuple[int, int]:
 
 
 def ffprobe_duration(video_path: Path, timeout: int = 60) -> float:
-    cached_full = _probe_media_cached(video_path, timeout=timeout)
+    video_path_obj = Path(video_path)
+    key = _probe_cache_key("duration", video_path_obj)
+    cached = _probe_cache_get(key)
+    if cached is not _CACHE_MISS:
+        return float(cached)
+    if run_ffmpeg_command is _DEFAULT_RUN_FFMPEG_COMMAND and not str(video_path).startswith(("http://", "https://")):
+        # Fast-path: check already-cached full probe first, then pure-Python MP4 mvhd (~0.05ms, 0 subprocesses).
+        full_key = _probe_cache_key("full_probe", video_path_obj)
+        cached_full = _probe_cache_get(full_key)
+        if cached_full is not _CACHE_MISS and isinstance(cached_full, dict):
+            raw = (cached_full.get("format") or {}).get("duration")
+            if raw is not None:
+                try:
+                    duration = max(0.0, float(raw))
+                    _probe_cache_put(key, duration)
+                    return duration
+                except (TypeError, ValueError):
+                    pass
+        mp4_dur = _mp4_mvhd_duration(video_path_obj)
+        if mp4_dur is not None and mp4_dur > 0:
+            _probe_cache_put(key, mp4_dur)
+            return mp4_dur
+    cached_full = _probe_media_cached(video_path_obj, timeout=timeout)
     if cached_full is not None:
         raw = (cached_full.get("format") or {}).get("duration")
         if raw is not None:
             try:
-                return max(0.0, float(raw))
+                duration = max(0.0, float(raw))
+                _probe_cache_put(key, duration)
+                return duration
             except (TypeError, ValueError):
                 pass
-    key = _probe_cache_key("duration", video_path)
-    cached = _probe_cache_get(key)
-    if cached is not _CACHE_MISS:
-        return float(cached)
     result = run_ffmpeg_command(
         [
             "ffprobe",
@@ -603,7 +874,7 @@ def build_final_video_encode_args(
         "-profile:v", "high",
         "-level", level,
         "-r", str(fps),
-        "-x264-params", "keyint=120:min-keyint=30:scenecut=40",
+        "-x264-params", FINAL_X264_PARAMS,
         *encode_thread_args(),
     ]
 
@@ -863,8 +1134,8 @@ def _range_inputs(
         return
 
     with tempfile.TemporaryDirectory(prefix="ranges_", dir=scratch_dir) as work_dir:
-        args = []
-        for index, (origin, length) in enumerate(windows):
+        def _cut_window(item: Tuple[int, Tuple[float, float]]) -> Path:
+            index, (origin, length) = item
             piece = Path(work_dir) / f"r{index}.mp4"
             command = [
                 "ffmpeg", "-y", "-ss", f"{origin:.3f}", "-i", str(video_path),
@@ -877,6 +1148,17 @@ def _range_inputs(
             command.append(str(piece))
             if run_ffmpeg_command(command).returncode != 0:
                 raise RuntimeError(f"Could not cut window {index + 1} of a sparse clip")
+            return piece
+
+        indexed_windows = list(enumerate(windows))
+        workers = min(4, max(1, os.cpu_count() or 2), len(indexed_windows))
+        if workers > 1 and run_ffmpeg_command is _DEFAULT_RUN_FFMPEG_COMMAND:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                pieces = list(pool.map(_cut_window, indexed_windows))
+        else:
+            pieces = [_cut_window(item) for item in indexed_windows]
+        args = []
+        for piece in pieces:
             args += ["-i", str(piece)]
         # Each piece holds only the chosen audio track.
         yield args, sources, 0 if audio_stream is not None else None
@@ -1364,11 +1646,12 @@ def burn_ass_subtitles_ffmpeg(
         "-c:v",
         "libx264",
         "-preset",
-        "fast",
+        FINAL_VIDEO_PRESET,
         "-crf",
-        "20",
+        str(FINAL_VIDEO_CRF),
         "-pix_fmt",
         "yuv420p",
+        *encode_thread_args(),
         "-c:a",
         "aac",
         "-b:a",
