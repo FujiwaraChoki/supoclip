@@ -32,7 +32,7 @@ describe("/api/tasks/billing-summary", () => {
       .mockResolvedValueOnce(Response.json(pastDueFree))
       .mockResolvedValueOnce(Response.json({ ...pastDueFree, plan: "pro" }));
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/tasks/billing-summary"));
 
     expect(response.status).toBe(200);
     expect(restorePastDueEntitlement).toHaveBeenCalledWith("user-1");
@@ -44,7 +44,7 @@ describe("/api/tasks/billing-summary", () => {
       Response.json({ plan: "pro", subscription_status: "active", subscription_provider: "stripe" }),
     );
 
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/tasks/billing-summary"));
 
     expect(restorePastDueEntitlement).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toMatchObject({ plan: "pro", subscription_status: "active" });

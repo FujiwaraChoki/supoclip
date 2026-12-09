@@ -18,7 +18,7 @@ function matchesWeakEtag(ifNoneMatch: string | null, etag: string): boolean {
   });
 }
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   const incomingHeaders = await headers();
   const session = await auth.api.getSession({ headers: incomingHeaders });
   if (!session?.user?.id) {
