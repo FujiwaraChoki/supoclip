@@ -20,26 +20,56 @@ logger = logging.getLogger(__name__)
 _route = ContextVar("youtube_proxy_trial_route", default=None)
 _provider = ContextVar("youtube_proxy_trial_provider", default=None)
 _PROVIDER_COOLDOWN_SECONDS = 300
+_BARE_407_COOLDOWN_SECONDS = 60
+_BARE_407_STRIKE_WINDOW_SECONDS = 60
+_BARE_407_STRIKES_REQUIRED = 2
 _LOCAL_REDIS_CACHE_SECONDS = 30
 _local_cooldowns: dict[tuple[str, str], float] = {}
+_bare_407_strikes: dict[tuple[str, str], list[float]] = {}
 _cooldown_lock = threading.Lock()
 
+PROXY_EXHAUSTED_MARKERS = ("traffic_exhausted",)
+PROXY_AUTH_407_MARKERS = (
+    "tunnel connection failed: 407",
+    "http error 407",
+    "proxy authentication required",
+)
+PROXY_ACCOUNT_ERROR_MARKERS = PROXY_EXHAUSTED_MARKERS + PROXY_AUTH_407_MARKERS
 
-def _is_proxy_account_error(exc: BaseException) -> bool:
-    """True when a proxy rejects requests due to exhausted traffic or auth (HTTP 407)."""
+
+def exception_chain(exc: BaseException):
+    """Walk explicit __cause__ and yt-dlp exc_info, never implicit __context__."""
+    pending = [exc]
     seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
+    while pending:
+        current = pending.pop()
+        if not isinstance(current, BaseException) or id(current) in seen:
+            continue
         seen.add(id(current))
-        message = str(current).lower()
-        if any(marker in message for marker in (
-            "traffic_exhausted",
-            "tunnel connection failed: 407",
-            "http error 407",
-            "proxy authentication required",
-        )):
+        yield current
+        # Implicit exception context may describe a prior provider's failure,
+        # rather than the reason this operation failed.
+        pending.append(current.__cause__)
+        exc_info = getattr(current, "exc_info", None)
+        if isinstance(exc_info, tuple) and len(exc_info) > 1:
+            pending.append(exc_info[1])
+
+
+def is_proxy_exhausted_error(exc: BaseException) -> bool:
+    """True when a proxy explicitly reports exhausted traffic/balance."""
+    for error in exception_chain(exc):
+        message = str(error).lower()
+        if any(marker in message for marker in PROXY_EXHAUSTED_MARKERS):
             return True
-        current = current.__cause__ or current.__context__
+    return False
+
+
+def is_proxy_account_error(exc: BaseException) -> bool:
+    """True when a proxy rejects requests due to exhausted traffic or auth (HTTP 407)."""
+    for error in exception_chain(exc):
+        message = str(error).lower()
+        if any(marker in message for marker in PROXY_ACCOUNT_ERROR_MARKERS):
+            return True
     return False
 
 
@@ -50,19 +80,40 @@ def _cooldown_key(prefix: str, provider: str) -> str:
 def _clear_local_cooldowns() -> None:
     with _cooldown_lock:
         _local_cooldowns.clear()
+        _bare_407_strikes.clear()
 
 
 def _mark_provider_exhausted(prefix: str, provider: str, exc: BaseException) -> None:
-    until = time.monotonic() + _PROVIDER_COOLDOWN_SECONDS
+    now = time.monotonic()
+    key = (prefix, provider)
+    if is_proxy_exhausted_error(exc):
+        cooldown_seconds = _PROVIDER_COOLDOWN_SECONDS
+    else:
+        # Bare 407 (without TRAFFIC_EXHAUSTED) requires two strikes within the
+        # strike window before tripping a shorter cooldown, avoiding false trips
+        # on isolated bad-targeting or transient auth hiccups.
+        with _cooldown_lock:
+            cutoff = now - _BARE_407_STRIKE_WINDOW_SECONDS
+            strikes = [ts for ts in _bare_407_strikes.get(key, []) if ts >= cutoff]
+            strikes.append(now)
+            _bare_407_strikes[key] = strikes
+            if len(strikes) < _BARE_407_STRIKES_REQUIRED:
+                logger.warning(
+                    "youtube_proxy_407_strike provider=%s strikes=%s/%s error_type=%s",
+                    provider, len(strikes), _BARE_407_STRIKES_REQUIRED, type(exc).__name__,
+                )
+                return
+            _bare_407_strikes.pop(key, None)
+        cooldown_seconds = _BARE_407_COOLDOWN_SECONDS
     with _cooldown_lock:
-        _local_cooldowns[(prefix, provider)] = until
+        _local_cooldowns[key] = now + cooldown_seconds
     try:
-        _sync_redis().setex(_cooldown_key(prefix, provider), _PROVIDER_COOLDOWN_SECONDS, "1")
+        _sync_redis().setex(_cooldown_key(prefix, provider), cooldown_seconds, "1")
     except Exception:
         logger.warning("YouTube proxy cooldown write failed provider=%s", provider)
     logger.error(
         "youtube_proxy_provider_exhausted provider=%s cooldown_seconds=%s error_type=%s",
-        provider, _PROVIDER_COOLDOWN_SECONDS, type(exc).__name__,
+        provider, cooldown_seconds, type(exc).__name__,
     )
 
 
@@ -210,11 +261,14 @@ def trial_retry(function):
         primary = os.environ.get("YOUTUBE_PROXY_DEFAULT_PROVIDER", "geonode")
         secondary = "dataimpulse" if primary == "geonode" else "geonode"
         provider = route.active
+        skipped_for_cooldown = False
         if _is_provider_in_cooldown(route.prefix, provider):
             alt = "dataimpulse" if provider == "geonode" else "geonode"
             if not _is_provider_in_cooldown(route.prefix, alt):
                 provider = alt
+                skipped_for_cooldown = True
         tried: set[str] = set()
+        fallback_error_type: str | None = None
         while True:
             tried.add(provider)
             token = _provider.set(provider)
@@ -222,17 +276,30 @@ def trial_retry(function):
             try:
                 result = function(operation, **kwargs)
                 success = True
-                if provider != route.active:
+                # Only pin a fallback provider in Redis when we actually failed
+                # over after trying route.active, never when route.active was
+                # merely bypassed during a temporary cooldown.
+                if provider != route.active and not skipped_for_cooldown:
                     route.active = provider
-                    _record(route, "fallback", provider=provider, error_type="recovered")
+                    _record(route, "fallback", provider=provider,
+                            error_type=fallback_error_type or "recovered")
                 return result
             except Exception as exc:
-                if _is_proxy_account_error(exc):
+                account_error = is_proxy_account_error(exc)
+                if account_error:
                     _mark_provider_exhausted(route.prefix, provider, exc)
                 terminal = any(c.__name__ in {"DownloadBudgetExceeded", "TransferStopped"}
                                for c in type(exc).__mro__)
                 exhausted = budget.limit > 0 and budget.snapshot() >= budget.limit
-                next_provider = secondary if provider == primary else None
+                other = "dataimpulse" if provider == "geonode" else "geonode"
+                if account_error:
+                    # An exhausted/407 provider always fails over to the other
+                    # provider (including pinned secondary -> healthy primary).
+                    next_provider = other
+                elif provider == primary:
+                    next_provider = secondary
+                else:
+                    next_provider = None
                 if (
                     next_provider is None
                     or next_provider in tried
@@ -243,7 +310,9 @@ def trial_retry(function):
                     raise
                 # Preserve the same shared byte budget. Try the alternate provider
                 # without pinning active_provider in Redis until it succeeds.
-                _record(route, "fallback_attempt", provider=next_provider, error_type=type(exc).__name__)
+                fallback_error_type = type(exc).__name__
+                skipped_for_cooldown = False
+                _record(route, "fallback_attempt", provider=next_provider, error_type=fallback_error_type)
                 provider = next_provider
             finally:
                 # The provider ContextVar still identifies this attempt even
@@ -319,8 +388,8 @@ async def run_trial_job(function, redis, trial_task_id, trial_source_type, **kwa
                 "last_finished_at": str(time.time()),
                 "last_worker_seconds": str(round(time.monotonic() - started, 4)),
             })
-            if failure:
-                # Never leave a failed task pinned to a fallback provider so
+            if failure and failure not in {"CancelledError", "KeyboardInterrupt", "TaskRunBusy"}:
+                # Clear pinned fallback provider on real task failures so
                 # subsequent manual retries start fresh on the primary proxy.
                 await redis.hdel(job_key, "active_provider")
             if os.environ.get("YOUTUBE_PROXY_DEFAULT_PROVIDER") in {"geonode", "dataimpulse"}:

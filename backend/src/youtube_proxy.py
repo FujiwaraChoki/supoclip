@@ -27,6 +27,13 @@ from urllib.parse import urljoin, urlsplit
 from .config import get_config
 from .download_progress import DownloadRecovery, report_download_recovery
 from .media.source_limits import contain_raw_aac
+from .youtube_proxy_trial import (
+    exception_chain as _exception_chain,
+    is_proxy_account_error,
+    trial_config,
+    trial_log,
+    trial_retry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,24 +70,6 @@ class YouTubeAgeRestrictedError(YouTubeDownloadError):
             "This YouTube video is age-restricted, and we can't download it. "
             "Download the video yourself and upload the file instead."
         )
-
-
-def _exception_chain(exc: BaseException):
-    """yt-dlp also retains its extractor error in DownloadError.exc_info."""
-    pending = [exc]
-    seen: set[int] = set()
-    while pending:
-        current = pending.pop()
-        if not isinstance(current, BaseException) or id(current) in seen:
-            continue
-        seen.add(id(current))
-        yield current
-        # Implicit exception context may describe a prior provider's failure,
-        # rather than the reason this operation failed.
-        pending.append(current.__cause__)
-        exc_info = getattr(current, "exc_info", None)
-        if isinstance(exc_info, tuple) and len(exc_info) > 1:
-            pending.append(exc_info[1])
 
 
 def is_geo_restricted_error(exc: BaseException) -> bool:
@@ -227,11 +216,11 @@ class ByteBudget:
             self._proxy_routes[(task_id, video_id)] = (country, session)
 
     def rotate_proxy_session(self, task_id: Optional[str], video_id: str,
-                             session: str) -> None:
+                             country: str, session: str) -> None:
         with self._lock:
             route = self._proxy_routes.get((task_id, video_id))
-            if route is not None:
-                self._proxy_routes[(task_id, video_id)] = (route[0], session)
+            kept_country = route[0] if route is not None else country
+            self._proxy_routes[(task_id, video_id)] = (kept_country, session)
 
 
 def proxy_configured(config=None) -> bool:
@@ -334,9 +323,6 @@ def is_forbidden_media_error(exc: BaseException) -> bool:
     if isinstance(cause, BaseException) and cause is not exc:
         return is_forbidden_media_error(cause)
     return False
-
-
-from .youtube_proxy_trial import trial_config, trial_log, trial_retry
 
 
 @trial_log
@@ -482,20 +468,6 @@ def download_options(
     return options
 
 
-def is_proxy_account_error(exc: BaseException) -> bool:
-    """True when a proxy rejects requests due to exhausted traffic or auth (HTTP 407)."""
-    for error in _exception_chain(exc):
-        message = str(error).lower()
-        if any(marker in message for marker in (
-            "traffic_exhausted",
-            "tunnel connection failed: 407",
-            "http error 407",
-            "proxy authentication required",
-        )):
-            return True
-    return False
-
-
 def is_bot_check_error(exc: BaseException) -> bool:
     """True when YouTube flags the current residential exit IP with a bot check."""
     for error in _exception_chain(exc):
@@ -599,6 +571,14 @@ def _with_proxy_retry(operation: Callable, *, task_id: Optional[str], video_id: 
                 # Bot-check errors happen during metadata extraction on a flagged
                 # residential exit IP; rotate session and preserve download time.
                 retry_deadline = overall_deadline
+                session = secrets.token_hex(12)
+                budget.rotate_proxy_session(task_id, video_id, country, session)
+                report_download_recovery(DownloadRecovery.CONNECTION)
+                logger.info(
+                    "youtube_proxy_retry attempt=%s video_id=%s task_id=%s error=%s",
+                    attempt + 2, video_id, task_id or "-", public_download_error(exc),
+                )
+                continue
             elif now < overall_deadline and not is_geo and not transport_retry and is_transient_proxy_error(exc):
                 transport_retry = True
                 retry_deadline = min(overall_deadline, now + 60)
@@ -607,7 +587,6 @@ def _with_proxy_retry(operation: Callable, *, task_id: Optional[str], video_id: 
                     raise YouTubeGeoRestrictedError() from exc
                 raise
             session = secrets.token_hex(12)
-            budget.rotate_proxy_session(task_id, video_id, session)
             report_download_recovery(DownloadRecovery.CONNECTION)
             logger.info(
                 "youtube_proxy_retry attempt=%s video_id=%s task_id=%s error=%s",

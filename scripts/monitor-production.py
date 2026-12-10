@@ -39,13 +39,13 @@ async def main():
     decode_responses=True,socket_connect_timeout=2,socket_timeout=2)
   prefix=os.environ.get('YOUTUBE_PROXY_TRIAL_PREFIX','').strip()
   if not prefix:
-   keys=rc.keys('supoclip:proxy:*:events')
-   prefix=keys[0][:-len(':events')] if keys else ''
+   prefixes=sorted(k[:-len(':events')] for k in rc.scan_iter('supoclip:proxy:*:events'))
+   prefix=prefixes[-1] if prefixes else ''
   if prefix:
    cooldowns={p:bool(rc.get(f'{prefix}:cooldown:{p}')) for p in ('geonode','dataimpulse')}
    cutoff=time.time()-86400
    stats={'geonode':{'success':0,'fail':0},'dataimpulse':{'success':0,'fail':0}}
-   for raw in rc.lrange(f'{prefix}:events',-5000,-1):
+   for raw in rc.lrange(f'{prefix}:events',0,-1):
     try:ev=json.loads(raw)
     except Exception:continue
     if ev.get('event')=='provider_call' and float(ev.get('timestamp') or 0)>=cutoff:
@@ -65,7 +65,8 @@ async def main():
   try:result['storage_health']['details']=json.load(error)
   except (ValueError, OSError):pass
  except Exception as error:result['storage_health']={'error_type':type(error).__name__}
- if cfg.openrouter_api_key and (cfg.llm or '').startswith('openrouter:'):
+ models=[getattr(cfg,attr,'') or '' for attr in ('llm','rerank_llm','clip_edge_llm')]
+ if cfg.openrouter_api_key and any(m.startswith('openrouter:') for m in models):
   result['openrouter']={}
   for route in ['key','credits']:
    request=urllib.request.Request('https://openrouter.ai/api/v1/'+route,
@@ -89,18 +90,11 @@ def main():
             snapshot['public_site_status']=response.status
     except Exception as error:
         snapshot['public_site_error']=type(error).__name__
-    find_api=(
-        "docker ps --filter status=running --filter name=supoclip-api-r- --format '{{.Names}}' | head -n 1"
+    command=(
+        "c=$(docker ps --filter status=running --filter name=supoclip-api-r- --format '{{.Names}}' | grep -E '^supoclip-api-r-[A-Za-z0-9_.-]+$' | head -n 1); "
+        'docker exec "${c:-supoclip-backend}" /app/.venv/bin/python -c '
+        + shlex.quote(REMOTE)
     )
-    container='supoclip-backend'
-    try:
-        found=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15',HOST,find_api],
-            check=True,capture_output=True,text=True,timeout=25).stdout.strip()
-        if found:
-            container=found
-    except Exception:
-        pass
-    command=f'docker exec {shlex.quote(container)} /app/.venv/bin/python -c '+shlex.quote(REMOTE)
     try:
         response=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15',HOST,command],
             check=True,capture_output=True,text=True,timeout=90)

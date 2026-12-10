@@ -190,10 +190,16 @@ def test_bot_check_stops_after_one_session_rotation(downloads):
     state, run = downloads
     state["error"] = RuntimeError("Sign in to confirm you're not a bot")
     state["failures"] = 10
+    budget = proxy.ByteBudget(1000)
     with pytest.raises(RuntimeError, match="not a bot"):
-        run("audio")
+        run("audio", budget)
     assert len(state["metadata"]) == 2
     assert state["metadata"][0]["proxy"] != state["metadata"][1]["proxy"]
+    # Even when no route was cached before the first bot-check, the rotated
+    # session is cached so a subsequent operation does not reuse the flagged IP.
+    cached = budget.proxy_route("task12345678", VIDEO_ID)
+    assert cached is not None
+    assert cached[1] != proxy.sticky_session_id("task12345678", VIDEO_ID)
 
 
 def test_bot_check_does_not_retry_without_session_placeholder(downloads):
