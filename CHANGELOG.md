@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-10
 
-- **Fixed:** When a part of a live YouTube stream couldn't be downloaded because of a connection or proxy problem on our side, SupoClip no longer says the stream doesn't let viewers rewind that far. It now asks you to try again in a few minutes. Parts the stream really no longer keeps still get the rewind explanation. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+- **Fixed:** When a part of a live YouTube stream couldn't be downloaded because of a connection or proxy problem on our side, SupoClip no longer says the stream doesn't let viewers rewind that far. It now asks you to try again in a few minutes. Parts the stream really no longer keeps still get the rewind explanation. ([#673](https://github.com/FujiwaraChoki/supoclip/pull/673))
 
 ## 2026-12-09
 
