@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-10
 
-- **Fixed:** A clip could occasionally be posted twice to the same account a few seconds apart. Publishing now sends one request per account even if you click twice, a retried request returns the post that was already made, and a second identical post of the same clip to the same account within two minutes is treated as a duplicate. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+- **Fixed:** A clip could occasionally be posted twice to the same account a few seconds apart. Publishing now sends one request per account even if you click twice, a retried request returns the post that was already made, and a second identical post of the same clip to the same account within two minutes is treated as a duplicate. ([#674](https://github.com/FujiwaraChoki/supoclip/pull/674))
 
 ## 2026-12-09
 
