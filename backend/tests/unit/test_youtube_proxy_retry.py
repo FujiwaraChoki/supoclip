@@ -158,13 +158,50 @@ def test_failed_bytes_cannot_get_a_new_allowance_on_retry(downloads, kind):
 @pytest.mark.parametrize("error", [
     proxy.DownloadBudgetExceeded("over cap"),
     proxy.PartialDownloadUnavailable("Selected formats have no timed fragments"),
-    RuntimeError("Sign in to confirm you're not a bot"),
+    RuntimeError("Tunnel connection failed: 407 TRAFFIC_EXHAUSTED"),
+    RuntimeError("HTTP Error 407: Proxy Authentication Required"),
     RuntimeError("Video is private"),
 ])
 def test_nontransient_failures_do_not_retry(downloads, error):
     state, run = downloads
     state["error"] = error
     with pytest.raises(type(error)):
+        run("audio")
+    assert len(state["metadata"]) == 1
+
+
+@pytest.mark.parametrize("message", [
+    "ERROR: [youtube] abcdefghijk: Sign in to confirm you're not a bot.",
+    "ERROR: [youtube] abcdefghijk: Sign in to confirm you\u2019re not a bot.",
+])
+def test_bot_check_rotates_session_once_and_updates_cached_route(downloads, message):
+    state, run = downloads
+    state["error"] = RuntimeError(message)
+    budget = proxy.ByteBudget(1000)
+    assert run("audio", budget).exists()
+    first, retry = state["metadata"]
+    assert first["proxy"] != retry["proxy"]
+    # Subsequent section downloads reuse the new clean session rather than the flagged one.
+    assert run("section", budget).exists()
+    assert state["metadata"][-1]["proxy"] == retry["proxy"]
+
+
+def test_bot_check_stops_after_one_session_rotation(downloads):
+    state, run = downloads
+    state["error"] = RuntimeError("Sign in to confirm you're not a bot")
+    state["failures"] = 10
+    with pytest.raises(RuntimeError, match="not a bot"):
+        run("audio")
+    assert len(state["metadata"]) == 2
+    assert state["metadata"][0]["proxy"] != state["metadata"][1]["proxy"]
+
+
+def test_bot_check_does_not_retry_without_session_placeholder(downloads):
+    state, run = downloads
+    cfg = proxy.get_config()
+    cfg.youtube_proxy_url = "http://user:pass@gw.example:823"
+    state["error"] = RuntimeError("Sign in to confirm you're not a bot")
+    with pytest.raises(RuntimeError, match="not a bot"):
         run("audio")
     assert len(state["metadata"]) == 1
 

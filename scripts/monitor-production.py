@@ -13,7 +13,7 @@ import sys
 import urllib.request
 
 REMOTE = r'''
-import asyncio, json, subprocess, urllib.request
+import asyncio, json, os, subprocess, time, urllib.request
 from datetime import datetime, timezone
 from sqlalchemy import text
 from src.config import get_config
@@ -26,13 +26,33 @@ async def main():
   rows=await db.execute(text("""
    SELECT id::text,status,progress,error_code,created_at,updated_at
    FROM tasks WHERE created_at > NOW()-INTERVAL '48 hours'
-      OR status IN ('queued','processing')
+      OR status IN ('pending','queued','processing')
    ORDER BY created_at DESC LIMIT 100
   """))
   result['tasks']=[dict(row) for row in rows.mappings()]
  cfg=get_config()
  result['configuration']={'downloader':cfg.youtube_download_provider,'model':cfg.llm,
    'fallback':getattr(cfg,'openrouter_fallback_model',None)}
+ try:
+  import redis
+  rc=redis.Redis(host=cfg.redis_host,port=cfg.redis_port,password=cfg.redis_password,
+    decode_responses=True,socket_connect_timeout=2,socket_timeout=2)
+  prefix=os.environ.get('YOUTUBE_PROXY_TRIAL_PREFIX','').strip()
+  if not prefix:
+   keys=rc.keys('supoclip:proxy:*:events')
+   prefix=keys[0][:-len(':events')] if keys else ''
+  if prefix:
+   cooldowns={p:bool(rc.get(f'{prefix}:cooldown:{p}')) for p in ('geonode','dataimpulse')}
+   cutoff=time.time()-86400
+   stats={'geonode':{'success':0,'fail':0},'dataimpulse':{'success':0,'fail':0}}
+   for raw in rc.lrange(f'{prefix}:events',-5000,-1):
+    try:ev=json.loads(raw)
+    except Exception:continue
+    if ev.get('event')=='provider_call' and float(ev.get('timestamp') or 0)>=cutoff:
+     p=ev.get('provider')
+     if p in stats:stats[p]['success' if ev.get('success') else 'fail']+=1
+   result['proxy_health']={'prefix':prefix,'cooldowns':cooldowns,'calls_24h':stats}
+ except Exception as error:result['proxy_health']={'error_type':type(error).__name__}
  try:
   with urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=15) as response:
    result['backend_health']=json.load(response)
@@ -45,7 +65,7 @@ async def main():
   try:result['storage_health']['details']=json.load(error)
   except (ValueError, OSError):pass
  except Exception as error:result['storage_health']={'error_type':type(error).__name__}
- if cfg.openrouter_api_key:
+ if cfg.openrouter_api_key and (cfg.llm or '').startswith('openrouter:'):
   result['openrouter']={}
   for route in ['key','credits']:
    request=urllib.request.Request('https://openrouter.ai/api/v1/'+route,
@@ -69,7 +89,18 @@ def main():
             snapshot['public_site_status']=response.status
     except Exception as error:
         snapshot['public_site_error']=type(error).__name__
-    command='docker exec supoclip-backend /app/.venv/bin/python -c '+shlex.quote(REMOTE)
+    find_api=(
+        "docker ps --filter status=running --filter name=supoclip-api-r- --format '{{.Names}}' | head -n 1"
+    )
+    container='supoclip-backend'
+    try:
+        found=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15',HOST,find_api],
+            check=True,capture_output=True,text=True,timeout=25).stdout.strip()
+        if found:
+            container=found
+    except Exception:
+        pass
+    command=f'docker exec {shlex.quote(container)} /app/.venv/bin/python -c '+shlex.quote(REMOTE)
     try:
         response=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15',HOST,command],
             check=True,capture_output=True,text=True,timeout=90)

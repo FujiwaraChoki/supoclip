@@ -253,11 +253,14 @@ def test_post_geo_format_failure_keeps_original_error_and_working_route(
 def test_post_geo_bot_check_does_not_become_regional_error(region_downloads):
     _, state, run = region_downloads
     failure = DownloadError("Sign in to confirm you're not a bot")
-    state["errors"] = [geo_error(), failure]
+    state["errors"] = [geo_error(), failure, failure]
     with pytest.raises(DownloadError) as raised:
         run("audio")
     assert raised.value is failure
     assert not proxy.is_geo_restricted_error(raised.value)
+    assert len(state["metadata"]) == 3
+    assert "country-us-" in state["metadata"][2]["proxy"]
+    assert state["metadata"][1]["proxy"] != state["metadata"][2]["proxy"]
 
 
 def test_unrelated_failure_during_geo_handler_is_not_geo():
