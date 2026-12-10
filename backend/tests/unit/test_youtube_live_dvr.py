@@ -190,3 +190,100 @@ def test_live_video_audio_section_uses_the_dvr(tmp_path, live_server, no_proxy, 
     assert (start, end) == (2.0, 8.0)
     assert sorted(requested) == [1, 2, 3]
     assert _duration(path) == pytest.approx(6.0, abs=0.15)
+
+
+def _live_range():
+    from src.source_range import SourceRange
+
+    return SourceRange(start=2, end=8.0, live=True)
+
+
+def _proxy_refused(status_line: str):
+    """yt-dlp's error when the proxy refuses the tunnel, wrapped as YoutubeDL raises it."""
+    from yt_dlp.networking.exceptions import ProxyError
+    from yt_dlp.utils import DownloadError
+
+    cause = ProxyError(cause=OSError(f"Tunnel connection failed: {status_line}"))
+    try:
+        raise cause
+    except ProxyError:
+        import sys
+
+        info = sys.exc_info()
+    return DownloadError(f"ERROR: [youtube] livevideo1: Unable to download API page: {cause}", info)
+
+
+@pytest.mark.parametrize("status_line", ["407 TRAFFIC_EXHAUSTED", "403 Forbidden"])
+def test_live_part_proxy_failure_is_not_reported_as_a_rewind_limit(
+    tmp_path, no_proxy, monkeypatch, status_line,
+):
+    from src import youtube_source
+
+    calls = []
+
+    def extract(_url, _options):
+        calls.append(1)
+        raise _proxy_refused(status_line)
+
+    monkeypatch.setattr(youtube_proxy, "extract_video_info", extract)
+    with pytest.raises(youtube_proxy.YouTubeDownloadError) as caught:
+        youtube_source.download_range_audio(
+            "https://www.youtube.com/watch?v=livevideo1", "livevideo1", _live_range(), tmp_path / "analysis.m4a",
+        )
+    assert str(caught.value) != youtube_source.LIVE_PART_UNAVAILABLE
+    assert str(caught.value) == youtube_source.LIVE_PART_DOWNLOAD_FAILED
+    assert "rewind" not in str(caught.value)
+    # The proxy failure itself is kept for logs and failure stats.
+    assert status_line in str(caught.value.__cause__)
+    assert calls
+
+
+def test_live_part_the_dvr_no_longer_keeps_still_says_rewind(tmp_path, live_server, no_proxy, monkeypatch):
+    from src import youtube_source
+
+    url, _segments_list, requested = live_server
+    dvr = {"url": url, "target_duration": SEGMENT_SECONDS, "ext": "m4a", "acodec": "mp4a.40.2", "vcodec": "none",
+           "format_id": "140", "protocol": "http_dash_segments_generator", "abr": 128}
+    monkeypatch.setattr(youtube_proxy, "extract_video_info", lambda *_a: {"live_status": "is_live", "formats": [dvr]})
+    monkeypatch.setattr(youtube_proxy, "_dvr_segment_available", lambda *_a: False)
+    with pytest.raises(youtube_proxy.YouTubeDownloadError) as caught:
+        youtube_source.download_range_audio(
+            "https://www.youtube.com/watch?v=livevideo1", "livevideo1", _live_range(), tmp_path / "analysis.m4a",
+        )
+    assert str(caught.value) == youtube_source.LIVE_PART_UNAVAILABLE
+    assert isinstance(caught.value.__cause__, LiveDvrUnavailable)
+    assert requested == []
+
+
+@pytest.mark.parametrize("error", [
+    LiveDvrUnavailable("This stream doesn't let viewers rewind that far, so that part can't be clipped"),
+    youtube_proxy.PartialDownloadUnavailable("Live audio and video segments do not overlap"),
+    RuntimeError("ERROR: unable to download video data: HTTP Error 404: Not Found"),
+    RuntimeError("ERROR: unable to download video data: HTTP Error 410: Gone"),
+])
+def test_live_part_range_errors_keep_the_rewind_message(tmp_path, monkeypatch, error):
+    from src import youtube_source
+
+    def fail(*_a, **_k):
+        raise error
+
+    monkeypatch.setattr(youtube_source, "download_audio_section", fail)
+    with pytest.raises(youtube_proxy.YouTubeDownloadError) as caught:
+        youtube_source.download_range_audio(
+            "https://www.youtube.com/watch?v=livevideo1", "livevideo1", _live_range(), tmp_path / "analysis.m4a",
+        )
+    assert str(caught.value) == youtube_source.LIVE_PART_UNAVAILABLE
+    assert caught.value.__cause__ is error
+
+
+def test_live_part_geo_restriction_keeps_its_own_message(tmp_path, monkeypatch):
+    from src import youtube_source
+
+    def fail(*_a, **_k):
+        raise youtube_proxy.YouTubeGeoRestrictedError()
+
+    monkeypatch.setattr(youtube_source, "download_audio_section", fail)
+    with pytest.raises(youtube_proxy.YouTubeGeoRestrictedError):
+        youtube_source.download_range_audio(
+            "https://www.youtube.com/watch?v=livevideo1", "livevideo1", _live_range(), tmp_path / "analysis.m4a",
+        )

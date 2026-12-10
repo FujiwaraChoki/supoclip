@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-10
+
+- **Fixed:** When a part of a live YouTube stream couldn't be downloaded because of a connection or proxy problem on our side, SupoClip no longer says the stream doesn't let viewers rewind that far. It now asks you to try again in a few minutes. Parts the stream really no longer keeps still get the rewind explanation. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+
 ## 2026-12-09
 
 - **Improved:** Vertical clip framing analyzes videos much faster by decoding each clip once with fast analysis settings into a bounded in-memory frame pack shared across letterbox detection, face tracking, call-split, facing probes, and downstream OCR checks, capping decoder threads on short edge-shot probes, scoping dense interview face sampling to two-shot segments, verifying candidate hard cuts on narrow local windows, running face detection at 320px with intra-shot adaptive striding, and speeding up scene-context analysis while keeping framing quality intact. ([#660](https://github.com/FujiwaraChoki/supoclip/pull/660))
