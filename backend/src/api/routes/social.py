@@ -285,6 +285,10 @@ async def create_post(request: Request, db: AsyncSession = Depends(get_db)):
     hashtags = body.get("hashtags")
     if isinstance(hashtags, str):
         hashtags = [hashtags]
+    # A retried request with the same key gets the post the first one made.
+    idempotency_key = request.headers.get("idempotency-key") or body.get("idempotency_key")
+    if idempotency_key is not None and not isinstance(idempotency_key, str):
+        raise HTTPException(status_code=422, detail="idempotency_key must be a string")
     try:
         post = await _service(request, db).create_post(
             ctx.user_id,
@@ -297,6 +301,10 @@ async def create_post(request: Request, db: AsyncSession = Depends(get_db)):
             privacy_level=body.get("privacy_level"),
             scheduled_for=body.get("scheduled_for"),
             team_id=ctx.team_id,
+            idempotency_key=idempotency_key.strip() if idempotency_key else None,
+            # Posting the same clip to the same account again within minutes is
+            # treated as a duplicate unless the client says it is deliberate.
+            repost=body.get("repost") is True,
         )
     except SocialError as exc:
         raise _http_error(exc)

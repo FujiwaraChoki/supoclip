@@ -315,6 +315,9 @@ export function ClipPublishButton({
   const [accountIds, setAccountIds] = useState<string[]>([]);
   const [submissions, setSubmissions] = useState<Record<string, { status: "accepted" | "failed" | "unknown"; message?: string; scheduled?: boolean }>>({});
   const submitting = useRef(false);
+  // One key per opened sheet: resending to an account (or a retried request)
+  // gets back the post the server already made instead of a second one.
+  const idempotencyKey = useRef("");
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [hashtags, setHashtags] = useState("");
@@ -437,6 +440,7 @@ export function ClipPublishButton({
     const nextIds = retained.length ? retained : available.slice(0, 1).map((connection) => connection.id);
     setError(null);
     setSubmissions({});
+    idempotencyKey.current = crypto.randomUUID();
     const plannedCaption = clip.workflow_meta?.post_caption?.trim();
     setTitle(clip.hook_title
       || (clip.workflow_role === "part" && clip.part_number ? tTask("partLabel", { n: clip.part_number }) : t("clipFallback", { order: clip.clip_order })));
@@ -498,6 +502,7 @@ export function ClipPublishButton({
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              idempotency_key: `${idempotencyKey.current}:${connection.id}`,
               task_id: taskId,
               clip_id: clip.id,
               social_account_id: connection.id,

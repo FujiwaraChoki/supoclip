@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -250,6 +251,7 @@ async def test_stale_publishing_sweep_with_real_repository(
     social_setup, client, db_session, auth_headers,
 ):
     provider, payload = social_setup
+    payload["repost"] = True  # three separate posts of one clip
     ids = []
     for _ in range(3):
         response = await client.post("/social/posts", headers=auth_headers, json=payload)
@@ -288,6 +290,7 @@ async def test_deleting_a_clip_or_task_cancels_its_unpublished_posts(
     social_setup, client, db_session, auth_headers,
 ):
     provider, payload = social_setup
+    payload["repost"] = True  # a queued and a published post of one clip
     scheduled_payload = {
         **payload,
         "scheduled_for": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
@@ -473,6 +476,7 @@ async def test_publish_notification_respects_user_setting_and_stamps_once(
             return {"MessageId": f"msg-{len(sent)}"}
 
     monkeypatch.setattr(social_service, "SocialPublishEmailService", FakePublishEmailService)
+    payload["repost"] = True  # the clip is published twice on purpose
 
     # Publish notifications are off by default.
     first_res = await client.post("/social/posts", headers=auth_headers, json=payload)
@@ -564,3 +568,65 @@ async def test_calendar_window_and_rescheduling_a_scheduled_post(
     assert cancelled.status_code == 200
     after_cancel = await client.patch(f"/social/posts/{post_id}", headers=auth_headers, json={"caption": "late"})
     assert after_cancel.status_code == 400
+
+
+async def _post_count(db_session, clip_id):
+    return (await db_session.execute(
+        text("SELECT count(*) FROM social_posts WHERE clip_id = :clip_id"), {"clip_id": clip_id},
+    )).scalar_one()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_identical_posts_make_one_post(
+    social_setup, client, db_session, auth_headers, monkeypatch,
+):
+    _provider, payload = social_setup
+    # Both requests pass every check before either writes a row.
+    barrier = asyncio.Barrier(2)
+    original = SocialService._media_exists
+
+    async def media_exists(self, reference):
+        await asyncio.wait_for(barrier.wait(), 5)
+        return await original(self, reference)
+
+    monkeypatch.setattr(SocialService, "_media_exists", media_exists)
+    first, second = await asyncio.gather(
+        client.post("/social/posts", headers=auth_headers, json=payload),
+        client.post("/social/posts", headers=auth_headers, json=payload),
+    )
+    assert first.status_code == second.status_code == 200, (first.text, second.text)
+    assert first.json()["post"]["id"] == second.json()["post"]["id"]
+    assert await _post_count(db_session, payload["clip_id"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_repeated_idempotency_key_returns_the_same_post_with_real_repository(
+    social_setup, client, db_session, auth_headers,
+):
+    _provider, payload = social_setup
+    headers = {**auth_headers, "Idempotency-Key": "publish-dialog-1:acc"}
+    body = {**payload, "repost": True}
+    first = await client.post("/social/posts", headers=headers, json=body)
+    second = await client.post("/social/posts", headers=headers, json=body)
+    assert first.status_code == second.status_code == 200, (first.text, second.text)
+    assert first.json()["post"]["id"] == second.json()["post"]["id"]
+    in_body = await client.post(
+        "/social/posts", headers=auth_headers,
+        json={**body, "idempotency_key": "publish-dialog-1:acc"},
+    )
+    assert in_body.json()["post"]["id"] == first.json()["post"]["id"]
+    assert await _post_count(db_session, payload["clip_id"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_intentional_repost_creates_a_second_post_with_real_repository(
+    social_setup, client, db_session, auth_headers,
+):
+    _provider, payload = social_setup
+    first = await client.post("/social/posts", headers=auth_headers, json=payload)
+    duplicate = await client.post("/social/posts", headers=auth_headers, json=payload)
+    repost = await client.post("/social/posts", headers=auth_headers, json={**payload, "repost": True})
+    assert first.status_code == duplicate.status_code == repost.status_code == 200
+    assert duplicate.json()["post"]["id"] == first.json()["post"]["id"]
+    assert repost.json()["post"]["id"] != first.json()["post"]["id"]
+    assert await _post_count(db_session, payload["clip_id"]) == 2

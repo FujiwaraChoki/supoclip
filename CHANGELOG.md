@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-10
+
+- **Fixed:** A clip could occasionally be posted twice to the same account a few seconds apart. Publishing now sends one request per account even if you click twice, a retried request returns the post that was already made, and a second identical post of the same clip to the same account within two minutes is treated as a duplicate. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+
 ## 2026-12-09
 
 - **Improved:** Vertical clip framing analyzes videos much faster by decoding each clip once with fast analysis settings into a bounded in-memory frame pack shared across letterbox detection, face tracking, call-split, facing probes, and downstream OCR checks, capping decoder threads on short edge-shot probes, scoping dense interview face sampling to two-shot segments, verifying candidate hard cuts on narrow local windows, running face detection at 320px with intra-shot adaptive striding, and speeding up scene-context analysis while keeping framing quality intact. ([#660](https://github.com/FujiwaraChoki/supoclip/pull/660))

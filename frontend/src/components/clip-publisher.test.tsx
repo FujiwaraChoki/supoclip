@@ -201,7 +201,7 @@ it("shows a spinner while a post is uploading and offers no actions", () => {
 const tikTokConnection = () => connection({ id: "tt-1", provider: "tiktok", display_name: "My TikTok" });
 const tikTokProvider = () => provider({ provider: "tiktok", display_name: "TikTok", supported_privacy_levels: ["public", "private"], default_privacy_level: "private" });
 
-type PostBody = { social_account_id: string; privacy_level: string; title: string; caption: string; scheduled_for?: string };
+type PostBody = { social_account_id: string; privacy_level: string; title: string; caption: string; scheduled_for?: string; idempotency_key?: string };
 function mockPublishing(reply?: (body: PostBody, attempt: number) => Response | Promise<Response>) {
   const requests: PostBody[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
@@ -331,6 +331,47 @@ it("does not submit twice while the first multi-account request is pending", asy
   expect(screen.getByRole("button", { name: "Publishing…" })).toBeDisabled();
   finish.forEach(resolve => resolve());
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+});
+
+it("sends one request with a per-sheet idempotency key when Publish is double-clicked", async () => {
+  let finish!: () => void;
+  const requests = mockPublishing((body) => new Promise<Response>((resolve) => {
+    finish = () => resolve(Response.json({ post: { id: `post-${body.social_account_id}`, status: "queued" } }));
+  }));
+  const changed = vi.fn();
+  render(<ClipPublishButton taskId="task-1" clip={clip} connections={[connection()]} providers={[provider()]} onChanged={changed} />);
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  await waitFor(() => expect(screen.getByLabelText("Caption")).toHaveValue("A shared caption"));
+  const submit = screen.getByRole("button", { name: "Publish now" });
+  fireEvent.click(submit);
+  fireEvent.click(submit);
+  expect(requests).toHaveLength(1);
+  expect(requests[0].idempotency_key).toMatch(/^[0-9a-f-]{36}:acc-1$/);
+  finish();
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+
+  // A new sheet is a new post, so it gets a new key.
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  await waitFor(() => expect(screen.getByLabelText("Caption")).toHaveValue("A shared caption"));
+  fireEvent.click(screen.getByRole("button", { name: "Publish now" }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1].idempotency_key).not.toBe(requests[0].idempotency_key);
+  finish();
+});
+
+it("resends a rejected account with the same idempotency key", async () => {
+  const requests = mockPublishing((body, attempt) => body.social_account_id === "tt-1" && attempt === 1
+    ? Response.json({ detail: "Reconnect TikTok first" }, { status: 400 })
+    : Response.json({ post: { id: `post-${body.social_account_id}`, status: "queued" } }));
+  await openMultiPublisher();
+  fireEvent.click(screen.getByRole("button", { name: "Publish to 2 accounts" }));
+  expect(await screen.findByText("Reconnect TikTok first")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Publish now" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Publish now" }));
+  await waitFor(() => expect(requests).toHaveLength(3));
+  const [youtube, tiktok, tiktokAgain] = requests;
+  expect(tiktokAgain.idempotency_key).toBe(tiktok.idempotency_key);
+  expect(youtube.idempotency_key).not.toBe(tiktok.idempotency_key);
 });
 
 it("never offers public when TikTok reports only private for the account", async () => {

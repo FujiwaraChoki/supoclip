@@ -20,6 +20,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -90,6 +91,10 @@ MAX_TITLE_LENGTH = 255
 MAX_CAPTION_LENGTH = 2200
 # How far ahead a post may be scheduled.
 MAX_SCHEDULE_DAYS = 365
+# A second identical post (same clip, account and time) inside this window is
+# almost always a double submit or a client retry, not a deliberate repost.
+DUPLICATE_POST_WINDOW = timedelta(minutes=2)
+_IDEMPOTENCY_KEY_RE = re.compile(r"[A-Za-z0-9._:-]{8,200}")
 REVOKED_GRANT_MESSAGE = "YouTube access was removed. Reconnect the account to publish."
 _HASHTAG_RE = re.compile(r"[^0-9A-Za-z_À-￿]+")
 
@@ -114,6 +119,10 @@ class SocialValidationError(SocialError):
 
 class SocialPlanRequired(SocialError):
     status_code = 402
+
+
+class SocialConflict(SocialError):
+    status_code = 409
 
 
 class SocialService:
@@ -604,7 +613,22 @@ class SocialService:
         privacy_level: Optional[str],
         scheduled_for: Optional[str],
         team_id: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        repost: bool = False,
     ) -> Dict[str, Any]:
+        """Create one post. A repeated ``idempotency_key`` returns the post it
+        made, and an identical post made moments ago is returned instead of a
+        second one unless ``repost`` says the user means to post it again."""
+        post_id = str(uuid4())
+        if idempotency_key is not None:
+            if not _IDEMPOTENCY_KEY_RE.fullmatch(idempotency_key):
+                raise SocialValidationError("Invalid idempotency key")
+            # The key picks the row id, so a replay finds its post by primary key.
+            post_id = str(uuid5(NAMESPACE_URL, f"supoclip:social-post:{user_id}:{idempotency_key}"))
+            replay = await self.repo.get_post(self.db, post_id)
+            if replay is not None:
+                return self._idempotent_replay(replay, user_id, clip_id, social_account_id)
+
         task = await self.task_repo.get_task_by_id(self.db, task_id)
         task_allowed = (
             task is not None
@@ -682,8 +706,10 @@ class SocialService:
                 else "Scheduling posts is available on the Creator plan. You can still publish right away."
             )
 
-        post = await self.repo.create_post(
+        post, created = await self.repo.create_post_once(
             self.db,
+            post_id=post_id,
+            duplicate_window=None if repost else DUPLICATE_POST_WINDOW,
             user_id=user_id,
             task_id=task_id,
             clip_id=clip_id,
@@ -700,12 +726,32 @@ class SocialService:
             clip_snapshot=clip,
             **_team_kw(team_id),
         )
+        if not created:
+            if post["id"] == post_id:
+                return self._idempotent_replay(post, user_id, clip_id, social_account_id)
+            logger.info(
+                "Returned recent social post %s instead of a duplicate for clip %s",
+                post["id"], clip_id,
+            )
+            return post
         if status == "queued":
             await self._enqueue_or_fail(post["id"], int(post.get("attempts") or 0))
             post = await self.repo.get_post(self.db, post["id"]) or post
         logger.info(
             "Created social post %s (%s, %s) for clip %s", post["id"], provider.name, status, clip_id
         )
+        return post
+
+    @staticmethod
+    def _idempotent_replay(
+        post: Dict[str, Any], user_id: str, clip_id: str, social_account_id: str
+    ) -> Dict[str, Any]:
+        if (
+            post.get("user_id") != user_id
+            or post.get("clip_id") != clip_id
+            or post.get("social_account_id") != social_account_id
+        ):
+            raise SocialConflict("This idempotency key was already used for a different post.")
         return post
 
     async def _enqueue_publish(

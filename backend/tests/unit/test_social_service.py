@@ -146,6 +146,27 @@ class FakeRepo:
         self.posts[post_id] = record
         return dict(record)
 
+    async def create_post_once(self, db, *, post_id, duplicate_window, **fields):
+        if post_id in self.posts:
+            return dict(self.posts[post_id]), False
+        if duplicate_window is not None:
+            for post in reversed(list(self.posts.values())):
+                if (
+                    post["user_id"] == fields["user_id"]
+                    and post["clip_id"] == fields["clip_id"]
+                    and post["social_account_id"] == fields["social_account_id"]
+                    and post["provider"] == fields["provider"]
+                    and post["scheduled_for"] == fields["scheduled_for"]
+                    and post["status"] in {"scheduled", "queued", "publishing", "published"}
+                ):
+                    return dict(post), False
+        post = await self.create_post(db, **fields)
+        # Keep the caller's id so a replay finds it.
+        record = self.posts.pop(post["id"])
+        record["id"] = post_id
+        self.posts[post_id] = record
+        return dict(record), True
+
     async def get_post(self, db, post_id):
         return dict(self.posts[post_id]) if post_id in self.posts else None
 
@@ -735,6 +756,66 @@ async def test_create_post_queues_immediately_and_snapshots_clip(service):
     assert service.queue_adapter.jobs == [
         ("publish_social_post", (post["id"],), {"_job_id": f"social:{post['id']}:0"})
     ]
+
+
+@pytest.mark.asyncio
+async def test_repeated_idempotency_key_returns_the_same_post(service):
+    account = await _connect(service)
+    args = dict(task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+                title="t", caption="c", hashtags=None, privacy_level="private",
+                scheduled_for=None, idempotency_key="dialog-key-1:acc", repost=True)
+    first = await service.create_post("user-1", **args)
+    second = await service.create_post("user-1", **args)
+    assert second["id"] == first["id"]
+    assert len(service.repo.posts) == 1
+    assert len(service.queue_adapter.jobs) == 1
+
+
+@pytest.mark.asyncio
+async def test_idempotency_key_reused_for_another_clip_is_a_conflict(service):
+    account = await _connect(service)
+    args = dict(task_id="task-1", social_account_id=account["id"], title="t", caption="c",
+                hashtags=None, privacy_level="private", scheduled_for=None,
+                idempotency_key="dialog-key-2:acc")
+    await service.create_post("user-1", clip_id="clip-1", **args)
+    with pytest.raises(social_module.SocialConflict):
+        await service.create_post("user-1", clip_id="clip-2", **args)
+    assert len(service.repo.posts) == 1
+
+
+@pytest.mark.asyncio
+async def test_identical_post_moments_later_returns_the_first(service):
+    account = await _connect(service)
+    args = dict(task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+                title="t", caption="c", hashtags=None, privacy_level="private", scheduled_for=None)
+    first = await service.create_post("user-1", **args)
+    second = await service.create_post("user-1", **args)
+    assert second["id"] == first["id"]
+    assert len(service.repo.posts) == 1
+    assert len(service.queue_adapter.jobs) == 1
+
+
+@pytest.mark.asyncio
+async def test_intentional_repost_creates_a_second_post(service):
+    account = await _connect(service)
+    args = dict(task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+                title="t", caption="c", hashtags=None, privacy_level="private", scheduled_for=None)
+    first = await service.create_post("user-1", **args)
+    second = await service.create_post("user-1", **args, repost=True)
+    assert second["id"] != first["id"]
+    assert len(service.repo.posts) == 2
+    assert len(service.queue_adapter.jobs) == 2
+
+
+@pytest.mark.asyncio
+async def test_failed_post_does_not_block_posting_again(service):
+    account = await _connect(service)
+    args = dict(task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+                title="t", caption="c", hashtags=None, privacy_level="private", scheduled_for=None)
+    first = await service.create_post("user-1", **args)
+    service.repo.posts[first["id"]]["status"] = "failed"
+    second = await service.create_post("user-1", **args)
+    assert second["id"] != first["id"]
 
 
 @pytest.mark.asyncio
