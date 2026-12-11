@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import requests
@@ -153,9 +154,13 @@ class FakeRepo:
         post = await self.get_post(db, post_id)
         return post if post and post["user_id"] == user_id else None
 
-    async def update_post(self, db, post_id, **fields):
+    async def update_post(self, db, post_id, *, publishing_attempt=None, **fields):
+        post = self.posts[post_id]
+        if publishing_attempt is not None and (post["status"] != "publishing" or post["attempts"] != publishing_attempt):
+            return False
         self.posts[post_id].update(fields)
         self.posts[post_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
+        return True
 
     async def get_post_notification_context(self, db, post_id):
         post = self.posts.get(post_id)
@@ -391,7 +396,7 @@ def service(provider, tmp_path):
     clip_path = tmp_path / "clip.mp4"
     clip_path.write_bytes(b"video")
 
-    svc = SocialService(db=None, config=config, queue_adapter=FakeQueue())
+    svc = SocialService(db=AsyncMock(), config=config, queue_adapter=FakeQueue())
     svc.repo = FakeRepo()
     svc.youtube_data = FakeYouTubeData()
     svc.clip_repo = FakeClipRepo(
@@ -1958,3 +1963,24 @@ async def test_deleted_youtube_video_loses_its_statistics(service, provider):
         await service.refresh_post_metrics(published, user_id="user-1")
     assert service.youtube_data.purged_posts == [post["id"]]
     assert service.repo.accounts[account["id"]]["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_late_poll_cannot_overwrite_or_requeue_another_attempt(service, provider):
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="t", caption="c", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+    provider.publish_result = PublishResult(None, None, pending_handle="accepted")
+    pending = await service.publish_post(post["id"])
+    await service.repo.update_post(service.db, post["id"], attempts=2, pending_handle="new")
+    provider.resolve_pending = lambda *_: PublishResult("stale", None)
+    result = await service.resolve_pending_post(pending)
+    assert result["status"] == "publishing" and result["pending_handle"] == "new"
+    service._enqueue_publish = AsyncMock()
+    result = await service._handle_publish_failure(
+        pending, account, 1, SocialProviderError("delayed", retryable=True)
+    )
+    assert result["status"] == "publishing" and result["attempts"] == 2
+    service._enqueue_publish.assert_not_awaited()

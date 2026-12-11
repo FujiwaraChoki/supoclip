@@ -1,4 +1,6 @@
 {
+  "loadFailed": "Pengaturan subtitel dan notifikasi tidak dapat dimuat.",
+  "retryLoad": "Coba lagi",
   "about": {
     "title": "Tentang",
     "credit": "Berdasarkan SupoClip.",

@@ -456,6 +456,51 @@ async def test_providers_gate_instagram_behind_flag_with_admin_bypass(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "get_post_notification_context", "mark_publish_notification_sent"])
+async def test_pending_publish_has_one_winner_and_notification_errors_are_isolated(
+    social_setup, client, db_session, auth_headers, monkeypatch, initialized_database, failure,
+):
+    import asyncio
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    provider, payload = social_setup
+    await db_session.execute(text("UPDATE users SET notify_on_publish = true WHERE id = 'user-1'"))
+    await db_session.commit()
+    response = await client.post("/social/posts", headers=auth_headers, json=payload)
+    post_id = response.json()["post"]["id"]
+    service = SocialService(db_session, queue_adapter=FakeQueue())
+    provider.publish_result = PublishResult(None, None, pending_handle="accepted")
+    pending = await service.publish_post(post_id)
+    provider.resolve_pending = lambda *_: PublishResult("completed", None)
+    events = []
+    monkeypatch.setattr(social_service, "capture_event", lambda event, *args: events.append(event))
+    sent = []
+
+    class Mail:
+        is_configured = True
+
+        async def send_clip_published_email(self, **kwargs):
+            sent.append(kwargs)
+
+    monkeypatch.setattr(social_service, "SocialPublishEmailService", lambda config: Mail())
+
+    async def fail_query(db, post_id):
+        await db.execute(text("SELECT 1 / 0"))
+
+    if failure:
+        monkeypatch.setattr(service.repo, failure, fail_query)
+    async with async_sessionmaker(initialized_database)() as other_db:
+        second = SocialService(other_db, queue_adapter=FakeQueue())
+        results = await asyncio.gather(
+            service.resolve_pending_post(pending), second.resolve_pending_post(pending)
+        )
+        assert all(result["status"] == "published" for result in results)
+        assert events == ["social_post_published"]
+        assert len(sent) == (0 if failure == "get_post_notification_context" else 1)
+        assert results[0]["published_at"] == results[1]["published_at"]
+
+
+@pytest.mark.asyncio
 async def test_publish_notification_respects_user_setting_and_stamps_once(
     social_setup, client, db_session, auth_headers, monkeypatch,
 ):

@@ -19,12 +19,12 @@ export const settingsKeys = {
 };
 
 /**
- * The saved caption and email defaults; null when the server would not say (the form then
- * starts from the stock defaults, as before). A network failure throws.
+ * The saved caption and email defaults; a failed request must never seed editable defaults.
  */
-async function fetchPreferences(): Promise<UserPreferences | null> {
+async function fetchPreferences(): Promise<UserPreferences> {
   const response = await fetch("/api/preferences");
-  return response.ok ? ((await response.json()) as UserPreferences) : null;
+  if (!response.ok) throw new Error("Could not load preferences");
+  return response.json();
 }
 
 /**
@@ -36,6 +36,8 @@ export function usePreferences(userId: string | undefined) {
   return useQuery({
     queryKey: settingsKeys.preferences(userId ?? ""),
     queryFn: fetchPreferences,
+    retry: 1,
+    retryDelay: 250,
     enabled: Boolean(userId),
     staleTime: Infinity,
     gcTime: 0,
