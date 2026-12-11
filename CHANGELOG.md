@@ -7,6 +7,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-11
 
 - **Fixed:** YouTube clip generation now retries with a fresh connection when YouTube flags a download session with a bot check, and automatically avoids getting stuck on an unavailable backup download route across retries. ([#675](https://github.com/FujiwaraChoki/supoclip/pull/675))
+- **Fixed:** Overlapping publishing checks no longer send duplicate emails, and a failed email lookup no longer interrupts publishing for other posts. ([#682](https://github.com/FujiwaraChoki/supoclip/pull/682))
 
 ## 2026-12-09
 
