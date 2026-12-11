@@ -779,31 +779,56 @@ def _persist_manifest(video_id: str, directory: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _restore_remote_cache(video_id: str, directory: Path) -> None:
+def _restore_remote_cache(
+    video_id: str, directory: Path, kind: str = "all",
+    quality: Optional[str] = None, needed: Iterable[tuple[float, float]] = (),
+) -> None:
     """Fetch cached files this machine lacks. Called with the cache lock held."""
     storage = _storage()
     if storage is None:
         return
     checked = directory / REMOTE_CHECKED_NAME
     have_manifest = (directory / MANIFEST_NAME).exists()
+    # Cache the index, not just a timestamp. The next stage may need a
+    # different subset of the same remote files before the refresh expires.
     try:
-        # A machine with its own manifest still looks for what others added,
-        # but not on every call: each job asks several times.
-        if have_manifest and time.time() - checked.stat().st_mtime < REMOTE_REFRESH_SECONDS:
+        if time.time() - checked.stat().st_mtime >= REMOTE_REFRESH_SECONDS:
+            raise FileNotFoundError
+        remote = json.loads(checked.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        try:
+            remote = _remote_manifest(storage, video_id, directory)
+        except Exception as exc:
+            logger.warning("Could not restore YouTube cache for %s: %s", video_id, redact_secrets(str(exc)))
             return
-    except OSError:
-        pass
-    try:
-        remote = _remote_manifest(storage, video_id, directory)
-    except Exception as exc:
-        logger.warning("Could not restore YouTube cache for %s: %s", video_id, redact_secrets(str(exc)))
-        return
-    checked.touch()
+        if remote:
+            checked.write_text(json.dumps(remote), encoding="utf-8")
     if not remote:
         return
     local = _load_manifest(directory, video_id)
+    selected = _merge_manifests(local, remote)
+    if kind == "ranges":
+        ranges = []
+        for item in selected["ranges"]:
+            try:
+                start, end = float(item["start"]), float(item["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if any(start < right and end > left for left, right in needed):
+                ranges.append(item)
+        selected = {"ranges": ranges}
+    elif kind == "full":
+        try:
+            height = int(selected.get("full_height") or 0)
+        except (TypeError, ValueError):
+            height = 0
+        if height and height < requested_height(quality):
+            return
+        selected = {"full": selected.get("full")}
+    elif kind == "audio":
+        selected = {"audio": selected.get("audio")}
     missing = [
-        name for name in _manifest_files(_merge_manifests(local, remote))
+        name for name in _manifest_files(selected)
         if not (directory / name).exists()
     ]
 
@@ -933,7 +958,7 @@ def adopt_full_download(
     directory = cache_dir_for(video_id, runtime)
     height = requested_height(quality)
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "full", quality)
         manifest = _load_manifest(directory, video_id)
         previous = _full_path(directory, manifest)
         existing = _usable_full(directory, manifest, quality)
@@ -1116,7 +1141,7 @@ def download_range_audio(
         return _download_live_range_audio(url, video_id, source_range, dest, task_id=task_id, budget=budget)
     directory = cache_dir_for(video_id, runtime)
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "audio")
         cached = _audio_path(directory, _load_manifest(directory, video_id))
     if cached:
         log_youtube_attempt(
@@ -1213,7 +1238,7 @@ def download_audio_for_job(
     sweep_expired_cache(runtime)
     directory = cache_dir_for(video_id, runtime)
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "audio")
         manifest = _load_manifest(directory, video_id)
         existing = _audio_path(directory, manifest)
         if existing:
@@ -1516,7 +1541,7 @@ def materialize_clip_source(
         raise YouTubeDownloadError("No clip ranges to download")
 
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "full", quality)
         manifest = _load_manifest(directory, video_id)
         full = _usable_full(directory, manifest, quality)
         if full:
@@ -1525,6 +1550,8 @@ def materialize_clip_source(
                 outcome="cache_hit", nbytes=0, task_id=task_id,
             )
             return full
+        _restore_remote_cache(video_id, directory, "ranges", None, needed)
+        manifest = _load_manifest(directory, video_id)
         pieces = _pieces(directory, manifest)
         gaps = missing_intervals([(piece.start, piece.end) for piece in pieces], needed)
 
@@ -1582,7 +1609,7 @@ def cached_full_media(video_id: str, quality: Optional[str] = None) -> Optional[
     if not directory.exists() and _storage() is None:
         return None
     with _cache_lock(directory):
-        _restore_remote_cache(video_id, directory)
+        _restore_remote_cache(video_id, directory, "full", quality)
         return _usable_full(directory, _load_manifest(directory, video_id), quality)
 
 
@@ -1607,7 +1634,7 @@ def resolve_full_youtube_download(
         sweep_expired_cache(runtime)
         directory = cache_dir_for(video_id, runtime)
         with _cache_lock(directory):
-            _restore_remote_cache(video_id, directory)
+            _restore_remote_cache(video_id, directory, "full", quality)
             full = _usable_full(directory, _load_manifest(directory, video_id), quality)
         if full:
             log_youtube_attempt(

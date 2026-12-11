@@ -161,3 +161,17 @@ def test_long_section_resumes_from_last_completed_fragment_on_another_worker(mac
     timeline = source.load_time_map(result)
     assert timeline.to_local_ranges([(15, 605)], strict=True) == [(0, 590)]
     assert timeline.to_original_ranges([(0, 590)]) == [(15, 605)]
+
+
+def test_restore_only_requested_sections_across_stages(machines):
+    _, first, second, use = machines
+    one = cache_range(use(first), 0, 30, b"first section")
+    two = cache_range(first[1], 60, 90, b"second section")
+    directory = use(second)
+    source._restore_remote_cache(VIDEO_ID, directory, "full")
+    assert not (directory / one).exists()
+    source._restore_remote_cache(VIDEO_ID, directory, "ranges", needed=[(30, 70)])
+    assert not (directory / one).exists()
+    assert (directory / two).read_bytes() == b"second section"
+    source._restore_remote_cache(VIDEO_ID, directory, "ranges", needed=[(1, 2)])
+    assert (directory / one).read_bytes() == b"first section"
