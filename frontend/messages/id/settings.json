@@ -96,7 +96,7 @@
       "confirmBody": "Inilah yang terjadi saat Anda membatalkan.",
       "accessUntil": "Anda tetap memiliki {plan} hingga {date}.",
       "accessUntilYear": "Anda tetap memiliki {plan} hingga akhir tahun yang sudah dibayar.",
-      "accessUntilPeriod": "Anda tetap memiliki {plan} hingga akhir periode yang sudah dibayar.",
+      "accessUntilPeriod": "Langganan {plan} Anda akan berakhir pada akhir periode saat ini.",
       "noRenewal": "Langganan Anda tidak akan diperpanjang, jadi Anda tidak akan ditagih lagi.",
       "restart": "Anda dapat memulainya kembali dari Pengaturan kapan saja sebelum itu.",
       "yourFeedback": "Masukan Anda",

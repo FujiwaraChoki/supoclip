@@ -96,7 +96,7 @@
       "confirmBody": "Here’s what happens when you cancel.",
       "accessUntil": "You keep {plan} until {date}.",
       "accessUntilYear": "You keep {plan} until the end of your paid year.",
-      "accessUntilPeriod": "You keep {plan} until the end of your paid period.",
+      "accessUntilPeriod": "Your {plan} subscription will stop when the current period ends.",
       "noRenewal": "Your subscription won’t renew, so you won’t be charged again.",
       "restart": "You can restart it from Settings any time before then.",
       "yourFeedback": "Your feedback",

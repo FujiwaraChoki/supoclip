@@ -96,7 +96,7 @@
       "confirmBody": "取消后会发生以下情况。",
       "accessUntil": "你可以继续使用 {plan} 至 {date}。",
       "accessUntilYear": "你可以继续使用 {plan} 至已付费年度结束。",
-      "accessUntilPeriod": "你可以继续使用 {plan} 至已付费周期结束。",
+      "accessUntilPeriod": "你的 {plan} 订阅将在当前周期结束时终止。",
       "noRenewal": "你的订阅不会续费，因此不会再次扣款。",
       "restart": "在此之前，你随时可以在设置中重新开启。",
       "yourFeedback": "你的反馈",

@@ -96,7 +96,7 @@
       "confirmBody": "Das passiert, wenn du kündigst.",
       "accessUntil": "Du behältst {plan} bis zum {date}.",
       "accessUntilYear": "Du behältst {plan} bis zum Ende deines bezahlten Jahres.",
-      "accessUntilPeriod": "Du behältst {plan} bis zum Ende deines bezahlten Zeitraums.",
+      "accessUntilPeriod": "Dein {plan}-Abo endet mit Ablauf des aktuellen Zeitraums.",
       "noRenewal": "Dein Abonnement verlängert sich nicht, du wirst also nicht erneut belastet.",
       "restart": "Bis dahin kannst du es jederzeit in den Einstellungen wieder starten.",
       "yourFeedback": "Dein Feedback",

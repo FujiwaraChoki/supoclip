@@ -738,7 +738,7 @@ export default function SettingsPage() {
             onOpenChange={setCancelOpen}
             plan={billingSummary.plan}
             accessUntil={accessUntil}
-            billingInterval={billingSummary.billing_interval}
+            billingInterval={billingSummary.subscription_status === "active" ? billingSummary.billing_interval : undefined}
             offer={offer}
             onReviewOffer={handlePlanChange}
             busy={isBillingActionLoading}

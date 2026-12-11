@@ -96,7 +96,7 @@
       "confirmBody": "Veja o que acontece ao cancelar.",
       "accessUntil": "Você mantém o {plan} até {date}.",
       "accessUntilYear": "Você mantém o {plan} até o fim do seu ano pago.",
-      "accessUntilPeriod": "Você mantém o {plan} até o fim do seu período pago.",
+      "accessUntilPeriod": "Sua assinatura do {plan} terminará no fim do período atual.",
       "noRenewal": "Sua assinatura não será renovada, então você não será cobrado novamente.",
       "restart": "Você pode reativá-la em Configurações a qualquer momento antes disso.",
       "yourFeedback": "Seu feedback",

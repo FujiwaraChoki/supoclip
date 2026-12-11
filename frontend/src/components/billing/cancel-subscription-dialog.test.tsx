@@ -115,6 +115,6 @@ describe("CancelSubscriptionDialog", () => {
     await user.click(screen.getByRole("button", { name: "Open" }));
     expect(screen.getByRole("textbox")).toHaveValue("Switching tools");
     await user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.getByText(/You keep Pro until the end of your paid period/)).toBeInTheDocument();
+    expect(screen.getByText(/Your Pro subscription will stop when the current period ends/)).toBeInTheDocument();
   });
 });
