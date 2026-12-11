@@ -60,27 +60,32 @@ SupoClip gives you the same core pipeline without the leash:
 
 - **YouTube, Twitch, Kick & uploads** — paste a YouTube video, a Twitch VOD or clip, or a Kick VOD or clip, or upload your own file. Streams that are still live can be clipped too (Creator and Team on the hosted app; self-hosters turn on the `live_clipping` feature flag, see [docs/live-clipping.md](docs/live-clipping.md)). Twitch and Kick download providers and the optional Apify fallbacks are set in [docs/configuration.md](docs/configuration.md#twitch-and-kick-imports)
 
-- **AI clip selection** — an LLM (Gemini, GPT, Claude, or a local Ollama model) picks the 3–7 most clip-worthy segments from the transcript
+- **Transcription your way** — AssemblyAI (default), Soniox, local Whisper with no API key, or a YouTube video's own captions (`TRANSCRIPTION_PROVIDER`)
+- **AI clip selection** — an LLM (Gemini, GPT, Claude, any model via OpenRouter, or a local Ollama model) picks the strongest segments from the transcript. The clip count scales with length, about one per 5 minutes, capped by `MAX_CLIPS` (default 10); long videos are analysed in overlapping windows and reranked together
 - **Virality scoring** — every clip gets hook, engagement, value, and shareability scores
-- **Smart vertical cropping** — face detection keeps the speaker centered in the 9:16 frame
-- **Word-synced subtitles** — AssemblyAI word-level timestamps, custom fonts, caption templates with animation styles
+- **Clean clip edges** — clips open on a sentence that stands alone and end on a finished one, in any language
+- **Smart vertical cropping** — face detection keeps the speaker centered in the 9:16 frame; slides and on-screen text are shown whole ([automatic framing](docs/automatic-framing.md))
+- **Word-synced subtitles** — word-level timestamps, custom fonts, caption templates with animation styles; captions the source already burns in are detected so the two don't collide
 - **Hook titles** — an AI-written headline burned into the top of each clip's opening seconds
 - **B-roll & transitions** — optional Pexels stock footage overlays and transition effects
-- **Built-in editor** — trim, split, and merge clips, then export with platform presets (TikTok, Reels, Shorts)
+- **Clip studio** — trim, split, and merge clips, edit words and captions on a full timeline, ask AI to make an edit for you (needs `ANTHROPIC_API_KEY`, or an `ollama:` model in `AI_EDIT_MODEL`), then export with platform presets (TikTok, Reels, Shorts) — see the [editor guide](docs/editor.md)
+- **Workflows** — besides highlights, make a numbered series, every clip about one topic, a one-clip recap, or a trailer, steered by free-text instructions ([workflows](docs/workflows.md); admins only until you set `WORKFLOWS_ACCESS=all`)
+- **Dynamic edits** — optional animated captions, zooms, sound effects and music beds ([dynamic edits](docs/dynamic-edits.md); behind the `dynamic_edits` feature flag in `/admin`)
 - **Direct publishing** — connect your own YouTube, TikTok and Instagram accounts, then post or schedule clips from the task page
 - **Performance loop** — views, likes, comments and shares flow back from each platform and steer future clip selection toward what works for your audience
 - **Real-time progress** — live pipeline updates streamed to the browser while your video processes
 
 ## Quick Start
 
-You need Docker, an [AssemblyAI](https://www.assemblyai.com/) API key for transcription, and one LLM provider key (Google, OpenAI, Anthropic, or a local Ollama).
+You need Docker, a transcription provider (an [AssemblyAI](https://www.assemblyai.com/) API key by default, or `TRANSCRIPTION_PROVIDER=whisper` to transcribe locally), and one LLM: a provider key (OpenRouter, Google, OpenAI, Anthropic) or a local Ollama.
 
 ```bash
 git clone https://github.com/FujiwaraChoki/supoclip.git
 cd supoclip
+cp .env.example .env
 ```
 
-Create a `.env` in the root with your keys:
+Edit `.env` and fill in at least your keys and the model. The template defaults to OpenRouter; for Gemini, for example:
 
 ```env
 ASSEMBLY_AI_API_KEY=your_assemblyai_api_key
@@ -88,13 +93,15 @@ LLM=google-gla:gemini-3-flash-preview
 GOOGLE_API_KEY=your_google_api_key
 ```
 
-Then start everything:
+Change `BETTER_AUTH_SECRET` and `BACKEND_AUTH_SECRET` from their placeholder values before exposing the app beyond your machine. Then start everything:
 
 ```bash
 docker-compose up -d
 ```
 
 First startup takes a few minutes; watch it with `docker-compose logs -f`. Once healthy, open [http://localhost:3107](http://localhost:3107), create an account, and start clipping. The backend API lives at [http://localhost:8000](http://localhost:8000) with interactive docs at `/docs`.
+
+The default stack runs the frontend, the API, the video worker (which also runs the scheduled jobs), a separate AI-edit worker, the MCP server (port 9100), PostgreSQL and Redis. Optional services start with Compose profiles: `cron` (a separate scheduler), `youtube-proxy` (PO-token provider for yt-dlp) and `axiom` (log shipping).
 
 The template sets `FRONTEND_PORT=3107`. Existing deployments without this setting keep port `3001`; preserve that port if your production reverse proxy uses it. See the [setup guide](docs/setup.md) for custom ports and public URLs.
 
@@ -114,16 +121,20 @@ Everything beyond this page lives in [`docs/`](docs/README.md):
 | [Development](docs/development.md) | Running locally without Docker, testing, contributing workflow |
 | [Troubleshooting](docs/troubleshooting.md) | Fixes for the common ways things go wrong |
 
+Feature guides: [clip studio](docs/editor.md), [workflows](docs/workflows.md), [dynamic edits](docs/dynamic-edits.md), [automatic framing](docs/automatic-framing.md), [live clipping](docs/live-clipping.md), [YouTube downloads](docs/youtube-download.md), [media storage](docs/media-storage.md), [render workers](docs/render-worker.md).
+
 ## Community
 
 Join the [SupoClip Discord](https://discord.gg/Sz9ZD5REXg) to share your clips, swap editing tips, ask for help with self-hosting, or suggest a feature.
 
 ## Development & Testing
 
-The stack runs locally without Docker too — see [development](docs/development.md) for the backend (`uv` + FastAPI + ARQ worker) and frontend (Next.js + pnpm) commands. The test suite spans pytest, Vitest, and Playwright, all reachable from the repo root:
+The stack runs locally without Docker too — see [development](docs/development.md) for the backend (`uv` + FastAPI + ARQ worker) and frontend (Next.js + pnpm) commands. The test suites are wired into the root `Makefile` (the backend suite needs PostgreSQL and Redis; set `TEST_DATABASE_URL` to point it at a test database):
 
 ```bash
-make test
+make test        # backend pytest + frontend Vitest
+make check       # frontend lint + typecheck
+make test-e2e    # Playwright end-to-end tests
 ```
 
 ## License
