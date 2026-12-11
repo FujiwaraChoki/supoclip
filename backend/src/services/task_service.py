@@ -1101,9 +1101,12 @@ class TaskService(ClipEditingMixin):
                         if clip_record:
                             await clip_ready_callback(shown_index - 1, total_clips, clip_record)
             finally:
-                for leftover in inflight.values():
-                    if not leftover.done():
-                        leftover.cancel()
+                # A single prefetched render can still be writing when the
+                # preceding save fails. Drain it so cleanup gets the file path.
+                if clip_concurrency > 1:
+                    for leftover in inflight.values():
+                        if not leftover.done():
+                            leftover.cancel()
                 if inflight:
                     done_results = await asyncio.gather(*inflight.values(), return_exceptions=True)
                     for item in done_results:

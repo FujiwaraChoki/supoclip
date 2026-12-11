@@ -808,7 +808,8 @@ async def test_upload_normalization_overlaps_with_transcription(monkeypatch, tmp
 
 
 @pytest.mark.asyncio
-async def test_single_encoder_checks_cancellation_before_prefetch(tmp_path):
+@pytest.mark.parametrize("fail_save", [False, True])
+async def test_single_encoder_cancellation_and_failed_save_cleanup(tmp_path, fail_save):
     from src.repositories.edit_transaction import TaskCancelled
 
     service = build_task_service()
@@ -827,19 +828,31 @@ async def test_single_encoder_checks_cancellation_before_prefetch(tmp_path):
         ],
     })
     rendered = []
+    second_started = asyncio.Event()
+    save_failed = asyncio.Event()
 
     async def render(_video_path, _segment, index, out_dir, *args, **kwargs):
+        if index == 1 and fail_save:
+            second_started.set()
+            await asyncio.wait_for(save_failed.wait(), timeout=2)
+            await asyncio.sleep(0)
         output = Path(out_dir) / f"clip-{index}.mp4"
         output.write_bytes(b"video")
         rendered.append(output)
-        return {"path": str(output)}
+        return {**_segment, "path": str(output), "filename": output.name, "duration": 10}
 
     async def cancelled():
-        return bool(rendered)
+        return bool(rendered) and not fail_save
+
+    async def fail_persistence(*args, **kwargs):
+        await asyncio.wait_for(second_started.wait(), timeout=2)
+        save_failed.set()
+        raise RuntimeError("upload failed")
 
     service.video_service.create_single_clip = render
-    with pytest.raises(TaskCancelled):
+    service.clip_repo.create_clip = fail_persistence
+    with pytest.raises(RuntimeError if fail_save else TaskCancelled):
         await service.process_task(task_id="cancelled", url="upload://source.mp4",
                                    source_type="upload", should_cancel=cancelled)
-    assert len(rendered) == 1
-    assert not rendered[0].exists()
+    assert len(rendered) == (2 if fail_save else 1)
+    assert not any(path.exists() for path in rendered)
