@@ -9,6 +9,8 @@ and download a new range only when the cut extends past what is stored.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+import threading
 import fcntl
 import inspect
 import json
@@ -1474,6 +1476,7 @@ def _cache_section_gap(
     url: str, video_id: str, start: float, end: float, directory: Path,
     manifest: dict, task_id: Optional[str], budget: ByteBudget, live: bool = False,
     section_cache: Optional[dict] = None,
+    *, publish_lock, stopped: threading.Event,
 ) -> None:
     """Publish each completed window before asking the proxy for the next."""
     accepts_cache = (
@@ -1481,6 +1484,8 @@ def _cache_section_gap(
         and "section_cache" in inspect.signature(download_section_file).parameters
     )
     while start < end - COVERAGE_TOLERANCE_SECONDS:
+        if stopped.is_set():
+            return
         window_end = min(start + SECTION_WINDOW_SECONDS, end)
         target = directory / _range_filename(start, window_end)
         extra_kwargs = {}
@@ -1495,15 +1500,16 @@ def _cache_section_gap(
         if (media_start > start + COVERAGE_TOLERANCE_SECONDS
                 or media_end < window_end - COVERAGE_TOLERANCE_SECONDS):
             raise YouTubeDownloadError(f"Downloaded section does not cover {start:.2f}-{window_end:.2f}s")
-        manifest["ranges"] = [
-            item for item in manifest["ranges"] if item.get("file") != target.name
-        ]
-        manifest["ranges"].append({
-            "start": media_start, "end": media_end, "file": target.name, "bytes": target.stat().st_size,
-        })
-        _save_manifest(directory, manifest)
-        _persist_named(video_id, target)
-        _persist_manifest(video_id, directory)
+        with publish_lock:
+            manifest["ranges"] = [
+                item for item in manifest["ranges"] if item.get("file") != target.name
+            ]
+            manifest["ranges"].append({
+                "start": media_start, "end": media_end, "file": target.name, "bytes": target.stat().st_size,
+            })
+            _save_manifest(directory, manifest)
+            _persist_named(video_id, target)
+            _persist_manifest(video_id, directory)
         # The last complete media fragment may extend beyond the requested window.
         start = media_end
 
@@ -1560,12 +1566,35 @@ def materialize_clip_source(
 
         # Recheck and fill gaps under the same lock so a waiting job reuses
         # completed files instead of writing to another job's native parts.
-        section_cache: dict = {}
-        for gap_start, gap_end in gaps:
-            _cache_section_gap(
-                url, video_id, gap_start, gap_end, directory, manifest, task_id, counter, live,
-                section_cache=section_cache,
-            )
+        publish_lock = threading.Lock()
+        stopped = threading.Event()
+        remaining = iter(gaps)
+
+        def fill_gaps() -> None:
+            # Each lane owns its signed format URLs. ByteBudget synchronizes
+            # accounting and proxy recovery across both lanes.
+            section_cache: dict = {}
+            while not stopped.is_set():
+                with publish_lock:
+                    gap = next(remaining, None)
+                if gap is None:
+                    return
+                try:
+                    _cache_section_gap(
+                        url, video_id, *gap, directory, manifest, task_id, counter, live,
+                        section_cache=section_cache, publish_lock=publish_lock, stopped=stopped,
+                    )
+                except Exception:
+                    stopped.set()
+                    raise
+
+        if len(gaps) > 1 and not live:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(copy_context().run, fill_gaps) for _ in range(2)]
+                for future in futures:
+                    future.result()
+        else:
+            fill_gaps()
 
     with _cache_lock(directory):
         manifest = _load_manifest(directory, video_id)

@@ -435,3 +435,36 @@ def test_proxy_deadline_stops_new_requests_and_slow_progress(monkeypatch):
     now[0] += 301
     with pytest.raises(proxy.DownloadDeadlineExceeded):
         options['progress_hooks'][0]({'status': 'downloading', 'downloaded_bytes': 0})
+
+
+def test_disjoint_sections_overlap_and_publish_in_timeline_order(tmp_path, monkeypatch):
+    import threading
+
+    config = _config(tmp_path)
+    config.youtube_section_padding_seconds = 0
+    barrier = threading.Barrier(2, timeout=5)
+    counter = ByteBudget(6)
+
+    def download(url, video_id, start, end, dest, *, budget, **kwargs):
+        barrier.wait()
+        budget.add(3)
+        dest.write_bytes(b"gap")
+        return dest, start, end
+
+    def assemble(slices, dest):
+        ranges = [(start, end) for _, start, end in slices]
+        assert ranges == [(10, 20), (70, 80)]
+        dest.write_bytes(b"render")
+        return build_time_map(ranges)
+
+    monkeypatch.setattr("src.youtube_source.download_section_file", download)
+    monkeypatch.setattr("src.youtube_source.assemble_timeline", assemble)
+    try:
+        materialize_clip_source(
+            "https://example.com/video", VIDEO_ID,
+            [{"start_time": 10, "end_time": 20}, {"start_time": 70, "end_time": 80}],
+            duration=120, budget=counter,
+        )
+        assert counter.snapshot() == 6
+    finally:
+        set_config_override(None)
