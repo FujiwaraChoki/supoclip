@@ -2440,6 +2440,9 @@ class VideoService:
                     and (workflow_spec is None or workflow_spec.workflow == "highlights")
                     and checkpoint.get("segments") and checkpoint.get("analysis")
                     and checkpoint.get("transcript") and isinstance(words, list) and words
+                    and timing_data.get("transcription_profile") in (
+                        None, transcription_profile(runtime_config, processing_mode)
+                    )
                 ):
                     timing_dir = tempfile.TemporaryDirectory(prefix="clip-timings-")
                     video_path = Path(timing_dir.name) / "source.m4a"

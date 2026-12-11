@@ -432,3 +432,16 @@ async def test_resumed_highlights_keep_words_on_full_media(pipeline, monkeypatch
     assert len(p.state["downloaded_plans"]) == (1 if cached else 2)
     assert VideoService.download_video.await_count == (0 if cached else 1)
     assert json.loads(full.with_suffix(".transcript_cache.json").read_text())["words"] == p.words["words"]
+
+
+@pytest.mark.asyncio
+async def test_changed_transcription_profile_requires_actual_audio(pipeline):
+    p = pipeline
+    p.state["fail_sections"] = False
+    await p.run()
+    p.state["checkpoint"]["transcript_data"]["transcription_profile"] = {
+        "provider": "whisper", "language": "en", "model": "base",
+    }
+    await p.run()
+    assert p.transcription.await_count == 2
+    assert p.transcription.await_args.args[0] == p.source
