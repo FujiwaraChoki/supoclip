@@ -43,7 +43,22 @@ class CacheRepository:
         video_path: Optional[str] = None,
         transcript_text: Optional[str] = None,
         analysis_json: Optional[str] = None,
+        *,
+        media_cache_key: Optional[str] = None,
     ) -> None:
+        entry = {
+            "cache_key": cache_key,
+            "source_url": source_url,
+            "source_type": source_type,
+            "video_path": video_path,
+            "transcript_text": transcript_text,
+            "analysis_json": analysis_json,
+        }
+        entries = [entry]
+        if media_cache_key and video_path:
+            # Editors resolve the media independently of transcription settings.
+            entries.append(dict(entry, cache_key=media_cache_key, transcript_text=None, analysis_json=None))
+            entry["video_path"] = None
         await db.execute(
             text(
                 """
@@ -63,13 +78,6 @@ class CacheRepository:
                     updated_at = NOW()
                 """
             ),
-            {
-                "cache_key": cache_key,
-                "source_url": source_url,
-                "source_type": source_type,
-                "video_path": video_path,
-                "transcript_text": transcript_text,
-                "analysis_json": analysis_json,
-            },
+            entries,
         )
         await db.commit()

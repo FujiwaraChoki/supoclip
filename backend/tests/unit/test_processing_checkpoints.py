@@ -297,3 +297,69 @@ async def test_new_word_timings_discard_a_frozen_workflow_plan(series):
 
     assert series.plan.await_count == 2
     assert result["workflow_plan_restored"] is False
+
+
+@pytest.mark.parametrize("provider,setting", [
+    ("soniox", "soniox_model"), ("whisper", "whisper_model"),
+    ("assemblyai", "fast_mode_transcript_model"), ("assemblyai", "assembly_ai_speech_model"),
+])
+def test_transcription_settings_partition_both_caches(provider, setting):
+    from src.services.task_service import TaskService
+
+    config = SimpleNamespace(transcription_provider=provider, transcription_language="en")
+    def keys():
+        args = ("upload://one.mp4", "upload", "fast")
+        return (TaskService._build_transcript_cache_key(TaskService._build_cache_key(*args), config, "fast"),
+                checkpoint_input_key(*args, "auto", config))
+
+    initial = keys()
+    config.transcription_language = "de"
+    assert all(a != b for a, b in zip(initial, keys()))
+    config.transcription_language = "en"
+    setattr(config, setting, "nano" if provider == "assemblyai" else "changed")
+    assert all(a != b for a, b in zip(initial, keys()))
+    config.transcription_provider = "youtube_captions"
+    assert all(a != b for a, b in zip(initial, keys()))
+
+
+@pytest.mark.asyncio
+async def test_word_timings_from_another_provider_force_a_fresh_analysis(pipeline):
+    p = pipeline
+    p.state["fail_sections"] = False
+    p.source.with_suffix(".transcript_cache.json").write_text(json.dumps({
+        **p.words, "transcription_profile": {"provider": "whisper", "language": "en", "model": "base"},
+    }))
+    await p.run(cached_transcript="old", cached_analysis_json=json.dumps({
+        "most_relevant_segments": [{"start_time": "00:00", "end_time": "00:20"}],
+    }))
+    p.transcription.assert_awaited_once()
+    p.analysis.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_fast_and_balanced_reuse_timings_for_the_same_resolved_models(pipeline):
+    from src.transcription_profile import transcription_profile
+
+    p = pipeline
+    p.config.assembly_ai_speech_model = ""
+    p.config.fast_mode_transcript_model = "universal-3-5-pro"
+    p.state["fail_sections"] = False
+    p.source.with_suffix(".transcript_cache.json").write_text(json.dumps({
+        **p.words, "transcription_profile": transcription_profile(p.config, "fast"),
+    }))
+    await p.run(cached_transcript="Hello", processing_mode="balanced")
+    p.transcription.assert_not_awaited()
+
+
+def test_youtube_captions_replace_previous_provider_timings(tmp_path, monkeypatch):
+    from src.media import transcription
+
+    source = tmp_path / "source.mp4"
+    source.with_suffix(".transcript_cache.json").write_text(json.dumps({"words": [{"text": "old"}]}))
+    config = SimpleNamespace(transcription_provider="youtube_captions")
+    monkeypatch.setattr(transcription, "get_config", lambda: config)
+    monkeypatch.setattr(transcription, "_get_transcript_with_youtube_captions", lambda _: "New")
+    assert transcription.get_video_transcript(source, source_url="https://example.com/video") == "New"
+    data = transcription.load_cached_transcript_data(source)
+    assert data["words"] == []
+    assert data["transcription_profile"]["provider"] == "youtube_captions"

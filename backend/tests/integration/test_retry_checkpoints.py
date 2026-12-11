@@ -120,3 +120,30 @@ async def test_discarded_clips_are_no_longer_completed_positions(db_session, tmp
     await TaskCheckpointRepository.forget_completed_positions(db_session, task_id)
 
     assert await TaskCheckpointRepository.get(db_session, task_id, key) == {"transcript": "kept"}
+
+
+async def test_transcription_profiles_share_only_the_editable_source(db_session):
+    from types import SimpleNamespace
+
+    from src.repositories.cache_repository import CacheRepository
+    from src.services.task_service import TaskService
+
+    url = "upload://recording.mp4"
+    media_key = TaskService._build_cache_key(url, "upload", "fast")
+    old_key = TaskService._build_transcript_cache_key(media_key, SimpleNamespace(), "fast")
+    new_key = TaskService._build_transcript_cache_key(
+        media_key, SimpleNamespace(transcription_language="de"), "fast",
+    )
+    await CacheRepository.upsert_cache(
+        db_session, media_key, url, "upload", video_path="original.mp4", transcript_text="unscoped",
+    )
+    assert await CacheRepository.get_cache(db_session, old_key) is None
+    assert (await CacheRepository.get_cache(db_session, media_key))["video_path"] == "original.mp4"
+    for key, transcript in [(old_key, "Hello"), (new_key, "Hallo")]:
+        await CacheRepository.upsert_cache(
+            db_session, key, url, "upload", video_path="render-source.mp4",
+            transcript_text=transcript, media_cache_key=media_key,
+        )
+    assert (await CacheRepository.get_cache(db_session, media_key))["video_path"] == "render-source.mp4"
+    assert (await CacheRepository.get_cache(db_session, old_key))["transcript_text"] == "Hello"
+    assert (await CacheRepository.get_cache(db_session, new_key))["transcript_text"] == "Hallo"

@@ -47,6 +47,7 @@ from .task_completion_email_service import (
     TaskCompletionRecipient,
 )
 from ..config import Config, get_config
+from ..transcription_profile import transcription_profile
 from ..youtube_utils import cleanup_downloaded_files, extract_video_id
 from ..youtube_proxy import YouTubeGeoRestrictedError, is_age_restricted_error
 from ..source_range import SourceRange, media_duration, public_range_fields
@@ -192,6 +193,13 @@ class TaskService(ClipEditingMixin):
         if source_range is not None:
             payload += source_range.cache_suffix()
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _build_transcript_cache_key(media_key: str, config: Config, processing_mode: str) -> str:
+        """Partition text and derived plans while keeping media available to old edits."""
+        profile = transcription_profile(config, processing_mode)
+        payload = f"{media_key}|{json.dumps(profile, sort_keys=True)}"
+        return hashlib.sha256(payload.encode()).hexdigest()
 
     @staticmethod
     def _build_analysis_cache_key(cache_key: str, clip_length: str = "auto") -> str:
@@ -609,9 +617,10 @@ class TaskService(ClipEditingMixin):
             source_range = SourceRange.from_metadata(
                 await self.task_repo.load_source_metadata(self.db, task_id)
             )
-            cache_key = self._build_cache_key(
+            media_key = self._build_cache_key(
                 url, source_type, processing_mode, download_quality, source_range
             )
+            cache_key = self._build_transcript_cache_key(media_key, self.config, processing_mode)
             if spec.legacy:
                 analysis_cache_key = self._build_analysis_cache_key(cache_key, clip_length)
             else:
@@ -789,6 +798,7 @@ class TaskService(ClipEditingMixin):
                 await self.cache_repo.upsert_cache(
                     self.db,
                     cache_key=cache_key,
+                    media_cache_key=media_key,
                     source_url=url,
                     source_type=source_type,
                     video_path=MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path"),
@@ -802,6 +812,7 @@ class TaskService(ClipEditingMixin):
             await self.cache_repo.upsert_cache(
                 self.db,
                 cache_key=cache_key,
+                media_cache_key=media_key,
                 source_url=url,
                 source_type=source_type,
                 video_path=MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path"),

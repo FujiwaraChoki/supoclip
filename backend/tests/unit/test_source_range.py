@@ -672,7 +672,8 @@ async def test_worker_reads_the_part_from_the_task_and_keeps_whole_video_keys(st
     await service.process_task(task_id="task-1", url=YOUTUBE_URL, source_type="youtube")
 
     kwargs = service.video_service.process_video_complete.await_args.kwargs
-    source_key = TaskService._build_cache_key(YOUTUBE_URL, "youtube", "fast", None, stored)
+    media_key = TaskService._build_cache_key(YOUTUBE_URL, "youtube", "fast", None, stored)
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
     assert service.cache_repo.get_cache.await_args_list[0].args[1] == source_key
     write = service.cache_repo.upsert_cache.await_args_list[0].kwargs
     if stored is None:

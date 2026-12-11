@@ -8,6 +8,7 @@ from typing import Optional
 from pathlib import Path
 import assemblyai as aai
 from ..config import get_config
+from ..transcription_profile import _assemblyai_speech_models_value, transcription_profile
 import httpx
 import json
 import threading
@@ -190,18 +191,6 @@ def _submit_and_wait_for_assemblyai_transcript(
             next_log_at = now + 30
 
         time.sleep(min(aai.settings.polling_interval, max(0.0, deadline - now)))
-
-
-def _assemblyai_speech_models_value(speech_model: str) -> List[str]:
-    """Prefer Universal-3.5 Pro; retain Universal-2 for unsupported languages.
-
-    Explicit low-cost aliases remain available for self-hosted configurations.
-    Legacy quality aliases upgrade to the current Pro model.
-    """
-    normalized = (speech_model or "universal-3-5-pro").strip().lower()
-    if normalized in {"nano", "universal-2"}:
-        return ["universal-2"]
-    return ["universal-3-5-pro", "universal-2"]
 
 
 def _soniox_delete_file_best_effort(client: httpx.Client, file_id: str) -> None:
@@ -753,7 +742,13 @@ def get_video_transcript(
                 "youtube_captions provider requires a YouTube URL. "
                 "Pass source_url to get_video_transcript()."
             )
-        return _get_transcript_with_youtube_captions(source_url)
+        text = _get_transcript_with_youtube_captions(source_url)
+        # Text-only captions must not inherit word timings from a prior provider.
+        cache_transcript_data(
+            video_path, {"text": text, "words": [], "utterances": []},
+            profile=transcription_profile(runtime_config),
+        )
+        return text
     return _get_transcript_with_assemblyai(video_path, speech_model, runtime_config)
 
 
@@ -813,7 +808,10 @@ def _get_transcript_with_assemblyai(
         )
 
         formatted_lines = format_transcript_for_analysis(transcript)
-        cache_transcript_data(video_path, transcript)
+        cache_transcript_data(
+            video_path, transcript,
+            profile=transcription_profile(runtime_config, speech_model=selected_model),
+        )
 
         result = "\n".join(formatted_lines)
         logger.info(
@@ -872,7 +870,7 @@ def _get_transcript_with_soniox(video_path: Path, runtime_config) -> str:
         )
 
         formatted_lines = format_transcript_for_analysis(transcript_data)
-        cache_transcript_data(video_path, transcript_data)
+        cache_transcript_data(video_path, transcript_data, profile=transcription_profile(runtime_config))
 
         result = "\n".join(formatted_lines)
         logger.info(
@@ -897,7 +895,7 @@ def _get_transcript_with_whisper(video_path: Path, runtime_config) -> str:
     )
 
     formatted_lines = format_transcript_for_analysis(whisper_result)
-    cache_transcript_data(video_path, whisper_result)
+    cache_transcript_data(video_path, whisper_result, profile=transcription_profile(runtime_config))
 
     result = "\n".join(formatted_lines)
     logger.info(
@@ -921,7 +919,7 @@ def _get_transcript_with_youtube_captions(source_url: str) -> str:
     return transcript
 
 
-def cache_transcript_data(video_path: Path, transcript) -> None:
+def cache_transcript_data(video_path: Path, transcript, *, profile: Optional[dict] = None) -> None:
     """Cache transcript data for subtitle generation.
 
     Handles AssemblyAI transcript objects, pre-normalized transcript dicts
@@ -940,6 +938,8 @@ def cache_transcript_data(video_path: Path, transcript) -> None:
             }
         else:
             cache_data = _whisper_result_to_transcript_data(transcript)
+        if profile is not None:
+            cache_data["transcription_profile"] = profile
         with open(cache_path, "w") as f:
             json.dump(cache_data, f)
         logger.info("Cached %d words to %s", len(cache_data["words"]), cache_path)
@@ -980,6 +980,8 @@ def cache_transcript_data(video_path: Path, transcript) -> None:
         "language_code": language_code if isinstance(language_code, str) else None,
     }
 
+    if profile is not None:
+        cache_data["transcription_profile"] = profile
     with open(cache_path, "w") as f:
         json.dump(cache_data, f)
 
