@@ -7,8 +7,10 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-11
 
 - **Fixed:** Settings lets you retry when preferences fail to load and shows the controls once your saved values are available. ([#683](https://github.com/FujiwaraChoki/supoclip/pull/683))
+- **Fixed:** Applying project settings keeps existing highlights and scheduled posts intact, even when a render fails. Caption and effects edits also keep the full clip when only part of the YouTube source is cached. ([#681](https://github.com/FujiwaraChoki/supoclip/pull/681))
 - **Fixed:** YouTube clip generation now retries with a fresh connection when YouTube flags a download session with a bot check, and automatically avoids getting stuck on an unavailable backup download route across retries. ([#675](https://github.com/FujiwaraChoki/supoclip/pull/675))
 - **Improved:** Resuming a YouTube highlight project with saved cuts and word timings can skip the audio download. Larger batches give the first clip a head start. ([#679](https://github.com/FujiwaraChoki/supoclip/pull/679))
+- **Fixed:** Changing transcription provider, language or model now refreshes the transcript and clip analysis while keeping the source video available for editing. ([#684](https://github.com/FujiwaraChoki/supoclip/pull/684))
 - **Fixed:** Overlapping publishing checks no longer send duplicate emails, and a failed email lookup no longer interrupts publishing for other posts. ([#682](https://github.com/FujiwaraChoki/supoclip/pull/682))
 
 ## 2026-12-09
