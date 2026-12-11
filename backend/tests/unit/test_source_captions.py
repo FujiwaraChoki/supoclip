@@ -811,3 +811,25 @@ def test_a_webcam_face_in_the_caption_rows_is_found_without_the_layout_saying_so
     # A face above the band does not count.
     assert faces_in_rows(video, [BESIDE_CAM], 640, 360, 4.0,
                          detect=lambda f: [(10, 10, 60, 60, 0.9)]) == []
+
+
+def test_direct_render_checks_text_in_the_later_kept_range(tmp_path, monkeypatch):
+    from src.video_utils import create_optimized_clip
+
+    monkeypatch.setenv("GAMING_LAYOUT", "off")
+    monkeypatch.setattr("src.media.screen_text.ocr_available", lambda: False)
+    path = tmp_path / "source.mp4"
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, (540, 960))
+    try:
+        for text, count in [("", 80), ("PICK UP THINGS", 40)]:
+            frame = cv2.resize(_caption_frame(text), (540, 960))
+            for _ in range(count):
+                writer.write(frame)
+    finally:
+        writer.release()
+    report = {}
+    assert create_optimized_clip(
+        path, 0, 12, tmp_path / "output.mp4", keep_ranges=[(0, 1), (8, 12)],
+        output_format="original", add_subtitles=True, extend_to_sentence=False, layout_report=report,
+    )
+    assert report["source_captions"] == "avoid"

@@ -83,9 +83,9 @@ async def test_edits_serialize_before_reading_clip_state(
         second.cache_repo.get_cache = AsyncMock(return_value={"video_path": str(original)})
         second._load_task_source_settings = AsyncMock(return_value={"output_format": "original"})
         second.video_service.create_video_clips = AsyncMock(return_value=[{
-            "filename": original.name, "path": str(original), "start_time": "00:00",
+            "clip_id": position, "filename": original.name, "path": str(original), "start_time": "00:00",
             "end_time": "00:10", "duration": 10,
-        }])
+        } for position in range(1, 5)])
         job_one = asyncio.create_task(first.split_clip(task_id, ids[-1], 3))
         assert await asyncio.to_thread(entered.wait, 5)
         actions = {
@@ -105,7 +105,7 @@ async def test_edits_serialize_before_reading_clip_state(
         await asyncio.wait_for(asyncio.gather(job_one, job_two), 10)
 
     clips = await ClipRepository.get_clips_by_task(db_session, task_id)
-    expected_counts = {"split": 5, "trim": 4, "delete": 3, "merge": 3, "regenerate": 1, "captions": 4}
+    expected_counts = {"split": 5, "trim": 4, "delete": 3, "merge": 3, "regenerate": 4, "captions": 4}
     assert len(clips) == expected_counts[other_edit]
     assert [clip["clip_order"] for clip in clips] == list(range(1, len(clips) + 1))
     stored = await db_session.execute(text("SELECT generated_clips_ids FROM tasks WHERE id=:id"), {"id": task_id})
@@ -225,3 +225,33 @@ async def test_workflow_fields_survive_clip_edits(db_session, tmp_path, monkeypa
         )
     # Edits renumber clip_order but never part_number.
     assert [clip["clip_order"] for clip in clips.values()] == list(range(1, len(clips) + 1))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("positions", [[1], [1, 1], [2, 1]])
+async def test_settings_replace_every_render_or_none(db_session, tmp_path, positions):
+    task_id, ids, original = await make_task(db_session, tmp_path, count=2)
+    await db_session.execute(text("UPDATE generated_clips SET fx_meta = jsonb_build_object('fx_level', 'bold') WHERE task_id = :id"), {"id": task_id})
+    await db_session.commit()
+    service = TaskService(db_session, config=config_for(tmp_path))
+    service.video_service.resolve_local_video_path = lambda _: original
+    service._load_task_source_settings = AsyncMock(return_value={"output_format": "original"})
+    service.video_service.create_video_clips = AsyncMock(return_value=[
+        {"clip_id": i, "filename": f"{i}.mp4", "path": str(tmp_path / f"{i}.mp4"),
+         "start_time": "00:00", "end_time": "00:10", "duration": 10} for i in positions
+    ])
+    edit = service.regenerate_all_clips_for_task(task_id, None, 28, None, "default")
+    if positions == [2, 1]:
+        await edit
+        expected = ["1.mp4", "2.mp4"]
+    else:
+        with pytest.raises(ValueError, match="unchanged"):
+            await edit
+        expected = [original.name] * 2
+    rows = await ClipRepository.get_clips_by_task(db_session, task_id)
+    assert [row["id"] for row in rows] == ids
+    assert [row["filename"] for row in rows] == expected
+    cleared = await db_session.scalar(text(
+        "SELECT count(*) FROM generated_clips WHERE task_id = :id AND fx_meta IS NULL"
+    ), {"id": task_id})
+    assert cleared == (2 if positions == [2, 1] else 0)
