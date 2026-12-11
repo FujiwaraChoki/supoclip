@@ -29,6 +29,8 @@ export function useTaskProgress<T>({ taskId, active, refresh, onProgress, onClip
     let disposed = false;
     let refreshing = false;
     let sseOpen = false;
+    let disconnected = false;
+    let refreshAfterReconnect = false;
     let lastActivityAt = Date.now();
 
     const reconcile = async () => {
@@ -37,16 +39,28 @@ export function useTaskProgress<T>({ taskId, active, refresh, onProgress, onClip
       lastActivityAt = Date.now();
       try { await callbacks.current.refresh(); }
       catch { /* Keep retrying; a transport failure is not a failed generation. */ }
-      finally { refreshing = false; }
+      finally {
+        refreshing = false;
+        if (refreshAfterReconnect) {
+          refreshAfterReconnect = false;
+          void reconcile();
+        }
+      }
     };
     const source = new EventSource(`/api/tasks/${taskId}/progress`);
     source.onopen = () => {
       sseOpen = true;
       lastActivityAt = Date.now();
       setReconnecting(false);
+      if (disconnected) {
+        if (refreshing) refreshAfterReconnect = true;
+        else void reconcile();
+      }
+      disconnected = false;
     };
     source.onerror = () => {
       sseOpen = false;
+      disconnected = true;
       setReconnecting(true);
       void reconcile();
       // Leave the source open so the browser reconnects with its retry policy.
@@ -76,6 +90,7 @@ export function useTaskProgress<T>({ taskId, active, refresh, onProgress, onClip
     });
     source.addEventListener("close", () => {
       sseOpen = false;
+      disconnected = true;
       source.close();
       void reconcile();
     });

@@ -12,6 +12,8 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **Fixed:** Changing transcription provider, language or model now refreshes the transcript and clip analysis while keeping the source video available for editing. ([#684](https://github.com/FujiwaraChoki/supoclip/pull/684))
 - **Fixed:** Overlapping publishing checks no longer send duplicate emails, and a failed email lookup no longer interrupts publishing for other posts. ([#682](https://github.com/FujiwaraChoki/supoclip/pull/682))
 
+- **Improved:** Returning to the home page starts loading your usual workspace sooner. Project progress refreshes when the connection returns. ([#680](https://github.com/FujiwaraChoki/supoclip/pull/680))
+
 ## 2026-12-09
 
 - **Improved:** Vertical clip framing analyzes videos much faster by decoding each clip once with fast analysis settings into a bounded in-memory frame pack shared across letterbox detection, face tracking, call-split, facing probes, and downstream OCR checks, capping decoder threads on short edge-shot probes, scoping dense interview face sampling to two-shot segments, verifying candidate hard cuts on narrow local windows, running face detection at 320px with intra-shot adaptive striding, and speeding up scene-context analysis while keeping framing quality intact. ([#660](https://github.com/FujiwaraChoki/supoclip/pull/660))
