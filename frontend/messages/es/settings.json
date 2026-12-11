@@ -1,4 +1,6 @@
 {
+  "loadFailed": "No se pudieron cargar tus ajustes de subtítulos y notificaciones.",
+  "retryLoad": "Volver a intentar",
   "about": {
     "title": "Acerca de",
     "credit": "Basado en SupoClip.",
