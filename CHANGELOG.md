@@ -79,6 +79,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-29
 
+- **Fixed:** A video no longer fails when Redis is briefly slow while the worker checks whether you cancelled it. The check retries, then falls back to the task status, and a real cancel still stops the video. ([#608](https://github.com/FujiwaraChoki/supoclip/pull/608))
 - **Fixed:** Clip boundary review follows the configured clip-ranking model by default. ([#604](https://github.com/FujiwaraChoki/supoclip/pull/604))
 
 ## 2026-11-28
