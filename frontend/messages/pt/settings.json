@@ -1,4 +1,6 @@
 {
+  "loadFailed": "Não foi possível carregar suas configurações de legendas e notificações.",
+  "retryLoad": "Tentar novamente",
   "about": {
     "title": "Sobre",
     "credit": "Baseado no SupoClip.",
