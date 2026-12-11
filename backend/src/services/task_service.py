@@ -8,7 +8,7 @@ from subprocess import SubprocessError
 from typing import Dict, Any, Optional, Callable
 import math
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import asyncio
 import copy
@@ -595,6 +595,12 @@ class TaskService(ClipEditingMixin):
                     )
             started_at = datetime.utcnow()
             stage_timings: Dict[str, float] = {}
+            created = task_row.get("created_at")
+            if isinstance(created, datetime):
+                if created.tzinfo is not None:
+                    created = created.astimezone(timezone.utc).replace(tzinfo=None)
+                # Includes earlier attempts on retries, so this is not pure queue time.
+                stage_timings["created_to_start_seconds"] = max(0, (started_at - created).total_seconds())
             billing = (
                 await BillingService(self.db, self.config).get_usage_summary(
                     user_id,
@@ -761,6 +767,7 @@ class TaskService(ClipEditingMixin):
                 **({"source_range": source_range} if source_range is not None else {}),
             )
             range_dir = result.get("source_range_dir")
+            stage_timings.update(result.get("stage_seconds", {}))
             stage_timings["pipeline_seconds"] = round(
                 perf_counter() - pipeline_start, 3
             )
@@ -944,9 +951,9 @@ class TaskService(ClipEditingMixin):
             inflight: Dict[int, asyncio.Task] = {}
             next_launch = 0
 
-            def _fill_render_window() -> None:
+            def _fill_render_window(limit: int = clip_concurrency) -> None:
                 nonlocal next_launch
-                while len(inflight) < clip_concurrency and next_launch < len(pending_segments):
+                while len(inflight) < limit and next_launch < len(pending_segments):
                     seg_idx, seg_obj = pending_segments[next_launch]
                     inflight[seg_idx] = asyncio.create_task(_render_segment(seg_idx, seg_obj))
                     next_launch += 1
@@ -966,10 +973,17 @@ class TaskService(ClipEditingMixin):
                         f"Creating {noun} {shown_index}/{total_clips}...",
                     )
 
-                    if clip_concurrency > 1 and len(pending_segments) > 1:
+                    if len(pending_segments) > 1:
+                        # Give the first visible output a bounded head start on
+                        # wide workers. Never reorder the saved plan or a series.
+                        if next_launch == 0 and not prior_outputs and min(clip_concurrency, len(pending_segments)) >= 4:
+                            _fill_render_window(1)
+                            await asyncio.wait([inflight[i]], timeout=1.0)
                         _fill_render_window()
                         render_task = inflight.pop(i)
                         clip_info = await render_task
+                        # Even a single encoder can start the next clip during
+                        # the current upload without overlapping two encodes.
                         _fill_render_window()
                     else:
                         clip_info = await _render_segment(i, segment)
@@ -1024,6 +1038,7 @@ class TaskService(ClipEditingMixin):
                             "workflow_meta": meta or None,
                         }
 
+                    persist_start = perf_counter()
                     async with session_lock:
                         async with self._processing_transaction(task_id):
                             await check_cancelled()
@@ -1067,6 +1082,10 @@ class TaskService(ClipEditingMixin):
                     if pending_clip_path is not None:
                         pending_clip_paths.discard(pending_clip_path)
                     pending_clip_path = None
+                    stage_timings["persist_seconds"] = round(
+                        stage_timings.get("persist_seconds", 0) + perf_counter() - persist_start, 3
+                    )
+                    stage_timings.setdefault("first_saved_seconds", elapsed_seconds(started_at))
                     clip_ids_by_order[clip_order] = clip_id
                     completed_positions.add(i + 1)
                     if preview:
@@ -1157,6 +1176,7 @@ class TaskService(ClipEditingMixin):
                     "workflow": spec.workflow,
                     "has_instructions": bool(spec.options.instructions),
                     "source_kind": source_kind(source_type, url),
+                    **stage_timings,
                     "clip_count": len(clip_ids),
                     "processing_seconds": elapsed_seconds(started_at),
                     "cache_hit": cache_hit,

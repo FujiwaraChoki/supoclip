@@ -2337,6 +2337,16 @@ class VideoService:
         audio_first = False
         live_now = False
         checkpoint = dict(checkpoint or {})
+        timing_dir = None
+        stage_seconds: Dict[str, float] = {}
+        stage_start = time.perf_counter()
+
+        def finish_stage(name: str) -> None:
+            nonlocal stage_start
+            now = time.perf_counter()
+            stage_seconds[name] = round(now - stage_start, 3)
+            stage_start = now
+
         range_dir: Optional[Path] = None
         # Background work that overlaps the pipeline's critical path (see below).
         metadata_task: Optional[asyncio.Task] = None
@@ -2419,7 +2429,21 @@ class VideoService:
                 )
                 # Audio first only when a proxy is configured and we do not
                 # already have the full source cached. Uploads never reach here.
-                if live_now:
+                # A complete highlights checkpoint already has source-timeline
+                # words and final cuts. Only the sidecar is needed for remapping.
+                timing_data = checkpoint.get("transcript_data")
+                words = timing_data.get("words") if isinstance(timing_data, dict) else None
+                if (
+                    source_range is None and video_id and not cached_full
+                    and source_duration and source_duration > 0 and proxy_configured(runtime_config)
+                    and (workflow_spec is None or workflow_spec.workflow == "highlights")
+                    and checkpoint.get("segments") and checkpoint.get("analysis")
+                    and checkpoint.get("transcript") and isinstance(words, list) and words
+                ):
+                    timing_dir = tempfile.TemporaryDirectory(prefix="clip-timings-")
+                    video_path = Path(timing_dir.name) / "source.m4a"
+                    audio_first = True
+                elif live_now:
                     try:
                         video_path = await run_download_in_thread(
                             download_range_audio, url, video_id, source_range,
@@ -2534,7 +2558,11 @@ class VideoService:
             # Post-download duration guard (catches cases where preflight info was unavailable)
             # A full file fetched for a picked part is checked once the part is cut from it.
             full_for_range = source_range is not None and not audio_first
-            file_duration = None if full_for_range else VideoService._get_file_duration(video_path)
+            if timing_dir is not None:
+                file_duration = source_duration
+            else:
+                file_duration = None if full_for_range else VideoService._get_file_duration(video_path)
+            finish_stage("source_seconds")
             if duration_limit and file_duration and file_duration > duration_limit:
                 mins = duration_limit // 60
                 raise Exception(
@@ -2648,7 +2676,10 @@ class VideoService:
             else:
                 if progress_callback:
                     await progress_callback(15, "Preparing video...", "processing")
-                prepared_source = await VideoService.prepare_source(source_to_prepare)
+                prepared_source = (
+                    source_to_prepare if timing_dir is not None
+                    else await VideoService.prepare_source(source_to_prepare)
+                )
                 if full_for_range:
                     range_render_source = prepared_source
                 else:
@@ -2684,7 +2715,9 @@ class VideoService:
             # Preserve paid word timings before any analysis/cancellation path. The
             # upload runs next to the analysis and is awaited before this pipeline
             # returns, and before any cleanup when it fails.
-            metadata_task = asyncio.create_task(VideoService._persist_source_metadata(video_path))
+            finish_stage("prepare_transcribe_seconds")
+            if timing_dir is None:
+                metadata_task = asyncio.create_task(VideoService._persist_source_metadata(video_path))
 
             workflow = workflow_spec.workflow if workflow_spec is not None else "highlights"
             workflow_result: Optional[WorkflowResult] = None
@@ -2825,6 +2858,7 @@ class VideoService:
                     **({"live": True} if live_now else {}),
                 )
 
+            finish_stage("selection_seconds")
             section_audio_path: Optional[Path] = None
             section_materialized = False
             if audio_first:
@@ -2899,6 +2933,7 @@ class VideoService:
                 )
                 await run_in_thread(copy_transcript_sidecar, analysis_path, video_path)
 
+            finish_stage("materialize_seconds")
             # The picture is only available now when analysis ran on audio.
             if workflow in ("highlights", "topic"):
                 if segments_json and not final_plan:
@@ -3066,8 +3101,10 @@ class VideoService:
                     # Frozen for retries: finished parts stay valid only against these exact cuts.
                     await save_checkpoint({"workflow_final": workflow_final})
                 await metadata_task
+                finish_stage("finalize_plan_seconds")
                 VideoService._stop_background(peaks_task)
                 return {
+                    "stage_seconds": stage_seconds,
                     "segments": segments_json,
                     "segments_to_render": segments_json,
                     "video_path": str(video_path),
@@ -3082,10 +3119,13 @@ class VideoService:
                 }
 
             await save_checkpoint({"segments": segments_json})
-            await metadata_task
+            if metadata_task is not None:
+                await metadata_task
+            finish_stage("finalize_plan_seconds")
             VideoService._stop_background(peaks_task)
 
             return {
+                "stage_seconds": stage_seconds,
                 "segments": segments_json,
                 "segments_to_render": segments_json,
                 "video_path": str(video_path),
@@ -3121,3 +3161,6 @@ class VideoService:
                         logger.exception("Could not clean up failed YouTube download")
             logger.error(f"Error in video processing pipeline: {e}")
             raise
+        finally:
+            if timing_dir is not None:
+                timing_dir.cleanup()

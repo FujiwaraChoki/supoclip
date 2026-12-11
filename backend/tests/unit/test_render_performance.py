@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -111,9 +112,10 @@ def test_build_ocr_page_png_stacks_three_grayscale_variants():
 
 
 @pytest.mark.asyncio
-async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp_path):
+@pytest.mark.parametrize("workers", [1, 2, 4])
+async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp_path, workers):
     service = build_task_service()
-    service.config.clip_render_concurrency = 2
+    service.config.clip_render_concurrency = workers
     service.config.temp_dir = str(tmp_path)
     service.task_repo.get_task_by_id = AsyncMock(return_value={"status": "queued"})
     service.task_repo.save_workflow_plan = AsyncMock()
@@ -131,12 +133,20 @@ async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp
         }
     )
 
+    if workers == 4:
+        segments = service.video_service.process_video_complete.return_value["segments_to_render"]
+        segments.append({"start_time": "00:30", "end_time": "00:40", "text": "clip 4"})
     active = 0
     peak_active = 0
     created_filenames = []
+    second_started = asyncio.Event()
 
     async def fake_create_single_clip(_video_path, seg, idx, out_dir, *_args, **_kwargs):
         nonlocal active, peak_active
+        if idx == 1:
+            if workers == 4:
+                assert active == 0
+            second_started.set()
         active += 1
         peak_active = max(peak_active, active)
         # Clip 1 finishes slower than clip 2 to prove commit order stays deterministic.
@@ -155,6 +165,7 @@ async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp
         }
 
     async def fake_create_clip(_db, **kwargs):
+        await asyncio.wait_for(second_started.wait(), timeout=2)
         created_filenames.append((kwargs["clip_order"], kwargs["filename"]))
         return f"clip-id-{kwargs['clip_order']}"
 
@@ -163,8 +174,11 @@ async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp
 
     await service.process_task(task_id="task-par", url="upload://src.mp4", source_type="upload")
 
-    assert peak_active == 2
-    assert created_filenames == [(1, "clip_1.mp4"), (2, "clip_2.mp4"), (3, "clip_3.mp4")]
+    assert peak_active == min(workers, 3)
+    assert created_filenames == [(i, f"clip_{i}.mp4") for i in range(1, 5 if workers == 4 else 4)]
+    timings = json.loads(service.task_repo.update_task_runtime_metadata.await_args.kwargs["stage_timings_json"])
+    assert timings["first_saved_seconds"] >= 0
+    assert timings["persist_seconds"] >= 0
 
 
 @pytest.mark.asyncio

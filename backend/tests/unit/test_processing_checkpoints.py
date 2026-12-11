@@ -297,3 +297,28 @@ async def test_new_word_timings_discard_a_frozen_workflow_plan(series):
 
     assert series.plan.await_count == 2
     assert result["workflow_plan_restored"] is False
+
+
+@pytest.mark.asyncio
+async def test_final_highlight_plan_needs_only_timing_sidecar(pipeline, monkeypatch):
+    p = pipeline
+    p.state["fail_sections"] = False
+    first = await p.run()
+    p.source.unlink()
+    p.source.with_suffix(".transcript_cache.json").unlink()
+    monkeypatch.setattr(module, "download_analysis_source", lambda *a, **kw: pytest.fail("fetched audio"))
+    materialize = module.materialize_clip_source
+    paths = []
+
+    def check_words(*args, **kwargs):
+        path = kwargs["audio_path"].with_suffix(".transcript_cache.json")
+        paths.append(path)
+        assert json.loads(path.read_text())["words"] == p.words["words"]
+        return materialize(*args, **kwargs)
+
+    monkeypatch.setattr(module, "materialize_clip_source", check_words)
+    resumed = await p.run()
+    assert resumed["segments_to_render"] == first["segments_to_render"]
+    assert paths and not paths[0].exists()
+    p.transcription.assert_awaited_once()
+    p.analysis.assert_awaited_once()
