@@ -1,6 +1,6 @@
 import {
   captionGroups, captionKey, clamp, editDuration, mappedWords, MAX_SEGMENTS, MIN_SEGMENT, sequence, uid,
-  type EditDocument, type Segment,
+  type CaptionTransform, type EditDocument, type Segment,
 } from "./document";
 
 /** Resolve both ends in output seconds, including the final seekable instant. */
@@ -21,11 +21,8 @@ export function editRange(
   if (!(end > start) || (start === 0 && end === total)) return doc;
   const intervals = mode === "keep" ? [[start, end]] : [[0, start], [end, total]];
   const segments: Segment[] = [];
-  const origins = new Map<string, string>();
-  let run = doc.segments[0].id;
   for (const item of sequence(doc)) {
-    const { segment, index } = item;
-    if (index && Math.abs(doc.segments[index - 1].end - segment.start) >= 1e-9) run = segment.id;
+    const { segment } = item;
     let used = false;
     for (const [from, to] of intervals) {
       const left = Math.max(item.start, from);
@@ -39,7 +36,6 @@ export function editRange(
         start: segment.start + (left - item.start),
         end: segment.end - (item.end - right),
       });
-      origins.set(id, run);
       used = true;
     }
   }
@@ -47,14 +43,22 @@ export function editRange(
   if (segments.length > MAX_SEGMENTS) return "tooMany";
   const next = { ...doc, segments };
   if (!doc.captionTransforms || !Object.keys(doc.captionTransforms).length) return next;
-  // Cutting a continuous run can change its caption keys. Carry placements
-  // forward only for the same source words in that particular occurrence.
-  const placements: NonNullable<EditDocument["captionTransforms"]> = {};
+  // Any surviving word can become the first word of a caption. Index each
+  // placed word by its original run, since repeated footage shares word IDs.
+  const byWord = new Map<string, CaptionTransform>();
+  for (const group of captionGroups(mappedWords(doc), doc.captions.wordsPerLine)) {
+    const placement = doc.captionTransforms[captionKey(doc, group)];
+    if (!placement) continue;
+    for (const word of group) byWord.set(captionKey(doc, [word]), placement);
+  }
+  const placements: Record<string, CaptionTransform> = {};
   for (const group of captionGroups(mappedWords(next), next.captions.wordsPerLine)) {
-    const key = captionKey(next, group);
-    const origin = origins.get(JSON.parse(key)[0]);
-    const placement = doc.captionTransforms[JSON.stringify([origin, group[0].id])];
-    if (placement) placements[key] = placement;
+    const first = group[0];
+    // Undo the timeline shift to find the occurrence before the range edit.
+    const shift = mode === "keep" ? start : first.start >= start - 1e-9 ? end - start : 0;
+    const originalKey = captionKey(doc, [{ ...first, start: first.start + shift }]);
+    const placement = byWord.get(originalKey);
+    if (placement) placements[captionKey(next, group)] = placement;
   }
   return { ...next, captionTransforms: placements };
 }

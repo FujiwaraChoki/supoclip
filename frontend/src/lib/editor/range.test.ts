@@ -73,3 +73,23 @@ it("clamps only the edge being edited and handles rounding around cuts and minut
   expect(locate(sequence, 0.999999)).toEqual({ index: 1, source: 0 });
   expect(timecode(59.999)).toBe("1:00.00");
 });
+
+it("keeps placement when a cut removes the first word of a caption, local to its occurrence", () => {
+  const repeated = {
+    ...draft,
+    segments: [...draft.segments, { id: "again", start: 0, end: 3 }],
+    captions: { ...draft.captions, wordsPerLine: 3 },
+  };
+  const placement = { x: 0.15, y: -0.1, scale: 1.3 };
+  const doc = { ...repeated, captionTransforms: { [captionKey(repeated, draft.words)]: placement } };
+  for (const [mode, range] of [
+    ["keep", { start: 1, end: 3 }],
+    ["remove", { start: 0, end: 1 }],
+  ] as const) {
+    const edited = editRange(doc, range, mode);
+    if (typeof edited === "string") throw new Error(edited);
+    const words = mappedWords(edited);
+    expect(words[0].id).toBe("b");
+    expect(edited.captionTransforms).toEqual({ [captionKey(edited, words)]: placement });
+  }
+});
