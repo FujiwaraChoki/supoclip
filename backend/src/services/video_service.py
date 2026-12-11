@@ -2579,7 +2579,15 @@ class VideoService:
             # database keeps their text and analysis in separate rows.
             timings = (load_cached_transcript_data(video_path) or {}) if transcript else {}
             profile = timings.get("transcription_profile")
-            mismatched = profile is not None and profile != transcription_profile(runtime_config, processing_mode)
+            # A shared path holds only one set of timings. Alternating different
+            # models can require a fresh transcription. Only trust untagged words
+            # when restored from the same task's compatible checkpoint.
+            expected_profile = transcription_profile(runtime_config, processing_mode)
+            restored = isinstance(transcript_data, dict) and bool(transcript_data.get("words"))
+            mismatched = (
+                profile != expected_profile if profile is not None
+                else bool(timings.get("words")) and not restored
+            )
             needs_word_timings = (
                 bool(transcript)
                 and getattr(runtime_config, "transcription_provider", "assemblyai") != "youtube_captions"

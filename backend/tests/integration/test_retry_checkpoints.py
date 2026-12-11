@@ -122,13 +122,13 @@ async def test_discarded_clips_are_no_longer_completed_positions(db_session, tmp
     assert await TaskCheckpointRepository.get(db_session, task_id, key) == {"transcript": "kept"}
 
 
-async def test_transcription_profiles_share_only_the_editable_source(db_session):
+async def test_transcription_profiles_share_only_the_editable_source(db_session, tmp_path):
     from types import SimpleNamespace
 
     from src.repositories.cache_repository import CacheRepository
     from src.services.task_service import TaskService
 
-    url = "upload://recording.mp4"
+    url = f"upload://{uuid4()}.mp4"
     media_key = TaskService._build_cache_key(url, "upload", "fast")
     old_key = TaskService._build_transcript_cache_key(media_key, SimpleNamespace(), "fast")
     new_key = TaskService._build_transcript_cache_key(
@@ -137,13 +137,18 @@ async def test_transcription_profiles_share_only_the_editable_source(db_session)
     await CacheRepository.upsert_cache(
         db_session, media_key, url, "upload", video_path="original.mp4", transcript_text="unscoped",
     )
+    # Legacy rows can contain text from any provider, even for the default model.
+    assert old_key != media_key
     assert await CacheRepository.get_cache(db_session, old_key) is None
     assert (await CacheRepository.get_cache(db_session, media_key))["video_path"] == "original.mp4"
+    source = tmp_path / "render-source.mp4"
+    source.write_bytes(b"video")
     for key, transcript in [(old_key, "Hello"), (new_key, "Hallo")]:
         await CacheRepository.upsert_cache(
-            db_session, key, url, "upload", video_path="render-source.mp4",
+            db_session, key, url, "upload", video_path=str(source),
             transcript_text=transcript, media_cache_key=media_key,
         )
-    assert (await CacheRepository.get_cache(db_session, media_key))["video_path"] == "render-source.mp4"
+    task = {"source_url": url, "source_type": "upload", "processing_mode": "fast"}
+    assert await TaskService(db_session)._edit_source_video(task, "task-1", [(0, 10)], None) == (source, None)
     assert (await CacheRepository.get_cache(db_session, old_key))["transcript_text"] == "Hello"
     assert (await CacheRepository.get_cache(db_session, new_key))["transcript_text"] == "Hallo"

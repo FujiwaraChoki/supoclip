@@ -323,12 +323,14 @@ def test_transcription_settings_partition_both_caches(provider, setting):
 
 
 @pytest.mark.asyncio
-async def test_word_timings_from_another_provider_force_a_fresh_analysis(pipeline):
+@pytest.mark.parametrize("tagged", [True, False])
+async def test_untrusted_word_timings_force_a_fresh_analysis(pipeline, tagged):
     p = pipeline
     p.state["fail_sections"] = False
-    p.source.with_suffix(".transcript_cache.json").write_text(json.dumps({
-        **p.words, "transcription_profile": {"provider": "whisper", "language": "en", "model": "base"},
-    }))
+    timings = dict(p.words)
+    if tagged:
+        timings["transcription_profile"] = {"provider": "whisper", "language": "en", "model": "base"}
+    p.source.with_suffix(".transcript_cache.json").write_text(json.dumps(timings))
     await p.run(cached_transcript="old", cached_analysis_json=json.dumps({
         "most_relevant_segments": [{"start_time": "00:00", "end_time": "00:20"}],
     }))

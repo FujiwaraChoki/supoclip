@@ -12,6 +12,7 @@ from ..transcription_profile import _assemblyai_speech_models_value, transcripti
 import httpx
 import json
 import threading
+from uuid import uuid4
 import re
 import time
 from .common import (
@@ -919,6 +920,18 @@ def _get_transcript_with_youtube_captions(source_url: str) -> str:
     return transcript
 
 
+def _write_transcript_cache(cache_path: Path, data: dict) -> None:
+    # Readers of a shared source must see a complete set of timings and its profile.
+    temporary = cache_path.with_name(f".{cache_path.name}.{uuid4().hex}.tmp")
+    try:
+        with temporary.open("w") as handle:
+            json.dump(data, handle)
+        temporary.replace(cache_path)
+        _invalidate_transcript_cache(cache_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def cache_transcript_data(video_path: Path, transcript, *, profile: Optional[dict] = None) -> None:
     """Cache transcript data for subtitle generation.
 
@@ -940,8 +953,7 @@ def cache_transcript_data(video_path: Path, transcript, *, profile: Optional[dic
             cache_data = _whisper_result_to_transcript_data(transcript)
         if profile is not None:
             cache_data["transcription_profile"] = profile
-        with open(cache_path, "w") as f:
-            json.dump(cache_data, f)
+        _write_transcript_cache(cache_path, cache_data)
         logger.info("Cached %d words to %s", len(cache_data["words"]), cache_path)
         return
 
@@ -982,10 +994,7 @@ def cache_transcript_data(video_path: Path, transcript, *, profile: Optional[dic
 
     if profile is not None:
         cache_data["transcription_profile"] = profile
-    with open(cache_path, "w") as f:
-        json.dump(cache_data, f)
-
-    _invalidate_transcript_cache(cache_path)
+    _write_transcript_cache(cache_path, cache_data)
     logger.info(f"Cached {len(words_data)} words to {cache_path}")
 
 

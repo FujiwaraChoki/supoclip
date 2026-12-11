@@ -197,6 +197,8 @@ class TaskService(ClipEditingMixin):
     @staticmethod
     def _build_transcript_cache_key(media_key: str, config: Config, processing_mode: str) -> str:
         """Partition text and derived plans while keeping media available to old edits."""
+        # Even the default model gets a new key. Old shared rows have no provenance
+        # and may contain another provider's text. Task checkpoints are versioned separately.
         profile = transcription_profile(config, processing_mode)
         payload = f"{media_key}|{json.dumps(profile, sort_keys=True)}"
         return hashlib.sha256(payload.encode()).hexdigest()

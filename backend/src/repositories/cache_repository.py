@@ -55,7 +55,7 @@ class CacheRepository:
             "analysis_json": analysis_json,
         }
         entries = [entry]
-        if media_cache_key and video_path:
+        if media_cache_key and media_cache_key != cache_key and video_path:
             # Editors resolve the media independently of transcription settings.
             entries.append(dict(entry, cache_key=media_cache_key, transcript_text=None, analysis_json=None))
             entry["video_path"] = None
