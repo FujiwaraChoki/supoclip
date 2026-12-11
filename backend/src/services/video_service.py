@@ -2562,7 +2562,7 @@ class VideoService:
                 file_duration = source_duration
             else:
                 file_duration = None if full_for_range else VideoService._get_file_duration(video_path)
-            finish_stage("source_seconds")
+            finish_stage("source_fetch_seconds")
             if duration_limit and file_duration and file_duration > duration_limit:
                 mins = duration_limit // 60
                 raise Exception(

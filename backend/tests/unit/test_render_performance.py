@@ -112,12 +112,13 @@ def test_build_ocr_page_png_stacks_three_grayscale_variants():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("workers", [1, 2, 4])
-async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp_path, workers):
+@pytest.mark.parametrize("workers, slow", [(1, False), (2, False), (4, False), (4, True)])
+async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp_path, workers, slow):
     service = build_task_service()
     service.config.clip_render_concurrency = workers
     service.config.temp_dir = str(tmp_path)
     service.task_repo.get_task_by_id = AsyncMock(return_value={"status": "queued"})
+    service.task_repo.load_source_metadata = AsyncMock(return_value={})
     service.task_repo.save_workflow_plan = AsyncMock()
     service.video_service.process_video_complete = AsyncMock(
         return_value={
@@ -145,11 +146,13 @@ async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp
         nonlocal active, peak_active
         if idx == 1:
             if workers == 4:
-                assert active == 0
+                assert active == int(slow)
             second_started.set()
         active += 1
         peak_active = max(peak_active, active)
         # Clip 1 finishes slower than clip 2 to prove commit order stays deterministic.
+        if slow and idx == 0:
+            await asyncio.wait_for(second_started.wait(), timeout=3)
         await asyncio.sleep(0.06 if idx == 0 else 0.01)
         active -= 1
         p = Path(out_dir) / f"clip_{idx + 1}.mp4"
@@ -174,7 +177,7 @@ async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp
 
     await service.process_task(task_id="task-par", url="upload://src.mp4", source_type="upload")
 
-    assert peak_active == min(workers, 3)
+    assert peak_active == (4 if slow else min(workers, 3))
     assert created_filenames == [(i, f"clip_{i}.mp4") for i in range(1, 5 if workers == 4 else 4)]
     timings = json.loads(service.task_repo.update_task_runtime_metadata.await_args.kwargs["stage_timings_json"])
     assert timings["first_saved_seconds"] >= 0
@@ -802,3 +805,41 @@ async def test_upload_normalization_overlaps_with_transcription(monkeypatch, tmp
     )
     assert overlap_seen is True
     assert len(result["segments_to_render"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_single_encoder_checks_cancellation_before_prefetch(tmp_path):
+    from src.repositories.edit_transaction import TaskCancelled
+
+    service = build_task_service()
+    service.config.clip_render_concurrency = 1
+    service.config.temp_dir = str(tmp_path)
+    service.task_repo.get_task_by_id = AsyncMock(return_value={"status": "queued"})
+    service.task_repo.load_source_metadata = AsyncMock(return_value={})
+    service.video_service.process_video_complete = AsyncMock(return_value={
+        "video_path": str(tmp_path / "source.mp4"),
+        "transcript": "hello",
+        "analysis_json": "{}",
+        "segments": [],
+        "segments_to_render": [
+            {"start_time": "00:00", "end_time": "00:10"},
+            {"start_time": "00:10", "end_time": "00:20"},
+        ],
+    })
+    rendered = []
+
+    async def render(_video_path, _segment, index, out_dir, *args, **kwargs):
+        output = Path(out_dir) / f"clip-{index}.mp4"
+        output.write_bytes(b"video")
+        rendered.append(output)
+        return {"path": str(output)}
+
+    async def cancelled():
+        return bool(rendered)
+
+    service.video_service.create_single_clip = render
+    with pytest.raises(TaskCancelled):
+        await service.process_task(task_id="cancelled", url="upload://source.mp4",
+                                   source_type="upload", should_cancel=cancelled)
+    assert len(rendered) == 1
+    assert not rendered[0].exists()

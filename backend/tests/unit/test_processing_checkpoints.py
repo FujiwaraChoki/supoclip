@@ -322,3 +322,22 @@ async def test_final_highlight_plan_needs_only_timing_sidecar(pipeline, monkeypa
     assert paths and not paths[0].exists()
     p.transcription.assert_awaited_once()
     p.analysis.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+async def test_resumed_highlights_keep_words_on_full_media(pipeline, monkeypatch, tmp_path, cached):
+    p = pipeline
+    p.state["fail_sections"] = False
+    first = await p.run()
+    p.state["fail_sections"] = True
+    full = tmp_path / "full.mp4"
+    full.write_bytes(b"video")
+    monkeypatch.setattr(module, "cached_full_media", lambda *_: full if cached else None)
+    monkeypatch.setattr(module, "download_analysis_source", lambda *a, **kw: pytest.fail("fetched audio"))
+    VideoService.download_video.return_value = full
+    result = await p.run()
+    assert result["segments_to_render"] == first["segments_to_render"]
+    assert len(p.state["downloaded_plans"]) == (1 if cached else 2)
+    assert VideoService.download_video.await_count == (0 if cached else 1)
+    assert json.loads(full.with_suffix(".transcript_cache.json").read_text())["words"] == p.words["words"]

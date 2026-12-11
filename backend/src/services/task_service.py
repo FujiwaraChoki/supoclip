@@ -600,7 +600,7 @@ class TaskService(ClipEditingMixin):
                 if created.tzinfo is not None:
                     created = created.astimezone(timezone.utc).replace(tzinfo=None)
                 # Includes earlier attempts on retries, so this is not pure queue time.
-                stage_timings["created_to_start_seconds"] = max(0, (started_at - created).total_seconds())
+                stage_timings["created_to_start_seconds"] = round(max(0, (started_at - created).total_seconds()), 3)
             billing = (
                 await BillingService(self.db, self.config).get_usage_summary(
                     user_id,
@@ -982,9 +982,6 @@ class TaskService(ClipEditingMixin):
                         _fill_render_window()
                         render_task = inflight.pop(i)
                         clip_info = await render_task
-                        # Even a single encoder can start the next clip during
-                        # the current upload without overlapping two encodes.
-                        _fill_render_window()
                     else:
                         clip_info = await _render_segment(i, segment)
 
@@ -999,6 +996,10 @@ class TaskService(ClipEditingMixin):
                     if clip_info is None:
                         failed_positions.append(i + 1)
                         continue
+                    # Refill only after validating the result and cancellation.
+                    # A single encoder can now overlap the upload safely.
+                    if len(pending_segments) > 1:
+                        _fill_render_window()
                     # Take the email still now: once saved, the clip may move to S3/R2.
                     if wants_previews is None:
                         async with session_lock:
