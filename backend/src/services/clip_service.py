@@ -53,6 +53,7 @@ from ..clip_source_map import (
 
 from ..media_storage import MediaStorage
 from ..youtube_source import (
+    SourceCoverageError,
     load_time_map,
     local_ranges_for,
     localize_segment,
@@ -716,6 +717,15 @@ def _stored_caption_override(settings: Optional[Dict[str, Any]], task: Dict[str,
     return override or None
 
 
+def _edit_ranges(video_path: Path, ranges: list) -> list:
+    try:
+        return local_ranges_for(video_path, ranges, strict=True)
+    except SourceCoverageError as exc:
+        raise SourceCoverageError(
+            "Could not retrieve all the footage for this clip. Your clip is unchanged. Please retry in a minute."
+        ) from exc
+
+
 def _local_timeline(video_path: Path, ranges: list, offsets: list[float]) -> tuple[list, list[float]]:
     """``ranges`` (S) in the working file's own time with their E offsets. A section download can split a range
     in pieces; each piece keeps its place on the clip timeline, so the replayed plan stays aligned."""
@@ -723,7 +733,7 @@ def _local_timeline(video_path: Path, ranges: list, offsets: list[float]) -> tup
     local_offsets: list[float] = []
     for (start, end), offset in zip(ranges, offsets):
         cursor = float(offset)
-        for piece_start, piece_end in local_ranges_for(video_path, [(start, end)]):
+        for piece_start, piece_end in _edit_ranges(video_path, [(start, end)]):
             if piece_end - piece_start > MIN_RANGE_SECONDS:
                 local.append((piece_start, piece_end))
                 local_offsets.append(cursor)
@@ -1149,6 +1159,9 @@ class ClipEditingMixin:
             downloaded_path = video_path
             video_path = await self._with_part_words(task_id, video_path)
             time_map = await run_in_thread(load_time_map, video_path)
+            if time_map and source_type == "youtube":
+                # Localization alone would silently drop missing pieces of a cached section.
+                _edit_ranges(video_path, ranges_from_segments(segments))
             render_segments = [
                 localize_segment(segment, time_map) if time_map else segment
                 for segment in segments
@@ -1185,22 +1198,15 @@ class ClipEditingMixin:
             if source_type in {"youtube", "twitch", "kick"}:
                 self._cleanup_source_video(downloaded_path, source_type, source_url)
 
-        rendered_indexes = {int(clip_info.get("clip_id") or 0) - 1 for clip_info in clips_info}
-        missing_required = [
-            segment for index, segment in enumerate(segments)
-            if segment.get("required") and index not in rendered_indexes
-        ]
-        if not clips_info or missing_required:
-            # Replacing the rows with nothing (or a series without a part)
-            # would lose clips the user has.
+        # Render IDs are one-based input positions, even when renders finish out of order.
+        by_position = {int(info.get("clip_id") or 0): info for info in clips_info}
+        if len(clips_info) != len(clips) or set(by_position) != set(range(1, len(clips) + 1)):
             raise ValueError("Could not regenerate the clips. Your existing clips are unchanged.")
 
-        await self.clip_repo.delete_clips_by_task(self.db, task_id)
-
+        # create_clip upserts on (task_id, clip_order). Keep each row and its scheduled posts.
         clip_ids = []
-        for i, clip_info in enumerate(clips_info):
-            index = int(clip_info.get("clip_id") or 0) - 1
-            segment = segments[index] if 0 <= index < len(segments) else {}
+        for i, segment in enumerate(segments):
+            clip_info = by_position[i + 1]
             workflow_fields: Dict[str, Any] = {}
             if "workflow_role" in segment and not segment.get("planned"):
                 workflow_fields = {
@@ -1234,7 +1240,7 @@ class ClipEditingMixin:
                 relevance_score=clip_info.get("relevance_score", 0.5),
                 reasoning=clip_info.get("reasoning")
                 or "Regenerated with updated settings",
-                clip_order=i + 1,
+                clip_order=clips[i].get("clip_order", i + 1),
                 virality_score=clip_info.get("virality_score", 0),
                 hook_score=clip_info.get("hook_score", 0),
                 engagement_score=clip_info.get("engagement_score", 0),
@@ -1243,7 +1249,8 @@ class ClipEditingMixin:
                 hook_type=clip_info.get("hook_type"),
                 hook_title=clip_info.get("hook_title"),
                 **workflow_fields,
-                **({"fx_meta": clip_info["fx_meta"]} if clip_info.get("fx_meta") else {}),
+                **({"fx_meta": clip_info.get("fx_meta") or {}}
+                   if clip_info.get("fx_meta") or clips[i].get("fx_meta") else {}),
             )
             clip_ids.append(clip_id)
 
@@ -1592,7 +1599,7 @@ class ClipEditingMixin:
             transcript_video_path = await self._with_part_words(task_id, transcript_video_path)
             settings = await self._load_task_source_settings(task_id)
             local_ranges = await run_in_thread(
-                local_ranges_for, transcript_video_path, source_ranges
+                _edit_ranges, transcript_video_path, source_ranges
             )
             bounds = source_range_bounds(local_ranges)
             if not bounds:
@@ -2198,6 +2205,13 @@ class ClipEditingMixin:
                     )
                 except ValueError:
                     transcript_video_path = None
+
+        # The cache can hold a different selection from the same recording.
+        if transcript_video_path and transcript_video_path.exists() and source_type in {"youtube", "twitch", "kick"}:
+            try:
+                await run_in_thread(local_ranges_for, transcript_video_path, source_ranges, strict=True)
+            except SourceCoverageError:
+                transcript_video_path = None
 
         downloaded_source: Optional[Path] = None
         if not transcript_video_path or not transcript_video_path.exists():

@@ -265,9 +265,9 @@ class ClipRepository:
                 base_params,
             ),
         ]
-        if fx_meta:
+        if fx_meta is not None:
             statement, params = attempts[0]
-            attempts.insert(0, (_with_fx_meta(statement), {**params, "fx_meta": json.dumps(fx_meta)}))
+            attempts.insert(0, (_with_fx_meta(statement), {**params, "fx_meta": json.dumps(fx_meta) if fx_meta else None}))
         result = await _execute_newest_supported(db, attempts)
         clip_id = result.scalar()
         if not clip_id:
