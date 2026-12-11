@@ -26,15 +26,16 @@ describe("generation progress recovery", () => {
     expect(result.current.reconnecting).toBe(true);
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(refresh).toHaveBeenCalledTimes(2);
-    act(() => { source.onopen?.(); source.emit("clip_ready", { clip: { id: "clip" } }); });
+    await act(async () => { source.onopen?.(); source.emit("clip_ready", { clip: { id: "clip" } }); });
+    expect(refresh).toHaveBeenCalledTimes(3);
     expect(onClip).toHaveBeenCalledWith({ id: "clip" });
     expect(result.current.reconnecting).toBe(false);
     await act(async () => { source.emit("progress", { status: "completed", progress: 100 }); });
-    expect(refresh).toHaveBeenCalledTimes(3);
+    expect(refresh).toHaveBeenCalledTimes(4);
     rerender({ active: false });
     expect(source.close).toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(refresh).toHaveBeenCalledTimes(3);
+    expect(refresh).toHaveBeenCalledTimes(4);
     unmount();
   });
 

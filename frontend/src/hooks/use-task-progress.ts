@@ -29,6 +29,7 @@ export function useTaskProgress<T>({ taskId, active, refresh, onProgress, onClip
     let disposed = false;
     let refreshing = false;
     let sseOpen = false;
+    let disconnected = false;
     let lastActivityAt = Date.now();
 
     const reconcile = async () => {
@@ -44,9 +45,12 @@ export function useTaskProgress<T>({ taskId, active, refresh, onProgress, onClip
       sseOpen = true;
       lastActivityAt = Date.now();
       setReconnecting(false);
+      if (disconnected) void reconcile();
+      disconnected = false;
     };
     source.onerror = () => {
       sseOpen = false;
+      disconnected = true;
       setReconnecting(true);
       void reconcile();
       // Leave the source open so the browser reconnects with its retry policy.
@@ -76,6 +80,7 @@ export function useTaskProgress<T>({ taskId, active, refresh, onProgress, onClip
     });
     source.addEventListener("close", () => {
       sseOpen = false;
+      disconnected = true;
       source.close();
       void reconcile();
     });
