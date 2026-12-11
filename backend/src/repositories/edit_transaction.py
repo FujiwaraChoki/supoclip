@@ -24,6 +24,11 @@ def allow_long_edit(db: AsyncSession) -> None:
         info[_LONG_EDIT] = True
 
 
+def in_edit_transaction(db: AsyncSession) -> bool:
+    """Whether this session holds a task's edit lock in an open transaction."""
+    return bool(db.info.get(_EDIT_TASK))
+
+
 async def commit_unless_editing(db: AsyncSession) -> None:
     """Repositories retain standalone commits, but never release an edit lock."""
     if not db.info.get(_EDIT_TASK):

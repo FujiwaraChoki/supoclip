@@ -1,13 +1,18 @@
 """Durable, task-private results from completed processing stages."""
 
+import asyncio
 import hashlib
 import json
-from typing import Any
+import logging
+from typing import Any, Callable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import lost_connection
 from .edit_transaction import TaskCancelled, commit_unless_editing
+
+logger = logging.getLogger(__name__)
 
 
 def checkpoint_input_key(url: str, source_type: str, processing_mode: str,
@@ -50,6 +55,24 @@ class TaskCheckpointRepository:
         if result.scalar_one_or_none() is None:
             raise TaskCancelled()
         await commit_unless_editing(db)
+
+    async def save_in_own_transaction(self, sessions: Callable[[], AsyncSession], task_id: str,
+                                      input_key: str, patch: dict[str, Any]) -> None:
+        """``save`` on a short session of its own, retried once on a fresh connection.
+
+        Merging the same patch twice leaves the same row, so a retry after a lost commit is safe.
+        """
+        try:
+            async with sessions() as db:
+                await self.save(db, task_id, input_key, patch)
+            return
+        except Exception as exc:
+            if not lost_connection.connection_lost(exc):
+                raise
+            logger.warning("Checkpoint write for task %s lost its connection; retrying once: %r", task_id, exc)
+        await asyncio.sleep(lost_connection.RETRY_DELAY_SECONDS)
+        async with sessions() as db:
+            await self.save(db, task_id, input_key, patch)
 
     @staticmethod
     async def forget_completed_positions(db: AsyncSession, task_id: str) -> None:
