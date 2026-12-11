@@ -39,6 +39,21 @@ describe("generation progress recovery", () => {
     unmount();
   });
 
+  it("queues a fresh snapshot if the reconnect races the disconnect read", async () => {
+    let finish!: () => void;
+    const refresh = vi.fn().mockResolvedValue(true)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const { unmount } = renderHook(() =>
+      useTaskProgress({ taskId: "one", active: true, refresh, onProgress: vi.fn(), onClip: vi.fn() }),
+    );
+    const source = FakeEventSource.instances[0];
+    act(() => { source.onerror?.(); source.onopen?.(); });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(refresh).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
   it("recovers malformed events and never overlaps background requests", async () => {
     let resolve!: () => void;
     const refresh = vi.fn(() => new Promise<void>((done) => { resolve = done; }));

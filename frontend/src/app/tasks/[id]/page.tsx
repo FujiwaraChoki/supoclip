@@ -465,7 +465,9 @@ export default function TaskPage() {
     const visit = playback.current;
     if (!task || !visit || visit.task !== task.id || visit.sent || visit.visible === undefined) return;
     if (!(target instanceof HTMLVideoElement)) return;
-    if (!clips.some((clip) => getClipUrl(clip.video_url, clip.filename) === target.getAttribute("src"))) return;
+    // Hover previews seek with a media fragment. Keep the version query.
+    const src = target.getAttribute("src")?.split("#", 1)[0];
+    if (!clips.some((clip) => getClipUrl(clip.video_url, clip.filename) === src)) return;
     const elapsed = Date.now() - Date.parse(task.created_at);
     if (!Number.isFinite(elapsed) || elapsed < 0) return;
     visit.sent = true;

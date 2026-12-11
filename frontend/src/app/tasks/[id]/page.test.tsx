@@ -574,7 +574,7 @@ describe("task page data loading", () => {
     vi.mocked(trackEvent).mockClear();
     fireEvent.canPlay(video);
     expect(trackEvent).not.toHaveBeenCalled();
-    video.src = getClipUrl(String(output.video_url), String(output.filename));
+    video.src = getClipUrl(String(output.video_url), String(output.filename)) + "#t=0.5";
     fireEvent.canPlay(video);
     fireEvent.canPlay(video);
     expect(trackEvent).toHaveBeenCalledTimes(1);
