@@ -606,6 +606,9 @@ def transcript_source_for(video_id: str, media_path: Path) -> Path:
     """
     if not video_id or not is_youtube_work_path(media_path):
         return media_path
+    original = media_path.with_name("original.m4a")
+    if original.with_suffix(".transcript_cache.json").exists():
+        return original
     directory = cache_dir_for(video_id)
     if not directory.exists():
         return media_path
@@ -784,8 +787,8 @@ def _persist_manifest(video_id: str, directory: Path) -> None:
 def _restore_remote_cache(
     video_id: str, directory: Path, kind: str = "all",
     quality: Optional[str] = None, needed: Iterable[tuple[float, float]] = (),
-) -> None:
-    """Fetch cached files this machine lacks. Called with the cache lock held."""
+) -> Optional[Path]:
+    """Restore selected files under the cache lock and return the audio sidecar base."""
     storage = _storage()
     if storage is None:
         return
@@ -809,6 +812,7 @@ def _restore_remote_cache(
         return
     local = _load_manifest(directory, video_id)
     selected = _merge_manifests(local, remote)
+    audio = directory / selected["audio"] if selected.get("audio") else None
     if kind == "ranges":
         ranges = []
         for item in selected["ranges"]:
@@ -840,6 +844,12 @@ def _restore_remote_cache(
         except Exception as exc:
             logger.warning("Could not restore %s for %s: %s", name, video_id, redact_secrets(str(exc)))
 
+    if kind == "ranges" and audio:
+        # Edits need the words even when no audio media was requested.
+        sidecar = audio.with_suffix(".transcript_cache.json")
+        if not sidecar.exists():
+            missing.append(sidecar.name)
+
     if len(missing) > 1:
         with ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
             list(pool.map(_download_one, missing))
@@ -849,6 +859,7 @@ def _restore_remote_cache(
     merged = _merge_manifests(local, remote, usable=lambda name: (directory / name).is_file())
     if merged != local or not have_manifest:
         _save_manifest(directory, merged)
+    return audio
 
 
 def _pieces(directory: Path, manifest: dict) -> list[CachedPiece]:
@@ -1556,7 +1567,7 @@ def materialize_clip_source(
                 outcome="cache_hit", nbytes=0, task_id=task_id,
             )
             return full
-        _restore_remote_cache(video_id, directory, "ranges", None, needed)
+        cached_audio = _restore_remote_cache(video_id, directory, "ranges", None, needed)
         manifest = _load_manifest(directory, video_id)
         pieces = _pieces(directory, manifest)
         gaps = missing_intervals([(piece.start, piece.end) for piece in pieces], needed)
@@ -1622,9 +1633,13 @@ def materialize_clip_source(
     work = _work_dir(video_id, task_id)
     render_path = work / "render.mp4"
     time_map = assemble_timeline(deduped, render_path)
-    source_audio = audio_path or _audio_path(directory, _load_manifest(directory, video_id))
+    source_audio = audio_path or cached_audio or _audio_path(directory, _load_manifest(directory, video_id))
     if source_audio:
-        copy_transcript_sidecar(source_audio, render_path, time_map)
+        # Keep the original words for canonical backup, including a retry
+        # whose temporary checkpoint sidecar disappears after assembly.
+        original = work / "original.m4a"
+        copy_transcript_sidecar(source_audio, original)
+        copy_transcript_sidecar(original, render_path, time_map)
     return render_path
 
 

@@ -175,3 +175,51 @@ def test_restore_only_requested_sections_across_stages(machines):
     assert (directory / two).read_bytes() == b"second section"
     source._restore_remote_cache(VIDEO_ID, directory, "ranges", needed=[(1, 2)])
     assert (directory / one).read_bytes() == b"first section"
+
+
+@pytest.mark.parametrize("canonical_only", [False, True])
+def test_section_edit_on_another_worker_shifts_words_without_audio(machines, monkeypatch, canonical_only):
+    _, first, second, use = machines
+    directory = use(first)
+    cache_range(directory, 600, 630, b"section")
+    audio = directory / "audio.m4a"
+    audio.write_bytes(b"audio")
+    words = {"words": [
+        {"text": "opening", "start": 1000, "end": 1500},
+        {"text": "selected", "start": 601000, "end": 601500},
+    ]}
+    sidecar = audio.with_suffix(".transcript_cache.json")
+    sidecar.write_text(json.dumps(words))
+    if canonical_only:
+        first[0].save_youtube_metadata(VIDEO_ID, audio)
+    else:
+        manifest = source._load_manifest(directory, VIDEO_ID)
+        manifest["audio"] = audio.name
+        source._save_manifest(directory, manifest)
+        source._persist_named(VIDEO_ID, audio)
+        source._persist_named(VIDEO_ID, sidecar)
+        source._persist_manifest(VIDEO_ID, directory)
+
+    other = use(second)
+    config = second[0].config
+    config.youtube_section_padding_seconds = 0
+    monkeypatch.setattr(source, "get_config", lambda: config)
+
+    def assemble(slices, dest):
+        dest.write_bytes(b"render")
+        timeline = source.build_time_map([(start, end) for _, start, end in slices])
+        source.save_time_map(dest, timeline)
+        return timeline
+
+    monkeypatch.setattr(source, "assemble_timeline", assemble)
+    render = source.materialize_clip_source(
+        "https://example.com/video", VIDEO_ID,
+        [{"start_time": 600, "end_time": 630}], duration=700,
+    )
+    second[0].restore_youtube_metadata(VIDEO_ID, render)
+    assert not (other / audio.name).exists()
+    assert json.loads(render.with_suffix(".transcript_cache.json").read_text())["words"] == [
+        {"text": "selected", "start": 1000, "end": 1500}
+    ]
+    original = source.transcript_source_for(VIDEO_ID, render)
+    assert json.loads(original.with_suffix(".transcript_cache.json").read_text()) == words
