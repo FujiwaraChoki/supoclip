@@ -184,7 +184,7 @@ export function ClippingIncomeCalculator() {
               mode === "whop" ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            Whop / Content Rewards
+            Content Rewards
           </button>
           <button
             type="button"
