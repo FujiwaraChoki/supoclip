@@ -1,8 +1,5 @@
 "use client";
 
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { cancellationReasonLimit } from "@/lib/cancellation-feedback";
-
 import { useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -46,11 +43,13 @@ import {
 } from "@/lib/queries/settings-preferences";
 import { startUpgrade } from "@/lib/start-upgrade";
 import { CreatorCodeField } from "@/components/billing/creator-code-field";
+import { CancelSubscriptionDialog } from "@/components/billing/cancel-subscription-dialog";
+import { pickCancellationOffer } from "@/lib/cancellation-feedback";
 import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
 import { toast } from "sonner";
 import { track } from "@/lib/datafast";
 import Link from "next/link";
-import { AlertCircle, Bot, Check, ChevronRight, Clock, CreditCard, Info, Languages, Loader2, Mail, Megaphone, Share2, Sparkles, Type, Users } from "lucide-react";
+import { AlertCircle, Bot, Check, ChevronRight, Clock, CreditCard, Info, Languages, Loader2, Mail, Megaphone, Share2, Type, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_SITE_URL, GITHUB_URL } from "@/lib/site";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
@@ -238,32 +237,6 @@ export default function SettingsPage() {
   };
 
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  const [cancelFailed, setCancelFailed] = useState(false);
-
-  const cancelRenewal = async () => {
-    if (!reason.trim() || isBillingActionLoading) return;
-    setIsBillingActionLoading(true);
-    setCancelFailed(false);
-    try {
-      const response = await fetch("/api/billing/cancel", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: reason.trim() }),
-      });
-      if (!response.ok) throw new Error();
-      setCanCancelTransfer(false);
-      setCancelOpen(false);
-      setReason("");
-      setError(null);
-      void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
-      toast.success(t("plan.transferCancelSuccess"));
-    } catch {
-      setCancelFailed(true);
-    } finally {
-      setIsBillingActionLoading(false);
-    }
-  };
 
   const savePreferences = useMutation({
     mutationFn: async (preferences: UserPreferences) => {
@@ -343,41 +316,19 @@ export default function SettingsPage() {
     billingSummary.billing_interval === "month" &&
     !billingSummary.cancel_at;
 
-  const offerInterval = billingSummary?.billing_interval;
-  const annualSavings = currentPaidPlan && canSwitchToYearly
-    ? Number(annualFullPrice(currentPaidPlan)) - Number(currentPaidPlan.priceAnnual)
-    : 0;
-  const nextPlan = upgradeState?.nextPlan;
-  const eligibleForOffer = billingSummary?.subscription_provider === "stripe" &&
-    billingSummary.subscription_status === "active" && !billingSummary.cancel_at &&
-    !isTeamWorkspace && !paymentNeedsUpdate && !canCancelTransfer;
-  const offer = eligibleForOffer && currentPaidPlan && offerInterval
-    ? nextPlan && (usagePct >= 80 || !(annualSavings > 0))
-      ? {
-          plan: nextPlan.id,
-          interval: offerInterval,
-          title: t("plan.creatorCapacity", {
-            plan: plans.planName(nextPlan.id),
-            minutes: plans.formatMinutes(nextPlan.minuteLimit),
-          }),
-          detail: t(offerInterval === "year" ? "plan.offerAnnual" : "plan.offerMonthly", {
-            price: planPrice(nextPlan, offerInterval),
-          }) + " · " + nextPlan.resolution,
-        }
-      : annualSavings >= 0.01
-        ? {
-            plan: currentPaidPlan.id,
-            interval: "year" as const,
-            title: t("plan.saveAnnual", {
-              amount: annualSavings.toFixed(2),
-              plan: plans.planName(currentPaidPlan.id),
-            }),
-            detail: t("plan.switchYearlyDescription", {
-              price: currentPaidPlan.priceAnnual,
-              monthly: annualMonthlyEquivalent(currentPaidPlan),
-            }),
-          }
-        : null
+  const offer = pickCancellationOffer({
+    eligible: billingSummary?.subscription_provider === "stripe" &&
+      billingSummary.subscription_status === "active" && !billingSummary.cancel_at &&
+      !isTeamWorkspace && !paymentNeedsUpdate && !canCancelTransfer,
+    currentPlan: currentPaidPlan,
+    nextPlan: upgradeState?.nextPlan,
+    interval: billingSummary?.billing_interval,
+    usagePct,
+  });
+  // The summary's period end is the paid period only for active monthly plans;
+  // yearly plans report the current month of minutes there.
+  const accessUntil = billingSummary?.subscription_status === "active" && billingSummary.billing_interval === "month"
+    ? billingSummary.period_end ?? null
     : null;
 
   return (
@@ -781,61 +732,23 @@ export default function SettingsPage() {
           </div>
         </Section>
 
-        <Dialog open={cancelOpen} onOpenChange={(open) => {
-          if (isBillingActionLoading) return;
-          setCancelOpen(open);
-          setCancelFailed(false);
-          setReason("");
-        }}>
-          <DialogContent className="max-h-[90dvh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>{t("plan.transferCancel")}</DialogTitle>
-              <DialogDescription>{t("plan.transferCancelConfirm")}</DialogDescription>
-            </DialogHeader>
-            {offer && (
-              <aside className="rounded-xl border border-emerald-600/25 bg-emerald-500/5 p-4">
-                <div className="flex gap-3">
-                  <Sparkles aria-hidden className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <div>
-                    <p className="text-sm font-semibold">{offer.title}</p>
-                    <p className="mt-1 text-sm text-muted-foreground">{offer.detail}</p>
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="mt-3"
-                      disabled={isBillingActionLoading}
-                      onClick={() => handlePlanChange(offer.plan, offer.interval)}
-                    >
-                      {t("plan.reviewStripe")} <ChevronRight aria-hidden className="size-4" />
-                    </Button>
-                  </div>
-                </div>
-              </aside>
-            )}
-            <form className="space-y-4" onSubmit={(event) => {
-              event.preventDefault();
-              void cancelRenewal();
-            }}>
-              <label className="block text-sm font-medium">
-                {t("plan.cancelReason")}
-                <textarea
-                  className="mt-2 block w-full rounded-lg border bg-background p-3 font-normal"
-                  rows={4}
-                  required
-                  maxLength={cancellationReasonLimit}
-                  value={reason}
-                  disabled={isBillingActionLoading}
-                  onChange={(event) => setReason(event.target.value)}
-                  data-ph-no-capture
-                />
-              </label>
-              {cancelFailed && <p role="alert" className="text-sm text-destructive">{t("plan.actionFailed")}</p>}
-              <Button type="submit" variant="destructive" disabled={isBillingActionLoading || !reason.trim()}>
-                {isBillingActionLoading ? t("plan.loading") : t("plan.transferCancel")}
-              </Button>
-            </form>
-          </DialogContent>
-        </Dialog>
+        {billingSummary && (
+          <CancelSubscriptionDialog
+            open={cancelOpen}
+            onOpenChange={setCancelOpen}
+            plan={billingSummary.plan}
+            accessUntil={accessUntil}
+            billingInterval={billingSummary.billing_interval}
+            offer={offer}
+            onReviewOffer={handlePlanChange}
+            busy={isBillingActionLoading}
+            onCancelled={() => {
+              setCanCancelTransfer(false);
+              setError(null);
+              void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
+            }}
+          />
+        )}
 
         <DeleteAccountSection
           email={session.user.email}
