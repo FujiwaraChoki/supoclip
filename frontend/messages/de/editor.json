@@ -182,6 +182,13 @@
     "summaryOne": "{count} Segment · {duration}",
     "summaryOther": "{count} Segmente · {duration}",
     "zoom": "Timeline-Zoom",
+    "mark": "Bereich markieren",
+    "clearRange": "Markierung aufheben",
+    "rangeHint": "Bewege den Abspielkopf, um einen Bereich auszuwählen.",
+    "removeRange": "Bereich entfernen",
+    "keepRange": "Nur Bereich behalten",
+    "tooShort": "Jedes verbleibende Segment muss mindestens 0,04 Sekunden lang sein. Passe die Auswahl an.",
+    "tooMany": "Diese Änderung würde die Grenze von 100 Segmenten überschreiten.",
     "split": "An Abspielposition teilen",
     "trim": "Schnittbereich",
     "playhead": "Abspielposition",
@@ -324,6 +331,8 @@
     "saveBeforeLeave": "Dein Entwurf konnte nicht gespeichert werden. Klicke erneut auf Zurück, um trotzdem zu verlassen."
   },
   "shortcuts": {
+    "cuts": "Vorheriger / nächster Schnitt",
+    "bounds": "Anfang / Ende des Schnitts",
     "playPause": "Wiedergabe / Pause",
     "frames": "Vorheriges / nächstes Bild",
     "jump": "Eine Sekunde springen",

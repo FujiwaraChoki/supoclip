@@ -45,8 +45,11 @@ import {
 import { downloadBlob } from "@/lib/clip-actions";
 import {
   clamp,
+  editDuration,
+  locate,
   outputTime,
   remapCaptionTransforms,
+  trimSegment,
   splitSegment,
   timecode,
   type CaptionStyle,
@@ -84,6 +87,10 @@ export const SHORTCUTS: [string[], string][] = [
   [["space"], "shortcuts.playPause"],
   [["←", "→"], "shortcuts.frames"],
   [["shift", "←", "→"], "shortcuts.jump"],
+  [["↑", "↓"], "shortcuts.cuts"],
+  [["Home", "End"], "shortcuts.bounds"],
+  [["M"], "timeline.mark"],
+  [["Esc"], "timeline.clearRange"],
   [["I"], "shortcuts.setIn"],
   [["O"], "shortcuts.setOut"],
   [["S"], "shortcuts.split"],
@@ -96,8 +103,8 @@ export const SHORTCUTS: [string[], string][] = [
 
 // Widgets that own these keys natively; the editor shortcuts must not steal them.
 const WIDGET_KEYS: Record<string, string[]> = {
-  "[role=tab],[role=radio]": ["arrowleft", "arrowright", " "],
-  "[role=slider],[role=listbox],[role=combobox]": ["arrowleft", "arrowright"],
+  "[role=tab],[role=radio]": ["arrowleft", "arrowright", "arrowup", "arrowdown", "home", "end", " "],
+  "[role=slider],[role=listbox],[role=combobox]": ["arrowleft", "arrowright", "arrowup", "arrowdown", "home", "end"],
   "[role=switch],[role=checkbox]": [" "],
 };
 
@@ -153,10 +160,12 @@ export function EditorWorkspace({
     asset = editor.asset;
   const [tab, setTab] = useState<InspectorTab>("captions"),
     [segmentIndex, setSegmentIndex] = useState(0),
-    [time, setTime] = useState(0);
+    [sourceTime, setTime] = useState(0);
   // Paint timeline typing immediately without adding a history/save entry per key.
   const [timelineTextDraft, setTimelineTextDraft] = useState<TextDraft>();
   const [seekRequest, setSeekRequest] = useState({ time: 0, nonce: 0 });
+  const [mark, setMark] = useState<number | null>(null);
+  useEffect(() => setMark(null), [doc?.segments]);
   const [exportOpen, setExportOpen] = useState(false),
     [helpOpen, setHelpOpen] = useState(false),
     [restoreOpen, setRestoreOpen] = useState(false),
@@ -198,6 +207,9 @@ export function EditorWorkspace({
     if (pauseRef.current) pauseRef.current();
     else videoRef.current?.pause();
   }, []);
+  const segment = doc?.segments[index];
+  const time = segment ? clamp(sourceTime, segment.start, segment.end) : 0;
+  const playhead = doc ? outputTime(doc, index, time) : 0;
   const seek = useCallback((value: number) => {
     setTime(value);
     setSeekRequest({ time: value, nonce: Date.now() });
@@ -216,17 +228,62 @@ export function EditorWorkspace({
   useEffect(() => {
     backWarnedRef.current = false;
   }, [doc, editor.status]);
-  // Jump to a source time from B-roll, playing it in the segment that contains it.
+  const navigate = useCallback((command: number | "home" | "end" | "arrowup" | "arrowdown") => {
+    if (!doc?.segments[index]) return;
+    pausePreview();
+    const video = videoRef.current;
+    const source = video?.currentTime ?? time;
+    let at: number;
+    if (typeof command === "number") {
+      at = outputTime(doc, index, source) + command;
+    } else if (command === "arrowup") {
+      // Up goes to this segment's start, then to the previous cut.
+      const atStart = source <= doc.segments[index].start + 1e-5;
+      const previous = atStart && index > 0 ? index - 1 : index;
+      at = outputTime(doc, previous, doc.segments[previous].start);
+    } else if (command === "arrowdown") {
+      at = outputTime(doc, index, doc.segments[index].end);
+    } else {
+      at = command === "home" ? 0 : editDuration(doc);
+    }
+    const target = locate(doc, at);
+    setSegmentIndex(target.index);
+    seek(target.source);
+  }, [doc, index, pausePreview, seek, time]);
+  const toggleMark = useCallback(() => {
+    if (mark !== null) {
+      setMark(null);
+      return;
+    }
+    if (!doc?.segments[index]) return;
+    pausePreview();
+    const video = videoRef.current;
+    const at = video?.currentTime ?? time;
+    setTime(at);
+    setMark(outputTime(doc, index, at));
+  }, [doc, index, mark, pausePreview, time]);
+  // Prefer the current occurrence of repeated footage. A trimmed word or
+  // cutaway may only have a later portion left in the edit.
   const seekSource = useCallback(
-    (value: number) => {
-      if (doc && !(doc.segments[index]?.start <= value && value < doc.segments[index]?.end)) {
-        const containing = doc.segments.findIndex((s) => s.start <= value && value < s.end);
-        if (containing >= 0) setSegmentIndex(containing);
-      }
-      seek(value);
+    (value: number, end = value + 0.001) => {
+      if (!doc?.segments[index]) return;
+      const overlaps = (s: typeof doc.segments[number]) => s.start < end && value < s.end;
+      const target = overlaps(doc.segments[index]) ? index : doc.segments.findIndex(overlaps);
+      if (target < 0) return;
+      setSegmentIndex(target);
+      seek(Math.max(doc.segments[target].start, value));
     },
     [doc, index, seek],
   );
+  const split = useCallback(() => {
+    if (!doc) return;
+    const at = videoRef.current?.currentTime ?? time;
+    const next = splitSegment(doc, index, at);
+    if (next === doc) return;
+    editor.update(current => ({ ...current, segments: next.segments }));
+    setSegmentIndex(index + 1);
+    setTime(at);
+  }, [doc, editor, index, time]);
   const selectBroll = useCallback((id: string | null) => {
     setBrollId(id);
     if (id) {
@@ -491,6 +548,7 @@ export function EditorWorkspace({
     const handle = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const key = event.key.toLowerCase();
+      if (event.defaultPrevented || event.isComposing || event.altKey) return;
       const modalOpen =
         helpOpen ||
         exportOpen ||
@@ -543,46 +601,25 @@ export function EditorWorkspace({
       }
       if (key === "arrowleft" || key === "arrowright") {
         event.preventDefault();
-        pausePreview();
-        const step = (key === "arrowleft" ? -1 : 1) * (event.shiftKey ? 1 : 1 / Math.max(1, asset.fps));
-        const next = time + step;
-        if (next < segment.start && index > 0) {
-          const prevSeg = doc.segments[index - 1];
-          setSegmentIndex(index - 1);
-          seek(clamp(prevSeg.end + (next - segment.start), prevSeg.start, prevSeg.end));
-        } else if (next > segment.end && index + 1 < doc.segments.length) {
-          const nextSeg = doc.segments[index + 1];
-          setSegmentIndex(index + 1);
-          seek(clamp(nextSeg.start + (next - segment.end), nextSeg.start, nextSeg.end));
-        } else {
-          seek(clamp(next, segment.start, segment.end));
-        }
+        navigate((key === "arrowleft" ? -1 : 1) * (event.shiftKey ? 1 : 1 / Math.max(1, asset.fps)));
       }
-      if (key === "i") {
+      if (key === "home" || key === "end" || key === "arrowup" || key === "arrowdown") {
         event.preventDefault();
-        editor.update((d) => ({
-          ...d,
-          segments: d.segments.map((s, i) =>
-            i === index
-              ? { ...s, start: clamp(time, 0, Math.max(0, s.end - 0.04)) }
-              : s,
-          ),
-        }));
+        navigate(key);
       }
-      if (key === "o") {
+      if (key === "m" && !event.repeat) {
         event.preventDefault();
-        editor.update((d) => ({
-          ...d,
-          segments: d.segments.map((s, i) =>
-            i === index
-              ? { ...s, end: clamp(time, Math.min(asset.duration, s.start + 0.04), asset.duration) }
-              : s,
-          ),
-        }));
+        toggleMark();
+      }
+      if (key === "escape") setMark(null);
+      if (key === "i" || key === "o") {
+        event.preventDefault();
+        const at = videoRef.current?.currentTime ?? time;
+        editor.update(d => trimSegment(d, segment.id, key === "i" ? "start" : "end", at, asset.duration));
       }
       if (key === "s") {
         event.preventDefault();
-        editor.update((d) => splitSegment(d, index, time));
+        split();
       }
       if ((key === "delete" || key === "backspace") && brollId) {
         event.preventDefault();
@@ -606,9 +643,10 @@ export function EditorWorkspace({
     editor,
     index,
     time,
-    seek,
-    pausePreview,
     clipsOpen,
+    navigate,
+    split,
+    toggleMark,
     helpOpen,
     exportOpen,
     restoreOpen,
@@ -934,6 +972,7 @@ export function EditorWorkspace({
                 time={time}
                 onTime={setTime}
                 seekRequest={seekRequest}
+                navigate={navigate}
                 textDraft={timelineTextDraft}
                 tab={tab}
                 update={editor.update}
@@ -964,7 +1003,7 @@ export function EditorWorkspace({
                 fxCueId={fxCueId}
                 selectFxCue={selectFxCue}
                 time={time}
-                editTime={outputTime(doc, Math.min(index, doc.segments.length - 1), time)}
+                editTime={playhead}
                 seek={seekSource}
                 update={editor.update}
                 applyAll={applyAll}
@@ -1029,7 +1068,9 @@ export function EditorWorkspace({
             update={editor.update}
             brollId={brollId}
             selectBroll={selectBroll}
-            seekBroll={seekSource}
+            split={split}
+            mark={mark}
+            toggleMark={toggleMark}
             addBroll={() => setTab("broll")}
             fxCueId={fxCueId}
             selectFxCue={selectFxCue}
@@ -1051,7 +1092,7 @@ export function EditorWorkspace({
         />
       )}
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{t("workspace.shortcuts")}</DialogTitle>
             <DialogDescription>
