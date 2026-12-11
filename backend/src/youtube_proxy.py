@@ -184,22 +184,33 @@ def _proxy_client(options: dict):
 class ByteBudget:
     """Shared byte counter for one job (audio, sections, and fallbacks)."""
 
-    def __init__(self, limit: int):
+    def __init__(self, limit: int, *, job: Optional["ByteBudget"] = None):
+        self._job = job
         self.limit = max(0, int(limit))
         self.total = 0
-        self._lock = threading.Lock()
+        self._lock = job._lock if job else threading.Lock()
+        self.format_lock = job.format_lock if job else threading.Lock()
         # Recovery belongs to this job, never to the process-wide configuration.
-        self._proxy_routes: dict[tuple[Optional[str], str], tuple[str, str]] = {}
+        self._proxy_routes: dict[tuple[Optional[str], str], tuple[str, str]] = (
+            job._proxy_routes if job else {}
+        )
+
+    def transfer(self) -> "ByteBudget":
+        """Isolate progress deltas for one downloader while enforcing the job limit."""
+        return ByteBudget(self.limit, job=self._job or self)
 
     def add(self, nbytes: int) -> None:
         if nbytes <= 0:
             return
         with self._lock:
             self.total += int(nbytes)
-            if self.limit and self.total > self.limit:
+            if self._job is not None:
+                self._job.total += int(nbytes)
+            total = (self._job or self).total
+            if self.limit and total > self.limit:
                 raise DownloadBudgetExceeded(
                     f"YouTube download exceeded the {self.limit} byte job limit "
-                    f"({self.total} bytes)"
+                    f"({total} bytes)"
                 )
 
     def snapshot(self) -> int:
@@ -216,11 +227,14 @@ class ByteBudget:
             self._proxy_routes[(task_id, video_id)] = (country, session)
 
     def rotate_proxy_session(self, task_id: Optional[str], video_id: str,
-                             country: str, session: str) -> None:
+                             country: str, session: str, previous: str) -> str:
         with self._lock:
             route = self._proxy_routes.get((task_id, video_id))
+            if route and route[1] != previous:
+                return route[1]
             kept_country = route[0] if route is not None else country
             self._proxy_routes[(task_id, video_id)] = (kept_country, session)
+            return session
 
 
 def proxy_configured(config=None) -> bool:
@@ -571,8 +585,9 @@ def _with_proxy_retry(operation: Callable, *, task_id: Optional[str], video_id: 
                 # Bot-check errors happen during metadata extraction on a flagged
                 # residential exit IP; rotate session and preserve download time.
                 retry_deadline = overall_deadline
-                session = secrets.token_hex(12)
-                budget.rotate_proxy_session(task_id, video_id, country, session)
+                session = budget.rotate_proxy_session(
+                    task_id, video_id, country, secrets.token_hex(12), session
+                )
                 report_download_recovery(DownloadRecovery.CONNECTION)
                 logger.info(
                     "youtube_proxy_retry attempt=%s video_id=%s task_id=%s error=%s",
@@ -1771,36 +1786,39 @@ def _download_section_attempt(
     work = dest.parent / f".parts-{dest.stem}"
     cache_key = (url, options.get("proxy") or "", bool(live))
     try:
-        cached = (
-            section_cache.get(cache_key)
-            if section_cache is not None and not live
-            else None
-        )
-        if cached is not None:
-            duration, video_fmt, audio_fmt = cached
-        else:
-            info = _live_info(url, options)
-            if is_live_info(info) and dvr_formats(info):
-                return _download_live_section(
-                    info, url, video_id, start, end, dest, work, options, counter, before, task_id,
-                )
-            formats = info.get("formats") or []
-            source_language = _video_language(info)
-            original_audio = _original_audio_resolution(formats, source_language)
-            video_fmt = pick_video_format(formats)
-            audio_fmt = pick_audio_format(
-                formats,
-                modest=False,
-                source_language=source_language,
-                original_audio=original_audio,
+        # Only resolve signed formats once per route. The media transfers
+        # below remain independent and use separate temporary files.
+        with counter.format_lock:
+            cached = (
+                section_cache.get(cache_key)
+                if section_cache is not None and not live
+                else None
             )
-            if not video_fmt or not audio_fmt:
-                raise PartialDownloadUnavailable("No capped video or audio format is available")
-            duration = info.get("duration") or 0
-            video_fmt = expand_hls_format(video_fmt, options, counter, duration)
-            audio_fmt = expand_hls_format(audio_fmt, options, counter, duration)
-            if section_cache is not None and not live and not is_live_info(info):
-                section_cache[cache_key] = (duration, video_fmt, audio_fmt)
+            if cached is not None:
+                duration, video_fmt, audio_fmt = cached
+            else:
+                info = _live_info(url, options)
+                if is_live_info(info) and dvr_formats(info):
+                    return _download_live_section(
+                        info, url, video_id, start, end, dest, work, options, counter, before, task_id,
+                    )
+                formats = info.get("formats") or []
+                source_language = _video_language(info)
+                original_audio = _original_audio_resolution(formats, source_language)
+                video_fmt = pick_video_format(formats)
+                audio_fmt = pick_audio_format(
+                    formats,
+                    modest=False,
+                    source_language=source_language,
+                    original_audio=original_audio,
+                )
+                if not video_fmt or not audio_fmt:
+                    raise PartialDownloadUnavailable("No capped video or audio format is available")
+                duration = info.get("duration") or 0
+                video_fmt = expand_hls_format(video_fmt, options, counter, duration)
+                audio_fmt = expand_hls_format(audio_fmt, options, counter, duration)
+                if section_cache is not None and not live and not is_live_info(info):
+                    section_cache[cache_key] = (duration, video_fmt, audio_fmt)
         window_end = min(end, float(duration)) if duration else end
         video_window = select_window(video_fmt, start, window_end)
         audio_window = select_window(audio_fmt, start, window_end)
@@ -1851,7 +1869,8 @@ def _download_section_attempt(
         return dest, media_start, media_end
     except Exception as exc:
         if section_cache is not None:
-            section_cache.pop(cache_key, None)
+            with counter.format_lock:
+                section_cache.pop(cache_key, None)
         log_youtube_attempt(
             provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
             video_id=video_id,

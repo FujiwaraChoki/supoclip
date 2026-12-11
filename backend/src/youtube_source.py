@@ -1500,6 +1500,7 @@ def _cache_section_gap(
         if (media_start > start + COVERAGE_TOLERANCE_SECONDS
                 or media_end < window_end - COVERAGE_TOLERANCE_SECONDS):
             raise YouTubeDownloadError(f"Downloaded section does not cover {start:.2f}-{window_end:.2f}s")
+        _persist_named(video_id, target)
         with publish_lock:
             manifest["ranges"] = [
                 item for item in manifest["ranges"] if item.get("file") != target.name
@@ -1508,7 +1509,6 @@ def _cache_section_gap(
                 "start": media_start, "end": media_end, "file": target.name, "bytes": target.stat().st_size,
             })
             _save_manifest(directory, manifest)
-            _persist_named(video_id, target)
             _persist_manifest(video_id, directory)
         # The last complete media fragment may extend beyond the requested window.
         start = media_end
@@ -1569,19 +1569,19 @@ def materialize_clip_source(
         publish_lock = threading.Lock()
         stopped = threading.Event()
         remaining = iter(gaps)
+        queue_lock = threading.Lock()
+        section_cache: dict = {}
 
         def fill_gaps() -> None:
-            # Each lane owns its signed format URLs. ByteBudget synchronizes
-            # accounting and proxy recovery across both lanes.
-            section_cache: dict = {}
+            lane_budget = counter.transfer() if len(gaps) > 1 and not live else counter
             while not stopped.is_set():
-                with publish_lock:
+                with queue_lock:
                     gap = next(remaining, None)
                 if gap is None:
                     return
                 try:
                     _cache_section_gap(
-                        url, video_id, *gap, directory, manifest, task_id, counter, live,
+                        url, video_id, *gap, directory, manifest, task_id, lane_budget, live,
                         section_cache=section_cache, publish_lock=publish_lock, stopped=stopped,
                     )
                 except Exception:
