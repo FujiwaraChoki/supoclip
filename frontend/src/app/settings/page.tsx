@@ -50,7 +50,7 @@ import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
 import { toast } from "sonner";
 import { track } from "@/lib/datafast";
 import Link from "next/link";
-import { AlertCircle, Bot, Check, ChevronRight, Clock, CreditCard, Info, Languages, Loader2, Mail, Megaphone, Share2, Type, Users } from "lucide-react";
+import { AlertCircle, Bot, Check, ChevronRight, Clock, CreditCard, Info, Languages, Loader2, Mail, Megaphone, Share2, Sparkles, Type, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_SITE_URL, GITHUB_URL } from "@/lib/site";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
@@ -342,6 +342,43 @@ export default function SettingsPage() {
     billingSummary?.subscription_provider === "stripe" &&
     billingSummary.billing_interval === "month" &&
     !billingSummary.cancel_at;
+
+  const offerInterval = billingSummary?.billing_interval;
+  const annualSavings = currentPaidPlan && canSwitchToYearly
+    ? Number(annualFullPrice(currentPaidPlan)) - Number(currentPaidPlan.priceAnnual)
+    : 0;
+  const nextPlan = upgradeState?.nextPlan;
+  const eligibleForOffer = billingSummary?.subscription_provider === "stripe" &&
+    billingSummary.subscription_status === "active" && !billingSummary.cancel_at &&
+    !isTeamWorkspace && !paymentNeedsUpdate && !canCancelTransfer;
+  const offer = eligibleForOffer && currentPaidPlan && offerInterval
+    ? nextPlan && (usagePct >= 80 || !(annualSavings > 0))
+      ? {
+          plan: nextPlan.id,
+          interval: offerInterval,
+          title: t("plan.creatorCapacity", {
+            plan: plans.planName(nextPlan.id),
+            minutes: plans.formatMinutes(nextPlan.minuteLimit),
+          }),
+          detail: t(offerInterval === "year" ? "plan.offerAnnual" : "plan.offerMonthly", {
+            price: planPrice(nextPlan, offerInterval),
+          }) + " · " + nextPlan.resolution,
+        }
+      : annualSavings >= 0.01
+        ? {
+            plan: currentPaidPlan.id,
+            interval: "year" as const,
+            title: t("plan.saveAnnual", {
+              amount: annualSavings.toFixed(2),
+              plan: plans.planName(currentPaidPlan.id),
+            }),
+            detail: t("plan.switchYearlyDescription", {
+              price: currentPaidPlan.priceAnnual,
+              monthly: annualMonthlyEquivalent(currentPaidPlan),
+            }),
+          }
+        : null
+    : null;
 
   return (
     <main className={cn("mx-auto w-full max-w-3xl px-4 pt-8 sm:px-8 md:pt-10", showSaveBar ? "pb-32" : "pb-16")}>
@@ -750,11 +787,31 @@ export default function SettingsPage() {
           setCancelFailed(false);
           setReason("");
         }}>
-          <DialogContent>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{t("plan.transferCancel")}</DialogTitle>
               <DialogDescription>{t("plan.transferCancelConfirm")}</DialogDescription>
             </DialogHeader>
+            {offer && (
+              <aside className="rounded-xl border border-emerald-600/25 bg-emerald-500/5 p-4">
+                <div className="flex gap-3">
+                  <Sparkles aria-hidden className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <div>
+                    <p className="text-sm font-semibold">{offer.title}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{offer.detail}</p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="mt-3"
+                      disabled={isBillingActionLoading}
+                      onClick={() => handlePlanChange(offer.plan, offer.interval)}
+                    >
+                      {t("plan.reviewStripe")} <ChevronRight aria-hidden className="size-4" />
+                    </Button>
+                  </div>
+                </div>
+              </aside>
+            )}
             <form className="space-y-4" onSubmit={(event) => {
               event.preventDefault();
               void cancelRenewal();

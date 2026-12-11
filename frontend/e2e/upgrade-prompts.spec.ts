@@ -213,3 +213,42 @@ test("personal cancellation requires a written reason and keeps it on retry", as
   await expect(dialog).toBeHidden();
   expect(reasons).toEqual(["My project is complete.", "My project is complete."]);
 });
+
+for (const [name, billing, plan, interval] of [
+  ["annual savings", summary, "pro", "year"],
+  ["more capacity", proAtLimit, "scale", "month"],
+  ["yearly capacity", { ...summary, billing_interval: "year" }, "scale", "year"],
+  ["Creator savings", { ...summary, plan: "scale" }, "scale", "year"],
+] as const) {
+  test(`cancellation offers ${name} for review without submitting feedback`, async ({ page }, testInfo) => {
+    await mockApp(page, billing);
+    let cancellations = 0;
+    await page.route("**/api/billing/cancel", (route) => {
+      cancellations++;
+      return route.fulfill({ json: {} });
+    });
+    await page.route("**/api/billing/checkout", (route) =>
+      route.fulfill({ json: { url: "https://example.com/review" } }));
+    await page.route("https://example.com/review", (route) => route.fulfill({ body: "Review" }));
+    await page.goto("/settings#plan");
+    await page.getByRole("button", { name: "Cancel subscription" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText(plan === billing.plan ? /Save \$/ : /Creator includes/)).toBeVisible();
+    await expect(dialog.getByText(interval === "year" ? /\/yr/ : /\/mo/)).toBeVisible();
+    await dialog.screenshot({ path: testInfo.outputPath("offer.png") });
+    const checkout = page.waitForRequest("**/api/billing/checkout");
+    await dialog.getByRole("button", { name: "Review in Stripe" }).click();
+    expect((await checkout).postDataJSON()).toEqual({ plan, interval });
+    await page.waitForURL("https://example.com/review");
+    expect(cancellations).toBe(0);
+  });
+}
+
+test("annual Creator subscribers can cancel without an irrelevant offer", async ({ page }) => {
+  await mockApp(page, { ...summary, plan: "scale", billing_interval: "year" });
+  await page.goto("/settings#plan");
+  await page.getByRole("button", { name: "Cancel subscription" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("textbox")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Review in Stripe" })).toHaveCount(0);
+});
