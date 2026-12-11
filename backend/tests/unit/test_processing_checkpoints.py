@@ -388,3 +388,60 @@ async def test_new_word_timings_discard_a_frozen_workflow_plan(series):
 
     assert series.plan.await_count == 2
     assert result["workflow_plan_restored"] is False
+
+
+@pytest.mark.asyncio
+async def test_final_highlight_plan_needs_only_timing_sidecar(pipeline, monkeypatch):
+    p = pipeline
+    p.state["fail_sections"] = False
+    first = await p.run()
+    p.source.unlink()
+    p.source.with_suffix(".transcript_cache.json").unlink()
+    monkeypatch.setattr(module, "download_analysis_source", lambda *a, **kw: pytest.fail("fetched audio"))
+    materialize = module.materialize_clip_source
+    paths = []
+
+    def check_words(*args, **kwargs):
+        path = kwargs["audio_path"].with_suffix(".transcript_cache.json")
+        paths.append(path)
+        assert json.loads(path.read_text())["words"] == p.words["words"]
+        return materialize(*args, **kwargs)
+
+    monkeypatch.setattr(module, "materialize_clip_source", check_words)
+    resumed = await p.run()
+    assert resumed["segments_to_render"] == first["segments_to_render"]
+    assert paths and not paths[0].exists()
+    p.transcription.assert_awaited_once()
+    p.analysis.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+async def test_resumed_highlights_keep_words_on_full_media(pipeline, monkeypatch, tmp_path, cached):
+    p = pipeline
+    p.state["fail_sections"] = False
+    first = await p.run()
+    p.state["fail_sections"] = True
+    full = tmp_path / "full.mp4"
+    full.write_bytes(b"video")
+    monkeypatch.setattr(module, "cached_full_media", lambda *_: full if cached else None)
+    monkeypatch.setattr(module, "download_analysis_source", lambda *a, **kw: pytest.fail("fetched audio"))
+    VideoService.download_video.return_value = full
+    result = await p.run()
+    assert result["segments_to_render"] == first["segments_to_render"]
+    assert len(p.state["downloaded_plans"]) == (1 if cached else 2)
+    assert VideoService.download_video.await_count == (0 if cached else 1)
+    assert json.loads(full.with_suffix(".transcript_cache.json").read_text())["words"] == p.words["words"]
+
+
+@pytest.mark.asyncio
+async def test_changed_transcription_profile_requires_actual_audio(pipeline):
+    p = pipeline
+    p.state["fail_sections"] = False
+    await p.run()
+    p.state["checkpoint"]["transcript_data"]["transcription_profile"] = {
+        "provider": "whisper", "language": "en", "model": "base",
+    }
+    await p.run()
+    assert p.transcription.await_count == 2
+    assert p.transcription.await_args.args[0] == p.source
