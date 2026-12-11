@@ -96,6 +96,8 @@ describe("settings plan section", () => {
 
   it.each(["http", "network"])("waits for a successful retry after a %s failure", async (failure) => {
     let available = false;
+    let finishRetry!: () => void;
+    const retryPending = new Promise<void>((resolve) => { finishRetry = resolve; });
     const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (!String(input).includes("/api/preferences")) return Response.json({ fonts: [] });
       if (init?.method === "PATCH") return Response.json(preferences);
@@ -103,6 +105,7 @@ describe("settings plan section", () => {
         if (failure === "network") throw new TypeError("Offline");
         return Response.json({}, { status: 503 });
       }
+      await retryPending;
       return Response.json({ ...preferences, fontSize: 32, notifyOnCompletion: false });
     });
     vi.stubGlobal("fetch", request);
@@ -111,6 +114,9 @@ describe("settings plan section", () => {
     expect(screen.queryByLabelText(/Completion emails/)).not.toBeInTheDocument();
     available = true;
     fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled());
+    expect(retry).toBeInTheDocument();
+    finishRetry();
     const toggle = await screen.findByRole("switch", { name: /Completion emails/ });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);

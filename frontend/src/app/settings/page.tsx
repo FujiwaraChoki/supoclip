@@ -112,7 +112,7 @@ export default function SettingsPage() {
   const fontsQuery = useQuery({ queryKey: createOptionKeys.fonts, queryFn: fetchFonts });
   const availableFonts = fontsQuery.data ?? NO_FONTS;
   const preferencesQuery = usePreferences(userId);
-  const isFetching = preferencesQuery.isPending;
+  const firstLoad = preferencesQuery.isPending && !preferencesQuery.isFetched;
   if (preferencesQuery.data && !seeded) {
     const data = preferencesQuery.data;
     setSeeded(true);
@@ -295,7 +295,7 @@ export default function SettingsPage() {
     });
   };
 
-  if (isPending || (session?.user && isFetching)) {
+  if (isPending || (session?.user && firstLoad)) {
     return (
       <div role="status" aria-label={common("loading")} className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 sm:px-8 md:py-10">
         <Skeleton className="h-9 w-40" />
