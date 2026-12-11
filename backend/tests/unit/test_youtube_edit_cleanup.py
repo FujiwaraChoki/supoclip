@@ -211,3 +211,32 @@ def test_youtube_download_failure_messages():
     assert "private or no longer available" in message(["ERROR: Private video"])
     assert "rate limiting" in message(["HTTP Error 429: Too Many Requests"])
     assert message([]).endswith("Retry later.")
+
+
+async def test_caption_edit_replaces_partial_cache_and_rejects_incomplete_download(
+    isolated_clip_edits, tmp_path
+):
+    from src.youtube_source import SourceCoverageError, build_time_map, save_time_map
+
+    config = Config()
+    config.temp_dir = str(tmp_path)
+    service = TaskService(db=None, config=config)
+    cached, fresh, clip = (tmp_path / name for name in ("cached.mp4", "fresh.mp4", "clip.mp4"))
+    for path in (cached, fresh, clip):
+        path.touch()
+    for path in (cached, fresh):
+        save_time_map(path, build_time_map([(7, 19)]))
+    service.clip_repo.get_clip_by_id = AsyncMock(return_value={
+        "id": "clip", "task_id": "task", "file_path": str(clip),
+        "start_time": "00:00", "end_time": "00:10", "duration": 10,
+    })
+    service.clip_repo.update_clip = AsyncMock()
+    service.task_repo.get_task_by_id = AsyncMock(return_value={"source_url": SOURCE_URL, "source_type": "youtube"})
+    service.cache_repo.get_cache = AsyncMock(return_value={"video_path": str(cached)})
+    service.video_service.download_video = AsyncMock(return_value=fresh)
+    service.video_service.prepare_source = AsyncMock(return_value=fresh)
+    service._load_task_source_settings = AsyncMock(return_value={})
+    with pytest.raises(SourceCoverageError, match="unchanged"):
+        await service.update_clip_captions("task", "clip", "hello", "bottom", [])
+    service.video_service.download_video.assert_awaited_once()
+    service.clip_repo.update_clip.assert_not_awaited()

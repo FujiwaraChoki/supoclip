@@ -564,3 +564,35 @@ async def test_calendar_window_and_rescheduling_a_scheduled_post(
     assert cancelled.status_code == 200
     after_cancel = await client.patch(f"/social/posts/{post_id}", headers=auth_headers, json={"caption": "late"})
     assert after_cancel.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_settings_keep_scheduled_clip_and_claim_uses_new_render(
+    social_setup, client, db_session, auth_headers, tmp_path,
+):
+    from unittest.mock import AsyncMock
+    from src.services.task_service import TaskService
+
+    _, payload = social_setup
+    payload["scheduled_for"] = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    post = (await client.post("/social/posts", headers=auth_headers, json=payload)).json()["post"]
+    edited = tmp_path / "edited.mp4"
+    edited.write_bytes(b"edited")
+    service = TaskService(db_session)
+    service.task_repo.get_task_by_id = AsyncMock(return_value={
+        "source_type": "video_url", "source_url": "upload://input.mp4",
+    })
+    service.video_service.resolve_local_video_path = lambda _: edited
+    service._load_task_source_settings = AsyncMock(return_value={"output_format": "original"})
+    service.video_service.create_video_clips = AsyncMock(return_value=[{
+        "clip_id": 1, "filename": edited.name, "path": str(edited), "start_time": "00:00",
+        "end_time": "00:10", "duration": 10,
+    }])
+    await service.regenerate_all_clips_for_task(payload["task_id"], None, 28, None, "default")
+    publishing = SocialService(db_session, queue_adapter=FakeQueue())
+    detail = await publishing.get_post("user-1", post["id"])
+    assert detail["status"] == "scheduled"
+    assert detail["clip_id"] == payload["clip_id"]
+    await publishing.repo.update_post(db_session, post["id"], status="queued")
+    claimed = await publishing.repo.claim_post(db_session, post["id"], media_token_expires_at=None)
+    assert claimed["source_file_path"] == str(edited)
