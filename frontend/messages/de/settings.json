@@ -1,4 +1,6 @@
 {
+  "loadFailed": "Deine Untertitel- und Benachrichtigungseinstellungen konnten nicht geladen werden.",
+  "retryLoad": "Erneut versuchen",
   "about": {
     "title": "Über",
     "credit": "Basiert auf SupoClip.",

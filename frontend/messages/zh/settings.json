@@ -1,4 +1,6 @@
 {
+  "loadFailed": "无法加载字幕和通知设置。",
+  "retryLoad": "重试",
   "about": {
     "title": "关于",
     "credit": "基于 SupoClip。",

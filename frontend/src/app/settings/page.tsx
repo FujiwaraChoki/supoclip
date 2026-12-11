@@ -112,7 +112,7 @@ export default function SettingsPage() {
   const fontsQuery = useQuery({ queryKey: createOptionKeys.fonts, queryFn: fetchFonts });
   const availableFonts = fontsQuery.data ?? NO_FONTS;
   const preferencesQuery = usePreferences(userId);
-  const isFetching = preferencesQuery.isPending;
+  const firstLoad = preferencesQuery.isPending && !preferencesQuery.isFetched;
   if (preferencesQuery.data && !seeded) {
     const data = preferencesQuery.data;
     setSeeded(true);
@@ -295,7 +295,7 @@ export default function SettingsPage() {
     });
   };
 
-  if (isPending || (session?.user && isFetching)) {
+  if (isPending || (session?.user && firstLoad)) {
     return (
       <div role="status" aria-label={common("loading")} className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 sm:px-8 md:py-10">
         <Skeleton className="h-9 w-40" />
@@ -347,99 +347,115 @@ export default function SettingsPage() {
           onChanged={() => void refetchSession()}
         />
 
-        <Section tour="settings-captions" icon={<Type className="size-4" />} title={t("captions.title")} description={t("captions.description")}>
-          <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_150px]">
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <Label htmlFor="caption-default-font" className="text-sm">{t("captions.font")}</Label>
-                <Select value={fontFamily} onValueChange={setFontFamily} disabled={isLoading}>
-                  <SelectTrigger id="caption-default-font" className="w-full"><SelectValue placeholder={t("captions.selectFont")} /></SelectTrigger>
-                  <SelectContent>
-                    {availableFonts.map((font) => (
-                      <FontSelectOption key={font.name} font={font} />
-                    ))}
-                    {availableFonts.length === 0 && <FontSelectOption font={{ name: "TikTokSans-Regular", display_name: "TikTok Sans Regular", scope: "system" }} />}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label className="text-sm">{t("captions.size")}</Label>
-                  <span className="text-xs tabular-nums text-muted-foreground">{fontSize}px</span>
-                </div>
-                <Slider value={[fontSize]} onValueChange={(value) => setFontSize(value[0])} max={48} min={12} step={2} disabled={isLoading} aria-label={t("captions.fontSize")} />
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-sm">{t("captions.color")}</Label>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {["#FFFFFF", "#000000", "#FFD700", "#FF6B6B", "#4ECDC4", "#45B7D1"].map((color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      onClick={() => setFontColor(color)}
-                      disabled={isLoading}
-                      title={color}
-                      aria-label={t("captions.captionColor", { color })}
-                      className={cn("size-8 rounded-full border-2 transition-transform hover:scale-110 disabled:cursor-not-allowed", fontColor.toUpperCase() === color ? "border-foreground" : "border-border")}
-                      style={{ backgroundColor: color }}
-                    />
-                  ))}
-                  <label className="relative size-8 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-border" title={t("captions.customColor")}>
-                    <input type="color" value={fontColor} onChange={(e) => setFontColor(e.target.value)} disabled={isLoading} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("captions.customCaptionColor")} />
-                    <span className="absolute inset-1 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
-                  </label>
-                  <Input
-                    type="text"
-                    value={fontColor}
-                    onChange={(e) => setFontColor(e.target.value)}
-                    disabled={isLoading}
-                    placeholder="#FFFFFF"
-                    aria-label={t("captions.captionColorHex")}
-                    className="ml-1 h-8 w-24 font-mono text-xs"
-                    pattern="^#[0-9A-Fa-f]{6}$"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="relative mx-auto aspect-[9/16] w-full max-w-[150px] overflow-hidden rounded-xl bg-[radial-gradient(circle_at_50%_30%,oklch(0.5_0.05_50),oklch(0.2_0.01_50))]" aria-label={t("captions.preview")}>
-              <p
-                className="absolute inset-x-2 top-[70%] text-center font-bold leading-snug"
-                style={{
-                  color: fontColor,
-                  fontFamily: `'${fontFamily}', system-ui, sans-serif`,
-                  fontSize: `${Math.max(Math.min(fontSize * 0.5, 18), 9)}px`,
-                  textShadow: "0 2px 6px rgba(0,0,0,0.8), 0 0 2px rgba(0,0,0,0.9)",
-                }}
-              >
-                {t("captions.sample")}
-              </p>
-            </div>
+        {!seeded ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-5">
+            <p className="text-sm">{t("loadFailed")}</p>
+            <Button
+              variant="outline"
+              disabled={preferencesQuery.isFetching}
+              onClick={() => void preferencesQuery.refetch()}
+            >
+              {preferencesQuery.isFetching && <Loader2 aria-hidden className="size-4 animate-spin" />}
+              {t("retryLoad")}
+            </Button>
           </div>
-        </Section>
+        ) : (
+          <>
+            <Section tour="settings-captions" icon={<Type className="size-4" />} title={t("captions.title")} description={t("captions.description")}>
+              <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_150px]">
+                <div className="space-y-5">
+                  <div className="space-y-2">
+                    <Label htmlFor="caption-default-font" className="text-sm">{t("captions.font")}</Label>
+                    <Select value={fontFamily} onValueChange={setFontFamily} disabled={isLoading}>
+                      <SelectTrigger id="caption-default-font" className="w-full"><SelectValue placeholder={t("captions.selectFont")} /></SelectTrigger>
+                      <SelectContent>
+                        {availableFonts.map((font) => (
+                          <FontSelectOption key={font.name} font={font} />
+                        ))}
+                        {availableFonts.length === 0 && <FontSelectOption font={{ name: "TikTokSans-Regular", display_name: "TikTok Sans Regular", scope: "system" }} />}
+                      </SelectContent>
+                    </Select>
+                  </div>
 
-        <Section icon={<Mail className="size-4" />} title={t("notifications.title")} description={t("notifications.description")}>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-4">
-              <Label htmlFor="completion-emails" className="flex-col items-start gap-0.5">
-                <span className="text-sm font-medium">{t("notifications.emails")}</span>
-                <span className="text-xs font-normal text-muted-foreground">{t("notifications.emailsHint")}</span>
-              </Label>
-              <Switch id="completion-emails" checked={completionEmails} onCheckedChange={setCompletionEmails} disabled={isLoading} />
-            </div>
-            {socialAccess === true && (
-              <div className="flex items-center justify-between gap-4 border-t pt-4">
-                <Label htmlFor="publish-emails" className="flex-col items-start gap-0.5">
-                  <span className="text-sm font-medium">{t("notifications.publishEmails")}</span>
-                  <span className="text-xs font-normal text-muted-foreground">{t("notifications.publishEmailsHint")}</span>
-                </Label>
-                <Switch id="publish-emails" checked={publishEmails} onCheckedChange={setPublishEmails} disabled={isLoading} />
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm">{t("captions.size")}</Label>
+                      <span className="text-xs tabular-nums text-muted-foreground">{fontSize}px</span>
+                    </div>
+                    <Slider value={[fontSize]} onValueChange={(value) => setFontSize(value[0])} max={48} min={12} step={2} disabled={isLoading} aria-label={t("captions.fontSize")} />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label className="text-sm">{t("captions.color")}</Label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {["#FFFFFF", "#000000", "#FFD700", "#FF6B6B", "#4ECDC4", "#45B7D1"].map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          onClick={() => setFontColor(color)}
+                          disabled={isLoading}
+                          title={color}
+                          aria-label={t("captions.captionColor", { color })}
+                          className={cn("size-8 rounded-full border-2 transition-transform hover:scale-110 disabled:cursor-not-allowed", fontColor.toUpperCase() === color ? "border-foreground" : "border-border")}
+                          style={{ backgroundColor: color }}
+                        />
+                      ))}
+                      <label className="relative size-8 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-border" title={t("captions.customColor")}>
+                        <input type="color" value={fontColor} onChange={(e) => setFontColor(e.target.value)} disabled={isLoading} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("captions.customCaptionColor")} />
+                        <span className="absolute inset-1 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
+                      </label>
+                      <Input
+                        type="text"
+                        value={fontColor}
+                        onChange={(e) => setFontColor(e.target.value)}
+                        disabled={isLoading}
+                        placeholder="#FFFFFF"
+                        aria-label={t("captions.captionColorHex")}
+                        className="ml-1 h-8 w-24 font-mono text-xs"
+                        pattern="^#[0-9A-Fa-f]{6}$"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="relative mx-auto aspect-[9/16] w-full max-w-[150px] overflow-hidden rounded-xl bg-[radial-gradient(circle_at_50%_30%,oklch(0.5_0.05_50),oklch(0.2_0.01_50))]" aria-label={t("captions.preview")}>
+                  <p
+                    className="absolute inset-x-2 top-[70%] text-center font-bold leading-snug"
+                    style={{
+                      color: fontColor,
+                      fontFamily: `'${fontFamily}', system-ui, sans-serif`,
+                      fontSize: `${Math.max(Math.min(fontSize * 0.5, 18), 9)}px`,
+                      textShadow: "0 2px 6px rgba(0,0,0,0.8), 0 0 2px rgba(0,0,0,0.9)",
+                    }}
+                  >
+                    {t("captions.sample")}
+                  </p>
+                </div>
               </div>
-            )}
-          </div>
-        </Section>
+            </Section>
+
+            <Section icon={<Mail className="size-4" />} title={t("notifications.title")} description={t("notifications.description")}>
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <Label htmlFor="completion-emails" className="flex-col items-start gap-0.5">
+                    <span className="text-sm font-medium">{t("notifications.emails")}</span>
+                    <span className="text-xs font-normal text-muted-foreground">{t("notifications.emailsHint")}</span>
+                  </Label>
+                  <Switch id="completion-emails" checked={completionEmails} onCheckedChange={setCompletionEmails} disabled={isLoading} />
+                </div>
+                {socialAccess === true && (
+                  <div className="flex items-center justify-between gap-4 border-t pt-4">
+                    <Label htmlFor="publish-emails" className="flex-col items-start gap-0.5">
+                      <span className="text-sm font-medium">{t("notifications.publishEmails")}</span>
+                      <span className="text-xs font-normal text-muted-foreground">{t("notifications.publishEmailsHint")}</span>
+                    </Label>
+                    <Switch id="publish-emails" checked={publishEmails} onCheckedChange={setPublishEmails} disabled={isLoading} />
+                  </div>
+                )}
+              </div>
+            </Section>
+          </>
+        )}
 
         {billingSummary?.monetization_enabled && (
           <Section id="plan" tour="settings-plan" icon={<CreditCard className="size-4" />} title={t("plan.title")} description={paymentNeedsUpdate || isPaidBillingPlan(billingSummary.plan) ? t("plan.paidDescription") : t("plan.freeDescription")}>
