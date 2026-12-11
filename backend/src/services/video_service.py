@@ -104,6 +104,7 @@ from ..ai import (
 )
 from ..clip_openings import OPENING_HOOK_PENALTY, opening_text_issue, review_opening
 from ..clip_duration import clip_duration
+from ..transcription_profile import transcription_profile
 from ..config import get_config
 from ..workflows.contracts import PlanCache, PlanContext, WorkflowResult, WorkflowSpec
 from ..workflows.durations import workflow_budget
@@ -2574,12 +2575,25 @@ class VideoService:
                     temporary.unlink(missing_ok=True)
             # Database text alone cannot recreate timed captions or cleanup.
             # Repair older caches whose word-timing sidecar was removed.
+            # The media path can be shared across profiles even though the
+            # database keeps their text and analysis in separate rows.
+            timings = (load_cached_transcript_data(video_path) or {}) if transcript else {}
+            profile = timings.get("transcription_profile")
+            # A shared path holds only one set of timings. Alternating different
+            # models can require a fresh transcription. Only trust untagged words
+            # when restored from the same task's compatible checkpoint.
+            expected_profile = transcription_profile(runtime_config, processing_mode)
+            restored = isinstance(transcript_data, dict) and bool(transcript_data.get("words"))
+            mismatched = (
+                profile != expected_profile if profile is not None
+                else bool(timings.get("words")) and not restored
+            )
             needs_word_timings = (
                 bool(transcript)
                 and getattr(runtime_config, "transcription_provider", "assemblyai") != "youtube_captions"
-                and not (load_cached_transcript_data(video_path) or {}).get("words")
+                and not timings.get("words")
             )
-            needs_transcription = not transcript or needs_word_timings
+            needs_transcription = not transcript or mismatched or needs_word_timings
 
             if should_cancel and await should_cancel():
                 raise Exception("Task cancelled")
@@ -2618,7 +2632,7 @@ class VideoService:
                         # YouTube's own captions cover the whole video, not the part.
                         source_url=url if source_type == "youtube" and source_range is None else None,
                     )
-                    if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
+                    if mismatched or checkpoint.get("analysis") or checkpoint.get("workflow_final"):
                         # Never combine new word timings with an old clip plan.
                         await save_checkpoint({
                             "analysis": None, "candidates": None, "segments": None, "workflow_final": None,
@@ -2667,7 +2681,7 @@ class VideoService:
                         # YouTube's own captions cover the whole video, not the part.
                         source_url=url if source_type == "youtube" and source_range is None else None,
                     )
-                    if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
+                    if mismatched or checkpoint.get("analysis") or checkpoint.get("workflow_final"):
                         # Never combine new word timings with an old clip plan.
                         await save_checkpoint({
                             "analysis": None, "candidates": None, "segments": None, "workflow_final": None,

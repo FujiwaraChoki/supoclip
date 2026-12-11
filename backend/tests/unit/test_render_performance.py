@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 import pytest
 
+from src.transcription_profile import transcription_profile
 from src.media import common, ffmpeg, reframing, screen_text
 from tests.unit.test_task_service import build_task_service
 
@@ -297,7 +298,10 @@ async def test_lazy_reserve_skips_reserve_download_when_primary_clips_pass(monke
     audio = tmp_path / "audio.m4a"
     audio.write_bytes(b"audio")
     audio.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hi", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
     render_file = tmp_path / "youtube-work" / "run1" / "render.mp4"
     render_file.parent.mkdir(parents=True)
@@ -358,7 +362,10 @@ async def test_lazy_reserve_backfills_only_dropped_segments_and_rejects_static_r
     audio = tmp_path / "audio.m4a"
     audio.write_bytes(b"audio")
     audio.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hi", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
 
     monkeypatch.setattr(vs_mod, "get_config", lambda: SimpleNamespace(
@@ -443,7 +450,10 @@ async def test_lazy_reserve_replaces_all_static_primary_when_reserve_has_motion(
     audio = tmp_path / "audio.m4a"
     audio.write_bytes(b"audio")
     audio.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hi", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
 
     monkeypatch.setattr(vs_mod, "get_config", lambda: SimpleNamespace(
@@ -509,7 +519,10 @@ async def test_lazy_reserve_keeps_primary_for_static_podcast_when_all_reserves_a
     audio = tmp_path / "audio.m4a"
     audio.write_bytes(b"audio")
     audio.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hi", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
 
     monkeypatch.setattr(vs_mod, "get_config", lambda: SimpleNamespace(
@@ -768,7 +781,10 @@ async def test_upload_normalization_overlaps_with_transcription(monkeypatch, tmp
         except asyncio.TimeoutError:
             pass
         path.with_suffix(".transcript_cache.json").write_text(
-            json.dumps({"words": [{"text": "hello", "start": 0, "end": 500}]}), encoding="utf-8"
+            json.dumps({
+                "transcription_profile": transcription_profile(None),
+                "words": [{"text": "hello", "start": 0, "end": 500}],
+            }), encoding="utf-8"
         )
         return "[00:00 - 00:05] hello world"
 
