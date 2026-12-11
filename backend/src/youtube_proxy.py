@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -1788,7 +1788,7 @@ def _download_section_attempt(
     try:
         # Only resolve signed formats once per route. The media transfers
         # below remain independent and use separate temporary files.
-        with counter.format_lock:
+        with nullcontext() if live else counter.format_lock:
             cached = (
                 section_cache.get(cache_key)
                 if section_cache is not None and not live

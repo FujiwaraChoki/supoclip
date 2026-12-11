@@ -485,7 +485,7 @@ def test_section_progress_does_not_mask_another_sections_unreported_bytes(tmp_pa
         right.add(1)
 
 
-def test_failed_parallel_section_preserves_success_and_releases_cache(tmp_path, monkeypatch):
+def test_failed_parallel_section_preserves_success_and_releases_directory_lock(tmp_path, monkeypatch):
     import threading
     from src import youtube_source as source
 
