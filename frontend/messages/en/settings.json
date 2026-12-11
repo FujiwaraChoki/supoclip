@@ -1,4 +1,6 @@
 {
+  "loadFailed": "Couldn’t load your caption and notification settings.",
+  "retryLoad": "Try again",
   "about": {
     "title": "About",
     "credit": "Based on SupoClip.",

@@ -94,6 +94,34 @@ describe("settings plan section", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["http", "network"])("waits for a successful retry after a %s failure", async (failure) => {
+    let available = false;
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("/api/preferences")) return Response.json({ fonts: [] });
+      if (init?.method === "PATCH") return Response.json(preferences);
+      if (!available) {
+        if (failure === "network") throw new TypeError("Offline");
+        return Response.json({}, { status: 503 });
+      }
+      return Response.json({ ...preferences, fontSize: 32, notifyOnCompletion: false });
+    });
+    vi.stubGlobal("fetch", request);
+    render(<SettingsPage />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByLabelText(/Completion emails/)).not.toBeInTheDocument();
+    available = true;
+    fireEvent.click(retry);
+    const toggle = await screen.findByRole("switch", { name: /Completion emails/ });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    fireEvent.click(await screen.findByRole("button", { name: "Save Preferences" }));
+    await waitFor(() => {
+      const patch = request.mock.calls.find(([, init]) => init?.method === "PATCH");
+      expect(patch?.[0]).toBe("/api/preferences");
+      expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ ...preferences, fontSize: 32 });
+    });
+  });
+
   it("shows plan cards for a free account", async () => {
     mockFetches(billing({}));
     render(<SettingsPage />);
