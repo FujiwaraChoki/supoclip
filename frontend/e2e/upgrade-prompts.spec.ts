@@ -186,3 +186,30 @@ test("sign-up shows the long-video-to-clips animation", async ({ page }) => {
   await page.waitForTimeout(6500);
   await page.screenshot({ path: "test-results/auth-sign-up.png" });
 });
+
+test("personal cancellation requires a written reason and keeps it on retry", async ({ page }, testInfo) => {
+  await mockApp(page, summary);
+  const reasons: string[] = [];
+  await page.route("**/api/billing/cancel", (route) => {
+    reasons.push(route.request().postDataJSON().reason);
+    return route.fulfill({ status: reasons.length === 1 ? 503 : 200, json: {} });
+  });
+  await page.goto("/settings#plan");
+  const cancel = page.getByRole("button", { name: "Cancel subscription", exact: true });
+  await expect(cancel).toBeVisible();
+  await page.locator("#plan").screenshot({ path: testInfo.outputPath("plan.png") });
+  await cancel.click();
+  const dialog = page.getByRole("dialog");
+  const submit = dialog.getByRole("button", { name: "Cancel subscription" });
+  const input = dialog.getByRole("textbox", { name: /Why are you cancelling/ });
+  await input.fill("   ");
+  await expect(submit).toBeDisabled();
+  await input.fill("My project is complete.");
+  await dialog.screenshot({ path: testInfo.outputPath("reason.png") });
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(input).toHaveValue("My project is complete.");
+  await submit.click();
+  await expect(dialog).toBeHidden();
+  expect(reasons).toEqual(["My project is complete.", "My project is complete."]);
+});

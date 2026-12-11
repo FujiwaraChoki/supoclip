@@ -1,5 +1,8 @@
 "use client";
 
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { cancellationReasonLimit } from "@/lib/cancellation-feedback";
+
 import { useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -234,18 +237,29 @@ export default function SettingsPage() {
     }
   };
 
-  const cancelTransferRenewal = async () => {
-    if (!window.confirm(t("plan.transferCancelConfirm"))) return;
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [cancelFailed, setCancelFailed] = useState(false);
+
+  const cancelRenewal = async () => {
+    if (!reason.trim() || isBillingActionLoading) return;
     setIsBillingActionLoading(true);
+    setCancelFailed(false);
     try {
-      const response = await fetch("/api/billing/cancel", { method: "POST" });
-      const data: { error?: string } = await response.json();
-      if (!response.ok) throw new Error(data.error || t("plan.actionFailed"));
+      const response = await fetch("/api/billing/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      if (!response.ok) throw new Error();
       setCanCancelTransfer(false);
+      setCancelOpen(false);
+      setReason("");
       setError(null);
+      void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
       toast.success(t("plan.transferCancelSuccess"));
-    } catch (billingError) {
-      setError(billingError instanceof Error ? billingError.message : t("plan.actionFailed"));
+    } catch {
+      setCancelFailed(true);
     } finally {
       setIsBillingActionLoading(false);
     }
@@ -582,6 +596,12 @@ export default function SettingsPage() {
                         {isBillingActionLoading ? t("plan.loading") : t("plan.manage")}
                       </Button>
                     )}
+                    {billingSummary.subscription_provider === "stripe" && !billingSummary.cancel_at &&
+                      !canCancelTransfer && ["active", "trialing", "past_due"].includes(billingSummary.subscription_status) && (
+                      <Button type="button" variant="ghost" disabled={isBillingActionLoading} onClick={() => setCancelOpen(true)}>
+                        {t("plan.transferCancel")}
+                      </Button>
+                    )}
                   </div>
                 )
               ) : paymentNeedsUpdate ? null : (
@@ -724,6 +744,42 @@ export default function SettingsPage() {
           </div>
         </Section>
 
+        <Dialog open={cancelOpen} onOpenChange={(open) => {
+          if (isBillingActionLoading) return;
+          setCancelOpen(open);
+          setCancelFailed(false);
+          setReason("");
+        }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{t("plan.transferCancel")}</DialogTitle>
+              <DialogDescription>{t("plan.transferCancelConfirm")}</DialogDescription>
+            </DialogHeader>
+            <form className="space-y-4" onSubmit={(event) => {
+              event.preventDefault();
+              void cancelRenewal();
+            }}>
+              <label className="block text-sm font-medium">
+                {t("plan.cancelReason")}
+                <textarea
+                  className="mt-2 block w-full rounded-lg border bg-background p-3 font-normal"
+                  rows={4}
+                  required
+                  maxLength={cancellationReasonLimit}
+                  value={reason}
+                  disabled={isBillingActionLoading}
+                  onChange={(event) => setReason(event.target.value)}
+                  data-ph-no-capture
+                />
+              </label>
+              {cancelFailed && <p role="alert" className="text-sm text-destructive">{t("plan.actionFailed")}</p>}
+              <Button type="submit" variant="destructive" disabled={isBillingActionLoading || !reason.trim()}>
+                {isBillingActionLoading ? t("plan.loading") : t("plan.transferCancel")}
+              </Button>
+            </form>
+          </DialogContent>
+        </Dialog>
+
         <DeleteAccountSection
           email={session.user.email}
           hasAppStoreSubscription={
@@ -737,7 +793,7 @@ export default function SettingsPage() {
             <AlertCircle className="h-4 w-4 text-red-500" />
             <AlertDescription className="text-sm text-red-700 dark:text-red-300">
               {error}
-              {canCancelTransfer && <Button type="button" variant="outline" className="ml-3" disabled={isBillingActionLoading} onClick={cancelTransferRenewal}>{t("plan.transferCancel")}</Button>}
+              {canCancelTransfer && <Button type="button" variant="outline" className="ml-3" disabled={isBillingActionLoading} onClick={() => setCancelOpen(true)}>{t("plan.transferCancel")}</Button>}
             </AlertDescription>
           </Alert>
         )}

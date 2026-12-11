@@ -72,6 +72,7 @@
     "switchYearlyDescription": "${price}/año, unos ${monthly}/mes. Mismo plan, se cobra una vez al año.",
     "switch": "Cambiar",
     "monthlyEquivalentYearly": "${price}/mes, facturado anualmente",
+    "cancelReason": "¿Por qué cancelas? (obligatorio)",
     "transferCancel": "Cancelar suscripción",
     "transferCancelConfirm": "¿Cancelar las próximas renovaciones de tu suscripción? El período ya pagado seguirá disponible.",
     "transferCancelSuccess": "Se han cancelado las próximas renovaciones.",

@@ -72,6 +72,7 @@
     "switchYearlyDescription": "${price}/年，约 ${monthly}/月。同一方案，每年计费一次。",
     "switch": "切换",
     "monthlyEquivalentYearly": "${price}/月，按年计费",
+    "cancelReason": "请填写取消订阅的原因（必填）",
     "transferCancel": "取消订阅",
     "transferCancelConfirm": "要取消订阅的后续续费吗？已付款的使用期限仍然有效。",
     "transferCancelSuccess": "已取消后续续费。",

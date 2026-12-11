@@ -72,6 +72,7 @@
     "switchYearlyDescription": "${price}/thn, sekitar ${monthly}/bln. Paket yang sama, ditagih setahun sekali.",
     "switch": "Beralih",
     "monthlyEquivalentYearly": "${price}/bln, ditagih tahunan",
+    "cancelReason": "Mengapa Anda membatalkan langganan? (wajib)",
     "transferCancel": "Batalkan langganan",
     "transferCancelConfirm": "Batalkan perpanjangan langganan berikutnya? Masa yang sudah dibayar tetap tersedia.",
     "transferCancelSuccess": "Perpanjangan berikutnya dibatalkan.",

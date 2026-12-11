@@ -72,6 +72,7 @@
     "switchYearlyDescription": "${price}/yr, about ${monthly}/mo. Same plan, billed once a year.",
     "switch": "Switch",
     "monthlyEquivalentYearly": "${price}/mo, billed yearly",
+    "cancelReason": "Why are you cancelling? (required)",
     "transferCancel": "Cancel subscription",
     "transferCancelConfirm": "Cancel your subscription’s future renewals? Your already paid period stays available.",
     "transferCancelSuccess": "Future renewals cancelled.",
