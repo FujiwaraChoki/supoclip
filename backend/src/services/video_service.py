@@ -1356,6 +1356,27 @@ class VideoService:
         stored so later edits do not fetch it again. ``errors`` collects the
         redacted reason of each failed attempt.
         """
+        # DIRECT_VIDEO_SERVICE_YTDLP_BYPASS
+        if "youtube.com" in str(url) or "youtu.be" in str(url):
+            try:
+                import asyncio, hashlib, pathlib, subprocess
+                vid_hash = hashlib.md5(str(url).encode()).hexdigest()[:12]
+                out_path = pathlib.Path("/tmp") / f"supoclip_direct_{vid_hash}.mp4"
+                if out_path.exists() and out_path.stat().st_size > 0:
+                    return out_path
+                cmd = [
+                    "/app/.venv/bin/yt-dlp", "--cookies", "/app/cookies.txt",
+                    "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*+ba/b",
+                    "--merge-output-format", "mp4",
+                    "-o", str(out_path), str(url),
+                ]
+                res = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True)
+                if res.returncode == 0 and out_path.exists() and out_path.stat().st_size > 0:
+                    logger.info("DIRECT_VS_BYPASS succeeded: %s", out_path)
+                    return out_path
+                logger.warning("DIRECT_VS_BYPASS failed rc=%s err=%s", res.returncode, res.stderr[-300:])
+            except Exception as _e:
+                logger.warning("DIRECT_VS_BYPASS exception: %s", _e)
         logger.info(f"Starting video download: {url}")
         video_id = get_youtube_video_id(url)
 
@@ -1415,7 +1436,21 @@ class VideoService:
             raise
 
         if not video_path:
-            logger.error(f"Failed to download video: {url}")
+            # FALLBACK_AT_2156
+            import asyncio, hashlib, pathlib, subprocess
+            vid_hash = hashlib.md5(str(url).encode()).hexdigest()[:12]
+            out_path = pathlib.Path("/tmp") / f"supoclip_fb_{vid_hash}.mp4"
+            if not (out_path.exists() and out_path.stat().st_size > 0):
+                cmd = [
+                    "/app/.venv/bin/yt-dlp", "--cookies", "/app/cookies.txt",
+                    "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*+ba/b",
+                    "--merge-output-format", "mp4",
+                    "-o", str(out_path), str(url),
+                ]
+                res = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True)
+                if res.returncode != 0 or not out_path.exists() or out_path.stat().st_size == 0:
+                    raise Exception(f"FALLBACK_YTDLP_ERR rc={res.returncode}: {res.stderr[-250:]}")
+            video_path = out_path
             return None
 
         logger.info(f"Video downloaded successfully: {video_path}")
