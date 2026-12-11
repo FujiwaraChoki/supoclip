@@ -64,6 +64,7 @@ from ..media.render_ranges import burned_hook_title, point_labels_for
 from ..source_range import (
     METADATA_KEY as SOURCE_RANGE_KEY,
     SourceRange,
+    needs_task_timings,
     link_with_part_words,
     media_duration,
     range_transcript,
@@ -2289,20 +2290,15 @@ class ClipEditingMixin:
 
 
     async def _with_part_words(self, task_id: str, video_path: Path) -> Path:
-        """The source to render from, with word timings when the task is a picked part.
-
-        A part's timings are kept in the task's checkpoint, never beside a shared
-        download or upload, so a file fetched for an edit has none. They go on a
-        private link instead (released with ``_release_part_words``). Any other
-        task, or a file that already has timings, is returned unchanged.
-        """
-        if (await run_in_thread(load_cached_transcript_data, video_path) or {}).get("words"):
+        """Use a private link when a shared file no longer has this task's timings."""
+        if self.db is None:
             return video_path
         settings = await self._load_task_source_settings(task_id)
-        if not settings.get(SOURCE_RANGE_KEY) or self.db is None:
-            return video_path
         original = await range_transcript(self.db, task_id, settings)
         if not original:
+            return video_path
+        shared = await run_in_thread(load_cached_transcript_data, video_path)
+        if not needs_task_timings(original, shared):
             return video_path
         return await run_in_thread(
             link_with_part_words, video_path, original, Path(self.config.temp_dir) / "source-ranges",

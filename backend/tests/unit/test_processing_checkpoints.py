@@ -365,3 +365,26 @@ def test_youtube_captions_replace_previous_provider_timings(tmp_path, monkeypatc
     data = transcription.load_cached_transcript_data(source)
     assert data["words"] == []
     assert data["transcription_profile"]["provider"] == "youtube_captions"
+
+
+@pytest.mark.parametrize("provider", ["assemblyai", "whisper"])
+def test_transcriber_writes_the_profile_that_processing_expects(provider, monkeypatch, tmp_path):
+    from src.media import transcription
+    from src.transcription_profile import transcription_profile
+
+    config = SimpleNamespace(
+        transcription_provider=provider, transcription_language="en", fast_mode_transcript_model="nano",
+        assembly_ai_api_key="test", assembly_ai_http_timeout_seconds=5, whisper_model="base",
+    )
+    source = tmp_path / "recording.mp4"
+    monkeypatch.setattr(transcription, "get_config", lambda: config)
+    monkeypatch.setattr(transcription, "_prepare_audio_for_transcription", lambda path: path)
+    monkeypatch.setattr(transcription, "format_transcript_for_analysis", lambda _: ["Hello"])
+    monkeypatch.setattr(
+        transcription, "_submit_and_wait_for_assemblyai_transcript",
+        lambda *_: SimpleNamespace(text="Hello", words=[], status="completed"),
+    )
+    monkeypatch.setattr(transcription, "transcribe_with_whisper", lambda *_: {"text": "Hello", "segments": []})
+    transcription.get_video_transcript(source, speech_model=config.fast_mode_transcript_model)
+    saved = transcription.load_cached_transcript_data(source)
+    assert saved["transcription_profile"] == transcription_profile(config, "fast")

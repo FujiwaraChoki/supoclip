@@ -330,6 +330,7 @@ def test_get_video_transcript_dispatches_to_soniox_and_writes_cache_for_captions
 
     cached = transcription.load_cached_transcript_data(video)
     assert cached is not None
+    assert cached["transcription_profile"] == transcription.transcription_profile(runtime, "fast")
     assert cached["language_code"] == "en"
     assert [w["text"] for w in cached["words"]] == ["Hello", "world.", "How", "are", "you?"]
 
