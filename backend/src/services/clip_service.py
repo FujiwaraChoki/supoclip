@@ -1159,6 +1159,9 @@ class ClipEditingMixin:
             downloaded_path = video_path
             video_path = await self._with_part_words(task_id, video_path)
             time_map = await run_in_thread(load_time_map, video_path)
+            if time_map and source_type == "youtube":
+                # Localization alone would silently drop missing pieces of a cached section.
+                _edit_ranges(video_path, ranges_from_segments(segments))
             render_segments = [
                 localize_segment(segment, time_map) if time_map else segment
                 for segment in segments

@@ -77,9 +77,9 @@ async def test_editor_preparation_removes_its_download(tmp_path, monkeypatch, re
     assert state["status"] == ("ready" if render_succeeds else "failed")
 
 
-@pytest.mark.parametrize("render_succeeds", [True, False])
+@pytest.mark.parametrize("render_succeeds,partial", [(True, False), (False, False), (True, True)])
 async def test_regeneration_removes_its_download(
-    isolated_clip_edits, tmp_path, monkeypatch, render_succeeds
+    isolated_clip_edits, tmp_path, monkeypatch, render_succeeds, partial
 ):
     config = Config()
     config.temp_dir = str(tmp_path)
@@ -101,7 +101,15 @@ async def test_regeneration_removes_its_download(
         side_effect=None if render_succeeds else RuntimeError("render failed"),
     )
 
-    if render_succeeds:
+    if partial:
+        from src.youtube_source import SourceCoverageError, build_time_map, save_time_map
+
+        save_time_map(source, build_time_map([(8, 12)]))
+        with pytest.raises(SourceCoverageError, match="unchanged"):
+            await service.regenerate_all_clips_for_task("task", None, None, None, "default")
+        service.video_service.create_video_clips.assert_not_awaited()
+        service.clip_repo.create_clip.assert_not_awaited()
+    elif render_succeeds:
         await service.regenerate_all_clips_for_task("task", None, None, None, "default")
     else:
         with pytest.raises(RuntimeError, match="render failed"):
