@@ -178,6 +178,19 @@ async def test_job_lifecycle_limit_and_snapshot(store, session):
     assert {job["id"] for job in await store.jobs(key)} == set(jobs)
 
 
+async def test_save_to_clip_records_an_apply_job_beside_the_exports(store, session):
+    key, *identity = session
+    await store.finish_prepare(key, *identity, ASSET, DOCUMENT)
+    export, apply = uuid.uuid4().hex, uuid.uuid4().hex
+    assert await store.create_job(key, export, "export", {"document": DOCUMENT})
+    # "Save to clip" queues its own job; the database must accept the kind.
+    assert await store.create_job(key, apply, "apply", {"source_job_id": export}) is True
+    claimed = await store.start_job(apply)
+    assert claimed["kind"] == "apply" and claimed["request"] == {"source_job_id": export}
+    # The exports list shows exports and combines only.
+    assert [job["id"] for job in await store.jobs(key)] == [export]
+
+
 async def test_cancel_reaches_the_worker_through_the_store(store, session):
     key, *identity = session
     await store.finish_prepare(key, *identity, ASSET, DOCUMENT)
