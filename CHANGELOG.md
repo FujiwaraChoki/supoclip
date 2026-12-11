@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-11
 
+- **Improved:** Returning to the home page starts loading your usual workspace sooner. Project progress refreshes when the connection returns. ([#680](https://github.com/FujiwaraChoki/supoclip/pull/680))
 - **Fixed:** YouTube clip generation now retries with a fresh connection when YouTube flags a download session with a bot check, and automatically avoids getting stuck on an unavailable backup download route across retries. ([#675](https://github.com/FujiwaraChoki/supoclip/pull/675))
 
 ## 2026-12-09
