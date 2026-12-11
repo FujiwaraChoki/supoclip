@@ -290,8 +290,10 @@ export function trimHook(doc: EditDocument, edge: "start" | "end", seconds: numb
   const value = edge === "start" ? clamp(seconds, 0, range.end - minimum) : clamp(seconds, range.start + minimum, editDuration(doc));
   return { ...doc, hookTiming: { ...range, [edge]: value } };
 }
-export const timecode = (time: number) =>
-  `${Math.floor(Math.max(0, time) / 60)}:${(Math.max(0, time) % 60).toFixed(2).padStart(5, "0")}`;
+export function timecode(time: number) {
+  const hundredths = Math.round(Math.max(0, time) * 100);
+  return `${Math.floor(hundredths / 6000)}:${((hundredths % 6000) / 100).toFixed(2).padStart(5, "0")}`;
+}
 export const uid = () => crypto.randomUUID();
 export function outputSize(doc: EditDocument, width: number, height: number) {
   if (doc.framing.aspect === "vertical") return { width: 1080, height: 1920 };
@@ -427,13 +429,39 @@ export function outputTime(
     doc.segments[idx].start
   );
 }
+// Match the server's segment validation, including floating-point tolerance.
+export const MIN_SEGMENT = 0.04;
+export const MAX_SEGMENTS = 100;
+const EPSILON = 1e-9;
+
+export function trimSegment(
+  doc: EditDocument, id: string, edge: "start" | "end", value: number, duration: number,
+): EditDocument {
+  if (!Number.isFinite(value)) return doc;
+  return {
+    ...doc,
+    segments: doc.segments.map(segment => {
+      if (segment.id !== id) return segment;
+      return edge === "start"
+        ? { ...segment, start: clamp(value, 0, Math.max(0, segment.end - MIN_SEGMENT)) }
+        : { ...segment, end: clamp(value, Math.min(duration, segment.start + MIN_SEGMENT), duration) };
+    }),
+  };
+}
+
+export function canSplitSegment(doc: EditDocument, index: number, at: number) {
+  const segment = doc.segments[index];
+  return !!segment && doc.segments.length < MAX_SEGMENTS &&
+    at - segment.start >= MIN_SEGMENT - EPSILON && segment.end - at >= MIN_SEGMENT - EPSILON;
+}
+
 export function splitSegment(
   doc: EditDocument,
   index: number,
   at: number,
 ): EditDocument {
   const segment = doc.segments[index];
-  if (!segment || at - segment.start < 0.04 || segment.end - at < 0.04)
+  if (!canSplitSegment(doc, index, at))
     return doc;
   const segments = [...doc.segments];
   segments.splice(
@@ -761,8 +789,10 @@ export function locate(doc: EditDocument, time: number) {
   const total = items[items.length - 1].end;
   const safeTime = Number.isFinite(time) ? time : 0;
   const at = clamp(safeTime, 0, Math.max(0, total - 0.001));
-  const item = items.find((i) => at >= i.start && at < i.end) ?? items[items.length - 1];
-  return { index: item.index, source: item.segment.start + at - item.start };
+  // Media elements round seeks to microseconds. A frame step back and forward
+  // must still land on the following side of the cut.
+  const item = items.find((i) => at < i.end - 1e-5) ?? items[items.length - 1];
+  return { index: item.index, source: item.segment.start + Math.max(0, at - item.start) };
 }
 
 // ------------------------------------------------------------------------------------------- dynamic edits (fx)

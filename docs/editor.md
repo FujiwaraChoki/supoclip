@@ -6,11 +6,17 @@ caption styling, framing, audio gain, and video effects separately from the medi
 
 ## Editing
 
-- Select a clip in the left sidebar. Drafts autosave to the server and are also
-  cached locally for recovery after an interrupted save.
+- Select a clip from the menu beside the generation title. Drafts autosave to
+  the server and are cached locally for recovery after an interrupted save.
 - Use the thumbnail/waveform timeline to seek and drag the trim handles, or enter
-  exact in/out seconds. Split, duplicate, remove, and reorder segments. Playback
-  follows the resulting segment order; looping can be disabled.
+  exact in/out seconds and press Enter. Escape cancels a number you are typing.
+  Split, duplicate, remove, and reorder segments. Playback and frame stepping
+  follow the resulting segment order.
+- Choose **Mark range** or press **M**, then move the playhead in either direction.
+  The blue area can cross several cuts. Choose **Remove range** to close the gap
+  or **Keep only range** to discard everything outside it. Press **Escape** to
+  cancel. You can undo either edit in one step. Each segment must be at least
+  0.04 seconds long, and a draft can contain up to 100 segments.
 - Correct individual words and their timestamps in **Captions**. Highlights apply
   to individual occurrences, including non-English words. The script editor keeps
   unchanged words anchored when adding or replacing text; review inserted timings.
@@ -29,9 +35,11 @@ caption styling, framing, audio gain, and video effects separately from the medi
   Selection order controls sequence. The first clip supplies caption, framing,
   effect, and audio settings for the combined draft. Input clips stay intact.
 
-Shortcuts: Space plays/pauses; arrows step frames; Shift+arrows jump one second;
-I/O set boundaries; S splits; Ctrl/Cmd+Z undoes; Ctrl/Cmd+Shift+Z redoes;
-Ctrl/Cmd+S saves. Shortcuts are inactive in text fields and dialogs.
+Outside text fields and dialogs, press Space to play or pause. Left and right
+step one frame, or one second with Shift. Up and Down jump between cuts.
+Home and End jump to the beginning and end of the edit. I and O set boundaries
+and S splits at the playhead.
+Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z redoes, and Ctrl/Cmd+S saves.
 
 ## Dynamic edits
 
