@@ -205,7 +205,6 @@ interface TaskDetails extends WorkflowTaskFields {
   status: string;
   progress?: number;
   progress_message?: string;
-  error_code?: string | null;
   clips_count: number;
   source_duration_seconds?: number | null;
   /** Set when only part of the video was clipped; seconds into the original. Clip times are already on the original's timeline. */
