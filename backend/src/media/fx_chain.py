@@ -123,6 +123,7 @@ class FxRequest:                           # what renderers hand to run_fx_chain
     progress_color: str = FX_PROGRESS_COLOR   # "#RRGGBB"; studio: DocFx.progressColor
     voice_gain: float = 1.0                # studio volume (0 when muted)
     loudness: Literal["static", "dynamic", "none"] = "static"   # generation: env FX_LOUDNORM; studio: "none" (AR-M3)
+    motion_graphics: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -369,7 +370,8 @@ def reaction_pip(request: FxRequest, cues: Sequence, *, base_label: str, first_i
 def build_p1_command(*, input_path: Path, head: str, head_label: str, out_w: int, out_h: int,
                      broll_overlays: list[dict], broll_inputs: list[str], tail: str,
                      color: tuple[str, str], reaction_args: list[str], reaction_graph: str, reaction_label: str | None,
-                     matte_input: Path | None, matte_filter: str | None, in_frames: int) -> list[str]:
+                     matte_input: Path | None, matte_filter: str | None, in_frames: int,
+                     motion_graphics: list[dict] | None = None) -> list[str]:
     """``ffmpeg … -map [fxp_v] -an -f rawvideo -pix_fmt rgba pipe:1`` (§6.3 P1)."""
     graph = [head]
     label = head_label
@@ -381,7 +383,13 @@ def build_p1_command(*, input_path: Path, head: str, head_label: str, out_w: int
         graph.append(reaction_graph.replace("{base}", label))
         label = reaction_label or label
     matrix, color_range = color
+    from .motion_graphics import motion_zoom_filter
+
+    # Keep picture, cutaways, reaction and cutout aligned in edit time before the warp.
+    zoom = motion_zoom_filter(motion_graphics or [], out_w, out_h)
     pre = f"{tail}," if tail else ""
+    if zoom:
+        pre += f"{zoom},"
     rgb_label = "[fxp_rgb]" if matte_input else "[fxp_v]"
     graph.append(f"{label}{pre}scale=in_color_matrix={matrix}:in_range={color_range},fps={FPS},format=rgba{rgb_label}")
     inputs = ["-i", str(input_path), *broll_inputs, *reaction_args]
@@ -392,7 +400,8 @@ def build_p1_command(*, input_path: Path, head: str, head_label: str, out_w: int
             chain = f"[{matte_index}:v]{matte_filter.strip().rstrip(',')},"
         else:
             chain = f"[{matte_index}:v]"
-        graph.append(f"{chain}scale={out_w}:{out_h}:flags=bilinear,fps={FPS},format=gray[fxp_mk]")
+        matte_zoom = f"{zoom}," if zoom else ""
+        graph.append(f"{chain}scale={out_w}:{out_h}:flags=bilinear,{matte_zoom}fps={FPS},format=gray[fxp_mk]")
         graph.append("[fxp_rgb][fxp_mk]alphamerge[fxp_v]")
     return [
         "ffmpeg", "-y", "-nostdin", "-v", "error",
@@ -981,7 +990,7 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
             reaction_args=reaction_args, reaction_graph=reaction_graph, reaction_label=reaction_label,
             matte_input=matte_file if full and any(w.person for w in matte_windows) else None,
             matte_filter=request.matte_filter if matte_file is not None and matte_file == request.matte_input else None,
-            in_frames=in_frames,
+            in_frames=in_frames, motion_graphics=request.motion_graphics,
         )
 
         subs = None

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from .clip_source_map import save_clip_broll, save_clip_caption_settings, save_clip_vertical_layout
+from .clip_source_map import save_clip_broll, save_clip_caption_settings, save_clip_motion_graphics, save_clip_vertical_layout
 from .media import framing_report
 from .media.common import (
     Any,
@@ -298,6 +298,7 @@ def create_optimized_clip(
     fx: Optional["FxRenderInput"] = None,
     caption_override: Optional[Dict[str, Any]] = None,
     max_short_side: Optional[int] = None,
+    motion_graphics: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
     """Create clip with optional subtitles. output_format: 'vertical' (9:16) or 'original' (keep source size).
 
@@ -322,6 +323,8 @@ def create_optimized_clip(
     """
     try:
         labels_kwargs = {"point_labels": point_labels} if point_labels else {}
+        if motion_graphics:
+            labels_kwargs["motion_graphics"] = motion_graphics
         if keep_ranges:
             effective_keep_ranges = normalize_source_ranges(keep_ranges)
         else:
@@ -367,6 +370,7 @@ def create_optimized_clip(
             not add_subtitles
             and not hook_title
             and not point_labels
+            and not motion_graphics
             and not broll_overlays
             and not fx
             and keep_original
@@ -734,7 +738,7 @@ def create_optimized_clip(
                 time_map=None,
                 censor_spans=None,
             ) -> Optional[Path]:
-                if not (include_captions or hook or point_labels):
+                if not (include_captions or hook or point_labels or motion_graphics):
                     return None
                 built = build_assemblyai_ass_subtitles(
                     video_path,
@@ -806,6 +810,7 @@ def create_optimized_clip(
                     broll_overlays=broll_overlays,
                     layout_report=layout_report,
                     build_ass=build_ass,
+                    **({"motion_graphics": motion_graphics} if motion_graphics else {}),
                     max_short_side=max_short_side,
                 )
                 if not framed_ok:
@@ -826,7 +831,7 @@ def create_optimized_clip(
                 if is_fx_template(caption_template)
                 else None
             )
-            if (add_subtitles or hook_title or point_labels) and build_ass(
+            if (add_subtitles or hook_title or point_labels or motion_graphics) and build_ass(
                 add_subtitles, hook_title, template_override=ass_template
             ):
                 burn_ass_path = ass_path
@@ -871,6 +876,7 @@ def create_optimized_clip(
                         speaker_words=speaker_words,
                         vertical_plan=vertical_plan,
                         broll_overlays=overlays,
+                        **({"motion_graphics": motion_graphics} if motion_graphics else {}),
                         **({"max_short_side": max_short_side} if max_short_side else {}),
                         **extra_kw,
                     )[0]
@@ -1445,6 +1451,7 @@ def _render_fx_ladder(
     broll_overlays: Optional[List[Dict[str, Any]]],
     layout_report: Optional[Dict[str, Any]],
     build_ass,
+    motion_graphics: Optional[List[Dict[str, Any]]] = None,
     max_short_side: Optional[int] = None,
 ) -> bool:
     """Render one FX clip down the fallback ladder (FINAL §6.6). Returns whether ``final_clip_path`` was written.
@@ -1530,6 +1537,7 @@ def _render_fx_ladder(
             hook_window=hook_window,
             hook=drawn_hook,
             loudness=fx_env.fx_loudnorm_mode(),
+            motion_graphics=motion_graphics or [],
         )
 
     def chain(mode: str, current_plan, overlays, ass: Optional[Path], fonts: Optional[Path]):
@@ -1664,6 +1672,7 @@ def _render_fx_ladder(
                 speaker_words=speaker_words,
                 vertical_plan=legacy_plan,
                 broll_overlays=current_overlays,
+                **({"motion_graphics": motion_graphics} if motion_graphics else {}),
                 **({"max_short_side": max_short_side} if max_short_side else {}),
             )[0]
 
@@ -1855,6 +1864,7 @@ def create_clips_from_segments(
                 extend_to_sentence=False,
                 layout_report=layout_report,
                 broll_overlays=segment.get("broll_overlays"),
+                **({"motion_graphics": segment["motion_cues"]} if segment.get("motion_cues") else {}),
                 **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                 **({"point_labels": point_labels} if point_labels else {}),
                 **({"fx": fx_input} if fx_input is not None else {}),
@@ -1873,6 +1883,8 @@ def create_clips_from_segments(
                 clip_path,
                 segment.get("broll") if layout_report.get("broll_applied") else [],
             )
+            if segment.get("motion_graphics"):
+                save_clip_motion_graphics(clip_path, segment.get("motion_cues") or [])
             save_clip_vertical_layout(clip_path, layout_report.get("vertical_layout"))
             if layout_report.get("caption_y") is not None:
                 save_clip_caption_settings(

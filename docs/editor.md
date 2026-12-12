@@ -41,6 +41,37 @@ Home and End jump to the beginning and end of the edit. I and O set boundaries
 and S splits at the playhead.
 Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z redoes, and Ctrl/Cmd+S saves.
 
+## Motion graphics
+
+On **Create → Settings → Motion graphics**, try the animated examples and
+turn on the switch to include graphics in new clips. It starts off and
+remembers your choice. **Restyle** can apply the setting to existing clips.
+You can use graphics with captions on or off.
+
+To edit just one clip, open **Effects → Motion graphics** in Studio. Choose
+**Auto-generate** to find moments in the words you kept. Select a graphic
+to jump to its preview, change its label or adjust its start and end in
+seconds on the source timeline. **Regenerate all** replaces the set only
+when it finds a new suggestion. You can remove individual graphics or the
+whole set, and undo any of these edits.
+
+The planner chooses a few phrases to emphasize. Amounts can count up, a
+spoken increase can get an animated bar chart, and a list can get a list
+marker. A short phrase can appear as a callout, or the picture can briefly
+zoom in. The chart illustrates direction. Only the displayed number comes
+from the recording. A clip with no timed words or no suitable moments can
+have no graphics.
+
+Graphics follow footage through cuts and repeats. A cut that leaves less
+than 0.2 seconds of a graphic hides that fragment. A draft can contain up
+to 24 graphics, with up to 36 characters per label. Graphics cannot overlap.
+Both export methods include them.
+
+Generation uses the configured transcript model with a short timeout.
+When the model is unavailable or the transcript is too long for this pass,
+SupoClip looks for recognizable numbers, lists and phrases locally.
+No new API key or stock footage service is required.
+
 ## Dynamic edits
 
 When dynamic edits are on for the account ([dynamic-edits.md](dynamic-edits.md)),
@@ -144,6 +175,7 @@ All routes require ownership of both the task and clip.
 | `/exports` | POST | Queue an immutable `{basis, preset, document}` snapshot |
 | `/exports/{job}` | GET / DELETE | Poll / request cancellation |
 | `/exports/{job}/file` | GET | Download a completed export |
+| `/motion-graphics` | POST | Suggest graphics for `{basis, document}` without changing the saved draft |
 | `/fx/resolve` | POST | `{document, style}` → `{document}`: re-resolve effects (sync, no media work). 409 `NEEDS_PLAN` when the clip has no beats |
 | `/fx/plan` | POST | Queue beat tagging on the AI worker → `{job_id}` (202) |
 | `/fx/plan/{job}` | GET | `{status, beats?, error?}`; a request with no answer after 3 × `EDIT_PLAN_TIMEOUT_SECONDS` reports `WORKER_UNAVAILABLE` and is refunded |

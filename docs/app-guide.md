@@ -41,6 +41,7 @@ Available creation options on this screen include:
 - Edit intensity: Off, Subtle, Bold or Max, with switches for sound effects, music,
   zooms, shake, transitions, speed ramps and freezes, swearing, and retention
   overlays (when dynamic edits are on; see [Dynamic edits](#dynamic-edits))
+- [Motion graphics](./editor.md#motion-graphics) for spoken numbers, lists and phrases
 - Include B-roll
 - Output format
   - `vertical`
@@ -295,6 +296,7 @@ preview in the middle, the Captions / Framing / B-roll / Audio / Effects tools o
 underneath with Video, B-roll, Captions and Audio tracks. Drag a clip's edges on the Video track to trim it. Every change is a draft;
 generated clips are never overwritten.
 
+- Open **Effects → Motion graphics** to generate, preview, retime, edit or remove graphics on one clip.
 - **B-roll** has its own track in the timeline (drag to move, drag an edge to resize) and a tab with AI auto-fill and
   Pexels search. It follows cuts like captions and is included in both browser and server exports.
 - **AI editing:** Pro includes 10 AI edits per month and Creator includes 100, shared across clips. The editor shows how many remain and when they reset. Failed requests restore the allowance; completed requests count even if nothing changes. To edit, type a request in the "AI edit" field under the preview (or press ⌘J), e.g. "remove the filler words", "make it under

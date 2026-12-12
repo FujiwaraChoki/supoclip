@@ -576,8 +576,11 @@ def studio_request(document, *, segments: Sequence[Segment], out_w: int, out_h: 
         matte_input = Path(inputs.matte_path)
         matte_filter = matte_filter_for(segments, geometry, source_w, source_h, source_fps)
 
+    from .editor_document import mapped_motion_graphics
+
     return FxRequest(
         plan=plan,
+        motion_graphics=mapped_motion_graphics(document),
         words=studio_words(document, segments),
         caption=caption,
         picture_rect=rect,
@@ -694,6 +697,11 @@ def _fallback_document(document, *, censor: bool):
     if censor and fx is not None and fx.timing == "word" and "bleep" not in (getattr(fx, "disabled", None) or []):
         spans = [(c.start, c.end) for c in fx.cues if c.kind == "bleep" and c.end > c.start]
         if spans:
+            if document.motionGraphics:
+                masked = censored_words([cue.model_dump() for cue in document.motionGraphics], spans)
+                update["motionGraphics"] = [
+                    cue.model_copy(update={"text": item["text"]}) for cue, item in zip(document.motionGraphics, masked)
+                ]
             words = censored_words([w.model_dump() for w in document.words], spans)
             update["words"] = [w.model_copy(update={"text": c["text"]}) for w, c in zip(document.words, words)]
     return document.model_copy(update=update) if update else document
@@ -721,11 +729,16 @@ _VOICE_INPUT = re.compile(r"\[1:a(?=[\]:])")
 def _legacy_render(document, ctx, *, head: str, head_label: str, broll_inputs: list[str], ass: Path | None,
                    total: float, should_cancel, on_progress, output: Path) -> None:
     """Level none: the studio's legacy single-pass render (as before dynamic edits) of the fallback document."""
-    from .editor_document import run_render
+    from .editor_document import mapped_motion_graphics, run_render
+    from .media.motion_graphics import motion_zoom_filter
     from .media.ffmpeg import subtitles_filter_fragment
 
     filters = [head]
     label = head_label
+    zoom = motion_zoom_filter(mapped_motion_graphics(document), ctx.out_w, ctx.out_h)
+    if zoom:
+        filters.append(f"{label}{zoom}[fxs_zoom]")
+        label = "[fxs_zoom]"
     if ass is not None:
         # render_document's legacy graph falls back to ./fonts the same way.
         fonts = getattr(ctx, "fonts_dir", None) or Path("fonts")

@@ -128,12 +128,26 @@ async def test_highlights_without_instructions_is_unchanged(row):
     assert set(kwargs) == LEGACY_PIPELINE_KWARGS
     service._load_performance_context.assert_awaited_once()
     render = service.video_service.create_single_clip.await_args
+    assert "motion_graphics" not in render.args[1]
     assert render.kwargs["max_clip_seconds"] == clip_duration("medium").maximum
     clip = service.clip_repo.create_clip.await_args.kwargs
     assert not {"workflow_role", "part_number", "workflow_meta"} & set(clip)
     service.task_repo.save_workflow_plan.assert_not_awaited()
     progress = [call.kwargs.get("progress_message") for call in service.task_repo.update_task_status.await_args_list]
     assert "Creating clip 1/1..." in progress
+
+
+@pytest.mark.asyncio
+async def test_motion_graphics_enabled_for_every_render_without_mutating_the_cached_plan():
+    service, _ = _workflow_service("series", SERIES_SEGMENTS, SERIES_PLAN, {"part_count": 2})
+    service.task_repo.get_task_by_id.return_value["motion_graphics"] = True
+
+    await _run(service)
+
+    renders = service.video_service.create_single_clip.await_args_list
+    assert len(renders) == len(SERIES_SEGMENTS)
+    assert all(call.args[1]["motion_graphics"] is True for call in renders)
+    assert all("motion_graphics" not in segment for segment in SERIES_SEGMENTS)
 
 
 @pytest.mark.asyncio

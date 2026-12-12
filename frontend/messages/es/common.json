@@ -17,6 +17,15 @@
     "selfHost": "Autohospedado",
     "team": "Equipo"
   },
+  "motionGraphics": {
+    "title": "Gráficos animados",
+    "hint": "Destaca cifras, listas y frases clave con animaciones y breves acercamientos. Puedes ajustarlos en el editor.",
+    "preview": "Ver ejemplos",
+    "counter": "En el primer lanzamiento ganamos 100 000 dólares.",
+    "trend": "Los ingresos aumentaron un 240 %.",
+    "list": "Paso 1, define tu objetivo.",
+    "step": "Paso 1"
+  },
   "duration": {
     "hours": "{count, plural, one {# hora} other {# horas}}",
     "minutes": "{count, plural, one {# minuto} other {# minutos}}"

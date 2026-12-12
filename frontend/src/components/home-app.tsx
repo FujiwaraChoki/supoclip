@@ -3,11 +3,12 @@
 import { PebbleIcon } from "@/components/agent/agent-mark";
 import { useState, useRef, useEffect, useCallback, useMemo, useId } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
+  AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, ChartNoAxesCombined, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
   Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
 } from "lucide-react";
 import { CaptionSizeControl } from "@/components/caption-size-control";
@@ -100,6 +101,7 @@ interface CaptionTemplate {
 }
 
 
+const MotionGraphicsPreview = dynamic(() => import("@/components/motion-graphics-preview"));
 const FRAMING_IDS = OUTPUT_FORMATS;
 
 const COLOR_SWATCHES = ["#FFFFFF", "#000000", "#FFD700", "#FF6B6B", "#4ECDC4", "#45B7D1"];
@@ -218,6 +220,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const clipLengthSave = useRef<Promise<unknown>>(Promise.resolve());
   const [addSubtitles, setAddSubtitles] = useState(true);
   const [includeBroll, setIncludeBroll] = useState(false);
+  const [motionGraphics, setMotionGraphics] = useState(false);
   const [cutLongPauses, setCutLongPauses] = useState(true);
   const [pauseThresholdMs, setPauseThresholdMs] = useState("1200");
   const [removeFillerWords, setRemoveFillerWords] = useState(true);
@@ -499,6 +502,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     unlessChanged(setAddSubtitles, true, saved.addSubtitles);
     unlessChanged<OutputFormat>(setOutputFormat, "vertical", saved.outputFormat);
     unlessChanged(setIncludeBroll, false, saved.includeBroll);
+    unlessChanged(setMotionGraphics, false, saved.motionGraphics);
     unlessChanged(setCutLongPauses, true, saved.cutLongPauses);
     unlessChanged(setPauseThresholdMs, "1200", saved.pauseThresholdMs === undefined ? undefined : String(saved.pauseThresholdMs));
     unlessChanged(setRemoveFillerWords, true, saved.removeFillerWords);
@@ -518,6 +522,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     setAddSubtitles(true);
     setOutputFormat("vertical");
     setIncludeBroll(false);
+    setMotionGraphics(false);
     setCutLongPauses(true);
     setPauseThresholdMs("1200");
     setRemoveFillerWords(true);
@@ -971,7 +976,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     ...(editsActive ? [t(`edits.intensity.${editStyle.intensity}.label`)] : []),
   ].join(" · ");
   // Cleanup is on by default, so it isn't counted as a change here; its own section shows what's on.
-  const changedCount = advancedCount + (includeBroll ? 1 : 0) + (editsActive ? 1 : 0);
+  const changedCount = advancedCount + Number(includeBroll) + Number(motionGraphics) + Number(editsActive);
   const settingsChanged = changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
@@ -982,6 +987,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
       addSubtitles,
       outputFormat,
       includeBroll,
+      motionGraphics,
       cutLongPauses,
       removeFillerWords,
       filteredWords,
@@ -1132,6 +1138,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         clip_length: selectedLength,
         add_subtitles: addSubtitles,
         include_broll: brollAvailable && includeBroll,
+        ...(motionGraphics ? { motion_graphics: true } : {}),
         cut_long_pauses: cutLongPauses,
         pause_threshold_ms: normalizedPauseThreshold,
         remove_filler_words: removeFillerWords,
@@ -1742,6 +1749,18 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                       </div>
                     </div>
                   </Disclosure>
+                    </div>
+                  ) },
+                  { id: "motion", label: tCommon("motionGraphics.title"), icon: <ChartNoAxesCombined />, value: motionGraphics ? t("composerSettings.on") : t("composerSettings.off"), content: (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <label htmlFor="motion-graphics" className="text-sm font-medium">{tCommon("motionGraphics.title")}</label>
+                          <p id="motion-graphics-hint" className="text-xs text-muted-foreground">{tCommon("motionGraphics.hint")}</p>
+                        </div>
+                        <Switch id="motion-graphics" aria-describedby="motion-graphics-hint" checked={motionGraphics} onCheckedChange={setMotionGraphics} disabled={controlsDisabled} />
+                      </div>
+                      <MotionGraphicsPreview thumbnail={youtubeThumbnailUrl} />
                     </div>
                   ) },
                   ...(brollAvailable && !brollInEdits ? [{ id: "broll", label: t("broll"), icon: <Clapperboard />, value: includeBroll ? t("composerSettings.on") : t("composerSettings.off"), content: brollRow }] : []),

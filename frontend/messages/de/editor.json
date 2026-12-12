@@ -137,6 +137,27 @@
     "mute": "Export-Audio stummschalten",
     "boostWarning": "Leises Audio anzuheben kann laute Spitzen übersteuern. Hör es dir vor dem Export an."
   },
+  "motion": {
+    "title": "Animierte Grafiken",
+    "description": "Animiert Zahlen, Listen und Schlüsselbegriffe passend zum Gesagten. Wähle eine Grafik aus, um sie anzusehen und ihre Zeiten im Quellclip anzupassen.",
+    "noWords": "Füge Wörter zum Transkript hinzu, um Grafiken zu erzeugen.",
+    "generate": "Automatisch erstellen",
+    "regenerate": "Alle neu erstellen",
+    "generating": "Wird erstellt…",
+    "clear": "Alle entfernen",
+    "remove": "Grafik {n} entfernen",
+    "trimmed": "Außerhalb des Schnitts",
+    "empty": "Keine passenden Stellen im Transkript gefunden.",
+    "changed": "Der Entwurf hat sich geändert. Erstelle die Grafiken noch einmal mit den neuesten Änderungen.",
+    "failed": "Die Grafiken konnten nicht erstellt werden. Versuche es erneut.",
+    "counter": "Zähler",
+    "trend": "Diagrammbeschriftung",
+    "list": "Listenpunkt",
+    "callout": "Hervorgehobener Text",
+    "zoom": "Kurzer Zoom",
+    "start": "Beginn (s)",
+    "end": "Ende (s)"
+  },
   "effects": {
     "title": "Effekte",
     "description": "Effekte gelten fürs Video. Untertitel bleiben scharf.",

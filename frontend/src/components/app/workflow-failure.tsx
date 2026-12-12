@@ -64,6 +64,7 @@ export type RecreatableTask = {
   clip_length?: string | null;
   add_subtitles?: boolean | null;
   include_broll?: boolean | null;
+  motion_graphics?: boolean | null;
   cut_long_pauses?: boolean | null;
   pause_threshold_ms?: number | null;
   remove_filler_words?: boolean | null;
@@ -126,6 +127,7 @@ export function buildRecreateBody(
       : {}),
     ...(typeof task.add_subtitles === "boolean" ? { add_subtitles: task.add_subtitles } : {}),
     include_broll: task.include_broll === true,
+    ...(task.motion_graphics === true ? { motion_graphics: true } : {}),
     ...(typeof task.cut_long_pauses === "boolean" ? { cut_long_pauses: task.cut_long_pauses } : {}),
     ...(typeof task.pause_threshold_ms === "number" ? { pause_threshold_ms: task.pause_threshold_ms } : {}),
     ...(typeof task.remove_filler_words === "boolean" ? { remove_filler_words: task.remove_filler_words } : {}),

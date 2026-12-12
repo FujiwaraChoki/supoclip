@@ -378,6 +378,7 @@ async def test_settings_rejects_a_bad_style_with_422(settings_route):
     [
         ({"caption_template": "default"}, {"edit_style": {"intensity": "bold"}}),
         ({"caption_template": "default"}, {"caption_template": "highlighter_swipe"}),
+        ({"caption_template": "slam", "motion_graphics": True}, {"motion_graphics": False}),
         ({"caption_template": "slam", "edit_style": {"intensity": "bold"}}, {"font_size": 40}),
     ],
 )
@@ -389,6 +390,7 @@ async def test_settings_with_an_fx_target_returns_202_and_a_job(settings_route, 
     assert response.json() == {"status": "queued", "job_id": JOB_ID, "kind": "settings"}
     _, kwargs = _update_call(service)
     assert kwargs["fx_job"] == FxClipJobRequest(user_id="owner-1", queue=SimpleNamespace(name="fake-queue"))
+    assert kwargs.get("motion_graphics") is body.get("motion_graphics")
     # The job stores the cleanup settings once it has re-rendered, like the synchronous path.
     saved.assert_not_awaited()
 

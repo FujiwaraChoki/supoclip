@@ -79,8 +79,9 @@ async def test_accepted_task_sends_task_created_without_the_url(monkeypatch, cre
     ({}, "vertical"),
     ({"output_format": "vertical_split"}, "vertical_split"),
     ({"output_format": "original"}, "original"),
+    ({"motion_graphics": True}, "vertical"),
 ])
-async def test_create_task_checks_output_format_before_and_during_admission(monkeypatch, creation, change, expected_format):
+async def test_create_task_checks_render_settings_before_and_during_admission(monkeypatch, creation, change, expected_format):
     request, service, queue, _billing = creation
     request.headers = {}
     request.json.return_value = {**request.json.return_value, **change}
@@ -88,8 +89,8 @@ async def test_create_task_checks_output_format_before_and_during_admission(monk
     monkeypatch.setattr(tasks, "generation_allowance_guard", lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr(tasks, "source_admission_lock", lambda *args: nullcontext())
 
-    async def lookup(_db, _user_id, _source_key, *, output_format, **_kwargs):
-        if output_format == "vertical":
+    async def lookup(_db, _user_id, _source_key, *, output_format, motion_graphics, **_kwargs):
+        if output_format == "vertical" and not motion_graphics:
             return SimpleNamespace(id="existing", job_id="existing-job")
         return None
 
@@ -109,6 +110,7 @@ async def test_create_task_checks_output_format_before_and_during_admission(monk
         kwargs = service.create_task_with_source.await_args.kwargs
         assert kwargs["source_metadata"] == {
             "source_key": "youtube:abcdefghijk", "output_format": expected_format, "clip_length": "auto",
+            "motion_graphics": change.get("motion_graphics", False),
         }
         queue.enqueue_processing_job.assert_awaited_once()
 
@@ -302,6 +304,20 @@ async def test_upload_that_is_too_slow_to_read_is_not_called_unplayable(monkeypa
     assert "No minutes were used" in message
     service.create_task_with_source.assert_not_awaited()
     queue.enqueue_processing_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flag", [True, False, "true", 1, None])
+async def test_motion_graphics_is_opt_in_and_part_of_request_identity(monkeypatch, creation, flag):
+    request, _, _, _ = creation
+    if flag is not None:
+        request.json.return_value["motion_graphics"] = flag
+    monkeypatch.setattr(tasks, "async_get_youtube_video_info", AsyncMock(return_value={"duration": 300}))
+    key = MagicMock(return_value=None)
+    monkeypatch.setattr(tasks, "_task_idempotency", key)
+    await tasks.create_task(request, db=None)
+    assert tasks._save_task_source_metadata.await_args.args[1]["motion_graphics"] is (flag is True)
+    assert ("motion_graphics" in key.call_args.args[1]) is (flag is True)
 
 
 @pytest.mark.asyncio

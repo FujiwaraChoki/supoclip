@@ -17,6 +17,15 @@
     "selfHost": "Self-Hosted",
     "team": "Team"
   },
+  "motionGraphics": {
+    "title": "Motion graphics",
+    "hint": "Highlight spoken numbers, lists and key phrases with animations and brief zooms. Fine-tune them in the editor.",
+    "preview": "Preview examples",
+    "counter": "Our first launch earned $100,000.",
+    "trend": "Revenue grew by 240%.",
+    "list": "Step 1 is to set a goal.",
+    "step": "Step 1"
+  },
   "duration": {
     "hours": "{count, plural, one {# hour} other {# hours}}",
     "minutes": "{count, plural, one {# minute} other {# minutes}}"

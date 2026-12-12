@@ -34,13 +34,16 @@ from ..stream_transfer import run_stream_download
 from ..utils.async_helpers import run_in_thread
 from ..clip_duration import clip_duration, normalize_clip_length
 from ..media.common import MAX_RENDERED_CLIP_SECONDS
+from ..media.motion_graphics import MAX_MOTION_CUES, MOTION_MIN_SECONDS
 from ..clip_cleanup import normalize_clip_cleanup_settings
 from ..broll import broll_overlays_for, shift_broll_placements
 from ..clip_source_map import (
     normalize_source_ranges,
     load_clip_broll,
+    stored_motion_graphics,
     load_clip_source_ranges,
     save_clip_broll,
+    save_clip_motion_graphics,
     save_clip_source_ranges,
     load_clip_output_offsets,
     slice_source_timeline,
@@ -100,6 +103,43 @@ from ..emoji_captions import normalize_token
 from ..media.fx_chain import FxRenderInput
 
 logger = logging.getLogger(__name__)
+
+
+def _slice_motion_graphics(
+    cues: Optional[list[dict]], start: float, duration: float, output_start: float = 0.0
+) -> Optional[list[dict]]:
+    """Keep the visible part of each graphic on a trimmed or joined clip."""
+    if cues is None:
+        return None
+    result = []
+    for cue in cues:
+        left = max(start, cue["start"])
+        right = min(start + duration, cue["end"])
+        if right - left >= MOTION_MIN_SECONDS - 1e-9:
+            result.append({
+                **cue,
+                "start": round(output_start + (left - start), 6),
+                "end": round(output_start + (right - start), 6),
+            })
+    return result
+
+
+def _merge_motion_graphics(parts: list[tuple[Path, float]]) -> Optional[list[dict]]:
+    """Join graphics in edit time, before any FX freeze or speed ramp."""
+    merged = []
+    planned = False
+    cursor = 0.0
+    for path, duration in parts:
+        cues = _slice_motion_graphics(stored_motion_graphics(path), 0, duration, cursor)
+        if cues is not None:
+            planned = True
+            for cue in cues:
+                # Inputs may be two halves of one graphic with the same ID.
+                merged.append({**cue, "id": f"merged-{len(merged)}"})
+            if len(merged) > MAX_MOTION_CUES:
+                raise ValueError(f"Merge clips with at most {MAX_MOTION_CUES} motion graphics in total")
+        cursor += duration
+    return merged if planned else None
 
 
 def fill_output_starts(items: Any, group_output_starts: list) -> None:
@@ -831,6 +871,7 @@ class ClipEditingMixin:
         apply_to_existing: bool,
         cleanup_settings: Optional[Dict[str, Any]] = None,
         *,
+        motion_graphics: Optional[bool] = None,
         edit_style: Any = KEEP_EDIT_STYLE,
         fx_job: Optional["FxClipJobRequest"] = None,
     ) -> "Dict[str, Any] | QueuedClipJob":
@@ -853,7 +894,7 @@ class ClipEditingMixin:
                 raise FxClipJobInProgress(str(in_flight.get("job_id") or ""), in_flight.get("kind"))
             await self._store_task_settings(
                 task_id, font_family, font_size, font_color, caption_template, include_broll,
-                edit_style=edit_style,
+                edit_style=edit_style, motion_graphics=motion_graphics,
             )
             try:
                 return await enqueue_fx_clip_job(
@@ -879,7 +920,7 @@ class ClipEditingMixin:
                 raise FxClipJobQueueError("The settings were saved, but the clips could not be queued") from exc
         return await self._update_task_settings_now(
             task_id, font_family, font_size, font_color, caption_template, include_broll,
-            apply_to_existing, cleanup_settings, edit_style=edit_style,
+            apply_to_existing, cleanup_settings, edit_style=edit_style, motion_graphics=motion_graphics,
         )
 
     @serialized_task_edit
@@ -892,6 +933,7 @@ class ClipEditingMixin:
         caption_template: str,
         include_broll: bool,
         *,
+        motion_graphics: Optional[bool] = None,
         edit_style: Any = KEEP_EDIT_STYLE,
     ) -> None:
         """Store the settings under the task's edit lock; the commit happens before an FX job is queued."""
@@ -905,6 +947,8 @@ class ClipEditingMixin:
             include_broll,
             **({"edit_style": edit_style} if edit_style is not KEEP_EDIT_STYLE else {}),
         )
+        if motion_graphics is not None:
+            await self.task_repo.save_source_metadata(self.db, task_id, {"motion_graphics": motion_graphics})
 
     @serialized_task_edit
     async def _update_task_settings_now(
@@ -918,17 +962,12 @@ class ClipEditingMixin:
         apply_to_existing: bool,
         cleanup_settings: Optional[Dict[str, Any]] = None,
         *,
+        motion_graphics: Optional[bool] = None,
         edit_style: Any = KEEP_EDIT_STYLE,
     ) -> Dict[str, Any]:
-        await self.task_repo.update_task_settings(
-            self.db,
-            task_id,
-            font_family,
-            font_size,
-            font_color,
-            caption_template,
-            include_broll,
-            **({"edit_style": edit_style} if edit_style is not KEEP_EDIT_STYLE else {}),
+        await self._store_task_settings(
+            task_id, font_family, font_size, font_color, caption_template, include_broll,
+            edit_style=edit_style, motion_graphics=motion_graphics,
         )
 
         if apply_to_existing:
@@ -1047,9 +1086,14 @@ class ClipEditingMixin:
         # whether to reuse, re-resolve, re-anchor or plan. Legacy clips with a legacy target add nothing.
         style = read_edit_style(task.get("edit_style"))
         clips_with_fx = 0
+        motion_graphics = task.get("motion_graphics") is True
         for clip in clips:
-            fx_keys = await run_in_thread(self._segment_fx_keys, clip)
-            clips_with_fx += bool(fx_keys)
+            fx_keys = await run_in_thread(
+                self._segment_fx_keys, clip, reuse_graphics=motion_graphics and not should_recompute_cleanup,
+            )
+            clips_with_fx += "edit_fx" in fx_keys
+            if motion_graphics:
+                fx_keys["motion_graphics"] = True
             source_ranges = await run_in_thread(self._get_clip_source_ranges, clip)
             # Same timeline, same cutaways. Recomputed cleanup moves the words,
             # so those clips get a fresh plan instead.
@@ -1361,6 +1405,8 @@ class ClipEditingMixin:
             save_clip_caption_settings(output_path, settings)
         if broll := load_clip_broll(input_path):
             await self._carry_broll(broll, [(output_path, max(0.0, start_offset))])
+        if (cues := stored_motion_graphics(input_path)) is not None:
+            save_clip_motion_graphics(output_path, _slice_motion_graphics(cues, max(0.0, start_offset), clip_duration))
 
         new_start = self._seconds_to_mmss(start_seconds)
         new_end = self._seconds_to_mmss(end_seconds)
@@ -1433,6 +1479,10 @@ class ClipEditingMixin:
             0.1, await run_in_thread(rendered_clip_duration, second_path, second_ranges)
         )
 
+        if (cues := stored_motion_graphics(input_path)) is not None:
+            save_clip_motion_graphics(first_path, _slice_motion_graphics(cues, 0, min(first_duration, clamped_split)))
+            save_clip_motion_graphics(second_path, _slice_motion_graphics(cues, clamped_split, second_duration))
+
         first_meta, workflow_fields = _split_workflow_fields(
             clip, first_ranges, first_offsets, second_ranges, second_offsets
         )
@@ -1495,6 +1545,9 @@ class ClipEditingMixin:
         fx_states = [await run_in_thread(_load_fx_state, path) for path in input_paths]
         if any(state is not None for state in fx_states):
             return await self._merge_fx_clips(task_id, ordered, input_paths, fx_states)
+        merged_graphics = _merge_motion_graphics([
+            (path, float(clip["duration"])) for path, clip in zip(input_paths, ordered)
+        ])
         merged_path = await run_in_thread(
             merge_clip_files,
             input_paths,
@@ -1517,6 +1570,8 @@ class ClipEditingMixin:
             start_time = ordered[0]["start_time"]
             end_time = ordered[-1]["end_time"]
             duration = sum(float(c.get("duration", 0.0)) for c in ordered)
+        if merged_graphics is not None:
+            save_clip_motion_graphics(merged_path, merged_graphics)
         clip_broll = [load_clip_broll(path) for path in input_paths]
         if any(clip_broll):
             merged_broll = []
@@ -1610,6 +1665,7 @@ class ClipEditingMixin:
             # The clip timeline is unchanged, so its cutaways go back on as they were.
             broll = load_clip_broll(input_path)
             broll_overlays = await broll_overlays_for(broll)
+            motion_graphics = stored_motion_graphics(input_path)
             render_report: Dict[str, Any] = {}
             # Workflow clips keep their planned junctions (fades, out-of-order beats).
             output_offsets = None
@@ -1633,6 +1689,7 @@ class ClipEditingMixin:
                     extend_to_sentence=False,
                     layout_report=render_report,
                     broll_overlays=broll_overlays,
+                    **({"motion_graphics": motion_graphics} if motion_graphics else {}),
                     **offsets_kwargs,
                     **labels_kwargs,
                 )
@@ -1669,6 +1726,8 @@ class ClipEditingMixin:
             "highlight_words": highlight_words,
         })
         save_clip_broll(output_path, broll)
+        if motion_graphics is not None:
+            save_clip_motion_graphics(output_path, motion_graphics)
         # Re-rendering also corrects durations stored before they were probed.
         rendered_duration = await run_in_thread(
             rendered_clip_duration, output_path, source_ranges, output_offsets
@@ -1703,6 +1762,7 @@ class ClipEditingMixin:
         face_track: Optional[Dict[str, Any]],
         broll: list[dict],
         prefix: str,
+        motion_graphics: Optional[list[dict]] = None,
         caption_edit: Optional[Dict[str, Any]] = None,
         caption_override: Optional[Dict[str, Any]] = None,
         workflow_meta: Optional[Dict[str, Any]] = None,
@@ -1765,6 +1825,7 @@ class ClipEditingMixin:
                     extend_to_sentence=False,
                     layout_report=report,
                     broll_overlays=overlays,
+                    **({"motion_graphics": motion_graphics} if motion_graphics else {}),
                     output_offsets=local_offsets,
                     **({"point_labels": point_labels} if point_labels else {}),
                     fx=FxRenderInput(plan=plan, words=words, reaction_files=reaction_files, face_track=face_track),
@@ -1789,6 +1850,8 @@ class ClipEditingMixin:
         report.setdefault("fx_plan", plan)
         save_clip_source_ranges(output_path, source_ranges, output_offsets)
         save_clip_broll(output_path, broll)
+        if motion_graphics is not None:
+            save_clip_motion_graphics(output_path, motion_graphics)
         fx_meta = save_fx_render(
             output_path,
             style=style,
@@ -1830,7 +1893,9 @@ class ClipEditingMixin:
 
         plan = shift_plan(state.plan, e0, e1, applied_warp=warp, f0=f0, f1=f1) if state.plan is not None else None
         beats = shift_beats(state.beats, e0, e1) if state.beats is not None else None
-        broll = shift_broll_placements(load_clip_broll(input_path), e0, min(e1, edit_total) - e0)
+        cut_duration = min(e1, edit_total) - e0
+        broll = shift_broll_placements(load_clip_broll(input_path), e0, cut_duration)
+        motion_graphics = _slice_motion_graphics(stored_motion_graphics(input_path), e0, cut_duration)
         caption_settings = load_clip_caption_settings(input_path)
 
         meta = clip.get("workflow_meta") or {}
@@ -1847,6 +1912,7 @@ class ClipEditingMixin:
             render = await self._render_fx_from_source(
                 task_id, task=task, clip=clip, source_ranges=trimmed_ranges, output_offsets=trimmed_offsets,
                 plan=plan, style=state.style, beats=beats, face_track=None, broll=broll, prefix="trim",
+                motion_graphics=motion_graphics,
                 caption_override=_stored_caption_override(caption_settings, task),
                 workflow_meta=trimmed_meta if trimmed_meta is not None else meta,
             )
@@ -1861,6 +1927,8 @@ class ClipEditingMixin:
             if caption_settings:
                 save_clip_caption_settings(output_path, caption_settings)
             save_clip_broll(output_path, broll)
+            if motion_graphics is not None:
+                save_clip_motion_graphics(output_path, motion_graphics)
             level = _fx_level(state, clip)
             _save_cut_fx(
                 output_path, state, plan=plan, beats=beats,
@@ -1923,6 +1991,9 @@ class ClipEditingMixin:
             raise ValueError("Split clip has invalid source mapping")
 
         broll = load_clip_broll(input_path)
+        cues = stored_motion_graphics(input_path)
+        for half in halves:
+            half["motion_graphics"] = _slice_motion_graphics(cues, half["e_start"], half["e_end"] - half["e_start"])
         caption_settings = load_clip_caption_settings(input_path)
         first_meta, workflow_fields = _split_workflow_fields(
             clip, halves[0]["ranges"], halves[0]["offsets"], halves[1]["ranges"], halves[1]["offsets"]
@@ -1938,6 +2009,7 @@ class ClipEditingMixin:
                     task_id, task=task, clip=clip, source_ranges=half["ranges"], output_offsets=half["offsets"],
                     plan=half["plan"], style=state.style, beats=half["beats"], face_track=None,
                     broll=shift_broll_placements(broll, half["e_start"], half["e_end"] - half["e_start"]),
+                    motion_graphics=half["motion_graphics"],
                     prefix=f"split_{'ab'[index]}",
                     caption_override=_stored_caption_override(caption_settings, task),
                     workflow_meta=metas[index] if metas[index] is not None else clip.get("workflow_meta"),
@@ -1954,6 +2026,8 @@ class ClipEditingMixin:
                 if caption_settings:
                     save_clip_caption_settings(path, caption_settings)
                 save_clip_broll(path, shift_broll_placements(broll, half["e_start"], half["e_end"] - half["e_start"]))
+                if half["motion_graphics"] is not None:
+                    save_clip_motion_graphics(path, half["motion_graphics"])
                 _save_cut_fx(
                     path, state, plan=half["plan"], beats=half["beats"], face_track=half["face_track"],
                     level=level, warp=half["warp"],
@@ -2044,6 +2118,7 @@ class ClipEditingMixin:
         merged_ranges: list = []
         merged_offsets: list[float] = []
         merged_broll: list[dict] = []
+        merged_graphics = _merge_motion_graphics([(part["path"], part["edit_duration"]) for part in parts])
         cursor = 0.0
         for part in parts:
             merged_ranges.extend(part["ranges"])
@@ -2076,6 +2151,7 @@ class ClipEditingMixin:
             render = await self._render_fx_from_source(
                 task_id, task=task, clip=first, source_ranges=merged_ranges, output_offsets=merged_offsets,
                 plan=plan, style=base_state.style, beats=beats, face_track=None, broll=merged_broll,
+                motion_graphics=merged_graphics,
                 prefix="merge", workflow_meta=_unplanned_meta(first["workflow_meta"]) if first.get("workflow_meta") else {},
             )
             merged_path, duration, fx_meta = render.path, render.duration, render.fx_meta
@@ -2091,6 +2167,8 @@ class ClipEditingMixin:
                 start_time = ordered[0]["start_time"]
                 end_time = ordered[-1]["end_time"]
             save_clip_broll(merged_path, merged_broll)
+            if merged_graphics is not None:
+                save_clip_motion_graphics(merged_path, merged_graphics)
             _save_cut_fx(
                 merged_path, base_state, plan=plan, beats=beats,
                 face_track=_concat_face_tracks([
@@ -2148,6 +2226,7 @@ class ClipEditingMixin:
             plan=state.plan, style=state.style, beats=state.beats, face_track=state.face_track,
             # The clip timeline is unchanged, so its cutaways go back on as they were.
             broll=load_clip_broll(input_path), prefix="caption",
+            motion_graphics=stored_motion_graphics(input_path),
             caption_edit={
                 "text": caption_text,
                 "highlight_words": highlight_words,
@@ -2261,15 +2340,20 @@ class ClipEditingMixin:
             logger.warning("Could not carry B-roll placements into edited clip", exc_info=True)
 
     @staticmethod
-    def _segment_fx_keys(clip: Dict[str, Any]) -> Dict[str, Any]:
-        """The clip's stored dynamic edits as the segment keys ``create_video_clips`` reads (§13.1); {} for legacy."""
+    def _segment_fx_keys(clip: Dict[str, Any], *, reuse_graphics: bool = False) -> Dict[str, Any]:
+        """Recover stored FX and, on unchanged cuts, any graphics, including a deliberately empty plan."""
         file_path = clip.get("file_path")
         if not isinstance(file_path, str) or not file_path:
             return {}
-        sidecar = load_clip_edit_fx(MediaStorage().local_path(file_path, metadata_only=True))
+        path = MediaStorage().local_path(file_path, metadata_only=True)
+        keys = {}
+        if reuse_graphics and (cues := stored_motion_graphics(path)) is not None:
+            keys["motion_cues"] = cues
+        sidecar = load_clip_edit_fx(path)
         if sidecar is None:
-            return {}
+            return keys
         return {
+            **keys,
             "edit_fx": sidecar["plan"],
             "edit_beats": sidecar["beats"],
             "edit_style": sidecar["style"],

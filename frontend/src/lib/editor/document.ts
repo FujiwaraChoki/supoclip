@@ -79,6 +79,14 @@ export interface Effects {
   blur: number;
   hue: number;
 }
+/** Timed on the clean source so each graphic travels with its footage. */
+export interface MotionGraphic {
+  id: string;
+  kind: "counter" | "trend" | "list" | "callout" | "zoom";
+  start: number;
+  end: number;
+  text: string;
+}
 /** A Pexels video rendition; the server only downloads from Pexels' CDN. */
 export interface BRollFootage {
   provider: "pexels";
@@ -127,6 +135,7 @@ export interface EditDocument {
   captionTransforms?: Record<string, CaptionTransform>;
   /** Absent on drafts cached before the editor had B-roll. */
   broll?: BRollClip[];
+  motionGraphics?: MotionGraphic[];
   /** Dynamic edits. Absent (never null on the wire) when the clip has none; see DocFx. */
   fx?: DocFx | null;
   /** Interview caption rows (source seconds), seeded with the session; absent on other clips. See CaptionRows. */

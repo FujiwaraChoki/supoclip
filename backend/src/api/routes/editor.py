@@ -2,6 +2,7 @@
 
 import logging
 import math
+import os
 import json
 import re
 import time
@@ -654,12 +655,22 @@ async def combine(task_id: str, request: Request, db: AsyncSession = Depends(get
                 "source_offsets": source_offsets,
             }
         )
+    from ...editor_document import mapped_motion_graphics
+    from ...media.motion_graphics import MAX_MOTION_CUES
+
+    count = sum(
+        len(mapped_motion_graphics(EditDocument.model_validate(entry["document"])))
+        for entry in entries if entry["document"].get("motionGraphics")
+    )
+    if count > MAX_MOTION_CUES:
+        raise HTTPException(400, f"Combine clips with at most {MAX_MOTION_CUES} motion graphics in total")
     anchor = entries[0]
     store = get_store()
     await reap_jobs(anchor_session.key)
     job_id = new_job_id()
     # The job carries each draft as it was when the user asked to combine.
-    if not await store.create_job(anchor_session.key, job_id, "combine", {"inputs": entries}):
+    snapshot = {"inputs": entries, "motion_graphics": task.get("motion_graphics") is True}
+    if not await store.create_job(anchor_session.key, job_id, "combine", snapshot):
         raise HTTPException(
             429, "Wait for an existing export to finish before combining"
         )
@@ -714,6 +725,69 @@ async def broll_search(
     orientation, short_side = _broll_target(aspect, await session.state())
     results = await search_footage(query, orientation, short_side, page)
     return {"results": results, "provider": "pexels"}
+
+
+@router.post("/{task_id}/clips/{clip_id}/editor/motion-graphics")
+async def suggest_motion_graphics(
+    task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
+):
+    """Propose graphics without writing the draft. The editor applies them in one undo step."""
+    from ...editor_document import continuous_segments, mapped_words
+    from ...media.common import HOOK_TITLE_SECONDS
+    from ...media.motion_graphics import usable_motion_graphics
+    from ...motion_planner import plan_motion_graphics
+
+    payload = await _read_json_object(request)
+    task, clip, session = await owned_context(request, db, task_id, clip_id)
+    state = await session.state()
+    if state["status"] != "ready":
+        raise HTTPException(409, "Wait for the editor preview to finish preparing")
+    if payload.get("basis") != clip["filename"]:
+        raise HTTPException(409, "The original clip changed. Reopen the editor.")
+    try:
+        document = EditDocument.model_validate(payload.get("document")).validate_duration(state["duration"])
+    except ValueError as exc:
+        raise HTTPException(400, "Invalid editor draft") from exc
+
+    words = await run_in_thread(mapped_words, document, limit=5000)
+    if not words:
+        return {"motionGraphics": []}
+    # Prevent repeated clicks in multiple tabs from fanning out to the model.
+    # The offline planner can still run if the queue is down or busy.
+    try:
+        pool = await JobQueue.get_pool()
+        use_ai = bool(await pool.set(f"motion:planning:{task['user_id']}", "1", nx=True, ex=8))
+    except Exception:
+        use_ai = False
+
+    segments = continuous_segments(document.segments)
+    hook = document.hookTiming if document.hookTitle.strip() else None
+    hook_end = HOOK_TITLE_SECONDS if document.hookTitle.strip() and not hook else 0
+    if hook and hook.start <= 1:
+        hook_end = hook.end
+    proposed = await plan_motion_graphics(
+        words, sum(s.end - s.start for s in segments),
+        hook_end=hook_end,
+        local_only=os.getenv("AI_EDIT_MODEL", "").strip().startswith("ollama:"),
+        use_ai=use_ai,
+    )
+    # Plan in playback order, then anchor each cue to the exact source passage.
+    # A graphic cannot span a jump to an unrelated part of the recording.
+    cues = []
+    cursor = 0.0
+    for segment in segments:
+        stop = cursor + segment.end - segment.start
+        for cue in proposed:
+            if hook and hook.start < cue["end"] and cue["start"] < hook.end:
+                continue
+            if cursor <= cue["start"] < stop:
+                cues.append({
+                    **cue,
+                    "start": segment.start + cue["start"] - cursor,
+                    "end": min(segment.end, segment.start + cue["end"] - cursor),
+                })
+        cursor = stop
+    return {"motionGraphics": usable_motion_graphics(cues, state["duration"])}
 
 
 @router.post("/{task_id}/clips/{clip_id}/editor/broll/suggest")

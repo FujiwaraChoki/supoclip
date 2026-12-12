@@ -796,11 +796,25 @@ describe("when workflows are enabled", () => {
 
 describe("remembering settings between videos", () => {
 
+  it("offers motion graphics without stock footage and sends the opt-in on creation", async () => {
+    await renderHome();
+    openSection(/Motion graphics/);
+    const toggle = screen.getByRole("switch", { name: "Motion graphics" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    expect(await submit("Generate clips")).toMatchObject({ motion_graphics: true });
+    await waitFor(() => expect(settingsSaves.at(-1)?.createSettings.motionGraphics).toBe(true), { timeout: 2000 });
+  });
+
   it("comes back with what was saved and sends it without being touched", async () => {
     savedCreateSettings = {
       workflow: "recap",
       captionTemplate: "minimal",
       outputFormat: "vertical_fit",
+      motionGraphics: true,
       cutLongPauses: false,
       filteredWords: "um, like",
       lengths: { recap: "short" },
@@ -809,6 +823,7 @@ describe("remembering settings between videos", () => {
     await waitFor(() => expect(settingsChip()).toHaveTextContent("Short"));
     fireEvent.change(urlInput(), { target: { value: LINK } });
     const body = await submit("Make recap");
+    expect(body.motion_graphics).toBe(true);
     expect(body).toMatchObject({ workflow: "recap", caption_template: "minimal", output_format: "vertical_fit", cut_long_pauses: false, filtered_words: ["um", "like"], clip_length: "short" });
     expect(settingsSaves).toEqual([]);
   });
@@ -838,14 +853,14 @@ describe("remembering settings between videos", () => {
   });
 
   it("resets everything it remembers, and saves that", async () => {
-    savedCreateSettings = { captionTemplate: "minimal", includeBroll: true, advanced: { series: { cold_open: true } } };
+    savedCreateSettings = { captionTemplate: "minimal", includeBroll: true, motionGraphics: true, advanced: { series: { cold_open: true } } };
     savedFontFamily = "Inter";
     await renderHome();
     openSettings();
     fireEvent.click(await screen.findByRole("button", { name: "Reset all settings" }));
     await waitFor(() => expect(settingsSaves.length).toBeGreaterThan(0), { timeout: 2000 });
     const last = settingsSaves[settingsSaves.length - 1];
-    expect(last.createSettings).toMatchObject({ captionTemplate: "default", includeBroll: false, advanced: {} });
+    expect(last.createSettings).toMatchObject({ captionTemplate: "default", includeBroll: false, motionGraphics: false, advanced: {} });
     expect(last.fontFamily).toBe("TikTokSans-Regular");
   });
 });

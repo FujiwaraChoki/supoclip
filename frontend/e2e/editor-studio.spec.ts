@@ -745,7 +745,10 @@ test("preview, caption dragging and responsive layout", async ({
 for (const removeRange of [false, true]) test(`browser export contains edited video and audio after ${removeRange ? "range removal" : "splitting"}`, async ({
   page,
 }, info) => {
-  await setup(page);
+  await setup(page, false, undefined, {
+    ...draft,
+    motionGraphics: [{ id: "phrase", kind: "callout", text: "Today", start: 2, end: 2.9 }],
+  });
   await page.getByLabel("Seek to word 2", { exact: true }).click();
   await page.getByRole("button", { name: "Split at playhead" }).click();
   if (removeRange) {
@@ -776,6 +779,20 @@ for (const removeRange of [false, true]) test(`browser export contains edited vi
     probe.streams.some((s: { codec_type: string }) => s.codec_type === "audio"),
   ).toBe(true);
   expect(Number(probe.format.duration)).toBeCloseTo(removeRange ? 2 : 3, 1);
+  // The gold callout follows the last word when the middle second is cut.
+  const calloutPixels = (time: number) => {
+    const rgb = execFileSync("ffmpeg", [
+      "-v", "error", "-ss", String(time), "-i", file, "-frames:v", "1",
+      "-vf", "crop=140:60:250:150", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ]);
+    let count = 0;
+    for (let i = 0; i < rgb.length; i += 3) {
+      if (rgb[i] > 220 && rgb[i + 1] > 190 && rgb[i + 2] > 90 && rgb[i + 2] < 165) count++;
+    }
+    return count;
+  };
+  expect(calloutPixels(0.5)).toBeLessThan(300);
+  expect(calloutPixels(removeRange ? 1.5 : 2.5)).toBeGreaterThan(1000);
 });
 
 
@@ -898,4 +915,44 @@ test("marking and cancelling on a narrow screen leaves the draft unchanged", asy
   await expect(page.getByRole("button", { name: "Mark range" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
   expect(documents.get("clip1")!.revision).toBe(0);
+});
+
+for (const width of [1440, 390]) test(`motion graphics preview, edits and undo at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 1080 });
+  const initial: EditDocument = {
+    ...draft,
+    words: draft.words.map((word, i) => ({ ...word, text: ["Revenue", "grew", "240%"][i] })),
+  };
+  const documents = await setup(page, false, undefined, initial);
+  const chart = { kind: "trend", id: "growth", start: 1, end: 2.8, text: "+240%" };
+  await page.route("**/editor/motion-graphics", route => route.fulfill({ json: { motionGraphics: [chart] } }));
+  await page.getByRole("tab", { name: "Effects", exact: true }).click();
+  await page.getByRole("button", { name: "Auto-generate" }).click();
+  const label = page.getByLabel("Chart label", { exact: true });
+  await expect(label).toHaveValue(chart.text);
+  // Compare the canvas at the same paused frame before and after removing the overlay.
+  const picture = page.getByLabel("Edited video preview", { exact: true });
+  const pixels = () => picture.evaluate((canvas: HTMLCanvasElement) =>
+    canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data
+      .reduce((sum, value, i) => i % 16 === 0 ? (Math.imul(sum, 31) + value) | 0 : sum, 0),
+  );
+  await expect.poll(() => page.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(1.9, 2);
+  await expect.poll(() => documents.get("clip1")!.document.motionGraphics).toEqual([chart]);
+  await page.screenshot({ path: info.outputPath("motion-graphics.png"), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await label.fill("240%");
+  const start = page.getByLabel("Start (s)", { exact: true });
+  await start.fill("1.2");
+  await start.press("Enter");
+  const edited = [{ ...chart, text: "240%", start: 1.2 }];
+  await expect.poll(() => documents.get("clip1")!.document.motionGraphics).toEqual(edited);
+  const withGraphic = await pixels();
+  await page.getByRole("button", { name: "Remove graphic 1" }).click();
+  await expect.poll(pixels).not.toBe(withGraphic);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(pixels).toBe(withGraphic);
+  await page.reload();
+  await page.getByRole("tab", { name: "Effects", exact: true }).click();
+  await page.getByRole("button", { name: /240%.*0:01.20/ }).click();
+  await expect(label).toHaveValue("240%");
 });

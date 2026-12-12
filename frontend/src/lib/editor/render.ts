@@ -7,6 +7,7 @@ import {
   censoredMappedWords,
   documentNeedsFx,
   frameRect,
+  fxWarp,
   hookRange,
   hookTitleSuppressed,
   outputSize,
@@ -21,6 +22,7 @@ import {
   type EditDocument,
   type SessionFaceTrack,
 } from "./document";
+import { drawMotionGraphic, motionAt, motionCaptionY, motionZoom } from "./motion-graphics";
 import { loadFxAtlas } from "@/lib/fx/assets-client";
 import { createBrowserHost, createFxCanvas, loadFxFont, type BrowserHost } from "@/lib/fx/browser-host";
 import { reactionRect } from "@/lib/fx/core/constants";
@@ -266,6 +268,13 @@ const effectsFilter = (doc: EditDocument, canvasWidth: number) => {
   return `brightness(${fx.brightness}%) contrast(${fx.contrast}%) saturate(${fx.saturation}%) blur(${(fx.blur * canvasWidth) / 1080}px) hue-rotate(${fx.hue}deg)`;
 };
 
+/** Punch in on the picture, including B-roll. Overlays and captions keep their original sizes. */
+function scalePicture(ctx: CanvasRenderingContext2D, width: number, height: number, zoom: number) {
+  if (zoom === 1) return;
+  ctx.translate(width * (1 - zoom) / 2, height * (1 - zoom) / 2);
+  ctx.scale(zoom, zoom);
+}
+
 export function drawEditorFrame(
   ctx: CanvasRenderingContext2D,
   doc: EditDocument,
@@ -278,15 +287,34 @@ export function drawEditorFrame(
   textLayers: "all" | "none" = "all",
   fx?: EditorFxFrame,
 ) {
+  const cue = motionAt(doc, time);
+  const zoom = cue?.kind === "zoom" ? motionZoom(cue, time) : 1;
   if (documentNeedsFx(doc)) {
-    drawFxFrame(ctx, doc, sourceWidth, sourceHeight, time, draw, looks, broll ?? null, fx ?? {});
-    if (textLayers === "all") drawEditorTextLayer(ctx, doc, sourceWidth, sourceHeight, time, looks, "all", false, undefined, fx?.session);
-    return;
+    drawFxFrame(ctx, doc, sourceWidth, sourceHeight, time, draw, looks, broll ?? null, fx ?? {}, zoom);
+  } else {
+    drawPlainFrame(ctx, doc, sourceWidth, sourceHeight, draw, broll, zoom);
   }
+  if (cue && cue.kind !== "zoom") {
+    // The server applies picture zooms before time warping and burns graphics after it.
+    // Animate labels in final seconds, including during a hold on the same source frame.
+    const warp = fxWarp(doc);
+    const timed = { ...cue, start: toOutput(warp, cue.start), end: toOutput(warp, cue.end) };
+    drawMotionGraphic(ctx, timed, fx?.o ?? toOutput(warp, time), ctx.canvas.width, ctx.canvas.height,
+      doc.captions.font, motionCaptionY(doc));
+  }
+  if (textLayers === "all") drawEditorTextLayer(ctx, doc, sourceWidth, sourceHeight, time, looks, "all", false, undefined, fx?.session);
+}
+
+function drawPlainFrame(ctx: CanvasRenderingContext2D, doc: EditDocument, sourceWidth: number, sourceHeight: number,
+  draw: DrawPicture, broll: BRollLayer | null | undefined, zoom: number) {
   const { width, height } = ctx.canvas;
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = "black";
   ctx.fillRect(0, 0, width, height);
+  if (zoom !== 1) {
+    ctx.save();
+    scalePicture(ctx, width, height, zoom);
+  }
   ctx.save();
   ctx.filter = effectsFilter(doc, width);
   draw(frameRect(doc.framing, sourceWidth, sourceHeight, width, height), ctx);
@@ -301,7 +329,7 @@ export function drawEditorFrame(
     broll.draw((width - w) / 2, (height - h) / 2, w, h, ctx);
     ctx.restore();
   }
-  if (textLayers === "all") drawEditorTextLayer(ctx, doc, sourceWidth, sourceHeight, time, looks, "all", false);
+  if (zoom !== 1) ctx.restore();
 }
 
 // ------------------------------------------------------------------------------------------- dynamic edits (fx-core)
@@ -348,6 +376,7 @@ interface FrameSources {
   draw: DrawPicture;
   broll: BRollLayer | null;
   effects: string;
+  zoom: number;
   reactions: { rect: [number, number, number, number]; frame: EditorMediaFrame }[];
   matte: EditorMediaFrame | null;
 }
@@ -386,6 +415,7 @@ function drawCover(ctx: CanvasRenderingContext2D, frame: EditorMediaFrame, rect:
  * op's transform and grade filter.
  */
 function drawBase(ctx: CanvasRenderingContext2D, f: FrameSources) {
+  scalePicture(ctx, f.out.width, f.out.height, f.zoom);
   const grade = currentFilter(ctx);
   ctx.fillStyle = "black";
   ctx.fillRect(0, 0, f.out.width, f.out.height);
@@ -437,6 +467,7 @@ function drawCutout(entry: HostEntry, ctx: CanvasRenderingContext2D, f: FrameSou
   pctx.setTransform(1, 0, 0, 1, 0, 0);
   pctx.clearRect(0, 0, size.width, size.height);
   pctx.setTransform(ctx.getTransform());
+  scalePicture(pctx, f.out.width, f.out.height, f.zoom);
   pctx.filter = [f.effects, currentFilter(ctx)].filter(Boolean).join(" ") || "none";
   f.draw(rect, pctx);
   pctx.filter = "none";
@@ -517,7 +548,7 @@ export function editorFxClock(prepared: PreparedScene, time: number, o?: number)
 
 function drawFxFrame(ctx: CanvasRenderingContext2D, doc: EditDocument, sourceWidth: number, sourceHeight: number,
   time: number, draw: DrawPicture, looks: Record<string, CaptionLook> | undefined, broll: BRollLayer | null,
-  fx: EditorFxFrame) {
+  fx: EditorFxFrame, zoom: number) {
   const { width, height } = ctx.canvas;
   const out = outputSize(doc, sourceWidth, sourceHeight);
   const prepared = editorFxScene(doc, looks, out.width, out.height, sourceWidth, sourceHeight, fx.session);
@@ -536,7 +567,7 @@ function drawFxFrame(ctx: CanvasRenderingContext2D, doc: EditDocument, sourceWid
   entry.current = {
     // renderFrame applies a canvas/out scale CTM before setting ctx.filter, so pass out.width
     // here to avoid double-scaling effects.blur in the preview.
-    doc, sourceWidth, sourceHeight, out, draw, broll, effects: effectsFilter(doc, out.width), reactions,
+    doc, sourceWidth, sourceHeight, out, draw, broll, zoom, effects: effectsFilter(doc, out.width), reactions,
     matte: fx.session?.matte ? fx.matte ?? null : null,
   };
   ctx.save();

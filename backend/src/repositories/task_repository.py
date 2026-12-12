@@ -293,6 +293,7 @@ class TaskRepository:
         source_key: str,
         *,
         edit_identity: Optional[tuple[Dict[str, Any], str]] = None,
+        motion_graphics: bool = False,
         output_format: Optional[str] = None,
         team_id: Optional[str] = None,
     ):
@@ -304,6 +305,7 @@ class TaskRepository:
         ``output_format`` scopes deduplication to the requested layout
         (``vertical``, ``vertical_split``, ``vertical_fit``, ``original``, etc.); older rows
         missing ``source_metadata.output_format`` default to ``vertical``.
+        A request with motion graphics only matches another with them enabled.
 
         ``edit_identity`` = ``(EditStyle.to_json(), caption_template)`` for a
         request with dynamic edits: only an in-flight task with that same stored
@@ -313,11 +315,13 @@ class TaskRepository:
         """
         if not user_id or not source_key:
             return None
-        params = {"user": user_id, "team_id": team_id, "key": source_key}
-        render_filter = ""
+        params = {"user": user_id, "team_id": team_id, "key": source_key, "motion_graphics": motion_graphics}
+        render_filter = """
+            AND COALESCE(t.source_metadata->'motion_graphics' = 'true'::jsonb, FALSE) = :motion_graphics
+        """
         if output_format is not None:
             params["output_format"] = output_format
-            render_filter = """
+            render_filter += """
                 AND COALESCE(t.source_metadata->>'output_format', 'vertical') = :output_format
             """
         if edit_identity is not None:
@@ -486,6 +490,7 @@ class TaskRepository:
         if not row:
             return None
 
+        metadata = getattr(row, "source_metadata", None)
         return {
             "id": row.id,
             "user_id": row.user_id,
@@ -502,6 +507,7 @@ class TaskRepository:
             "font_color": row.font_color,
             "caption_template": getattr(row, "caption_template", "default"),
             "include_broll": getattr(row, "include_broll", False),
+            "motion_graphics": isinstance(metadata, dict) and metadata.get("motion_graphics") is True,
             "processing_mode": getattr(row, "processing_mode", "fast"),
             "cache_hit": getattr(row, "cache_hit", False),
             "error_code": getattr(row, "error_code", None),

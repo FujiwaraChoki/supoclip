@@ -17,6 +17,15 @@
     "selfHost": "自托管",
     "team": "团队版"
   },
+  "motionGraphics": {
+    "title": "动态图形",
+    "hint": "用动画和短暂的镜头推近来突出讲话中的数字、列表和关键短语。你可以在编辑器中微调这些效果。",
+    "preview": "预览示例",
+    "counter": "首次发布赚了 10 万美元。",
+    "trend": "收入增长了 240%。",
+    "list": "第 1 步是设定目标。",
+    "step": "第 1 步"
+  },
   "duration": {
     "hours": "{count} 小时",
     "minutes": "{count} 分钟"
