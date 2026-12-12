@@ -290,7 +290,7 @@ async def create_post(request: Request, db: AsyncSession = Depends(get_db)):
     if idempotency_key is not None and not isinstance(idempotency_key, str):
         raise HTTPException(status_code=422, detail="idempotency_key must be a string")
     try:
-        post = await _service(request, db).create_post(
+        post, duplicate = await _service(request, db).create_post_outcome(
             ctx.user_id,
             task_id=str(body["task_id"]),
             clip_id=str(body["clip_id"]),
@@ -308,7 +308,9 @@ async def create_post(request: Request, db: AsyncSession = Depends(get_db)):
         )
     except SocialError as exc:
         raise _http_error(exc)
-    return {"post": post}
+    # ``duplicate``: another request made this post moments ago; the client can
+    # offer to post again on purpose (``repost``).
+    return {"post": post, "duplicate": duplicate}
 
 
 @router.get("/performance")

@@ -201,7 +201,7 @@ it("shows a spinner while a post is uploading and offers no actions", () => {
 const tikTokConnection = () => connection({ id: "tt-1", provider: "tiktok", display_name: "My TikTok" });
 const tikTokProvider = () => provider({ provider: "tiktok", display_name: "TikTok", supported_privacy_levels: ["public", "private"], default_privacy_level: "private" });
 
-type PostBody = { social_account_id: string; privacy_level: string; title: string; caption: string; scheduled_for?: string; idempotency_key?: string };
+type PostBody = { social_account_id: string; privacy_level: string; title: string; caption: string; scheduled_for?: string; idempotency_key?: string; repost?: boolean };
 function mockPublishing(reply?: (body: PostBody, attempt: number) => Response | Promise<Response>) {
   const requests: PostBody[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
@@ -372,6 +372,30 @@ it("resends a rejected account with the same idempotency key", async () => {
   const [youtube, tiktok, tiktokAgain] = requests;
   expect(tiktokAgain.idempotency_key).toBe(tiktok.idempotency_key);
   expect(youtube.idempotency_key).not.toBe(tiktok.idempotency_key);
+});
+
+it("offers to post again when the server answers with this clip's post from moments ago", async () => {
+  const requests = mockPublishing((body) => body.repost
+    ? Response.json({ post: { id: "post-2", status: "queued" }, duplicate: false })
+    : Response.json({ post: { id: "post-1", status: "published" }, duplicate: true }));
+  const changed = vi.fn();
+  render(<ClipPublishButton taskId="task-1" clip={clip} connections={[connection()]} providers={[provider()]} onChanged={changed} />);
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  await waitFor(() => expect(screen.getByLabelText("Caption")).toHaveValue("A shared caption"));
+  fireEvent.click(screen.getByRole("button", { name: "Publish now" }));
+
+  // Not reported as a new post, and the sheet stays open with the choice.
+  const again = await screen.findByRole("button", { name: "Post again" });
+  expect(screen.getByText(/went to .* moments ago/)).toBeInTheDocument();
+  expect(requests).toHaveLength(1);
+  expect(requests[0].repost).toBeUndefined();
+
+  fireEvent.click(again);
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1].repost).toBe(true);
+  expect(requests[1].idempotency_key).toBe(`${requests[0].idempotency_key}:again`);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Post again" })).not.toBeInTheDocument());
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
 });
 
 it("never offers public when TikTok reports only private for the account", async () => {

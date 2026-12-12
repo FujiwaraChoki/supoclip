@@ -313,7 +313,9 @@ export function ClipPublishButton({
   const tTask = useTranslations("task");
   const [open, setOpen] = useState(false);
   const [accountIds, setAccountIds] = useState<string[]>([]);
-  const [submissions, setSubmissions] = useState<Record<string, { status: "accepted" | "failed" | "unknown"; message?: string; scheduled?: boolean }>>({});
+  // "duplicate": the server answered with this clip's post to that account from
+  // moments ago; the user can post it again on purpose.
+  const [submissions, setSubmissions] = useState<Record<string, { status: "accepted" | "failed" | "unknown" | "duplicate"; message?: string; scheduled?: boolean }>>({});
   const submitting = useRef(false);
   // One key per opened sheet: resending to an account (or a retried request)
   // gets back the post the server already made instead of a second one.
@@ -471,8 +473,63 @@ export function ClipPublishButton({
   // Without a configured platform there is nothing to publish to.
   if (!anyProviderConfigured) return null;
 
-  const handleSubmit = async () => {
-    if (submitting.current || pendingConnections.length === 0 || !privacyReady) return;
+  const submitTo = async (connection: SocialConnection, when: string | undefined, repost = false) => {
+    const record = (result: typeof submissions[string]) => {
+      setSubmissions((previous) => ({ ...previous, [connection.id]: result }));
+      return result.status === "accepted";
+    };
+    let response: Response;
+    try {
+      response = await fetch("/api/social/posts", {
+        signal: AbortSignal.timeout(30_000),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          // A deliberate repost gets its own key, so clicking it twice still posts once.
+          idempotency_key: `${idempotencyKey.current}:${connection.id}${repost ? ":again" : ""}`,
+          ...(repost ? { repost: true } : {}),
+          task_id: taskId,
+          clip_id: clip.id,
+          social_account_id: connection.id,
+          title: title.trim(),
+          caption,
+          hashtags: parseHashtagInput(hashtags),
+          privacy_level: privacyFor(connection.id),
+          ...(when ? { scheduled_for: when } : {}),
+        }),
+      });
+    } catch {
+      // The server may have accepted the request. Never retry it automatically.
+      return record({ status: "unknown", message: t("submissionUnknown") });
+    }
+    if (!response.ok) {
+      return record(response.status >= 500 || response.status === 408
+        ? { status: "unknown", message: t("submissionUnknown") }
+        : { status: "failed", message: await readError(response, t("publishFailed")) });
+    }
+    const payload = await response.json().catch(() => null) as { post?: SocialPost; duplicate?: boolean } | null;
+    if (!payload?.post?.id) return record({ status: "unknown", message: t("submissionUnknown") });
+    const post = payload.post;
+    if (payload.duplicate === true && !repost) {
+      return record({ status: "duplicate", message: t("alreadyPosted", { account: connectionLabel(connection) }) });
+    }
+    const isScheduled = post.status === "scheduled";
+    record({ status: "accepted", scheduled: isScheduled });
+    const platform = PROVIDER_LABELS[connection.provider];
+    if (isScheduled && post.scheduled_for) {
+      toast.success(t("toasts.scheduled", { when: formatDateTime(post.scheduled_for) }), {
+        description: t("toasts.scheduledDetail", { platform, account: connectionLabel(connection) }),
+      });
+    } else {
+      toast.loading(t("toasts.publishing", { platform }), {
+        id: postToastId(post.id), description: t("toasts.keepWorking"),
+      });
+    }
+    return true;
+  };
+
+  const send = async (targets: SocialConnection[], repost = false) => {
+    if (submitting.current || targets.length === 0 || (!repost && !privacyReady)) return;
     if (title.length > titleMaxLength) {
       setError(t("titleTooLong", { limit: titleMaxLength }));
       return;
@@ -490,56 +547,11 @@ export function ClipPublishButton({
     setIsSubmitting(true);
     setError(null);
     try {
-      const results = await Promise.all(pendingConnections.map(async (connection) => {
-        const record = (result: typeof submissions[string]) => {
-          setSubmissions((previous) => ({ ...previous, [connection.id]: result }));
-          return result.status === "accepted";
-        };
-        let response: Response;
-        try {
-          response = await fetch("/api/social/posts", {
-            signal: AbortSignal.timeout(30_000),
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              idempotency_key: `${idempotencyKey.current}:${connection.id}`,
-              task_id: taskId,
-              clip_id: clip.id,
-              social_account_id: connection.id,
-              title: title.trim(),
-              caption,
-              hashtags: parseHashtagInput(hashtags),
-              privacy_level: privacyFor(connection.id),
-              ...(when ? { scheduled_for: when } : {}),
-            }),
-          });
-        } catch {
-          // The server may have accepted the request. Never retry it automatically.
-          return record({ status: "unknown", message: t("submissionUnknown") });
-        }
-        if (!response.ok) {
-          return record(response.status >= 500 || response.status === 408
-            ? { status: "unknown", message: t("submissionUnknown") }
-            : { status: "failed", message: await readError(response, t("publishFailed")) });
-        }
-        const payload = await response.json().catch(() => null) as { post?: SocialPost } | null;
-        if (!payload?.post?.id) return record({ status: "unknown", message: t("submissionUnknown") });
-        const post = payload.post;
-        const isScheduled = post.status === "scheduled";
-        record({ status: "accepted", scheduled: isScheduled });
-        const platform = PROVIDER_LABELS[connection.provider];
-        if (isScheduled && post.scheduled_for) {
-          toast.success(t("toasts.scheduled", { when: formatDateTime(post.scheduled_for) }), {
-            description: t("toasts.scheduledDetail", { platform, account: connectionLabel(connection) }),
-          });
-        } else {
-          toast.loading(t("toasts.publishing", { platform }), {
-            id: postToastId(post.id), description: t("toasts.keepWorking"),
-          });
-        }
-        return true;
-      }));
-      if (results.every(Boolean)) setOpen(false);
+      const results = await Promise.all(targets.map((connection) => submitTo(connection, when, repost)));
+      const othersDone = selectedConnections.every(
+        (connection) => targets.includes(connection) || submissions[connection.id]?.status === "accepted",
+      );
+      if (results.every(Boolean) && othersDone) setOpen(false);
       // Always refresh: a failed/ambiguous response can still have created a post.
       try {
         await onChanged();
@@ -551,6 +563,10 @@ export function ClipPublishButton({
       setIsSubmitting(false);
     }
   };
+
+  const handleSubmit = () => send(pendingConnections);
+  // The user saw that this clip just went to that account and wants a second post.
+  const postAgain = (connection: SocialConnection) => send([connection], true);
 
   return (
     <>
@@ -617,7 +633,7 @@ export function ClipPublishButton({
                     {activeConnections.map((connection) => {
                       const selected = accountIds.includes(connection.id);
                       const result = submissions[connection.id];
-                      const locked = result?.status === "accepted" || result?.status === "unknown";
+                      const locked = result?.status === "accepted" || result?.status === "unknown" || result?.status === "duplicate";
                       const unavailable = connection.status === "reauth_required";
                       const inputId = `publish-account-${clip.id}-${connection.id}`;
                       return (
@@ -631,7 +647,14 @@ export function ClipPublishButton({
                             </span>
                             <Checkbox id={inputId} checked={selected} onCheckedChange={() => toggleAccount(connection.id)} disabled={unavailable || locked || isSubmitting} aria-label={`${PROVIDER_LABELS[connection.provider]} · ${connectionLabel(connection)}`} />
                           </label>
-                          {result?.message && <p role="alert" className="mt-1 px-1 text-xs text-destructive">{result.message}</p>}
+                          {result?.status === "duplicate" ? (
+                            <div role="status" className="mt-1 flex items-center justify-between gap-2 rounded-lg bg-muted/50 px-2 py-1.5">
+                              <p className="text-xs text-muted-foreground">{result.message}</p>
+                              <Button type="button" size="sm" variant="outline" disabled={isSubmitting} onClick={() => void postAgain(connection)}>
+                                {t("postAgain")}
+                              </Button>
+                            </div>
+                          ) : result?.message && <p role="alert" className="mt-1 px-1 text-xs text-destructive">{result.message}</p>}
                         </div>
                       );
                     })}
@@ -687,7 +710,7 @@ export function ClipPublishButton({
 
                 {selectedConnections.map((connection) => {
                   const result = submissions[connection.id];
-                  const locked = result?.status === "accepted" || result?.status === "unknown";
+                  const locked = result?.status === "accepted" || result?.status === "unknown" || result?.status === "duplicate";
                   const privacyId = `publish-privacy-${clip.id}-${connection.id}`;
                   return (
                     <div key={connection.id} className="space-y-2">

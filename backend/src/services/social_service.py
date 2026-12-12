@@ -600,7 +600,12 @@ class SocialService:
             ) from exc
         return {"caption": caption}
 
-    async def create_post(
+    async def create_post(self, user_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Create one post; see ``create_post_outcome``."""
+        post, _duplicate = await self.create_post_outcome(user_id, **kwargs)
+        return post
+
+    async def create_post_outcome(
         self,
         user_id: str,
         *,
@@ -615,10 +620,14 @@ class SocialService:
         team_id: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         repost: bool = False,
-    ) -> Dict[str, Any]:
-        """Create one post. A repeated ``idempotency_key`` returns the post it
-        made, and an identical post made moments ago is returned instead of a
-        second one unless ``repost`` says the user means to post it again."""
+    ) -> tuple[Dict[str, Any], bool]:
+        """Create one post: ``(post, duplicate)``.
+
+        A repeated ``idempotency_key`` returns the post it made, and an
+        identical post made moments ago is returned instead of a second one
+        unless ``repost`` says the user means to post it again. ``duplicate``
+        is True when the post came from another request, so the client can
+        offer to post it again on purpose."""
         post_id = str(uuid4())
         if idempotency_key is not None:
             if not _IDEMPOTENCY_KEY_RE.fullmatch(idempotency_key):
@@ -627,7 +636,8 @@ class SocialService:
             post_id = str(uuid5(NAMESPACE_URL, f"supoclip:social-post:{user_id}:{idempotency_key}"))
             replay = await self.repo.get_post_for_key(self.db, post_id)
             if replay is not None:
-                return await self._replay(replay, user_id, clip_id, social_account_id)
+                post = await self._replay(replay, user_id, clip_id, social_account_id)
+                return post, post["id"] != post_id
 
         task = await self.task_repo.get_task_by_id(self.db, task_id)
         task_allowed = (
@@ -733,14 +743,15 @@ class SocialService:
                     "Returned recent social post %s instead of a duplicate for clip %s",
                     post["id"], clip_id,
                 )
-            return await self._replay(post, user_id, clip_id, social_account_id)
+            post = await self._replay(post, user_id, clip_id, social_account_id)
+            return post, post["id"] != post_id
         if status == "queued":
             await self._enqueue_or_fail(post["id"], int(post.get("attempts") or 0))
             post = await self.repo.get_post(self.db, post["id"]) or post
         logger.info(
             "Created social post %s (%s, %s) for clip %s", post["id"], provider.name, status, clip_id
         )
-        return post
+        return post, False
 
     async def _replay(
         self, post: Dict[str, Any], user_id: str, clip_id: str, social_account_id: str

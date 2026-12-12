@@ -655,6 +655,8 @@ async def test_repeated_idempotency_key_returns_the_same_post_with_real_reposito
     second = await client.post("/social/posts", headers=headers, json=body)
     assert first.status_code == second.status_code == 200, (first.text, second.text)
     assert first.json()["post"]["id"] == second.json()["post"]["id"]
+    # A replay of this request's own key is not someone else's post.
+    assert first.json()["duplicate"] is second.json()["duplicate"] is False
     in_body = await client.post(
         "/social/posts", headers=auth_headers,
         json={**body, "idempotency_key": "publish-dialog-1:acc"},
@@ -674,6 +676,8 @@ async def test_intentional_repost_creates_a_second_post_with_real_repository(
     assert first.status_code == duplicate.status_code == repost.status_code == 200
     assert duplicate.json()["post"]["id"] == first.json()["post"]["id"]
     assert repost.json()["post"]["id"] != first.json()["post"]["id"]
+    # Only the answer that reused another request's post says so.
+    assert [r.json()["duplicate"] for r in (first, duplicate, repost)] == [False, True, False]
     assert await _post_count(db_session, payload["clip_id"]) == 2
 
 
@@ -694,6 +698,7 @@ async def test_a_second_key_answered_with_a_recent_post_keeps_that_post_after_th
     assert first.status_code == second.status_code == 200, (first.text, second.text)
     post_id = first.json()["post"]["id"]
     assert second.json()["post"]["id"] == post_id
+    assert second.json()["duplicate"] is True
     await db_session.execute(
         text("UPDATE social_posts SET created_at = NOW() - INTERVAL '1 hour' WHERE id = :id"),
         {"id": post_id},
