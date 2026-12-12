@@ -186,3 +186,134 @@ test("sign-up shows the long-video-to-clips animation", async ({ page }) => {
   await page.waitForTimeout(6500);
   await page.screenshot({ path: "test-results/auth-sign-up.png" });
 });
+
+// A monthly period that ends at midday UTC reads as the same date in every test time zone.
+const renewing = { ...summary, period_end: "2027-01-15T12:00:00Z" };
+
+async function writeReason(page: Page, text: string) {
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: /Why are you cancelling/ }).fill(text);
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  return dialog;
+}
+
+test("cancellation walks through feedback, an offer and confirmation, keeping the draft", async ({ page }, testInfo) => {
+  await mockApp(page, renewing);
+  const reasons: string[] = [];
+  await page.route("**/api/billing/cancel", (route) => {
+    reasons.push(route.request().postDataJSON().reason);
+    return route.fulfill({ status: reasons.length === 1 ? 503 : 200, json: {} });
+  });
+  await page.goto("/settings#plan");
+  const cancel = page.getByRole("button", { name: "Cancel subscription", exact: true });
+  await expect(cancel).toBeVisible();
+  await page.locator("#plan").screenshot({ path: testInfo.outputPath("plan.png") });
+  await cancel.click();
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Step 1 of 3")).toBeVisible();
+  const input = dialog.getByRole("textbox", { name: /Why are you cancelling/ });
+  await expect(input).toBeFocused();
+  await input.fill("   ");
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(dialog.getByText("Write a short reason to continue.")).toBeVisible();
+  await expect(dialog.getByText("Step 1 of 3")).toBeVisible();
+  await input.fill("My project is complete.");
+  await dialog.screenshot({ path: testInfo.outputPath("step-feedback.png") });
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+
+  await expect(dialog.getByText("Step 2 of 3")).toBeVisible();
+  await expect(dialog.getByText("Save $19.98 a year on Pro")).toBeVisible();
+  await dialog.screenshot({ path: testInfo.outputPath("step-offer.png") });
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await expect(input).toHaveValue("My project is complete.");
+  await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+  await dialog.getByRole("button", { name: "Continue to cancel" }).click();
+
+  await expect(dialog.getByText("Step 3 of 3")).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Confirm cancellation" })).toBeFocused();
+  await expect(dialog.getByText("You keep Pro until January 15, 2027.")).toBeVisible();
+  await expect(dialog.getByText("My project is complete.")).toBeVisible();
+  await dialog.screenshot({ path: testInfo.outputPath("step-confirm.png") });
+  expect(reasons).toEqual([]);
+
+  await dialog.getByRole("button", { name: "Cancel subscription" }).click();
+  await expect(dialog.getByRole("alert").filter({ hasText: "Your feedback is still here" })).toBeVisible();
+  await expect(dialog.getByText("My project is complete.")).toBeVisible();
+  await dialog.screenshot({ path: testInfo.outputPath("step-error.png") });
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog).toBeHidden();
+  expect(reasons).toEqual(["My project is complete.", "My project is complete."]);
+});
+
+test("cancellation works with only a keyboard on a phone", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockApp(page, { ...renewing, plan: "scale", billing_interval: "year" });
+  let reason = "";
+  await page.route("**/api/billing/cancel", (route) => {
+    reason = route.request().postDataJSON().reason;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("/settings#plan");
+  const cancel = page.getByRole("button", { name: "Cancel subscription", exact: true });
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  // Annual Creator has no relevant offer, so the flow is two steps.
+  await expect(dialog.getByText("Step 1 of 2")).toBeVisible();
+  await page.keyboard.type("Taking a break for a few months.");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(dialog.getByText("Step 2 of 2")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Review in Stripe" })).toHaveCount(0);
+  await expect(dialog.getByText("You keep Creator until the end of your paid year.")).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("mobile-confirm.png") });
+
+  // Escape closes without cancelling; reopening keeps the draft.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("textbox")).toHaveValue("Taking a break for a few months.");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Continue", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const confirm = dialog.getByRole("button", { name: "Cancel subscription" });
+  await confirm.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  expect(reason).toBe("Taking a break for a few months.");
+});
+
+for (const [name, billing, plan, interval] of [
+  ["annual savings", summary, "pro", "year"],
+  ["more capacity", proAtLimit, "scale", "month"],
+  ["yearly capacity", { ...summary, billing_interval: "year" }, "scale", "year"],
+  ["Creator savings", { ...summary, plan: "scale" }, "scale", "year"],
+] as const) {
+  test(`cancellation offers ${name} for review without cancelling`, async ({ page }, testInfo) => {
+    await mockApp(page, billing);
+    let cancellations = 0;
+    await page.route("**/api/billing/cancel", (route) => {
+      cancellations++;
+      return route.fulfill({ json: {} });
+    });
+    await page.route("**/api/billing/checkout", (route) =>
+      route.fulfill({ json: { url: "https://example.com/review" } }));
+    await page.route("https://example.com/review", (route) => route.fulfill({ body: "Review" }));
+    await page.goto("/settings#plan");
+    await page.getByRole("button", { name: "Cancel subscription" }).click();
+    const dialog = await writeReason(page, "Testing the offer.");
+    await expect(dialog.getByText("Step 2 of 3")).toBeVisible();
+    await expect(dialog.getByText(plan === billing.plan ? /Save \$/ : /Creator includes/)).toBeVisible();
+    await expect(dialog.getByText(interval === "year" ? /\/yr/ : /\/mo/)).toBeVisible();
+    await dialog.screenshot({ path: testInfo.outputPath("offer.png") });
+    const checkout = page.waitForRequest("**/api/billing/checkout");
+    await dialog.getByRole("button", { name: "Review in Stripe" }).click();
+    expect((await checkout).postDataJSON()).toEqual({ plan, interval });
+    await page.waitForURL("https://example.com/review");
+    expect(cancellations).toBe(0);
+  });
+}

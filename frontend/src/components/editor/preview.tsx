@@ -158,6 +158,7 @@ interface Props {
   time: number;
   onTime: (time: number) => void;
   seekRequest: { time: number; nonce: number };
+  navigate: (offset: number) => void;
   textDraft?: TextDraft;
   tab: InspectorTab;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
@@ -178,6 +179,7 @@ export function Preview({
   time,
   onTime,
   seekRequest,
+  navigate,
   textDraft,
   tab,
   update,
@@ -400,6 +402,31 @@ export function Preview({
     // Only an explicit seek request moves the playhead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seekRequest, videoRef, onTime]);
+  // Trims, undo and restored drafts can all move the active source bounds.
+  const { start, end } = doc.segments[segmentIndex] ?? { start: 0, end: asset.duration };
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || warpState.current.playing) return;
+    if (video.currentTime < start || video.currentTime > end || (video.paused && video.currentTime === end)) {
+      video.currentTime = clamp(video.currentTime, start, end - 0.001);
+      onTime(video.currentTime);
+    }
+  }, [start, end, videoRef, onTime]);
+  const advance = useCallback((video: HTMLVideoElement) => {
+    if (!doc.segments.length) return;
+    const next = segmentIndex + 1 < doc.segments.length ? segmentIndex + 1 : loop ? 0 : null;
+    if (next === null) {
+      video.pause();
+      video.currentTime = end - 0.001;
+      onTime(video.currentTime);
+      return;
+    }
+    const resume = video.ended;
+    video.currentTime = doc.segments[next].start;
+    select(next);
+    onTime(video.currentTime);
+    if (resume) void playPreview(video, () => setMediaError(true));
+  }, [doc.segments, end, loop, onTime, segmentIndex, select]);
   useEffect(
     () => () => {
       void audioRef.current?.context.close();
@@ -474,19 +501,9 @@ export function Preview({
           }
           o = state.o;
         } else if (segment && !video.paused && video.currentTime >= segment.end - 0.012) {
-          const next = segmentIndex + 1;
-          if (next < doc.segments.length) {
-            video.currentTime = doc.segments[next].start;
-            index = next;
-            select(next);
-          } else if (loop) {
-            video.currentTime = doc.segments[0].start;
-            index = 0;
-            select(0);
-          } else {
-            video.pause();
-            video.currentTime = segment.end;
-          }
+          advance(video);
+          frame = requestAnimationFrame(draw);
+          return;
         }
         const context = canvas.getContext("2d");
         const sourceTime = video.currentTime,
@@ -568,6 +585,7 @@ export function Preview({
     asset.height,
     asset.width,
     doc,
+    advance,
     renderDoc,
     loop,
     mapped,
@@ -579,18 +597,6 @@ export function Preview({
     stopFxAudio,
     videoRef,
   ]);
-  const step = (direction: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    pausePlayback();
-    const next = clamp(
-      video.currentTime + direction / asset.fps,
-      0,
-      asset.duration,
-    );
-    video.currentTime = next;
-    onTime(next);
-  };
   const hint = fontError
     ? t("preview.fontError")
     : tab === "framing"
@@ -675,13 +681,9 @@ export function Preview({
               state.playing = false;
               setPlaying(false);
             }}
-            onEnded={() => {
-              if (warpState.current.playing) return;
-              if (loop && videoRef.current) {
-                select(0);
-                videoRef.current.currentTime = doc.segments[0].start;
-                void playPreview(videoRef.current, () => setMediaError(true));
-              } else setPlaying(false);
+            onEnded={(event) => {
+              // The media can end between animation frames, even mid-edit.
+              if (!warpState.current.playing && event.currentTarget.ended) advance(event.currentTarget);
             }}
             onError={() => setMediaError(true)}
           />
@@ -862,7 +864,7 @@ export function Preview({
           <ToolButton
             label={t("preview.previousFrame")}
             shortcut="←"
-            onClick={() => step(-1)}
+            onClick={() => navigate(-1 / Math.max(1, asset.fps))}
           >
             <SkipBack />
           </ToolButton>
@@ -878,7 +880,7 @@ export function Preview({
               <Play className="ml-0.5 fill-current" />
             )}
           </Button>
-          <ToolButton label={t("preview.nextFrame")} shortcut="→" onClick={() => step(1)}>
+          <ToolButton label={t("preview.nextFrame")} shortcut="→" onClick={() => navigate(1 / Math.max(1, asset.fps))}>
             <SkipForward />
           </ToolButton>
         </div>

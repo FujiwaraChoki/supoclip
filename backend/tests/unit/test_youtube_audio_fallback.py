@@ -295,5 +295,8 @@ def test_non_forbidden_audio_error_skips_hls_and_section(fallback_run, caplog):
     assert audio_first is False
     assert path is not None and path.name == "paid-chain.mp4"
     assert calls["full"] == 1
-    assert [item["format_id"] for item in FakeYDL.downloaded] == ["140"]
+    # Bot-check rotates proxy session once on the primary format, then skips HLS/section.
+    assert [item["format_id"] for item in FakeYDL.downloaded] == ["140", "140"]
+    assert [item["section"] for item in FakeYDL.downloaded] == [False, False]
+    assert "youtube_proxy_retry attempt=2" in caplog.text
     _assert_no_secrets(caplog)

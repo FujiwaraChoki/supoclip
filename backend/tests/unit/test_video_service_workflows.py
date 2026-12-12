@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.transcription_profile import transcription_profile
 from src.ai import TranscriptAnalysis, TranscriptSegment, ViralityAnalysis
 from src.services import video_service as video_service_module
 from src.services.video_service import VideoService
@@ -83,7 +84,7 @@ def _legacy_environment(monkeypatch, tmp_path, *, analysis=None, max_clips=10):
     source = tmp_path / "source.mp4"
     source.touch()
     source.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"version": 2, "words": WORDS, "utterances": []}), encoding="utf-8"
+        json.dumps({"version": 2, "transcription_profile": transcription_profile(None), "words": WORDS, "utterances": []}), encoding="utf-8"
     )
     config = SimpleNamespace(max_video_duration=5400, clip_duration=30, max_clips=max_clips, fast_mode_max_clips=4)
     monkeypatch.setattr(video_service_module, "get_config", lambda: config)

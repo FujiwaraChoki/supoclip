@@ -26,6 +26,7 @@ export async function withUserBillingAccount<T>(
   action: BillingAction,
   callback: () => Promise<T>,
   dependencies?: { db: PrismaClient; client(id: string): Promise<Stripe> },
+  cancellationReason?: string,
 ): Promise<T> {
   if (!stripeAccountsEnabled()) return callback();
   const db = dependencies?.db || getPrismaClient();
@@ -52,7 +53,7 @@ export async function withUserBillingAccount<T>(
       await requestMigrationCancellation(migration, {
         store: createPrismaMigrationStore(db),
         client: clientFor,
-      });
+      }, cancellationReason);
       throw new MigrationCancellationRecorded();
     }
     const route = resolveMigrationBillingRoute(migration);
@@ -103,6 +104,7 @@ export async function billingAccountRoute(
   userId: string,
   action: BillingAction,
   callback: () => Promise<Response>,
+  cancellationReason?: string,
 ): Promise<Response> {
   if (!stripeAccountsEnabled()) return callback();
   let invoked = false;
@@ -110,7 +112,7 @@ export async function billingAccountRoute(
     return await withUserBillingAccount(userId, action, () => {
       invoked = true;
       return callback();
-    });
+    }, undefined, cancellationReason);
   } catch (error) {
     if (error instanceof MigrationCancellationRecorded)
       return NextResponse.json({ ok: true });

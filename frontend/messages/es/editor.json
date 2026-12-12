@@ -182,6 +182,13 @@
     "summaryOne": "{count} segmento · {duration}",
     "summaryOther": "{count} segmentos · {duration}",
     "zoom": "Zoom de la línea de tiempo",
+    "mark": "Marcar rango",
+    "clearRange": "Borrar selección",
+    "rangeHint": "Mueve el cabezal de reproducción para seleccionar un rango.",
+    "removeRange": "Eliminar rango",
+    "keepRange": "Conservar solo el rango",
+    "tooShort": "Cada segmento restante debe durar al menos 0,04 segundos. Ajusta la selección.",
+    "tooMany": "Este cambio superaría el límite de 100 segmentos.",
     "split": "Dividir en el cursor",
     "trim": "Rango de recorte",
     "playhead": "Cursor de reproducción",
@@ -324,6 +331,8 @@
     "saveBeforeLeave": "No se pudo guardar tu borrador. Haz clic en Atrás de nuevo para salir de todos modos."
   },
   "shortcuts": {
+    "cuts": "Corte anterior / siguiente",
+    "bounds": "Inicio / fin de la edición",
     "playPause": "Reproducir / pausar",
     "frames": "Fotograma anterior / siguiente",
     "jump": "Saltar un segundo",

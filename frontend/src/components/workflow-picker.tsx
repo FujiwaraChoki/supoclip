@@ -16,7 +16,7 @@ export const workflowsInfoKey = ["workflows-info"] as const;
  * any other answer that isn't a workflow list (a 404 from an older backend) means unavailable.
  */
 async function loadWorkflowsInfo(): Promise<WorkflowsInfo> {
-  const response = await fetch("/api/tasks/workflows", { cache: "no-store" });
+  const response = await fetch("/api/tasks/workflows", { cache: "no-cache" });
   if (response.status >= 500) throw new Error(`Failed to fetch workflows: ${response.status}`);
   const data = (response.ok ? await response.json().catch(() => null) : null) as Partial<WorkflowsInfo> | null;
   return data && Array.isArray(data.workflows) ? { ...UNAVAILABLE, ...data, enabled: data.enabled === true } as WorkflowsInfo : UNAVAILABLE;

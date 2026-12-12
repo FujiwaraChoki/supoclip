@@ -456,6 +456,51 @@ async def test_providers_gate_instagram_behind_flag_with_admin_bypass(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "get_post_notification_context", "mark_publish_notification_sent"])
+async def test_pending_publish_has_one_winner_and_notification_errors_are_isolated(
+    social_setup, client, db_session, auth_headers, monkeypatch, initialized_database, failure,
+):
+    import asyncio
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    provider, payload = social_setup
+    await db_session.execute(text("UPDATE users SET notify_on_publish = true WHERE id = 'user-1'"))
+    await db_session.commit()
+    response = await client.post("/social/posts", headers=auth_headers, json=payload)
+    post_id = response.json()["post"]["id"]
+    service = SocialService(db_session, queue_adapter=FakeQueue())
+    provider.publish_result = PublishResult(None, None, pending_handle="accepted")
+    pending = await service.publish_post(post_id)
+    provider.resolve_pending = lambda *_: PublishResult("completed", None)
+    events = []
+    monkeypatch.setattr(social_service, "capture_event", lambda event, *args: events.append(event))
+    sent = []
+
+    class Mail:
+        is_configured = True
+
+        async def send_clip_published_email(self, **kwargs):
+            sent.append(kwargs)
+
+    monkeypatch.setattr(social_service, "SocialPublishEmailService", lambda config: Mail())
+
+    async def fail_query(db, post_id):
+        await db.execute(text("SELECT 1 / 0"))
+
+    if failure:
+        monkeypatch.setattr(service.repo, failure, fail_query)
+    async with async_sessionmaker(initialized_database)() as other_db:
+        second = SocialService(other_db, queue_adapter=FakeQueue())
+        results = await asyncio.gather(
+            service.resolve_pending_post(pending), second.resolve_pending_post(pending)
+        )
+        assert all(result["status"] == "published" for result in results)
+        assert events == ["social_post_published"]
+        assert len(sent) == (0 if failure == "get_post_notification_context" else 1)
+        assert results[0]["published_at"] == results[1]["published_at"]
+
+
+@pytest.mark.asyncio
 async def test_publish_notification_respects_user_setting_and_stamps_once(
     social_setup, client, db_session, auth_headers, monkeypatch,
 ):
@@ -564,3 +609,35 @@ async def test_calendar_window_and_rescheduling_a_scheduled_post(
     assert cancelled.status_code == 200
     after_cancel = await client.patch(f"/social/posts/{post_id}", headers=auth_headers, json={"caption": "late"})
     assert after_cancel.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_settings_keep_scheduled_clip_and_claim_uses_new_render(
+    social_setup, client, db_session, auth_headers, tmp_path,
+):
+    from unittest.mock import AsyncMock
+    from src.services.task_service import TaskService
+
+    _, payload = social_setup
+    payload["scheduled_for"] = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    post = (await client.post("/social/posts", headers=auth_headers, json=payload)).json()["post"]
+    edited = tmp_path / "edited.mp4"
+    edited.write_bytes(b"edited")
+    service = TaskService(db_session)
+    service.task_repo.get_task_by_id = AsyncMock(return_value={
+        "source_type": "video_url", "source_url": "upload://input.mp4",
+    })
+    service.video_service.resolve_local_video_path = lambda _: edited
+    service._load_task_source_settings = AsyncMock(return_value={"output_format": "original"})
+    service.video_service.create_video_clips = AsyncMock(return_value=[{
+        "clip_id": 1, "filename": edited.name, "path": str(edited), "start_time": "00:00",
+        "end_time": "00:10", "duration": 10,
+    }])
+    await service.regenerate_all_clips_for_task(payload["task_id"], None, 28, None, "default")
+    publishing = SocialService(db_session, queue_adapter=FakeQueue())
+    detail = await publishing.get_post("user-1", post["id"])
+    assert detail["status"] == "scheduled"
+    assert detail["clip_id"] == payload["clip_id"]
+    await publishing.repo.update_post(db_session, post["id"], status="queued")
+    claimed = await publishing.repo.claim_post(db_session, post["id"], media_token_expires_at=None)
+    assert claimed["source_file_path"] == str(edited)

@@ -14,6 +14,7 @@ import aiofiles
 from starlette.background import BackgroundTask
 
 from ...config import get_config
+from ..http_cache import json_response_with_etag
 from ...media_storage import MediaStorage, STORAGE_ERRORS, media_work
 from ...media.upload_ingest import (
     UploadRejected,
@@ -175,7 +176,7 @@ async def get_available_fonts_route(
         # Coverage queries launch Fontconfig; keep cold scans off the API loop.
         fonts = await asyncio.to_thread(list_available_fonts, user_id=user_id)
         logger.info(f"Found {len(fonts)} available fonts")
-        return {"fonts": fonts}
+        return json_response_with_etag(request, {"fonts": fonts}, cache_control="private, no-cache")
 
     except HTTPException:
         raise
@@ -330,7 +331,7 @@ async def delete_font(
 
 
 @router.get("/transitions")
-async def get_available_transitions():
+async def get_available_transitions(request: Request):
     """Get list of available transition effects."""
     try:
         from ...video_utils import get_available_transitions
@@ -351,7 +352,11 @@ async def get_available_transitions():
             )
 
         logger.info(f"Found {len(transition_info)} available transitions")
-        return {"transitions": transition_info}
+        return json_response_with_etag(
+            request,
+            {"transitions": transition_info},
+            cache_control="public, max-age=300, stale-while-revalidate=3600",
+        )
 
     except Exception as e:
         logger.error(f"Error retrieving transitions: {str(e)}")
@@ -361,7 +366,7 @@ async def get_available_transitions():
 
 
 @router.get("/caption-templates")
-async def get_caption_templates(include: str | None = None):
+async def get_caption_templates(request: Request, include: str | None = None):
     """Get available caption templates.
 
     Returns a stable default list if optional template module is unavailable.
@@ -387,19 +392,28 @@ async def get_caption_templates(include: str | None = None):
         from ...caption_templates import get_template_info
 
         templates = get_template_info(include_fx=True) if include_fx else get_template_info()
-        return {"templates": templates or default_templates}
+        payload = {"templates": templates or default_templates}
     except Exception:
-        return {"templates": default_templates}
+        payload = {"templates": default_templates}
+    return json_response_with_etag(
+        request,
+        payload,
+        cache_control="public, max-age=300, stale-while-revalidate=3600",
+    )
 
 
 @router.get("/broll/status")
-async def get_broll_status():
+async def get_broll_status(request: Request):
     """Return whether B-roll integrations are configured."""
     config = get_config()
-    return {
-        "configured": bool(config.pexels_api_key),
-        "provider": "pexels" if config.pexels_api_key else None,
-    }
+    return json_response_with_etag(
+        request,
+        {
+            "configured": bool(config.pexels_api_key),
+            "provider": "pexels" if config.pexels_api_key else None,
+        },
+        cache_control="public, max-age=60, stale-while-revalidate=300",
+    )
 
 
 def _idempotency_key(request: Request) -> str | None:
