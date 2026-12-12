@@ -724,7 +724,7 @@ def parse_ffprobe_has_audio(payload: object) -> bool:
     )
 
 
-def audio_stream_present(source: str | Path) -> Optional[bool]:
+def audio_stream_present(source: str | Path, timeout: int = 60) -> Optional[bool]:
     """Whether ``source`` has an audio stream.
 
     ``True`` or ``False`` when ffprobe reads the container. ``None`` when the
@@ -736,7 +736,7 @@ def audio_stream_present(source: str | Path) -> Optional[bool]:
     is ambiguous once side data appends extra columns.
     """
     try:
-        cached_full = _probe_media_cached(Path(source), timeout=60)
+        cached_full = _probe_media_cached(Path(source), timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         cached_full = None
     if cached_full is not None:
@@ -760,7 +760,7 @@ def audio_stream_present(source: str | Path) -> Optional[bool]:
                 "json",
                 str(source),
             ],
-            timeout=60,
+            timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

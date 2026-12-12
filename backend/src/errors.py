@@ -15,11 +15,6 @@ NO_AUDIO_MESSAGE = (
     "Please upload a file with sound or paste the YouTube link instead. "
     "No minutes were used."
 )
-VIDEO_AUDIO_UNREADABLE = "VIDEO_AUDIO_UNREADABLE"
-AUDIO_UNREADABLE_MESSAGE = (
-    "We couldn't read this video's audio track. Check that the file plays "
-    "with sound and upload it again. No minutes were used."
-)
 NO_USABLE_AUDIO_ERROR_CODE = "no_usable_audio"
 NO_USABLE_AUDIO_MESSAGE = (
     "We couldn't use the audio in this video, so there was no speech to find "

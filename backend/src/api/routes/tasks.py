@@ -40,10 +40,8 @@ from ...database import get_db
 from ...database import AsyncSessionLocal
 from ...services.task_service import TaskService
 from ...errors import (
-    AUDIO_UNREADABLE_MESSAGE,
     NO_AUDIO_MESSAGE,
     UNRETRYABLE_AUDIO_ERRORS,
-    VIDEO_AUDIO_UNREADABLE,
     VIDEO_NO_AUDIO,
 )
 from ...services.fx_clip_jobs import stale_job_error
@@ -588,12 +586,33 @@ async def _preflight_upload_source(url: str, user_id: str, duration_limit: Optio
         raise HTTPException(status_code=422, detail=video_too_long_detail(duration, duration_limit, upload=True))
 
     # Same headers as the duration probe, still before the task is created
-    # or any minutes are recorded. The duration probe just read this file, so
-    # a probe that fails now is usually a blip: ask once more. A file whose
-    # audio still can't be read is refused here rather than charged, queued
-    # and failed later in the worker.
-    has_audio = None
-    for _attempt in range(2):
+    # or any minutes are recorded. Only a definite "no audio stream" refuses
+    # the upload. A probe that keeps erroring says nothing about the file, so
+    # the upload goes ahead: the worker probes it again before transcription,
+    # and a file without usable audio fails there with its minutes refunded.
+    has_audio = await _probe_upload_audio(url, user_id, reference)
+    if has_audio is False:
+        raise HTTPException(status_code=422, detail=_no_audio_detail())
+    if has_audio is None:
+        logger.warning("Audio probe for %s kept failing; the worker will check the file", url)
+    return duration
+
+
+UPLOAD_AUDIO_PROBE_ATTEMPTS = 2
+UPLOAD_AUDIO_PROBE_BACKOFF_SECONDS = 1.0
+
+
+async def _probe_upload_audio(url: str, user_id: str, reference: Optional[str]) -> Optional[bool]:
+    """``True``/``False`` from the first probe that reads the file; ``None`` if none does.
+
+    The duration probe has just read the same headers, so a failure here is
+    usually a blip: wait a moment and ask again. Each attempt is short (see
+    ``probe_upload_has_audio``), keeping the request well inside the proxy's
+    timeout.
+    """
+    for attempt in range(UPLOAD_AUDIO_PROBE_ATTEMPTS):
+        if attempt:
+            await asyncio.sleep(UPLOAD_AUDIO_PROBE_BACKOFF_SECONDS * attempt)
         try:
             if reference:
                 has_audio = await run_in_thread(
@@ -605,18 +624,8 @@ async def _preflight_upload_source(url: str, user_id: str, duration_limit: Optio
             logger.warning("Could not probe upload audio for %s", url, exc_info=True)
             has_audio = None
         if has_audio is not None:
-            break
-    if has_audio is False:
-        raise HTTPException(status_code=422, detail=_no_audio_detail())
-    if has_audio is None:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": VIDEO_AUDIO_UNREADABLE,
-                "message": AUDIO_UNREADABLE_MESSAGE,
-            },
-        )
-    return duration
+            return has_audio
+    return None
 
 
 def _no_audio_detail() -> Dict[str, str]:

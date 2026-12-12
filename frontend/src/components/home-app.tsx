@@ -1163,9 +1163,6 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         if (info.code === "VIDEO_NO_AUDIO") {
           throw new Error(formatSupportMessage({ ...info, message: t("errors.noAudio") }));
         }
-        if (info.code === "VIDEO_AUDIO_UNREADABLE") {
-          throw new Error(formatSupportMessage({ ...info, message: t("errors.audioUnreadable") }));
-        }
         if (freePreview && (info.code === "VIDEO_TOO_LONG" || info.code === "PREVIEW_UNAVAILABLE")) {
           // Agent explains (in the dock) and offers the plans; the form shows the same line.
           emitPebble("pebble:preview-error", { code: info.code ?? null, message: info.message });

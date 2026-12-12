@@ -242,3 +242,19 @@ async def test_worker_does_not_retry_a_missing_audio_upload(monkeypatch):
     redis.sadd.assert_not_awaited()
     # The render slot is still handed back.
     release.assert_awaited_once()
+
+
+def test_the_upload_audio_probe_uses_a_short_timeout(monkeypatch):
+    # It runs inside the create-task request, behind a proxy that gives up after 60 s.
+    from src.services import video_service
+
+    seen = {}
+
+    def present(source, timeout=60):
+        seen["timeout"] = timeout
+        return True
+
+    monkeypatch.setattr(video_service, "audio_stream_present", present)
+    monkeypatch.setattr(video_service.VideoService, "_upload_probe_target", staticmethod(lambda *_a: "/tmp/x.mp4"))
+    assert video_service.VideoService.probe_upload_has_audio("upload://x.mp4", "user-1") is True
+    assert seen["timeout"] <= 15

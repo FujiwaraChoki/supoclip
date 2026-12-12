@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-12
 
-- **Fixed:** A video file with no audio track is rejected right away, with a clear message, instead of failing later while clipping. No minutes are used, and an upload whose audio can't be read is turned away the same way. If a video's audio can't be decoded during processing, the project stops with an explanation and the minutes are refunded. ([#327](https://github.com/FujiwaraChoki/supoclip/pull/327))
+- **Fixed:** A video file with no audio track is rejected right away, with a clear message, instead of failing later while clipping. No minutes are used. If that check can't run, the upload goes ahead and the file is checked again during processing. If a video's audio can't be decoded during processing, the project stops with an explanation and the minutes are refunded. ([#327](https://github.com/FujiwaraChoki/supoclip/pull/327))
 - **New:** Press M in the editor and move the playhead to select a range across cuts. Remove the selection or keep just that part in one undoable edit. Use Up and Down to jump between cuts, or Home and End to reach the start and end. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))
 - **Fixed:** Frame stepping and one-second jumps follow the edited sequence even when footage repeats or changes order. Playback continues if the source video ends before the last segment. Press Escape to cancel a trim value while typing. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))
 - **Fixed:** Clearing saved browser backups no longer recreates a saved copy of the open clip. Unsaved drafts stay on your device. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))

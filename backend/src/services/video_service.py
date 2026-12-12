@@ -1338,13 +1338,18 @@ class VideoService:
         return str(path)
 
     @staticmethod
-    def probe_upload_has_audio(url: str, user_id: str, storage_reference: str | None = None) -> Optional[bool]:
+    def probe_upload_has_audio(
+        url: str, user_id: str, storage_reference: str | None = None, timeout: int = 10,
+    ) -> Optional[bool]:
         """Whether an uploaded file has an audio stream.
 
         ``None`` means the probe failed. Callers must not treat that as a
-        silent video; a confirmed absence is ``False``.
+        silent video; a confirmed absence is ``False``. ``timeout`` is short:
+        this runs inside the create-task request.
         """
-        return audio_stream_present(VideoService._upload_probe_target(url, user_id, storage_reference))
+        return audio_stream_present(
+            VideoService._upload_probe_target(url, user_id, storage_reference), timeout=timeout,
+        )
 
     @staticmethod
     def probe_upload_duration(url: str, user_id: str, storage_reference: str | None = None) -> float:
