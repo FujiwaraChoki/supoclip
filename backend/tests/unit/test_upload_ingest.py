@@ -272,13 +272,19 @@ async def test_preflight_passes_the_stored_reference(monkeypatch):
         seen["args"] = (url, user_id, reference)
         return 8.0
 
+    def audio(url, user_id, reference=None):
+        seen["audio"] = (url, user_id, reference)
+        return True
+
     monkeypatch.setattr("src.api.routes.tasks.get_stored_upload", row)
     monkeypatch.setattr("src.api.routes.tasks.VideoService.probe_upload_duration", staticmethod(probe))
+    monkeypatch.setattr("src.api.routes.tasks.VideoService.probe_upload_has_audio", staticmethod(audio))
 
     duration = await _preflight_upload_source("upload://gone.mp4", "user-1", 3600, object())
 
     assert duration == 8.0
     assert seen["args"] == ("upload://gone.mp4", "user-1", "s3://bucket/sources/gone.mp4")
+    assert seen["audio"] == seen["args"]
 
 
 @pytest.mark.asyncio
@@ -294,8 +300,13 @@ async def test_preflight_without_a_session_does_not_look_up_storage(monkeypatch)
         assert user_id == "user-1"
         return 5.0
 
+    def audio(url, user_id, *rest):
+        assert rest == ()
+        return True
+
     monkeypatch.setattr("src.api.routes.tasks.get_stored_upload", unexpected)
     monkeypatch.setattr("src.api.routes.tasks.VideoService.probe_upload_duration", staticmethod(probe))
+    monkeypatch.setattr("src.api.routes.tasks.VideoService.probe_upload_has_audio", staticmethod(audio))
 
     assert await _preflight_upload_source("upload://x.mp4", "user-1", 3600) == 5.0
 

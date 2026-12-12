@@ -58,6 +58,8 @@
   "failedBody": "Processing failed. Retry generation to try again. Your completed clips will be kept.",
   "failedBodyAgeRestricted": "This YouTube video is age-restricted, so we can't download it. Download the video yourself and upload the file instead. No minutes were used.",
   "failedBodyGeoRestricted": "This YouTube video isn't available in our region, so we can't download it. Download the video yourself and upload the file instead. No minutes were used.",
+  "noAudio": "This video has no audio track. SupoClip needs speech to find clips. Please upload a file with sound or paste the YouTube link instead. No minutes were used.",
+  "noUsableAudio": "We couldn't use the audio in this video, so there was no speech to find clips in. Export it again with a standard audio track (for example AAC) and upload the new file. The minutes for this video were refunded.",
   "backHome": "Back to Home",
   "noClipsTitle": "No Clips Generated",
   "noClipsBody": "The generation completed but no clips were generated. The video may not have had suitable content for clipping.",
