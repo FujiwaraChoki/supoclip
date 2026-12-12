@@ -66,14 +66,15 @@ test("a long stream pasted on Pro: a part to clip, or Creator for all of it with
     max_duration_seconds: upgraded ? 10_800 : 7200, fits: upgraded, min_range_seconds: 60,
   } }));
   await panel.getByTestId("too-long-upgrade").click();
-  await page.waitForURL(/\/$|\/\?/);
+  // The checkout redirect itself; `/` already matched before it, and the page drops the query once it hydrates.
+  await page.waitForURL(/resume=generation/, { waitUntil: "commit" });
   expect(checkout).toMatchObject({ plan: "scale", interval: "month", return_to: "/?resume=generation" });
 
   const banner = page.getByTestId("resume-banner");
-  await expect(banner).toHaveAttribute("data-state", "waiting", { timeout: 15_000 });
+  await expect(banner).toHaveAttribute("data-state", "waiting");
   await expect(page.getByRole("textbox").first()).toHaveValue(LINK);
   upgraded = true;
-  await expect(banner).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+  await expect(banner).toHaveAttribute("data-state", "ready");
   await expect(banner).toContainText("You're on Creator");
   await expect(page.getByTestId("source-range-panel")).toHaveCount(0);
   await snap(page, "2-back-from-checkout");
@@ -135,11 +136,11 @@ test("a live channel pasted on Pro: Creator offered with its price, then unlocke
   await snap(page, "5-live-pro-offer");
 
   await upsell.getByRole("button", { name: "Upgrade to Creator to clip DemoChannel live" }).click();
-  await page.waitForURL(/\/$|\/\?/);
+  await page.waitForURL(/resume=generation/, { waitUntil: "commit" });
   expect(checkout).toMatchObject({ plan: "scale", interval: "month", return_to: "/?resume=generation" });
   await expect(page.getByRole("textbox").first()).toHaveValue(CHANNEL);
   upgraded = true;
-  await expect(page.getByTestId("resume-banner")).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+  await expect(page.getByTestId("resume-banner")).toHaveAttribute("data-state", "ready");
   await expect(page.getByTestId("resume-banner")).toContainText("Your stream link is back in the box");
   await expect(page.getByRole("combobox", { name: "Clip the last" })).toBeVisible();
   await snap(page, "6-live-unlocked");
