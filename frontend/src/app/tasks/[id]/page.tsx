@@ -386,15 +386,18 @@ export default function TaskPage() {
   const failureCode = task?.status === "error" && isWorkflowErrorCode(task.error_code) ? task.error_code : null;
   // Source failures a retry can't fix get their own explanation.
   // A file without usable sound fails the same way every time, so it gets no retry.
-  const noAudio = task?.error_code === "no_audio"
+  const noUsableAudio = task?.error_code === "no_usable_audio";
+  const noAudio = noUsableAudio || task?.error_code === "no_audio"
     || Boolean(task?.progress_message?.startsWith("This video has no audio track."));
-  const failedBody = noAudio
-    ? t("noAudio")
-    : task?.error_code === "youtube_age_restricted"
-      ? t("failedBodyAgeRestricted")
-      : task?.error_code === "youtube_geo_restricted"
-        ? t("failedBodyGeoRestricted")
-        : t("failedBody");
+  const failedBody = noUsableAudio
+    ? t("noUsableAudio")
+    : noAudio
+      ? t("noAudio")
+      : task?.error_code === "youtube_age_restricted"
+        ? t("failedBodyAgeRestricted")
+        : task?.error_code === "youtube_geo_restricted"
+          ? t("failedBodyGeoRestricted")
+          : t("failedBody");
   // Next steps on the failure screen stay inside what this user may make.
   const workflowsInfo = useWorkflowsInfo(Boolean(failureCode));
   const [isEditing, setIsEditing] = useState(false);

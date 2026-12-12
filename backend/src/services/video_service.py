@@ -117,7 +117,7 @@ from ..media.upload_ingest import (
     upload_needs_remote_copy,
 )
 from ..media_storage import MediaStorage
-from ..errors import MissingAudioError
+from ..errors import MissingAudioError, UserInputError
 from ..source_range import SourceRange, cut_audio_range, private_link, segment_end_seconds, shift_segment
 from ..media.mp4_fragments import fragmented_mp4_duration
 from ..media.ffmpeg import (
@@ -3216,7 +3216,7 @@ class VideoService:
                         cleanup_downloaded_files(video_id, source_path=video_path)
                     except Exception:
                         logger.exception("Could not clean up failed YouTube download")
-            if isinstance(e, MissingAudioError):
+            if isinstance(e, UserInputError):
                 logger.warning("Video processing rejected user input: %s", e)
             else:
                 logger.error(f"Error in video processing pipeline: {e}")

@@ -59,6 +59,7 @@
   "failedBodyAgeRestricted": "Video YouTube ini dibatasi usia, jadi kami tidak bisa mengunduhnya. Unduh videonya sendiri lalu unggah filenya. Tidak ada menit yang terpakai.",
   "failedBodyGeoRestricted": "Video YouTube ini tidak tersedia di wilayah kami, jadi kami tidak bisa mengunduhnya. Unduh videonya sendiri lalu unggah filenya. Tidak ada menit yang terpakai.",
   "noAudio": "Video ini tidak punya trek audio. SupoClip butuh ucapan untuk menemukan klip. Unggah file yang ada suaranya, atau tempel tautan YouTube. Tidak ada menit yang terpakai.",
+  "noUsableAudio": "Kami tidak bisa memakai audio video ini, jadi tidak ada ucapan untuk mencari klip. Ekspor ulang dengan trek audio standar (misalnya AAC) lalu unggah file barunya. Menit untuk video ini sudah dikembalikan.",
   "backHome": "Kembali ke beranda",
   "noClipsTitle": "Tidak ada clip yang dihasilkan",
   "noClipsBody": "Generasi selesai, tapi tidak ada clip yang dihasilkan. Videonya mungkin tidak punya konten yang cocok untuk di-clip.",

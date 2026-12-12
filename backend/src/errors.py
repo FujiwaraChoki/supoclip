@@ -20,6 +20,12 @@ AUDIO_UNREADABLE_MESSAGE = (
     "We couldn't read this video's audio track. Check that the file plays "
     "with sound and upload it again. No minutes were used."
 )
+NO_USABLE_AUDIO_ERROR_CODE = "no_usable_audio"
+NO_USABLE_AUDIO_MESSAGE = (
+    "We couldn't use the audio in this video, so there was no speech to find "
+    "clips in. Export it again with a standard audio track (for example AAC) "
+    "and upload the new file. The minutes for this video were refunded."
+)
 
 
 class UserInputError(Exception):
@@ -41,3 +47,23 @@ class MissingAudioError(UserInputError):
 
     def __init__(self) -> None:
         super().__init__(NO_AUDIO_MESSAGE)
+
+
+class UnusableAudioError(UserInputError):
+    """The file has audio ffmpeg could not turn into something to transcribe.
+
+    Sending the original file to the provider instead only fails there, often
+    as "No audio stream", after a paid upload.
+    """
+
+    error_code = NO_USABLE_AUDIO_ERROR_CODE
+
+    def __init__(self) -> None:
+        super().__init__(NO_USABLE_AUDIO_MESSAGE)
+
+
+# A resume would charge the same file again and fail the same way.
+UNRETRYABLE_AUDIO_ERRORS = {
+    NO_AUDIO_ERROR_CODE: NO_AUDIO_MESSAGE,
+    NO_USABLE_AUDIO_ERROR_CODE: NO_USABLE_AUDIO_MESSAGE,
+}

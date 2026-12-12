@@ -41,8 +41,8 @@ from ...database import AsyncSessionLocal
 from ...services.task_service import TaskService
 from ...errors import (
     AUDIO_UNREADABLE_MESSAGE,
-    NO_AUDIO_ERROR_CODE,
     NO_AUDIO_MESSAGE,
+    UNRETRYABLE_AUDIO_ERRORS,
     VIDEO_AUDIO_UNREADABLE,
     VIDEO_NO_AUDIO,
 )
@@ -3280,9 +3280,12 @@ async def _run_task_again(task_id: str, request: Optional[Request], db: AsyncSes
                     status_code=400,
                     detail="Only cancelled/error/queued tasks can be retried",
                 )
-            if task.get("error_code") == NO_AUDIO_ERROR_CODE:
+            if task.get("error_code") in UNRETRYABLE_AUDIO_ERRORS:
                 # Resuming would re-charge minutes for a file that cannot work.
-                raise HTTPException(status_code=422, detail=_no_audio_detail())
+                raise HTTPException(status_code=422, detail={
+                    "code": VIDEO_NO_AUDIO,
+                    "message": UNRETRYABLE_AUDIO_ERRORS[task["error_code"]],
+                })
             # The rollout gate holds for resumes too: switching it off (or
             # leaving the allowlist) stops a workflow task from running again.
             spec = workflow_spec_from_task(task, "auto")  # the length never decides the gate

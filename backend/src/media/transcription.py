@@ -30,9 +30,11 @@ from .common import (
     logger,
 )
 from .ffmpeg import (
+    audio_stream_present,
     run_ffmpeg_command,
     select_audio_stream_index,
 )
+from ..errors import MissingAudioError, UnusableAudioError
 from ..workflows.language import CLAUSE_MARK_RE, SENTENCE_END_RE, is_no_space
 
 SONIOX_POLLING_INTERVAL_SECONDS = 2.0
@@ -86,19 +88,23 @@ def _prepare_audio_for_transcription(video_path: Path) -> Path:
         "9",
         str(audio_path),
     ]
+    # The source itself is never sent instead: a provider can't hear audio
+    # ffmpeg couldn't decode either, and its upload is paid before it says so.
     try:
         result = run_ffmpeg_command(command, timeout=900)
     except FileNotFoundError:
-        logger.warning(
-            "ffmpeg is not available; falling back to source video for transcription"
-        )
-        return video_path
+        raise RuntimeError("ffmpeg is not available to extract transcription audio") from None
 
     if result.returncode != 0 or not audio_path.exists() or audio_path.stat().st_size == 0:
+        audio_path.unlink(missing_ok=True)
         logger.warning(
-            "Failed to extract transcription audio with ffmpeg; falling back to source video"
+            "Could not extract transcription audio from %s (ffmpeg exit %s)",
+            video_path.name,
+            result.returncode,
         )
-        return video_path
+        if audio_stream_present(video_path) is False:
+            raise MissingAudioError()
+        raise UnusableAudioError()
 
     logger.info(
         "Prepared transcription audio: %s (%.2f MB)",

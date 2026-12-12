@@ -59,6 +59,7 @@
   "failedBodyAgeRestricted": "Dieses YouTube-Video ist altersbeschränkt, daher können wir es nicht herunterladen. Lade das Video selbst herunter und lade die Datei hoch. Es wurden keine Minuten verbraucht.",
   "failedBodyGeoRestricted": "Dieses YouTube-Video ist in unserer Region nicht verfügbar, daher können wir es nicht herunterladen. Lade das Video selbst herunter und lade die Datei hoch. Es wurden keine Minuten verbraucht.",
   "noAudio": "Dieses Video hat keine Audiospur. SupoClip braucht gesprochene Sprache, um Clips zu finden. Bitte lade eine Datei mit Ton hoch oder füge den YouTube-Link ein. Es wurden keine Minuten verbraucht.",
+  "noUsableAudio": "Wir konnten den Ton dieses Videos nicht verwenden, daher gab es keine Sprache, in der wir Clips finden konnten. Exportiere es erneut mit einer üblichen Audiospur (zum Beispiel AAC) und lade die neue Datei hoch. Die Minuten für dieses Video wurden erstattet.",
   "backHome": "Zurück zur Startseite",
   "noClipsTitle": "Keine Clips erzeugt",
   "noClipsBody": "Die Generierung ist fertig, aber es wurden keine Clips erzeugt. Das Video hatte vielleicht keinen passenden Inhalt zum Schneiden.",
