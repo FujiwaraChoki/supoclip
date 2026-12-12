@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..transcription_profile import transcription_profile
 from .edit_transaction import TaskCancelled, commit_unless_editing
 
 
@@ -21,6 +22,12 @@ def checkpoint_input_key(url: str, source_type: str, processing_mode: str,
         "transcription_language": getattr(config, "transcription_language", ""),
         "whisper_model": getattr(config, "whisper_model", ""),
     }
+    # Preserve deployed keys for existing retries on the default models.
+    profile = transcription_profile(config, processing_mode)
+    if (profile["provider"] == "assemblyai" and profile["model"] == "universal-2") or (
+        profile["provider"] == "soniox" and profile["model"] != "stt-async-v6"
+    ):
+        inputs["transcription_model"] = profile["model"]
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 

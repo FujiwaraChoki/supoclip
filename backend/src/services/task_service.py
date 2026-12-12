@@ -8,7 +8,7 @@ from subprocess import SubprocessError
 from typing import Dict, Any, Optional, Callable
 import math
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import asyncio
 import copy
@@ -47,6 +47,7 @@ from .task_completion_email_service import (
     TaskCompletionRecipient,
 )
 from ..config import Config, get_config
+from ..transcription_profile import transcription_profile
 from ..youtube_utils import cleanup_downloaded_files, extract_video_id
 from ..youtube_proxy import YouTubeGeoRestrictedError, is_age_restricted_error
 from ..source_range import SourceRange, media_duration, public_range_fields
@@ -192,6 +193,15 @@ class TaskService(ClipEditingMixin):
         if source_range is not None:
             payload += source_range.cache_suffix()
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _build_transcript_cache_key(media_key: str, config: Config, processing_mode: str) -> str:
+        """Partition text and derived plans while keeping media available to old edits."""
+        # Even the default model gets a new key. Old shared rows have no provenance
+        # and may contain another provider's text. Task checkpoints are versioned separately.
+        profile = transcription_profile(config, processing_mode)
+        payload = f"{media_key}|{json.dumps(profile, sort_keys=True)}"
+        return hashlib.sha256(payload.encode()).hexdigest()
 
     @staticmethod
     def _build_analysis_cache_key(cache_key: str, clip_length: str = "auto") -> str:
@@ -595,6 +605,12 @@ class TaskService(ClipEditingMixin):
                     )
             started_at = datetime.utcnow()
             stage_timings: Dict[str, float] = {}
+            created = task_row.get("created_at")
+            if isinstance(created, datetime):
+                if created.tzinfo is not None:
+                    created = created.astimezone(timezone.utc).replace(tzinfo=None)
+                # Includes earlier attempts on retries, so this is not pure queue time.
+                stage_timings["created_to_start_seconds"] = round(max(0, (started_at - created).total_seconds()), 3)
             billing = (
                 await BillingService(self.db, self.config).get_usage_summary(
                     user_id,
@@ -609,9 +625,10 @@ class TaskService(ClipEditingMixin):
             source_range = SourceRange.from_metadata(
                 await self.task_repo.load_source_metadata(self.db, task_id)
             )
-            cache_key = self._build_cache_key(
+            media_key = self._build_cache_key(
                 url, source_type, processing_mode, download_quality, source_range
             )
+            cache_key = self._build_transcript_cache_key(media_key, self.config, processing_mode)
             if spec.legacy:
                 analysis_cache_key = self._build_analysis_cache_key(cache_key, clip_length)
             else:
@@ -761,6 +778,7 @@ class TaskService(ClipEditingMixin):
                 **({"source_range": source_range} if source_range is not None else {}),
             )
             range_dir = result.get("source_range_dir")
+            stage_timings.update(result.get("stage_seconds", {}))
             stage_timings["pipeline_seconds"] = round(
                 perf_counter() - pipeline_start, 3
             )
@@ -789,6 +807,7 @@ class TaskService(ClipEditingMixin):
                 await self.cache_repo.upsert_cache(
                     self.db,
                     cache_key=cache_key,
+                    media_cache_key=media_key,
                     source_url=url,
                     source_type=source_type,
                     video_path=MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path"),
@@ -802,6 +821,7 @@ class TaskService(ClipEditingMixin):
             await self.cache_repo.upsert_cache(
                 self.db,
                 cache_key=cache_key,
+                media_cache_key=media_key,
                 source_url=url,
                 source_type=source_type,
                 video_path=MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path"),
@@ -944,9 +964,9 @@ class TaskService(ClipEditingMixin):
             inflight: Dict[int, asyncio.Task] = {}
             next_launch = 0
 
-            def _fill_render_window() -> None:
+            def _fill_render_window(limit: int = clip_concurrency) -> None:
                 nonlocal next_launch
-                while len(inflight) < clip_concurrency and next_launch < len(pending_segments):
+                while len(inflight) < limit and next_launch < len(pending_segments):
                     seg_idx, seg_obj = pending_segments[next_launch]
                     inflight[seg_idx] = asyncio.create_task(_render_segment(seg_idx, seg_obj))
                     next_launch += 1
@@ -966,11 +986,15 @@ class TaskService(ClipEditingMixin):
                         f"Creating {noun} {shown_index}/{total_clips}...",
                     )
 
-                    if clip_concurrency > 1 and len(pending_segments) > 1:
+                    if len(pending_segments) > 1:
+                        # Give the first visible output a bounded head start on
+                        # wide workers. Never reorder the saved plan or a series.
+                        if next_launch == 0 and not prior_outputs and min(clip_concurrency, len(pending_segments)) >= 4:
+                            _fill_render_window(1)
+                            await asyncio.wait([inflight[i]], timeout=1.0)
                         _fill_render_window()
                         render_task = inflight.pop(i)
                         clip_info = await render_task
-                        _fill_render_window()
                     else:
                         clip_info = await _render_segment(i, segment)
 
@@ -985,6 +1009,10 @@ class TaskService(ClipEditingMixin):
                     if clip_info is None:
                         failed_positions.append(i + 1)
                         continue
+                    # Refill only after validating the result and cancellation.
+                    # A single encoder can now overlap the upload safely.
+                    if len(pending_segments) > 1:
+                        _fill_render_window()
                     # Take the email still now: once saved, the clip may move to S3/R2.
                     if wants_previews is None:
                         async with session_lock:
@@ -1024,6 +1052,7 @@ class TaskService(ClipEditingMixin):
                             "workflow_meta": meta or None,
                         }
 
+                    persist_start = perf_counter()
                     async with session_lock:
                         async with self._processing_transaction(task_id):
                             await check_cancelled()
@@ -1067,6 +1096,10 @@ class TaskService(ClipEditingMixin):
                     if pending_clip_path is not None:
                         pending_clip_paths.discard(pending_clip_path)
                     pending_clip_path = None
+                    stage_timings["persist_seconds"] = round(
+                        stage_timings.get("persist_seconds", 0) + perf_counter() - persist_start, 3
+                    )
+                    stage_timings.setdefault("first_saved_seconds", elapsed_seconds(started_at))
                     clip_ids_by_order[clip_order] = clip_id
                     completed_positions.add(i + 1)
                     if preview:
@@ -1081,9 +1114,12 @@ class TaskService(ClipEditingMixin):
                         if clip_record:
                             await clip_ready_callback(shown_index - 1, total_clips, clip_record)
             finally:
-                for leftover in inflight.values():
-                    if not leftover.done():
-                        leftover.cancel()
+                # A single prefetched render can still be writing when the
+                # preceding save fails. Drain it so cleanup gets the file path.
+                if clip_concurrency > 1:
+                    for leftover in inflight.values():
+                        if not leftover.done():
+                            leftover.cancel()
                 if inflight:
                     done_results = await asyncio.gather(*inflight.values(), return_exceptions=True)
                     for item in done_results:
@@ -1157,6 +1193,7 @@ class TaskService(ClipEditingMixin):
                     "workflow": spec.workflow,
                     "has_instructions": bool(spec.options.instructions),
                     "source_kind": source_kind(source_type, url),
+                    **stage_timings,
                     "clip_count": len(clip_ids),
                     "processing_seconds": elapsed_seconds(started_at),
                     "cache_hit": cache_hit,

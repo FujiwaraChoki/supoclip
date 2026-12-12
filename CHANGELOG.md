@@ -4,9 +4,25 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
-## 2026-12-10
+## 2026-12-12
 
 - **Fixed:** When a part of a live YouTube stream couldn't be downloaded because of a connection or proxy problem on our side, SupoClip no longer says the stream doesn't let viewers rewind that far. It now asks you to try again in a few minutes. Parts the stream really no longer keeps still get the rewind explanation. ([#673](https://github.com/FujiwaraChoki/supoclip/pull/673))
+- **New:** Press M in the editor and move the playhead to select a range across cuts. Remove the selection or keep just that part in one undoable edit. Use Up and Down to jump between cuts, or Home and End to reach the start and end. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))
+- **Fixed:** Frame stepping and one-second jumps follow the edited sequence even when footage repeats or changes order. Playback continues if the source video ends before the last segment. Press Escape to cancel a trim value while typing. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))
+- **Fixed:** Clearing saved browser backups no longer recreates a saved copy of the open clip. Unsaved drafts stay on your device. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))
+
+## 2026-12-11
+
+- **New:** Cancelling in Settings takes three short steps: tell us why you’re leaving, review one offer that fits your plan (yearly savings or Creator) when there is one, then confirm with a summary of how long your paid access lasts. Your answer stays in place if you go back, close the window or a request fails. ([#685](https://github.com/FujiwaraChoki/supoclip/pull/685))
+- **Fixed:** Settings lets you retry when preferences fail to load and shows the controls once your saved values are available. ([#683](https://github.com/FujiwaraChoki/supoclip/pull/683))
+- **Fixed:** Applying project settings keeps existing highlights and scheduled posts intact, even when a render fails. Caption and effects edits also keep the full clip when only part of the YouTube source is cached. ([#681](https://github.com/FujiwaraChoki/supoclip/pull/681))
+- **Improved:** YouTube projects skip unrelated cached footage and fetch separate video sections two at a time. ([#678](https://github.com/FujiwaraChoki/supoclip/pull/678))
+- **Fixed:** YouTube clip generation now retries with a fresh connection when YouTube flags a download session with a bot check, and automatically avoids getting stuck on an unavailable backup download route across retries. ([#675](https://github.com/FujiwaraChoki/supoclip/pull/675))
+- **Improved:** Resuming a YouTube highlight project with saved cuts and word timings can skip the audio download. Larger batches give the first clip a head start. ([#679](https://github.com/FujiwaraChoki/supoclip/pull/679))
+- **Fixed:** Changing transcription provider, language or model now refreshes the transcript and clip analysis while keeping the source video available for editing. ([#684](https://github.com/FujiwaraChoki/supoclip/pull/684))
+- **Fixed:** Overlapping publishing checks no longer send duplicate emails, and a failed email lookup no longer interrupts publishing for other posts. ([#682](https://github.com/FujiwaraChoki/supoclip/pull/682))
+
+- **Improved:** Returning to the home page starts loading your usual workspace sooner. Project progress refreshes when the connection returns. ([#680](https://github.com/FujiwaraChoki/supoclip/pull/680))
 
 ## 2026-12-09
 

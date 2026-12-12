@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
+import { trackEvent } from "@/lib/analytics";
 import { useTaskProgress } from "@/hooks/use-task-progress";
 import { StatusBadge, ACTIVE_TASK_STATUSES } from "@/components/app/status-badge";
 import { getClipUrl, requestAction, EXPORT_PRESETS } from "@/lib/clip-actions";
@@ -450,6 +451,32 @@ export default function TaskPage() {
   // Publishing context loads when a publish button is visible (series/hero views or focused clip dialog);
   // posts poll while one is in flight or scheduled so outcome toasts always land.
   const workflow = taskWorkflow(task);
+  // Only measure visits that witnessed generation, not a later library visit.
+  const playback = useRef<{ task: string; visible?: number; sent?: boolean } | null>(null);
+  useEffect(() => {
+    if (!task || task.id !== taskId) return;
+    if (playback.current?.task !== task.id) {
+      playback.current = ACTIVE_TASK_STATUSES.includes(task.status) ? { task: task.id } : null;
+    }
+    if (playback.current && clips.length) playback.current.visible ??= performance.now();
+  }, [task, taskId, clips.length]);
+
+  function measureFirstClip(target: EventTarget) {
+    const visit = playback.current;
+    if (!task || !visit || visit.task !== task.id || visit.sent || visit.visible === undefined) return;
+    if (!(target instanceof HTMLVideoElement)) return;
+    // Hover previews seek with a media fragment. Keep the version query.
+    const src = target.getAttribute("src")?.split("#", 1)[0];
+    if (!clips.some((clip) => getClipUrl(clip.video_url, clip.filename) === src)) return;
+    const elapsed = Date.now() - Date.parse(task.created_at);
+    if (!Number.isFinite(elapsed) || elapsed < 0) return;
+    visit.sent = true;
+    trackEvent("first_clip_can_play", {
+      workflow,
+      seconds_since_creation: elapsed / 1000,
+      seconds_since_visible: (performance.now() - visit.visible) / 1000,
+    });
+  }
   const isSeries = workflow === "series";
   const heroClip = SINGLE_OUTPUT.has(workflow) && clips.length === 1 ? clips[0] : null;
   const socialEnabled = Boolean(session?.user?.id) && task?.status === "completed";
@@ -1079,7 +1106,7 @@ export default function TaskPage() {
   );
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 md:py-8">
+    <main onCanPlayCapture={(event) => measureFirstClip(event.target)} className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 md:py-8">
       <Link href="/list" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-3.5" />{t("back")}
       </Link>

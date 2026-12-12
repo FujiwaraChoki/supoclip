@@ -242,7 +242,7 @@ async def test_fx_to_legacy_never_resolves_and_drops_the_fx_keys(env):
     for key in ("edit_fx", "edit_beats", "edit_style", "face_track", "edit_fx_warp", "fx_words"):
         assert key not in segment
     (created,) = env.state.created
-    assert "fx_meta" not in created
+    assert created["fx_meta"] == {}  # Explicitly clear the previous render on upsert.
     assert load_clip_edit_fx(Path(created["file_path"])) is None
 
 

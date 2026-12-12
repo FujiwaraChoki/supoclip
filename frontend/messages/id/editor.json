@@ -182,6 +182,13 @@
     "summaryOne": "{count} segmen · {duration}",
     "summaryOther": "{count} segmen · {duration}",
     "zoom": "Zoom timeline",
+    "mark": "Tandai rentang",
+    "clearRange": "Hapus tanda",
+    "rangeHint": "Geser penunjuk waktu untuk memilih rentang.",
+    "removeRange": "Buang rentang",
+    "keepRange": "Simpan hanya rentang ini",
+    "tooShort": "Setiap segmen yang tersisa harus berdurasi minimal 0,04 detik. Sesuaikan pilihan.",
+    "tooMany": "Pengeditan ini akan melebihi batas 100 segmen.",
     "split": "Pisah di playhead",
     "trim": "Rentang trim",
     "playhead": "Playhead",
@@ -324,6 +331,8 @@
     "saveBeforeLeave": "Draf tidak dapat disimpan. Klik Kembali lagi untuk tetap keluar."
   },
   "shortcuts": {
+    "cuts": "Potongan sebelumnya / berikutnya",
+    "bounds": "Awal / akhir hasil edit",
     "playPause": "Putar / jeda",
     "frames": "Frame sebelumnya / berikutnya",
     "jump": "Loncat satu detik",

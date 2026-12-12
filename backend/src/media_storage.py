@@ -396,7 +396,16 @@ class MediaStorage:
     def restore_youtube_metadata(self, video_id: str, path: Path):
         sidecar = path.with_suffix(".transcript_cache.json")
         if self.enabled and not sidecar.exists():
-            self._download(self.parse(self.youtube_metadata_reference(video_id)), sidecar, optional=True)
+            from .youtube_source import copy_transcript_sidecar, load_time_map
+
+            time_map = load_time_map(path)
+            original = path.with_name("original.m4a") if time_map else path
+            self._download(
+                self.parse(self.youtube_metadata_reference(video_id)),
+                original.with_suffix(".transcript_cache.json"), optional=True,
+            )
+            if time_map:
+                copy_transcript_sidecar(original, path, time_map)
 
     def signed_url(self, reference: str, filename: str, *, attachment=False, expires_in: int | None = None) -> str:
         # Filenames originate from UUID-based application output names.
