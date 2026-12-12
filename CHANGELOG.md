@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-12
 
+- **Fixed:** Keyboard shortcuts (N for a new generation, / to search the library, the arrow keys between clips, and the clip studio's shortcuts) no longer throw an error when a key press doesn't come from a page element, for example when nothing on the page has focus. ([#657](https://github.com/FujiwaraChoki/supoclip/pull/657))
 - **New:** Press M in the editor and move the playhead to select a range across cuts. Remove the selection or keep just that part in one undoable edit. Use Up and Down to jump between cuts, or Home and End to reach the start and end. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))
 - **Fixed:** Frame stepping and one-second jumps follow the edited sequence even when footage repeats or changes order. Playback continues if the source video ends before the last segment. Press Escape to cancel a trim value while typing. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))
 - **Fixed:** Clearing saved browser backups no longer recreates a saved copy of the open clip. Unsaved drafts stay on your device. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))

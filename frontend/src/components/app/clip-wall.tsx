@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getClipUrl } from "@/lib/clip-actions";
+import { closestFromEvent } from "@/lib/event-target";
 import { formatClipDuration } from "@/lib/generations";
 import { DELAY_MESSAGE_KEYS, isDownloadRecovery } from "@/lib/download-recovery";
 import { estimateRemainingSeconds, isDownloadOverdue, seriesEtaRange, type EtaPhase } from "@/lib/processing-eta";
@@ -204,7 +205,8 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
     const onKey = (event: KeyboardEvent) => {
       if (document.querySelector("[data-slot=sheet-content]")) return;
       if (
-        (event.target as HTMLElement | null)?.closest(
+        closestFromEvent(
+          event,
           "input, textarea, select, [contenteditable=true], [role=listbox], [role=combobox], [role=checkbox], [role=switch], [role=slider]",
         )
       )

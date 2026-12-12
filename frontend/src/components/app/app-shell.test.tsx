@@ -69,3 +69,23 @@ it("leaves the shortcuts out when workflows are not enabled", async () => {
   await act(async () => {});
   expect(screen.queryByRole("option", { name: /New series/ })).not.toBeInTheDocument();
 });
+
+it("handles the new-generation shortcut when the key event's target is not an element", async () => {
+  const errors: unknown[] = [];
+  const onError = (event: ErrorEvent) => errors.push(event.error);
+  window.addEventListener("error", onError);
+  try {
+    render(<AppShell><p>Library</p></AppShell>, { wrapper: TooltipProvider });
+    fireEvent.keyDown(document, { key: "n" });
+    fireEvent.keyDown(window, { key: "n" });
+    const text = document.createTextNode("plain text");
+    document.body.appendChild(text);
+    fireEvent.keyDown(text, { key: "n" });
+    text.remove();
+    expect(errors).toEqual([]);
+    expect(router.push).toHaveBeenCalledTimes(3);
+    expect(router.push).toHaveBeenCalledWith("/");
+  } finally {
+    window.removeEventListener("error", onError);
+  }
+});

@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { GenerationCard } from "@/components/app/generation-card";
+import { closestFromEvent } from "@/lib/event-target";
 import { type GenerationSummary } from "@/lib/generations";
 import { useGenerationLibrary } from "@/lib/queries/generations";
 import { groupByOriginalVideo, type LibrarySort } from "@/lib/library-groups";
@@ -95,8 +96,7 @@ export default function ListPage() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (event.key === "/" && !target?.closest("input, textarea, select, [contenteditable=true]")) {
+      if (event.key === "/" && !closestFromEvent(event, "input, textarea, select, [contenteditable=true]")) {
         event.preventDefault();
         searchRef.current?.focus();
       }
