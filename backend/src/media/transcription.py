@@ -1,5 +1,6 @@
 """Transcription helpers for the video pipeline."""
 
+from collections import OrderedDict
 from typing import Any
 from typing import Dict
 from typing import List
@@ -7,9 +8,11 @@ from typing import Optional
 from pathlib import Path
 import assemblyai as aai
 from ..config import get_config
+from ..transcription_profile import _assemblyai_speech_models_value, transcription_profile
 import httpx
 import json
 import threading
+from uuid import uuid4
 import re
 import time
 from .common import (
@@ -81,6 +84,9 @@ def _extract_transcription_audio(
         "16000",
         "-b:a",
         "64k",
+        # Fast libmp3lame algorithm (q=9): ~2.1x faster encode at identical 64k CBR speech quality.
+        "-compression_level",
+        "9",
         str(audio_path),
     ]
     result = run_ffmpeg_command(command, timeout=900)
@@ -243,18 +249,6 @@ def _submit_and_wait_for_assemblyai_transcript(
             next_log_at = now + 30
 
         time.sleep(min(aai.settings.polling_interval, max(0.0, deadline - now)))
-
-
-def _assemblyai_speech_models_value(speech_model: str) -> List[str]:
-    """Prefer Universal-3.5 Pro; retain Universal-2 for unsupported languages.
-
-    Explicit low-cost aliases remain available for self-hosted configurations.
-    Legacy quality aliases upgrade to the current Pro model.
-    """
-    normalized = (speech_model or "universal-3-5-pro").strip().lower()
-    if normalized in {"nano", "universal-2"}:
-        return ["universal-2"]
-    return ["universal-3-5-pro", "universal-2"]
 
 
 def _soniox_delete_file_best_effort(client: httpx.Client, file_id: str) -> None:
@@ -806,7 +800,13 @@ def get_video_transcript(
                 "youtube_captions provider requires a YouTube URL. "
                 "Pass source_url to get_video_transcript()."
             )
-        return _get_transcript_with_youtube_captions(source_url)
+        text = _get_transcript_with_youtube_captions(source_url)
+        # Text-only captions must not inherit word timings from a prior provider.
+        cache_transcript_data(
+            video_path, {"text": text, "words": [], "utterances": []},
+            profile=transcription_profile(runtime_config),
+        )
+        return text
     return _get_transcript_with_assemblyai(video_path, speech_model, runtime_config)
 
 
@@ -866,7 +866,10 @@ def _get_transcript_with_assemblyai(
         )
 
         formatted_lines = format_transcript_for_analysis(transcript)
-        cache_transcript_data(video_path, transcript)
+        cache_transcript_data(
+            video_path, transcript,
+            profile=transcription_profile(runtime_config, speech_model=selected_model),
+        )
 
         result = "\n".join(formatted_lines)
         logger.info(
@@ -925,7 +928,7 @@ def _get_transcript_with_soniox(video_path: Path, runtime_config) -> str:
         )
 
         formatted_lines = format_transcript_for_analysis(transcript_data)
-        cache_transcript_data(video_path, transcript_data)
+        cache_transcript_data(video_path, transcript_data, profile=transcription_profile(runtime_config))
 
         result = "\n".join(formatted_lines)
         logger.info(
@@ -950,7 +953,7 @@ def _get_transcript_with_whisper(video_path: Path, runtime_config) -> str:
     )
 
     formatted_lines = format_transcript_for_analysis(whisper_result)
-    cache_transcript_data(video_path, whisper_result)
+    cache_transcript_data(video_path, whisper_result, profile=transcription_profile(runtime_config))
 
     result = "\n".join(formatted_lines)
     logger.info(
@@ -974,7 +977,19 @@ def _get_transcript_with_youtube_captions(source_url: str) -> str:
     return transcript
 
 
-def cache_transcript_data(video_path: Path, transcript) -> None:
+def _write_transcript_cache(cache_path: Path, data: dict) -> None:
+    # Readers of a shared source must see a complete set of timings and its profile.
+    temporary = cache_path.with_name(f".{cache_path.name}.{uuid4().hex}.tmp")
+    try:
+        with temporary.open("w") as handle:
+            json.dump(data, handle)
+        temporary.replace(cache_path)
+        _invalidate_transcript_cache(cache_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def cache_transcript_data(video_path: Path, transcript, *, profile: Optional[dict] = None) -> None:
     """Cache transcript data for subtitle generation.
 
     Handles AssemblyAI transcript objects, pre-normalized transcript dicts
@@ -993,8 +1008,9 @@ def cache_transcript_data(video_path: Path, transcript) -> None:
             }
         else:
             cache_data = _whisper_result_to_transcript_data(transcript)
-        with open(cache_path, "w") as f:
-            json.dump(cache_data, f)
+        if profile is not None:
+            cache_data["transcription_profile"] = profile
+        _write_transcript_cache(cache_path, cache_data)
         logger.info("Cached %d words to %s", len(cache_data["words"]), cache_path)
         return
 
@@ -1033,9 +1049,9 @@ def cache_transcript_data(video_path: Path, transcript) -> None:
         "language_code": language_code if isinstance(language_code, str) else None,
     }
 
-    with open(cache_path, "w") as f:
-        json.dump(cache_data, f)
-
+    if profile is not None:
+        cache_data["transcription_profile"] = profile
+    _write_transcript_cache(cache_path, cache_data)
     logger.info(f"Cached {len(words_data)} words to {cache_path}")
 
 
@@ -1082,6 +1098,7 @@ def register_word_fixes(video_path: Path, fixes: Dict[tuple, Dict[str, Any]]) ->
             changed = True
         if changed:
             _WORD_FIX_GENERATION[key] = _WORD_FIX_GENERATION.get(key, 0) + 1
+            _invalidate_transcript_cache(Path(key))
         return changed
 
 
@@ -1142,12 +1159,36 @@ def _apply_word_fixes(cache_path: Path, payload: Dict[str, Any]) -> None:
             words[position] = fixed
 
 
+_TRANSCRIPT_CACHE_MAX = 32
+_TRANSCRIPT_CACHE_LOCK = threading.Lock()
+_TRANSCRIPT_CACHE: "OrderedDict[tuple, Dict[str, Any]]" = OrderedDict()
+
+
+def _invalidate_transcript_cache(cache_path: Path) -> None:
+    target = str(cache_path)
+    with _TRANSCRIPT_CACHE_LOCK:
+        stale = [key for key in _TRANSCRIPT_CACHE if key[0] == target]
+        for key in stale:
+            _TRANSCRIPT_CACHE.pop(key, None)
+
+
 def load_cached_transcript_data(video_path: Path) -> Optional[Dict]:
     """Load cached transcript data, with the corrections this process has recorded for it."""
     cache_path = video_path.with_suffix(".transcript_cache.json")
 
-    if not cache_path.exists():
+    try:
+        stat = cache_path.stat()
+    except OSError:
         return None
+
+    key_str = str(cache_path)
+    gen = word_fix_generation(video_path)
+    cache_key = (key_str, stat.st_mtime_ns, stat.st_size, stat.st_ino, gen)
+    with _TRANSCRIPT_CACHE_LOCK:
+        cached = _TRANSCRIPT_CACHE.get(cache_key)
+        if cached is not None:
+            _TRANSCRIPT_CACHE.move_to_end(cache_key)
+            return dict(cached)
 
     try:
         with open(cache_path, "r") as f:
@@ -1156,10 +1197,18 @@ def load_cached_transcript_data(video_path: Path) -> Optional[Dict]:
                 payload["version"] = TRANSCRIPT_CACHE_SCHEMA_VERSION
                 payload.setdefault("utterances", [])
             _apply_word_fixes(cache_path, payload)
-            return payload
     except Exception as e:
         logger.warning(f"Failed to load transcript cache: {e}")
         return None
+
+    with _TRANSCRIPT_CACHE_LOCK:
+        # Only cache if the word-fix generation did not advance while we read disk.
+        if word_fix_generation(video_path) == gen:
+            _TRANSCRIPT_CACHE[cache_key] = payload
+            _TRANSCRIPT_CACHE.move_to_end(cache_key)
+            while len(_TRANSCRIPT_CACHE) > _TRANSCRIPT_CACHE_MAX:
+                _TRANSCRIPT_CACHE.popitem(last=False)
+    return dict(payload)
 
 
 def _serialize_transcript_word(word) -> Dict[str, Any]:

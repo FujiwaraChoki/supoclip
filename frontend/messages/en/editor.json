@@ -182,6 +182,13 @@
     "summaryOne": "{count} segment · {duration}",
     "summaryOther": "{count} segments · {duration}",
     "zoom": "Timeline zoom",
+    "mark": "Mark range",
+    "clearRange": "Clear range",
+    "rangeHint": "Move the playhead to select a range.",
+    "removeRange": "Remove range",
+    "keepRange": "Keep only range",
+    "tooShort": "Each remaining segment needs at least 0.04 seconds. Move the playhead or mark closer to a cut.",
+    "tooMany": "This edit would exceed the limit of 100 segments.",
     "split": "Split at playhead",
     "trim": "Trim range",
     "playhead": "Playhead",
@@ -324,6 +331,8 @@
     "saveBeforeLeave": "Couldn't save your draft. Click Back again to leave anyway."
   },
   "shortcuts": {
+    "cuts": "Previous / next cut",
+    "bounds": "Start / end of edit",
     "playPause": "Play / pause",
     "frames": "Previous / next frame",
     "jump": "Jump one second",

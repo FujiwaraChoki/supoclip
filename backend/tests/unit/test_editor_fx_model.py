@@ -495,7 +495,9 @@ async def test_prepare_seeds_dynamic_edits_face_track_and_zoom_report(tmp_path, 
 
     @asynccontextmanager
     async def sessions():
-        yield SimpleNamespace(close=AsyncMock())
+        yield SimpleNamespace(
+            close=AsyncMock(), execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)),
+        )
 
     def bake(clean, output_format, src, ranges, preserve, stored, report=None):
         (clean.parent / "layout.mp4").write_bytes(b"layout")

@@ -35,6 +35,7 @@ LIVE_PREFER_DIRECT=true                       # in-progress Twitch/Kick VODs try
 LIVE_FOLLOW_INTERVAL_SECONDS=1800             # continuous: one part per interval (minimum 600)
 LIVE_FOLLOW_OVERLAP_SECONDS=90                # each part re-reads this much of the last one
 LIVE_FOLLOW_MAX_HOURS=12                      # a session stops after this much stream
+WHOLE_VIDEO_PART_MINUTES=60                   # whole long video in parts: minutes per part (20-180)
 ```
 
 YouTube live parts read the live DVR through `YOUTUBE_PROXY_URL` (or directly when no

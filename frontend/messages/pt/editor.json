@@ -182,6 +182,13 @@
     "summaryOne": "{count} segmento · {duration}",
     "summaryOther": "{count} segmentos · {duration}",
     "zoom": "Zoom da linha do tempo",
+    "mark": "Marcar intervalo",
+    "clearRange": "Limpar seleção",
+    "rangeHint": "Mova o cursor de reprodução para selecionar um intervalo.",
+    "removeRange": "Remover intervalo",
+    "keepRange": "Manter só o intervalo",
+    "tooShort": "Cada segmento restante precisa ter pelo menos 0,04 segundos. Ajuste a seleção.",
+    "tooMany": "Esta edição ultrapassaria o limite de 100 segmentos.",
     "split": "Dividir no cursor",
     "trim": "Intervalo de corte",
     "playhead": "Cursor de reprodução",
@@ -324,6 +331,8 @@
     "saveBeforeLeave": "Não foi possível salvar seu rascunho. Clique em Voltar novamente para sair mesmo assim."
   },
   "shortcuts": {
+    "cuts": "Corte anterior / próximo",
+    "bounds": "Início / fim da edição",
     "playPause": "Reproduzir / pausar",
     "frames": "Quadro anterior / próximo",
     "jump": "Pular um segundo",

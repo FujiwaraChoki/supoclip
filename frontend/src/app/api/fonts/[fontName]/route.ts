@@ -9,8 +9,9 @@ interface Params {
   params: Promise<{ fontName: string }>;
 }
 
-export async function GET(_: Request, { params }: Params) {
-  const session = await auth.api.getSession({ headers: await headers() });
+export async function GET(request: Request, { params }: Params) {
+  const incomingHeaders = await headers();
+  const session = await auth.api.getSession({ headers: incomingHeaders });
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -22,7 +23,14 @@ export async function GET(_: Request, { params }: Params) {
     "http://localhost:8000";
   const normalizedApiUrl = apiUrl.replace(/\/$/, "");
   const encodedFontName = encodeURIComponent(fontName);
-  const backendAuthHeaders = { ...buildBackendAuthHeaders(session.user.id), ...(await backendTraceHeaders()) };
+  const ifNoneMatch = request.headers.get("if-none-match") ?? incomingHeaders.get("if-none-match");
+  const ifModifiedSince = request.headers.get("if-modified-since") ?? incomingHeaders.get("if-modified-since");
+  const backendAuthHeaders: Record<string, string> = {
+    ...buildBackendAuthHeaders(session.user.id),
+    ...(await backendTraceHeaders()),
+    ...(ifNoneMatch ? { "If-None-Match": ifNoneMatch } : {}),
+    ...(ifModifiedSince ? { "If-Modified-Since": ifModifiedSince } : {}),
+  };
 
   let upstream = await fetch(`${normalizedApiUrl}/fonts/${encodedFontName}`, {
     headers: {
@@ -40,13 +48,23 @@ export async function GET(_: Request, { params }: Params) {
     });
   }
 
-  const arrayBuffer = await upstream.arrayBuffer();
-  return new NextResponse(arrayBuffer, {
+  const responseHeaders = new Headers({
+    "Cache-Control": "private, no-cache",
+  });
+  for (const name of ["content-type", "etag", "last-modified", "x-trace-id"]) {
+    const value = upstream.headers.get(name);
+    if (value) responseHeaders.set(name, value);
+  }
+  if (upstream.status === 304) {
+    void upstream.body?.cancel();
+    return new NextResponse(null, { status: 304, headers: responseHeaders });
+  }
+  if (!responseHeaders.has("content-type")) {
+    responseHeaders.set("content-type", "application/octet-stream");
+  }
+  return new NextResponse(upstream.body, {
     status: upstream.status,
-    headers: {
-      "Content-Type": upstream.headers.get("content-type") || "application/octet-stream",
-      "Cache-Control": "private, no-cache",
-    },
+    headers: responseHeaders,
   });
 }
 

@@ -333,24 +333,30 @@ def public_range_fields(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]
 
 
 async def range_transcript(db, task_id: str, metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
-    """A picked part's word timings on the source's timeline, or None.
+    """Read this task's own timings, expressed on the original source timeline.
 
-    A part's transcript is never stored beside a shared download, so a file
-    fetched later for editing has none. The task's own checkpoint keeps it.
+    Shared footage can have been transcribed in another language since this task ran.
+    Text-only providers retain their empty word list to avoid inheriting someone else's.
     """
     from sqlalchemy import text
 
     source_range = SourceRange.from_metadata(metadata)
-    if source_range is None:
-        return None
     result = await db.execute(
         text("SELECT payload->'transcript_data' FROM task_processing_checkpoints WHERE task_id = :task_id"),
         {"task_id": task_id},
     )
     payload = result.scalar_one_or_none()
-    if not isinstance(payload, dict) or not payload.get("words"):
+    if not isinstance(payload, dict) or not (payload.get("words") or payload.get("transcription_profile")):
         return None
-    return original_transcript(payload, source_range)
+    return original_transcript(payload, source_range) if source_range else payload
+
+
+def needs_task_timings(saved: Optional[Dict], shared: Optional[Dict]) -> bool:
+    """Prefer the task checkpoint when shared timings are absent or belong to a different profile."""
+    return bool(saved) and (
+        not (shared or {}).get("words")
+        or shared.get("transcription_profile") != saved.get("transcription_profile")
+    )
 
 
 def transcript_on_media(original: Dict[str, Any], media_path: Path) -> Dict[str, Any]:

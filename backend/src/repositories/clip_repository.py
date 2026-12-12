@@ -2,6 +2,7 @@
 Clip repository - handles all database operations for generated clips.
 """
 
+from ..api.clip_thumbnails import clip_thumbnail_url
 from .clip_export_repository import ClipExportRepository
 from .edit_transaction import commit_unless_editing
 from .media_repository import persist_clip, queue_clip_delete
@@ -264,9 +265,9 @@ class ClipRepository:
                 base_params,
             ),
         ]
-        if fx_meta:
+        if fx_meta is not None:
             statement, params = attempts[0]
-            attempts.insert(0, (_with_fx_meta(statement), {**params, "fx_meta": json.dumps(fx_meta)}))
+            attempts.insert(0, (_with_fx_meta(statement), {**params, "fx_meta": json.dumps(fx_meta) if fx_meta else None}))
         result = await _execute_newest_supported(db, attempts)
         clip_id = result.scalar()
         if not clip_id:
@@ -299,6 +300,7 @@ class ClipRepository:
                     "clip_order": row.clip_order,
                     "created_at": row.created_at.isoformat(),
                     "video_url": f"/tasks/{task_id}/clips/{row.id}/file",
+                    "thumbnail_url": clip_thumbnail_url(task_id, row.id, row.filename),
                     "virality_score": getattr(row, "virality_score", 0) or 0,
                     "hook_score": getattr(row, "hook_score", 0) or 0,
                     "engagement_score": getattr(row, "engagement_score", 0) or 0,
@@ -400,6 +402,7 @@ class ClipRepository:
             "workflow_meta": _workflow_meta(getattr(row, "workflow_meta", None)),
             "created_at": row.created_at.isoformat(),
             "video_url": f"/tasks/{row.task_id}/clips/{row.id}/file",
+            "thumbnail_url": clip_thumbnail_url(row.task_id, row.id, row.filename),
             **_fx_meta(row),
         }
 

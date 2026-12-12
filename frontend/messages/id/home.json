@@ -521,7 +521,11 @@
     "checkoutFailed": "Checkout tidak terbuka. Coba lagi sebentar lagi.",
     "bodyUpgradeWhole": "{plan} menerima video hingga {nextMinutes} menit, jadi video ini bisa diproses utuh. Atau pilih bagian hingga {minutes} menit untuk dipotong dengan paketmu sekarang. Hanya bagian yang kamu pilih yang dihitung ke menitmu.",
     "upgradeWhole": "Upgrade ke {plan} dan potong seluruh {runtime}",
-    "prorated": "Beralih ke {plan} dikenakan {amount} untuk sisa periode tagihan ini. Kamu mengonfirmasinya di halaman berikutnya."
+    "prorated": "Beralih ke {plan} dikenakan {amount} untuk sisa periode tagihan ini. Kamu mengonfirmasinya di halaman berikutnya.",
+    "wholeTitle": "Atau klip seluruh {runtime} dalam {parts} bagian",
+    "wholeBody": "Bagian sekitar {partMinutes} menit, dimulai satu per satu. Memakai {totalMinutes} menit, sesuai panjang videonya.",
+    "wholeSubmit": "Klip semua {parts} bagian",
+    "wholeOnCreator": "Dengan {plan}, kamu bisa mengklip semuanya dalam {parts} bagian."
   },
   "lengthErrors": {
     "durationUnavailable": {

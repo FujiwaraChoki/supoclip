@@ -6,7 +6,7 @@ import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -165,7 +165,7 @@ def _install_fake_apply_runtime(tmp_path, monkeypatch, clip_state, updated_calls
     monkeypatch.setattr("src.database.AsyncSessionLocal", lambda: _DbCtx())
     monkeypatch.setattr("src.services.task_service.TaskService", FakeTaskService)
     monkeypatch.setattr("src.repositories.edit_transaction.task_edit_transaction", lambda db, tid: _Tx())
-    monkeypatch.setattr("src.config.get_config", lambda: SimpleNamespace(temp_dir=str(tmp_path)))
+    monkeypatch.setattr("src.config.get_config", lambda: SimpleNamespace(temp_dir=str(tmp_path), anthropic_api_key=""))
     monkeypatch.setattr("src.media.ffmpeg.ffprobe_duration", lambda path: 3.0)
     monkeypatch.setattr("src.clip_source_map.load_clip_output_offsets", lambda *a, **kw: None)
     monkeypatch.setattr("src.media_storage.MediaStorage", FakeStorage)
@@ -651,14 +651,30 @@ async def test_prepare_editor_partial_download_stores_original_source_ranges(tmp
         "make_assets",
         lambda d: {"status": "ready", "duration": 15.0, "width": 1080, "height": 1920, "fps": 30.0},
     )
-    monkeypatch.setattr("src.video_utils.load_cached_transcript_data", lambda s: None)
-    monkeypatch.setattr(editor_service, "range_transcript", AsyncMock(return_value=None))
+    # A later run on the same recording changed the shared timings.
+    from src.youtube_source import build_time_map, save_time_map
+
+    save_time_map(partial_source, build_time_map([(1200.0, 1220.0)]))
+    shared = {"transcription_profile": {"language": "de"}, "words": [{"text": "Hallo"}]}
+    saved = {"transcription_profile": {"language": "en"}, "words": [
+        {"text": "Hello", "start": 1204000, "end": 1204500},
+        {"text": "world", "start": 1205000, "end": 1205500},
+    ]}
+    monkeypatch.setattr("src.video_utils.load_cached_transcript_data", lambda s: shared)
+    monkeypatch.setattr(editor_service, "range_transcript", AsyncMock(return_value=saved))
+    from src.video_utils import get_words_for_keep_ranges
+
+    read_words = Mock(wraps=get_words_for_keep_ranges)
+    monkeypatch.setattr("src.video_utils.get_words_for_keep_ranges", read_words)
     monkeypatch.setattr("src.clip_source_map.load_clip_caption_settings", lambda p: {})
     monkeypatch.setattr("src.clip_source_map.load_clip_broll", lambda p: None)
     monkeypatch.setattr("src.clip_source_map.load_clip_edit_fx", lambda p: None)
 
     await editor_service.prepare_editor({}, "task-partial", "clip-partial", "clip_partial.mp4")
 
+    selected = read_words.call_args.args[0]
+    assert selected["words"][0]["text"] == "Hello"
+    assert selected["words"][0]["start"] == 4000
     key = editor_key("task-partial", "clip-partial", "clip_partial.mp4")
     state = await editor_store.load(key)
     assert state is not None

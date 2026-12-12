@@ -330,6 +330,24 @@
     "stopped": "Recorte en directo detenido",
     "stopFailed": "No se pudo detener el recorte en directo. Inténtalo de nuevo.",
     "partsLabel": "Partes de este directo",
-    "partsSoFar": "Partes hasta ahora:"
+    "partsSoFar": "Partes hasta ahora:",
+    "recording": {
+      "title": "Recortando el video completo en {total} partes",
+      "titleDone": "Video completo recortado en {total} partes",
+      "progress": "{created} de {total} partes iniciadas",
+      "parts": "Partes:",
+      "partsLabel": "Partes de este video",
+      "stop": "No añadir más partes",
+      "stopped": "No se añadirán más partes",
+      "stopReason": {
+        "complete": "todas las partes iniciadas",
+        "user": "detenido por ti",
+        "minutes": "sin minutos este mes",
+        "plan": "requiere Creator",
+        "errors": "video no disponible",
+        "error": "la siguiente parte no pudo empezar",
+        "disabled": "en pausa"
+      }
+    }
   }
 }

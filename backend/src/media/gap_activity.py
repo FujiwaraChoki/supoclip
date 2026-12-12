@@ -83,12 +83,16 @@ def _window_levels_db(
     return (20.0 * np.log10(np.sqrt((blocks**2).mean(axis=1)) + 1e-6)).astype(np.float32)
 
 
+def _decode_threads() -> str:
+    return str(min(4, max(2, (os.cpu_count() or 4) // 8)))
+
+
 def gap_motion_score(video_path: Path, start: float, end: float) -> float:
     """Median frame-to-frame change across ``start``-``end`` (0 when still)."""
     width, height = GAP_ACTIVITY_FRAME_SIZE
     raw = _decode(
         [
-            "ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", str(video_path),
+            "ffmpeg", "-v", "error", "-threads", _decode_threads(), "-ss", f"{start:.3f}", "-i", str(video_path),
             "-t", f"{max(0.05, end - start):.3f}", "-an",
             "-vf", f"fps={GAP_ACTIVITY_SAMPLE_FPS},scale={width}:{height},format=gray",
             "-f", "rawvideo", "-",
@@ -243,7 +247,7 @@ def _video_motion_windows(
         width, height = GAP_ACTIVITY_FRAME_SIZE
         fps = min(GAP_ACTIVITY_SAMPLE_FPS, 240 / max(.01, end - start))
         raw = _decode([
-            "ffmpeg", "-v", "error", "-threads", "2", "-ss", f"{start:.6f}", "-i", str(video_path),
+            "ffmpeg", "-v", "error", "-threads", _decode_threads(), "-ss", f"{start:.6f}", "-i", str(video_path),
             "-t", f"{end-start:.6f}", "-an",
             "-vf", f"fps={fps},scale={width}:{height}:flags=area,format=gray", "-f", "rawvideo", "-",
         ])

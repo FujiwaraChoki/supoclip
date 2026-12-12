@@ -1,5 +1,8 @@
 """Continuous live clipping: a live session adds a part task while the stream lasts.
 
+The same rows and cron step also clip a finished video longer than the plan's
+limit in parts (``kind = 'recording'``, recording_parts.py).
+
 ``POST /tasks/`` with ``source.live.follow`` makes the first part (the newest
 ``window_seconds``) and a ``live_sessions`` row. The cron worker runs
 ``advance_live_sessions`` every minute. For each due session it checks the
@@ -28,6 +31,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_config
+from .recording_parts import (
+    KIND_RECORDING, NEXT_STEP_SECONDS, PARTS_PER_STEP, PlannedPart, RecordingPart, plan_recording,
+)
 from .live_source import (
     LiveSourceError, LiveStream, measure_recording_edge, resolve_live_stream, resolve_recording_length,
 )
@@ -53,7 +59,7 @@ ACTIVE = "active"
 PUBLIC_COLUMNS = (
     "id, user_id, team_id, platform, channel_url, channel, title, recording_id, recording_url, status, "
     "stop_reason, covered_until_seconds, parts_created, last_error, next_check_at, stream_started_at, "
-    "last_checked_at, ended_at, created_at"
+    "last_checked_at, ended_at, created_at, kind, recording_seconds, part_seconds"
 )
 
 
@@ -155,6 +161,60 @@ async def start_session(
     return session_id
 
 
+def recording_plan(row) -> list[PlannedPart]:
+    """Every part of a recording session, recomputed from its stored numbers (empty for live)."""
+    if getattr(row, "kind", None) != KIND_RECORDING or not row.recording_seconds or not row.part_seconds:
+        return []
+    return plan_recording(
+        float(row.recording_seconds), float(row.part_seconds), float(get_config().live_follow_overlap_seconds),
+    )
+
+
+async def start_recording_session(
+    db: AsyncSession, *, user_id: str, team_id: Optional[str], platform: str, url: str,
+    recording_id: str, title: Optional[str], recording_seconds: float, part_seconds: float,
+    options: dict, first: PlannedPart, first_task_id: str,
+) -> str:
+    """Store a recording session and its first part; the cron adds the rest within a minute.
+
+    Returns the session id (an existing one if two requests raced).
+    """
+    import json
+
+    session_id = str(uuid.uuid4())
+    try:
+        await db.execute(
+            text(
+                """
+                INSERT INTO live_sessions (
+                    id, user_id, team_id, platform, channel_url, title, recording_id, recording_url,
+                    options, covered_until_seconds, parts_created, next_check_at, last_checked_at,
+                    kind, recording_seconds, part_seconds
+                ) VALUES (
+                    :id, :user_id, :team_id, :platform, :url, :title, :recording_id, :url,
+                    CAST(:options AS JSONB), :covered, 1, :next_check_at, NOW(),
+                    'recording', :recording_seconds, :part_seconds
+                )
+                """
+            ),
+            {
+                "id": session_id, "user_id": user_id, "team_id": team_id, "platform": platform,
+                "url": url, "title": title, "recording_id": recording_id, "options": json.dumps(options),
+                "covered": float(first.end), "next_check_at": _now(),
+                "recording_seconds": float(recording_seconds), "part_seconds": float(part_seconds),
+            },
+        )
+        await _insert_part(db, session_id, 1, first_task_id, first.start, first.end)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        existing = await find_active_session(db, user_id, team_id, platform, recording_id)
+        if existing is None:
+            raise
+        return str(existing.id)
+    return session_id
+
+
 async def _insert_part(db, session_id: str, number: int, task_id: Optional[str], start: float, end: float) -> None:
     await db.execute(
         text(
@@ -242,7 +302,13 @@ def session_public(row, parts: Optional[list[dict]] = None) -> dict:
         "ended_at": iso(row.ended_at),
         "created_at": iso(row.created_at),
         "interval_seconds": get_config().live_follow_interval_seconds,
+        "kind": getattr(row, "kind", None) or "live",
     }
+    planned = recording_plan(row)
+    if planned:
+        payload["recording_seconds"] = float(row.recording_seconds)
+        payload["parts_total"] = len(planned)
+        payload["next_check_at"] = None
     if parts is not None:
         payload["parts"] = parts
     return payload
@@ -348,15 +414,16 @@ async def _existing_part(db: AsyncSession, session, number: int) -> Optional[dic
     return await _part_from_task(db, row.task_id) if row is not None else None
 
 
-async def _create_part(db: AsyncSession, session, part: LivePart) -> dict:
+async def _create_part(db: AsyncSession, session, part: LivePart | RecordingPart) -> dict:
     """Create the part's task through ``POST /tasks/``'s own code, or return the one already made."""
     from .api.routes.tasks import _create_task
     from .auth_headers import AuthContext
 
-    existing = await _existing_part(db, session, part.part_number)
+    recording = isinstance(part, RecordingPart)
+    number = part.part.number if recording else part.part_number
+    existing = await _existing_part(db, session, number)
     if existing is not None:
-        logger.info("live_session_part_adopted session=%s part=%s task=%s",
-                    session.id, part.part_number, existing["task_id"])
+        logger.info("live_session_part_adopted session=%s part=%s task=%s", session.id, number, existing["task_id"])
         return existing
 
     title = session.title or f"{session.channel or session.platform.title()} live"
@@ -365,12 +432,14 @@ async def _create_part(db: AsyncSession, session, part: LivePart) -> dict:
         import json
 
         options = json.loads(options or "{}")
-    body = {**(options or {}), "source": {"url": session.recording_url, "title": f"{title} · Part {part.part_number}"}}
-    request = _InternalRequest(body, _part_key(session, part.part_number))
+    if recording:
+        title = session.title or "Video"
+    body = {**(options or {}), "source": {"url": session.recording_url, "title": f"{title} · Part {number}"}}
+    request = _InternalRequest(body, _part_key(session, number))
     return await _create_task(
         request, db, _NoAttempt(),
         auth_ctx=AuthContext(user_id=str(session.user_id), team_id=session.team_id),
-        live_part=part,
+        **({"recording_part": part} if recording else {"live_part": part}),
     )
 
 
@@ -378,6 +447,8 @@ async def advance_session(db: AsyncSession, session) -> str:
     """One step for one claimed session. Returns what happened (for the cron's summary)."""
     from fastapi import HTTPException
 
+    if getattr(session, "kind", None) == KIND_RECORDING:
+        return await advance_recording_session(db, session)
     config = get_config()
     interval = float(config.live_follow_interval_seconds)
     covered = float(session.covered_until_seconds or 0)
@@ -426,6 +497,41 @@ async def advance_session(db: AsyncSession, session) -> str:
     return "part_created"
 
 
+async def advance_recording_session(db: AsyncSession, session) -> str:
+    """One step for a recording session: add the next few parts, then end once all exist."""
+    from fastapi import HTTPException
+    from . import feature_flags
+
+    user_id = str(session.user_id)
+    if not await feature_flags.is_enabled(db, feature_flags.WHOLE_VIDEO_PARTS, platform="web", user_id=user_id):
+        await stop_session(db, str(session.id), "disabled")
+        return "stopped_disabled"
+    allowed, _summary = await live_clipping_allowed(db, user_id, session.team_id)
+    if not allowed:
+        await stop_session(db, str(session.id), "plan")
+        return "stopped_plan"
+
+    planned = recording_plan(session)
+    done = int(session.parts_created or 0)
+    created = 0
+    for part in planned[done:done + PARTS_PER_STEP]:
+        if not await _still_active(db, str(session.id)):
+            return "stopped"
+        try:
+            response = await _create_part(db, session, RecordingPart(str(session.id), part))
+        except HTTPException as exc:
+            return await _part_refused(db, session, exc, final=True)
+        # Not due again while this step is still adding parts (another run would only adopt them).
+        await _record_part(db, session, part.number, response, float(part.fresh_after or part.start),
+                           next_in=CLAIM_MINUTES * 60)
+        created += 1
+    if done + created >= len(planned):
+        await stop_session(db, str(session.id), "complete", status="ended")
+        return "ended"
+    await _reschedule(db, str(session.id), NEXT_STEP_SECONDS, consecutive_failures=0)
+    return "part_created" if created else "waiting"
+
+
 async def _session_start(db: AsyncSession, session_id: str, covered: float) -> float:
     """Where the session's first part starts in the recording (a stream may be hours old)."""
     start = (await db.execute(
@@ -442,7 +548,8 @@ async def _still_active(db: AsyncSession, session_id: str) -> bool:
     return status == ACTIVE
 
 
-async def _record_part(db: AsyncSession, session, number: int, response: dict, covered: float) -> None:
+async def _record_part(db: AsyncSession, session, number: int, response: dict, covered: float,
+                       *, next_in: Optional[float] = None) -> None:
     if not response.get("live"):
         # A replayed request answers without the range: read it from the task.
         response = await _part_from_task(db, response.get("task_id")) or response
@@ -457,7 +564,7 @@ async def _record_part(db: AsyncSession, session, number: int, response: dict, c
             "last_checked_at = NOW(), updated_at = NOW() WHERE id = :id"
         ),
         {"id": str(session.id), "number": number, "end": end,
-         "interval": float(get_config().live_follow_interval_seconds)},
+         "interval": float(next_in if next_in is not None else get_config().live_follow_interval_seconds)},
     )
     await db.commit()
 

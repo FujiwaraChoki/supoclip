@@ -163,6 +163,7 @@ async def test_evaluated_flags_looks_up_the_user_once():
         "other": True,
         "pebble_onboarding": True,
         "tiktok_publishing": False,
+        "whole_video_parts": True,
         "workflows": True,
     }
     assert db.user_reads == 1

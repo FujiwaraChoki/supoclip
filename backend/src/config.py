@@ -115,6 +115,11 @@ class Config:
             0, min(300, self._get_int_env("LIVE_FOLLOW_OVERLAP_SECONDS", 90))
         )
         self.live_follow_max_hours = max(1, self._get_int_env("LIVE_FOLLOW_MAX_HOURS", 12))
+        # A video over the plan's per-video limit clipped whole (recording_parts.py): parts
+        # of about this many minutes (never over the limit), with the live overlap above.
+        self.whole_video_part_seconds = 60 * max(
+            20, min(180, self._get_int_env("WHOLE_VIDEO_PART_MINUTES", 60))
+        )
         self.apify_twitch_actor = os.getenv("APIFY_TWITCH_ACTOR", "abotapi/twitch-scraper").strip()
         self.apify_kick_hls_actor = os.getenv("APIFY_KICK_HLS_ACTOR", "hipersoft/kick-downloader").strip()
         self.apify_kick_mp4_actor = os.getenv("APIFY_KICK_MP4_ACTOR", "parsebird/kick-video-downloader").strip()
@@ -254,13 +259,13 @@ class Config:
             1, self._get_int_env("VIDEO_JOB_TEAM_CONCURRENCY", 4)
         )
         # How many clips of one task render concurrently on a worker. Auto-scales
-        # with available CPU cores (2–6) unless CLIP_RENDER_CONCURRENCY is explicitly set.
+        # with available CPU cores (2–8) unless CLIP_RENDER_CONCURRENCY is explicitly set.
         cpu_count = os.cpu_count() or 4
         configured_clip_concurrency = self._get_int_env("CLIP_RENDER_CONCURRENCY", 0)
         if configured_clip_concurrency > 0:
-            self.clip_render_concurrency = min(8, max(1, configured_clip_concurrency))
+            self.clip_render_concurrency = min(12, max(1, configured_clip_concurrency))
         else:
-            self.clip_render_concurrency = min(6, max(2, cpu_count // 4))
+            self.clip_render_concurrency = min(8, max(2, cpu_count // 4))
         self.ffmpeg_video_encoder = (
             os.getenv("FFMPEG_VIDEO_ENCODER", "libx264").strip().lower() or "libx264"
         )

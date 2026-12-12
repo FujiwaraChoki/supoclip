@@ -19,37 +19,53 @@ vi.mock("@/server/stripe-subscription-sync", () => ({
   syncSubscriptionUpdate: vi.fn(),
 }));
 
-describe("authenticated cancellation during transfer", () => {
+function request(reason: unknown = "  I finished my project.  ") {
+  return new Request("https://example.com/api/billing/cancel", {
+    method: "POST", body: JSON.stringify({ reason }),
+  });
+}
+
+describe("authenticated cancellation", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(auth.api.getSession).mockResolvedValue({
       user: { id: "user_test" },
     } as never);
   });
+  it.each(["", "   ", null, 123, "a".repeat(501)])("rejects invalid feedback %# before routing", async (reason) => {
+    expect((await POST(request(reason))).status).toBe(400);
+    expect(billingAccountRoute).not.toHaveBeenCalled();
+  });
   it("rejects unauthenticated requests before routing or Stripe", async () => {
     vi.mocked(auth.api.getSession).mockResolvedValue(null);
-    expect((await POST()).status).toBe(401);
+    expect((await POST(request())).status).toBe(401);
     expect(billingAccountRoute).not.toHaveBeenCalled();
   });
   it("does not repeat legacy cancellation after the migration saga handled it", async () => {
     vi.mocked(billingAccountRoute).mockResolvedValue(
       Response.json({ ok: true }),
     );
-    expect((await POST()).status).toBe(200);
+    expect((await POST(request())).status).toBe(200);
     expect(billingAccountRoute).toHaveBeenCalledWith(
       "user_test",
       "cancel",
       expect.any(Function),
+      "I finished my project.",
     );
     expect(getServerStripeClient).not.toHaveBeenCalled();
   });
-  it("a settled owner cancels its scoped subscription and syncs the result", async () => {
+  it.each([
+    ["owner", false, 200],
+    ["owner", true, 200],
+    ["different", false, 409],
+  ] as const)("checks ownership and scheduled state (%s, %s)", async (customer, scheduled, status) => {
     vi.mocked(billingAccountRoute).mockImplementation(
       async (_id, _action, callback) => callback(),
     );
     vi.mocked(getPrismaClient).mockReturnValue({
       user: {
         findUniqueOrThrow: vi.fn(async () => ({
+          subscription_provider: "stripe", stripe_customer_id: "owner",
           stripe_subscription_id: "sub_owned",
         })),
       },
@@ -60,15 +76,23 @@ describe("authenticated cancellation during transfer", () => {
       cancel_at_period_end: true,
     };
     const update = vi.fn(async () => result);
+    const current = { ...result, customer, cancel_at_period_end: scheduled };
     vi.mocked(getServerStripeClient).mockReturnValue({
       subscriptions: {
-        retrieve: vi.fn(async () => ({ id: "sub_owned", status: "active" })),
+        retrieve: vi.fn(async () => current),
         update,
       },
     } as never);
-    expect((await POST()).status).toBe(200);
+    expect((await POST(request())).status).toBe(status);
+    if (status === 409 || scheduled) {
+      expect(update).not.toHaveBeenCalled();
+      if (scheduled) expect(syncSubscriptionUpdate).toHaveBeenCalledWith(current);
+      else expect(syncSubscriptionUpdate).not.toHaveBeenCalled();
+      return;
+    }
     expect(update).toHaveBeenCalledWith("sub_owned", {
       cancel_at_period_end: true,
+      cancellation_details: { feedback: "other", comment: "I finished my project." },
     });
     expect(syncSubscriptionUpdate).toHaveBeenCalledWith(result);
   });

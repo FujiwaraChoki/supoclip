@@ -65,7 +65,7 @@ import {
 import { detectWorkflowIntent, looksLikeInstruction, splitSourceAndInstructions, type WorkflowIntent } from "@/lib/workflow-intent";
 import { cn } from "@/lib/utils";
 import { DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
-import { checkableLink, fetchSourceCheck, isLiveOnlyLink, lengthProblemForError, liveChannelVideosUrl, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem } from "@/lib/source-check";
+import { checkableLink, fetchSourceCheck, isLiveOnlyLink, lengthProblemForError, liveChannelVideosUrl, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem, type PartsOffer } from "@/lib/source-check";
 import { checkoutOutcome, clearPendingGeneration, coversWholeVideo, planCoversPending, readPendingGeneration, RESUME_RETURN_PATH, savePendingGeneration, type CheckoutOutcome, type PendingGeneration } from "@/lib/pending-generation";
 import { useAwaitPlanChange } from "@/lib/queries/settings-preferences";
 import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
@@ -302,7 +302,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const urlSource = url.trim() ? validateVideoSourceUrl(url).source : undefined;
   // A source over the plan's per-video limit: clip a part of it instead (see `tooLongPanel`).
   // `uploadedUrl` keeps a file that was already uploaded, so picking a part doesn't upload it again.
-  const [rangeOffer, setRangeOffer] = useState<{ durationSeconds: number; maxSeconds: number; minSeconds: number; uploadedUrl?: string } | null>(null);
+  // `partsOffer`: the whole video can be clipped as a row of parts instead (Creator), from the paste check.
+  const [rangeOffer, setRangeOffer] = useState<{ durationSeconds: number; maxSeconds: number; minSeconds: number; uploadedUrl?: string; partsOffer?: PartsOffer } | null>(null);
   const [sourceRange, setSourceRange] = useState<SourceRange | null>(null);
   const rangePanelRef = useRef<HTMLElement | null>(null);
   // Whether the limit was found when the link was pasted or only on Generate (analytics).
@@ -1039,12 +1040,14 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     ? maxPartsThatFit < 2 ? t("workflowErrors.SOURCE_TOO_SHORT_FOR_SERIES") : t("workflowErrors.TOO_MANY_PARTS", { max_parts: maxPartsThatFit })
     : null;
 
-  const handleSubmit = async (e?: React.FormEvent) => {
+  /** `whole`: clip the whole over-limit video as a row of parts (Creator), not the picked part. */
+  const handleSubmit = async (e?: React.FormEvent, whole = false) => {
     e?.preventDefault();
     if (!hasSource || isLoading || lengthLoading || !session?.user?.id || awaitingWorkflows || awaitingEditStyles) return;
     // Clicking Generate first blurs the link box; if that blur just held a request back, let the user see it.
     if (heldAt.current > 0 && performance.now() - heldAt.current < 800) return;
-    if (rangeOffer && rangeProblem) {
+    const wholeInParts = whole && Boolean(rangeOffer?.partsOffer?.allowed);
+    if (rangeOffer && rangeProblem && !wholeInParts) {
       rangePanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
@@ -1118,7 +1121,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
           url: videoUrl,
           title: sourceType === "upload" && file?.name ? file.name.slice(0, 500) : null,
           // Only once a part was picked: a whole-video request stays exactly as before.
-          ...sourceRangeFields(rangeOffer ? sourceRange : null),
+          ...(wholeInParts ? { parts: "all" } : sourceRangeFields(rangeOffer ? sourceRange : null)),
           // Only after the server said the link is live and the person chose what to clip.
           ...liveSourceFields(liveOffer?.canClipLive ? liveChoice : null),
         },
@@ -1215,7 +1218,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
       }
 
       const startResult = await startResponse.json();
-      const alreadyProcessing = Boolean(startResult.duplicate) || startResult.code === "DUPLICATE_SOURCE" || Boolean(startResult.already_following);
+      const alreadyProcessing = Boolean(startResult.duplicate) || startResult.code === "DUPLICATE_SOURCE"
+        || Boolean(startResult.already_following) || Boolean(startResult.already_clipping);
       if (liveOffer && liveChoice && !alreadyProcessing) trackEvent("live_clip_started", {
         platform: liveOffer.platform,
         window_minutes: Math.round(liveChoice.windowSeconds / 60),
@@ -1223,7 +1227,13 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         elapsed_minutes: Math.round(liveOffer.elapsedSeconds / 60),
         plan: billingSummary?.plan ?? "unknown",
       });
-      if (rangeOffer && sourceRange && !alreadyProcessing) trackEvent("source_range_chosen", {
+      if (wholeInParts && rangeOffer?.partsOffer && !alreadyProcessing) trackEvent("whole_video_parts_chosen", {
+        source_kind: analyticsSourceKind(),
+        plan: billingSummary?.plan ?? "unknown",
+        parts: rangeOffer.partsOffer.parts,
+        duration_minutes: Math.round(rangeOffer.durationSeconds / 60),
+      });
+      if (rangeOffer && sourceRange && !wholeInParts && !alreadyProcessing) trackEvent("source_range_chosen", {
         source_kind: analyticsSourceKind(),
         plan: billingSummary?.plan ?? "unknown",
         range_minutes: Math.ceil((sourceRange.end - sourceRange.start) / 60),
@@ -1867,6 +1877,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                 }
               }}
               onSubmit={() => void handleSubmit()}
+              onSubmitWhole={() => void handleSubmit(undefined, true)}
               onCancel={() => { setUrl(""); attachFile(null); }}
               busy={isLoading}
               problem={rangeProblem}
@@ -1930,9 +1941,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 }
 
 /** Shown when a source is over the plan's per-video limit: pick a part of it to clip, or compare plans. */
-function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxSeconds, showProratedPrice, onUpgrade, onSubmit, onCancel, busy, problem }: {
+function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxSeconds, showProratedPrice, onUpgrade, onSubmit, onSubmitWhole, onCancel, busy, problem }: {
   ref: React.Ref<HTMLElement>;
-  offer: { durationSeconds: number; maxSeconds: number; minSeconds: number };
+  offer: { durationSeconds: number; maxSeconds: number; minSeconds: number; partsOffer?: PartsOffer };
   range: SourceRange;
   onRangeChange: (range: SourceRange) => void;
   nextPlan: PublicBillingPlan | null;
@@ -1942,6 +1953,8 @@ function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxS
   showProratedPrice: boolean;
   onUpgrade: (plan: PublicBillingPlan, priceShown: boolean) => Promise<void>;
   onSubmit: () => void;
+  /** Clip the whole video in parts (only offered when `offer.partsOffer.allowed`). */
+  onSubmitWhole: () => void;
   onCancel: () => void;
   busy: boolean;
   problem: string | null;
@@ -1973,12 +1986,33 @@ function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxS
     nextMinutes,
   };
   const price = prorated ? formatMoney(prorated.prorated_amount, prorated.currency, locale) : null;
+  const parts = offer.partsOffer;
+  const partsValues = parts ? {
+    runtime: values.runtime,
+    parts: parts.parts,
+    partMinutes: Math.round(parts.partSeconds / 60),
+    totalMinutes: parts.minutes,
+    plan: plans.planName("scale"),
+  } : null;
   return (
     <section ref={ref} aria-labelledby={headingId} data-testid="source-range-panel" className="mt-4 rounded-2xl border bg-background p-4 shadow-sm sm:p-5">
       <h2 id={headingId} className="font-display text-base font-bold tracking-tight">{t("title", values)}</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {nextPlan ? t(coversWhole ? "bodyUpgradeWhole" : "bodyUpgrade", values) : t("body", values)}
+        {parts && partsValues && !parts.allowed && nextPlan?.id === "scale" && ` ${t("wholeOnCreator", partsValues)}`}
       </p>
+      {parts?.allowed && partsValues && (
+        <div data-testid="whole-video-parts" className="mt-4 flex flex-col gap-3 rounded-xl border bg-muted/30 p-3 sm:flex-row sm:items-center">
+          <div className="min-w-0 text-sm">
+            <p className="font-medium">{t("wholeTitle", partsValues)}</p>
+            <p className="mt-0.5 text-muted-foreground">{t("wholeBody", partsValues)}</p>
+          </div>
+          <Button type="button" variant="outline" onClick={onSubmitWhole} disabled={busy} className="h-auto min-h-9 shrink-0 whitespace-normal py-2 sm:ml-auto">
+            {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+            {t("wholeSubmit", partsValues)}
+          </Button>
+        </div>
+      )}
       <SourceRangePicker
         className="mt-4"
         durationSeconds={offer.durationSeconds}
@@ -2289,7 +2323,7 @@ function StartPlanVideo({ className }: { className?: string }) {
       loop
       muted
       playsInline
-      preload="auto"
+      preload="metadata"
       aria-hidden
       ref={(node) => { if (node && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) node.pause(); }}
     >

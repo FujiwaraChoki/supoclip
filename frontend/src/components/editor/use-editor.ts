@@ -356,9 +356,10 @@ export function useEditor(endpoint: string) {
     if (mounted.current) setAsset(next);
     return true;
   }, [endpoint]);
-  /** Re-attempt writing the current draft to browser storage (e.g. after the user frees space). */
+  /** Retry unsaved changes after freeing space without recreating a saved copy. */
   const recache = useCallback(() => {
-    if (historyRef.current) cache(historyRef.current);
+    const current = historyRef.current;
+    if (current && stableStringify(current.present) !== saved.current) cache(current);
   }, [cache]);
   /**
    * Adopt a new clip filename (basis) after an export is saved back to the clip, keeping the current

@@ -19,6 +19,8 @@ import os
 import re
 import time
 import uuid
+import weakref
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
@@ -61,6 +63,35 @@ HTTP_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 _search_cache: Dict[tuple, tuple[float, List[Dict[str, Any]]]] = {}
 _rate_limited_until = 0.0
 _download_locks: Dict[str, asyncio.Lock] = {}
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_HTTP_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[bool, httpx.AsyncClient]]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+@asynccontextmanager
+async def _http_client(*, follow_redirects: bool = False):
+    """Reuse a keep-alive HTTP client per running event loop for Pexels requests.
+
+    Falls back to a per-call client when ``httpx.AsyncClient`` is monkeypatched
+    in tests or no loop-bound client can be reused.
+    """
+    if httpx.AsyncClient is not _REAL_ASYNC_CLIENT:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=follow_redirects) as client:
+            yield client
+        return
+
+    loop = asyncio.get_running_loop()
+    per_loop = _HTTP_CLIENTS.setdefault(loop, {})
+    client = per_loop.get(follow_redirects)
+    if client is None or client.is_closed:
+        client = _REAL_ASYNC_CLIENT(
+            timeout=HTTP_TIMEOUT,
+            follow_redirects=follow_redirects,
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+        )
+        per_loop[follow_redirects] = client
+    yield client
 
 
 def broll_configured() -> bool:
@@ -101,7 +132,7 @@ async def search_pexels_videos(
         return []
 
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        async with _http_client() as client:
             response = await client.get(
                 PEXELS_SEARCH_URL,
                 params={"query": query, "orientation": orientation, "per_page": per_page, "page": page},
@@ -402,7 +433,7 @@ async def _download(url: str, destination: Path) -> bool:
     partial = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.part")
     received = 0
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=True) as client:
+        async with _http_client(follow_redirects=True) as client:
             async with client.stream("GET", url) as response:
                 if response.status_code != 200:
                     logger.warning("B-roll download returned HTTP %s", response.status_code)
@@ -774,7 +805,7 @@ async def fetch_pexels_video(video_id: int) -> Optional[Dict[str, Any]]:
     if not api_key or time.time() < _rate_limited_until:
         return None
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        async with _http_client() as client:
             response = await client.get(
                 PEXELS_VIDEO_URL.format(id=int(video_id)), headers={"Authorization": api_key}
             )

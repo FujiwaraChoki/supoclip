@@ -14,8 +14,20 @@ export const DEFAULT_FORWARDED_HEADERS = [
   "last-modified",
   "location",
   "retry-after",
+  "vary",
   "x-trace-id",
 ] as const;
+
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+export function conditionalRequestHeaders(request: Request): Record<string, string> {
+  const out: Record<string, string> = {};
+  const ifNoneMatch = request.headers.get("if-none-match");
+  if (ifNoneMatch) out["If-None-Match"] = ifNoneMatch;
+  const ifModifiedSince = request.headers.get("if-modified-since");
+  if (ifModifiedSince) out["If-Modified-Since"] = ifModifiedSince;
+  return out;
+}
 
 export function getBackendApiBaseUrl() {
   const apiUrl =
@@ -94,11 +106,25 @@ export function createProxyResponse(
   forwardedHeaders: readonly string[] = DEFAULT_FORWARDED_HEADERS,
 ) {
   const responseHeaders = new Headers();
+  // Node fetch transparently decompresses br/gzip responses while keeping the
+  // compressed content-length header; forwarding it would truncate the stream.
+  const decompressed = Boolean(upstream.headers.get("content-encoding"));
   for (const headerName of forwardedHeaders) {
+    if (decompressed && headerName.toLowerCase() === "content-length") {
+      continue;
+    }
     const value = upstream.headers.get(headerName);
     if (value) {
       responseHeaders.set(headerName, value);
     }
+  }
+
+  if (NULL_BODY_STATUSES.has(upstream.status)) {
+    void upstream.body?.cancel();
+    return new Response(null, {
+      status: upstream.status,
+      headers: responseHeaders,
+    });
   }
 
   return new Response(upstream.body, {
