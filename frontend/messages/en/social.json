@@ -124,6 +124,8 @@
   "scheduleToAccounts": "Schedule for {count} accounts",
   "submittedHint": "Already submitted accounts won’t be sent again.",
   "submissionUnknown": "We couldn’t confirm this request. Check the clip’s post list before trying again.",
+  "alreadyPosted": "This clip went to {account} moments ago, so we didn't post it twice.",
+  "postAgain": "Post again",
   "titleTooLong": "Keep the title to {limit} characters or fewer.",
   "chooseVisibility": "Choose visibility",
   "refreshPrivacy": "Refresh options",

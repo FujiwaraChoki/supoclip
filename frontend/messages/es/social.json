@@ -124,6 +124,8 @@
   "scheduleToAccounts": "Programar para {count} cuentas",
   "submittedHint": "Las publicaciones ya enviadas no se volverán a enviar.",
   "submissionUnknown": "No pudimos confirmar esta solicitud. Revisa la lista de publicaciones del clip antes de volver a intentarlo.",
+  "alreadyPosted": "Este clip se envió a {account} hace un momento, así que no lo publicamos dos veces.",
+  "postAgain": "Publicar de nuevo",
   "titleTooLong": "El título debe tener {limit} caracteres o menos.",
   "chooseVisibility": "Elige la visibilidad",
   "refreshPrivacy": "Actualizar opciones",
