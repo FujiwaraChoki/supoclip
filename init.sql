@@ -734,6 +734,7 @@ ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS publish_notification_sent_at T
 
 -- Idempotency keys answered with a post another request made (duplicate window).
 CREATE TABLE IF NOT EXISTS social_post_idempotency_keys (
+    -- The post id the key would have created (uuid5 of user and key).
     key_id VARCHAR(36) PRIMARY KEY,
     user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     post_id VARCHAR(36) NOT NULL REFERENCES social_posts(id) ON DELETE CASCADE,
