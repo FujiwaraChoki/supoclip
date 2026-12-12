@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-12
 
+- **Fixed:** When a part of a live YouTube stream couldn't be downloaded because of a connection or proxy problem on our side, SupoClip no longer says the stream doesn't let viewers rewind that far. It now asks you to try again in a few minutes, and a private, removed, age-restricted or region-locked video says that instead. Only parts the stream really no longer keeps get the rewind explanation. ([#673](https://github.com/FujiwaraChoki/supoclip/pull/673))
 - **New:** Press M in the editor and move the playhead to select a range across cuts. Remove the selection or keep just that part in one undoable edit. Use Up and Down to jump between cuts, or Home and End to reach the start and end. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))
 - **Fixed:** Frame stepping and one-second jumps follow the edited sequence even when footage repeats or changes order. Playback continues if the source video ends before the last segment. Press Escape to cancel a trim value while typing. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))
 - **Fixed:** Clearing saved browser backups no longer recreates a saved copy of the open clip. Unsaved drafts stay on your device. ([#686](https://github.com/FujiwaraChoki/supoclip/pull/686))

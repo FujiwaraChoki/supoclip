@@ -31,9 +31,13 @@ from .youtube_proxy import (
     AudioDownloadForbidden,
     ByteBudget,
     DownloadBudgetExceeded,
+    LiveDvrUnavailable,
     PartialDownloadUnavailable,
+    YouTubeAgeRestrictedError,
     YouTubeDownloadError,
     YouTubeGeoRestrictedError,
+    _exception_chain,
+    is_age_restricted_error,
     is_geo_restricted_error,
     YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
     capped_height,
@@ -1192,6 +1196,45 @@ LIVE_PART_UNAVAILABLE = (
     "We couldn't read that part of the live stream. The stream may not let viewers rewind that far. "
     "Try a shorter part, or clip the video once the stream ends."
 )
+LIVE_PART_DOWNLOAD_FAILED = (
+    "We couldn't download that part of the live stream right now. Please try again in a few minutes."
+)
+LIVE_VIDEO_UNAVAILABLE = (
+    "This YouTube video is private or no longer available, so it can't be clipped."
+)
+_UNAVAILABLE_VIDEO_MARKERS = (
+    "private video", "video unavailable", "has been removed", "this video is unavailable",
+    "members-only", "join this channel",
+)
+
+
+def _live_part_is_gone(exc: BaseException) -> bool:
+    """True when the stream's DVR no longer serves the part.
+
+    Only the DVR download says so (``LiveDvrUnavailable``, or a stream with no
+    sliceable part). An HTTP 403/404/410 while reading the video's metadata is
+    about the video or the connection, never about how far it rewinds.
+    """
+    return any(
+        isinstance(error, (LiveDvrUnavailable, PartialDownloadUnavailable))
+        for error in _exception_chain(exc)
+    )
+
+
+def _live_part_failure(exc: BaseException) -> YouTubeDownloadError:
+    """The error to show for a live part that could not be downloaded."""
+    if _live_part_is_gone(exc):
+        return YouTubeDownloadError(LIVE_PART_UNAVAILABLE)
+    if is_geo_restricted_error(exc):
+        return YouTubeGeoRestrictedError()
+    if is_age_restricted_error(exc):
+        return YouTubeAgeRestrictedError()
+    messages = [str(error).lower() for error in _exception_chain(exc)]
+    if any(marker in message for message in messages for marker in _UNAVAILABLE_VIDEO_MARKERS):
+        return YouTubeDownloadError(LIVE_VIDEO_UNAVAILABLE)
+    # Proxy, network, bot checks and other failures on the way to the video:
+    # the part may well be there, so the person is not told to pick another one.
+    return YouTubeDownloadError(LIVE_PART_DOWNLOAD_FAILED)
 
 
 def _download_live_range_audio(
@@ -1214,9 +1257,15 @@ def _download_live_range_audio(
         )
     except DownloadBudgetExceeded:
         raise
+    except (YouTubeGeoRestrictedError, YouTubeAgeRestrictedError):
+        raise
     except Exception as exc:
-        logger.warning("Live audio part unavailable for %s: %s", video_id, public_download_error(exc))
-        raise YouTubeDownloadError(LIVE_PART_UNAVAILABLE) from exc
+        failure = _live_part_failure(exc)
+        logger.warning(
+            "Live audio part failed for %s (%s): %s",
+            video_id, type(failure).__name__, public_download_error(exc),
+        )
+        raise failure from exc
     try:
         if (media_start > source_range.start + COVERAGE_TOLERANCE_SECONDS
                 or media_end < source_range.end - 5.0):
