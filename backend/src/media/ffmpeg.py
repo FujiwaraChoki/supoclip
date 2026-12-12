@@ -702,35 +702,106 @@ def _probe_media_cached(video_path: Path, timeout: int = 60) -> Optional[dict]:
 
 
 def ffprobe_has_audio(video_path: Path) -> bool:
-    cached_full = _probe_media_cached(video_path, timeout=60)
+    """True when a probe finds an audio stream. A failed probe is False."""
+    return audio_stream_present(video_path) is True
+
+
+def parse_ffprobe_has_audio(payload: object) -> bool:
+    """Whether an ffprobe JSON document contains an audio stream.
+
+    Same document shape as ``parse_ffprobe_video_size``: a ``streams`` list.
+    Data, video, and subtitle streams do not count. An empty list is a
+    container ffprobe could read that has no audio.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("ffprobe payload is not an object")
+    streams = payload.get("streams")
+    if not isinstance(streams, list):
+        raise ValueError("ffprobe returned no stream list")
+    return any(
+        isinstance(stream, dict) and stream.get("codec_type") == "audio"
+        for stream in streams
+    )
+
+
+def audio_stream_present(source: str | Path, timeout: int = 60) -> Optional[bool]:
+    """Whether ``source`` has an audio stream.
+
+    ``True`` or ``False`` when ffprobe reads the container. ``None`` when the
+    probe itself fails, so a missing binary or an unreadable file is not
+    treated as a silent video. ``source`` may be a local path or an http(s)
+    URL; it is passed through as text because ``Path`` collapses ``//``.
+
+    The probe is JSON, like ``ffprobe_video_size``. A csv ``codec_type`` row
+    is ambiguous once side data appends extra columns.
+    """
+    try:
+        cached_full = _probe_media_cached(Path(source), timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        cached_full = None
     if cached_full is not None:
-        return any(
-            isinstance(stream, dict) and stream.get("codec_type") == "audio"
-            for stream in (cached_full.get("streams") or [])
-        )
-    key = _probe_cache_key("has_audio", video_path)
+        try:
+            return parse_ffprobe_has_audio(cached_full)
+        except ValueError:
+            pass
+    key = None if str(source).startswith(("http://", "https://")) else _probe_cache_key("has_audio", Path(source))
     cached = _probe_cache_get(key)
     if cached is not _CACHE_MISS:
         return bool(cached)
+    try:
+        result = run_ffmpeg_command(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "json",
+                str(source),
+            ],
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        has_audio = parse_ffprobe_has_audio(json.loads(result.stdout or ""))
+    except (TypeError, ValueError):
+        return None
+    # Only a container ffprobe read is cached; a failed probe is asked again.
+    _probe_cache_put(key, has_audio)
+    return has_audio
+
+
+def audio_stream_count(video_path: Path) -> Optional[int]:
+    """Number of audio tracks in ``video_path``, or None when ffprobe fails."""
+    cached_full = _probe_media_cached(video_path, timeout=60)
+    if cached_full is not None:
+        return sum(
+            1
+            for stream in (cached_full.get("streams") or [])
+            if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+        )
     result = run_ffmpeg_command(
         [
             "ffprobe",
             "-v",
             "error",
             "-select_streams",
-            "a:0",
+            "a",
             "-show_entries",
-            "stream=codec_type",
+            "stream=index",
             "-of",
             "csv=p=0",
             str(video_path),
         ],
         timeout=60,
     )
-    has_audio = result.returncode == 0 and "audio" in result.stdout
-    if result.returncode == 0:
-        _probe_cache_put(key, has_audio)
-    return has_audio
+    if result.returncode != 0:
+        return None
+    return sum(1 for line in (result.stdout or "").splitlines() if line.strip())
 
 
 # ISO 639-1 → ISO 639-2 (B and T forms) for the languages container tags most

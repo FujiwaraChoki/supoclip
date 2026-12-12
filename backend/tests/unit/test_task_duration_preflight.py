@@ -2,7 +2,7 @@ import asyncio
 import subprocess
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from fastapi import HTTPException
@@ -19,6 +19,8 @@ def creation(monkeypatch):
     monkeypatch.setattr(tasks.BillingService, "assert_can_create_task", AsyncMock(return_value=billing))
     monkeypatch.setattr(tasks, "_get_user_id_from_headers", AsyncMock(return_value="user-1"))
     monkeypatch.setattr(tasks, "_save_task_source_metadata", AsyncMock())
+    # Uploads have sound unless a test says otherwise.
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_has_audio", MagicMock(return_value=True))
     service = SimpleNamespace(
         video_service=VideoService(),
         create_task_with_source=AsyncMock(return_value="task-1"),
@@ -279,6 +281,81 @@ async def test_unreadable_or_long_upload_uses_no_minutes(monkeypatch, creation, 
     assert error.value.status_code == 422
     assert error.value.detail["code"] == code
     assert "No minutes were used" in error.value.detail["message"]
+    service.create_task_with_source.assert_not_awaited()
+    queue.enqueue_processing_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_upload_without_audio_is_rejected_before_charge_or_queue(monkeypatch, creation):
+    request, service, queue, _billing = creation
+    request.json.return_value = {"source": {"url": "upload://video.mp4"}}
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_duration", MagicMock(return_value=120.0))
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_has_audio", MagicMock(return_value=False))
+    with pytest.raises(HTTPException) as error:
+        await tasks.create_task(request, db=None)
+    assert error.value.status_code == 422
+    assert error.value.detail["code"] == "VIDEO_NO_AUDIO"
+    assert "no audio track" in error.value.detail["message"]
+    assert "No minutes were used" in error.value.detail["message"]
+    service.create_task_with_source.assert_not_awaited()
+    queue.enqueue_processing_job.assert_not_awaited()
+    # The plan check runs first. The duration-sized charge check must not.
+    assert tasks.BillingService.assert_can_create_task.await_args_list == [call("user-1")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("probe_results", [[True], [None, True]])
+async def test_upload_with_audio_queues_even_after_one_failed_audio_probe(monkeypatch, creation, probe_results):
+    request, service, queue, _billing = creation
+    request.json.return_value = {"source": {"url": "upload://video.mp4"}}
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_duration", MagicMock(return_value=90.0))
+    probe = MagicMock(side_effect=probe_results)
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_has_audio", probe)
+    sleep = AsyncMock()
+    monkeypatch.setattr(tasks.asyncio, "sleep", sleep)
+    result = await tasks.create_task(request, db=None)
+    assert result["task_id"] == "task-1"
+    assert probe.call_count == len(probe_results)
+    # A second attempt waits a moment first; a first answer doesn't wait at all.
+    assert sleep.await_args_list == [call(tasks.UPLOAD_AUDIO_PROBE_BACKOFF_SECONDS)] * (len(probe_results) - 1)
+    service.create_task_with_source.assert_awaited()
+    queue.enqueue_processing_job.assert_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, OSError("signed URL refused")])
+async def test_upload_whose_audio_probe_keeps_erroring_is_accepted_for_the_worker_to_check(
+    monkeypatch, creation, failure,
+):
+    # A probe that errors says nothing about the file. Refusing would reject a
+    # valid upload over our own blip; the worker probes it again, and a file
+    # without usable audio fails there with its minutes refunded.
+    request, service, queue, _billing = creation
+    request.json.return_value = {"source": {"url": "upload://video.mp4"}}
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_duration", MagicMock(return_value=90.0))
+    probe = MagicMock(side_effect=failure) if isinstance(failure, Exception) else MagicMock(return_value=None)
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_has_audio", probe)
+    sleep = AsyncMock()
+    monkeypatch.setattr(tasks.asyncio, "sleep", sleep)
+    result = await tasks.create_task(request, db=None)
+    assert result["task_id"] == "task-1"
+    assert probe.call_count == tasks.UPLOAD_AUDIO_PROBE_ATTEMPTS == 2
+    sleep.assert_awaited_once_with(tasks.UPLOAD_AUDIO_PROBE_BACKOFF_SECONDS)
+    service.create_task_with_source.assert_awaited()
+    queue.enqueue_processing_job.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_definite_no_audio_answer_after_a_blip_is_still_refused(monkeypatch, creation):
+    request, service, queue, _billing = creation
+    request.json.return_value = {"source": {"url": "upload://video.mp4"}}
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_duration", MagicMock(return_value=90.0))
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_has_audio", MagicMock(side_effect=[None, False]))
+    monkeypatch.setattr(tasks.asyncio, "sleep", AsyncMock())
+    with pytest.raises(HTTPException) as error:
+        await tasks.create_task(request, db=None)
+    assert error.value.status_code == 422
+    assert error.value.detail["code"] == "VIDEO_NO_AUDIO"
     service.create_task_with_source.assert_not_awaited()
     queue.enqueue_processing_job.assert_not_awaited()
 
