@@ -3,6 +3,7 @@
 import copy
 import json
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from contextlib import contextmanager
@@ -11,6 +12,7 @@ import pytest
 from yt_dlp.utils import DownloadError, GeoRestrictedError
 
 from src import youtube_proxy as proxy
+from src import youtube_proxy_trial as trial
 from src.config import Config, set_config_override
 from tests.unit.test_youtube_audio_fallback import FORMATS, URL, VIDEO_ID
 
@@ -118,12 +120,124 @@ def test_fixed_country_proxy_cannot_silently_retry_another_region(region_downloa
     assert len(state["metadata"]) == 1
 
 
-def test_repeated_geo_failure_stops_after_one_region_retry(region_downloads):
+def _countries(state):
+    return [item["proxy"].split("-country-")[1].split("-session-")[0] for item in state["metadata"]]
+
+
+def test_fresh_session_per_country_and_reuse_winning_route(region_downloads):
     _, state, run = region_downloads
-    state["errors"] = [geo_error(), geo_error(["CA"]), geo_error()]
+    state["errors"] = [geo_error(), DownloadError("This video is not available"), geo_error()]
+    budget = proxy.ByteBudget(100)
+    run("audio", budget)
+    assert _countries(state) == ["de", "us", "ca", "ar"]
+    assert len({item["proxy"].split("session-")[1] for item in state["metadata"]}) == 4
+    assert [item["_youtube_deadline"] for item in state["metadata"]] == [400, 460, 460, 460]
+    run("section", budget.transfer())
+    assert state["metadata"][-1]["proxy"] == state["metadata"][-2]["proxy"]
+
+
+def test_repeated_geo_failure_stops_after_three_distinct_retries(region_downloads):
+    _, state, run = region_downloads
+    state["errors"] = [geo_error(["US", "us", "MX", "CA", "CO", "GB", "DE"])] * 4
     with pytest.raises(proxy.YouTubeGeoRestrictedError):
         run("section")
-    assert len(state["metadata"]) == 2
+    assert _countries(state) == ["de", "us", "ca", "gb"]
+
+
+def test_new_country_list_replaces_earlier_evidence(region_downloads):
+    _, state, run = region_downloads
+    state["errors"] = [geo_error(), geo_error(["MX", "US"]), geo_error(["US", "MX"])]
+    with pytest.raises(proxy.YouTubeGeoRestrictedError):
+        run("audio")
+    assert _countries(state) == ["de", "us", "mx"]
+
+
+def test_generic_unavailable_preserves_only_confirmed_restriction(region_downloads):
+    _, state, run = region_downloads
+    unavailable = DownloadError("ERROR: [youtube] demo: This video is not available.")
+    state["errors"] = [unavailable]
+    with pytest.raises(DownloadError):
+        run("audio")
+    assert _countries(state) == ["de"]
+    state["errors"] = [geo_error(["CA"]), unavailable]
+    with pytest.raises(proxy.YouTubeGeoRestrictedError):
+        run("audio")
+    assert _countries(state) == ["de", "de", "ca"]
+
+
+def test_country_history_ranks_only_allowed_countries_and_ignores_preflight(
+    region_downloads, monkeypatch,
+):
+    _, state, run = region_downloads
+    wins = []
+    monkeypatch.setattr(proxy, "recent_country_successes", lambda: Counter(mx=10, ar=2, us=1))
+    monkeypatch.setattr(proxy, "record_country_success", wins.append)
+    proxy.extract_video_info_with_proxy(URL, VIDEO_ID)
+    assert _countries(state) == ["de", "ar"]
+    assert wins == []
+    state["errors"] = [geo_error(), geo_error()]
+    run("audio")
+    assert _countries(state)[-3:] == ["de", "ar", "us"]
+    assert wins == ["us"]
+
+
+@pytest.mark.parametrize("allowed,expected", [
+    (["US", "CA", "GB", "MX"], ["de", "us", "ca", "gb", "mx"]),
+    (["CA"], ["de", "ca", "ca"]),
+])
+def test_backup_provider_starts_in_permitted_country_and_pins_success(
+    region_downloads, monkeypatch, allowed, expected,
+):
+    config, state, run = region_downloads
+    route = trial.Route("demo", "demo", 1, config.youtube_proxy_url.replace("user-", "primary-"))
+    monkeypatch.setenv("YOUTUBE_PROXY_DEFAULT_PROVIDER", "geonode")
+    monkeypatch.setattr(trial, "_record", lambda *args, **kwargs: None)
+    monkeypatch.setattr(trial, "_is_provider_in_cooldown", lambda *args: False)
+
+    def redis_down():
+        raise ConnectionError("history unavailable")
+
+    monkeypatch.setattr(trial, "_sync_redis", redis_down)
+    token = trial._route.set(route)
+    try:
+        state["errors"] = [geo_error(allowed)] * (len(expected) - 1)
+        budget = proxy.ByteBudget(100)
+        run("audio", budget)
+        assert _countries(state) == expected
+        assert all("primary-" in item["proxy"] for item in state["metadata"][:-1])
+        assert "user-" in state["metadata"][-1]["proxy"]
+        assert route.active == "dataimpulse"
+        run("section", budget)
+        assert state["metadata"][-1]["proxy"] == state["metadata"][-2]["proxy"]
+    finally:
+        trial._route.reset(token)
+
+
+def test_multiple_geo_failures_respect_caller_deadline(region_downloads):
+    _, state, _ = region_downloads
+
+    def operation(options):
+        state["metadata"].append(options)
+        state["clock"] += 10
+        raise geo_error()
+
+    with pytest.raises(proxy.YouTubeGeoRestrictedError):
+        proxy._with_proxy_retry(
+            operation, task_id="demo", video_id=VIDEO_ID, budget=proxy.ByteBudget(100),
+            cleanup=lambda: None, deadline=120,
+        )
+    assert _countries(state) == ["de", "us"]
+    assert [item["_youtube_deadline"] for item in state["metadata"]] == [120, 120]
+
+
+def test_region_bot_retry_does_not_borrow_previous_country_session(region_downloads):
+    _, state, run = region_downloads
+    budget = proxy.ByteBudget(100)
+    budget.remember_proxy_route("task12345678", VIDEO_ID, "de", "earlierSession")
+    state["errors"] = [geo_error(), DownloadError("Sign in to confirm you're not a bot")]
+    run("audio", budget)
+    assert _countries(state) == ["de", "us", "us"]
+    assert len({item["proxy"].split("session-")[1] for item in state["metadata"]}) == 3
 
 
 def test_transport_and_region_retries_share_one_extra_time_allowance(region_downloads):
@@ -362,7 +476,7 @@ def test_failed_full_download_preserves_root_sidecar(region_downloads, tmp_path)
     _, state, run = region_downloads
     sidecar = tmp_path / f"{VIDEO_ID}.transcript_cache.json"
     sidecar.write_text('{"words": []}')
-    state["errors"] = [geo_error(), geo_error()]
+    state["errors"] = [geo_error()] * 4
     with pytest.raises(proxy.YouTubeGeoRestrictedError):
         run("full")
     assert sidecar.read_text() == '{"words": []}'

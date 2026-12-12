@@ -11,6 +11,7 @@ import os
 import threading
 import time
 import uuid
+from collections import Counter
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -186,6 +187,39 @@ def _sync_redis():
     return redis.Redis(host=c.redis_host, port=c.redis_port,
                        password=c.redis_password, socket_connect_timeout=1,
                        socket_timeout=1)
+
+
+def _country_history_key() -> str | None:
+    route = _route.get()
+    provider = _provider.get()
+    if route is None or provider is None:
+        return None
+    return f"{route.prefix}:region-successes:{provider}"
+
+
+def recent_country_successes() -> Counter[str]:
+    """Count recent media recoveries, independently for each proxy provider."""
+    key = _country_history_key()
+    if key:
+        try:
+            values = _sync_redis().lrange(key, 0, 99)
+            return Counter(v.decode("ascii") if isinstance(v, bytes) else v for v in values)
+        except Exception:
+            logger.warning("Could not read YouTube region history")
+    return Counter()
+
+
+def record_country_success(country: str) -> None:
+    key = _country_history_key()
+    if key:
+        try:
+            pipe = _sync_redis().pipeline(transaction=True)
+            pipe.lpush(key, country)
+            pipe.ltrim(key, 0, 99)
+            pipe.expire(key, 604800)
+            pipe.execute()
+        except Exception:
+            logger.warning("Could not save YouTube region history")
 
 
 def _record(route, event, **values):

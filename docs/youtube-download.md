@@ -37,7 +37,7 @@ regenerated, while an existing full source remains available.
 
 If a format cannot be sliced, the job tries a bounded full 1080p download through the proxy. A proxy network failure skips that repeat attempt. With a proxy configured, the fallback order is always **proxy → API Router → Apify primary (Titan in production) → configured emergency actors → direct yt-dlp**, regardless of the legacy primary-provider setting. `APIFY_EXPENSIVE_FALLBACKS` defaults to `false`, so only the primary Apify actor runs. Production explicitly enables Marielise then Scraper One with a shared $1 Apify budget and a $0.50 per-actor ceiling (Titan keeps its smaller $0.03 cap). The spending allowance is shared, not reset between actors. Leave high-cap actors (marielise.dev, scraper_one, dami_studio, and anything else with a multi-dollar run cap) out of `APIFY_YOUTUBE_FALLBACK_ACTORS` unless that flag is `true`. Actor ids stay in private environment configuration.
 
-Proxy attempts and API Router default to 300 seconds each (`YOUTUBE_PROXY_TIMEOUT_SECONDS` and `RAPIDAPI_YOUTUBE_TIMEOUT_SECONDS`). Proxy socket requests and progress checks honor the attempt deadline. One transport retry, one bot-check session rotation (when `{session}` is configured), and one allowed-region retry are permitted, within an overall limit of the initial timeout plus 60 seconds. Region and bot-check retries can use the remaining overall allowance; they are not limited to a new 60-second transfer. When dual proxy providers are configured, an explicit `407 TRAFFIC_EXHAUSTED` error trips a 5-minute provider cooldown in Redis (`{prefix}:cooldown:{provider}`), bare HTTP 407 errors trip a 60-second cooldown after two strikes within 60 seconds, failed fallbacks are not pinned to the job, and failed tasks clear any pinned fallback provider so manual retries start fresh on the primary provider. Once retries are exhausted, independent providers can take over. Full-file proxy attempts use private temporary directories so cleanup cannot remove another job's media or a saved transcript. Production actor run timeouts are 300 seconds, with a separate bounded allowance for file transfer and verification. The worker job deadline is independent of actor deadlines.
+Proxy attempts and API Router default to 300 seconds each (`YOUTUBE_PROXY_TIMEOUT_SECONDS` and `RAPIDAPI_YOUTUBE_TIMEOUT_SECONDS`). Proxy socket requests and progress checks honor the attempt deadline. Each provider has the initial timeout plus 60 seconds for all attempts combined. That includes one transport retry, one session change after a bot check (when `{session}` is configured), and up to three [regional retries](#regional-retries). Region changes and bot checks can use the entire remaining allowance. When dual proxy providers are configured, an explicit `407 TRAFFIC_EXHAUSTED` error trips a 5-minute provider cooldown in Redis (`{prefix}:cooldown:{provider}`), bare HTTP 407 errors trip a 60-second cooldown after two strikes within 60 seconds, failed fallbacks are not pinned to the job, and failed tasks clear any pinned fallback provider so manual retries start fresh on the primary provider. Once retries are exhausted, independent providers can take over. Full-file proxy attempts use private temporary directories so cleanup cannot remove another job's media or a saved transcript. Production actor run timeouts are 300 seconds, with a separate bounded allowance for file transfer and verification. The worker job deadline is independent of actor deadlines.
 
 ## Part of a long video
 
@@ -132,14 +132,28 @@ metadata, audio, and selected sections in a canary before enabling production.
 
 `{session}` initially becomes an 8–24 character id derived from the task id. A transport, region, or bot-check retry uses a new random 24-character id for that download (and bot-check rotation updates the job's cached session so subsequent sections avoid the flagged exit IP). `{country}` must be two letters; anything else is ignored and the placeholder is removed. Do not log the rendered URL.
 
-When YouTube reports a regional restriction and supplies allowed country codes,
-the downloader can retry through an allowed country using the `{country}`
-placeholder. The retry uses a fresh session for both metadata and media, shares
-the original byte allowance, and stays within the bounded retry deadline.
-It does not change the configured country for other jobs. A proxy URL without
-`{country}` cannot perform this recovery. If the remaining download providers
-also fail, the task explains the regional restriction and suggests uploading
-the video file or choosing another source.
+### Regional retries
+
+When YouTube supplies a list of permitted countries, a proxy with a `{country}`
+placeholder can try up to three different alternatives. Each change starts a
+fresh session and requests metadata again. The remaining video sections reuse
+the working country and session. All retries share the original byte budget
+and the provider's deadline.
+
+If a retry returns only “This video is not available”, the downloader keeps
+using the earlier list. A new list replaces it. A generic error by itself
+never triggers a country change. If both proxy providers are configured, the
+backup starts in an untried permitted country when possible. If every country
+on the list has been tried, the backup can try one of them on its own network.
+The usual independent download providers follow if both proxies fail. If none
+can obtain the video, the regional error suggests uploading the source file
+or choosing another video.
+
+For each routed provider, Redis stores the country codes of the last 100
+successful regional media recoveries. Countries with more successes go first
+among those YouTube permits. The list expires after seven days of inactivity.
+If Redis is unavailable or scores are tied, the order is US, Canada, UK, then
+the remaining countries alphabetically by code. This ranking requires no additional settings.
 
 yt-dlp is forced to IPv4 (`source_address=0.0.0.0`, the same as `-4`). Player clients stay at yt-dlp defaults.
 
