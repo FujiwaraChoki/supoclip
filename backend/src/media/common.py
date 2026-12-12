@@ -160,9 +160,26 @@ ANALYSIS_UTTERANCE_SPLIT_THRESHOLD_WORDS = 80
 
 _WHISPER_MODEL_CACHE: Dict[str, Any] = {}
 
-FINAL_VIDEO_CRF = 19
+def _parse_int_env(raw: Optional[str], default: int) -> int:
+    try:
+        return int((raw or "").strip())
+    except (TypeError, ValueError):
+        return default
+
+
+FINAL_VIDEO_CRF = max(14, min(28, _parse_int_env(os.getenv("FINAL_VIDEO_CRF"), 24)))
 
 FINAL_VIDEO_PRESET = os.getenv("FINAL_VIDEO_PRESET", "superfast").strip() or "superfast"
+
+# Fast single-pass libx264 tuning: matches ultrafast motion/partition speed while
+# keeping CABAC entropy coding (~20% smaller MP4s than CRF 19 baseline).
+FINAL_X264_PARAMS = (
+    os.getenv(
+        "FINAL_X264_PARAMS",
+        "keyint=120:min-keyint=30:scenecut=0:rc-lookahead=0:subme=0:me=dia:refs=1:trellis=0:weightp=0:bframes=0:mbtree=0:aq-mode=0:deblock=0:8x8dct=0:partitions=none:cabac=1",
+    ).strip()
+    or "keyint=120:min-keyint=30:scenecut=40"
+)
 
 INTERMEDIATE_CRF = 16
 

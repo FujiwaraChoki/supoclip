@@ -81,4 +81,25 @@ describe("/api/share/[...path]", () => {
     expect(response.headers.get("location")).toBe("https://storage.test/signed-download");
   });
 
+  it("forwards safe width and version parameters for shared clip thumbnails", async () => {
+    vi.mocked(fetchBackend).mockResolvedValue(
+      new Response(new Uint8Array([82, 73, 70, 70]), {
+        status: 200,
+        headers: { "Content-Type": "image/webp", "Cache-Control": "public, max-age=86400, immutable" },
+      }),
+    );
+
+    const response = await GET(
+      new Request("http://localhost/api/share/token-1/clips/clip-1/thumbnail?w=360&v=deadbeef&evil=1"),
+      { params: Promise.resolve({ path: ["token-1", "clips", "clip-1", "thumbnail"] }) },
+    );
+
+    expect(fetchBackend).toHaveBeenCalledWith(
+      "/tasks/shared/token-1/clips/clip-1/thumbnail?w=360&v=deadbeef",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/webp");
+  });
+
 });

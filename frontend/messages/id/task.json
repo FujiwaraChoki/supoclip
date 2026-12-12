@@ -330,6 +330,24 @@
     "stopped": "Klip live dihentikan",
     "stopFailed": "Tidak bisa menghentikan klip live. Coba lagi.",
     "partsLabel": "Bagian stream ini",
-    "partsSoFar": "Bagian sejauh ini:"
+    "partsSoFar": "Bagian sejauh ini:",
+    "recording": {
+      "title": "Mengklip seluruh video dalam {total} bagian",
+      "titleDone": "Seluruh video diklip dalam {total} bagian",
+      "progress": "{created} dari {total} bagian dimulai",
+      "parts": "Bagian:",
+      "partsLabel": "Bagian video ini",
+      "stop": "Berhenti menambah bagian",
+      "stopped": "Tidak ada bagian baru yang ditambahkan",
+      "stopReason": {
+        "complete": "semua bagian sudah dimulai",
+        "user": "dihentikan olehmu",
+        "minutes": "menit bulan ini habis",
+        "plan": "perlu Creator",
+        "errors": "video tidak dapat dijangkau",
+        "error": "bagian berikutnya gagal dimulai",
+        "disabled": "dijeda"
+      }
+    }
   }
 }

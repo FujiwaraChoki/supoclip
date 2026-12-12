@@ -188,6 +188,8 @@ async def test_feature_flags_route_evaluates_for_the_caller(client, db_session, 
             # Seeded on for web: only new accounts in the Pebble group see it (onboarding/variant.py).
             "pebble_onboarding": True,
             "tiktok_publishing": False,
+            # Seeded off until it has run on real streams (admins bypass).
+            "whole_video_parts": False,
             "workflows": False,
         },
     }
@@ -201,6 +203,7 @@ async def test_feature_flags_route_evaluates_for_the_caller(client, db_session, 
             "live_clipping": False,
             "pebble_onboarding": False,
             "tiktok_publishing": False,
+            "whole_video_parts": False,
             "workflows": True,
         },
     }

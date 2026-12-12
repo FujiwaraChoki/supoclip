@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.transcription_profile import transcription_profile
 from src.services import video_service as video_service_module
 from src.services.video_service import VideoService, resolve_upload_for_edit
 
@@ -138,7 +139,7 @@ async def test_fallback_text_is_the_words_its_exact_range_plays(monkeypatch, tmp
     monkeypatch.setattr(video_service_module, "get_config", lambda: config)
     monkeypatch.setattr(VideoService, "resolve_local_video_path", staticmethod(lambda _url: source))
     monkeypatch.setattr(VideoService, "_get_file_duration", staticmethod(lambda _path: 24.6))
-    words = {"words": [
+    words = {"transcription_profile": transcription_profile(config), "words": [
         {"text": "Hello", "start": 0, "end": 500},
         {"text": "there.", "start": 600, "end": 1200},
         {"text": "Gone", "start": 24700, "end": 25000},
@@ -212,7 +213,12 @@ async def test_cached_text_regenerates_missing_word_timings(monkeypatch, tmp_pat
 async def test_picture_review_backfills_before_enforcing_one_clip_limit(monkeypatch, tmp_path):
     source = tmp_path / "source.mp4"
     source.touch()
-    source.with_suffix(".transcript_cache.json").write_text(json.dumps({"words": [{"text": "A", "start": 0, "end": 100}]}))
+    source.with_suffix(".transcript_cache.json").write_text(
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "A", "start": 0, "end": 100}],
+        })
+    )
     monkeypatch.setattr(video_service_module, "get_config", lambda: SimpleNamespace(max_video_duration=5400, clip_duration=30, max_clips=1, fast_mode_max_clips=1))
     monkeypatch.setattr(VideoService, "resolve_local_video_path", staticmethod(lambda _: source))
     monkeypatch.setattr(VideoService, "_get_file_duration", staticmethod(lambda _: 120))
@@ -289,7 +295,12 @@ def _cached_highlights_setup(monkeypatch, tmp_path):
     """A source with word timings and a renderer that keeps every candidate, for runs that start from a cache."""
     source = tmp_path / "source.mp4"
     source.touch()
-    source.with_suffix(".transcript_cache.json").write_text(json.dumps({"words": [{"text": "A", "start": 0, "end": 100}]}))
+    source.with_suffix(".transcript_cache.json").write_text(
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "A", "start": 0, "end": 100}],
+        })
+    )
     monkeypatch.setattr(video_service_module, "get_config", lambda: SimpleNamespace(
         max_video_duration=5400, clip_duration=30, max_clips=10, fast_mode_max_clips=10))
     monkeypatch.setattr(VideoService, "resolve_local_video_path", staticmethod(lambda _: source))
@@ -399,7 +410,10 @@ async def test_process_video_complete_skips_duration_limit_when_self_hosted(
     source = tmp_path / "long-source.mp4"
     source.write_bytes(b"placeholder")
     source.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hello", "start": 0, "end": 500}]})
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hello", "start": 0, "end": 500}],
+        })
     )
     config = SimpleNamespace(
         self_host=not monetization_enabled,

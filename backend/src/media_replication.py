@@ -20,6 +20,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import random
 import shutil
@@ -55,12 +56,9 @@ _ledger_warning_at = float("-inf")
 
 def fingerprint(path: Path) -> tuple[str, int]:
     """SHA-256 and byte count of a file, read once."""
-    digest = hashlib.sha256()
-    size = 0
     with Path(path).open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-            size += len(chunk)
+        digest = hashlib.file_digest(stream, "sha256")
+        size = os.fstat(stream.fileno()).st_size
     return digest.hexdigest(), size
 
 
@@ -213,18 +211,31 @@ class ReplicatedMediaClient:
         return remaining, error
 
     def _remove(self, row, names):
-        remaining, error = [], None
-        for name in names:
+        name_list = list(names)
+
+        def _delete_one(name):
             client, bucket = self.stores[name]
             try:
                 client.delete_object(Bucket=bucket, Key=row["object_key"])
+                return name, None
             except ERRORS as exc:
-                error = exc
-                remaining.append(name)
                 logger.warning("Media replica operation retained for retry: provider=%s operation=%s",
                                name, row["operation"])
-                continue
-            self._acknowledge(row, name)
+                return name, exc
+
+        if len(name_list) > 1:
+            with ThreadPoolExecutor(max_workers=len(name_list)) as pool:
+                outcomes = list(pool.map(_delete_one, name_list))
+        else:
+            outcomes = [_delete_one(name) for name in name_list]
+
+        remaining, error = [], None
+        for name, exc in outcomes:
+            if exc is not None:
+                error = exc
+                remaining.append(name)
+            else:
+                self._acknowledge(row, name)
         return remaining, error
 
     def upload_file(self, filename, bucket, key, ExtraArgs=None, **kwargs):
@@ -435,17 +446,34 @@ class ReplicatedMediaClient:
         class Paginator:
             def paginate(self, *, Bucket, Prefix, **kwargs):
                 parent._scope(Bucket)
-                merged = {}
-                errors = []
-                for client, bucket in parent.stores.values():
+                store_items = list(parent.stores.values())
+
+                def _list_store(item):
+                    client, bucket = item
+                    items = []
                     try:
                         for page in client.get_paginator(operation).paginate(Bucket=bucket, Prefix=Prefix, **kwargs):
-                            for obj in page.get("Contents", []):
-                                previous = merged.get(obj["Key"])
-                                if previous is None or obj["LastModified"] > previous["LastModified"]:
-                                    merged[obj["Key"]] = obj
+                            items.extend(page.get("Contents", []))
+                        return items, None
                     except ERRORS as exc:
+                        return [], exc
+
+                if len(store_items) > 1:
+                    with ThreadPoolExecutor(max_workers=len(store_items)) as pool:
+                        outcomes = list(pool.map(_list_store, store_items))
+                else:
+                    outcomes = [_list_store(item) for item in store_items]
+
+                merged = {}
+                errors = []
+                for items, exc in outcomes:
+                    if exc is not None:
                         errors.append(exc)
+                        continue
+                    for obj in items:
+                        previous = merged.get(obj["Key"])
+                        if previous is None or obj["LastModified"] > previous["LastModified"]:
+                            merged[obj["Key"]] = obj
                 if len(errors) == len(parent.stores):
                     raise errors[0]
                 # Bound each result page while preserving canonical object keys.
@@ -723,8 +751,8 @@ class ReplicatedMediaClient:
             raise OSError("Remote media checksum mismatch")
 
     def health_check(self, prefix):
-        results = {}
-        for name, (client, bucket) in self.stores.items():
+        def _probe(item):
+            name, (client, bucket) = item
             key = f"{prefix}/healthchecks/{uuid.uuid4().hex}.txt"
             body = uuid.uuid4().hex.encode()
             try:
@@ -736,16 +764,24 @@ class ReplicatedMediaClient:
                 with urlopen(Request(url, headers={"Range": "bytes=0-31"}), timeout=10) as response:
                     if response.read() != body:
                         raise OSError("Signed storage delivery mismatch")
-                results[name] = {"status": "healthy"}
+                outcome = {"status": "healthy"}
             except Exception as error:
                 # Return only type/code, never URLs, bucket names or credentials.
                 code = error.response["Error"]["Code"] if isinstance(error, ClientError) else type(error).__name__
-                results[name] = {"status": "unhealthy", "error": code}
+                outcome = {"status": "unhealthy", "error": code}
             finally:
                 try:
                     client.delete_object(Bucket=bucket, Key=key)
                 except ERRORS:
-                    results[name] = {"status": "unhealthy", "error": "canary_cleanup_failed"}
+                    outcome = {"status": "unhealthy", "error": "canary_cleanup_failed"}
+            return name, outcome
+
+        store_items = list(self.stores.items())
+        if len(store_items) > 1:
+            with ThreadPoolExecutor(max_workers=len(store_items)) as pool:
+                results = dict(pool.map(_probe, store_items))
+        else:
+            results = dict(_probe(item) for item in store_items)
         pending = self.pending_status()
         healthy = sum(r["status"] == "healthy" for r in results.values())
         status = "healthy" if healthy == 2 and not pending["pending"] else "degraded" if healthy else "unhealthy"

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -63,6 +63,24 @@ export function homeScreenFor(status: AgentStatus | null | undefined, once: stri
   return { screen: "form", agentLink: preferred === "agent" ? "/" : "/?mode=agent" };
 }
 
+// A tab-local hint only warms a JS chunk. Session and entitlement queries
+// still decide which screen is shown, including after account changes.
+const lastScreenKey = "supoclip.home.screen";
+
+function warmHomeScreen(mode: string | null) {
+  let screen: string | null = null;
+  try {
+    screen = sessionStorage.getItem(lastScreenKey);
+  } catch {
+    return;
+  }
+  if (mode === "manual" || (mode === null && screen === "form")) {
+    void import("@/components/home-app").catch(() => {});
+  } else if (mode === "agent" || (mode === null && screen === "agent")) {
+    void import("@/components/agent/agent-home").catch(() => {});
+  }
+}
+
 function SignedInHome() {
   const params = useSearchParams();
   const queryClient = useQueryClient();
@@ -70,11 +88,25 @@ function SignedInHome() {
   const status = useAgentStatus();
   const onboarding = useOnboardingStatus();
   const [flow, updateFlow] = usePebbleFlow(session?.user?.id);
-  if (status === undefined || onboarding === undefined) return <HomeSkeleton />;
+  const mode = params.get("mode");
+  const waiting = status === undefined || onboarding === undefined;
+  const pebble = onboarding?.variant === "pebble";
+  const home = homeScreenFor(pebble && status ? { ...status, offer_choice: false } : status, mode);
+  useEffect(() => {
+    if (waiting) {
+      warmHomeScreen(mode);
+    } else if (mode === null && !pebble) {
+      try {
+        sessionStorage.setItem(lastScreenKey, home.screen);
+      } catch {
+        // Private browsing can disable storage.
+      }
+    }
+  }, [waiting, mode, home.screen, pebble]);
+  if (waiting) return <HomeSkeleton />;
 
   // Agent's guided onboarding: the intro first, then the create form with Agent docked beside it.
   // It never shows the "How do you want to work?" screen (Agent asks in the dock).
-  const pebble = onboarding?.variant === "pebble";
   if (pebble && onboarding && !onboarding.completed && flow.stage === "intro" && params.get("mode") === null) {
     return (
       <PebbleIntro
@@ -89,7 +121,7 @@ function SignedInHome() {
       />
     );
   }
-  const home = homeScreenFor(pebble && status ? { ...status, offer_choice: false } : status, params.get("mode"));
+
   const preview = pebble && onboarding?.preview.eligible ? { active: true } : undefined;
   switch (home.screen) {
     case "loading":

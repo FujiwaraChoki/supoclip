@@ -11,5 +11,11 @@ export async function GET(request: NextRequest) {
     .map((part) => part.trim().toLowerCase())
     .filter((part) => INCLUDES.has(part));
   const query = include.length ? `?include=${[...new Set(include)].join(",")}` : "";
-  return createProxyResponse(await fetchBackend(`/caption-templates${query}`, { cache: "no-store" }));
+  const ifNoneMatch = request.headers.get("if-none-match");
+  return createProxyResponse(
+    await fetchBackend(`/caption-templates${query}`, {
+      cache: "no-store",
+      ...(ifNoneMatch ? { extraHeaders: { "If-None-Match": ifNoneMatch } } : {}),
+    }),
+  );
 }

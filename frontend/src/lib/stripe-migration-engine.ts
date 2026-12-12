@@ -1,3 +1,4 @@
+import { cancellationUpdate } from "./cancellation-feedback";
 import type Stripe from "stripe";
 import {
   parseBillingMigration,
@@ -161,6 +162,7 @@ export async function cancelMigrationReplacement(
 export async function requestMigrationCancellation(
   record: MigrationRecord,
   dependencies: MigrationEngineDependencies,
+  reason?: string,
 ): Promise<void> {
   const current = await dependencies.store.requestCancellation(
     record.operationId,
@@ -176,7 +178,7 @@ export async function requestMigrationCancellation(
   if (sub.status !== "canceled" && !sub.cancel_at_period_end) {
     await source.subscriptions.update(
       sub.id,
-      { cancel_at_period_end: true },
+      cancellationUpdate(reason),
       { idempotencyKey: `migration:${record.operationId}:source-user-cancel` },
     );
   }

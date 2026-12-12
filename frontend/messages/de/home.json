@@ -521,7 +521,11 @@
     "checkoutFailed": "Der Checkout hat sich nicht geöffnet. Versuch es gleich noch einmal.",
     "bodyUpgradeWhole": "{plan} nimmt Videos bis {nextMinutes} Minuten, also geht dieses ganz durch. Oder wähle einen Teil bis {minutes} Minuten, um ihn mit deinem jetzigen Plan zu clippen. Nur der gewählte Teil zählt für deine Minuten.",
     "upgradeWhole": "Auf {plan} upgraden und alle {runtime} clippen",
-    "prorated": "Der Wechsel zu {plan} kostet {amount} für den Rest dieses Abrechnungszeitraums. Du bestätigst ihn auf der nächsten Seite."
+    "prorated": "Der Wechsel zu {plan} kostet {amount} für den Rest dieses Abrechnungszeitraums. Du bestätigst ihn auf der nächsten Seite.",
+    "wholeTitle": "Oder alle {runtime} in {parts} Teilen clippen",
+    "wholeBody": "Teile von etwa {partMinutes} Minuten, nacheinander gestartet. Verbraucht {totalMinutes} Minuten, die Länge des Videos.",
+    "wholeSubmit": "Alle {parts} Teile clippen",
+    "wholeOnCreator": "Mit {plan} kannst du alles in {parts} Teilen clippen."
   },
   "lengthErrors": {
     "durationUnavailable": {

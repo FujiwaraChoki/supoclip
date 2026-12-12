@@ -204,7 +204,8 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 
 **Task lifecycle:**
 - `POST /tasks/` — Create task, enqueue to worker (returns task_id); optional `workflow`, `workflow_options`, `instructions`, `source.start_seconds`/`source.end_seconds` (clip one part of a video over the plan's per-video limit; `source_range.py`)
-- `POST /tasks/source-check` — Length of a pasted link vs. the plan's per-video limit, nothing charged (home form asks on paste); live/processing streams answer 422 `SOURCE_IS_LIVE`/`SOURCE_PROCESSING`
+- `POST /tasks/source-check` — Length of a pasted link vs. the plan's per-video limit, nothing charged (home form asks on paste); live/processing streams answer 422 `SOURCE_IS_LIVE`/`SOURCE_PROCESSING`; `parts_offer` when the whole video can be clipped in parts
+- `POST /tasks/` with `source.parts = "all"` — a video over the limit clipped whole in ~1 h parts (Creator, `whole_video_parts` flag; `recording_parts.py`, `docs/whole-video-parts.md`): part 1 at once, the live-session cron adds the rest
 - `GET /tasks/workflows` — What the user can make on this platform (workflows flag, env gate, limits)
 - `GET /feature-flags` — Feature flags evaluated for the caller and platform
 - `GET /tasks/` — List user tasks, newest first; `limit` (default 50) + `offset` page it, `total_count`/`next_offset` say what is left (`total` stays the page size)
@@ -381,6 +382,7 @@ HERMES_FEEDBACK_WEBHOOK_URL=         # Hermes assistant route for every feedback
 LIVE_CLIPPING_PLATFORMS=youtube,twitch,kick  # Live clipping platforms (also needs the live_clipping flag)
 LIVE_PREFER_DIRECT=true              # In-progress Twitch/Kick VODs: server IP before the proxy
 LIVE_FOLLOW_INTERVAL_SECONDS=1800    # Continuous live clipping: one part per interval (+ _OVERLAP_SECONDS=90, _MAX_HOURS=12)
+WHOLE_VIDEO_PART_MINUTES=60          # Whole long video in parts: part length (never over the plan's limit)
 WORKFLOWS_ACCESS=admins              # Series/topic/recap/trailer + instructions: off | admins | all (self-host: all)
 WORKFLOWS_ALLOWED_EMAILS=            # Comma-separated beta emails when access=admins
 WORKFLOWS_PUBLIC=                    # Workflows open to everyone while access=admins, e.g. trailer,topic
@@ -444,6 +446,8 @@ switch a feature per platform without a deploy, in the `/admin` "Feature Flags" 
 - **`live_clipping`:** seeded off on web and iOS (admins bypass); on for both in production since 2026-12-01, after the YouTube DVR canary. Gates live links
   on `POST /tasks/` (off: refused as before) and the session cron. The plan gate is `can_clip_live` (Creator/Team,
   self-host) in the billing summary. Pricing lists it with `NEXT_PUBLIC_LIVE_CLIPPING=on` (the Docker build default).
+- **`whole_video_parts`:** seeded off on web and iOS (admins bypass). Gates `source.parts = "all"` and the paste check's
+  `parts_offer`; plan gate is the same as live clipping (`can_clip_live`). Off stops running sessions (`disabled`).
 - Adding a flag: seed it in a migration (and `init.sql`), add its default to `DEFAULT_FLAGS`, check it with
   `feature_flags.is_enabled(db, key, platform=client_platform(request), user_id=...)`.
 

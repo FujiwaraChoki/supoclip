@@ -521,7 +521,11 @@
     "checkoutFailed": "O checkout não abriu. Tente de novo em instantes.",
     "bodyUpgradeWhole": "O {plan} aceita vídeos de até {nextMinutes} minutos, então este passa inteiro. Ou escolha uma parte de até {minutes} minutos para cortar no seu plano atual. Só a parte escolhida conta nos seus minutos.",
     "upgradeWhole": "Fazer upgrade para {plan} e cortar os {runtime}",
-    "prorated": "Mudar para o {plan} custa {amount} pelo restante deste período de cobrança. Você confirma na próxima página."
+    "prorated": "Mudar para o {plan} custa {amount} pelo restante deste período de cobrança. Você confirma na próxima página.",
+    "wholeTitle": "Ou recorte as {runtime} inteiras em {parts} partes",
+    "wholeBody": "Partes de cerca de {partMinutes} minutos, iniciadas uma após a outra. Usa {totalMinutes} minutos, a duração do vídeo.",
+    "wholeSubmit": "Recortar as {parts} partes",
+    "wholeOnCreator": "No {plan}, você pode recortar tudo em {parts} partes."
   },
   "lengthErrors": {
     "durationUnavailable": {

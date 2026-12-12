@@ -937,13 +937,15 @@ async def test_task_applies_the_same_length_to_selection_cache_and_render(preset
     )
     assert service.video_service.process_video_complete.await_args.kwargs["clip_length"] == preset
     assert service.video_service.create_single_clip.await_args.kwargs["max_clip_seconds"] == cap
-    source_key = TaskService._build_cache_key("upload://source.mp4", "upload", "fast")
+    media_key = TaskService._build_cache_key("upload://source.mp4", "upload", "fast")
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
     analysis_key = TaskService._build_analysis_cache_key(source_key, preset)
     assert [call.args[1] for call in service.cache_repo.get_cache.await_args_list] == [
         source_key, analysis_key,
     ]
     # The source row keeps the shared transcript; the analysis goes to the preset row.
     source_write, analysis_write = service.cache_repo.upsert_cache.await_args_list
+    assert source_write.kwargs["media_cache_key"] == media_key
     assert source_write.kwargs["cache_key"] == source_key
     assert source_write.kwargs["transcript_text"] == "Transcript"
     assert source_write.kwargs["analysis_json"] is None
@@ -955,7 +957,8 @@ async def test_task_applies_the_same_length_to_selection_cache_and_render(preset
 @pytest.mark.asyncio
 async def test_preset_task_reuses_cached_transcript_with_its_own_analysis():
     service = build_task_service()
-    source_key = TaskService._build_cache_key("upload://source.mp4", "upload", "fast")
+    media_key = TaskService._build_cache_key("upload://source.mp4", "upload", "fast")
+    source_key = TaskService._build_transcript_cache_key(media_key, service.config, "fast")
     rows = {
         source_key: {"transcript_text": "Shared transcript", "analysis_json": '{"auto": true}'},
         TaskService._build_analysis_cache_key(source_key, "long"): {"analysis_json": '{"long": true}'},

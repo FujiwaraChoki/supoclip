@@ -56,4 +56,21 @@ describe("fetchTaskDetail while processing", () => {
     serveTask(10, "Downloading");
     expect((await load(cached(100, "Done", "cancelled"))).task).toMatchObject({ progress: 10, progress_message: "Downloading" });
   });
+
+  it("reuses embedded clips from /api/tasks/{id} without a duplicate /clips request and uses ETag-friendly cache: no-cache", async () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({
+        id: "task-1",
+        status: "completed",
+        progress: 100,
+        clips: [{ id: "clip-1", clip_order: 1 }, { id: "clip-2", clip_order: 2 }],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await load(new QueryClient());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/tasks/task-1", { cache: "no-cache" });
+    expect(result.clips).toEqual([{ id: "clip-1", clip_order: 1 }, { id: "clip-2", clip_order: 2 }]);
+  });
 });

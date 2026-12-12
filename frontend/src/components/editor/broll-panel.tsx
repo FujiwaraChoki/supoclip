@@ -28,7 +28,7 @@ interface Props {
   endpoint: string;
   /** Playhead on the source timeline; new footage goes here. */
   time: number;
-  seek: (time: number) => void;
+  seek: (time: number, end?: number) => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   selected: string | null;
   select: (id: string | null) => void;
@@ -182,7 +182,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
                   aria-pressed={b.id === selected}
                   onClick={() => {
                     select(b.id);
-                    seek(b.start);
+                    seek(b.start, b.end);
                   }}
                   className={cn(
                     "flex w-full items-center gap-2.5 rounded-md border p-1.5 text-left text-xs transition-colors hover:bg-accent",
@@ -297,7 +297,12 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
             }
           />
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => seek(clip.start)}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!doc.segments.some(s => s.start < clip.end && clip.start < s.end)}
+              onClick={() => seek(clip.start, clip.end)}
+            >
               <Crosshair />
               {t("broll.jump")}
             </Button>

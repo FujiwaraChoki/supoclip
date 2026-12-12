@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -10,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
+from src.transcription_profile import transcription_profile
 from src.media import common, ffmpeg, reframing, screen_text
 from tests.unit.test_task_service import build_task_service
 
@@ -111,11 +113,13 @@ def test_build_ocr_page_png_stacks_three_grayscale_variants():
 
 
 @pytest.mark.asyncio
-async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp_path):
+@pytest.mark.parametrize("workers, slow", [(1, False), (2, False), (4, False), (4, True)])
+async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp_path, workers, slow):
     service = build_task_service()
-    service.config.clip_render_concurrency = 2
+    service.config.clip_render_concurrency = workers
     service.config.temp_dir = str(tmp_path)
     service.task_repo.get_task_by_id = AsyncMock(return_value={"status": "queued"})
+    service.task_repo.load_source_metadata = AsyncMock(return_value={})
     service.task_repo.save_workflow_plan = AsyncMock()
     service.video_service.process_video_complete = AsyncMock(
         return_value={
@@ -131,15 +135,25 @@ async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp
         }
     )
 
+    if workers == 4:
+        segments = service.video_service.process_video_complete.return_value["segments_to_render"]
+        segments.append({"start_time": "00:30", "end_time": "00:40", "text": "clip 4"})
     active = 0
     peak_active = 0
     created_filenames = []
+    second_started = asyncio.Event()
 
     async def fake_create_single_clip(_video_path, seg, idx, out_dir, *_args, **_kwargs):
         nonlocal active, peak_active
+        if idx == 1:
+            if workers == 4:
+                assert active == int(slow)
+            second_started.set()
         active += 1
         peak_active = max(peak_active, active)
         # Clip 1 finishes slower than clip 2 to prove commit order stays deterministic.
+        if slow and idx == 0:
+            await asyncio.wait_for(second_started.wait(), timeout=3)
         await asyncio.sleep(0.06 if idx == 0 else 0.01)
         active -= 1
         p = Path(out_dir) / f"clip_{idx + 1}.mp4"
@@ -155,6 +169,7 @@ async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp
         }
 
     async def fake_create_clip(_db, **kwargs):
+        await asyncio.wait_for(second_started.wait(), timeout=2)
         created_filenames.append((kwargs["clip_order"], kwargs["filename"]))
         return f"clip-id-{kwargs['clip_order']}"
 
@@ -163,8 +178,11 @@ async def test_parallel_clip_rendering_preserves_order_and_runs_concurrently(tmp
 
     await service.process_task(task_id="task-par", url="upload://src.mp4", source_type="upload")
 
-    assert peak_active == 2
-    assert created_filenames == [(1, "clip_1.mp4"), (2, "clip_2.mp4"), (3, "clip_3.mp4")]
+    assert peak_active == (4 if slow else min(workers, 3))
+    assert created_filenames == [(i, f"clip_{i}.mp4") for i in range(1, 5 if workers == 4 else 4)]
+    timings = json.loads(service.task_repo.update_task_runtime_metadata.await_args.kwargs["stage_timings_json"])
+    assert timings["first_saved_seconds"] >= 0
+    assert timings["persist_seconds"] >= 0
 
 
 @pytest.mark.asyncio
@@ -297,7 +315,10 @@ async def test_lazy_reserve_skips_reserve_download_when_primary_clips_pass(monke
     audio = tmp_path / "audio.m4a"
     audio.write_bytes(b"audio")
     audio.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hi", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
     render_file = tmp_path / "youtube-work" / "run1" / "render.mp4"
     render_file.parent.mkdir(parents=True)
@@ -358,7 +379,10 @@ async def test_lazy_reserve_backfills_only_dropped_segments_and_rejects_static_r
     audio = tmp_path / "audio.m4a"
     audio.write_bytes(b"audio")
     audio.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hi", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
 
     monkeypatch.setattr(vs_mod, "get_config", lambda: SimpleNamespace(
@@ -443,7 +467,10 @@ async def test_lazy_reserve_replaces_all_static_primary_when_reserve_has_motion(
     audio = tmp_path / "audio.m4a"
     audio.write_bytes(b"audio")
     audio.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hi", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
 
     monkeypatch.setattr(vs_mod, "get_config", lambda: SimpleNamespace(
@@ -509,7 +536,10 @@ async def test_lazy_reserve_keeps_primary_for_static_podcast_when_all_reserves_a
     audio = tmp_path / "audio.m4a"
     audio.write_bytes(b"audio")
     audio.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hi", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hi", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
 
     monkeypatch.setattr(vs_mod, "get_config", lambda: SimpleNamespace(
@@ -768,7 +798,10 @@ async def test_upload_normalization_overlaps_with_transcription(monkeypatch, tmp
         except asyncio.TimeoutError:
             pass
         path.with_suffix(".transcript_cache.json").write_text(
-            json.dumps({"words": [{"text": "hello", "start": 0, "end": 500}]}), encoding="utf-8"
+            json.dumps({
+                "transcription_profile": transcription_profile(None),
+                "words": [{"text": "hello", "start": 0, "end": 500}],
+            }), encoding="utf-8"
         )
         return "[00:00 - 00:05] hello world"
 
@@ -788,3 +821,54 @@ async def test_upload_normalization_overlaps_with_transcription(monkeypatch, tmp
     )
     assert overlap_seen is True
     assert len(result["segments_to_render"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_save", [False, True])
+async def test_single_encoder_cancellation_and_failed_save_cleanup(tmp_path, fail_save):
+    from src.repositories.edit_transaction import TaskCancelled
+
+    service = build_task_service()
+    service.config.clip_render_concurrency = 1
+    service.config.temp_dir = str(tmp_path)
+    service.task_repo.get_task_by_id = AsyncMock(return_value={"status": "queued"})
+    service.task_repo.load_source_metadata = AsyncMock(return_value={})
+    service.video_service.process_video_complete = AsyncMock(return_value={
+        "video_path": str(tmp_path / "source.mp4"),
+        "transcript": "hello",
+        "analysis_json": "{}",
+        "segments": [],
+        "segments_to_render": [
+            {"start_time": "00:00", "end_time": "00:10"},
+            {"start_time": "00:10", "end_time": "00:20"},
+        ],
+    })
+    rendered = []
+    second_started = asyncio.Event()
+    save_failed = asyncio.Event()
+
+    async def render(_video_path, _segment, index, out_dir, *args, **kwargs):
+        if index == 1 and fail_save:
+            second_started.set()
+            await asyncio.wait_for(save_failed.wait(), timeout=2)
+            await asyncio.sleep(0)
+        output = Path(out_dir) / f"clip-{index}.mp4"
+        output.write_bytes(b"video")
+        rendered.append(output)
+        return {**_segment, "path": str(output), "filename": output.name, "duration": 10}
+
+    async def cancelled():
+        return bool(rendered) and not fail_save
+
+    async def fail_persistence(*args, **kwargs):
+        await asyncio.wait_for(second_started.wait(), timeout=2)
+        save_failed.set()
+        raise RuntimeError("upload failed")
+
+    service.video_service.create_single_clip = render
+    service.clip_repo.create_clip = fail_persistence
+    with pytest.raises(RuntimeError if fail_save else TaskCancelled):
+        await service.process_task(task_id="cancelled", url="upload://source.mp4",
+                                   source_type="upload", should_cancel=cancelled)
+    assert len(rendered) == (2 if fail_save else 1)
+    assert not any(path.exists() for path in rendered)

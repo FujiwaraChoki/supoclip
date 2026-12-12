@@ -330,6 +330,24 @@
     "stopped": "Live-Schnitt gestoppt",
     "stopFailed": "Live-Schnitt konnte nicht gestoppt werden. Versuch es noch einmal.",
     "partsLabel": "Teile dieses Streams",
-    "partsSoFar": "Bisherige Teile:"
+    "partsSoFar": "Bisherige Teile:",
+    "recording": {
+      "title": "Das ganze Video wird in {total} Teilen geclippt",
+      "titleDone": "Das ganze Video in {total} Teilen geclippt",
+      "progress": "{created} von {total} Teilen gestartet",
+      "parts": "Teile:",
+      "partsLabel": "Teile dieses Videos",
+      "stop": "Keine weiteren Teile",
+      "stopped": "Es werden keine weiteren Teile hinzugefügt",
+      "stopReason": {
+        "complete": "alle Teile gestartet",
+        "user": "von dir gestoppt",
+        "minutes": "keine Minuten mehr in diesem Monat",
+        "plan": "braucht Creator",
+        "errors": "Video nicht erreichbar",
+        "error": "nächster Teil konnte nicht starten",
+        "disabled": "pausiert"
+      }
+    }
   }
 }

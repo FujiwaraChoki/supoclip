@@ -39,4 +39,23 @@ describe("LiveSessionPanel", () => {
     expect(panel).toHaveTextContent("Clipped SomeStreamer live · out of minutes this month");
     expect(within(panel).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   });
+
+  it("shows a whole video clipped in parts, with its progress and a stop for the rest", () => {
+    const recording: LiveSessionInfo = {
+      ...SESSION, kind: "recording", parts_total: 9, parts_created: 5, channel: null,
+      parts: SESSION.parts!.map((part) => ({ ...part })),
+    };
+    render(<LiveSessionPanel taskId="task-1" session={recording} />);
+    const panel = screen.getByTestId("live-session-panel");
+    expect(panel).toHaveAttribute("data-kind", "recording");
+    expect(panel).toHaveTextContent("Clipping the whole video in 9 parts · 5 of 9 parts started");
+    expect(panel).toHaveTextContent("Parts:");
+    expect(within(panel).getByRole("list", { name: "Parts of this video" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Stop adding parts" })).toBeEnabled();
+  });
+
+  it("says when every part of a whole video has started", () => {
+    render(<LiveSessionPanel taskId="task-1" session={{ ...SESSION, kind: "recording", parts_total: 9, status: "ended", stop_reason: "complete" }} />);
+    expect(screen.getByTestId("live-session-panel")).toHaveTextContent("Clipped the whole video in 9 parts · all parts started");
+  });
 });
