@@ -39,8 +39,14 @@ from src.social.tiktok import TikTokProvider
 class FakeQueue:
     def __init__(self):
         self.jobs = []
+        # Opt in to JobQueue's refusal of a job id that already exists.
+        self.dedupe = False
 
     async def enqueue_job(self, function_name, *args, **kwargs):
+        # Like JobQueue, a job id that already exists is refused.
+        job_id = kwargs.get("_job_id")
+        if self.dedupe and job_id and any(job[2].get("_job_id") == job_id for job in self.jobs):
+            raise social_module.DuplicateJobError(f"Job {job_id} already exists")
         self.jobs.append((function_name, args, kwargs))
         return f"job-{len(self.jobs)}"
 
@@ -51,6 +57,7 @@ class FakeRepo:
     def __init__(self):
         self.accounts = {}
         self.posts = {}
+        self.keys = {}
         self.states = {}
         self.metrics = []
         self.hook_rows = []
@@ -147,9 +154,11 @@ class FakeRepo:
         self.posts[post_id] = record
         return dict(record)
 
-    async def create_post_once(self, db, *, post_id, duplicate_window, **fields):
+    async def create_post_once(self, db, *, post_id, duplicate_window, keyed=False, **fields):
         if post_id in self.posts:
             return dict(self.posts[post_id]), False
+        if post_id in self.keys:
+            return dict(self.posts[self.keys[post_id]]), False
         if duplicate_window is not None:
             for post in reversed(list(self.posts.values())):
                 if (
@@ -160,6 +169,8 @@ class FakeRepo:
                     and post["scheduled_for"] == fields["scheduled_for"]
                     and post["status"] in {"scheduled", "queued", "publishing", "published"}
                 ):
+                    if keyed:
+                        self.keys[post_id] = post["id"]
                     return dict(post), False
         post = await self.create_post(db, **fields)
         # Keep the caller's id so a replay finds it.
@@ -170,6 +181,9 @@ class FakeRepo:
 
     async def get_post(self, db, post_id):
         return dict(self.posts[post_id]) if post_id in self.posts else None
+
+    async def get_post_for_key(self, db, key_id):
+        return await self.get_post(db, self.keys.get(key_id, key_id))
 
     async def get_user_post(self, db, user_id, post_id):
         post = await self.get_post(db, post_id)
@@ -765,6 +779,7 @@ async def test_create_post_queues_immediately_and_snapshots_clip(service):
 
 @pytest.mark.asyncio
 async def test_repeated_idempotency_key_returns_the_same_post(service):
+    service.queue_adapter.dedupe = True
     account = await _connect(service)
     args = dict(task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
                 title="t", caption="c", hashtags=None, privacy_level="private",
@@ -790,6 +805,7 @@ async def test_idempotency_key_reused_for_another_clip_is_a_conflict(service):
 
 @pytest.mark.asyncio
 async def test_identical_post_moments_later_returns_the_first(service):
+    service.queue_adapter.dedupe = True
     account = await _connect(service)
     args = dict(task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
                 title="t", caption="c", hashtags=None, privacy_level="private", scheduled_for=None)

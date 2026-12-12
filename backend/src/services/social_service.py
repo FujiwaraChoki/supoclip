@@ -625,9 +625,9 @@ class SocialService:
                 raise SocialValidationError("Invalid idempotency key")
             # The key picks the row id, so a replay finds its post by primary key.
             post_id = str(uuid5(NAMESPACE_URL, f"supoclip:social-post:{user_id}:{idempotency_key}"))
-            replay = await self.repo.get_post(self.db, post_id)
+            replay = await self.repo.get_post_for_key(self.db, post_id)
             if replay is not None:
-                return self._idempotent_replay(replay, user_id, clip_id, social_account_id)
+                return await self._replay(replay, user_id, clip_id, social_account_id)
 
         task = await self.task_repo.get_task_by_id(self.db, task_id)
         task_allowed = (
@@ -710,6 +710,7 @@ class SocialService:
             self.db,
             post_id=post_id,
             duplicate_window=None if repost else DUPLICATE_POST_WINDOW,
+            keyed=idempotency_key is not None,
             user_id=user_id,
             task_id=task_id,
             clip_id=clip_id,
@@ -727,13 +728,12 @@ class SocialService:
             **_team_kw(team_id),
         )
         if not created:
-            if post["id"] == post_id:
-                return self._idempotent_replay(post, user_id, clip_id, social_account_id)
-            logger.info(
-                "Returned recent social post %s instead of a duplicate for clip %s",
-                post["id"], clip_id,
-            )
-            return post
+            if post["id"] != post_id:
+                logger.info(
+                    "Returned recent social post %s instead of a duplicate for clip %s",
+                    post["id"], clip_id,
+                )
+            return await self._replay(post, user_id, clip_id, social_account_id)
         if status == "queued":
             await self._enqueue_or_fail(post["id"], int(post.get("attempts") or 0))
             post = await self.repo.get_post(self.db, post["id"]) or post
@@ -742,16 +742,28 @@ class SocialService:
         )
         return post
 
-    @staticmethod
-    def _idempotent_replay(
-        post: Dict[str, Any], user_id: str, clip_id: str, social_account_id: str
+    async def _replay(
+        self, post: Dict[str, Any], user_id: str, clip_id: str, social_account_id: str
     ) -> Dict[str, Any]:
+        """Return the post an earlier request made for this one.
+
+        A post still ``queued`` may have lost its job: the request that made it
+        can be cut off between the commit and the enqueue. Enqueueing it again
+        is safe, because the job id is fixed per (post, attempt) and an
+        existing job absorbs the duplicate.
+        """
         if (
             post.get("user_id") != user_id
             or post.get("clip_id") != clip_id
             or post.get("social_account_id") != social_account_id
         ):
             raise SocialConflict("This idempotency key was already used for a different post.")
+        if post.get("status") == "queued":
+            try:
+                await self._enqueue_publish(post["id"], int(post.get("attempts") or 0))
+            except Exception:  # noqa: BLE001
+                # The post stays queued; the next replay tries again.
+                logger.exception("Could not re-enqueue social post %s on replay", post["id"])
         return post
 
     async def _enqueue_publish(

@@ -678,6 +678,85 @@ async def test_intentional_repost_creates_a_second_post_with_real_repository(
 
 
 @pytest.mark.asyncio
+async def test_a_second_key_answered_with_a_recent_post_keeps_that_post_after_the_window(
+    social_setup, client, db_session, auth_headers,
+):
+    # Two publish sheets (two keys) for the same clip and account, moments apart:
+    # the second gets the first post back. Replaying the second key later, when
+    # the duplicate window is over, must still return that post.
+    _provider, payload = social_setup
+    first = await client.post(
+        "/social/posts", headers={**auth_headers, "Idempotency-Key": "sheet-a:acc"}, json=payload,
+    )
+    second = await client.post(
+        "/social/posts", headers={**auth_headers, "Idempotency-Key": "sheet-b:acc"}, json=payload,
+    )
+    assert first.status_code == second.status_code == 200, (first.text, second.text)
+    post_id = first.json()["post"]["id"]
+    assert second.json()["post"]["id"] == post_id
+    await db_session.execute(
+        text("UPDATE social_posts SET created_at = NOW() - INTERVAL '1 hour' WHERE id = :id"),
+        {"id": post_id},
+    )
+    await db_session.commit()
+
+    replay = await client.post(
+        "/social/posts", headers={**auth_headers, "Idempotency-Key": "sheet-b:acc"}, json=payload,
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["post"]["id"] == post_id
+    assert await _post_count(db_session, payload["clip_id"]) == 1
+
+
+class _DedupQueue:
+    """Like JobQueue: a job id that already exists is refused."""
+
+    def __init__(self, interrupt_first: bool = False):
+        self.jobs: list[str] = []
+        self._interrupt = interrupt_first
+
+    async def enqueue_job(self, function_name, *args, **kwargs):
+        if self._interrupt:
+            self._interrupt = False
+            # The request is cut off after the post's commit, before its job exists.
+            raise asyncio.CancelledError()
+        job_id = kwargs["_job_id"]
+        if job_id in self.jobs:
+            raise social_service.DuplicateJobError(f"Job {job_id} already exists")
+        self.jobs.append(job_id)
+        return job_id
+
+
+@pytest.mark.asyncio
+async def test_replaying_a_request_cut_off_before_its_enqueue_queues_the_post_once(
+    social_setup, db_session,
+):
+    _provider, payload = social_setup
+    queue = _DedupQueue(interrupt_first=True)
+    service = SocialService(db_session, queue_adapter=queue)
+    args = dict(
+        task_id=payload["task_id"], clip_id=payload["clip_id"],
+        social_account_id=payload["social_account_id"], title="t", caption="c", hashtags=None,
+        privacy_level="private", scheduled_for=None, idempotency_key="sheet-c:acc",
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await service.create_post("user-1", **args)
+    stranded = (await db_session.execute(
+        text("SELECT id, status FROM social_posts WHERE clip_id = :clip_id"), {"clip_id": payload["clip_id"]},
+    )).one()
+    assert stranded.status == "queued"
+    assert queue.jobs == []
+
+    replayed = await service.create_post("user-1", **args)
+    assert replayed["id"] == stranded.id
+    assert queue.jobs == [f"social:{stranded.id}:0"]
+    # Another replay, or the original job still being there, adds nothing.
+    await service.create_post("user-1", **args)
+    assert queue.jobs == [f"social:{stranded.id}:0"]
+    assert await _post_count(db_session, payload["clip_id"]) == 1
+
+
+@pytest.mark.asyncio
 async def test_settings_keep_scheduled_clip_and_claim_uses_new_render(
     social_setup, client, db_session, auth_headers, tmp_path,
 ):
