@@ -37,6 +37,7 @@ from .youtube_proxy import (
     YouTubeDownloadError,
     YouTubeGeoRestrictedError,
     _exception_chain,
+    is_age_restricted_error,
     is_geo_restricted_error,
     YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
     capped_height,
@@ -1198,25 +1199,42 @@ LIVE_PART_UNAVAILABLE = (
 LIVE_PART_DOWNLOAD_FAILED = (
     "We couldn't download that part of the live stream right now. Please try again in a few minutes."
 )
-_PROXY_FAILURE_MARKERS = ("proxy", "tunnel connection failed")
-_GONE_SEGMENT_MARKERS = ("http error 403", "http error 404", "http error 410")
+LIVE_VIDEO_UNAVAILABLE = (
+    "This YouTube video is private or no longer available, so it can't be clipped."
+)
+_UNAVAILABLE_VIDEO_MARKERS = (
+    "private video", "video unavailable", "has been removed", "this video is unavailable",
+    "members-only", "join this channel",
+)
 
 
 def _live_part_is_gone(exc: BaseException) -> bool:
-    """True when the stream no longer serves the part, not when the way to it failed.
+    """True when the stream's DVR no longer serves the part.
 
-    A proxy refusing the connection (407, 403 on the tunnel) is a transport
-    failure, so it is never read as a part the DVR dropped.
+    Only the DVR download says so (``LiveDvrUnavailable``, or a stream with no
+    sliceable part). An HTTP 403/404/410 while reading the video's metadata is
+    about the video or the connection, never about how far it rewinds.
     """
-    chain = list(_exception_chain(exc))
-    if any(isinstance(error, (LiveDvrUnavailable, PartialDownloadUnavailable)) for error in chain):
-        return True
-    messages = [str(error).lower() for error in chain]
-    if any(marker in message for message in messages for marker in _PROXY_FAILURE_MARKERS):
-        return False
     return any(
-        getattr(error, "status", None) in (403, 404, 410) for error in chain
-    ) or any(marker in message for message in messages for marker in _GONE_SEGMENT_MARKERS)
+        isinstance(error, (LiveDvrUnavailable, PartialDownloadUnavailable))
+        for error in _exception_chain(exc)
+    )
+
+
+def _live_part_failure(exc: BaseException) -> YouTubeDownloadError:
+    """The error to show for a live part that could not be downloaded."""
+    if _live_part_is_gone(exc):
+        return YouTubeDownloadError(LIVE_PART_UNAVAILABLE)
+    if is_geo_restricted_error(exc):
+        return YouTubeGeoRestrictedError()
+    if is_age_restricted_error(exc):
+        return YouTubeAgeRestrictedError()
+    messages = [str(error).lower() for error in _exception_chain(exc)]
+    if any(marker in message for message in messages for marker in _UNAVAILABLE_VIDEO_MARKERS):
+        return YouTubeDownloadError(LIVE_VIDEO_UNAVAILABLE)
+    # Proxy, network, bot checks and other failures on the way to the video:
+    # the part may well be there, so the person is not told to pick another one.
+    return YouTubeDownloadError(LIVE_PART_DOWNLOAD_FAILED)
 
 
 def _download_live_range_audio(
@@ -1242,13 +1260,12 @@ def _download_live_range_audio(
     except (YouTubeGeoRestrictedError, YouTubeAgeRestrictedError):
         raise
     except Exception as exc:
-        if _live_part_is_gone(exc):
-            logger.warning("Live audio part unavailable for %s: %s", video_id, public_download_error(exc))
-            raise YouTubeDownloadError(LIVE_PART_UNAVAILABLE) from exc
-        # Proxy, network and other failures on the way to the DVR: the part
-        # may well be there, so the person is not told to pick another one.
-        logger.warning("Live audio part download failed for %s: %s", video_id, public_download_error(exc))
-        raise YouTubeDownloadError(LIVE_PART_DOWNLOAD_FAILED) from exc
+        failure = _live_part_failure(exc)
+        logger.warning(
+            "Live audio part failed for %s (%s): %s",
+            video_id, type(failure).__name__, public_download_error(exc),
+        )
+        raise failure from exc
     try:
         if (media_start > source_range.start + COVERAGE_TOLERANCE_SECONDS
                 or media_end < source_range.end - 5.0):

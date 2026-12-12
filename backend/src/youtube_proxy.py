@@ -1565,10 +1565,58 @@ def _download_dvr_format(
         raise LiveDvrUnavailable(
             "This stream doesn't let viewers rewind that far, so that part can't be clipped"
         )
-    path = native_download_format(
-        options, url, video_id, dict(fmt, protocol="http_dash_segments"), stem, fragments,
-    )
+    try:
+        path = native_download_format(
+            options, url, video_id, dict(fmt, protocol="http_dash_segments"), stem, fragments,
+        )
+    except (DownloadBudgetExceeded, DownloadDeadlineExceeded):
+        raise
+    except Exception as exc:
+        duration = float(fmt["target_duration"])
+        first = int(round(media_start / duration))
+        last = max(first, int(round(media_end / duration)) - 1)
+        if _dvr_segment_gone(exc) or _dvr_part_dropped(fmt, options, (first, last)):
+            # The window moved past the part while it was downloading.
+            raise LiveDvrUnavailable(
+                "This stream doesn't let viewers rewind that far, so that part can't be clipped"
+            ) from exc
+        raise
     return _remux_dvr_download(path), media_start, media_end
+
+
+def _dvr_part_dropped(fmt: dict, options: dict, sequences: tuple[int, ...]) -> bool:
+    """After a failed DVR download, ask the stream again whether it still has the part.
+
+    yt-dlp's fragment downloader can lose the HTTP status of the segment that
+    failed, so the same probe as before the download decides. A probe that
+    fails itself (proxy, network, deadline) proves nothing about the stream.
+    """
+    for sequence in dict.fromkeys(sequences):
+        try:
+            if not _dvr_segment_available(fmt, options, sequence):
+                return True
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+_PROXY_REFUSAL_MARKERS = ("proxy", "tunnel connection failed")
+
+
+def _dvr_segment_gone(exc: BaseException) -> bool:
+    """A DVR segment answered 403/404/410: the same rule as ``_dvr_segment_available``.
+
+    A proxy refusing the tunnel (also a 403) is transport, not the stream.
+    """
+    chain = list(_exception_chain(exc))
+    messages = [str(error).lower() for error in chain]
+    if any(marker in message for message in messages for marker in _PROXY_REFUSAL_MARKERS):
+        return False
+    return any(getattr(error, "status", None) in (403, 404, 410) for error in chain) or any(
+        marker in message
+        for message in messages
+        for marker in ("http error 403", "http error 404", "http error 410")
+    )
 
 
 def _live_info(url: str, options: dict) -> dict:

@@ -258,8 +258,6 @@ def test_live_part_the_dvr_no_longer_keeps_still_says_rewind(tmp_path, live_serv
 @pytest.mark.parametrize("error", [
     LiveDvrUnavailable("This stream doesn't let viewers rewind that far, so that part can't be clipped"),
     youtube_proxy.PartialDownloadUnavailable("Live audio and video segments do not overlap"),
-    RuntimeError("ERROR: unable to download video data: HTTP Error 404: Not Found"),
-    RuntimeError("ERROR: unable to download video data: HTTP Error 410: Gone"),
 ])
 def test_live_part_range_errors_keep_the_rewind_message(tmp_path, monkeypatch, error):
     from src import youtube_source
@@ -287,3 +285,135 @@ def test_live_part_geo_restriction_keeps_its_own_message(tmp_path, monkeypatch):
         youtube_source.download_range_audio(
             "https://www.youtube.com/watch?v=livevideo1", "livevideo1", _live_range(), tmp_path / "analysis.m4a",
         )
+
+
+@pytest.fixture
+def closing_window_server(tmp_path):
+    """A DVR whose window moves on mid-download: segments from 2 on answer ``status``."""
+    segments = _segments(tmp_path)
+    state = {"status": 410}
+    requested: list[int] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            return None
+
+        def _sequence(self):
+            values = parse_qs(urlparse(self.path).query).get("sq")
+            return int(values[0]) if values else None
+
+        def do_HEAD(self):
+            sequence = self._sequence()
+            self.send_response(state["status"] if sequence is not None and sequence >= 2 else 200)
+            if sequence is None:
+                self.send_header("X-Head-Seqnum", str(len(segments) - 1))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self):
+            sequence = self._sequence()
+            requested.append(sequence)
+            if sequence is None or sequence >= 2:
+                self.send_response(state["status"])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            body = segments[sequence]
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mp4")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}/videoplayback?itag=140", state, requested
+    server.shutdown()
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_dvr_segments_dropped_mid_download_get_the_rewind_message(
+    tmp_path, closing_window_server, no_proxy, monkeypatch, status,
+):
+    from src import youtube_source
+
+    url, state, requested = closing_window_server
+    state["status"] = status
+    dvr = {"url": url, "target_duration": SEGMENT_SECONDS, "ext": "m4a", "acodec": "mp4a.40.2", "vcodec": "none",
+           "format_id": "140", "protocol": "http_dash_segments_generator", "abr": 128}
+    monkeypatch.setattr(youtube_proxy, "extract_video_info", lambda *_a: {"live_status": "is_live", "formats": [dvr]})
+    with pytest.raises(youtube_proxy.YouTubeDownloadError) as caught:
+        youtube_source.download_range_audio(
+            "https://www.youtube.com/watch?v=livevideo1", "livevideo1", _live_range(), tmp_path / "analysis.m4a",
+        )
+    assert str(caught.value) == youtube_source.LIVE_PART_UNAVAILABLE
+    assert 2 in requested
+
+
+def test_dvr_segment_server_error_mid_download_is_not_a_rewind_limit(
+    tmp_path, closing_window_server, no_proxy, monkeypatch,
+):
+    from src import youtube_source
+
+    url, state, requested = closing_window_server
+    state["status"] = 503
+    dvr = {"url": url, "target_duration": SEGMENT_SECONDS, "ext": "m4a", "acodec": "mp4a.40.2", "vcodec": "none",
+           "format_id": "140", "protocol": "http_dash_segments_generator", "abr": 128}
+    monkeypatch.setattr(youtube_proxy, "extract_video_info", lambda *_a: {"live_status": "is_live", "formats": [dvr]})
+    with pytest.raises(youtube_proxy.YouTubeDownloadError) as caught:
+        youtube_source.download_range_audio(
+            "https://www.youtube.com/watch?v=livevideo1", "livevideo1", _live_range(), tmp_path / "analysis.m4a",
+        )
+    assert str(caught.value) == youtube_source.LIVE_PART_DOWNLOAD_FAILED
+    assert 2 in requested
+
+
+def _metadata_error(message: str):
+    from yt_dlp.utils import DownloadError
+
+    return DownloadError(f"ERROR: [youtube] livevideo1: {message}")
+
+
+@pytest.mark.parametrize("message", [
+    "Unable to download API page: HTTP Error 403: Forbidden",
+    "Unable to download webpage: HTTP Error 404: Not Found",
+    "Unable to download webpage: HTTP Error 410: Gone",
+])
+def test_metadata_http_errors_are_not_called_a_rewind_limit(tmp_path, no_proxy, monkeypatch, message):
+    from src import youtube_source
+
+    def extract(*_a):
+        raise _metadata_error(message)
+
+    monkeypatch.setattr(youtube_proxy, "extract_video_info", extract)
+    with pytest.raises(youtube_proxy.YouTubeDownloadError) as caught:
+        youtube_source.download_range_audio(
+            "https://www.youtube.com/watch?v=livevideo1", "livevideo1", _live_range(), tmp_path / "analysis.m4a",
+        )
+    assert str(caught.value) == youtube_source.LIVE_PART_DOWNLOAD_FAILED
+    assert "rewind" not in str(caught.value)
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("Private video. Sign in if you've been granted access to this video", "LIVE_VIDEO_UNAVAILABLE"),
+    ("Video unavailable. This video has been removed by the uploader", "LIVE_VIDEO_UNAVAILABLE"),
+    ("The uploader has not made this video available in your country", youtube_proxy.YouTubeGeoRestrictedError),
+    ("Sign in to confirm your age. This video may be inappropriate for some users.", youtube_proxy.YouTubeAgeRestrictedError),
+])
+def test_metadata_failures_keep_their_own_meaning(tmp_path, no_proxy, monkeypatch, message, expected):
+    from src import youtube_source
+
+    def extract(*_a):
+        raise _metadata_error(message)
+
+    monkeypatch.setattr(youtube_proxy, "extract_video_info", extract)
+    with pytest.raises(youtube_proxy.YouTubeDownloadError) as caught:
+        youtube_source.download_range_audio(
+            "https://www.youtube.com/watch?v=livevideo1", "livevideo1", _live_range(), tmp_path / "analysis.m4a",
+        )
+    if isinstance(expected, str):
+        assert str(caught.value) == getattr(youtube_source, expected)
+    else:
+        assert isinstance(caught.value, expected)
+    assert "rewind" not in str(caught.value)
