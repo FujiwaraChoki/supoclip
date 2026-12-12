@@ -72,14 +72,22 @@ describe("settings plan section", () => {
       return Response.json({ ok: true });
     });
     vi.stubGlobal("fetch", request);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    try {
-      render(<SettingsPage />);
-      fireEvent.click(await screen.findByRole("button", { name: "Manage Billing" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Cancel subscription" }));
-      await waitFor(() => expect(request).toHaveBeenCalledWith("/api/billing/cancel", { method: "POST" }));
-      expect(confirm).toHaveBeenCalledOnce();
-    } finally { confirm.mockRestore(); }
+    render(<SettingsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Billing" }));
+    await screen.findByText("Billing transfer is being verified.");
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel subscription" }));
+    // A held transfer has no offer: feedback, then confirmation.
+    expect(await screen.findByText("Step 1 of 2")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: /Why are you cancelling/ }), { target: { value: "Moving to a team plan" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Step 2 of 2")).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalledWith("/api/billing/cancel", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel subscription" }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("/api/billing/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "Moving to a team plan" }),
+    }));
   });
   beforeEach(() => {
     useSocialAccessMock.mockReturnValue(false);

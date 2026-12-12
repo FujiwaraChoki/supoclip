@@ -12,6 +12,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-11
 
+- **New:** Cancelling in Settings takes three short steps: tell us why you’re leaving, review one offer that fits your plan (yearly savings or Creator) when there is one, then confirm with a summary of how long your paid access lasts. Your answer stays in place if you go back, close the window or a request fails. ([#685](https://github.com/FujiwaraChoki/supoclip/pull/685))
 - **Fixed:** Settings lets you retry when preferences fail to load and shows the controls once your saved values are available. ([#683](https://github.com/FujiwaraChoki/supoclip/pull/683))
 - **Fixed:** Applying project settings keeps existing highlights and scheduled posts intact, even when a render fails. Caption and effects edits also keep the full clip when only part of the YouTube source is cached. ([#681](https://github.com/FujiwaraChoki/supoclip/pull/681))
 - **Improved:** YouTube projects skip unrelated cached footage and fetch separate video sections two at a time. ([#678](https://github.com/FujiwaraChoki/supoclip/pull/678))

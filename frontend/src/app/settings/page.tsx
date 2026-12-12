@@ -43,6 +43,8 @@ import {
 } from "@/lib/queries/settings-preferences";
 import { startUpgrade } from "@/lib/start-upgrade";
 import { CreatorCodeField } from "@/components/billing/creator-code-field";
+import { CancelSubscriptionDialog } from "@/components/billing/cancel-subscription-dialog";
+import { pickCancellationOffer } from "@/lib/cancellation-feedback";
 import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
 import { toast } from "sonner";
 import { track } from "@/lib/datafast";
@@ -234,22 +236,7 @@ export default function SettingsPage() {
     }
   };
 
-  const cancelTransferRenewal = async () => {
-    if (!window.confirm(t("plan.transferCancelConfirm"))) return;
-    setIsBillingActionLoading(true);
-    try {
-      const response = await fetch("/api/billing/cancel", { method: "POST" });
-      const data: { error?: string } = await response.json();
-      if (!response.ok) throw new Error(data.error || t("plan.actionFailed"));
-      setCanCancelTransfer(false);
-      setError(null);
-      toast.success(t("plan.transferCancelSuccess"));
-    } catch (billingError) {
-      setError(billingError instanceof Error ? billingError.message : t("plan.actionFailed"));
-    } finally {
-      setIsBillingActionLoading(false);
-    }
-  };
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   const savePreferences = useMutation({
     mutationFn: async (preferences: UserPreferences) => {
@@ -328,6 +315,21 @@ export default function SettingsPage() {
     billingSummary?.subscription_provider === "stripe" &&
     billingSummary.billing_interval === "month" &&
     !billingSummary.cancel_at;
+
+  const offer = pickCancellationOffer({
+    eligible: billingSummary?.subscription_provider === "stripe" &&
+      billingSummary.subscription_status === "active" && !billingSummary.cancel_at &&
+      !isTeamWorkspace && !paymentNeedsUpdate && !canCancelTransfer,
+    currentPlan: currentPaidPlan,
+    nextPlan: upgradeState?.nextPlan,
+    interval: billingSummary?.billing_interval,
+    usagePct,
+  });
+  // The summary's period end is the paid period only for active monthly plans;
+  // yearly plans report the current month of minutes there.
+  const accessUntil = billingSummary?.subscription_status === "active" && billingSummary.billing_interval === "month"
+    ? billingSummary.period_end ?? null
+    : null;
 
   return (
     <main className={cn("mx-auto w-full max-w-3xl px-4 pt-8 sm:px-8 md:pt-10", showSaveBar ? "pb-32" : "pb-16")}>
@@ -582,6 +584,12 @@ export default function SettingsPage() {
                         {isBillingActionLoading ? t("plan.loading") : t("plan.manage")}
                       </Button>
                     )}
+                    {billingSummary.subscription_provider === "stripe" && !billingSummary.cancel_at &&
+                      !canCancelTransfer && ["active", "trialing", "past_due"].includes(billingSummary.subscription_status) && (
+                      <Button type="button" variant="ghost" disabled={isBillingActionLoading} onClick={() => setCancelOpen(true)}>
+                        {t("plan.transferCancel")}
+                      </Button>
+                    )}
                   </div>
                 )
               ) : paymentNeedsUpdate ? null : (
@@ -724,6 +732,24 @@ export default function SettingsPage() {
           </div>
         </Section>
 
+        {billingSummary && (
+          <CancelSubscriptionDialog
+            open={cancelOpen}
+            onOpenChange={setCancelOpen}
+            plan={billingSummary.plan}
+            accessUntil={accessUntil}
+            billingInterval={billingSummary.subscription_status === "active" ? billingSummary.billing_interval : undefined}
+            offer={offer}
+            onReviewOffer={handlePlanChange}
+            busy={isBillingActionLoading}
+            onCancelled={() => {
+              setCanCancelTransfer(false);
+              setError(null);
+              void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
+            }}
+          />
+        )}
+
         <DeleteAccountSection
           email={session.user.email}
           hasAppStoreSubscription={
@@ -737,7 +763,7 @@ export default function SettingsPage() {
             <AlertCircle className="h-4 w-4 text-red-500" />
             <AlertDescription className="text-sm text-red-700 dark:text-red-300">
               {error}
-              {canCancelTransfer && <Button type="button" variant="outline" className="ml-3" disabled={isBillingActionLoading} onClick={cancelTransferRenewal}>{t("plan.transferCancel")}</Button>}
+              {canCancelTransfer && <Button type="button" variant="outline" className="ml-3" disabled={isBillingActionLoading} onClick={() => setCancelOpen(true)}>{t("plan.transferCancel")}</Button>}
             </AlertDescription>
           </Alert>
         )}
