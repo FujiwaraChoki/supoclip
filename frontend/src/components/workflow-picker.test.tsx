@@ -130,7 +130,7 @@ describe("useWorkflowsInfo", () => {
     expect(result.current[1]?.enabled).toBe(true);
     expect(availableWorkflows(result.current[0])).toEqual(new Set(["series"]));
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledWith("/api/tasks/workflows", { cache: "no-store" });
+    expect(fetch).toHaveBeenCalledWith("/api/tasks/workflows", { cache: "no-cache" });
   });
 
   it("stays quiet while inactive and reads a failure as unavailable", async () => {

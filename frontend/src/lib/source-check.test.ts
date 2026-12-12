@@ -110,6 +110,21 @@ describe("rangeOfferForCheck", () => {
     expect(rangeOfferForCheck(check({ fits: true, duration_seconds: 3_600 }))).toBeNull();
     expect(rangeOfferForCheck(check({ fits: true, max_duration_seconds: null }))).toBeNull();
   });
+
+  it("carries the offer to clip the whole video in parts", () => {
+    const offer = rangeOfferForCheck(check({
+      duration_seconds: 28_800,
+      max_duration_seconds: 10_800,
+      parts_offer: { parts: 9, part_seconds: 3_600, minutes: 480, allowed: true },
+    }));
+    expect(offer?.partsOffer).toEqual({ parts: 9, partSeconds: 3_600, minutes: 480, allowed: true });
+  });
+
+  it("ignores a parts offer that makes no sense", () => {
+    const offer = rangeOfferForCheck(check({ parts_offer: { parts: 1, part_seconds: 3_600, minutes: 167, allowed: true } }));
+    expect(offer).not.toBeNull();
+    expect(offer).not.toHaveProperty("partsOffer");
+  });
 });
 
 describe("fetchSourceCheck", () => {

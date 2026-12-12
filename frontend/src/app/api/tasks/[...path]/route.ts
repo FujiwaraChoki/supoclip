@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { createProxyResponse, fetchBackend } from "@/server/backend-api";
+import { conditionalRequestHeaders, createProxyResponse, fetchBackend } from "@/server/backend-api";
 import { getServerSession } from "@/server/session";
 
 /** Editor media served from this origin (canvas pixels must stay readable). */
@@ -41,6 +41,7 @@ async function proxyTaskRequest(
       ...(request.headers.get("if-range")
         ? { "If-Range": request.headers.get("if-range") as string }
         : {}),
+      ...conditionalRequestHeaders(request),
     },
     body,
     cache: "no-store",

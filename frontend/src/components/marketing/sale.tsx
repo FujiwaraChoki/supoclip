@@ -54,7 +54,7 @@ function SaleLoop({ media, className }: { media: SaleMedia; className?: string }
     return <img src={media.poster} alt="" className={cn("block", className)} />;
   }
   return (
-    <video className={cn("block", className)} poster={media.poster} autoPlay muted loop playsInline preload="metadata" aria-hidden>
+    <video className={cn("block", className)} poster={media.poster} autoPlay muted loop playsInline preload="none" aria-hidden>
       <source src={media.webm} type="video/webm" />
       <source src={media.mp4} type="video/mp4" />
     </video>

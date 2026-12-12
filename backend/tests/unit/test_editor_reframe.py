@@ -390,7 +390,9 @@ def _prepare(monkeypatch, tmp_path, source: Path, output_format: str):
 
     @asynccontextmanager
     async def sessions():
-        yield SimpleNamespace(close=AsyncMock())
+        yield SimpleNamespace(
+            close=AsyncMock(), execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)),
+        )
 
     monkeypatch.setattr("src.database.AsyncSessionLocal", sessions)
     monkeypatch.setattr("src.services.task_service.TaskService", lambda _db: service)

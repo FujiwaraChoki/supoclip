@@ -10,7 +10,7 @@ export function isSocialPublishingEnabled(data: { enabled?: boolean } | null | u
 
 async function loadSocialAccess(): Promise<boolean> {
   try {
-    const response = await fetch("/api/social/providers", { cache: "no-store" });
+    const response = await fetch("/api/social/providers", { cache: "no-cache" });
     if (!response.ok) return false;
     return isSocialPublishingEnabled((await response.json()) as { enabled?: boolean });
   } catch {

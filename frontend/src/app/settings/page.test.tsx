@@ -72,14 +72,22 @@ describe("settings plan section", () => {
       return Response.json({ ok: true });
     });
     vi.stubGlobal("fetch", request);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    try {
-      render(<SettingsPage />);
-      fireEvent.click(await screen.findByRole("button", { name: "Manage Billing" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Cancel subscription" }));
-      await waitFor(() => expect(request).toHaveBeenCalledWith("/api/billing/cancel", { method: "POST" }));
-      expect(confirm).toHaveBeenCalledOnce();
-    } finally { confirm.mockRestore(); }
+    render(<SettingsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Billing" }));
+    await screen.findByText("Billing transfer is being verified.");
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel subscription" }));
+    // A held transfer has no offer: feedback, then confirmation.
+    expect(await screen.findByText("Step 1 of 2")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: /Why are you cancelling/ }), { target: { value: "Moving to a team plan" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Step 2 of 2")).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalledWith("/api/billing/cancel", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel subscription" }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("/api/billing/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "Moving to a team plan" }),
+    }));
   });
   beforeEach(() => {
     useSocialAccessMock.mockReturnValue(false);
@@ -92,6 +100,40 @@ describe("settings plan section", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each(["http", "network"])("waits for a successful retry after a %s failure", async (failure) => {
+    let available = false;
+    let finishRetry!: () => void;
+    const retryPending = new Promise<void>((resolve) => { finishRetry = resolve; });
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("/api/preferences")) return Response.json({ fonts: [] });
+      if (init?.method === "PATCH") return Response.json(preferences);
+      if (!available) {
+        if (failure === "network") throw new TypeError("Offline");
+        return Response.json({}, { status: 503 });
+      }
+      await retryPending;
+      return Response.json({ ...preferences, fontSize: 32, notifyOnCompletion: false });
+    });
+    vi.stubGlobal("fetch", request);
+    render(<SettingsPage />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByLabelText(/Completion emails/)).not.toBeInTheDocument();
+    available = true;
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled());
+    expect(retry).toBeInTheDocument();
+    finishRetry();
+    const toggle = await screen.findByRole("switch", { name: /Completion emails/ });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    fireEvent.click(await screen.findByRole("button", { name: "Save Preferences" }));
+    await waitFor(() => {
+      const patch = request.mock.calls.find(([, init]) => init?.method === "PATCH");
+      expect(patch?.[0]).toBe("/api/preferences");
+      expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ ...preferences, fontSize: 32 });
+    });
   });
 
   it("shows plan cards for a free account", async () => {

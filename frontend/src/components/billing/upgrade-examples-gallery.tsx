@@ -108,6 +108,7 @@ function GalleryVideoCard({
         <img
           src={clip.posterUrl}
           alt={decorative ? "" : clip.title}
+          loading="lazy"
           decoding="async"
           className="size-full object-cover"
         />
@@ -120,7 +121,7 @@ function GalleryVideoCard({
           muted
           loop
           playsInline
-          preload="metadata"
+          preload={decorative ? "none" : "metadata"}
           aria-hidden="true"
           className="size-full object-cover"
         />

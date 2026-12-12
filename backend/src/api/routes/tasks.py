@@ -4,7 +4,7 @@ Task API routes using refactored architecture.
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from ...media_storage import MediaStorage, STORAGE_ERRORS, is_s3, media_work
 from sqlalchemy.exc import TimeoutError as PoolTimeout
@@ -72,8 +72,18 @@ from ...source_identity import (
     source_key_for_url,
 )
 from ...workers.job_queue import JobQueue
+from ..http_cache import json_response_with_etag
 from ..pool_timeout import pool_busy
 from ...workers.progress import ProgressTracker
+from ..clip_thumbnails import (
+    ClipThumbnailGenerationError,
+    ClipThumbnailNotFoundError,
+    clip_thumbnail_url,
+    etag_matches as _thumb_etag_matches,
+    normalize_thumbnail_width,
+    resolve_or_generate_clip_thumbnail,
+    thumbnail_etag,
+)
 from ...config import get_config
 from ...youtube_utils import async_get_youtube_video_info, canonical_youtube_url, has_verified_duration
 from ...youtube_proxy import YouTubeAgeRestrictedError, YouTubeGeoRestrictedError
@@ -122,11 +132,18 @@ from ...source_range import (
     workflow_supports_range,
 )
 from dataclasses import dataclass, replace as dataclass_replace
-from ...feature_flags import LIVE_CLIPPING
+from ...feature_flags import LIVE_CLIPPING, WHOLE_VIDEO_PARTS
 from ...live_source import (
     LiveSourceError, LiveStream, LiveWindow, live_channel_url, measure_recording_edge, resolve_live_stream, window_for,
 )
-from ...live_sessions import LivePart, find_active_session, live_clipping_allowed, part_options, start_session
+from ...live_sessions import (
+    LivePart, find_active_session, live_clipping_allowed, part_options, session_parts, start_recording_session,
+    start_session,
+)
+from ...recording_parts import (
+    KIND_RECORDING, MAX_PARTS, PARTS_ALL, RECORDING_PLATFORMS, RecordingPart, part_length, plan_recording,
+    recording_offer,
+)
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -900,6 +917,12 @@ def _build_public_task(task: Dict[str, Any], share_token: str) -> Dict[str, Any]
         public_clip["video_url"] = (
             f"/tasks/shared/{share_token}/clips/{clip['id']}/file"
         )
+        public_clip["thumbnail_url"] = clip_thumbnail_url(
+            str(task.get("id") or ""),
+            str(clip["id"]),
+            clip.get("filename"),
+            share_token=share_token,
+        )
         public_task["clips"].append(public_clip)
     return public_task
 
@@ -938,16 +961,20 @@ async def list_tasks(
             else 0 < limit == len(tasks)
         )
 
-        return {
-            "tasks": tasks,
-            "total": len(tasks),
-            "team_id": auth_ctx.team_id,
-            "total_count": total_count,
-            "limit": limit,
-            "offset": offset,
-            "has_more": has_more,
-            "next_offset": offset + len(tasks) if has_more and tasks else None,
-        }
+        return json_response_with_etag(
+            request,
+            {
+                "tasks": tasks,
+                "total": len(tasks),
+                "team_id": auth_ctx.team_id,
+                "total_count": total_count,
+                "limit": limit,
+                "offset": offset,
+                "has_more": has_more,
+                "next_offset": offset + len(tasks) if has_more and tasks else None,
+            },
+            cache_control="private, no-cache",
+        )
 
     except Exception as e:
         logger.error(f"Error retrieving user tasks: {e}")
@@ -1025,6 +1052,214 @@ async def _bind_existing_task(db, user_id, idempotency, response):
     return await _replay_task(db, user_id, idempotency) or response
 
 
+class _BodyRequest:
+    """The caller's request with another JSON body (and its own idempotency key), for ``_create_task``."""
+
+    def __init__(self, request: Request, body: Dict[str, Any], idempotency_key: Optional[str]):
+        headers = {str(key).lower(): value for key, value in request.headers.items()}
+        headers.pop("idempotency-key", None)
+        if idempotency_key:
+            headers["idempotency-key"] = idempotency_key
+        self.headers = headers
+        self.app = request.app
+        self._body = body
+
+    async def json(self) -> Dict[str, Any]:
+        return self._body
+
+
+WHOLE_VIDEO_REQUIRES_CREATOR_MESSAGE = (
+    "Clipping a whole long video in parts is part of the Creator plan. Pick a part of the video instead, "
+    "or upgrade to clip all of it."
+)
+
+
+async def _whole_video_enabled(db, request: Request, user_id: str) -> bool:
+    if db is None:
+        return False
+    try:
+        return await feature_enabled(db, WHOLE_VIDEO_PARTS, platform=client_platform(request), user_id=user_id)
+    except Exception:  # noqa: BLE001 - an unreadable flag keeps the option off
+        logger.warning("Could not read the whole_video_parts flag", exc_info=True)
+        return False
+
+
+def _recording_id(url: str, source_type: str) -> str:
+    """What identifies one video across links to it, for the one-session-per-video rule.
+
+    Prefixed so it never matches a live session's recording id (one active session per id).
+    """
+    if source_type == "youtube":
+        from ...youtube_utils import get_youtube_video_id
+
+        video_id = get_youtube_video_id(url)
+    else:
+        try:
+            _source, kind, platform_id = detect_stream_source(url)
+            video_id = f"{kind}:{platform_id}"
+        except ValueError:
+            video_id = None
+    return f"parts:{video_id or hashlib.sha256(url.encode()).hexdigest()[:64]}"[:100]
+
+
+async def _source_facts(request: Request, db, user_id: str, team_id: Optional[str], url: str,
+                        source_type: str, *, admit: bool) -> Dict[str, Any]:
+    """Title and length of a link, from a short-lived cache or a metadata preflight (nothing charged)."""
+    facts = await _cached_source_facts(url)
+    if facts is not None:
+        return facts
+    if admit:
+        await _admit_source_check(user_id)
+    try:
+        if source_type == "youtube":
+            metadata = await _preflight_youtube_source(url, None)
+        else:
+            metadata = await _preflight_stream_source(url, source_type, None)
+    except HTTPException as exc:
+        # A live video or a VOD still recording: offer the live stream when that's on.
+        await _offer_live_instead(request, db, user_id, team_id, url, exc)
+        raise
+    facts = {
+        "source_type": source_type,
+        "title": metadata.get("title"),
+        "duration_seconds": float(metadata["duration"]),
+    }
+    await _cache_source_facts(url, facts)
+    return facts
+
+
+def _whole_video_parts_info(session_id: str, planned, part_seconds: float, duration: float) -> Dict[str, Any]:
+    return {
+        "session_id": session_id,
+        "count": len(planned),
+        "part_seconds": int(part_seconds),
+        "minutes": int(math.ceil(duration / 60.0)),
+    }
+
+
+async def _create_whole_video(
+    request: Request, db: AsyncSession, attempt: SourceAttempt, data: Dict[str, Any], auth_ctx: AuthContext,
+) -> Dict[str, Any]:
+    """``source.parts = "all"``: clip a video over the plan's per-video limit whole, in parts.
+
+    Part 1 is created here through ``_create_task`` like any picked part, and a
+    recording session (live_sessions.py, ``kind = 'recording'``) lets the cron
+    add the other parts within a minute. The whole video's minutes are checked
+    up front so it doesn't stop halfway; each part is charged when it is created.
+    """
+    raw_source = dict(data["source"])
+    user_id, team_id = auth_ctx.user_id, auth_ctx.team_id
+    if any(raw_source.get(key) not in (None, False) for key in ("start_seconds", "end_seconds", "live")):
+        raise HTTPException(
+            status_code=422,
+            detail="Clip the whole video in parts, or pick one part of it (start_seconds/end_seconds), not both.",
+        )
+    if data.get("preview") is True:
+        raise HTTPException(status_code=422, detail="A free preview makes highlights from a whole video.")
+    if data.get("workflow") not in (None, "highlights") or data.get("instructions"):
+        raise HTTPException(status_code=422, detail=SourceRangeError(
+            "Clipping a whole video in parts works with highlights. Choose highlights, or pick one part."
+        ).to_detail())
+    if not await _whole_video_enabled(db, request, user_id):
+        raise HTTPException(status_code=403, detail={
+            "code": "WHOLE_VIDEO_NOT_AVAILABLE",
+            "message": "Clipping a whole long video in parts isn't available on your account yet. Pick a part instead.",
+        })
+    allowed, summary = await live_clipping_allowed(db, user_id, team_id)
+    if not allowed:
+        raise HTTPException(status_code=403, detail={
+            "code": "WHOLE_VIDEO_REQUIRES_CREATOR",
+            "message": WHOLE_VIDEO_REQUIRES_CREATOR_MESSAGE,
+        })
+
+    url = raw_source["url"].strip()
+    try:
+        source_type = VideoService.determine_source_type(url)
+    except ValueError as exc:
+        raise _source_type_error(exc) from None
+    if source_type not in RECORDING_PLATFORMS:
+        raise HTTPException(
+            status_code=422,
+            detail="Clipping a whole video in parts works with YouTube, Twitch and Kick links. Pick a part of an upload.",
+        )
+    if source_type == "youtube":
+        url = canonical_youtube_url(url) or url
+    facts = await _source_facts(request, db, user_id, team_id, url, source_type, admit=False)
+    duration = float(facts["duration_seconds"])
+    title = raw_source.get("title") or facts.get("title")
+    limit = summary.get("max_youtube_duration_seconds")
+    body = {key: value for key, value in data.items() if key != "source"}
+    source = {key: value for key, value in raw_source.items() if key != "parts"}
+    source["url"] = url
+    idempotency_key = _request_idempotency_key(request)
+
+    if not limit or duration <= limit:
+        # The plan takes this video whole: an ordinary task.
+        return await _create_task(
+            _BodyRequest(request, {**body, "source": source}, idempotency_key), db, attempt, auth_ctx=auth_ctx,
+        )
+
+    config = get_config()
+    part_seconds = part_length(limit, config.whole_video_part_seconds)
+    planned = plan_recording(duration, part_seconds, config.live_follow_overlap_seconds)
+    if not planned or len(planned) > MAX_PARTS:
+        raise HTTPException(status_code=422, detail={
+            **video_too_long_detail(duration, limit, platform=source_type.title()),
+            "message": f"This video is too long to clip whole (at most {MAX_PARTS} parts). Pick a part of it.",
+        })
+
+    recording_id = _recording_id(url, source_type)
+    existing = await find_active_session(db, user_id, team_id, source_type, recording_id)
+    if existing is not None and getattr(existing, "kind", None) == KIND_RECORDING:
+        parts = [part for part in await session_parts(db, str(existing.id)) if part["task_id"]]
+        return {
+            "task_id": parts[0]["task_id"] if parts else None,
+            "parts": _whole_video_parts_info(str(existing.id), planned, part_seconds, duration),
+            "already_clipping": True,
+            "message": "Already clipping this video in parts",
+        }
+
+    # Every minute of the video up front: a whole video that runs out halfway helps nobody.
+    billing_service = BillingService(db)
+    try:
+        if team_id:
+            await billing_service.assert_can_create_task(user_id, duration, team_id=team_id)
+        else:
+            await billing_service.assert_can_create_task(user_id, duration)
+    except BillingLimitExceeded as exc:
+        raise HTTPException(status_code=402, detail={
+            "code": "SUBSCRIPTION_REQUIRED",
+            "message": exc.summary.get("reason") or "Choose a paid plan to process videos.",
+            "billing": jsonable_encoder(exc.summary),
+        }) from None
+
+    first = planned[0]
+    first_source = {
+        **source,
+        "start_seconds": first.start,
+        "end_seconds": first.end,
+        **({"title": f"{title} · Part 1"} if title else {}),
+    }
+    response = await _create_task(
+        _BodyRequest(request, {**body, "source": first_source}, f"{idempotency_key}:part-1" if idempotency_key else None),
+        db, attempt, auth_ctx=auth_ctx,
+    )
+    session_id = await start_recording_session(
+        db, user_id=user_id, team_id=team_id, platform=source_type, url=url, recording_id=recording_id,
+        title=title, recording_seconds=duration, part_seconds=part_seconds, options=part_options(data),
+        first=first, first_task_id=response["task_id"],
+    )
+    capture_event("whole_video_parts_started", user_id, {
+        "task_id": response["task_id"],
+        "source_kind": source_kind(source_type, url),
+        "duration_minutes": int(math.ceil(duration / 60.0)),
+        "parts": len(planned),
+        "plan": summary.get("plan"),
+        "client": request_client(request),
+    })
+    return {**response, "parts": _whole_video_parts_info(session_id, planned, part_seconds, duration)}
+
+
 @router.post("/")
 async def create_task(request: Request, db: AsyncSession = Depends(get_db)):
     """
@@ -1044,8 +1279,13 @@ async def create_task(request: Request, db: AsyncSession = Depends(get_db)):
 async def _create_task(
     request: Request, db: AsyncSession, attempt: SourceAttempt, *,
     auth_ctx: Optional[AuthContext] = None, live_part: Optional[LivePart] = None,
+    recording_part: Optional[RecordingPart] = None,
 ):
-    """``auth_ctx`` and ``live_part`` are only passed by the live-session cron (live_sessions.py)."""
+    """``auth_ctx``, ``live_part`` and ``recording_part`` are only passed internally.
+
+    The live-session cron (live_sessions.py) passes them for the parts it adds;
+    ``_create_whole_video`` passes ``auth_ctx`` for a whole video's first part.
+    """
     data = await _read_json_object(request)
 
     raw_source = data.get("source")
@@ -1060,6 +1300,13 @@ async def _create_task(
     live_request = _parse_live_request(raw_source)
     if auth_ctx is None:
         auth_ctx = await _get_auth_context(request, db)
+    if raw_source.get("parts") is not None:
+        if raw_source.get("parts") != PARTS_ALL:
+            raise HTTPException(status_code=422, detail='source.parts must be "all"')
+        return await _create_whole_video(request, db, attempt, data, auth_ctx)
+    if recording_part is not None:
+        # A part of a whole video the cron is adding: the range comes from the session's plan.
+        requested_range = RequestedRange(float(recording_part.part.start), float(recording_part.part.end))
     user_id = auth_ctx.user_id
     team_id = auth_ctx.team_id
     attempt.note_user(user_id)
@@ -1307,6 +1554,10 @@ async def _create_task(
             source_range = dataclass_replace(source_range, live=True, fresh_after=live_capture.window.fresh_after)
             # A continuous part overlaps the previous one; only new stream is billed.
             duration_seconds = max(1.0, min(source_range.length, live_capture.window.billed_seconds))
+        if recording_part is not None and source_range is not None:
+            # Same for a whole video's parts: the overlap was billed with the previous part.
+            source_range = dataclass_replace(source_range, fresh_after=recording_part.part.fresh_after)
+            duration_seconds = max(1.0, min(source_range.length, recording_part.part.billed_seconds))
 
         try:
             check_source_duration(workflow_spec, duration_seconds)
@@ -1453,6 +1704,7 @@ async def _create_task(
                     "source_kind": source_kind(source_type, raw_source["url"]),
                     "source_duration_seconds": math.ceil(duration_seconds),
                     **({"source_range": True} if source_range else {}),
+                    **({"whole_video_part": recording_part.part.number} if recording_part is not None else {}),
                     **({"live": "part" if live_capture.part else ("follow" if live_capture.follow else "snapshot"),
                         "live_platform": live_capture.stream.platform} if live_capture is not None else {}),
                     "has_instructions": bool(workflow_spec.options.instructions),
@@ -1607,32 +1859,23 @@ async def check_source(request: Request, db: AsyncSession = Depends(get_db)):
     summary = await BillingService(db).get_usage_summary(user_id, team_id=team_id)
     limit = summary.get("max_youtube_duration_seconds")
 
-    facts = await _cached_source_facts(url)
-    if facts is None:
-        await _admit_source_check(user_id)
-        try:
-            if source_type == "youtube":
-                metadata = await _preflight_youtube_source(url, None)
-            else:
-                metadata = await _preflight_stream_source(url, source_type, None)
-        except HTTPException as exc:
-            # A live video or a VOD still recording: offer the live stream when that's on.
-            await _offer_live_instead(request, db, user_id, team_id, url, exc)
-            raise
-        facts = {
-            "source_type": source_type,
-            "title": metadata.get("title"),
-            "duration_seconds": float(metadata["duration"]),
-        }
-        await _cache_source_facts(url, facts)
-
+    facts = await _source_facts(request, db, user_id, team_id, url, source_type, admit=True)
     duration = float(facts["duration_seconds"])
-    return {
+    fits = not limit or duration <= limit
+    response = {
         **facts,
         "max_duration_seconds": limit,
-        "fits": not limit or duration <= limit,
+        "fits": fits,
         "min_range_seconds": MIN_SOURCE_RANGE_SECONDS,
     }
+    if not fits and await _whole_video_enabled(db, request, user_id):
+        # Creator can clip all of it in parts; other plans are told that Creator can.
+        config = get_config()
+        offer = recording_offer(duration, limit, config.whole_video_part_seconds, config.live_follow_overlap_seconds)
+        if offer is not None:
+            allowed, _summary = await live_clipping_allowed(db, user_id, team_id)
+            response["parts_offer"] = {**offer, "allowed": allowed}
+    return response
 
 
 @router.get("/billing/summary")
@@ -1660,7 +1903,8 @@ async def get_billing_summary(request: Request, db: AsyncSession = Depends(get_d
 async def get_workflows(request: Request, db: AsyncSession = Depends(get_db)):
     """What the authenticated user can make on this platform, with each workflow's limits."""
     user_id = await _get_user_id_from_headers(request, db)
-    return workflows_info(await allowed_workflows(db, user_id, platform=client_platform(request)))
+    payload = workflows_info(await allowed_workflows(db, user_id, platform=client_platform(request)))
+    return json_response_with_etag(request, payload, cache_control="private, no-cache")
 
 
 # Declared before "/{task_id}", which would otherwise capture "edit-styles" as a task id.
@@ -1674,7 +1918,7 @@ async def get_edit_styles(request: Request, db: AsyncSession = Depends(get_db)):
     user_id = await _get_user_id_from_headers(request, db)
     defaults = EditStyle().model_dump()
     defaults.pop("intensity")
-    return {
+    payload = {
         "enabled": await _dynamic_edits_enabled(db, request, user_id),
         "intensities": list(INTENSITIES),
         "defaults": defaults,
@@ -1685,10 +1929,13 @@ async def get_edit_styles(request: Request, db: AsyncSession = Depends(get_db)):
         "templates": list(LISTED_FX_CAPTION_TEMPLATES),
         "reactions_available": _reactions_available(),
     }
+    return json_response_with_etag(request, payload, cache_control="private, no-cache")
 
 
 @router.get("/shared/{share_token}")
-async def get_shared_task(share_token: str, db: AsyncSession = Depends(get_db)):
+async def get_shared_task(
+    share_token: str, request: Request, db: AsyncSession = Depends(get_db)
+):
     """Get the read-only generation result associated with an opaque share token."""
     task_service = TaskService(db)
     task_id = await task_service.task_repo.get_shared_task_id(db, share_token)
@@ -1699,7 +1946,11 @@ async def get_shared_task(share_token: str, db: AsyncSession = Depends(get_db)):
     if not task or task.get("status") != "completed":
         raise HTTPException(status_code=404, detail="Shared result not found")
 
-    return _build_public_task(task, share_token)
+    return json_response_with_etag(
+        request,
+        _build_public_task(task, share_token),
+        cache_control="public, max-age=60, stale-while-revalidate=300",
+    )
 
 
 @router.get("/shared/{share_token}/clips/{clip_id}/file")
@@ -1736,22 +1987,83 @@ async def get_shared_clip_file(
     )
 
 
+_SUMMARY_TASK_OMIT = frozenset({"stage_timings_json", "generated_clips_ids"})
+_SUMMARY_CLIP_OMIT = frozenset({"reasoning", "caption_settings"})
+
+
+def _summarize_clip(clip: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: value for key, value in clip.items() if key not in _SUMMARY_CLIP_OMIT}
+
+
+def _summarize_task(task: Dict[str, Any]) -> Dict[str, Any]:
+    summarized = {key: value for key, value in task.items() if key not in _SUMMARY_TASK_OMIT}
+    if isinstance(summarized.get("clips"), list):
+        summarized["clips"] = [_summarize_clip(clip) for clip in summarized["clips"]]
+    return summarized
+
+
+async def _attach_unapplied_edits(
+    task_id: str, clips: list[Dict[str, Any]], db: Optional[AsyncSession]
+) -> list[Dict[str, Any]]:
+    if not clips:
+        return clips
+    try:
+        from ...editor_state import get_store
+
+        if db is not None:
+            await db.close()
+        unapplied = await get_store().unapplied_clip_ids(
+            task_id,
+            {c["id"]: c["filename"] for c in clips if c.get("id") and c.get("filename")},
+        )
+        if unapplied:
+            return [
+                {**c, "has_unapplied_edits": True} if c.get("id") in unapplied else c
+                for c in clips
+            ]
+    except Exception:
+        logger.debug("Could not check unapplied editor edits for task %s", task_id, exc_info=True)
+    return clips
+
+
 @router.get("/{task_id}")
 async def get_task(
-    task_id: str, request: Request, db: AsyncSession = Depends(get_db)
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    include_clips: bool = Query(True),
+    include_unapplied_edits: bool = Query(False),
+    view: Optional[str] = Query(None),
 ):
-    """Get task details."""
+    """Get task details.
+
+    Optional query parameters reduce wire transfer for polling and task-page loads:
+    - ``include_clips=0`` omits the embedded ``clips`` list (keeps ``clips_count``).
+    - ``include_unapplied_edits=1`` annotates embedded clips with ``has_unapplied_edits``
+      so clients do not need a second ``GET /tasks/{id}/clips`` request.
+    - ``view=summary`` omits bulky diagnostic and per-clip metadata fields.
+    """
     try:
         task_service = TaskService(db)
-        await _require_task_reader(request, task_service, db, task_id)
-        task = await task_service.get_task_with_clips(task_id)
+        authorized_task = await _require_task_reader(request, task_service, db, task_id)
+        task = await task_service.get_task_with_clips(
+            task_id, include_clips=include_clips, task=authorized_task
+        )
 
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
 
-        if task.get("live") and db is not None:
+        if (task.get("live") or task.get("source_start_seconds") is not None) and db is not None:
+            # A live part, or a part of a whole video clipped in parts (recording_parts.py).
             task["live_session"] = await _live_session_for_task(db, task_id)
-        return task
+
+        if include_clips and include_unapplied_edits and task.get("clips"):
+            task["clips"] = await _attach_unapplied_edits(task_id, task["clips"], db)
+
+        if view == "summary":
+            task = _summarize_task(task)
+
+        return json_response_with_etag(request, task, cache_control="private, no-cache")
 
     except HTTPException:
         raise
@@ -1761,7 +2073,7 @@ async def get_task(
 
 
 async def _live_session_for_task(db, task_id: str) -> Optional[Dict[str, Any]]:
-    """The continuous live session this task is a part of, with every part so far."""
+    """The session (live, or a whole video in parts) this task is a part of, with every part so far."""
     from ...live_sessions import session_for_task, session_parts, session_public
 
     try:
@@ -1776,40 +2088,29 @@ async def _live_session_for_task(db, task_id: str) -> Optional[Dict[str, Any]]:
 
 @router.get("/{task_id}/clips")
 async def get_task_clips(
-    task_id: str, request: Request, db: AsyncSession = Depends(get_db)
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    view: Optional[str] = Query(None),
 ):
     """Get all clips for a task."""
     try:
         task_service = TaskService(db)
         await _require_task_reader(request, task_service, db, task_id)
-        task = await task_service.get_task_with_clips(task_id)
+        clips = await task_service.get_task_clips(task_id)
+        clips = await _attach_unapplied_edits(task_id, clips, db)
+        if view == "summary":
+            clips = [_summarize_clip(clip) for clip in clips]
 
-        if not task:
-            raise HTTPException(status_code=404, detail="Task not found")
-
-        clips = task.get("clips", [])
-        if clips:
-            try:
-                from ...editor_state import get_store
-
-                await db.close()
-                unapplied = await get_store().unapplied_clip_ids(
-                    task_id,
-                    {c["id"]: c["filename"] for c in clips if c.get("id") and c.get("filename")},
-                )
-                if unapplied:
-                    clips = [
-                        {**c, "has_unapplied_edits": True} if c.get("id") in unapplied else c
-                        for c in clips
-                    ]
-            except Exception:
-                logger.debug("Could not check unapplied editor edits for task %s", task_id, exc_info=True)
-
-        return {
-            "task_id": task_id,
-            "clips": clips,
-            "total_clips": len(clips),
-        }
+        return json_response_with_etag(
+            request,
+            {
+                "task_id": task_id,
+                "clips": clips,
+                "total_clips": len(clips),
+            },
+            cache_control="private, no-cache",
+        )
 
     except HTTPException:
         raise
@@ -1853,11 +2154,38 @@ async def unshare_task(
     return {"message": "Share link disabled"}
 
 
+_SSE_CLIP_OMIT_FIELDS = frozenset({"file_path", "reasoning", "caption_settings"})
+
+
+def _sse_json(payload: Dict[str, Any]) -> str:
+    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def _compact_sse_event(task_id: str, progress_data: Dict[str, Any]) -> Dict[str, Any]:
+    event_type = progress_data.get("event_type", "progress")
+    if event_type == "clip_ready" and isinstance(progress_data.get("clip"), dict):
+        raw_clip = progress_data["clip"]
+        slim_clip = {
+            key: value
+            for key, value in raw_clip.items()
+            if key not in _SSE_CLIP_OMIT_FIELDS and value is not None
+        }
+        if slim_clip.get("id") and "thumbnail_url" not in slim_clip:
+            slim_clip["thumbnail_url"] = clip_thumbnail_url(
+                task_id, str(slim_clip["id"]), slim_clip.get("filename")
+            )
+        return {
+            **{key: value for key, value in progress_data.items() if key != "clip" and value is not None},
+            "clip": slim_clip,
+        }
+    return {key: value for key, value in progress_data.items() if value is not None}
+
+
 @router.get("/{task_id}/progress")
 async def get_task_progress_sse(task_id: str, request: Request):
     """
     SSE endpoint for real-time progress updates.
-    Streams progress updates as Server-Sent Events.
+    Streams compact, deduplicated progress updates as Server-Sent Events.
     """
 
     async with AsyncSessionLocal() as local_db:
@@ -1866,22 +2194,18 @@ async def get_task_progress_sse(task_id: str, request: Request):
 
     async def event_generator():
         """Generate SSE events for task progress."""
-        # Send initial task status
-        yield {
-            "event": "status",
-            "data": json.dumps(
-                {
-                    "task_id": task_id,
-                    "status": task.get("status"),
-                    "progress": task.get("progress", 0),
-                    "message": task.get("progress_message", ""),
-                }
-            ),
+        initial = {
+            "task_id": task_id,
+            "status": task.get("status"),
+            "progress": task.get("progress", 0),
+            "message": task.get("progress_message", ""),
         }
+        yield {"event": "status", "data": _sse_json(initial)}
+        last_progress_sig = (initial["status"], initial["progress"], initial["message"])
 
         # If task is already completed or error, close connection
         if task.get("status") in ["completed", "error", "cancelled"]:
-            yield {"event": "close", "data": json.dumps({"status": task.get("status")})}
+            yield {"event": "close", "data": _sse_json({"status": task.get("status")})}
             return
 
         # Connect to Redis for real-time updates
@@ -1898,19 +2222,40 @@ async def get_task_progress_sse(task_id: str, request: Request):
             async with aclosing(ProgressTracker.subscribe_to_progress(redis_client, task_id)) as updates:
                 async for progress_data in updates:
                     event_type = progress_data.get("event_type", "progress")
-                    yield {"event": event_type, "data": json.dumps(progress_data)}
+                    if event_type == "progress":
+                        sig = (
+                            progress_data.get("status"),
+                            progress_data.get("progress"),
+                            progress_data.get("message", ""),
+                        )
+                        if sig == last_progress_sig and progress_data.get("status") not in [
+                            "completed",
+                            "error",
+                            "cancelled",
+                        ]:
+                            continue
+                        last_progress_sig = sig
+
+                    compact = _compact_sse_event(task_id, progress_data)
+                    yield {"event": event_type, "data": _sse_json(compact)}
 
                     # Close connection if task is done
                     if progress_data.get("status") in ["completed", "error", "cancelled"]:
                         yield {
                             "event": "close",
-                            "data": json.dumps({"status": progress_data.get("status")}),
+                            "data": _sse_json({"status": progress_data.get("status")}),
                         }
                         break
         finally:
             await redis_client.aclose()
 
-    return EventSourceResponse(event_generator())
+    return EventSourceResponse(
+        event_generator(),
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.patch("/{task_id}")
@@ -2044,6 +2389,88 @@ async def get_clip_file(
     except Exception as e:
         logger.error(f"Error serving clip file: {e}")
         raise HTTPException(status_code=500, detail=f"Error serving clip file: {str(e)}")
+
+
+async def _serve_clip_thumbnail(
+    request: Request,
+    clip: Dict[str, Any],
+    *,
+    width: Optional[int],
+    public: bool,
+) -> Response:
+    bucket_width = normalize_thumbnail_width(width)
+    etag = thumbnail_etag(str(clip["id"]), clip.get("filename"), bucket_width)
+    versioned = bool(request.query_params.get("v"))
+    visibility = "public" if public else "private"
+    cache_control = (
+        f"{visibility}, max-age=86400, immutable"
+        if versioned
+        else f"{visibility}, max-age=3600, stale-while-revalidate=86400"
+    )
+    headers = {"ETag": etag, "Cache-Control": cache_control}
+    if _thumb_etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+
+    try:
+        image_bytes, media_type = await run_in_thread(
+            resolve_or_generate_clip_thumbnail, clip, width=bucket_width
+        )
+    except ClipThumbnailNotFoundError:
+        raise HTTPException(status_code=404, detail="Clip file not found") from None
+    except ClipThumbnailGenerationError as exc:
+        logger.warning("Could not generate thumbnail for clip %s: %s", clip.get("id"), exc)
+        raise HTTPException(status_code=404, detail="Clip thumbnail unavailable") from None
+
+    return Response(content=image_bytes, media_type=media_type, headers=headers)
+
+
+@router.get("/shared/{share_token}/clips/{clip_id}/thumbnail")
+async def get_shared_clip_thumbnail(
+    share_token: str,
+    clip_id: str,
+    request: Request,
+    w: Optional[int] = Query(None, ge=160, le=720),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Serve a compact cached WebP poster thumbnail for a shared clip."""
+    task_service = TaskService(db)
+    task_id = await task_service.task_repo.get_shared_task_id(db, share_token)
+    if not task_id:
+        raise HTTPException(status_code=404, detail="Shared result not found")
+
+    clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
+    if not clip or clip.get("task_id") != task_id:
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    await db.close()
+    return await _serve_clip_thumbnail(request, clip, width=w, public=True)
+
+
+@router.get("/{task_id}/clips/{clip_id}/thumbnail")
+async def get_clip_thumbnail(
+    task_id: str,
+    clip_id: str,
+    request: Request,
+    w: Optional[int] = Query(None, ge=160, le=720),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Serve a compact cached WebP poster thumbnail for an authenticated clip."""
+    try:
+        task_service = TaskService(db)
+        await _require_task_reader(request, task_service, db, task_id)
+        clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
+        if not clip or clip.get("task_id") != task_id:
+            raise HTTPException(status_code=404, detail="Clip not found")
+
+        await db.close()
+        return await _serve_clip_thumbnail(request, clip, width=w, public=False)
+    except HTTPException:
+        raise
+    except PoolTimeout:
+        raise pool_busy(request) from None
+    except Exception as e:
+        logger.error(f"Error serving clip thumbnail: {e}")
+        raise HTTPException(status_code=500, detail=f"Error serving clip thumbnail: {str(e)}")
 
 
 async def _prepare_clip_archive(request: Request, db: AsyncSession, task_id: str):

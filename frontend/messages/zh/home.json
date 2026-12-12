@@ -521,7 +521,11 @@
     "checkoutFailed": "结账页面没有打开，请稍后再试。",
     "bodyUpgradeWhole": "{plan} 支持最长 {nextMinutes} 分钟的视频,这个视频可以完整处理。也可以选取最长 {minutes} 分钟的一段,用当前套餐剪辑。只有你选的那一段计入分钟数。",
     "upgradeWhole": "升级到 {plan},剪辑完整的 {runtime}",
-    "prorated": "切换到 {plan} 本计费周期剩余时间需支付 {amount}。你会在下一页确认。"
+    "prorated": "切换到 {plan} 本计费周期剩余时间需支付 {amount}。你会在下一页确认。",
+    "wholeTitle": "或者把全部 {runtime} 分成 {parts} 段剪辑",
+    "wholeBody": "每段约 {partMinutes} 分钟，依次开始处理。消耗 {totalMinutes} 分钟，即视频本身的时长。",
+    "wholeSubmit": "剪辑全部 {parts} 段",
+    "wholeOnCreator": "使用 {plan}，你可以把整个视频分成 {parts} 段剪辑。"
   },
   "lengthErrors": {
     "durationUnavailable": {

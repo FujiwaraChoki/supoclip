@@ -43,6 +43,8 @@ import {
 } from "@/lib/queries/settings-preferences";
 import { startUpgrade } from "@/lib/start-upgrade";
 import { CreatorCodeField } from "@/components/billing/creator-code-field";
+import { CancelSubscriptionDialog } from "@/components/billing/cancel-subscription-dialog";
+import { pickCancellationOffer } from "@/lib/cancellation-feedback";
 import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
 import { toast } from "sonner";
 import { track } from "@/lib/datafast";
@@ -112,7 +114,7 @@ export default function SettingsPage() {
   const fontsQuery = useQuery({ queryKey: createOptionKeys.fonts, queryFn: fetchFonts });
   const availableFonts = fontsQuery.data ?? NO_FONTS;
   const preferencesQuery = usePreferences(userId);
-  const isFetching = preferencesQuery.isPending;
+  const firstLoad = preferencesQuery.isPending && !preferencesQuery.isFetched;
   if (preferencesQuery.data && !seeded) {
     const data = preferencesQuery.data;
     setSeeded(true);
@@ -234,22 +236,7 @@ export default function SettingsPage() {
     }
   };
 
-  const cancelTransferRenewal = async () => {
-    if (!window.confirm(t("plan.transferCancelConfirm"))) return;
-    setIsBillingActionLoading(true);
-    try {
-      const response = await fetch("/api/billing/cancel", { method: "POST" });
-      const data: { error?: string } = await response.json();
-      if (!response.ok) throw new Error(data.error || t("plan.actionFailed"));
-      setCanCancelTransfer(false);
-      setError(null);
-      toast.success(t("plan.transferCancelSuccess"));
-    } catch (billingError) {
-      setError(billingError instanceof Error ? billingError.message : t("plan.actionFailed"));
-    } finally {
-      setIsBillingActionLoading(false);
-    }
-  };
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   const savePreferences = useMutation({
     mutationFn: async (preferences: UserPreferences) => {
@@ -295,7 +282,7 @@ export default function SettingsPage() {
     });
   };
 
-  if (isPending || (session?.user && isFetching)) {
+  if (isPending || (session?.user && firstLoad)) {
     return (
       <div role="status" aria-label={common("loading")} className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 sm:px-8 md:py-10">
         <Skeleton className="h-9 w-40" />
@@ -329,6 +316,21 @@ export default function SettingsPage() {
     billingSummary.billing_interval === "month" &&
     !billingSummary.cancel_at;
 
+  const offer = pickCancellationOffer({
+    eligible: billingSummary?.subscription_provider === "stripe" &&
+      billingSummary.subscription_status === "active" && !billingSummary.cancel_at &&
+      !isTeamWorkspace && !paymentNeedsUpdate && !canCancelTransfer,
+    currentPlan: currentPaidPlan,
+    nextPlan: upgradeState?.nextPlan,
+    interval: billingSummary?.billing_interval,
+    usagePct,
+  });
+  // The summary's period end is the paid period only for active monthly plans;
+  // yearly plans report the current month of minutes there.
+  const accessUntil = billingSummary?.subscription_status === "active" && billingSummary.billing_interval === "month"
+    ? billingSummary.period_end ?? null
+    : null;
+
   return (
     <main className={cn("mx-auto w-full max-w-3xl px-4 pt-8 sm:px-8 md:pt-10", showSaveBar ? "pb-32" : "pb-16")}>
       <h1 className="font-display text-3xl font-bold tracking-tight">{t("title")}</h1>
@@ -347,99 +349,115 @@ export default function SettingsPage() {
           onChanged={() => void refetchSession()}
         />
 
-        <Section tour="settings-captions" icon={<Type className="size-4" />} title={t("captions.title")} description={t("captions.description")}>
-          <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_150px]">
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <Label htmlFor="caption-default-font" className="text-sm">{t("captions.font")}</Label>
-                <Select value={fontFamily} onValueChange={setFontFamily} disabled={isLoading}>
-                  <SelectTrigger id="caption-default-font" className="w-full"><SelectValue placeholder={t("captions.selectFont")} /></SelectTrigger>
-                  <SelectContent>
-                    {availableFonts.map((font) => (
-                      <FontSelectOption key={font.name} font={font} />
-                    ))}
-                    {availableFonts.length === 0 && <FontSelectOption font={{ name: "TikTokSans-Regular", display_name: "TikTok Sans Regular", scope: "system" }} />}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label className="text-sm">{t("captions.size")}</Label>
-                  <span className="text-xs tabular-nums text-muted-foreground">{fontSize}px</span>
-                </div>
-                <Slider value={[fontSize]} onValueChange={(value) => setFontSize(value[0])} max={48} min={12} step={2} disabled={isLoading} aria-label={t("captions.fontSize")} />
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-sm">{t("captions.color")}</Label>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {["#FFFFFF", "#000000", "#FFD700", "#FF6B6B", "#4ECDC4", "#45B7D1"].map((color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      onClick={() => setFontColor(color)}
-                      disabled={isLoading}
-                      title={color}
-                      aria-label={t("captions.captionColor", { color })}
-                      className={cn("size-8 rounded-full border-2 transition-transform hover:scale-110 disabled:cursor-not-allowed", fontColor.toUpperCase() === color ? "border-foreground" : "border-border")}
-                      style={{ backgroundColor: color }}
-                    />
-                  ))}
-                  <label className="relative size-8 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-border" title={t("captions.customColor")}>
-                    <input type="color" value={fontColor} onChange={(e) => setFontColor(e.target.value)} disabled={isLoading} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("captions.customCaptionColor")} />
-                    <span className="absolute inset-1 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
-                  </label>
-                  <Input
-                    type="text"
-                    value={fontColor}
-                    onChange={(e) => setFontColor(e.target.value)}
-                    disabled={isLoading}
-                    placeholder="#FFFFFF"
-                    aria-label={t("captions.captionColorHex")}
-                    className="ml-1 h-8 w-24 font-mono text-xs"
-                    pattern="^#[0-9A-Fa-f]{6}$"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="relative mx-auto aspect-[9/16] w-full max-w-[150px] overflow-hidden rounded-xl bg-[radial-gradient(circle_at_50%_30%,oklch(0.5_0.05_50),oklch(0.2_0.01_50))]" aria-label={t("captions.preview")}>
-              <p
-                className="absolute inset-x-2 top-[70%] text-center font-bold leading-snug"
-                style={{
-                  color: fontColor,
-                  fontFamily: `'${fontFamily}', system-ui, sans-serif`,
-                  fontSize: `${Math.max(Math.min(fontSize * 0.5, 18), 9)}px`,
-                  textShadow: "0 2px 6px rgba(0,0,0,0.8), 0 0 2px rgba(0,0,0,0.9)",
-                }}
-              >
-                {t("captions.sample")}
-              </p>
-            </div>
+        {!seeded ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-5">
+            <p className="text-sm">{t("loadFailed")}</p>
+            <Button
+              variant="outline"
+              disabled={preferencesQuery.isFetching}
+              onClick={() => void preferencesQuery.refetch()}
+            >
+              {preferencesQuery.isFetching && <Loader2 aria-hidden className="size-4 animate-spin" />}
+              {t("retryLoad")}
+            </Button>
           </div>
-        </Section>
+        ) : (
+          <>
+            <Section tour="settings-captions" icon={<Type className="size-4" />} title={t("captions.title")} description={t("captions.description")}>
+              <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_150px]">
+                <div className="space-y-5">
+                  <div className="space-y-2">
+                    <Label htmlFor="caption-default-font" className="text-sm">{t("captions.font")}</Label>
+                    <Select value={fontFamily} onValueChange={setFontFamily} disabled={isLoading}>
+                      <SelectTrigger id="caption-default-font" className="w-full"><SelectValue placeholder={t("captions.selectFont")} /></SelectTrigger>
+                      <SelectContent>
+                        {availableFonts.map((font) => (
+                          <FontSelectOption key={font.name} font={font} />
+                        ))}
+                        {availableFonts.length === 0 && <FontSelectOption font={{ name: "TikTokSans-Regular", display_name: "TikTok Sans Regular", scope: "system" }} />}
+                      </SelectContent>
+                    </Select>
+                  </div>
 
-        <Section icon={<Mail className="size-4" />} title={t("notifications.title")} description={t("notifications.description")}>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-4">
-              <Label htmlFor="completion-emails" className="flex-col items-start gap-0.5">
-                <span className="text-sm font-medium">{t("notifications.emails")}</span>
-                <span className="text-xs font-normal text-muted-foreground">{t("notifications.emailsHint")}</span>
-              </Label>
-              <Switch id="completion-emails" checked={completionEmails} onCheckedChange={setCompletionEmails} disabled={isLoading} />
-            </div>
-            {socialAccess === true && (
-              <div className="flex items-center justify-between gap-4 border-t pt-4">
-                <Label htmlFor="publish-emails" className="flex-col items-start gap-0.5">
-                  <span className="text-sm font-medium">{t("notifications.publishEmails")}</span>
-                  <span className="text-xs font-normal text-muted-foreground">{t("notifications.publishEmailsHint")}</span>
-                </Label>
-                <Switch id="publish-emails" checked={publishEmails} onCheckedChange={setPublishEmails} disabled={isLoading} />
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm">{t("captions.size")}</Label>
+                      <span className="text-xs tabular-nums text-muted-foreground">{fontSize}px</span>
+                    </div>
+                    <Slider value={[fontSize]} onValueChange={(value) => setFontSize(value[0])} max={48} min={12} step={2} disabled={isLoading} aria-label={t("captions.fontSize")} />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label className="text-sm">{t("captions.color")}</Label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {["#FFFFFF", "#000000", "#FFD700", "#FF6B6B", "#4ECDC4", "#45B7D1"].map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          onClick={() => setFontColor(color)}
+                          disabled={isLoading}
+                          title={color}
+                          aria-label={t("captions.captionColor", { color })}
+                          className={cn("size-8 rounded-full border-2 transition-transform hover:scale-110 disabled:cursor-not-allowed", fontColor.toUpperCase() === color ? "border-foreground" : "border-border")}
+                          style={{ backgroundColor: color }}
+                        />
+                      ))}
+                      <label className="relative size-8 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-border" title={t("captions.customColor")}>
+                        <input type="color" value={fontColor} onChange={(e) => setFontColor(e.target.value)} disabled={isLoading} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("captions.customCaptionColor")} />
+                        <span className="absolute inset-1 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
+                      </label>
+                      <Input
+                        type="text"
+                        value={fontColor}
+                        onChange={(e) => setFontColor(e.target.value)}
+                        disabled={isLoading}
+                        placeholder="#FFFFFF"
+                        aria-label={t("captions.captionColorHex")}
+                        className="ml-1 h-8 w-24 font-mono text-xs"
+                        pattern="^#[0-9A-Fa-f]{6}$"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="relative mx-auto aspect-[9/16] w-full max-w-[150px] overflow-hidden rounded-xl bg-[radial-gradient(circle_at_50%_30%,oklch(0.5_0.05_50),oklch(0.2_0.01_50))]" aria-label={t("captions.preview")}>
+                  <p
+                    className="absolute inset-x-2 top-[70%] text-center font-bold leading-snug"
+                    style={{
+                      color: fontColor,
+                      fontFamily: `'${fontFamily}', system-ui, sans-serif`,
+                      fontSize: `${Math.max(Math.min(fontSize * 0.5, 18), 9)}px`,
+                      textShadow: "0 2px 6px rgba(0,0,0,0.8), 0 0 2px rgba(0,0,0,0.9)",
+                    }}
+                  >
+                    {t("captions.sample")}
+                  </p>
+                </div>
               </div>
-            )}
-          </div>
-        </Section>
+            </Section>
+
+            <Section icon={<Mail className="size-4" />} title={t("notifications.title")} description={t("notifications.description")}>
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <Label htmlFor="completion-emails" className="flex-col items-start gap-0.5">
+                    <span className="text-sm font-medium">{t("notifications.emails")}</span>
+                    <span className="text-xs font-normal text-muted-foreground">{t("notifications.emailsHint")}</span>
+                  </Label>
+                  <Switch id="completion-emails" checked={completionEmails} onCheckedChange={setCompletionEmails} disabled={isLoading} />
+                </div>
+                {socialAccess === true && (
+                  <div className="flex items-center justify-between gap-4 border-t pt-4">
+                    <Label htmlFor="publish-emails" className="flex-col items-start gap-0.5">
+                      <span className="text-sm font-medium">{t("notifications.publishEmails")}</span>
+                      <span className="text-xs font-normal text-muted-foreground">{t("notifications.publishEmailsHint")}</span>
+                    </Label>
+                    <Switch id="publish-emails" checked={publishEmails} onCheckedChange={setPublishEmails} disabled={isLoading} />
+                  </div>
+                )}
+              </div>
+            </Section>
+          </>
+        )}
 
         {billingSummary?.monetization_enabled && (
           <Section id="plan" tour="settings-plan" icon={<CreditCard className="size-4" />} title={t("plan.title")} description={paymentNeedsUpdate || isPaidBillingPlan(billingSummary.plan) ? t("plan.paidDescription") : t("plan.freeDescription")}>
@@ -564,6 +582,12 @@ export default function SettingsPage() {
                     ) : (
                       <Button type="button" variant="outline" onClick={() => handleBillingAction()} disabled={isBillingActionLoading}>
                         {isBillingActionLoading ? t("plan.loading") : t("plan.manage")}
+                      </Button>
+                    )}
+                    {billingSummary.subscription_provider === "stripe" && !billingSummary.cancel_at &&
+                      !canCancelTransfer && ["active", "trialing", "past_due"].includes(billingSummary.subscription_status) && (
+                      <Button type="button" variant="ghost" disabled={isBillingActionLoading} onClick={() => setCancelOpen(true)}>
+                        {t("plan.transferCancel")}
                       </Button>
                     )}
                   </div>
@@ -708,6 +732,24 @@ export default function SettingsPage() {
           </div>
         </Section>
 
+        {billingSummary && (
+          <CancelSubscriptionDialog
+            open={cancelOpen}
+            onOpenChange={setCancelOpen}
+            plan={billingSummary.plan}
+            accessUntil={accessUntil}
+            billingInterval={billingSummary.subscription_status === "active" ? billingSummary.billing_interval : undefined}
+            offer={offer}
+            onReviewOffer={handlePlanChange}
+            busy={isBillingActionLoading}
+            onCancelled={() => {
+              setCanCancelTransfer(false);
+              setError(null);
+              void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
+            }}
+          />
+        )}
+
         <DeleteAccountSection
           email={session.user.email}
           hasAppStoreSubscription={
@@ -721,7 +763,7 @@ export default function SettingsPage() {
             <AlertCircle className="h-4 w-4 text-red-500" />
             <AlertDescription className="text-sm text-red-700 dark:text-red-300">
               {error}
-              {canCancelTransfer && <Button type="button" variant="outline" className="ml-3" disabled={isBillingActionLoading} onClick={cancelTransferRenewal}>{t("plan.transferCancel")}</Button>}
+              {canCancelTransfer && <Button type="button" variant="outline" className="ml-3" disabled={isBillingActionLoading} onClick={() => setCancelOpen(true)}>{t("plan.transferCancel")}</Button>}
             </AlertDescription>
           </Alert>
         )}

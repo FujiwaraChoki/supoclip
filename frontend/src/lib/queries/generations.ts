@@ -6,6 +6,8 @@ import { fetchGenerationPage, fetchGenerations, type GenerationPage, type Genera
 
 /** Polling interval while any generation is still processing. */
 export const ACTIVE_GENERATIONS_POLL_MS = 5000;
+/** Avoid redundant refetches on quick route transitions or window focus blips. */
+const GENERATIONS_STALE_MS = 10_000;
 
 export const generationKeys = {
   all: (userId: string) => ["generations", userId] as const,
@@ -23,6 +25,7 @@ export function useGenerations(userId: string | undefined) {
     queryKey: generationKeys.all(userId ?? ""),
     queryFn: fetchGenerations,
     enabled: Boolean(userId),
+    staleTime: GENERATIONS_STALE_MS,
     refetchInterval: (query) => (hasActive(query.state.data) ? ACTIVE_GENERATIONS_POLL_MS : false),
   });
 }
@@ -39,6 +42,7 @@ export function useGenerationLibrary(userId: string | undefined) {
     initialPageParam: 0,
     getNextPageParam: (page: GenerationPage) => page.nextOffset ?? undefined,
     enabled: Boolean(userId),
+    staleTime: GENERATIONS_STALE_MS,
     refetchInterval: (query) =>
       query.state.data?.pages.some((page) => hasActive(page.generations)) ? ACTIVE_GENERATIONS_POLL_MS : false,
   });
