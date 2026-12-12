@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-13
 
-- **Improved:** When a YouTube video is available only in certain countries, SupoClip can try up to three other countries where YouTube allows playback. ([download guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/youtube-download.md#regional-retries))
+- **Improved:** When a YouTube video is available only in certain countries, SupoClip can try up to three other countries where YouTube allows playback. ([#688](https://github.com/FujiwaraChoki/supoclip/pull/688))
 
 ## 2026-12-12
 
