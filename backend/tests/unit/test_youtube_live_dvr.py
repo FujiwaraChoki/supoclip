@@ -7,6 +7,7 @@ the local remux run for real; nothing leaves the machine.
 """
 from __future__ import annotations
 
+import socket
 import struct
 import subprocess
 import threading
@@ -187,6 +188,56 @@ def test_live_video_audio_section_uses_the_dvr(tmp_path, live_server, no_proxy, 
         "https://www.youtube.com/watch?v=livevideo1", "livevideo1", 2.0, 8.0, tmp_path / "audio", live=True,
     )
     assert seen["live_from_start"] is True
+    assert (start, end) == (2.0, 8.0)
+    assert sorted(requested) == [1, 2, 3]
+    assert _duration(path) == pytest.approx(6.0, abs=0.15)
+
+
+@pytest.fixture
+def tls_drop_server():
+    """Accepts a connection, reads the TLS ClientHello, then hangs up."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    hits: list[int] = []
+
+    def serve():
+        while True:
+            try:
+                conn, _addr = listener.accept()
+            except OSError:
+                return
+            hits.append(1)
+            with conn:
+                conn.recv(4096)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    yield f"https://127.0.0.1:{listener.getsockname()[1]}/videoplayback?itag=140", hits
+    listener.close()
+
+
+def test_live_section_retries_when_the_connection_drops_during_tls(
+    tmp_path, live_server, tls_drop_server, no_proxy, monkeypatch,
+):
+    url, _segments_list, requested = live_server
+    dropped_url, hits = tls_drop_server
+    attempts = []
+
+    def extract(_url, options):
+        # Each attempt re-extracts; the first one's media host drops TLS.
+        attempts.append(options)
+        return {"live_status": "is_live", "formats": [{
+            "url": dropped_url if len(attempts) == 1 else url, "target_duration": SEGMENT_SECONDS,
+            "ext": "m4a", "acodec": "mp4a.40.2", "vcodec": "none",
+            "format_id": "140", "protocol": "http_dash_segments_generator", "abr": 128,
+        }]}
+
+    monkeypatch.setattr(youtube_proxy, "extract_video_info", extract)
+    path, start, end = youtube_proxy.download_audio_section(
+        "https://www.youtube.com/watch?v=livevideo1", "livevideo1", 2.0, 8.0, tmp_path / "audio", live=True,
+    )
+    assert hits and len(attempts) == 2
     assert (start, end) == (2.0, 8.0)
     assert sorted(requested) == [1, 2, 3]
     assert _duration(path) == pytest.approx(6.0, abs=0.15)

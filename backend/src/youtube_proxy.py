@@ -13,6 +13,7 @@ import math
 import re
 import secrets
 import shutil
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -495,19 +496,28 @@ def is_bot_check_error(exc: BaseException) -> bool:
 
 def is_transient_proxy_error(exc: BaseException) -> bool:
     """Only transport failures merit a new residential session, never bad media."""
+    from yt_dlp.networking.exceptions import CertificateVerifyError
+
     if is_proxy_account_error(exc):
         return False
     transient = False
     for error in _exception_chain(exc):
         if isinstance(error, (DownloadBudgetExceeded, PartialDownloadUnavailable)):
             return False
-        if isinstance(error, (DownloadDeadlineExceeded, TimeoutError, ConnectionError)):
-            transient = True
         message = str(error).lower()
+        # A certificate that fails verification stays wrong on a new session.
+        if (isinstance(error, (ssl.SSLCertVerificationError, CertificateVerifyError))
+                or "certificate_verify_failed" in message):
+            return False
+        if isinstance(error, (DownloadDeadlineExceeded, TimeoutError, ConnectionError, ssl.SSLEOFError)):
+            transient = True
         if any(marker in message for marker in (
             "unable to connect to proxy", "tunnel connection failed", "no_host_connection",
             "no_ray", "timed out", "connection reset", "connection aborted",
             "remote end closed", "http error 502", "http error 503", "http error 504",
+            # The exit hung up during the TLS handshake or a read. A DownloadError
+            # may keep only the text of the ssl.SSLEOFError underneath.
+            "unexpected_eof_while_reading", "eof occurred in violation of protocol",
         )):
             transient = True
         # yt-dlp's IncompleteRead is often wrapped in a DownloadError. A peer
