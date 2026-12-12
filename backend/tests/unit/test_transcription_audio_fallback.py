@@ -1,4 +1,4 @@
-"""A multi-track source must never reach the transcription provider as is."""
+"""Every way to extract audio is tried before a task fails, and the source never reaches the provider."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -108,9 +108,71 @@ def test_soniox_is_never_called_with_a_multi_track_source(monkeypatch, tmp_path)
     submit.assert_not_called()
 
 
-def test_single_track_source_keeps_falling_back_to_the_source(monkeypatch, tmp_path):
+def test_single_track_gets_a_tolerant_decode_before_the_task_fails(monkeypatch, tmp_path):
+    video = _source(tmp_path)
+    commands = []
+
+    def run(command, timeout=900):
+        commands.append(command)
+        if "-err_detect" not in command:
+            return SimpleNamespace(returncode=1, stdout="", stderr="corrupt packet")
+        Path(command[-1]).write_bytes(b"audio")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(transcription, "run_ffmpeg_command", run)
+    monkeypatch.setattr(transcription, "select_audio_stream_index", lambda _path: 0)
+    monkeypatch.setattr(transcription, "audio_stream_count", lambda _path: 1)
+
+    audio = transcription._prepare_audio_for_transcription(video)
+
+    assert audio == video.with_name("vod.transcription.mp3")
+    assert [command[command.index("-map") + 1] for command in commands] == ["0:a:0", "0:a:0"]
+
+
+def test_single_track_that_never_decodes_fails_as_unusable_audio_not_the_source(monkeypatch, tmp_path):
+    from src.errors import UnusableAudioError
+
     video = _source(tmp_path)
     commands = _patch(monkeypatch, selected=0, count=1, bad_tracks={"0:a:0"})
+    monkeypatch.setattr(transcription, "audio_stream_present", lambda _path: True)
 
-    assert transcription._prepare_audio_for_transcription(video) == video
+    with pytest.raises(UnusableAudioError) as raised:
+        transcription._prepare_audio_for_transcription(video)
+
+    assert raised.value.error_code == "no_usable_audio"
+    # The plain decode, then the tolerant one, and only then the terminal error.
+    assert [command[command.index("-map") + 1] for command in commands] == ["0:a:0", "0:a:0"]
+    assert "-err_detect" in commands[1]
+
+
+def test_every_track_is_tried_before_a_multi_track_source_fails_with_a_refund(monkeypatch, tmp_path):
+    from src.errors import UnusableAudioError, UserInputError
+    from src.services.task_service import classify_task_error
+
+    video = _source(tmp_path)
+    commands = _patch(monkeypatch, selected=1, count=3, bad_tracks={"0:a:0", "0:a:1", "0:a:2"})
+    monkeypatch.setattr(transcription, "audio_stream_present", lambda _path: True)
+
+    with pytest.raises(UnusableAudioError) as raised:
+        transcription._prepare_audio_for_transcription(video)
+
+    maps = [command[command.index("-map") + 1] for command in commands]
+    assert maps == ["0:a:1", "0:a:1", "0:a:0", "0:a:2"]
+    # A user-input failure: not retried, and the task's minutes are refunded.
+    assert isinstance(raised.value, UserInputError)
+    assert classify_task_error(raised.value) == "no_usable_audio"
+    assert "several audio tracks" in str(raised.value)
+
+
+def test_a_source_without_audio_tracks_says_so_without_retrying(monkeypatch, tmp_path):
+    from src.errors import MissingAudioError
+
+    video = _source(tmp_path)
+    commands = []
+    monkeypatch.setattr(transcription, "run_ffmpeg_command", _fake_ffmpeg({None}, commands))
+    monkeypatch.setattr(transcription, "select_audio_stream_index", lambda _path: None)
+    monkeypatch.setattr(transcription, "audio_stream_count", lambda _path: 0)
+
+    with pytest.raises(MissingAudioError):
+        transcription._prepare_audio_for_transcription(video)
     assert len(commands) == 1

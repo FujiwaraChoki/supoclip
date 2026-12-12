@@ -31,9 +31,11 @@ from .common import (
 )
 from .ffmpeg import (
     audio_stream_count,
+    audio_stream_present,
     run_ffmpeg_command,
     select_audio_stream_index,
 )
+from ..errors import MissingAudioError, UnreadableAudioTracksError, UnusableAudioError
 from ..workflows.language import CLAUSE_MARK_RE, SENTENCE_END_RE, is_no_space
 
 SONIOX_POLLING_INTERVAL_SECONDS = 2.0
@@ -55,14 +57,8 @@ _DIRECT_AUDIO_EXTENSIONS = frozenset({".m4a", ".mp3", ".opus", ".ogg", ".aac", "
 _DIRECT_AUDIO_MAX_BYTES = 200 * 1024 * 1024
 
 
-class TranscriptionAudioError(Exception):
-    """No audio track of a multi-track source could be extracted. The message is shown to the user."""
-
-
-_UNREADABLE_MULTI_AUDIO_MESSAGE = (
-    "We couldn't read the audio in this video. It has several audio tracks and none of them "
-    "could be decoded. Export it again with a single audio track and try again."
-)
+# Kept for callers of #650's name: no track of a multi-track source could be read.
+TranscriptionAudioError = UnreadableAudioTracksError
 
 
 def _extract_transcription_audio(
@@ -99,9 +95,12 @@ def _extract_transcription_audio(
 def _prepare_audio_for_transcription(video_path: Path) -> Path:
     """Extract a compact audio-only file for transcription (or pass through compact audio).
 
-    Providers reject a file with several audio tracks, so a multi-track source
-    is never sent as is: when the chosen track won't extract, the tracks are
-    retried with a tolerant decode, and if none works the task fails clearly.
+    The source itself is never sent instead: a provider can't hear audio
+    ffmpeg couldn't decode either, and its upload is paid before it says so.
+    When the chosen track won't extract, it is tried again with a tolerant
+    decode, then every other track. Only when none of that works does the task
+    fail, as user input (no audio track, or none that can be decoded), which
+    refunds its minutes.
     """
     if (
         video_path.suffix.lower() in _DIRECT_AUDIO_EXTENSIONS
@@ -115,47 +114,40 @@ def _prepare_audio_for_transcription(video_path: Path) -> Path:
 
     # Transcribe the same track the renderer cuts, not ffmpeg's implicit pick.
     audio_stream = select_audio_stream_index(video_path)
+    stream_count: Optional[int] = None
     try:
         extracted = _extract_transcription_audio(video_path, audio_path, audio_stream)
-        stream_count = None if extracted else audio_stream_count(video_path)
-        if not extracted and stream_count and stream_count > 1:
-            # The chosen track first, so captions still match the rendered audio.
-            candidates = [audio_stream] if audio_stream is not None else []
-            candidates += [index for index in range(stream_count) if index != audio_stream]
-            for index in candidates:
-                logger.warning(
-                    "Transcription audio from track %s did not extract; trying track %s of %s with a tolerant decode",
-                    audio_stream,
-                    index,
-                    stream_count,
-                )
-                if _extract_transcription_audio(video_path, audio_path, index, tolerant=True):
-                    extracted = True
-                    break
-    except FileNotFoundError:
-        try:
+        if not extracted:
             stream_count = audio_stream_count(video_path)
-        except FileNotFoundError:
-            stream_count = None
-        if stream_count and stream_count > 1:
-            raise TranscriptionAudioError(_UNREADABLE_MULTI_AUDIO_MESSAGE) from None
-        logger.warning(
-            "ffmpeg is not available; falling back to source video for transcription"
-        )
-        return video_path
+            # The chosen track first, so captions still match the rendered audio.
+            candidates: list[Optional[int]] = [audio_stream]
+            if stream_count and stream_count > 1:
+                candidates += [index for index in range(stream_count) if index != audio_stream]
+            if stream_count != 0:
+                for index in candidates:
+                    logger.warning(
+                        "Transcription audio from track %s did not extract; trying track %s of %s with a tolerant decode",
+                        audio_stream,
+                        index,
+                        stream_count,
+                    )
+                    if _extract_transcription_audio(video_path, audio_path, index, tolerant=True):
+                        extracted = True
+                        break
+    except FileNotFoundError:
+        raise RuntimeError("ffmpeg is not available to extract transcription audio") from None
 
     if not extracted:
-        if stream_count and stream_count > 1:
-            logger.error(
-                "No audio track of %s could be extracted for transcription (%s tracks)",
-                video_path.name,
-                stream_count,
-            )
-            raise TranscriptionAudioError(_UNREADABLE_MULTI_AUDIO_MESSAGE)
         logger.warning(
-            "Failed to extract transcription audio with ffmpeg; falling back to source video"
+            "No audio track of %s could be extracted for transcription (%s tracks)",
+            video_path.name,
+            stream_count,
         )
-        return video_path
+        if stream_count == 0 or audio_stream_present(video_path) is False:
+            raise MissingAudioError()
+        if stream_count and stream_count > 1:
+            raise UnreadableAudioTracksError()
+        raise UnusableAudioError()
 
     logger.info(
         "Prepared transcription audio: %s (%.2f MB)",
