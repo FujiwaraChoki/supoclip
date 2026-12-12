@@ -72,6 +72,23 @@ class TrialTests(unittest.TestCase):
         finally:
             t._route.reset(token)
 
+    def test_region_history_is_bounded_and_separate_per_provider(self):
+        route = self.route()
+        token = t._route.set(route)
+        provider = t._provider.set('geonode')
+        try:
+            key = t._country_history_key()
+            self.owned.append(key)
+            self.r.rpush(key, *(['ca'] * 100))
+            t.record_country_success('mx')
+            self.assertEqual(t.recent_country_successes(), {'mx': 1, 'ca': 99})
+            self.assertTrue(0 < self.r.ttl(key) <= 604800)
+            t._provider.set('dataimpulse')
+            self.assertEqual(t.recent_country_successes(), {})
+        finally:
+            t._provider.reset(provider)
+            t._route.reset(token)
+
     def test_fallback_keeps_budget_and_pins_remaining_phases(self):
         route, calls, events = self.route(), [], []
         budget = ByteBudget(500)

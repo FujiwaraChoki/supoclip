@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -30,6 +30,8 @@ from .media.source_limits import contain_raw_aac
 from .youtube_proxy_trial import (
     exception_chain as _exception_chain,
     is_proxy_account_error,
+    recent_country_successes,
+    record_country_success,
     trial_config,
     trial_log,
     trial_retry,
@@ -230,10 +232,13 @@ class ByteBudget:
                              country: str, session: str, previous: str) -> str:
         with self._lock:
             route = self._proxy_routes.get((task_id, video_id))
+            if route and route[0] != country:
+                # A regional probe must not borrow a session from a different
+                # country. Publish the new route only once metadata succeeds.
+                return session
             if route and route[1] != previous:
                 return route[1]
-            kept_country = route[0] if route is not None else country
-            self._proxy_routes[(task_id, video_id)] = (kept_country, session)
+            self._proxy_routes[(task_id, video_id)] = (country, session)
             return session
 
 
@@ -517,15 +522,50 @@ def is_transient_proxy_error(exc: BaseException) -> bool:
     return transient
 
 
-@trial_retry
+_MAX_REGION_RETRIES = 3
+
+
+@dataclass
+class _RegionRetries:
+    """Country evidence for one operation, shared with its backup provider."""
+
+    allowed: list[str] = field(default_factory=list)
+    attempted: set[str] = field(default_factory=set)
+
+    def ranked(self) -> list[str]:
+        # A successful country is useful only when this video permits it.
+        successes = recent_country_successes()
+        return sorted(self.allowed, key=lambda code: (code in self.attempted, -successes[code]))
+
+    def restricted(self, exc: BaseException) -> bool:
+        if is_geo_restricted_error(exc):
+            self.allowed = _allowed_geo_countries(exc) or self.allowed
+            return True
+        # Some extractors give a less specific response on the regional retry.
+        # This alone cannot establish a restriction or supply a country list.
+        return bool(self.allowed) and any(
+            str(error).strip().lower().rstrip(".").endswith("this video is not available")
+            for error in _exception_chain(exc)
+        )
+
+
 def _with_proxy_retry(operation: Callable, *, task_id: Optional[str], video_id: str,
                       budget: ByteBudget, cleanup: Callable[[], None],
-                      deadline: Optional[float] = None, allow_direct: bool = False):
-    """Bounded retries for region, bot-check exit IP, and transport failures.
+                      deadline: Optional[float] = None, allow_direct: bool = False,
+                      metadata_only: bool = False):
+    return _retry_provider(
+        operation, task_id=task_id, video_id=video_id, budget=budget,
+        cleanup=cleanup, deadline=deadline, allow_direct=allow_direct,
+        regions=_RegionRetries(), metadata_only=metadata_only,
+    )
 
-    Each attempt re-extracts metadata, keeping signed URLs and all fragments on
-    that attempt's session. Completed sections outside this operation are kept.
-    """
+
+@trial_retry
+def _retry_provider(operation: Callable, *, task_id: Optional[str], video_id: str,
+                    budget: ByteBudget, cleanup: Callable[[], None],
+                    deadline: Optional[float], allow_direct: bool,
+                    regions: _RegionRetries, metadata_only: bool):
+    """Re-extract metadata and all fragments on the same session for each attempt."""
     runtime = trial_config(get_config())
     initial_seconds = max(30, getattr(runtime, "youtube_proxy_timeout_seconds", 300))
     overall_deadline = time.monotonic() + initial_seconds + 60
@@ -534,11 +574,22 @@ def _with_proxy_retry(operation: Callable, *, task_id: Optional[str], video_id: 
     route = budget.proxy_route(task_id, video_id)
     country = route[0] if route else normalize_country(getattr(runtime, "youtube_proxy_country", ""))
     session = route[1] if route else sticky_session_id(task_id, video_id)
-    geo_retry = False
+    can_target = "{country}" in (runtime.youtube_proxy_url or "")
+    # The secondary provider gets one permitted exit after regional recovery
+    # on the primary. Prefer an untried country, or a new provider in the only
+    # available country when all permitted countries have been tried.
+    backup_region = bool(can_target and regions.allowed)
+    if backup_region:
+        country = regions.ranked()[0]
+        session = secrets.token_hex(12)
+    region_retries = 0
+    ranking = None
     bot_retry = False
     transport_retry = False
     retry_deadline = None
-    for attempt in range(4):
+    # Initial attempt, country changes, one bot rotation and one transport retry.
+    for attempt in range(1 + _MAX_REGION_RETRIES + 2):
+        regions.attempted.add(country)
         options = download_options(
             task_id, video_id, budget,
             session_id=session, country=country, allow_direct=allow_direct,
@@ -554,25 +605,31 @@ def _with_proxy_retry(operation: Callable, *, task_id: Optional[str], video_id: 
             _check_deadline(options)
             result = operation(options)
             budget.remember_proxy_route(task_id, video_id, country, session)
+            if not metadata_only and (backup_region or region_retries):
+                record_country_success(country)
             return result
         except Exception as exc:
             cleanup()
             if isinstance(exc, DownloadBudgetExceeded):
                 raise
-            is_geo = is_geo_restricted_error(exc)
+            previous_allowed = regions.allowed
+            is_geo = regions.restricted(exc)
             now = time.monotonic()
-            allowed = [value for value in _allowed_geo_countries(exc) if value != country] if is_geo else []
-            can_switch_region = (
-                is_geo and not geo_retry and allowed
-                and "{country}" in (runtime.youtube_proxy_url or "")
-            )
+            next_country = None
+            if (
+                is_geo and regions.allowed and can_target and not backup_region
+                and region_retries < _MAX_REGION_RETRIES and now < overall_deadline
+            ):
+                if ranking is None or previous_allowed != regions.allowed:
+                    ranking = regions.ranked()
+                next_country = next((code for code in ranking if code not in regions.attempted), None)
             can_rotate_bot = (
                 not is_geo and not bot_retry and is_bot_check_error(exc)
                 and "{session}" in (runtime.youtube_proxy_url or "")
             )
-            if now < overall_deadline and can_switch_region:
-                country = allowed[0]
-                geo_retry = True
+            if next_country:
+                country = next_country
+                region_retries += 1
                 # Region errors normally happen before transfer. Preserve the
                 # unused initial allowance for downloading from the working exit.
                 retry_deadline = overall_deadline
@@ -1300,7 +1357,7 @@ def extract_video_info_with_proxy(
         lambda options: extract_video_info(url, options),
         task_id=task_id, video_id=video_id,
         budget=budget or ByteBudget(get_config().youtube_download_max_bytes),
-        cleanup=lambda: None, deadline=deadline,
+        cleanup=lambda: None, deadline=deadline, metadata_only=True,
     )
 
 
