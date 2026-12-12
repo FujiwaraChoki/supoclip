@@ -1,4 +1,11 @@
 {
+  "loadFailed": "Pengaturan subtitel dan notifikasi tidak dapat dimuat.",
+  "retryLoad": "Coba lagi",
+  "about": {
+    "title": "Tentang",
+    "credit": "Berdasarkan SupoClip.",
+    "repository": "Repositori asli"
+  },
   "title": "Pengaturan",
   "intro": "Bawaan untuk generasi baru, notifikasi, dan paketmu.",
   "languageDescription": "Bahasa yang dipakai di seluruh SupoClip.",
@@ -24,9 +31,11 @@
   },
   "notifications": {
     "title": "Notifikasi",
-    "description": "Cara kami memberi tahu bahwa clip-mu sudah siap.",
+    "description": "Cara kami memberi tahu tentang clip-mu.",
     "emails": "Email selesai",
-    "emailsHint": "Dapatkan email begitu sebuah generasi selesai."
+    "emailsHint": "Dapatkan email begitu sebuah generasi selesai.",
+    "publishEmails": "Email publikasi",
+    "publishEmailsHint": "Dapatkan email begitu sebuah clip dipublikasikan ke akun yang terhubung."
   },
   "plan": {
     "title": "Paket & tagihan",
@@ -47,7 +56,7 @@
     "upgrade": "Upgrade",
     "upgradeMultiplier": "Dapatkan {multiplier}× lebih banyak video dengan {plan}",
     "upgradeMore": "Lakukan lebih banyak dengan {plan}",
-    "upgradeDescription": "${price}/bln · {minutes} sebulan · {resolution} · YouTube sampai {length}",
+    "upgradeDescription": "${price}/bln · {minutes} sebulan · {resolution} · video sampai {length}",
     "choose": "Pilih {name}",
     "actionFailed": "Aksi tagihan gagal",
     "usageMinutesOf": "{used} / {limit} mnt",
@@ -62,7 +71,53 @@
     "switchYearlyTitle": "Beralih ke tahunan dan dapatkan {count, plural, one {# bulan} other {# bulan}} gratis",
     "switchYearlyDescription": "${price}/thn, sekitar ${monthly}/bln. Paket yang sama, ditagih setahun sekali.",
     "switch": "Beralih",
-    "monthlyEquivalentYearly": "${price}/bln, ditagih tahunan"
+    "monthlyEquivalentYearly": "${price}/bln, ditagih tahunan",
+    "saveAnnual": "Hemat ${amount} per tahun dengan {plan}",
+    "creatorCapacity": "{plan} mencakup {minutes} video setiap bulan",
+    "reviewStripe": "Tinjau di Stripe",
+    "offerAnnual": "${price}/tahun",
+    "offerMonthly": "${price}/bulan",
+    "cancelReason": "Mengapa Anda membatalkan langganan? (wajib)",
+    "cancelFlow": {
+      "progress": "Langkah pembatalan",
+      "stepOf": "Langkah {current} dari {total}",
+      "stepFeedback": "Masukan",
+      "stepOffer": "Penawaran",
+      "stepConfirm": "Konfirmasi",
+      "feedbackTitle": "Beri tahu kami alasan Anda berhenti",
+      "feedbackBody": "Jawaban Anda langsung diterima tim dan disimpan bersama pembatalan Anda.",
+      "placeholder": "Misalnya: proyek saya sudah selesai, atau ada yang tidak berfungsi untuk saya.",
+      "reasonRequired": "Tulis alasan singkat untuk melanjutkan.",
+      "characters": "{count}/{limit}",
+      "offerTitle": "Sebelum Anda pergi",
+      "offerBody": "Satu pilihan yang sesuai dengan cara Anda memakai SupoClip. Tidak ada yang berubah kecuali Anda mengonfirmasinya di Stripe.",
+      "offerNote": "Meninjau akan membuka Stripe di tab ini. Tidak ada yang dibatalkan.",
+      "confirmTitle": "Konfirmasi pembatalan",
+      "confirmBody": "Inilah yang terjadi saat Anda membatalkan.",
+      "accessUntil": "Anda tetap memiliki {plan} hingga {date}.",
+      "accessUntilYear": "Anda tetap memiliki {plan} hingga akhir tahun yang sudah dibayar.",
+      "accessUntilPeriod": "Langganan {plan} Anda akan berakhir pada akhir periode saat ini.",
+      "noRenewal": "Langganan Anda tidak akan diperpanjang, jadi Anda tidak akan ditagih lagi.",
+      "restart": "Anda dapat memulainya kembali dari Pengaturan kapan saja sebelum itu.",
+      "yourFeedback": "Masukan Anda",
+      "edit": "Ubah",
+      "failed": "Kami tidak dapat membatalkan langganan Anda. Masukan Anda masih tersimpan, silakan coba lagi.",
+      "keep": "Tetap berlangganan",
+      "back": "Kembali",
+      "next": "Lanjutkan",
+      "continueToCancel": "Lanjutkan pembatalan",
+      "cancelling": "Membatalkan…",
+      "retry": "Coba lagi"
+    },
+    "transferCancel": "Batalkan langganan",
+    "transferCancelSuccess": "Perpanjangan berikutnya dibatalkan.",
+    "teamWorkspaceTitle": "Ruang kerja aktif: {team}",
+    "teamWorkspaceBody": "Penagihan, menit bersama, dan kursi ruang kerja ini dikelola di Pengaturan tim.",
+    "manageTeam": "Kelola tim & kursi",
+    "teamPriceMonthly": "${price}/bln + ${extraPrice}/kursi tambahan",
+    "teamPriceYearly": "${price}/thn + ${extraPrice}/kursi tambahan",
+    "teamSummary": "Termasuk {seats} kursi dan {hours} jam bersama/bln. Tiap kursi tambahan menambah +{extraHours} jam.",
+    "createTeamCta": "Buat tim"
   },
   "links": {
     "agentsTitle": "Agen & API",
@@ -70,7 +125,9 @@
     "socialTitle": "Akun sosial",
     "socialDescription": "Hubungkan YouTube, TikTok, dan Instagram untuk memublikasikan clip dan melacak performa",
     "creatorTitle": "Program kreator",
-    "creatorDescription": "Buat video tentang SupoClip, dapatkan Pro gratis dan kode untuk audiensmu"
+    "creatorDescription": "Buat video tentang SupoClip, dapatkan Pro gratis dan kode untuk audiensmu",
+    "teamTitle": "Tim & ruang kerja",
+    "teamDescription": "Gabungkan jam video bulanan, kelola kursi, dan undang editor ke ruang kerja bersama"
   },
   "save": {
     "saved": "Preferensi berhasil disimpan!",
@@ -80,18 +137,30 @@
     "failed": "Gagal menyimpan preferensi"
   },
   "toasts": {
-    "upgraded": "Paketmu sudah di-upgrade. Nikmati ruang tambahannya!",
     "ready": "Semua siap. Saatnya buat clip!"
+  },
+  "thanks": {
+    "title": "Terima kasih!",
+    "body": "Kamu sekarang di {plan}: {minutes} video per bulan, klip dalam {resolution}.",
+    "bodyShort": "Kamu sekarang di {plan}. Saatnya membuat klip.",
+    "makeClip": "Buat klip",
+    "done": "Selesai"
   },
   "apiKeys": {
     "title": "Agen & API",
     "intro": "Biarkan Claude, Cursor, dan agen AI lain membuat clip untukmu lewat <brand>server MCP SupoClip</brand>, atau panggil REST API dari kodemu sendiri. Perlakukan kunci seperti kata sandi; kunci memberi akses penuh ke akunmu.",
-    "docs": {
-      "agentTitle": "Hubungkan agen",
-      "agentDescription": "Siapkan server MCP di Claude, Cursor, dan klien MCP lain.",
-      "restTitle": "Referensi REST API",
-      "restDescription": "Endpoint, autentikasi, dan contoh untuk akses API langsung."
-    },
+    "docsMcp": "Dokumentasi MCP",
+    "docsRest": "Dokumentasi REST API",
+    "keysTitle": "Kunci API",
+    "keysIntro": "Untuk skrip, CI, dan klien MCP yang tidak bisa masuk lewat browser.",
+    "createKey": "Buat kunci",
+    "createTitle": "Buat kunci API",
+    "createDescription": "Beri nama sesuai tempat kamu memakainya, agar nanti tahu mana yang harus dicabut.",
+    "nameLabel": "Nama",
+    "createdTitle": "Kunci API barumu",
+    "useIn": "Pakai di klien MCP",
+    "done": "Selesai",
+    "cancel": "Batal",
     "signIn": "Masuk untuk mengelola kunci API-mu.",
     "signInAction": "Masuk",
     "verifyTitle": "Verifikasi emailmu untuk membuat kunci API",
@@ -104,12 +173,10 @@
     "invalidLink": "Tautan verifikasi ini tidak valid atau kedaluwarsa. Minta email baru di bawah.",
     "reveal": "Salin kunci barumu sekarang — kunci tidak akan ditampilkan lagi.",
     "copy": "Salin kunci API",
-    "createLabel": "Buat kunci baru",
     "namePlaceholder": "mis. MCP laptop saya",
     "create": "Buat",
     "creating": "Membuat…",
     "defaultName": "Kunci API",
-    "yourKeys": "Kuncimu",
     "empty": "Belum ada kunci API.",
     "revoked": "Dicabut",
     "meta": "Dibuat {created} · Terakhir dipakai {used}",
@@ -117,18 +184,67 @@
     "sendFailed": "Gagal mengirim email verifikasi",
     "loadFailed": "Gagal memuat kunci API",
     "createFailed": "Gagal membuat kunci API",
-    "revokeFailed": "Gagal mencabut kunci API"
+    "revokeFailed": "Gagal mencabut kunci API",
+    "mcp": {
+      "copy": "Salin {label}",
+      "tabs": {
+        "json": "Cursor & lainnya",
+        "stdio": "Lokal (stdio)"
+      },
+      "hints": {
+        "json": "Untuk Cursor (~/.cursor/mcp.json), Windsurf, dan klien lain yang menerima URL dan header.",
+        "stdio": "Menjalankan server di komputermu, jadi clip yang diunduh tersimpan di sana. Perlu uv."
+      }
+    },
+    "assistants": {
+      "title": "Hubungkan Claude, ChatGPT, atau Grok",
+      "intro": "Tidak perlu menyalin kunci API: tambahkan SupoClip sebagai konektor kustom di asisten, lalu masuk ke SupoClip dan izinkan akses. Asisten mendapat kuncinya sendiri, yang tercantum di Kunci API.",
+      "urlLabel": "URL server",
+      "pick": "Pilih asisten",
+      "open": "Buka {name}",
+      "guide": "Panduan {name}",
+      "newTab": "(terbuka di tab baru)",
+      "revoke": "Setiap koneksi muncul di Kunci API dengan nama aplikasinya (misalnya “Claude connector”). Cabut untuk memutuskan koneksi. Membuat clip lewat asisten memakai menit video paketmu.",
+      "claude": {
+        "steps": {
+          "1": "Di Claude, buka <b>Customize › Connectors</b>, pilih <b>Add</b>, lalu <b>Add custom connector</b>.",
+          "2": "Beri nama SupoClip, tempel URL server, lalu klik <b>Continue</b>.",
+          "3": "Biarkan pengaturan masuk yang ditandai Claude <b>Detected</b>. Jika ditanya bagaimana Claude mengidentifikasi diri, pilih <b>Register automatically</b>. Klik <b>Add</b>.",
+          "4": "Klik <b>Connect</b>, masuk ke SupoClip, lalu pilih <b>Allow</b>."
+        },
+        "availability": "Anthropic mendukung konektor kustom di Free (satu konektor), Pro, Max, Ultra, Team, dan Enterprise. Di Team dan Enterprise, Owner menambahkannya di Organization settings › Connectors, lalu setiap anggota mengklik Connect.",
+        "code": "Claude Code: jalankan perintah ini di terminal dan masuk saat browser terbuka.",
+        "codeLabel": "Perintah Claude Code"
+      },
+      "chatgpt": {
+        "steps": {
+          "1": "Di ChatGPT versi web, buka <b>Plugins</b>, pilih <b>+</b>, lalu <b>Add custom MCP server</b>.",
+          "2": "Beri nama SupoClip dan tempel URL server di <b>Connection</b>.",
+          "3": "Atur autentikasi ke <b>OAuth</b>, terima peringatan risiko, lalu pilih <b>Create as a plugin</b>.",
+          "4": "Instal plugin, masuk ke SupoClip, lalu pilih <b>Allow</b>. ChatGPT meminta konfirmasi untuk setiap tindakan yang membuat atau mengubah clip."
+        },
+        "availability": "OpenAI menyediakan server MCP kustom di ChatGPT web untuk Business, Enterprise, dan Edu; di Business, admin dan owner yang menambahkannya. Akun Pro hanya mendapat alat baca: ChatGPT bisa menampilkan clip-mu, tetapi tidak membuat yang baru. OpenAI tidak mendokumentasikannya untuk paket lain."
+      },
+      "grok": {
+        "steps": {
+          "1": "Di grok.com, buka <b>Connectors</b>, pilih <b>New Connector</b>, lalu <b>Custom</b>.",
+          "2": "Tempel URL server.",
+          "3": "Selesaikan proses masuk: masuk ke SupoClip, lalu pilih <b>Allow</b>."
+        },
+        "availability": "Menurut xAI, konektor tersedia untuk semua pengguna Grok; di Business dan Enterprise, admin menambahkan konektor di konsol xAI terlebih dahulu. xAI tidak mendokumentasikan metode masuk yang didukung konektor kustom, jadi alur ini belum terkonfirmasi untuk Grok. Jika gagal, hubungkan asisten lain atau gunakan kunci API di bawah."
+      }
+    }
   },
   "creator": {
     "title": "Program kreator",
-    "intro": "Membuat video tentang SupoClip? Dapatkan kodemu sendiri: audiensmu mendapat <em>diskon 20% untuk 3 bulan pertama</em>, dan kamu mendapat SupoClip Pro gratis.",
+    "intro": "Bikin video tentang SupoClip? Dapatkan kodemu sendiri: penontonmu dapat <em>diskon 20% untuk 3 bulan pertama</em>, kamu dapat SupoClip Pro gratis, dan kreator di AS, Inggris, Kanada, Swiss, dan Eropa dapat <em>{percent}% dari yang dibayar penontonnya selama {months} bulan</em>.",
     "howItWorks": "Cara kerjanya",
     "signIn": "Buat akun gratis atau masuk untuk mendaftar program kreator.",
     "createAccount": "Buat akun",
     "signInAction": "Masuk",
     "approvedTitle": "Kamu sudah masuk",
     "approvedBadge": "Disetujui",
-    "approvedBody": "Bagikan tautan atau kodemu. Akunmu punya Pro gratis selama kamu ada di program.",
+    "approvedBody": "Bagikan link atau kodemu. Akunmu punya Pro gratis selama kamu ada di program.",
     "yourLink": "Tautanmu",
     "yourCode": "Kodemu",
     "iphoneLink": "Tautan iPhone-mu",
@@ -166,6 +282,10 @@
       "from10k": "10.000 – 100.000",
       "from100k": "100.000+"
     },
+    "countryLabel": "Tempat tinggalmu",
+    "countryPlaceholder": "Pilih negaramu",
+    "countryElsewhere": "Di tempat lain",
+    "countryHint": "Komisi dibayar ke kreator di AS, Inggris, Kanada, Swiss, dan Eropa. Kreator di tempat lain dapat Pro gratis dan kode untuk penontonnya.",
     "profileLabel": "Tautan profil",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "Video yang kamu buat tentang SupoClip",
@@ -173,15 +293,65 @@
     "videoPlaceholder": "https://",
     "planLabel": "Bagaimana kamu akan mempromosikan SupoClip?",
     "termsTitle": "Ketentuan program",
+    "termCommission": "Kreator di AS, Inggris, Kanada, Swiss, dan Eropa dapat {percent}% dari yang dibayar di web oleh pelanggan yang memakai kode mereka, di {months} bulan pertama. Komisi ditahan {days} hari dan dipotong kalau pembayaran di-refund atau di-chargeback.",
     "termSponsored": "Tandai postingan bersponsor sebagaimana mestinya (misalnya #ad).",
     "termAds": "Jangan pasang iklan atas nama SupoClip atau posting kodemu di situs kupon atau diskon.",
     "termOwn": "Jangan pakai kodemu sendiri.",
+    "termTax": "Pembayaran lewat Stripe, yang memverifikasi identitasmu. Kamu bertanggung jawab atas pajak dari penghasilanmu.",
     "termEnd": "Kami bisa mengakhiri program atau mengeluarkan kreator kapan saja.",
     "agree": "Saya setuju dengan ketentuan program",
     "submit": "Daftar",
     "submitting": "Mengirim…",
     "loadFailed": "Gagal memuat pendaftaranmu",
-    "submitFailed": "Gagal mengirim pendaftaranmu"
+    "submitFailed": "Gagal mengirim pendaftaranmu",
+    "countryPrompt": {
+      "title": "Kamu tinggal di mana?",
+      "body": "Komisi dibayar ke kreator di AS, Inggris, Kanada, Swiss, dan Eropa. Beri tahu tempat tinggalmu untuk melihat penghasilan dan mengatur pembayaran. Ini hanya bisa diatur sekali.",
+      "save": "Simpan",
+      "failed": "Gagal menyimpan negaramu"
+    },
+    "noCommission": {
+      "title": "Komisi belum tersedia di tempat tinggalmu",
+      "body": "Stripe hanya bisa membayar kreator di AS, Inggris, Kanada, Swiss, dan Eropa. Kamu tetap punya Pro gratis, dan penontonmu dapat diskon 20% dengan kodemu."
+    },
+    "earnings": {
+      "title": "Penghasilanmu",
+      "terms": "Kamu dapat {percent}% dari yang dibayar pelangganmu di {months} bulan pertama mereka. Komisi tersedia {days} hari setelah setiap pembayaran, dan kami membayar setiap bulan setelah kamu punya {minimum} atau lebih.",
+      "customers": "Pelanggan berbayar",
+      "pending": "Tertunda",
+      "pendingHint": "Ditahan {days} hari",
+      "available": "Siap dibayar",
+      "availableHint": "Di pembayaran berikutnya",
+      "paid": "Sudah dibayar",
+      "payoutsTitle": "Pembayaran",
+      "payoutsOn": "Aktif",
+      "setupBody": "Komisi dikirim langsung ke rekening bankmu lewat Stripe. Pengaturannya sekitar 5 menit: Stripe meminta nama, alamat, tanggal lahir, dan data bank.",
+      "payoutCountry": "Negara pembayaran: {country}",
+      "setup": "Atur pembayaran",
+      "incompleteBody": "Stripe masih butuh beberapa data sebelum bisa membayarmu.",
+      "reviewBody": "Stripe sedang memeriksa datamu. Pembayaran aktif begitu selesai.",
+      "finish": "Selesaikan pengaturan",
+      "enabledBody": "Kamu dibayar lewat transfer bank sebulan sekali saat kamu punya {minimum} atau lebih yang siap.",
+      "dashboard": "Buka dashboard Stripe",
+      "unavailableBody": "Kami tidak bisa terhubung ke Stripe. Coba lagi beberapa menit lagi.",
+      "activityTitle": "Aktivitas",
+      "activityEmpty": "Belum ada. Komisi muncul di sini begitu ada yang berlangganan dengan kodemu.",
+      "kind": {
+        "earned": "Komisi",
+        "refund": "Refund",
+        "dispute": "Chargeback",
+        "dispute_won": "Chargeback dimenangkan"
+      },
+      "status": {
+        "paid": "Dibayar",
+        "onTheWay": "Dalam perjalanan",
+        "deducted": "Dipotong",
+        "heldUntil": "Ditahan sampai {date}",
+        "available": "Siap"
+      },
+      "loadFailed": "Gagal memuat penghasilanmu",
+      "setupFailed": "Gagal membuka Stripe. Coba lagi."
+    }
   },
   "deleteAccount": {
     "title": "Zona bahaya",
@@ -201,7 +371,9 @@
     "message": "Pembayaran terakhirmu gagal. Perbarui metode pembayaran agar paketmu tetap aktif.",
     "action": "Perbarui metode pembayaran",
     "failed": "Portal tagihan tidak bisa dibuka",
-    "paused": "Pembuatan clip dijeda sampai pembayaran ini berhasil."
+    "paused": "Pembuatan clip dijeda sampai pembayaran ini berhasil.",
+    "teamMessage": "Pembayaran terakhir timmu gagal. Perbarui metode pembayaran agar paket Tim tetap aktif.",
+    "teamAskOwner": "Minta pemilik tim untuk memperbarui metode pembayaran."
   },
   "cancel": {
     "scheduled": "Langgananmu dijadwalkan batal pada <strong>{date}</strong>.",
@@ -227,5 +399,57 @@
     "unsupported": "Belum didukung penuh (bahasa umum): ",
     "all": "Semua bahasa yang didukung ({count})",
     "fallback": "Karakter yang tidak ada memakai font cadangan dan bisa terlihat berbeda. Cakupan dicek dari file font ini; pratinjau caption untuk karakter yang jarang."
+  },
+  "emailChange": {
+    "title": "Akun",
+    "description": "Alamat email yang kamu gunakan untuk masuk.",
+    "label": "Alamat email",
+    "verified": "Terverifikasi",
+    "unverified": "Belum diverifikasi",
+    "action": "Ubah email",
+    "dialogTitle": "Ubah email kamu",
+    "stepOf": "Langkah {step} dari 2",
+    "intro": "Pertama, kami akan mengirim kode ke <strong>{email}</strong> untuk memastikan ini kamu.",
+    "unverifiedNote": "Alamat ini belum diverifikasi. Memasukkan kode juga akan memverifikasinya.",
+    "password": "Kata sandi saat ini",
+    "noPassword": "Akunmu tidak memiliki kata sandi, jadi kode inilah cara kamu membuktikan bahwa ini kamu.",
+    "sendCurrent": "Kirim kode",
+    "codeSent": "Masukkan kode 6 digit yang kami kirim ke <strong>{email}</strong>.",
+    "codeLabel": "Kode",
+    "codeHint": "Kode berlaku selama 10 menit. Periksa folder spam jika tidak masuk.",
+    "resend": "Kirim kode baru",
+    "resendIn": "Kode baru dalam {seconds} dtk",
+    "useDifferent": "Gunakan alamat lain",
+    "verify": "Verifikasi",
+    "confirm": "Ubah email",
+    "currentConfirmed": "Alamat kamu saat ini sudah dikonfirmasi.",
+    "newLabel": "Alamat email baru",
+    "newHint": "Kami akan mengirim kode ke sana. Email kamu baru berubah setelah kamu memasukkannya.",
+    "sendNew": "Kirim kode",
+    "finishing": "Kedua alamat sudah dikonfirmasi, tetapi kami tidak dapat memperbarui email di akun penagihanmu. Email kamu belum berubah.",
+    "retry": "Coba lagi",
+    "doneTitle": "Email diubah",
+    "done": "Sekarang kamu masuk dengan <strong>{email}</strong>. Tanda terima dan notifikasi juga dikirim ke sana.",
+    "doneDetails": "Kami mengeluarkanmu dari perangkat lain dan mengirim pemberitahuan ke {previous}.",
+    "close": "Selesai",
+    "errors": {
+      "generic": "Terjadi kesalahan. Silakan coba lagi.",
+      "passwordRequired": "Masukkan kata sandi kamu saat ini.",
+      "invalidPassword": "Kata sandi itu salah.",
+      "reauthRequired": "Demi keamanan, keluar lalu masuk lagi, kemudian ubah email kamu.",
+      "rateLimited": "Terlalu banyak percobaan. Coba lagi dalam {minutes} mnt.",
+      "cooldown": "Kode baru saja dikirim. Kamu bisa meminta kode lain dalam {seconds} detik.",
+      "noRequest": "Permintaan ini sudah kedaluwarsa atau diganti. Mulai lagi.",
+      "wrongCode": "Kode itu salah.",
+      "wrongCodeLeft": "Kode itu salah. {count, plural, =0 {Minta kode baru.} other {Sisa # percobaan.}}",
+      "codeExpired": "Kode itu sudah kedaluwarsa. Minta kode baru.",
+      "tooManyAttempts": "Terlalu banyak kode yang salah. Minta kode baru.",
+      "invalidEmail": "Masukkan alamat email yang valid.",
+      "sameEmail": "Itu sudah alamat email kamu.",
+      "emailTaken": "Alamat email itu sudah digunakan oleh akun lain.",
+      "sendFailed": "Kami tidak dapat mengirim email. Silakan coba lagi.",
+      "billingUpdateFailed": "Kami tidak dapat memperbarui email penagihanmu, jadi tidak ada yang berubah. Silakan coba lagi.",
+      "inProgress": "Perubahan emailmu sedang disimpan. Tunggu sebentar, lalu periksa lagi."
+    }
   }
 }

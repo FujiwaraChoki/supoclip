@@ -1,4 +1,4 @@
-import { uploadTooLargeMessage, uploadVideoFile, validateVideoSourceUrl } from "./video-upload";
+import { readVideoDuration, uploadTooLargeMessage, uploadVideoFile, validateVideoSourceUrl } from "./video-upload";
 
 describe("S3 video uploads", () => {
   it("rejects a file over the upload limit before requesting authorization", async () => {
@@ -78,6 +78,60 @@ describe("S3 video uploads", () => {
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/upload/abort")).toBe(false);
   });
 
+  it("reports finished parts at most once a minute so a slow upload is not taken for abandoned", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/upload/authorization") return Response.json(authorization());
+      if (url.startsWith("https://s3.test/")) {
+        // Each part takes 45 seconds: the first finishes inside the minute, the second after it.
+        now += 45_000;
+        return new Response(null, { headers: { ETag: "etag" } });
+      }
+      if (url === "/api/upload/progress") return Response.json({ ok: true });
+      if (url === "/api/upload/complete") return Response.json({ video_path: authorization().video_path });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(uploadVideoFile(new File(["abcdef"], "video.mp4"))).resolves.toBe(authorization().video_path);
+    const reports = fetchMock.mock.calls.filter(([url]) => url === "/api/upload/progress");
+    expect(reports).toHaveLength(1);
+    expect(JSON.parse((reports[0] as unknown as [string, RequestInit])[1].body as string))
+      .toEqual({ video_path: authorization().video_path, uploadId: "upload" });
+    vi.restoreAllMocks();
+  });
+
+  it("releases the upload with a keepalive abort when the page is closed", async () => {
+    const pendingParts: ((response: Response) => void)[] = [];
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
+      if (url === "/api/upload/authorization") return Response.json(authorization());
+      if (url.startsWith("https://s3.test/")) return new Promise<Response>((resolve) => { pendingParts.push(resolve); });
+      if (url === "/api/upload/abort") return Response.json({ message: "cancelled" });
+      if (url === "/api/upload/complete") return Response.json({ video_path: authorization().video_path });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const upload = uploadVideoFile(new File(["abcdef"], "video.mp4"));
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.startsWith("https://s3.test/"))).toBe(true));
+    const aborts = () => fetchMock.mock.calls.filter(([url]) => url === "/api/upload/abort");
+
+    // Entering the back/forward cache keeps the upload alive.
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect(aborts()).toHaveLength(0);
+
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+    expect(aborts()).toHaveLength(1);
+    expect(aborts()[0][1]).toMatchObject({ method: "POST", keepalive: true });
+    expect(JSON.parse(aborts()[0][1]?.body as string)).toEqual({ video_path: authorization().video_path, uploadId: "upload" });
+
+    expect(pendingParts).toHaveLength(2);
+    pendingParts.forEach((resolve) => resolve(new Response(null, { headers: { ETag: "etag" } })));
+    await upload;
+    // Once the upload settles the listener is gone.
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+    expect(aborts()).toHaveLength(1);
+  });
+
 });
 
 describe("supported video source URLs", () => {
@@ -93,11 +147,66 @@ describe("supported video source URLs", () => {
     "https://www.youtube.com/embed/ai1gIWacf0I",
   ])("accepts YouTube link %s", (url) => expect(validateVideoSourceUrl(url)).toEqual({ source: "youtube" }));
   it("rejects a YouTube page that is not a video", () => expect(validateVideoSourceUrl("https://www.youtube.com/@creator").error).toBe("Enter a valid YouTube video URL."));
-  it.each(["https://twitch.tv/creator", "https://kick.com/creator"])("rejects live URL %s", (url) => expect(validateVideoSourceUrl(url).error).toContain("Live streams aren't supported"));
+  it.each([
+    ["https://twitch.tv/creator", "twitch"],
+    ["https://kick.com/creator", "kick"],
+    ["https://www.youtube.com/@creator/live", "youtube"],
+  ])("passes live channel %s to the server as a live link", (url, source) => {
+    expect(validateVideoSourceUrl(url)).toEqual({ source, live: true });
+  });
+  it("still rejects a YouTube channel page that isn't /live", () => {
+    expect(validateVideoSourceUrl("https://www.youtube.com/@creator/videos").error).toBeTruthy();
+  });
   it.each([
     ["https://www.twitch.tv/videos", "Enter a valid Twitch VOD or clip URL."],
     ["https://www.twitch.tv/creator/videos", "Enter a valid Twitch VOD or clip URL."],
     ["https://kick.com/creator/about", "Enter a valid Kick VOD or clip URL."],
     ["https://kick.com/video/not-a-uuid", "Enter a valid Kick VOD or clip URL."],
   ])("gives an unsupported-URL message for %s", (url, message) => expect(validateVideoSourceUrl(url).error).toBe(message));
+});
+
+describe("readVideoDuration", () => {
+  const file = new File(["x"], "talk.mp4", { type: "video/mp4" });
+  let video: HTMLVideoElement;
+
+  beforeEach(() => {
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tag: string, options?: ElementCreationOptions) => {
+      const element = create(tag, options);
+      if (tag === "video") video = element as HTMLVideoElement;
+      return element;
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    URL.createObjectURL = vi.fn(() => "blob:talk");
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("reads the length from the file's metadata and releases the file", async () => {
+    const pending = readVideoDuration(file);
+    Object.defineProperty(video, "duration", { value: 95.4 });
+    video.dispatchEvent(new Event("loadedmetadata"));
+    await expect(pending).resolves.toBe(95.4);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:talk");
+  });
+
+  it("gives up quietly when the browser cannot read the file", async () => {
+    const failing = readVideoDuration(file);
+    video.dispatchEvent(new Event("error"));
+    await expect(failing).resolves.toBeNull();
+
+    const endless = readVideoDuration(file);
+    Object.defineProperty(video, "duration", { value: Infinity });
+    video.dispatchEvent(new Event("loadedmetadata"));
+    await expect(endless).resolves.toBeNull();
+
+    vi.useFakeTimers();
+    const silent = readVideoDuration(file, 50);
+    vi.advanceTimersByTime(50);
+    await expect(silent).resolves.toBeNull();
+  });
 });

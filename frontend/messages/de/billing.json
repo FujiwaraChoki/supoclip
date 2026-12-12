@@ -11,13 +11,14 @@
   },
   "highlights": {
     "videos": "{count} Videos jeden Monat geschnitten",
-    "youtube": "YouTube-Videos bis {length}",
+    "youtube": "Videos bis {length} pro Video",
     "fonts": "Eigene Schriften, B-roll und Untertitelvorlagen",
     "priority": "Bevorzugte Verarbeitung",
     "minutes": "{length} Video pro Monat",
     "hd": "Clips in 720p",
     "fullHd": "Clips in Full HD 1080p",
-    "scheduling": "Clips automatisch auf YouTube und TikTok posten und planen"
+    "scheduling": "Clips automatisch auf YouTube und TikTok posten und planen",
+    "live": "Streams schneiden, während sie live sind"
   },
   "runtime": {
     "minutes": "{count} Min.",
@@ -45,7 +46,7 @@
     "start": {
       "eyebrow": "Wenn du so weit bist",
       "title": "Mach aus langen Videos Clips, die du direkt posten kannst",
-      "body": "Wähl einen gehosteten Plan, dann übernehmen wir die Verarbeitung, oder hoste die Open-Source-App kostenlos auf deinem Computer."
+      "body": "Wähl einen gehosteten Plan, dann übernehmen wir die Verarbeitung, oder hoste die App auf deinem Computer, für nichtkommerzielle Zwecke oder als einzelner Creator."
     },
     "limit": {
       "eyebrow": "Was für ein Monat",
@@ -62,8 +63,8 @@
       "eyebrow": "Ein langes",
       "title": "{plan} schafft dieses Video von {runtime}",
       "fallbackPlan": "Ein größerer Plan",
-      "body": "{plan} unterstützt YouTube-Videos bis {length}. {next} schafft bis zu {nextLength}, damit läuft dieses Video direkt durch. Dieser Versuch hat keine Minuten verbraucht.",
-      "bodyNoNext": "{plan} unterstützt YouTube-Videos bis {length}. Dieser Versuch hat keine Minuten verbraucht."
+      "body": "{plan} schafft Videos bis {length}. {next} schafft bis zu {nextLength}, damit läuft dieses Video direkt durch. Dieser Versuch hat keine Minuten verbraucht.",
+      "bodyNoNext": "{plan} schafft Videos bis {length}. Dieser Versuch hat keine Minuten verbraucht."
     },
     "fonts": {
       "eyebrow": "Mach es zu deinem",
@@ -75,6 +76,46 @@
       "title": "Mehr mit {plan}",
       "titleFallback": "Pläne für jeden Creator",
       "body": "Mehr Video pro Monat, Full-HD-Clips, längere Quellen und bevorzugte Verarbeitung."
+    },
+    "member": {
+      "eyebrow": "Dein Limit in {team}",
+      "pausedTitle": "Dein Platz ist für neue Videos pausiert",
+      "pausedBody": "Ein Team-Admin hat die Videogenerierung für deinen Platz pausiert. Bitte ihn, sie wieder zu aktivieren. Dieser Versuch hat keine Minuten verbraucht.",
+      "title": "Du hast deine {limit} Minuten für diesen Monat genutzt",
+      "titleShort": "Dieses Video braucht {required} Minuten, in deinem Limit sind noch {remaining}",
+      "bodyRefresh": "Ein Team-Admin hat dein Limit auf {limit} Minuten pro Monat gesetzt. Es wird am {date} erneuert, oder bitte einen Admin, es zu erhöhen. Dieser Versuch hat keine Minuten verbraucht.",
+      "bodyPeriod": "Ein Team-Admin hat dein Limit auf {limit} Minuten pro Monat gesetzt. Es wird nächsten Monat erneuert, oder bitte einen Admin, es zu erhöhen. Dieser Versuch hat keine Minuten verbraucht."
+    },
+    "teamStart": {
+      "title": "{team} braucht einen Team-Tarif, um Clips zu erstellen",
+      "body": "Clips hier nutzen die gemeinsamen Stunden des Teams. Dafür braucht das Team zuerst einen aktiven Team-Tarif."
+    },
+    "agent": {
+      "eyebrow": "Agent · Creator",
+      "title": "Clippen, planen und posten, einfach per Nachricht",
+      "titleUsed": "Das war deine letzte kostenlose Agent-Nachricht",
+      "body": "Agent gehört zu Creator. Sag ihm, was du willst: Er macht die Clips, plant deine Woche und postet weiter, während du dich um anderes kümmerst.",
+      "bodyUsed": "Wir hoffen, er hat geholfen. Agent gehört zu Creator: Mach genau da weiter, wo du aufgehört hast, alle Unterhaltungen bleiben erhalten.",
+      "perks": {
+        "0": "Agent: clippt, schneidet, plant und postet für dich",
+        "1": "Ein Posting-Kalender, den er füllt und aufräumt",
+        "2": "Dazu alles andere aus Creator, etwa Full HD 1080p"
+      }
+    },
+    "preview": {
+      "eyebrow": "Dein Gratis-Clip",
+      "title": "{count, plural, one {Den anderen Clip freischalten} other {Die anderen # Clips freischalten}}",
+      "body": "Sie sind schon gefunden und warten. Wähl einen Plan und sie werden direkt hier gemacht, in diesem Projekt."
+    },
+    "live": {
+      "eyebrow": "Live-Schnitt · Creator",
+      "title": "Streams schneiden, während sie live sind",
+      "body": "Creator schneidet YouTube-, Twitch- und Kick-Streams, während sie laufen: jetzt den neuesten Teil oder jede halbe Stunde neue Clips, bis der Stream endet.",
+      "perks": {
+        "0": "Den neuesten Teil eines laufenden Streams schneiden",
+        "1": "Live weiter schneiden: alle 30 Minuten neue Clips",
+        "2": "Nur die Minuten, die du schneidest, werden verbraucht"
+      }
     }
   },
   "illustration": {
@@ -108,5 +149,12 @@
     "yearly": "Jährlich",
     "monthsFree": "{count, plural, one {# Monat gratis} other {# Monate gratis}}"
   },
-  "comingSoon": "Demnächst"
+  "comingSoon": "Demnächst",
+  "teamWorkspaceBody": "{team} nutzt ein gemeinsames Team-Abo. Eigentümer können den Tarif aktivieren oder Plätze hinzufügen, um das Stundenkontingent zu erhöhen.",
+  "manageTeamSeats": "Team & Plätze verwalten",
+  "teamAskOwner": "{team} nutzt ein gemeinsames Team-Abo. Bitte den Team-Eigentümer, den Tarif zu starten oder Plätze hinzuzufügen.",
+  "gallery": {
+    "regionLabel": "Beispiel-Clips erstellt mit SupoClip",
+    "viewAll": "Mehr Beispiele"
+  }
 }

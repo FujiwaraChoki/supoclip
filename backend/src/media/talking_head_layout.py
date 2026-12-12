@@ -11,23 +11,31 @@ This module picks a layout from the face boxes already measured for reframing:
 - Two stable side-by-side webcams (a call) become a stacked pair of tiles.
   Each tile is a mild ~1.1x scale of that person's half, with the face in the
   upper part of the tile and captions in the gap between them.
-- A single low webcam face is placed on a blurred frame, cropped wide enough
-  to stay under ~1.32x and shifted so the face sits in the upper third.
-- A gallery of three or more faces is shown in full (a downscale) on the blur,
-  instead of zooming into one tiny tile.
+- One person whose face would sit low, or under a band of empty room, in a
+  full-height crop gets a tight tracked head-and-shoulders crop (``solo``,
+  the interview close-up from ``interview_layout``): up to 2.25x on a 1080p
+  source, eyes near the upper third.
+- When that face is small (under ~11% of the frame height), cannot be lifted
+  to the upper half within the upscale cap, or the source is too small to crop
+  sharply, the clip keeps the tracked full-height crop: the frame is full and
+  the captions move under the face. (It used to be shown at about 60% of the
+  frame height on a blurred canvas, ``stage``; a filled frame reads better on
+  a phone than a sharper picture between two blurred bands.)
+- A call gallery (three or more tiles on two rows or more) is shown in full
+  on the blur: no crop holds its tiles, and half-tiles look broken. Three
+  people side by side in one shot are not a gallery; they keep the crop.
 - A face already framed in the upper half, including a close podcast two-shot,
   returns None so the tracked crop and active-speaker cuts stay in charge.
 """
 
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .common import UPSCALE_SHARPEN_FILTER
+from .common import UPSCALE_SHARPEN_FILTER, logger
 from .ffmpeg import clamp_even, round_to_even
 
 OUT_W = 1080
 OUT_H = 1920
-STAGE_MAX_UPSCALE = 1.32
-STAGE_FACE_Y = 0.38
 STACK_TOP = 168
 STACK_TILE_H = 800
 STACK_BOTTOM = 1120
@@ -74,11 +82,23 @@ def dominant_face_bottom(samples: Sequence[FaceFrame], height: int) -> Optional[
     return _median(bottoms)
 
 
-def _gallery_frames(samples: Sequence[FaceFrame]) -> bool:
-    counted = [len(faces) for _, faces in samples if faces]
-    if len(counted) < 4:
+# Tiles of a call grid sit on rows: face centres this far apart vertically (as a share of the frame height)
+# are two rows. People sharing one shot (a sofa, a table, a panel) sit at about one height.
+GALLERY_MIN_ROW_GAP = 0.25
+
+
+def _on_rows(faces: Sequence[Box], height: int) -> bool:
+    centres = [y + h / 2 for _x, y, _w, h in faces]
+    return len(faces) >= 3 and max(centres) - min(centres) >= GALLERY_MIN_ROW_GAP * height
+
+
+def _gallery_frames(samples: Sequence[FaceFrame], height: int = 0) -> bool:
+    """A call grid: three or more faces, on two rows or more, in a good share of the clip."""
+    faced = [faces for _, faces in samples if faces]
+    if len(faced) < 4:
         return False
-    crowded = sum(1 for count in counted if count >= 3)
+    counted = [len(faces) for faces in faced]
+    crowded = sum(1 for faces in faced if len(faces) >= 3 and (height <= 0 or _on_rows(faces, height)))
     return crowded >= max(4, int(len(counted) * 0.45)) and _median(counted) >= 3
 
 
@@ -140,61 +160,6 @@ def _foreground(label: str, crop: Tuple[int, int, int, int], out_w: int, out_h: 
     )
 
 
-def _stage_plan(width: int, height: int, box: Box) -> Dict[str, Any]:
-    x, y, w, h = box
-    cx = x + w / 2
-    cy = y + h / 2
-    min_crop_w = max(2, round_to_even(int(OUT_W / STAGE_MAX_UPSCALE)))
-    preferred = round_to_even(int(width * 0.52))
-    # Keep the face large enough to read, but never zoom past the upscale cap.
-    subject_limit = round_to_even(int(w / 0.16)) if w > 0 else width
-    crop_w = min(width, max(min_crop_w, min(preferred, max(min_crop_w, subject_limit))))
-    crop_w = max(2, round_to_even(crop_w))
-    if crop_w > width:
-        crop_w = round_to_even(width)
-    crop_x = clamp_even(int(cx - crop_w / 2), 0, max(0, width - crop_w))
-
-    def place(crop_y: int, crop_h: int) -> Tuple[int, int, float]:
-        scale = OUT_W / crop_w
-        scaled_h = min(OUT_H, round_to_even(int(round(crop_h * scale))))
-        scaled_h = max(2, scaled_h)
-        face_in = (cy - crop_y) / max(crop_h, 1) * scaled_h
-        overlay = int(STAGE_FACE_Y * OUT_H - face_in)
-        overlay = max(0, min(overlay, OUT_H - scaled_h))
-        overlay = round_to_even(overlay)
-        face_out = (overlay + face_in) / OUT_H
-        return scaled_h, overlay, face_out
-
-    crop_y, crop_h = 0, height
-    scaled_h, overlay, face_out = place(crop_y, crop_h)
-    guard = max(8, int(h * 0.35))
-    if face_out > 0.44 and y > guard + 16:
-        cut = round_to_even(min(int(y - guard), int(height * 0.28)))
-        if cut >= 16 and height - cut >= max(64, int(h * 2)):
-            crop_y, crop_h = cut, round_to_even(height - cut)
-            scaled_h, overlay, face_out = place(crop_y, crop_h)
-
-    video_bottom = (overlay + scaled_h) / OUT_H
-    if video_bottom < 0.82:
-        caption_y = min(0.84, video_bottom + (1 - video_bottom) * 0.45)
-    else:
-        face_bottom = (overlay + (y + h - crop_y) / max(crop_h, 1) * scaled_h) / OUT_H
-        caption_y = caption_y_below_subject(face_bottom)
-    video_filter = (
-        f"{_blur_base(2, '[bgsrc]', '[fgsrc]')}"
-        f"{_foreground('[fgsrc]', (crop_x, crop_y, crop_w, crop_h), OUT_W, scaled_h)}[fg];"
-        f"[bg][fg]overlay=0:{overlay}[vout]"
-    )
-    return {
-        "kind": "stage",
-        "video_filter": video_filter,
-        "caption_y": round(caption_y, 4),
-        "upscale": OUT_W / crop_w,
-        "face_y": face_out,
-        "video_bottom": video_bottom,
-    }
-
-
 def _tile_crop(
     width: int, height: int, box: Box, tile_w: int, tile_h: int
 ) -> Tuple[int, int, int, int]:
@@ -240,6 +205,7 @@ def _stack_plan(width: int, height: int, left: Box, right: Box) -> Dict[str, Any
     upscale = OUT_W / max(left_crop[2], 1)
     return {
         "kind": "stack",
+        "panels": [list(left_crop), list(right_crop)],
         "video_filter": video_filter,
         "caption_y": round(STACK_CAPTION_Y, 4),
         "upscale": upscale,
@@ -279,12 +245,21 @@ def choose_talking_head_layout(
     height: int,
     samples: Sequence[FaceFrame],
     scene_cuts: Optional[Sequence[float]] = None,
+    duration: Optional[float] = None,
+    input_path: Optional[Path] = None,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Return a stack, stage, or full-frame fit, or None to keep the tracked crop.
+    """Return a stack, a solo crop or the full frame for a call gallery, or None to keep the tracked crop.
 
     ``samples`` are ``(time, [(x, y, w, h), ...])`` in source pixels. A busy
     cut-heavy clip is left alone: the scene-aware compositor already handles
-    slides and b-roll mixed into talking-head footage.
+    slides and b-roll mixed into talking-head footage. ``duration`` (else
+    estimated from the samples) and ``input_path`` (frame-accurate cuts)
+    only serve the solo crop.
     """
     if width < 2 or height < 2 or width / height <= 1.05:
         return None
@@ -294,7 +269,7 @@ def choose_talking_head_layout(
     if scene_cuts and len(scene_cuts) > 4:
         return None
 
-    if _gallery_frames(faced):
+    if _gallery_frames(faced, height):
         return _fit_plan(width, height)
 
     pairs = _call_pairs(faced, width, height)
@@ -317,5 +292,59 @@ def choose_talking_head_layout(
     _, y, _, h = box
     cy = y + h / 2
     if cy / height >= 0.48 or y / height >= 0.22:
-        return _stage_plan(width, height, box)
+        # A full-height crop would leave the face low or under a band of
+        # empty room. One person big enough to crop gets a tight tracked
+        # crop (the interview close-up). A small or unreachable face keeps
+        # the tracked full-height crop: the frame stays full.
+        return _solo_plan(
+            width, height, samples, scene_cuts or [], duration, input_path,
+            clip_start=clip_start, clip_duration=clip_duration,
+            keep_ranges=keep_ranges, output_offsets=output_offsets,
+        )
     return None
+
+
+def _solo_plan(
+    width: int,
+    height: int,
+    samples: Sequence[FaceFrame],
+    scene_cuts: Sequence[float],
+    duration: Optional[float],
+    input_path: Optional[Path],
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
+    from .interview_layout import plan_solo_layout
+
+    if not duration:
+        times = sorted(t for t, _ in samples)
+        step = min((b - a for a, b in zip(times, times[1:]) if b > a), default=1 / 3)
+        duration = times[-1] + step if times else 0.0
+    try:
+        slice_kwargs: Dict[str, Any] = {}
+        if keep_ranges and len(keep_ranges) >= 2:
+            slice_kwargs["keep_ranges"] = keep_ranges
+            if output_offsets is not None:
+                slice_kwargs["output_offsets"] = output_offsets
+        elif clip_duration is not None:
+            slice_kwargs["clip_start"] = clip_start
+            slice_kwargs["clip_duration"] = clip_duration
+        solo = plan_solo_layout(width, height, duration, scene_cuts, samples, input_path=input_path, **slice_kwargs)
+    except Exception as exc:
+        logger.warning("Solo crop planning failed (%s); staging the face", exc)
+        return None
+    if not solo:
+        return None
+    return {
+        "kind": "solo",
+        "video_filter": solo["video_filter"],
+        "caption_y": round(caption_y_below_subject(solo["face_bottom"]), 4),
+        "upscale": solo["upscale"],
+        "face_y": solo["face_y"],
+        "video_bottom": 1.0,
+        "segments": solo["segments"],
+        "foregrounds": solo.get("foregrounds", []),
+    }

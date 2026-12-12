@@ -12,12 +12,14 @@
     "exportClip": "Failed to export clip",
     "share": "Failed to create share link",
     "disableShare": "Failed to disable share link",
-    "downloadAll": "Could not download the clips. Please try again."
+    "downloadAll": "Could not download the clips. Please try again.",
+    "createTask": "Couldn't start the new generation"
   },
+  "alreadyProcessing": "This video is already being processed.",
   "toasts": {
     "settingsApplied": "Generation settings applied",
     "cancelled": "Generation cancelled",
-    "resumed": "Generation resumed"
+    "retryQueued": "Generation retry queued"
   },
   "hooks": {
     "question": "Question Hook",
@@ -34,9 +36,10 @@
   "cancelTitle": "Cancel title edit",
   "editTitle": "Edit title",
   "clipsTotal": "{count, plural, one {# clip} other {# clips}} · {duration} total",
+  "outputLength": "{duration} total",
   "readOnly": "Read-only view of another account's generation.",
   "cancel": "Cancel",
-  "resume": "Resume",
+  "retryGeneration": "Retry generation",
   "restyle": "Restyle",
   "creatingLink": "Creating link…",
   "linkCopied": "Link copied",
@@ -50,9 +53,11 @@
   "reconnectingOwn": "Reconnecting to live updates. Your video is still processing.",
   "reconnectingOther": "Reconnecting to live updates. This generation is still processing.",
   "cancelledTitle": "Generation cancelled",
-  "cancelledBody": "Resume this generation when you are ready to continue.",
+  "cancelledBody": "Retry this generation when you are ready. Your completed clips will be kept.",
   "failedTitle": "Processing Failed",
-  "failedBody": "There was an error processing your video. Resume to retry from where it stopped, or try another video.",
+  "failedBody": "Processing failed. Retry generation to try again. Your completed clips will be kept.",
+  "failedBodyAgeRestricted": "This YouTube video is age-restricted, so we can't download it. Download the video yourself and upload the file instead. No minutes were used.",
+  "failedBodyGeoRestricted": "This YouTube video isn't available in our region, so we can't download it. Download the video yourself and upload the file instead. No minutes were used.",
   "noAudio": "This video has no audio track. SupoClip needs speech to find clips. Please upload a file with sound or paste the YouTube link instead. No minutes were used.",
   "backHome": "Back to Home",
   "noClipsTitle": "No Clips Generated",
@@ -127,6 +132,8 @@
   "eta": {
     "queued": "Waiting for a worker",
     "estimating": "Estimating time left…",
+    "stillDownloading": "Still downloading your video…",
+    "minuteRange": "About {low}–{high} min left",
     "underMinute": "Less than a minute left",
     "minutes": "About {count} min left"
   },
@@ -140,5 +147,208 @@
     "full": "Full transcript",
     "forTitle": "Transcript for {title}",
     "complete": "Complete transcript for this clip"
+  },
+  "workflowBadge": {
+    "series": "Series · {count, plural, one {# part} other {# parts}}",
+    "topic": "Topic: {topic}",
+    "recap": "Recap",
+    "trailer": "Trailer",
+    "seriesPending": "Series"
+  },
+  "partOf": "Part {n} of {total}",
+  "partLabel": "Part {n}",
+  "endsOn": "Ends on: {text}",
+  "postCaption": "Post caption",
+  "copyCaption": "Copy caption",
+  "captionCopied": "Caption copied",
+  "downloadAllParts": "Download all parts",
+  "downloadAllPartsHint": "Download every part as a ZIP of the original files, numbered in order",
+  "incompleteSeries": "Stopped at part {done} of {total}. Retry to finish the series.",
+  "coversPoints": "{count, plural, one {Covers # point} other {Covers # points}}",
+  "pointKinds": {
+    "opener": "Intro",
+    "closer": "Takeaway"
+  },
+  "beatsTitle": "Beats",
+  "beatRoles": {
+    "cold_open": "Hook",
+    "context": "Context",
+    "escalation": "Build",
+    "button": "Ending"
+  },
+  "sourceMoment": "From {time} in the original",
+  "sourceMoments": "Source moments",
+  "playFrom": "Play from {time}",
+  "topicHeader": "About {topic} · {count, plural, one {# moment} other {# moments}}",
+  "instructionsUsed": "Instructions",
+  "stepsByWorkflow": {
+    "series": {
+      "finding": "Mapping the story",
+      "rendering": "Cutting parts"
+    },
+    "topic": {
+      "finding": "Finding moments about your topic",
+      "rendering": "Rendering clips"
+    },
+    "recap": {
+      "finding": "Picking the main points",
+      "rendering": "Editing your recap"
+    },
+    "trailer": {
+      "finding": "Writing the trailer",
+      "rendering": "Editing your trailer"
+    }
+  },
+  "workflowNotes": {
+    "PART_COUNT_REDUCED": "You asked for {requested} parts. This video supports {actual}.",
+    "STORY_ARC_SELECTED": "Built from the strongest storyline ({start}–{end}). Add instructions to pick another.",
+    "CHAPTERS_LEFT_OUT": "Left out to fit: {chapters}. Add instructions to change what stays.",
+    "NO_SINGLE_STORY": "This video doesn't have one continuous story. This series follows its longest connected thread.",
+    "TOPIC_THIN": "Only {count, plural, one {# moment is} other {# moments are}} really about this topic.",
+    "TOPIC_BROADENED": "\"{topic}\" is broad for this video, so we took it to mean: {interpretation}",
+    "TARGET_SHORTENED": "The video is short, so the recap is shorter too.",
+    "COARSE_TRANSCRIPT": "This transcript has no word timings, so cuts are less precise.",
+    "SPONSOR_SKIPPED": "We left out a sponsor read.",
+    "COLD_OPEN_SKIPPED": "No line was strong enough for a cold open, so Part 1 starts at the beginning."
+  },
+  "workflowErrors": {
+    "topic_not_found": {
+      "title": "“{topic}” barely comes up in this video",
+      "body": "We only found passing mentions, not full moments. Your minutes were refunded.",
+      "suggestionsLabel": "This video talks most about:",
+      "mentions": "Mentioned in passing at {times}.",
+      "cta": "Make highlights instead"
+    },
+    "source_too_short": {
+      "series": {
+        "title": "This video is too short for a series",
+        "body": "A series needs enough story for at least two parts. Your minutes were refunded."
+      },
+      "topic": {
+        "title": "This video is too short to search by topic",
+        "body": "Topic search works on videos over a minute long. Your minutes were refunded."
+      },
+      "recap": {
+        "title": "This video is too short for a recap",
+        "body": "Recaps work on videos over 3 minutes long. Your minutes were refunded."
+      },
+      "trailer": {
+        "title": "This video is too short for a trailer",
+        "body": "Trailers work on videos over 3 minutes long. Your minutes were refunded."
+      },
+      "cta": "Make highlights instead"
+    },
+    "no_story": {
+      "title": "We couldn't find a story to split into parts",
+      "body": "This video doesn't have one storyline that runs long enough. Your minutes were refunded.",
+      "cta": "Make a recap instead"
+    },
+    "recap_unsupported": {
+      "title": "Not enough distinct points for a recap",
+      "body": "Your minutes were refunded.",
+      "cta": "Make highlights instead"
+    },
+    "trailer_unbuildable": {
+      "title": "We couldn't build a trailer without giving away the ending",
+      "body": "Your minutes were refunded.",
+      "cta": "Make a recap instead"
+    },
+    "analysis_incomplete": {
+      "title": "We couldn't read the whole video",
+      "body": "Part of the analysis failed. Your minutes were refunded.",
+      "cta": "Try again"
+    },
+    "plan_failed": {
+      "title": "The AI editor couldn't finish this plan",
+      "body": "Your minutes were refunded.",
+      "cta": "Try again"
+    },
+    "render_incomplete": {
+      "title": "Part of the video couldn't be rendered",
+      "body": "Your minutes were refunded.",
+      "cta": "Try again"
+    },
+    "transcript_untimed": {
+      "title": "This transcript has no timings",
+      "body": "We need timings to cut precisely. Upload the file instead.",
+      "cta": "Back to home"
+    },
+    "highlightsInstead": "Make highlights instead"
+  },
+  "clipLoadFailed": "Couldn't load this clip.",
+  "retryPlayback": "Retry playback",
+  "recovery": {
+    "heading": "Hang tight",
+    "messages": {
+      "snags": "We've hit a few snags, so this is taking a little longer than usual.",
+      "hiccup": "A small hiccup is slowing things down. This may take a little extra time.",
+      "scenicRoute": "This one's taking the scenic route. It'll be a little longer than usual.",
+      "bumps": "A few bumps along the way. We're working through them—just a little more time.",
+      "slower": "Things are moving a bit slower than usual. We're still on it."
+    }
+  },
+  "fx": {
+    "title": "Edits",
+    "intensity": "Edit intensity",
+    "intensityHint": "How hard the edits hit. Changing it re-renders every clip.",
+    "rendering": "Rendering edits…",
+    "queued": "Re-rendering your clips. This can take a few minutes; you can leave this page.",
+    "applied": "Edits applied",
+    "jobFailed": "The edits couldn't be applied: {message}",
+    "jobErrors": {
+      "WORKER_UNAVAILABLE": "no renderer picked the job up. Try again in a few minutes.",
+      "WORKER_STOPPED": "the renderer stopped before the edits finished.",
+      "CLIP_JOB_TIMEOUT": "rendering took too long."
+    },
+    "jobInProgress": "A re-render is already running. Your clips will update when it finishes.",
+    "jobUnreachable": "We lost track of the re-render. It may still be running.",
+    "jobDenied": "You no longer have access to this re-render. Sign in again and reload the page.",
+    "retry": "Try again",
+    "approxTiming": "This video had no word timing, so captions and effects follow approximate timing.",
+    "simplified": "Some effects were simplified for this clip."
+  },
+  "sourceRange": "Part {start}–{end}",
+  "liveFrom": "Live from {channel}",
+  "liveSource": "Clipped live",
+  "liveSession": {
+    "title": "Clipping {channel} live",
+    "titleStopped": "Clipped {channel} live",
+    "nextPart": "next part around {time}",
+    "nextPartSoon": "next part soon",
+    "part": "Part {number}",
+    "thisStream": "this stream",
+    "stopReason": {
+      "user": "stopped by you",
+      "ended": "stream ended",
+      "minutes": "out of minutes this month",
+      "max_hours": "12-hour limit reached",
+      "plan": "needs Creator",
+      "errors": "stream unreachable",
+      "error": "next part couldn't start",
+      "disabled": "paused"
+    },
+    "stop": "Stop",
+    "stopped": "Live clipping stopped",
+    "stopFailed": "Couldn't stop live clipping. Try again.",
+    "partsLabel": "Parts of this stream",
+    "partsSoFar": "Parts so far:",
+    "recording": {
+      "title": "Clipping the whole video in {total} parts",
+      "titleDone": "Clipped the whole video in {total} parts",
+      "progress": "{created} of {total} parts started",
+      "parts": "Parts:",
+      "partsLabel": "Parts of this video",
+      "stop": "Stop adding parts",
+      "stopped": "No more parts will be added",
+      "stopReason": {
+        "complete": "all parts started",
+        "user": "stopped by you",
+        "minutes": "out of minutes this month",
+        "plan": "needs Creator",
+        "errors": "video unreachable",
+        "error": "next part couldn't start",
+        "disabled": "paused"
+      }
+    }
   }
 }

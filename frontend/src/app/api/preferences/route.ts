@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPrismaClient } from "@/server/prisma";
 import { isClipLength } from "@/lib/clip-duration";
+import { parseCreateSettings } from "@/lib/create-settings";
 import { getServerSession } from "@/server/session";
+
+/** What the home screen opens on; null until the person has chosen. */
+function parseHomeMode(value: unknown): "agent" | "manual" | null {
+  return value === "agent" || value === "manual" ? value : null;
+}
 
 // GET /api/preferences - Get user preferences
 export async function GET() {
@@ -23,7 +29,10 @@ export async function GET() {
         default_font_size: true,
         default_font_color: true,
         notify_on_completion: true,
+        notify_on_publish: true,
         default_clip_length: true,
+        create_settings: true,
+        home_mode: true,
       },
     });
 
@@ -39,7 +48,10 @@ export async function GET() {
       fontSize: user.default_font_size || 24,
       fontColor: user.default_font_color || "#FFFFFF",
       notifyOnCompletion: user.notify_on_completion ?? true,
+      notifyOnPublish: user.notify_on_publish ?? false,
       clipLength: user.default_clip_length || "auto",
+      createSettings: parseCreateSettings(user.create_settings),
+      homeMode: parseHomeMode(user.home_mode),
     });
   } catch (error) {
     console.error("Error fetching preferences:", error);
@@ -66,7 +78,20 @@ export async function PATCH(request: NextRequest) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return NextResponse.json({ error: "Expected a preferences object" }, { status: 400 });
     }
-    const { fontFamily, fontSize, fontColor, notifyOnCompletion, clipLength } = body;
+    const {
+      fontFamily,
+      fontSize,
+      fontColor,
+      notifyOnCompletion,
+      notifyOnPublish,
+      clipLength,
+      createSettings,
+      homeMode,
+    } = body;
+
+    if (homeMode !== undefined && homeMode !== null && parseHomeMode(homeMode) === null) {
+      return NextResponse.json({ error: "Invalid homeMode" }, { status: 400 });
+    }
 
     if (clipLength !== undefined && !isClipLength(clipLength)) {
       return NextResponse.json({ error: "Invalid clipLength" }, { status: 400 });
@@ -104,16 +129,35 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    if (
+      notifyOnPublish !== undefined &&
+      typeof notifyOnPublish !== "boolean"
+    ) {
+      return NextResponse.json(
+        { error: "Invalid notifyOnPublish" },
+        { status: 400 }
+      );
+    }
+
+    if (createSettings !== undefined && (typeof createSettings !== "object" || createSettings === null || Array.isArray(createSettings))) {
+      return NextResponse.json({ error: "Invalid createSettings" }, { status: 400 });
+    }
+
     const prisma = getPrismaClient();
     const updatedUser = await prisma.user.update({
       where: { id: session.user.id },
       data: {
         ...(clipLength !== undefined && { default_clip_length: clipLength }),
+        ...(homeMode !== undefined && { home_mode: parseHomeMode(homeMode) }),
+        ...(createSettings !== undefined && { create_settings: parseCreateSettings(createSettings) }),
         ...(fontFamily !== undefined && { default_font_family: fontFamily }),
         ...(fontSize !== undefined && { default_font_size: fontSize }),
         ...(fontColor !== undefined && { default_font_color: fontColor }),
         ...(notifyOnCompletion !== undefined && {
           notify_on_completion: notifyOnCompletion,
+        }),
+        ...(notifyOnPublish !== undefined && {
+          notify_on_publish: notifyOnPublish,
         }),
       },
       select: {
@@ -121,7 +165,10 @@ export async function PATCH(request: NextRequest) {
         default_font_size: true,
         default_font_color: true,
         notify_on_completion: true,
+        notify_on_publish: true,
         default_clip_length: true,
+        create_settings: true,
+        home_mode: true,
       },
     });
 
@@ -130,7 +177,10 @@ export async function PATCH(request: NextRequest) {
       fontSize: updatedUser.default_font_size,
       fontColor: updatedUser.default_font_color,
       notifyOnCompletion: updatedUser.notify_on_completion,
+      notifyOnPublish: updatedUser.notify_on_publish ?? false,
       clipLength: updatedUser.default_clip_length || "auto",
+      createSettings: parseCreateSettings(updatedUser.create_settings),
+      homeMode: parseHomeMode(updatedUser.home_mode),
     });
   } catch (error) {
     console.error("Error updating preferences:", error);

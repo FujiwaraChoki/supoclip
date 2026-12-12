@@ -5,8 +5,10 @@ import { auth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { AdminUserToggle } from "@/components/admin/admin-user-toggle";
 import { LegacyHdToggle } from "@/components/admin/legacy-hd-toggle";
+import { FeatureFlagSwitch } from "@/components/admin/feature-flag-switch";
 import { formatBillingPlanName } from "@/lib/billing-plans";
 import { AffiliateReviewActions } from "@/components/admin/affiliate-review-actions";
+import { CreatorPayoutsPanel } from "@/components/admin/creator-payouts-panel";
 import {
   RuntimeSettingsForm,
   type RuntimeSetting,
@@ -120,6 +122,7 @@ export default async function AdminPage({
     selectedUser,
     selectedUserTasks,
     affiliates,
+    featureFlags,
   ] = await Promise.all([
     loadRuntimeSettings(),
     prisma.user.count(),
@@ -244,9 +247,22 @@ export default async function AdminPage({
         audience_size: true,
         video_url: true,
         promotion_plan: true,
+        country: true,
         app_store_code_added_at: true,
         created_at: true,
         user: { select: { email: true, name: true } },
+      },
+    }),
+    prisma.featureFlag.findMany({
+      orderBy: { key: "asc" },
+      select: {
+        key: true,
+        description: true,
+        web_enabled: true,
+        ios_enabled: true,
+        admins_bypass: true,
+        updated_at: true,
+        updated_by_user: { select: { email: true } },
       },
     }),
   ]);
@@ -272,7 +288,11 @@ export default async function AdminPage({
       <div>
         <h1 className="font-display text-3xl font-bold tracking-tight">{t("title")}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{t("subtitle")}</p>
-        <Link href="/admin/announcements" className="mt-3 inline-block text-sm font-medium text-brand underline-offset-4 hover:underline">{t("manageAnnouncements")}</Link>
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1">
+          <Link href="/admin/feedback" className="text-sm font-medium text-brand underline-offset-4 hover:underline">{t("feedbackInbox")}</Link>
+          <Link href="/admin/announcements" className="text-sm font-medium text-brand underline-offset-4 hover:underline">{t("manageAnnouncements")}</Link>
+          <Link href="/admin/maintenance" className="text-sm font-medium text-brand underline-offset-4 hover:underline">{t("manageMaintenance")}</Link>
+        </div>
       </div>
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
@@ -286,12 +306,43 @@ export default async function AdminPage({
         ))}
       </section>
 
+      <div id="feature-flags" className="scroll-mt-6">
+        <Panel title={t("flags.title")} description={t("flags.description")}>
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y">
+              <thead className="bg-muted/40"><tr><th className={th}>{t("flags.flag")}</th><th className={th}>{t("flags.web")}</th><th className={th}>{t("flags.ios")}</th><th className={th} title={t("flags.adminsBypassHint")}>{t("flags.adminsBypass")}</th><th className={th}>{t("flags.updated")}</th></tr></thead>
+              <tbody className="divide-y">
+                {featureFlags.length === 0 ? (
+                  <tr><td className={cn(td, "text-muted-foreground")} colSpan={5}>{t("flags.empty")}</td></tr>
+                ) : featureFlags.map((flag) => (
+                  <tr key={flag.key} className="align-top hover:bg-muted/30">
+                    <td className={td}>
+                      <p className="font-mono font-medium">{flag.key}</p>
+                      {flag.description && <p className="max-w-md text-xs text-muted-foreground">{flag.description}</p>}
+                    </td>
+                    <td className={td}><FeatureFlagSwitch flagKey={flag.key} field="web_enabled" checked={flag.web_enabled} label={t("flags.toggle", { flag: flag.key, platform: t("flags.web") })} /></td>
+                    <td className={td}><FeatureFlagSwitch flagKey={flag.key} field="ios_enabled" checked={flag.ios_enabled} label={t("flags.toggle", { flag: flag.key, platform: t("flags.ios") })} /></td>
+                    <td className={td}><FeatureFlagSwitch flagKey={flag.key} field="admins_bypass" checked={flag.admins_bypass} label={t("flags.toggle", { flag: flag.key, platform: t("flags.adminsBypass") })} /></td>
+                    <td className={cn(td, "whitespace-nowrap text-xs text-muted-foreground")}>
+                      {flag.updated_by_user
+                        ? t("flags.updatedBy", { date: flag.updated_at.toLocaleString(dateLocale), email: flag.updated_by_user.email })
+                        : flag.updated_at.toLocaleString(dateLocale)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      </div>
+
       <div id="affiliates" className="scroll-mt-6">
         <Panel
           title={t("creators.title")}
           description={t(pendingAffiliates === 1 ? "creators.pendingOne" : "creators.pendingOther", { count: pendingAffiliates })}
           action={<a href={APP_STORE_CREATOR_OFFER_URL} target="_blank" rel="noopener noreferrer" className="text-xs font-medium underline-offset-4 hover:underline">{t("creators.offerCodes")}</a>}
         >
+          <CreatorPayoutsPanel />
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y">
               <thead className="bg-muted/40"><tr><th className={th}>{t("columns.creator")}</th><th className={th}>{t("columns.code")}</th><th className={th}>{t("columns.channel")}</th><th className={th}>{t("columns.pitch")}</th><th className={cn(th, "text-right")}>{t("columns.action")}</th></tr></thead>
@@ -311,6 +362,13 @@ export default async function AdminPage({
                     <td className={td}>
                       <a href={affiliate.profile_url} target="_blank" rel="noopener noreferrer" className="font-medium capitalize underline-offset-4 hover:underline">{affiliate.platform}</a>
                       <p className="text-xs text-muted-foreground">{t("creators.followers", { count: affiliate.audience_size })}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {affiliate.country === null
+                          ? t("creators.countryUnknown")
+                          : affiliate.country === "ZZ"
+                            ? t("creators.noCommission")
+                            : t("creators.livesIn", { country: affiliate.country })}
+                      </p>
                       {affiliate.video_url && (
                         <a href={affiliate.video_url} target="_blank" rel="noopener noreferrer" className="text-xs underline-offset-4 hover:underline">{t("creators.video")}</a>
                       )}

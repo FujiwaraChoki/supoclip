@@ -82,7 +82,7 @@
         },
         "source": {
           "label": "Quellcodezugriff",
-          "supoclip": "Öffentliches AGPL-3.0-Repository",
+          "supoclip": "Nichtkommerzielle SupoClip-Quellcodelizenz",
           "supolive": "Auf der Startseite keine Open-Source- oder Self-Hosting-Option beworben"
         },
         "usecase": {
@@ -163,7 +163,7 @@
     "choose": {
       "heading": "Welche solltest du wählen?",
       "p1": "Nimm SupoClip für eine Sammlung aus Podcasts, Interviews, Webinaren oder Stream-VODs, die du über eine anpassbare Pipeline weiterverwenden willst. Es verbindet Clip-Suche, Bewertung, Untertitel und vertikalen Ausschnitt und lässt dich die Anwendung ansehen und erweitern.",
-      "p2": "Wenn du eine Sendung noch während sie läuft schneiden und die Ergebnisse automatisch posten musst, prüf den beworbenen Live-Ablauf von supo.live. Der Ablauf von SupoClip für aufgezeichnetes Video ist kein geprüfter Ersatz für diese Funktionen."
+      "p2": "Wenn du eine Sendung noch während sie läuft schneiden musst: Das kann SupoClip in Creator und Team auch. Es clippt den neuesten Teil eines YouTube-, Twitch- oder Kick-Streams oder clippt alle 30 Minuten weiter, bis der Stream endet. Vergleiche das mit dem beworbenen Live-Ablauf von supo.live, bevor du dich entscheidest."
     },
     "start": {
       "heading": "Bau einen Clipping-Ablauf, den du bestimmst",
@@ -184,11 +184,11 @@
       },
       "1": {
         "question": "Ist SupoClip kostenlos selbst zu hosten?",
-        "answer": "SupoClip stellt Quellcode unter AGPL-3.0 kostenlos bereit. Der Betrieb braucht trotzdem Hardware oder Hosting, Speicher, Transkription und mögliche bezahlte LLM-Nutzung. Gehostetes SupoClip hat eigene Nutzungsbedingungen und Preise."
+        "answer": "SupoClip erlaubt Self-Hosting und Forks für nichtkommerzielle Zwecke, und einzelne Creator dürfen es selbst hosten, um Clips für ihre eigenen monetarisierten Kanäle zu erstellen. Unternehmen, Agenturen, Kundenaufträge und bezahltes Hosting erfordern die vorherige schriftliche Genehmigung von Yves Computer Company LLC. Der Betrieb braucht trotzdem Hardware oder Hosting, Speicher, Transkription und mögliche bezahlte LLM-Nutzung. Gehostetes SupoClip hat eigene Nutzungsbedingungen und Preise."
       },
       "2": {
         "question": "Kann SupoClip Live-Clipping und automatisches Posten ersetzen?",
-        "answer": "Dieser Vergleich empfiehlt SupoClip für aufgezeichnete Videos und Stream-VODs. Supo.live bewirbt Clipping während Live-Sendungen und geplante Social-Posts; diese Fähigkeiten werden hier nicht als Entsprechung von SupoClip behauptet."
+        "answer": "Weitgehend ja. SupoClip clippt aufgezeichnete Videos und Stream-VODs in jedem Plan, und in Creator und Team clippt es auch YouTube-, Twitch- und Kick-Streams, während sie live sind, und plant Posts für verbundene Konten. Supo.live bewirbt ebenfalls Clipping während Live-Sendungen und geplante Social-Posts; vergleiche die Details, die für dich zählen."
       }
     },
     "closing": "Lies unsere <openSource>Anleitung zum Open-Source-Video-Clipper</openSource> oder den <comparison>Vergleich SupoClip gegen OpusClip</comparison>."
@@ -251,7 +251,7 @@
       },
       "source": {
         "label": "Quellcode",
-        "supoclip": "Öffentlich, <license>AGPL-3.0</license>"
+        "supoclip": "Öffentlich, <license>Nichtkommerzielle SupoClip-Quellcodelizenz</license>"
       },
       "pricing": {
         "label": "Preismodell",
@@ -330,7 +330,7 @@
     "faqs": {
       "0": {
         "question": "Ist selbst gehostetes SupoClip kostenlos?",
-        "answer": "Der Code ist unter AGPL-3.0 kostenlos, und der Self-Host-Modus hat keine Generierungslimits und keine Paywall. Hardware oder Server und jede Cloud-Transkription oder LLM-Nutzung, die du einrichtest, zahlst du selbst. Whisper plus Ollama vermeidet KI-Gebühren pro Anfrage, braucht aber genug lokale Rechenleistung."
+        "answer": "SupoClip erlaubt Self-Hosting und Forks für nichtkommerzielle Zwecke, und einzelne Creator dürfen es selbst hosten, um Clips für ihre eigenen monetarisierten Kanäle zu erstellen. Unternehmen, Agenturen, Kundenaufträge und bezahltes Hosting erfordern die vorherige schriftliche Genehmigung von Yves Computer Company LLC. Hardware oder Server und jede Cloud-Transkription oder LLM-Nutzung, die du einrichtest, zahlst du selbst. Whisper plus Ollama vermeidet KI-Gebühren pro Anfrage, braucht aber genug lokale Rechenleistung."
       },
       "1": {
         "question": "Kann SupoClip ohne Cloud-KI-Dienste laufen?",
@@ -438,7 +438,7 @@
       "li5": "<strong>Ändere das Datenbankpasswort.</strong> <code>docker-compose.yml</code> schreibt <code>supoclip_password</code> an vier Stellen fest: <code>POSTGRES_PASSWORD</code> im Dienst <code>postgres</code> und <code>DATABASE_URL</code> in den Diensten <code>frontend</code>, <code>backend</code> und <code>worker</code>. Nur <code>POSTGRES_PASSWORD</code> in <code>.env</code> zu ändern trifft keine davon. Überschreib alle vier, wie unten gezeigt.",
       "li6": "<strong>Setze <code>REDIS_PASSWORD</code></strong>; der Redis-Container schaltet AUTH ein, wenn der Wert nicht leer ist.",
       "li7": "<strong>Schließ Registrierungen</strong> mit <code>DISABLE_SIGN_UP=true</code>, wenn die Instanz nur für dein Team ist.",
-      "li8": "<strong>Prüf die Limits:</strong> <code>MAX_VIDEO_DURATION</code> (Standard 5400 s, 90 Minuten) und <code>MAX_VIDEO_UPLOAD_BYTES</code> (Standard 4 GB).",
+      "li8": "<strong>Prüf das Upload-Limit:</strong> <code>MAX_VIDEO_UPLOAD_BYTES</code> (Standard 4 GB). Selbst gehostete Installationen haben kein Limit für die Videolänge.",
       "labelReset": "docker-compose.override.yml (Compose v2.24+)",
       "passwordIntro": "Für das Datenbankpasswort trag einen neuen Wert in <code>POSTGRES_PASSWORD</code> in <code>.env</code> ein. Erzeuge ihn mit <code>openssl rand -hex 24</code>, weil Hex in einer URL kein Escaping braucht. Zeig dann alle vier Einstellungen in derselben Override-Datei darauf:",
       "labelPassword": "docker-compose.override.yml (in ein Override mischen, das du schon hast)",
@@ -561,7 +561,7 @@
       },
       "1": {
         "question": "Ist SupoClip komplett kostenlos?",
-        "answer": "Der SupoClip-Quellcode ist kostenlos und Open Source, und selbst gehostete Installationen haben keine Planlimits. Infrastruktur und jeden Transkriptions- oder LLM-Anbieter, den du einrichtest, zahlst du selbst. Die gehostete App braucht einen bezahlten Plan."
+        "answer": "Der SupoClip-Quellcode ist kostenlos für nichtkommerzielle Zwecke einsetzbar, und selbst gehostete Installationen haben keine Planlimits. Infrastruktur und jeden Transkriptions- oder LLM-Anbieter, den du einrichtest, zahlst du selbst. Die gehostete App braucht einen bezahlten Plan."
       },
       "2": {
         "question": "Setzt SupoClip ein Wasserzeichen?",

@@ -1,6 +1,9 @@
 """Video utils helpers for the video pipeline."""
 
-from .clip_source_map import save_clip_broll, save_clip_caption_settings
+from dataclasses import dataclass, field
+
+from .clip_source_map import save_clip_broll, save_clip_caption_settings, save_clip_vertical_layout
+from .media import framing_report
 from .media.common import (
     Any,
     Dict,
@@ -22,9 +25,14 @@ from .media.common import (
 )
 from .media.ffmpeg import (
     audio_stream_map_args,
+    can_fuse_multi_range,
+    clip_thumbnail_path,
+    encode_thread_args,
     ffprobe_duration,
     ffprobe_video_size,
+    fused_webp_thumbnail,
     render_source_ranges_ffmpeg,
+    rendered_ranges_duration,
     round_to_even,
     run_ffmpeg_command,
     select_audio_stream_index,
@@ -54,18 +62,19 @@ from .media.captions import (
     ass_fonts_dir,
     build_assemblyai_ass_subtitles,
 )
+from .media.render_ranges import burned_hook_title, point_labels_for, resolve_render_ranges, segment_bounds
 from .media.reframing import (
     render_reframed_clip_ffmpeg,
 )
-from .media.source_captions import (
-    band_through_full_height_crop,
-    detect_burned_caption_band,
-)
+from .media.fx_chain import FxRenderInput
+from .edit_fx.contracts import FxPlan
+from .media.source_captions import band_through_full_height_crop
 from .media.speaker_framing import (
     build_clip_speaker_turns,
 )
 from .media.ffmpeg import (
     build_audio_output_args,
+    NO_CHAPTERS,
     build_final_video_encode_args,
     burn_ass_subtitles_ffmpeg,
     clamp_even,
@@ -81,13 +90,16 @@ from .media.transcription import (
     _assemblyai_speech_models_value,
     _format_words_for_analysis,
     _get_transcript_with_assemblyai,
+    _get_transcript_with_soniox,
     _get_transcript_with_whisper,
     _get_transcript_with_youtube_captions,
     _get_whisper_model,
     _join_transcript_tokens,
     _prepare_audio_for_transcription,
     _serialize_transcript_word,
+    _soniox_result_to_transcript_data,
     _submit_and_wait_for_assemblyai_transcript,
+    _submit_and_wait_for_soniox_transcript,
     _whisper_result_to_transcript_data,
     cache_transcript_data,
     format_ms_to_timestamp,
@@ -205,6 +217,12 @@ from .media.common import (
 )
 
 
+_DEFAULT_RENDER_SOURCE_RANGES = render_source_ranges_ffmpeg
+_DEFAULT_BUILD_VERTICAL_FILTER_PLAN = build_vertical_filter_plan
+_DEFAULT_RENDER_REFRAMED_CLIP = render_reframed_clip_ffmpeg
+_UNSET = object()
+
+
 class VideoProcessor:
     """Handles video processing operations with optimized settings."""
 
@@ -275,14 +293,35 @@ def create_optimized_clip(
     extend_to_sentence: bool = True,
     layout_report: Optional[Dict[str, Any]] = None,
     broll_overlays: Optional[List[Dict[str, Any]]] = None,
+    output_offsets: Optional[List[float]] = None,
+    point_labels: Optional[List[Dict[str, Any]]] = None,
+    fx: Optional["FxRenderInput"] = None,
+    caption_override: Optional[Dict[str, Any]] = None,
+    max_short_side: Optional[int] = None,
 ) -> bool:
     """Create clip with optional subtitles. output_format: 'vertical' (9:16) or 'original' (keep source size).
 
     ``broll_overlays`` are stock cutaways (path, start, duration on the clip
     timeline) composited under the captions. If that render fails the clip is
     rendered without them; ``layout_report["broll_applied"]`` says which.
+
+    ``output_offsets`` (one per kept range) fixes where each range starts on
+    the clip timeline, for workflow clips with planned junction fades. The
+    stitch, captions and speaker framing all follow them. Without them the
+    renderer's default crossfades apply.
+
+    ``point_labels`` are a recap's on-screen points ({"text", "start"} on the
+    clip timeline), burned in with the captions.
+
+    ``fx`` (dynamic edits) renders the clip through the fx chain with the
+    fallback ladder full → full without B-roll → safe → none (FINAL §6.6);
+    ``layout_report`` then receives ``fx_level``, ``applied_warp``,
+    ``face_track`` and ``fx_plan`` (the plan as rendered). ``caption_override``
+    (``words``, ``highlight_words``, ``position_y``, ``font_size``) replaces the
+    transcript captions and their placement (the FX caption edit).
     """
     try:
+        labels_kwargs = {"point_labels": point_labels} if point_labels else {}
         if keep_ranges:
             effective_keep_ranges = normalize_source_ranges(keep_ranges)
         else:
@@ -308,6 +347,13 @@ def create_optimized_clip(
         if duration <= 0:
             logger.error(f"Invalid clip duration: {duration:.1f}s")
             return False
+        if output_offsets is not None and len(output_offsets) != len(effective_keep_ranges):
+            raise ValueError(
+                f"{len(output_offsets)} output offsets for {len(effective_keep_ranges)} kept ranges"
+            )
+        # Planned offsets reach every consumer of the clip timeline; legacy
+        # calls keep their original arguments.
+        offsets_kwargs = {"output_offsets": output_offsets} if output_offsets is not None else {}
 
         keep_original = output_format == "original"
         logger.info(
@@ -320,9 +366,12 @@ def create_optimized_clip(
         if (
             not add_subtitles
             and not hook_title
+            and not point_labels
             and not broll_overlays
+            and not fx
             and keep_original
             and len(effective_keep_ranges) == 1
+            and (output_offsets is None or len(output_offsets) == 1)
             and extend_to_sentence
             and source_within_output_limits(video_path)
         ):
@@ -334,6 +383,7 @@ def create_optimized_clip(
                     "-ss", str(fast_path_start),
                     "-i", str(video_path),
                     *audio_stream_map_args(select_audio_stream_index(video_path)),
+                    *NO_CHAPTERS,
                     "-t", str(fast_path_end - fast_path_start),
                     "-c", "copy",
                     "-movflags", "+faststart",
@@ -353,29 +403,209 @@ def create_optimized_clip(
             temp_root = Path(temp_dir)
             source_clip_path = temp_root / "source.mp4"
             final_clip_path = temp_root / "final.mp4"
+            temp_thumb_path = temp_root / "final.thumb.webp"
             ass_path = temp_root / "captions.ass"
-
-            if not render_source_ranges_ffmpeg(
-                video_path,
-                effective_keep_ranges,
-                source_clip_path,
-            ):
-                raise RuntimeError("ffmpeg source-range render failed")
 
             reframe_format = (
                 output_format if output_format in VALID_OUTPUT_FORMATS else "vertical"
             )
+            unpatched_render = (
+                render_source_ranges_ffmpeg is _DEFAULT_RENDER_SOURCE_RANGES
+                and build_vertical_filter_plan is _DEFAULT_BUILD_VERTICAL_FILTER_PLAN
+                and render_reframed_clip_ffmpeg is _DEFAULT_RENDER_REFRAMED_CLIP
+            )
+            from .media.gaming_layout import gaming_layout_mode
+
+            gaming_off = gaming_layout_mode() == "off"
+            direct_format_ok = reframe_format in ("vertical", "vertical_fit", "original")
+            direct_single_range = (
+                unpatched_render
+                and fx is None
+                and direct_format_ok
+                and gaming_off
+                and len(effective_keep_ranges) == 1
+            )
+            direct_multi_range = (
+                unpatched_render
+                and fx is None
+                and not broll_overlays
+                and direct_format_ok
+                and gaming_off
+                and can_fuse_multi_range(effective_keep_ranges)
+            )
+            if direct_single_range:
+                expected_duration = max(0.0, effective_keep_ranges[0][1] - effective_keep_ranges[0][0])
+            elif direct_multi_range:
+                if output_offsets is not None and len(output_offsets) == len(effective_keep_ranges):
+                    expected_duration = max(
+                        0.0,
+                        float(output_offsets[-1]) + effective_keep_ranges[-1][1] - effective_keep_ranges[-1][0],
+                    )
+                else:
+                    expected_duration = rendered_ranges_duration(effective_keep_ranges)
+            else:
+                expected_duration = 0.0
+
+            source_materialized = False
+
+            def ensure_source_clip() -> Path:
+                nonlocal source_materialized
+                if not source_materialized:
+                    ephemeral_kwargs = (
+                        {"ephemeral": True}
+                        if render_source_ranges_ffmpeg is _DEFAULT_RENDER_SOURCE_RANGES
+                        else {}
+                    )
+                    if not render_source_ranges_ffmpeg(
+                        video_path,
+                        effective_keep_ranges,
+                        source_clip_path,
+                        **ephemeral_kwargs,
+                        **offsets_kwargs,
+                    ):
+                        raise RuntimeError("ffmpeg source-range render failed")
+                    try:
+                        # A shot change a few frames from either end would open or close the clip on another scene.
+                        from .media.edge_shots import hold_stray_edge_shots
+                        hold_stray_edge_shots(source_clip_path)
+                    except Exception as exc:  # noqa: BLE001 - the clip renders as cut
+                        logger.warning("Edge shot check failed (%s); keeping the cut as it is", exc)
+                    source_materialized = True
+                return source_clip_path
+
+            # Overlap independent read-only pre-render analysis passes (edge-shot check,
+            # vertical layout planning, and burned-in source caption OCR) in parallel when
+            # rendering directly from the source. If the rare (<2%) stray-edge-shot check
+            # triggers, we discard direct pre-analysis and fall back to Pass 1 cleanly.
+            precomputed_vertical = None
+            precomputed_plan_report: Dict[str, Any] = {}
+            precomputed_source_captions: Any = _UNSET
+            speaker_turns: List[Dict[str, Any]] = []
+            speaker_words: List[Dict[str, Any]] = []
+
+            if direct_single_range or direct_multi_range:
+                direct_slice_preview: Dict[str, Any] = (
+                    {"clip_start": effective_keep_ranges[0][0], "clip_duration": expected_duration}
+                    if direct_single_range
+                    else {"keep_ranges": effective_keep_ranges, **offsets_kwargs}
+                )
+                src_w_direct, src_h_direct = ffprobe_video_size(video_path)
+                if reframe_format == "vertical" and get_config().speaker_framing:
+                    try:
+                        speaker_turns, speaker_words = build_clip_speaker_turns(
+                            video_path, effective_keep_ranges, **offsets_kwargs
+                        )
+                    except Exception as exc:
+                        logger.warning("Speaker turn extraction failed: %s", exc)
+
+                def _check_edges() -> bool:
+                    try:
+                        from .media.edge_shots import has_stray_edge_shots_in_ranges
+
+                        return bool(
+                            has_stray_edge_shots_in_ranges(
+                                video_path, effective_keep_ranges, expected_duration
+                            )
+                        )
+                    except Exception as exc:  # noqa: BLE001 - keep direct path on check error
+                        logger.warning("Direct edge-shot check failed (%s); continuing", exc)
+                        return False
+
+                def _plan_vertical_direct():
+                    try:
+                        return build_vertical_filter_plan(
+                            video_path, src_w_direct, src_h_direct, speaker_turns, speaker_words,
+                            report=precomputed_plan_report,
+                            **direct_slice_preview,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("Vertical layout planning failed: %s", exc)
+                        return None
+
+                def _analyze_captions_direct():
+                    try:
+                        from .media.source_captions import analyze_source_captions
+
+                        transcript_data = load_cached_transcript_data(video_path)
+                        clip_words = (
+                            get_words_for_keep_ranges(transcript_data, effective_keep_ranges, **offsets_kwargs)
+                            if transcript_data
+                            else []
+                        )
+                        analyze_kw: Dict[str, Any] = {}
+                        if len(effective_keep_ranges) >= 2:
+                            analyze_kw["keep_ranges"] = effective_keep_ranges
+                            if output_offsets is not None:
+                                analyze_kw["output_offsets"] = output_offsets
+                        else:
+                            analyze_kw["clip_start"] = effective_keep_ranges[0][0]
+                            analyze_kw["clip_duration"] = expected_duration
+                        return analyze_source_captions(video_path, clip_words, **analyze_kw)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("Burned-in caption detection failed: %s", exc)
+                        return _UNSET
+
+                want_vertical_direct = reframe_format == "vertical"
+                want_captions_direct = bool(add_subtitles)
+                task_count = 1 + int(want_vertical_direct) + int(want_captions_direct)
+                if task_count > 1:
+                    with ThreadPoolExecutor(max_workers=task_count) as pre_pool:
+                        edge_fut = pre_pool.submit(_check_edges)
+                        vert_fut = pre_pool.submit(_plan_vertical_direct) if want_vertical_direct else None
+                        cap_fut = pre_pool.submit(_analyze_captions_direct) if want_captions_direct else None
+                        has_stray = edge_fut.result()
+                        if not has_stray:
+                            if vert_fut is not None:
+                                precomputed_vertical = vert_fut.result()
+                            if cap_fut is not None:
+                                precomputed_source_captions = cap_fut.result()
+                else:
+                    has_stray = _check_edges()
+
+                if has_stray:
+                    # Rare clip with a stray shot change within 0.35s of an edge:
+                    # fall back to Pass 1 so hold_stray_edge_shots freezes it cleanly.
+                    direct_single_range = False
+                    direct_multi_range = False
+                    precomputed_vertical = None
+                    precomputed_plan_report = {}
+                    precomputed_source_captions = _UNSET
+
+            if not (direct_single_range or direct_multi_range):
+                ensure_source_clip()
+
+            active_input_path = video_path if (direct_single_range or direct_multi_range) else source_clip_path
+            direct_slice_kwargs: Dict[str, Any] = {}
+            if direct_single_range:
+                direct_slice_kwargs = {
+                    "clip_start": effective_keep_ranges[0][0],
+                    "clip_duration": expected_duration,
+                }
+            elif direct_multi_range:
+                direct_slice_kwargs = {
+                    "keep_ranges": effective_keep_ranges,
+                    **offsets_kwargs,
+                }
 
             # Output dimensions are known ahead of the render: vertical modes are
             # always 1080x1920, "original" keeps the (even) source size. Knowing
             # them lets us build the ASS captions up front and burn them in the
             # SAME pass as reframing — one encode instead of two.
-            src_w, src_h = ffprobe_video_size(source_clip_path)
+            src_w, src_h = ffprobe_video_size(active_input_path)
+            _cached_clip_duration: Optional[float] = (
+                expected_duration if (direct_single_range or direct_multi_range) else None
+            )
+
+            def _clip_duration() -> float:
+                nonlocal _cached_clip_duration
+                if _cached_clip_duration is None:
+                    _cached_clip_duration = ffprobe_duration(source_clip_path)
+                return _cached_clip_duration
             if reframe_format == "original":
                 # Captions are burned after the 1080p/60 scale, so their play
                 # resolution has to be the capped display size. A 4K or rotated
                 # master would otherwise place them on the unscaled frame.
-                geometry = probe_video_geometry(source_clip_path)
+                geometry = probe_video_geometry(active_input_path)
                 if geometry is not None:
                     target_width, target_height = fit_within_1080p(
                         geometry.display_width, geometry.display_height
@@ -386,102 +616,1157 @@ def create_optimized_clip(
             else:
                 target_width, target_height = 1080, 1920
 
-            speaker_turns: List[Dict[str, Any]] = []
-            speaker_words: List[Dict[str, Any]] = []
             vertical_plan = None
             caption_y = None
+            plan_report: Dict[str, Any] = {}
             if reframe_format == "vertical":
-                if get_config().speaker_framing:
-                    try:
-                        speaker_turns, speaker_words = build_clip_speaker_turns(
-                            video_path, effective_keep_ranges
-                        )
-                    except Exception as exc:
-                        logger.warning("Speaker turn extraction failed: %s", exc)
-                try:
-                    video_filter, mode, caption_y = build_vertical_filter_plan(
-                        source_clip_path, src_w, src_h, speaker_turns, speaker_words
-                    )
+                if precomputed_vertical is not None:
+                    video_filter, mode, caption_y = precomputed_vertical
                     vertical_plan = (video_filter, mode)
-                except Exception as exc:
-                    logger.warning("Vertical layout planning failed: %s", exc)
-                    caption_y = None
+                    plan_report = precomputed_plan_report
+                else:
+                    if not speaker_turns and not speaker_words and get_config().speaker_framing:
+                        try:
+                            speaker_turns, speaker_words = build_clip_speaker_turns(
+                                video_path, effective_keep_ranges, **offsets_kwargs
+                            )
+                        except Exception as exc:
+                            logger.warning("Speaker turn extraction failed: %s", exc)
+                    try:
+                        video_filter, mode, caption_y = build_vertical_filter_plan(
+                            active_input_path, src_w, src_h, speaker_turns, speaker_words,
+                            report=plan_report,
+                            # FX path: never Ken Burns; fx-core draws an editable push instead (one zoom source).
+                            **({"allow_kenburns": False} if fx else {}),
+                            **direct_slice_kwargs,
+                        )
+                        vertical_plan = (video_filter, mode)
+                    except Exception as exc:
+                        logger.warning("Vertical layout planning failed: %s", exc)
+                        caption_y = None
+            if layout_report is not None and reframe_format == "vertical_fit":
+                from .media.reframing import build_full_frame_filter
+                vertical_plan = (build_full_frame_filter(), "complex")
+                plan_report["kind"] = "fit"
+                plan_report["foregrounds"] = [framing_report.foreground(
+                    0, _clip_duration(), "fit", "explicit_fit",
+                    1080 * src_h / max(1, src_w), [0, 0, src_w, src_h])]
             if layout_report is not None and caption_y is not None:
                 layout_report["caption_y"] = caption_y
+            if layout_report is not None and vertical_plan is not None:
+                # The editor replays this exact plan instead of guessing a
+                # centre crop (see bake_editor_layout).
+                try:
+                    layout_report["vertical_layout"] = {
+                        "kind": plan_report.get("kind") or "generated",
+                        "video_filter": vertical_plan[0],
+                        "mode": vertical_plan[1],
+                        "width": src_w,
+                        "height": src_h,
+                        "duration": _clip_duration(),
+                        # Interview shots: the studio derives its caption rows from them.
+                        **({"segments": plan_report["interview_segments"]}
+                           if plan_report.get("interview_segments") else {}),
+                    }
+                    layout = layout_report["vertical_layout"]
+                    layout["framing"] = framing_report.for_plan(plan_report, layout["duration"], reframe_format)
+                except Exception as exc:
+                    logger.warning("Could not record the vertical layout for the editor: %s", exc)
 
-            # Detect source captions in both polarities, then inspect their
-            # actual composed positions for fit, reaction, stack and split layouts.
+            # The source's own burned-in text: read it, then leave our captions off (the source already captions
+            # the speech and the layout shows it whole), paint the cut-off lines out of cropped shots, or keep
+            # ours clear of its band (media.source_captions).
             source_caption_band = None
+            caption_action = "none"
+            inline_mask_out: Dict[str, Any] = {}
             if add_subtitles:
                 try:
-                    source_caption_band = detect_burned_caption_band(source_clip_path)
-                    if source_caption_band and reframe_format != "original":
-                        from .media.source_captions import detect_rendered_caption_band
-                        from .media.reframing import caption_probe_plan
-                        probe_filter, probe_mode = caption_probe_plan(source_clip_path, reframe_format, vertical_plan)
-                        source_caption_band = detect_rendered_caption_band(source_clip_path, probe_filter, probe_mode, ffprobe_duration(source_clip_path))
+                    source_caption_band, caption_action = _resolve_source_captions(
+                        video_path, active_input_path, effective_keep_ranges, output_offsets, reframe_format,
+                        (src_w, src_h), plan_report, vertical_plan,
+                        keep_ours=(caption_override or {}).get("words") is not None,
+                        clip_start=effective_keep_ranges[0][0] if direct_single_range else 0.0,
+                        clip_duration=expected_duration if (direct_single_range or direct_multi_range) else None,
+                        ensure_source_clip=ensure_source_clip if (direct_single_range or direct_multi_range) else None,
+                        inline_mask_out=(
+                            inline_mask_out
+                            if (fx is None and (direct_single_range or direct_multi_range) and vertical_plan is not None)
+                            else None
+                        ),
+                        precomputed_found=precomputed_source_captions,
+                    )
                 except Exception as exc:
                     logger.warning("Burned-in caption detection failed: %s", exc)
-                    source_caption_band = None
+                    source_caption_band, caption_action = None, "none"
+                if caption_action == "suppress":
+                    add_subtitles = False
+                if inline_mask_out.get("graph") and vertical_plan is not None:
+                    from .media.source_captions import apply_source_mask_filter
+
+                    vertical_plan = apply_source_mask_filter(
+                        vertical_plan[0], vertical_plan[1], inline_mask_out["graph"]
+                    )
+                if source_materialized and (direct_single_range or direct_multi_range):
+                    # Masking painted out burned-in captions on source_clip_path; render from it.
+                    active_input_path = source_clip_path
+                    direct_single_range = False
+                    direct_multi_range = False
+            if layout_report is not None and caption_action != "none":
+                layout_report["source_captions"] = caption_action
             if layout_report is not None and source_caption_band is not None:
                 layout_report["source_caption_band"] = source_caption_band
+                if isinstance(layout_report.get("vertical_layout"), dict) and plan_report.get("interview_segments"):
+                    layout_report["vertical_layout"]["caption_band"] = list(source_caption_band)
 
-            burn_ass_path: Optional[Path] = None
-            fonts_dir: Optional[Path] = None
-            if (add_subtitles or hook_title) and build_assemblyai_ass_subtitles(
-                video_path,
-                start_time,
-                end_time,
-                target_width,
-                target_height,
-                ass_path,
-                font_family,
-                font_size,
-                font_color,
-                caption_template,
-                effective_keep_ranges,
-                hook_title=hook_title,
-                include_captions=add_subtitles,
-                position_y_override=caption_y,
-                avoid_band=source_caption_band,
-                caption_layout_report=layout_report,
-            ):
-                burn_ass_path = ass_path
-                fonts_dir = ass_fonts_dir(
-                    font_family or get_template(caption_template)["font_family"]
+            override = caption_override or {}
+            ass_font_size = override.get("font_size") or font_size
+            position_y = override["position_y"] if override.get("position_y") is not None else caption_y
+            override_kwargs: Dict[str, Any] = {}
+            if override.get("words") is not None:
+                override_kwargs["caption_words"] = list(override["words"])
+            if override.get("highlight_words"):
+                override_kwargs["highlight_words"] = list(override["highlight_words"])
+
+            def build_ass(
+                include_captions: bool,
+                hook: Optional[str],
+                template_override: Optional[Dict[str, Any]] = None,
+                time_map=None,
+                censor_spans=None,
+            ) -> Optional[Path]:
+                if not (include_captions or hook or point_labels):
+                    return None
+                built = build_assemblyai_ass_subtitles(
+                    video_path,
+                    start_time,
+                    end_time,
+                    target_width,
+                    target_height,
+                    ass_path,
+                    font_family,
+                    ass_font_size,
+                    font_color,
+                    caption_template,
+                    effective_keep_ranges,
+                    hook_title=hook,
+                    include_captions=include_captions,
+                    position_y_override=position_y,
+                    avoid_band=source_caption_band,
+                    # A hook-only ASS over fx-core captions must not overwrite where fx-core drew them.
+                    caption_layout_report=layout_report if (include_captions or fx is None) else None,
+                    **offsets_kwargs,
+                    **labels_kwargs,
+                    **override_kwargs,
+                    **({"template_override": template_override} if template_override else {}),
+                    **({"time_map": time_map} if time_map is not None else {}),
+                    **({"censor_spans": censor_spans} if censor_spans else {}),
+                    # A game writes its characters' lines on the screen; captions would say them twice. The same
+                    # under a reactor: the source panel shows the game's or the video's own subtitles.
+                    # When the source's lines were painted out, every line gets a caption.
+                    **({"drop_screen_words": True}
+                       if include_captions and plan_report.get("kind") in ("gaming", "reaction")
+                       and caption_action != "mask" else {}),
+                    # Only stacked interview openings move the hook title.
+                    **_interview_hook_kwargs(plan_report),
+                    # Lines spoken in a stacked two-shot sit on its seam, clear of both faces.
+                    **(_pair_caption_rows_kwargs(plan_report, target_height)
+                       if include_captions and override.get("position_y") is None and source_caption_band is None
+                       else {}),
+                    # A Dynamic edits clip rendered without the drawing stage: heavy outlined type, no boxes.
+                    **({"hook_heavy": True} if fx is not None else {}),
                 )
+                return ass_path if built else None
 
-            def render(overlays):
-                return render_reframed_clip_ffmpeg(
-                    source_clip_path,
-                    final_clip_path,
-                    reframe_format,
-                    subtitle_ass_path=burn_ass_path,
-                    fonts_dir=fonts_dir,
+            if fx is not None:
+                framed_ok = _render_fx_ladder(
+                    fx,
+                    source_clip_path=source_clip_path,
+                    final_clip_path=final_clip_path,
+                    reframe_format=reframe_format,
+                    width=target_width,
+                    height=target_height,
+                    src_size=(src_w, src_h),
+                    effective_keep_ranges=effective_keep_ranges,
+                    output_offsets=output_offsets,
+                    add_subtitles=add_subtitles,
+                    hook_title=hook_title,
+                    font_family=font_family,
+                    font_size=ass_font_size,
+                    font_color=font_color,
+                    caption_template=caption_template,
+                    caption_y=position_y,
+                    caption_y_pinned=override.get("position_y") is not None,
+                    source_caption_band=source_caption_band,
+                    caption_words=override.get("words"),
+                    highlight_words=override.get("highlight_words"),
                     speaker_turns=speaker_turns,
                     speaker_words=speaker_words,
                     vertical_plan=vertical_plan,
-                    broll_overlays=overlays,
-                )[0]
+                    plan_report=plan_report,
+                    broll_overlays=broll_overlays,
+                    layout_report=layout_report,
+                    build_ass=build_ass,
+                    max_short_side=max_short_side,
+                )
+                if not framed_ok:
+                    raise RuntimeError("ffmpeg reframe render failed")
+                shutil.move(str(final_clip_path), str(output_path))
+                framing_report.log_render(layout_report)
+                logger.info(f"Successfully created clip with ffmpeg: {output_path}")
+                return True
 
-            framed_ok = render(broll_overlays)
+            burn_ass_path: Optional[Path] = None
+            fonts_dir: Optional[Path] = None
+            # An FX template without fx (its planning failed) burns its legacy ASS fallback, as the ladder's
+            # none level does. Legacy templates take the unchanged call.
+            from .edit_fx.contracts import is_fx_template
+
+            ass_template = (
+                get_template(get_template(caption_template).get("ass_fallback") or "default")
+                if is_fx_template(caption_template)
+                else None
+            )
+            if (add_subtitles or hook_title or point_labels) and build_ass(
+                add_subtitles, hook_title, template_override=ass_template
+            ):
+                burn_ass_path = ass_path
+                fonts_dir = ass_fonts_dir(
+                    font_family or (ass_template or get_template(caption_template))["font_family"]
+                )
+
+            direct_render_kwargs: Dict[str, Any] = {}
+            if direct_single_range:
+                direct_render_kwargs = {
+                    "input_start": effective_keep_ranges[0][0],
+                    "input_duration": expected_duration,
+                    "input_audio_stream": select_audio_stream_index(video_path),
+                }
+            elif direct_multi_range:
+                direct_render_kwargs = {
+                    "input_ranges": effective_keep_ranges,
+                    "input_output_offsets": output_offsets,
+                    "input_audio_stream": select_audio_stream_index(video_path),
+                }
+
+            # Pick an early frame (~0.8s into the clip when hook titles are visible)
+            # that is guaranteed to exist even on very short clips.
+            thumb_duration = expected_duration or duration
+            thumb_frame_index = min(24, max(0, int(min(thumb_duration, 3.0) * 0.30 * OUTPUT_FPS)))
+
+            def render(overlays, *, use_direct: bool = True):
+                in_path = active_input_path if use_direct else ensure_source_clip()
+                extra_kw = direct_render_kwargs if use_direct else {}
+                with fused_webp_thumbnail(
+                    final_clip_path,
+                    temp_thumb_path,
+                    frame_index=thumb_frame_index,
+                ):
+                    return render_reframed_clip_ffmpeg(
+                        in_path,
+                        final_clip_path,
+                        reframe_format,
+                        subtitle_ass_path=burn_ass_path,
+                        fonts_dir=fonts_dir,
+                        speaker_turns=speaker_turns,
+                        speaker_words=speaker_words,
+                        vertical_plan=vertical_plan,
+                        broll_overlays=overlays,
+                        **({"max_short_side": max_short_side} if max_short_side else {}),
+                        **extra_kw,
+                    )[0]
+
+            framed_ok = render(broll_overlays, use_direct=True)
             broll_applied = bool(broll_overlays) and framed_ok
+            if not framed_ok and direct_render_kwargs:
+                # Safety net: if a direct single-pass or fused multi-range render fails,
+                # materialize Pass 1 and retry on the legacy two-pass path.
+                logger.warning("Direct/fused render failed; retrying via two-pass intermediate clip")
+                framed_ok = render(broll_overlays, use_direct=False)
+                broll_applied = bool(broll_overlays) and framed_ok
             if not framed_ok and broll_overlays:
                 # Stock footage must never cost the user the clip itself.
                 logger.warning("Render with B-roll failed; rendering the clip without it")
-                framed_ok = render(None)
+                framed_ok = render(None, use_direct=not source_materialized)
+                if not framed_ok and direct_render_kwargs and not source_materialized:
+                    framed_ok = render(None, use_direct=False)
             if layout_report is not None:
                 layout_report["broll_applied"] = broll_applied
             if not framed_ok:
                 raise RuntimeError("ffmpeg reframe render failed")
 
             shutil.move(str(final_clip_path), str(output_path))
+            if temp_thumb_path.is_file() and temp_thumb_path.stat().st_size > 0:
+                try:
+                    shutil.move(str(temp_thumb_path), str(clip_thumbnail_path(output_path)))
+                except OSError as exc:
+                    logger.debug("Could not move fused thumbnail alongside %s: %s", output_path, exc)
+            framing_report.log_render(layout_report)
             logger.info(f"Successfully created clip with ffmpeg: {output_path}")
             return True
 
     except Exception as e:
         logger.error(f"Failed to create clip: {e}")
         return False
+
+
+# --------------------------------------------------------------------------- dynamic edits (FINAL §6.1, §6.6)
+
+# Passage breaks: a junction whose source gap is at least this long reads as a new passage (AP-M2).
+FX_PASSAGE_GAP_SECONDS = 3.0
+# A/V check after a warped render: video and audio must agree within one frame (G4).
+FX_AV_TOLERANCE_SECONDS = 0.034
+# The hook title band starts a little after 0 (its fade in), FINAL §6.1.2.
+FX_HOOK_WINDOW_START = 0.12
+# Shortest span cue kept after the plan is clamped to the probed stage-1 length.
+FX_MIN_SPAN_SECONDS = 0.04
+
+
+def fx_junctions(
+    keep_ranges: List[Tuple[float, float]],
+    output_offsets: Optional[List[float]] = None,
+    group_output_starts: Optional[List[Optional[float]]] = None,
+) -> Tuple[List[float], List[float]]:
+    """Junction centres on the clip (E) timeline, and the subset that starts a new passage.
+
+    ``cuts`` are ``offset_i + fade_i / 2`` for every junction (AR-m2; hard cuts have fade 0). A junction is a
+    passage break when its source gap is at least ``FX_PASSAGE_GAP_SECONDS`` or it jumps backwards (a cold-open
+    teaser), or when it starts a workflow group (``group_output_starts``).
+    """
+    from .media.ffmpeg import junction_fades_for_offsets, output_offsets_for_ranges
+
+    ranges = normalize_source_ranges(keep_ranges)
+    if len(ranges) < 2:
+        return [], []
+    offsets = list(output_offsets) if output_offsets is not None else output_offsets_for_ranges(ranges)
+    if len(offsets) != len(ranges):
+        return [], []
+    fades = junction_fades_for_offsets(ranges, offsets)
+    group_starts = [float(v) for v in group_output_starts or [] if v is not None and float(v) > 0]
+    cuts: List[float] = []
+    breaks: List[float] = []
+    for index in range(1, len(ranges)):
+        centre = round(float(offsets[index]) + fades[index - 1] / 2.0, 3)
+        cuts.append(centre)
+        gap = ranges[index][0] - ranges[index - 1][1]
+        starts_group = any(abs(start - float(offsets[index])) < 1e-3 for start in group_starts)
+        if gap >= FX_PASSAGE_GAP_SECONDS or gap < -1e-6 or starts_group:
+            breaks.append(centre)
+    return cuts, breaks
+
+
+def fx_broll_windows(overlays: Optional[List[Dict[str, Any]]]) -> List[Tuple[float, float]]:
+    """Clip-timeline windows covered by stock cutaways (placements or overlays: ``start`` + ``duration``)."""
+    windows: List[Tuple[float, float]] = []
+    for overlay in overlays or []:
+        try:
+            start = max(0.0, float(overlay["start"]))
+            end = start + float(overlay["duration"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end > start:
+            windows.append((round(start, 3), round(end, 3)))
+    return sorted(windows)
+
+
+def clamp_fx_plan(plan: "FxPlan", duration: float) -> "FxPlan":
+    """The plan cut to the probed stage-1 length (AR-M13): spans clipped, cues past the end dropped."""
+    if not duration or duration <= 0 or duration >= float(plan.edit_duration) - 1e-6:
+        return plan
+    from .edit_fx.contracts import INSTANT_KINDS
+
+    cues = []
+    for cue in plan.cues:
+        if cue.kind in INSTANT_KINDS:
+            if cue.start < duration - 1e-6:
+                cues.append(cue)
+            continue
+        if cue.start >= duration - FX_MIN_SPAN_SECONDS:
+            continue
+        cues.append(cue if cue.end <= duration else cue.model_copy(update={"end": round(duration, 3)}))
+    return plan.model_copy(update={"cues": tuple(cues), "edit_duration": float(duration)})
+
+
+def fx_caption_words(
+    words: List[Dict[str, Any]], highlight_words: Optional[List[str]] = None
+) -> List[Dict[str, Any]]:
+    """Caption words for fx-core: ``{id, start, end, text, highlight}``.
+
+    Emphasis follows the legacy captions (power words, numbers) unless the caption edit names the highlighted
+    words itself.
+    """
+    out = [dict(word) for word in words or [] if isinstance(word, dict)]
+    if highlight_words:
+        wanted = {normalize_token(str(text)) for text in highlight_words if str(text).strip()}
+        for word in out:
+            word["highlight"] = normalize_token(str(word.get("text", ""))) in wanted
+        return out
+    if any("highlight" in word for word in out):
+        return out
+    try:
+        _, emphasis = annotate_caption_words(out, enable_emoji=False)
+    except Exception as exc:  # noqa: BLE001 - emphasis is decorative
+        logger.debug("Caption emphasis unavailable for FX captions: %s", exc)
+        emphasis = set()
+    for index, word in enumerate(out):
+        word["highlight"] = index in emphasis
+    return out
+
+
+def _hex_luma(value: Optional[str]) -> Optional[float]:
+    text = str(value or "").strip().lstrip("#")
+    if len(text) < 6:
+        return None
+    try:
+        r, g, b = (int(text[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    except ValueError:
+        return None
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def fx_font_color(template: Dict[str, Any], font_color: Optional[str]) -> Optional[str]:
+    """The task colour for FX captions. Templates with dark text on a light card keep their dark text when the
+    task colour is the create default (white): white on a white card would be unreadable."""
+    if not font_color:
+        return None
+    template_luma = _hex_luma(template.get("font_color"))
+    if (
+        template_luma is not None
+        and template_luma < 0.35
+        and template.get("background")
+        and str(font_color).strip().upper() in ("#FFFFFF", "#FFF", "WHITE")
+    ):
+        return None
+    return font_color
+
+
+def fx_caption_y(
+    template: Dict[str, Any],
+    *,
+    font_size: Optional[int],
+    width: int,
+    height: int,
+    position_y: Optional[float],
+    avoid_band: Optional[Tuple[float, float]],
+) -> float:
+    """The caption centre the legacy ASS would use (safe-area clamp, moved clear of burned-in captions)."""
+    from .media.captions import caption_center_clear_of_band
+
+    base_size = int(font_size) if font_size else int(template.get("font_size") or 32)
+    font_px = get_scaled_font_size(base_size, width)
+    text_height = int(font_px * 1.5)
+    pos = float(position_y) if position_y is not None else float(template.get("position_y", 0.80))
+    y_pos = get_safe_vertical_position(height, text_height, pos)
+    if avoid_band is not None:
+        y_pos = caption_center_clear_of_band(y_pos, text_height, avoid_band, height)
+    return max(0.0, min(1.0, y_pos / height))
+
+
+def _av_mismatch(path: Path) -> bool:
+    """True when the video and audio streams of ``path`` differ by more than a frame."""
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=60,
+        )
+        streams = json.loads(result.stdout or "{}").get("streams") or []
+    except Exception as exc:  # noqa: BLE001 - an unreadable probe is not a mismatch; the chain checked frames
+        logger.warning("fx_av_check_unavailable (%s)", exc)
+        return False
+    durations: Dict[str, float] = {}
+    for stream in streams:
+        try:
+            durations.setdefault(stream.get("codec_type"), float(stream.get("duration")))
+        except (TypeError, ValueError):
+            continue
+    if "video" not in durations or "audio" not in durations:
+        return False
+    return abs(durations["video"] - durations["audio"]) > FX_AV_TOLERANCE_SECONDS
+
+
+# Vertical layouts made of separate panels (reactor over source, call tiles, two speakers at once, a camera over
+# gameplay): no frame zooms. They report no ``panel_windows``: the panels are there for the whole clip.
+FX_PANEL_LAYOUTS = frozenset({"reaction", "stack", "overlap", "gaming"})
+
+
+def _resolve_source_captions(
+    video_path: Path,
+    source_clip_path: Path,
+    keep_ranges: List[Tuple[float, float]],
+    output_offsets: Optional[List[float]],
+    reframe_format: str,
+    source_size: Tuple[int, int],
+    plan_report: Dict[str, Any],
+    vertical_plan: Optional[Tuple[str, str]],
+    keep_ours: bool = False,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    ensure_source_clip=None,
+    inline_mask_out: Optional[Dict[str, Any]] = None,
+    precomputed_found: Any = _UNSET,
+) -> Tuple[Optional[Tuple[float, float]], str]:
+    """Deal with text the source burns in: (band our captions must avoid, action taken).
+
+    The action is ``media.source_captions.plan_caption_action``'s: "suppress" (the caller leaves the spoken
+    captions off), "mask" (the cut-off lines were painted out of ``source_clip_path`` here; nothing to avoid),
+    "avoid" (the returned band, in output coordinates) or "none". ``keep_ours`` (captions the user edited)
+    never suppresses.
+    """
+    from .media.reframing import caption_probe_plan
+    from .media.source_captions import (
+        analyze_source_captions,
+        band_in_output,
+        build_mask_caption_filter,
+        cropped_intervals,
+        cut_intervals,
+        detect_rendered_caption_band,
+        mask_caption_band,
+        plan_caption_action,
+    )
+
+    direct_mode = ensure_source_clip is not None
+    analyze_kwargs: Dict[str, Any] = {}
+    if direct_mode:
+        if len(keep_ranges) >= 2:
+            analyze_kwargs["keep_ranges"] = keep_ranges
+            if output_offsets is not None:
+                analyze_kwargs["output_offsets"] = output_offsets
+        elif clip_duration is not None:
+            analyze_kwargs["clip_start"] = clip_start
+            analyze_kwargs["clip_duration"] = clip_duration
+    if precomputed_found is not _UNSET:
+        found = precomputed_found
+    else:
+        transcript_data = load_cached_transcript_data(video_path)
+        offsets_kwargs = {"output_offsets": output_offsets} if output_offsets is not None else {}
+        clip_words = get_words_for_keep_ranges(transcript_data, keep_ranges, **offsets_kwargs) if transcript_data else []
+        found = (
+            analyze_source_captions(source_clip_path, clip_words, **analyze_kwargs)
+            if analyze_kwargs
+            else analyze_source_captions(source_clip_path, clip_words)
+        )
+    if found is None:
+        return None, "none"
+    src_w, src_h = source_size
+    duration = float(clip_duration) if clip_duration is not None else ffprobe_duration(source_clip_path)
+    kind = plan_report.get("kind") if reframe_format == "vertical" and vertical_plan is not None else None
+    layout = {"kind": kind, "interview_segments": plan_report.get("interview_segments")}
+    cropped = cropped_intervals(
+        reframe_format, src_w, src_h, duration, layout if reframe_format == "vertical" else None)
+    # A crop that holds the source's lines whole does not cut them (a portrait picture set in a 16:9 frame).
+    # Only the scene plan reports its crops; composed layouts (stacked, game, reaction) cut.
+    cut = cut_intervals(found, cropped, plan_report.get("crop_windows") if kind is not None else None)
+    action = plan_caption_action(found, cropped, duration, cut=cut)
+    if action == "suppress" and keep_ours:
+        action = "avoid"
+    if action == "mask":
+        # A streamer's or a reactor's camera sits in this same frame: the paint goes around it, never over the face.
+        cameras = [tuple(box) for box in plan_report.get("camera_boxes") or ()] if kind is not None else []
+        if inline_mask_out is not None:
+            mask_graph = build_mask_caption_filter(
+                source_clip_path,
+                found,
+                cropped or [],
+                **({"exclude_boxes": cameras} if cameras else {}),
+                **analyze_kwargs,
+            )
+            if mask_graph is not None:
+                inline_mask_out["graph"] = mask_graph
+                logger.info("Source captions painted out inline during final render; one caption layer remains")
+                return None, "mask"
+            action = "avoid"
+        else:
+            mask_target = ensure_source_clip() if ensure_source_clip is not None else source_clip_path
+            if mask_caption_band(mask_target, found, cropped or [],
+                                 **({"exclude_boxes": cameras} if cameras else {})):
+                logger.info("Source captions painted out of the cropped shots; one caption layer remains")
+                return None, "mask"
+            action = "avoid"
+    if action == "suppress":
+        logger.info("Source already captions the speech; leaving generated captions off")
+        return None, "suppress"
+    band = band_in_output(found, reframe_format, src_w, src_h, kind)
+    if band is None and reframe_format != "original":
+        # Split, stacked and game layouts move the band: look at the composed picture.
+        try:
+            probe_filter, probe_mode = caption_probe_plan(source_clip_path, reframe_format, vertical_plan)
+            band = (
+                detect_rendered_caption_band(source_clip_path, probe_filter, probe_mode, duration, **analyze_kwargs)
+                if analyze_kwargs
+                else detect_rendered_caption_band(source_clip_path, probe_filter, probe_mode, duration)
+            )
+        except Exception as exc:  # noqa: BLE001 - fall back to the rows the source wrote in
+            logger.warning("Could not locate the source captions in the composed picture: %s", exc)
+        if band is None and kind not in {"gaming", "reaction", "interview", "stack", "overlap"}:
+            band = band_through_full_height_crop(found.band)
+    return band, action
+
+
+def _interview_hook_kwargs(plan_report: Dict[str, Any]) -> Dict[str, Any]:
+    """Where a stacked interview opening puts the libass hook title: on the panel seam. (Dynamic edits draw their
+    title with fx-core, which places it itself; this is the classic render and the fallback levels.)"""
+    if plan_report.get("hook_center_y") is None:
+        return {}
+    return {"hook_center_y": plan_report["hook_center_y"]}
+
+
+# Classic captions have one row for the clip, under the lowest face (about 81 % of the height). In a stacked
+# two-shot that row is the mouth or the chin of the person in the lower half whenever they sit a little lower than
+# planned. The seam between the halves is clear of both faces, which is where the intensity looks already put
+# their captions. A two-shot shorter than this keeps the clip's row, so captions do not jump for a flash.
+PAIR_CAPTION_MIN_SECONDS = 1.0
+PAIR_CAPTION_ROW_Y = 0.5
+
+
+def _pair_caption_rows_kwargs(plan_report: Dict[str, Any], height: int) -> Dict[str, Any]:
+    """Caption rows for the stacked two-shots of an interview clip: (start, end, y in pixels), the seam."""
+    if plan_report.get("kind") != "interview":
+        return {}
+    rows = [
+        (float(shot["start"]), float(shot["end"]), int(round(height * PAIR_CAPTION_ROW_Y)))
+        for shot in plan_report.get("interview_segments") or ()
+        if shot.get("kind") == "pair" and float(shot["end"]) - float(shot["start"]) >= PAIR_CAPTION_MIN_SECONDS
+    ]
+    if not rows:
+        return {}
+    # A hook title on the seam has it while it shows.
+    return {"caption_rows": rows, "caption_rows_after_hook": plan_report.get("hook_center_y") is not None}
+
+
+# Intensity-look captions on an interview clip sit on the stacked seam on two-shots, at mid-chest on close-ups and
+# below the picture on fitted shots (per-shot rows, edit_fx.caption_rows). A caption edit's own position pins the
+# captions instead (no rows).
+INTERVIEW_LOOK_CAPTION_Y = 0.5
+
+
+def _without_warp(plan: "FxPlan") -> "FxPlan":
+    return plan.model_copy(update={"cues": tuple(c for c in plan.cues if c.kind not in ("speed", "freeze"))})
+
+
+def _capture_fx_event(event: str, properties: Dict[str, Any]) -> None:
+    """PostHog ``fx_render`` / ``fx_render_failed`` (no content). Never raises."""
+    try:
+        from .observability import get_posthog_client, get_trace_id, get_user_id
+
+        client = get_posthog_client()
+        if client is None:
+            return
+        props = dict(properties)
+        trace_id = get_trace_id()
+        if trace_id and trace_id != "-":
+            props["trace_id"] = trace_id
+        user_id = get_user_id()
+        if not user_id:
+            props["$process_person_profile"] = False
+        client.capture(event, distinct_id=str(user_id or "supoclip-worker"), properties=props)
+    except Exception as exc:  # noqa: BLE001 - analytics never breaks a render
+        logger.debug("Could not capture %s: %s", event, exc)
+
+
+def _fx_stage(error: Optional[str]) -> str:
+    return (error or "unknown").split(":", 1)[0].strip()[:20] or "unknown"
+
+
+@dataclass
+class _FxChainFailure:
+    """Stands in for an ``FxResult`` when the chain could not even start (ladder bookkeeping only)."""
+    error: str
+    ok: bool = False
+    applied_warp: List[Dict[str, Any]] = field(default_factory=list)
+    timings: Dict[str, float] = field(default_factory=dict)
+    face_track: Optional[Dict[str, Any]] = None
+    library_fingerprint: str = ""
+
+
+def _fx_ladder_setup(
+    fx: "FxRenderInput",
+    *,
+    source_clip_path: Path,
+    effective_keep_ranges: List[Tuple[float, float]],
+    output_offsets: Optional[List[float]],
+    broll_overlays: Optional[List[Dict[str, Any]]],
+    kenburns_eligible: bool,
+    fx_template: bool,
+    template: Dict[str, Any],
+    layout_kind: Optional[str] = None,
+    panel_windows: "tuple[tuple[float, float], ...] | list" = (),
+    interview_segments: "list[dict] | tuple" = (),
+    src_size: Optional[Tuple[int, int]] = None,
+    caption_y_pinned: bool = False,
+    caption_template: str,
+    add_subtitles: bool,
+    hook_title: Optional[str],
+    font_family: Optional[str],
+    font_size: Optional[int],
+    font_color: Optional[str],
+    width: int,
+    height: int,
+    caption_y: Optional[float],
+    source_caption_band: Optional[Tuple[float, float]],
+    caption_words: Optional[List[Dict[str, Any]]],
+    highlight_words: Optional[List[str]],
+    report: Dict[str, Any],
+):
+    """The render inputs shared by the full and safe levels: the plan clamped to the probed stage-1 length (with
+    baseline pushes where Ken Burns would have been), bleep spans, the fx-core caption style, the caption words and
+    the hook band."""
+    from .edit_fx.baseline import baseline_pushes
+    from .edit_fx.caption_style import fx_caption_style
+    from .edit_fx.contracts import caption_look_for
+    from .media.common import HOOK_TITLE_MIN_SECONDS, hook_title_window
+
+    plan = clamp_fx_plan(fx.plan, ffprobe_duration(source_clip_path))
+    duration = float(plan.edit_duration)
+    cuts, _ = fx_junctions(effective_keep_ranges, output_offsets)
+    all_broll_windows = fx_broll_windows(broll_overlays)
+    if layout_kind in FX_PANEL_LAYOUTS:
+        # A zoom of the whole frame would cross the seam between stacked panels: keep the planned reframes out.
+        plan = plan.model_copy(update={"cues": tuple(
+            c for c in plan.cues if not (c.kind == "zoom" and c.origin == "auto"))})
+    elif panel_windows:
+        # An interview stacks only its two-shots: reframes stay on the single-person shots, and a word behind the
+        # speaker would be cut by the panel edge there.
+        def on_panels(c) -> bool:
+            return any(c.start < end and start < max(c.end, c.start + 1e-3) for start, end in panel_windows)
+
+        plan = plan.model_copy(update={"cues": tuple(
+            c for c in plan.cues
+            if not (on_panels(c) and ((c.kind == "zoom" and c.origin == "auto")
+                                      or (c.kind == "accent" and c.variant == "behind")))
+        )})
+    # Slow baseline pushes only where the references use them: style-only and subtle (spec §3.5).
+    if kenburns_eligible and plan.style.intensity in ("off", "subtle") and (plan.style.zooms or not plan.style.active):
+        plan = baseline_pushes(plan, cuts=cuts, broll_windows=all_broll_windows)
+
+    bleeps = (
+        [(float(c.start), float(c.end)) for c in plan.cues if c.kind == "bleep" and c.end > c.start]
+        if plan.timing == "word"
+        else []
+    )
+    caption_style = None
+    look = caption_look_for(caption_template, plan.style.intensity, plan.sensitivity)
+    if fx_template and add_subtitles and look != "template":
+        # Intensity looks own font, size and position; a layout's caption row (a stacked layout's seam) wins over
+        # the look's default, and burned-in source captions still push it clear.
+        from .edit_fx.caption_style import LOOKS, look_caption_style, look_size_px
+        from .media.captions import caption_center_clear_of_band
+
+        y = float(caption_y) if caption_y is not None else float(LOOKS[look]["y"])
+        rows: tuple = ()
+        if (layout_kind == "interview" or (layout_kind == "compositor" and interview_segments)) and not caption_y_pinned:
+            # A row per shot, where the references put captions: on the seam of a stacked two-shot, at mid-chest on
+            # a close-up, below the picture of a fitted graphic; never on the lower person's face. The row changes
+            # at the first caption group after a cut (fx-core). A caption edit's own position pins them instead.
+            from .edit_fx.caption_rows import interview_caption_rows
+
+            y = INTERVIEW_LOOK_CAPTION_Y
+            rows = interview_caption_rows(
+                interview_segments, text_px=look_size_px(look, width), width=width, height=height,
+                source_size=src_size, band=source_caption_band, duration=duration,
+            )
+        if source_caption_band is not None:
+            text_height = int(look_size_px(look, width) * 1.5)
+            y = caption_center_clear_of_band(y * height, text_height, source_caption_band, height) / height
+        caption_style = look_caption_style(
+            caption_template, look, width=width, height=height, caption_y=max(0.0, min(1.0, y)),
+            font_color=fx_font_color(template, font_color), rows=rows,
+        )
+        if rows:
+            report["caption_rows"] = [row.model_dump(mode="json") for row in rows]
+        report["caption_y"] = caption_style.y
+    elif fx_template and add_subtitles:
+        caption_style = fx_caption_style(
+            template,
+            template_id=caption_template,
+            font_family=font_family,
+            font_size=font_size,
+            font_color=fx_font_color(template, font_color),
+            width=width,
+            height=height,
+            caption_y=fx_caption_y(
+                template, font_size=font_size, width=width, height=height,
+                position_y=caption_y, avoid_band=source_caption_band,
+            ),
+            enabled=True,
+        )
+        # Where fx-core draws the captions: the studio and caption edits read it back from the sidecar.
+        report["caption_y"] = caption_style.y
+    words = fx_caption_words(list(caption_words) if caption_words is not None else list(fx.words), highlight_words)
+    hook_window = None
+    if hook_title:
+        # == build_hook_title_ass: a very short clip shows the title throughout.
+        hook_window = ((0.0, max(0.5, duration)) if duration <= HOOK_TITLE_MIN_SECONDS
+                       else (FX_HOOK_WINDOW_START, hook_title_window(duration)))
+    return plan, duration, bleeps, caption_style, words, hook_window
+
+
+def _fx_hook_title(hook_title: str, *, plan: "FxPlan", caption_template: str, template: Dict[str, Any],
+                   caption_style, font_family: Optional[str], window):
+    """The hook title fx-core draws for a generated clip (``edit_fx.hook_title``)."""
+    from .edit_fx.contracts import is_listed_fx_template
+    from .edit_fx.hook_title import build_hook, hook_accent, hook_look
+
+    look = hook_look(caption_template, plan.style.intensity, plan.sensitivity)
+    return build_hook(
+        hook_title, template_id=caption_template, look=look,
+        # The listed styles' captions use the look's own font, whatever the task's font.
+        font=None if is_listed_fx_template(caption_template) else (font_family or template.get("font_family")),
+        accent=hook_accent(caption_template, look, caption_style, template),
+        window=window, uppercase=bool(template.get("uppercase")),
+    )
+
+
+def _render_fx_ladder(
+    fx: "FxRenderInput",
+    *,
+    source_clip_path: Path,
+    final_clip_path: Path,
+    reframe_format: str,
+    width: int,
+    height: int,
+    src_size: Tuple[int, int],
+    effective_keep_ranges: List[Tuple[float, float]],
+    output_offsets: Optional[List[float]],
+    add_subtitles: bool,
+    hook_title: Optional[str],
+    font_family: Optional[str],
+    font_size: Optional[int],
+    font_color: Optional[str],
+    caption_template: str,
+    caption_y: Optional[float],
+    source_caption_band: Optional[Tuple[float, float]],
+    caption_words: Optional[List[Dict[str, Any]]],
+    highlight_words: Optional[List[str]],
+    speaker_turns: List[Dict[str, Any]],
+    caption_y_pinned: bool = False,
+    speaker_words: List[Dict[str, Any]],
+    vertical_plan: Optional[Tuple[str, str]],
+    plan_report: Dict[str, Any],
+    broll_overlays: Optional[List[Dict[str, Any]]],
+    layout_report: Optional[Dict[str, Any]],
+    build_ass,
+    max_short_side: Optional[int] = None,
+) -> bool:
+    """Render one FX clip down the fallback ladder (FINAL §6.6). Returns whether ``final_clip_path`` was written.
+
+    1. full (fx chain with fx-core; skipped when ``FX_RUNTIME=off``), then full without B-roll after a P1
+       failure with cutaways, and full with an identity warp when a warped render's A/V disagree;
+    2. safe: P1 → P3 with the ASS fallback captions, the original hook title and the audio FX;
+    3. none: the legacy render, with Ken Burns restored and the original hook title.
+
+    ``FX_RUNTIME=legacy`` skips 1 and 2: every clip takes the legacy render.
+    """
+    from .edit_fx import env as fx_env
+    from .edit_fx.contracts import is_fx_template
+    from .edit_fx.warp import build_warp
+    from .media.fx_chain import FxRequest
+
+    started = time.monotonic()
+    report: Dict[str, Any] = layout_report if layout_report is not None else {}
+    template = get_template(caption_template)
+    fx_template = is_fx_template(caption_template)
+    fallback_template = get_template(template.get("ass_fallback") or "default") if fx_template else None
+    ass_fonts = ass_fonts_dir(font_family or get_template(caption_template)["font_family"])
+    fallback_fonts = (
+        ass_fonts_dir(font_family or fallback_template["font_family"]) if fallback_template else ass_fonts
+    )
+
+    plan = fx.plan
+    duration = float(plan.edit_duration)
+    kenburns_eligible = bool(plan_report.get("kenburns_eligible"))
+    report["kenburns_eligible"] = kenburns_eligible
+    bleeps: List[Tuple[float, float]] = []
+    caption_style = None
+    words: List[Dict[str, Any]] = []
+    hook_window = None
+    setup_error: Optional[str] = None
+    try:
+        plan, duration, bleeps, caption_style, words, hook_window = _fx_ladder_setup(
+            fx,
+            source_clip_path=source_clip_path,
+            effective_keep_ranges=effective_keep_ranges,
+            output_offsets=output_offsets,
+            broll_overlays=broll_overlays,
+            kenburns_eligible=kenburns_eligible,
+            fx_template=fx_template,
+            template=template,
+            layout_kind=plan_report.get("kind"),
+            panel_windows=plan_report.get("panel_windows") or (),
+            interview_segments=plan_report.get("interview_segments") or (),
+            src_size=src_size,
+            caption_y_pinned=caption_y_pinned,
+            caption_template=caption_template,
+            add_subtitles=add_subtitles,
+            hook_title=hook_title,
+            font_family=font_family,
+            font_size=font_size,
+            font_color=font_color,
+            width=width,
+            height=height,
+            caption_y=caption_y,
+            source_caption_band=source_caption_band,
+            caption_words=caption_words,
+            highlight_words=highlight_words,
+            report=report,
+        )
+    except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip: straight to the legacy render
+        setup_error = f"setup: {exc}"
+        logger.warning("fx_render_failed level=full error=%s", setup_error[:500])
+        _capture_fx_event("fx_render_failed", {
+            "stage": "setup", "level": "full", "error": setup_error[:300],
+            "template": caption_template, "intensity": plan.style.intensity,
+        })
+
+    drawn_hook = None   # the title fx-core draws at level full (None: the ASS layer burns it, or there is none)
+
+    def request(current_plan, overlays) -> "FxRequest":
+        return FxRequest(
+            plan=current_plan,
+            words=words,
+            caption=caption_style,
+            face_track=fx.face_track,
+            reaction_files=dict(fx.reaction_files or {}),
+            broll_windows=tuple(fx_broll_windows(overlays)),
+            hook_window=hook_window,
+            hook=drawn_hook,
+            loudness=fx_env.fx_loudnorm_mode(),
+        )
+
+    def chain(mode: str, current_plan, overlays, ass: Optional[Path], fonts: Optional[Path]):
+        options: Dict[str, Any] = {"mode": mode}
+        ok = render_reframed_clip_ffmpeg(
+            source_clip_path,
+            final_clip_path,
+            reframe_format,
+            subtitle_ass_path=ass,
+            fonts_dir=fonts if ass else None,
+            speaker_turns=speaker_turns,
+            speaker_words=speaker_words,
+            vertical_plan=vertical_plan,
+            broll_overlays=overlays,
+            fx_request=request(current_plan, overlays),
+            fx_report=options,
+            **({"max_short_side": max_short_side} if max_short_side else {}),
+        )[0]
+        return ok, options.get("result")
+
+    def downgrade(stage_from: str, result) -> None:
+        error = getattr(result, "error", None) or "render failed"
+        logger.warning("fx_render_failed level=%s error=%s", stage_from, error[:500])
+        _capture_fx_event("fx_render_failed", {
+            "stage": _fx_stage(error), "level": stage_from, "error": error[:300],
+            "template": caption_template, "intensity": plan.style.intensity,
+        })
+
+    level: Optional[str] = None
+    result = None
+    applied_warp: List[Dict[str, Any]] = []
+    broll_applied = False
+    overlays = broll_overlays or None
+
+    runtime = fx_env.fx_runtime()
+    # 1. full
+    if setup_error is None and runtime == "deno":
+        try:
+            warp = build_warp(plan.cues if fx_env.fx_warp_enabled() else (), duration)
+            # A plan that only adds sound needs no drawing stage (P1 → P3 renders all of it), unless the clip has a
+            # title: fx-core draws that, so every Dynamic edits clip gets the same title whatever else it has.
+            mode = "full" if plan.draws or (hook_title and not plan.hook_title_suppressed) else "safe"
+            # With the drawing stage, fx-core draws the title and the ASS layer carries none; without it libass burns the title.
+            fx_hook = mode == "full" and bool(hook_title) and not plan.hook_title_suppressed
+            ass_hook = None if (fx_hook or plan.hook_title_suppressed) else hook_title
+            full_ass = build_ass(
+                add_subtitles and not fx_template,
+                ass_hook,
+                time_map=warp.to_output if warp.nontrivial else None,
+                censor_spans=bleeps,
+            )
+            if fx_hook:
+                drawn_hook = _fx_hook_title(
+                    hook_title, plan=plan, caption_template=caption_template, template=template,
+                    caption_style=caption_style, font_family=font_family, window=hook_window,
+                )
+            ok, result = chain(mode, plan, overlays, full_ass, ass_fonts)
+            if not ok and overlays and _fx_stage(getattr(result, "error", None)) == "p1":
+                downgrade("full", result)
+                overlays = None
+                ok, result = chain(mode, plan, None, full_ass, ass_fonts)
+            if ok and result is not None and result.applied_warp and _av_mismatch(final_clip_path):
+                logger.warning("fx_av_mismatch: retrying with an identity warp")
+                _capture_fx_event("fx_render_failed", {
+                    "stage": "av_check", "level": "full", "error": "audio and video lengths differ",
+                    "template": caption_template, "intensity": plan.style.intensity,
+                })
+                identity_ass = build_ass(add_subtitles and not fx_template, ass_hook, censor_spans=bleeps)
+                ok, result = chain(mode, _without_warp(plan), overlays, identity_ass, ass_fonts)
+        except Exception as exc:  # noqa: BLE001 - an unexpected chain error drops a level, never the clip
+            ok, result = False, _FxChainFailure(error=f"setup: {exc}")
+        if ok:
+            level = "full"
+            applied_warp = list(result.applied_warp) if result is not None else []
+            broll_applied = bool(overlays)
+        elif _fx_stage(getattr(result, "error", None)) == "cancelled":
+            return False
+        else:
+            downgrade("full", result)
+    overlays = broll_overlays or None
+
+    drawn_hook = None
+    # 2. safe: no deno, no warp, no picture FX; the ASS fallback captions, the original hook title and the audio FX.
+    if level is None and setup_error is None and runtime != "legacy":
+        try:
+            safe_ass = build_ass(add_subtitles, hook_title, template_override=fallback_template, censor_spans=bleeps)
+            ok, result = chain("safe", plan, overlays, safe_ass, fallback_fonts)
+            if not ok and overlays and _fx_stage(getattr(result, "error", None)) == "p1":
+                downgrade("safe", result)
+                overlays = None
+                ok, result = chain("safe", plan, None, safe_ass, fallback_fonts)
+        except Exception as exc:  # noqa: BLE001
+            ok, result = False, _FxChainFailure(error=f"setup: {exc}")
+        if ok:
+            level = "safe"
+            broll_applied = bool(overlays)
+        else:
+            downgrade("safe", result)
+            result = None
+
+    # 3. none: the legacy render exactly as today, Ken Burns included.
+    if level is None:
+        legacy_plan = vertical_plan
+        if reframe_format == "vertical" and vertical_plan is not None:
+            try:
+                rebuilt_report: Dict[str, Any] = {}
+                video_filter, legacy_mode, _ = build_vertical_filter_plan(
+                    source_clip_path, src_size[0], src_size[1], speaker_turns, speaker_words,
+                    report=rebuilt_report,
+                )
+                legacy_plan = (video_filter, legacy_mode)
+                if "vertical_layout" in report:
+                    report["vertical_layout"] = {
+                        **report["vertical_layout"],
+                        "kind": rebuilt_report.get("kind") or report["vertical_layout"].get("kind"),
+                        "video_filter": video_filter,
+                        "mode": legacy_mode,
+                        "framing": framing_report.for_plan(rebuilt_report, report["vertical_layout"]["duration"], reframe_format),
+                    }
+            except Exception as exc:  # noqa: BLE001 - keep the FX-path plan (no Ken Burns) if replanning fails
+                logger.warning("Could not rebuild the Ken Burns layout for the legacy render: %s", exc)
+        legacy_ass = build_ass(add_subtitles, hook_title, template_override=fallback_template)
+
+        def render(current_overlays):
+            return render_reframed_clip_ffmpeg(
+                source_clip_path,
+                final_clip_path,
+                reframe_format,
+                subtitle_ass_path=legacy_ass,
+                fonts_dir=fallback_fonts if legacy_ass else None,
+                speaker_turns=speaker_turns,
+                speaker_words=speaker_words,
+                vertical_plan=legacy_plan,
+                broll_overlays=current_overlays,
+                **({"max_short_side": max_short_side} if max_short_side else {}),
+            )[0]
+
+        ok = render(broll_overlays)
+        broll_applied = bool(broll_overlays) and ok
+        if not ok and broll_overlays:
+            logger.warning("Render with B-roll failed; rendering the clip without it")
+            ok = render(None)
+        if not ok:
+            return False
+        level = "none"
+
+    report["broll_applied"] = broll_applied
+    report["fx_level"] = level
+    report["applied_warp"] = applied_warp if level == "full" else []
+    report["face_track"] = result.face_track if (level == "full" and result is not None) else fx.face_track
+    report["fx_plan"] = plan
+    timings = dict(getattr(result, "timings", None) or {})
+    _capture_fx_event("fx_render", {
+        "intensity": plan.style.intensity,
+        "template": caption_template,
+        "fx_level": level,
+        "cues": len(plan.cues),
+        "warp": bool(report["applied_warp"]),
+        "duration_ms": round((time.monotonic() - started) * 1000.0, 1),
+        "p1_ms": timings.get("p1"),
+        "p2_ms": timings.get("p2"),
+        "p3_ms": timings.get("p3"),
+        "analysis_ms": timings.get("analysis"),
+        "library_fingerprint": getattr(result, "library_fingerprint", "") or "",
+    })
+    logger.info("fx_render level=%s cues=%d warp=%s", level, len(plan.cues), bool(report["applied_warp"]))
+    return True
+
+
+def _segment_fx_input(segment: Dict[str, Any]) -> Optional["FxRenderInput"]:
+    """The ready plan ``create_video_clips`` stored on a segment, or None (legacy render). Lenient read."""
+    raw = segment.get("edit_fx")
+    if not raw:
+        return None
+    from .edit_fx.compat import known_fields, log_dropped
+    from .edit_fx.contracts import FxPlan
+
+    try:
+        if isinstance(raw, FxPlan):
+            plan = raw
+        else:
+            clean, dropped = known_fields(FxPlan, dict(raw))
+            log_dropped("batch.edit_fx", dropped)
+            plan = FxPlan.model_validate(clean)
+    except Exception as exc:  # noqa: BLE001 - an unreadable plan renders the clip without FX
+        logger.warning("fx_segment_plan_unreadable (%s); rendering without effects", exc)
+        return None
+    files = {
+        str(cue_id): Path(path)
+        for cue_id, path in (segment.get("fx_reaction_files") or {}).items()
+        if path
+    }
+    return FxRenderInput(
+        plan=plan,
+        words=list(segment.get("fx_words") or []),
+        reaction_files=files,
+        face_track=segment.get("face_track") or None,
+    )
+
+
+def save_fx_render(
+    clip_path: Path,
+    *,
+    style: Dict[str, Any],
+    beats: Optional[Dict[str, Any]],
+    report: Dict[str, Any],
+    template: str,
+) -> Dict[str, Any]:
+    """Write the FX sidecar keys of a rendered clip and return its ``generated_clips.fx_meta``.
+
+    The stored plan is the plan as rendered (clamped, with baseline pushes) and ``edit_fx_warp`` the warp the mp4
+    actually carries (AI-H4). ``vertical_layout`` is recorded too, so the studio replays the clip's framing.
+    """
+    from .clip_source_map import save_clip_edit_fx
+
+    plan = report.get("fx_plan")
+    level = report.get("fx_level") or "none"
+    plan_json = plan.model_dump(mode="json") if hasattr(plan, "model_dump") else dict(plan or {})
+    save_clip_edit_fx(
+        clip_path,
+        style=dict(style or {}),
+        beats=beats,
+        plan=plan_json,
+        face_track=report.get("face_track"),
+        fx_level=level,
+        applied_warp=list(report.get("applied_warp") or []),
+    )
+    save_clip_vertical_layout(clip_path, report.get("vertical_layout"))
+    return {
+        "fx_level": level,
+        "timing": plan_json.get("timing") or "none",
+        "intensity": (plan_json.get("style") or {}).get("intensity") or "off",
+        "template": template,
+    }
+
+
+_DEFAULT_CREATE_OPTIMIZED_CLIP = create_optimized_clip
 
 
 def create_clips_from_segments(
@@ -496,32 +1781,31 @@ def create_clips_from_segments(
     add_subtitles: bool = True,
     cleanup_settings: Optional[Dict[str, Any]] = None,
     max_clip_seconds: float = 60.0,
+    fx_enabled: bool = False,
+    max_short_side: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
-    """Create optimized video clips from segments with template support."""
+    """Create optimized video clips from segments with template support.
+
+    ``fx_enabled`` (dynamic edits re-render): a segment carrying ``edit_fx`` (a plan
+    ``VideoService.create_video_clips`` already resolved, with ``fx_words``,
+    ``fx_reaction_files`` and an optional ``face_track``) renders through the fx
+    chain and records its FX sidecar keys. This function never plans: no
+    resolver, no beat model.
+    """
     logger.info(
         f"Creating {len(segments)} clips subtitles={add_subtitles} template '{caption_template}'"
     )
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    clips_info = []
 
-    for i, segment in enumerate(segments):
+    def _render_one(item: Tuple[int, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        i, segment = item
         try:
-            # Debug log the segment data
             logger.info(
                 f"Processing segment {i + 1}: start='{segment.get('start_time')}', end='{segment.get('end_time')}'"
             )
 
-            provided_keep_ranges = normalize_source_ranges(segment.get("keep_ranges"))
-            provided_source_ranges = normalize_source_ranges(segment.get("source_ranges"))
-            provided_bounds = source_range_bounds(
-                provided_keep_ranges or provided_source_ranges
-            )
-            if provided_bounds:
-                start_seconds, end_seconds = provided_bounds
-            else:
-                start_seconds = parse_timestamp_to_seconds(segment["start_time"])
-                end_seconds = parse_timestamp_to_seconds(segment["end_time"])
+            start_seconds, end_seconds = segment_bounds(segment)
 
             duration = end_seconds - start_seconds
             logger.info(
@@ -532,7 +1816,7 @@ def create_clips_from_segments(
                 logger.warning(
                     f"Skipping clip {i + 1}: invalid duration {duration:.1f}s (start: {start_seconds}s, end: {end_seconds}s)"
                 )
-                continue
+                return None
 
             clip_filename = (
                 f"clip_{i + 1}_{segment['start_time'].replace(':', '')}-"
@@ -540,35 +1824,21 @@ def create_clips_from_segments(
             )
             clip_path = output_dir / clip_filename
 
-            if provided_keep_ranges:
-                keep_ranges = provided_keep_ranges
-            elif provided_source_ranges:
-                keep_ranges = build_keep_ranges_from_source_ranges(
-                    video_path,
-                    provided_source_ranges,
-                    cleanup_settings,
-                )
-            else:
-                start_seconds = snap_clip_start_to_sentence(
-                    video_path, start_seconds, end_seconds
-                )
-                keep_ranges = build_clip_keep_ranges(
-                    video_path, start_seconds, end_seconds, cleanup_settings
-                )
-            keep_ranges = extend_keep_ranges_to_sentence_boundary(video_path, keep_ranges)
-            clip_text = segment["text"]
-            if not provided_keep_ranges and not provided_source_ranges:
-                keep_ranges = apply_segment_hook_teaser(video_path, keep_ranges, segment)
-            # Rewind and sentence extension happen before this, so the stored
-            # ranges — and the render, which must not extend them again — stay
-            # inside the selected duration cap.
-            keep_ranges = clamp_keep_ranges_to_max_duration(video_path, keep_ranges, max_clip_seconds)
-            if not provided_keep_ranges and not provided_source_ranges:
-                # Snapping, cleanup, the teaser and the cap change what is
-                # spoken; keep the stored text word-for-word with the timeline.
-                clip_text = keep_ranges_transcript_text(video_path, keep_ranges) or clip_text
+            # A planned (workflow) clip carries its own cap; highlights use the preset's.
+            resolved = resolve_render_ranges(
+                video_path,
+                segment,
+                cleanup_settings,
+                float(segment.get("max_seconds") or max_clip_seconds),
+            )
+            keep_ranges = resolved.keep_ranges
+            output_offsets = resolved.output_offsets
+            clip_text = resolved.text
+            start_seconds, end_seconds = resolved.bounds
 
             layout_report: Dict[str, Any] = {}
+            point_labels = point_labels_for(segment.get("workflow_meta"), resolved.group_output_starts)
+            fx_input = _segment_fx_input(segment) if fx_enabled else None
             success = create_optimized_clip(
                 video_path,
                 start_seconds,
@@ -581,53 +1851,93 @@ def create_clips_from_segments(
                 caption_template,
                 output_format,
                 keep_ranges,
-                hook_title=segment.get("hook_title"),
+                hook_title=burned_hook_title(segment),
                 extend_to_sentence=False,
                 layout_report=layout_report,
                 broll_overlays=segment.get("broll_overlays"),
+                **({"output_offsets": output_offsets} if output_offsets is not None else {}),
+                **({"point_labels": point_labels} if point_labels else {}),
+                **({"fx": fx_input} if fx_input is not None else {}),
+                **({"max_short_side": max_short_side} if max_short_side else {}),
             )
 
-            if success:
-                from .media.ffmpeg import output_offsets_for_ranges
-                save_clip_source_ranges(clip_path, keep_ranges, output_offsets_for_ranges(keep_ranges))
-                save_clip_broll(
-                    clip_path,
-                    segment.get("broll") if layout_report.get("broll_applied") else [],
-                )
-                if layout_report.get("caption_y") is not None:
-                    save_clip_caption_settings(
-                        clip_path, {"position_y": layout_report["caption_y"], "position_is_center": True}
-                    )
-                # Crossfades overlap neighbouring ranges, so the file is
-                # shorter than the kept source; store what actually plays.
-                cleaned_duration = rendered_clip_duration(clip_path, keep_ranges)
-                clip_info = {
-                    "clip_id": i + 1,
-                    "filename": clip_filename,
-                    "path": str(clip_path),
-                    "start_time": segment["start_time"],
-                    "end_time": segment["end_time"],
-                    "duration": cleaned_duration,
-                    "text": clip_text,
-                    "relevance_score": segment["relevance_score"],
-                    "reasoning": segment["reasoning"],
-                    # Include virality data if available
-                    "virality_score": segment.get("virality_score", 0),
-                    "hook_score": segment.get("hook_score", 0),
-                    "engagement_score": segment.get("engagement_score", 0),
-                    "value_score": segment.get("value_score", 0),
-                    "shareability_score": segment.get("shareability_score", 0),
-                    "hook_type": segment.get("hook_type"),
-                    "hook_title": segment.get("hook_title"),
-                    "keep_ranges": keep_ranges,
-                }
-                clips_info.append(clip_info)
-                logger.info(f"Created clip {i + 1}: {cleaned_duration:.1f}s")
-            else:
+            if not success:
                 logger.error(f"Failed to create clip {i + 1}")
+                return None
+
+            from .media.ffmpeg import output_offsets_for_ranges
+            save_clip_source_ranges(
+                clip_path, keep_ranges, output_offsets or output_offsets_for_ranges(keep_ranges)
+            )
+            save_clip_broll(
+                clip_path,
+                segment.get("broll") if layout_report.get("broll_applied") else [],
+            )
+            save_clip_vertical_layout(clip_path, layout_report.get("vertical_layout"))
+            if layout_report.get("caption_y") is not None:
+                save_clip_caption_settings(
+                    clip_path, {"position_y": layout_report["caption_y"], "position_is_center": True}
+                )
+            fx_meta = None
+            if fx_input is not None:
+                fx_meta = save_fx_render(
+                    clip_path,
+                    style=segment.get("edit_style") or {},
+                    beats=segment.get("edit_beats"),
+                    report=layout_report,
+                    template=caption_template,
+                )
+            elif fx_enabled:
+                # Re-rendered legacy (explicit off + legacy template): the new sidecar carries no FX keys.
+                from .clip_source_map import clear_clip_edit_fx
+
+                clear_clip_edit_fx(clip_path)
+            # Crossfades overlap neighbouring ranges, so the file is
+            # shorter than the kept source; store what actually plays.
+            cleaned_duration = rendered_clip_duration(clip_path, keep_ranges, output_offsets)
+            clip_info = {
+                "clip_id": i + 1,
+                "filename": clip_filename,
+                "path": str(clip_path),
+                "start_time": segment["start_time"],
+                "end_time": segment["end_time"],
+                "duration": cleaned_duration,
+                "text": clip_text,
+                "relevance_score": segment["relevance_score"],
+                "reasoning": segment["reasoning"],
+                # Include virality data if available
+                "virality_score": segment.get("virality_score", 0),
+                "hook_score": segment.get("hook_score", 0),
+                "engagement_score": segment.get("engagement_score", 0),
+                "value_score": segment.get("value_score", 0),
+                "shareability_score": segment.get("shareability_score", 0),
+                "hook_type": segment.get("hook_type"),
+                "hook_title": segment.get("hook_title"),
+                "keep_ranges": keep_ranges,
+                "output_offsets": output_offsets,
+                "group_output_starts": resolved.group_output_starts,
+            }
+            if fx_meta is not None:
+                clip_info["fx_meta"] = fx_meta
+            logger.info(f"Created clip {i + 1}: {cleaned_duration:.1f}s")
+            return clip_info
 
         except Exception as e:
             logger.error(f"Error processing clip {i + 1}: {e}")
+            return None
+
+    indexed = list(enumerate(segments))
+    try:
+        concurrency = max(1, int(getattr(get_config(), "clip_render_concurrency", 2)))
+    except Exception:
+        concurrency = 2
+    workers = min(len(indexed), concurrency)
+    if workers > 1 and create_optimized_clip is _DEFAULT_CREATE_OPTIMIZED_CLIP:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            rendered = list(pool.map(_render_one, indexed))
+    else:
+        rendered = [_render_one(item) for item in indexed]
+    clips_info = [info for info in rendered if info is not None]
 
     logger.info(f"Successfully created {len(clips_info)}/{len(segments)} clips")
     return clips_info
@@ -706,11 +2016,12 @@ def apply_transition_effect(
             "-c:v",
             "libx264",
             "-preset",
-            "fast",
+            FINAL_VIDEO_PRESET,
             "-crf",
-            "20",
+            str(FINAL_VIDEO_CRF),
             "-pix_fmt",
             "yuv420p",
+            *encode_thread_args(),
             "-c:a",
             "aac",
             "-b:a",
@@ -749,6 +2060,8 @@ def create_clips_with_transitions(
     add_subtitles: bool = True,
     cleanup_settings: Optional[Dict[str, Any]] = None,
     max_clip_seconds: float = 60.0,
+    fx_enabled: bool = False,
+    max_short_side: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Create standalone video clips without inter-clip transitions.
 
@@ -772,6 +2085,8 @@ def create_clips_with_transitions(
         add_subtitles,
         cleanup_settings,
         max_clip_seconds=max_clip_seconds,
+        **({"fx_enabled": True} if fx_enabled else {}),
+        **({"max_short_side": max_short_side} if max_short_side else {}),
     )
 
 
@@ -892,11 +2207,12 @@ def insert_broll_into_clip(
             "-c:v",
             "libx264",
             "-preset",
-            "fast",
+            FINAL_VIDEO_PRESET,
             "-crf",
-            "20",
+            str(FINAL_VIDEO_CRF),
             "-pix_fmt",
             "yuv420p",
+            *encode_thread_args(),
             "-c:a",
             "aac",
             "-b:a",

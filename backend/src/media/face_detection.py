@@ -5,6 +5,7 @@ which newer mediapipe wheels no longer ship (every render silently fell back to
 the Haar cascade). Haar stays as the fallback when the model can't be loaded.
 """
 
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import List, Optional, Tuple
@@ -28,6 +29,12 @@ YUNET_MAX_INPUT_WIDTH = 960
 
 FaceBox = Tuple[float, float, float, float, float]  # (x, y, w, h, score) in px
 
+# (x, y, w, h, score, rex, rey, lex, ley, nx, ny, rmx, rmy, lmx, lmy) in px: the
+# box plus YuNet's five landmarks (right eye, left eye, nose tip, right and left
+# mouth corner, from the subject's point of view), as ``detect(landmarks=True)``
+# returns them.
+FaceLandmarks = Tuple[float, ...]
+
 
 class YuNetFaceDetector:
     """Thin stateful wrapper that resizes YuNet's input per frame size."""
@@ -48,8 +55,13 @@ class YuNetFaceDetector:
         self._input_size: Optional[Tuple[int, int]] = None
         self._max_input_width = max(64, int(max_input_width))
 
-    def detect(self, frame_bgr: np.ndarray) -> List[FaceBox]:
-        """Return face boxes in the frame's own pixel coordinates."""
+    def detect(self, frame_bgr: np.ndarray, landmarks: bool = False) -> List[FaceBox]:
+        """Return face boxes in the frame's own pixel coordinates.
+
+        With ``landmarks=True`` each entry is a ``FaceLandmarks`` row: the same
+        clipped box and score followed by the five landmark points, each
+        clamped into the frame.
+        """
         height, width = frame_bgr.shape[:2]
         if width <= 0 or height <= 0:
             return []
@@ -80,7 +92,14 @@ class YuNetFaceDetector:
             x0, y0 = max(0.0, x), max(0.0, y)
             x1, y1 = min(float(width), x + w), min(float(height), y + h)
             if x1 - x0 > 1 and y1 - y0 > 1:
-                boxes.append((x0, y0, x1 - x0, y1 - y0, score))
+                if not landmarks:
+                    boxes.append((x0, y0, x1 - x0, y1 - y0, score))
+                    continue
+                points = []
+                for index, value in enumerate(face[4:14]):
+                    limit = float(width if index % 2 == 0 else height)
+                    points.append(min(limit, max(0.0, float(value) / scale)))
+                boxes.append((x0, y0, x1 - x0, y1 - y0, score, *points))
         return boxes
 
     def process(self, frame_rgb: np.ndarray) -> SimpleNamespace:
@@ -109,18 +128,44 @@ class YuNetFaceDetector:
         """No resources to release; kept for MediaPipe-style call sites."""
 
 
+_THREAD_LOCAL = threading.local()
+
+
 def open_yunet_detector(
     model_path: Path = YUNET_MODEL_PATH, **kwargs
 ) -> Optional[YuNetFaceDetector]:
-    """Load YuNet, or return None (callers fall back to Haar)."""
+    """Load YuNet (cached per-thread for default args), or return None (callers fall back to Haar)."""
+    cache_key = (str(model_path), tuple(sorted(kwargs.items())))
+    cache = getattr(_THREAD_LOCAL, "yunet_cache", None)
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
     try:
-        return YuNetFaceDetector(model_path, **kwargs)
+        detector = YuNetFaceDetector(model_path, **kwargs)
     except Exception as exc:
         logger.warning("YuNet face detector unavailable (%s); using Haar", exc)
         return None
+    if cache is None:
+        cache = {}
+        _THREAD_LOCAL.yunet_cache = cache
+    cache[cache_key] = detector
+    return detector
 
 
 def open_haar_cascade():
-    return cv2.CascadeClassifier(
-        cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-    )
+    cascade = getattr(_THREAD_LOCAL, "haar_frontal", None)
+    if cascade is None:
+        cascade = cv2.CascadeClassifier(
+            cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+        )
+        _THREAD_LOCAL.haar_frontal = cascade
+    return cascade
+
+
+def open_profile_haar_cascade():
+    cascade = getattr(_THREAD_LOCAL, "haar_profile", None)
+    if cascade is None:
+        cascade = cv2.CascadeClassifier(
+            cv2.data.haarcascades + "haarcascade_profileface.xml"
+        )
+        _THREAD_LOCAL.haar_profile = cascade
+    return cascade

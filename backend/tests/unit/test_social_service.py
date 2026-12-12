@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import requests
@@ -29,6 +30,7 @@ from src.social.base import (
     SocialProvider,
     SocialProviderError,
 )
+from src.social.tiktok import TikTokProvider
 
 
 # ----------------------------------------------------------------------
@@ -56,6 +58,14 @@ class FakeRepo:
         self.top_posts = []
         self.provider_rows = []
         self.clips = {}
+        self.users = {
+            "user-1": {
+                "email": "creator@example.com",
+                "name": "Ada Lovelace",
+                "first_name": "Ada",
+                "notify_on_publish": False,
+            }
+        }
 
     # accounts
     async def list_accounts(self, db, user_id, include_revoked=False):
@@ -89,6 +99,15 @@ class FakeRepo:
         self.accounts[account_id]["status"] = status
         self.accounts[account_id]["last_error"] = last_error
 
+    async def revoke_account_by_id(self, db, account_id, *, reason):
+        account = self.accounts.get(account_id)
+        if not account or account.get("revoked_at"):
+            return False
+        account.update(status="revoked", revoked_at=datetime.now(timezone.utc))
+        account["access_token_encrypted"] = ""
+        account["refresh_token_encrypted"] = None
+        return True
+
     async def revoke_account(self, db, user_id, account_id):
         account = self.accounts.get(account_id)
         if not account or account["user_id"] != user_id or account.get("revoked_at"):
@@ -117,6 +136,7 @@ class FakeRepo:
             "error_message": None,
             "metrics": None,
             "published_at": None,
+            "publish_notification_sent_at": None,
             "media_token_expires_at": None,
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "hook_type": snapshot.get("hook_type"),
@@ -134,9 +154,43 @@ class FakeRepo:
         post = await self.get_post(db, post_id)
         return post if post and post["user_id"] == user_id else None
 
-    async def update_post(self, db, post_id, **fields):
+    async def update_post(self, db, post_id, *, publishing_attempt=None, **fields):
+        post = self.posts[post_id]
+        if publishing_attempt is not None and (post["status"] != "publishing" or post["attempts"] != publishing_attempt):
+            return False
         self.posts[post_id].update(fields)
         self.posts[post_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
+        return True
+
+    async def get_post_notification_context(self, db, post_id):
+        post = self.posts.get(post_id)
+        if not post:
+            return None
+        user = self.users.get(post["user_id"], {})
+        account = self.accounts.get(post.get("social_account_id")) or {}
+        return {
+            "post_id": post["id"],
+            "task_id": post.get("task_id"),
+            "clip_id": post.get("clip_id"),
+            "provider": post["provider"],
+            "title": post.get("title"),
+            "hook_title": post.get("hook_title"),
+            "external_url": post.get("external_url"),
+            "publish_notification_sent_at": post.get("publish_notification_sent_at"),
+            "notify_on_publish": user.get("notify_on_publish", False),
+            "user_email": user.get("email"),
+            "user_name": user.get("name"),
+            "user_first_name": user.get("first_name"),
+            "account_display_name": account.get("display_name"),
+            "account_username": account.get("username"),
+        }
+
+    async def mark_publish_notification_sent(self, db, post_id):
+        post = self.posts.get(post_id)
+        if not post or post.get("publish_notification_sent_at") is not None:
+            return False
+        post["publish_notification_sent_at"] = datetime.now(timezone.utc).isoformat()
+        return True
 
     # The conditional transitions mirror the SQL WHERE clauses.
     async def claim_post(self, db, post_id, *, media_token_expires_at):
@@ -223,6 +277,22 @@ class FakeRepo:
         return self.provider_rows
 
 
+class FakeYouTubeData:
+    """Records the YouTube data deletions the service asks for."""
+
+    def __init__(self):
+        self.purged_accounts = []
+        self.purged_posts = []
+
+    async def purge_account(self, db, account_id):
+        self.purged_accounts.append(account_id)
+        return {"account_id": account_id, "posts": 0, "snapshots": 0, "agent_results": 0}
+
+    async def purge_posts(self, db, post_ids):
+        self.purged_posts.extend(post_ids)
+        return {"posts": len(post_ids), "snapshots": 0}
+
+
 class FakeClipRepo:
     def __init__(self, clips):
         self.clips = clips
@@ -291,6 +361,19 @@ class FakeProvider(SocialProvider):
         return self.metrics
 
 
+@pytest.fixture(autouse=True)
+def tiktok_flag(monkeypatch):
+    """The ``tiktok_publishing`` flag, on unless a test pauses TikTok. Records each check."""
+    state = {"on": True, "checks": []}
+
+    async def is_enabled(db, key, *, platform, user_id=None):
+        state["checks"].append((key, platform, user_id))
+        return state["on"]
+
+    monkeypatch.setattr(social_module.feature_flags, "is_enabled", is_enabled)
+    return state
+
+
 @pytest.fixture
 def provider(monkeypatch):
     fake = FakeProvider()
@@ -313,8 +396,9 @@ def service(provider, tmp_path):
     clip_path = tmp_path / "clip.mp4"
     clip_path.write_bytes(b"video")
 
-    svc = SocialService(db=None, config=config, queue_adapter=FakeQueue())
+    svc = SocialService(db=AsyncMock(), config=config, queue_adapter=FakeQueue())
     svc.repo = FakeRepo()
+    svc.youtube_data = FakeYouTubeData()
     svc.clip_repo = FakeClipRepo(
         {
             "clip-1": {
@@ -740,6 +824,27 @@ async def test_publish_post_marks_published_with_fallback_url(service, provider)
     assert access_token == "access"
     assert request.public_media_url == f"https://app.example/api/social/media/{post['media_token']}"
     assert request.hashtags == ["x"]
+
+
+@pytest.mark.asyncio
+async def test_publish_post_sends_a_product_event_without_post_text(service, provider, monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        social_module, "capture_event", lambda event, user_id, props: events.append((event, user_id, props))
+    )
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="secret title", caption="secret caption", hashtags=["x"], privacy_level="public",
+        scheduled_for=None,
+    )
+    await service.publish_post(post["id"])
+
+    assert events == [(
+        "social_post_published",
+        "user-1",
+        {"post_id": post["id"], "provider": "youtube", "scheduled": False, "attempts": 1},
+    )]
 
 
 @pytest.mark.asyncio
@@ -1457,6 +1562,7 @@ async def test_tiktok_options_are_account_specific_and_reject_unowned_accounts(s
     account = await _connect(service)
     service.repo.accounts[account['id']]['provider'] = 'tiktok'
     provider.name = 'tiktok'
+    provider.audited = True
     provider.supported_privacy_levels = ('public', 'private')
     calls = []
     def creator_info(token):
@@ -1466,8 +1572,9 @@ async def test_tiktok_options_are_account_specific_and_reject_unowned_accounts(s
     with pytest.raises(SocialNotFound):
         await service.publishing_options('other-user', account['id'])
     assert calls == []
+    provider.audited = True
     result = await service.publishing_options('user-1', account['id'])
-    assert result == {'privacy_levels': ['private'], 'requires_privacy_selection': True}
+    assert result == {'privacy_levels': ['private'], 'requires_privacy_selection': True, 'requires_private_account': False}
     assert len(calls) == 1
     service.repo.accounts[account['id']]['revoked_at'] = datetime.now(timezone.utc)
     with pytest.raises(SocialNotFound):
@@ -1475,10 +1582,25 @@ async def test_tiktok_options_are_account_specific_and_reject_unowned_accounts(s
     assert len(calls) == 1
 
 
+async def test_unaudited_tiktok_offers_only_private_and_flags_the_account_requirement(service, provider):
+    account = await _connect(service)
+    service.repo.accounts[account['id']]['provider'] = 'tiktok'
+    provider.name = 'tiktok'
+    provider.audited = False
+    provider.supported_privacy_levels = ('public', 'private')
+    provider.query_creator_info = lambda token: {'privacy_level_options': ['PUBLIC_TO_EVERYONE', 'SELF_ONLY']}
+    result = await service.publishing_options('user-1', account['id'])
+    assert result == {'privacy_levels': ['private'], 'requires_privacy_selection': True, 'requires_private_account': True}
+    with pytest.raises(SocialValidationError, match='does not currently allow'):
+        await service.create_post('user-1', task_id='task-1', clip_id='clip-1', social_account_id=account['id'], title=None, caption=None, hashtags=[], privacy_level='public', scheduled_for=None)
+    assert service.repo.posts == {}
+
+
 async def test_tiktok_public_is_rejected_before_post_or_job_is_created(service, provider):
     account = await _connect(service)
     service.repo.accounts[account['id']]['provider'] = 'tiktok'
     provider.name = 'tiktok'
+    provider.audited = True
     provider.supported_privacy_levels = ('public', 'private')
     provider.query_creator_info = lambda token: {'privacy_level_options': ['SELF_ONLY']}
     with pytest.raises(SocialValidationError, match='does not currently allow'):
@@ -1487,12 +1609,36 @@ async def test_tiktok_public_is_rejected_before_post_or_job_is_created(service, 
     assert service.queue_adapter.jobs == []
 
 
+@pytest.mark.parametrize("audited,allowed,expected", [
+    (True, ["PUBLIC_TO_EVERYONE", "SELF_ONLY"], "public"),
+    (True, ["SELF_ONLY"], "private"),
+    (False, ["PUBLIC_TO_EVERYONE", "SELF_ONLY"], "private"),
+])
+async def test_tiktok_omitted_privacy_uses_a_supported_default(service, monkeypatch, audited, allowed, expected):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["provider"] = "tiktok"
+    service.config.tiktok_app_audited = audited
+    service.config.tiktok_client_key = "test-key"
+    service.config.tiktok_client_secret = "test-secret"
+    tiktok = TikTokProvider(service.config)
+    monkeypatch.setattr(social_module, "get_provider", lambda name, config=None: tiktok)
+    monkeypatch.setattr(tiktok, "query_creator_info", lambda token: {"privacy_level_options": allowed})
+
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title=None, caption=None, hashtags=[], privacy_level=None, scheduled_for=None,
+    )
+
+    assert post["privacy_level"] == expected
+
+
 async def test_tiktok_retry_does_not_queue_a_visibility_the_account_no_longer_allows(service, provider):
     account = await _connect(service)
     post = await service.create_post('user-1', task_id='task-1', clip_id='clip-1', social_account_id=account['id'], title=None, caption=None, hashtags=[], privacy_level='public', scheduled_for=None)
     service.repo.posts[post['id']].update(provider='tiktok', status='failed')
     service.repo.accounts[account['id']]['provider'] = 'tiktok'
     provider.name = 'tiktok'
+    provider.audited = True
     provider.supported_privacy_levels = ('public', 'private')
     provider.query_creator_info = lambda token: {'privacy_level_options': ['SELF_ONLY']}
     before_jobs = list(service.queue_adapter.jobs)
@@ -1500,3 +1646,341 @@ async def test_tiktok_retry_does_not_queue_a_visibility_the_account_no_longer_al
         await service.retry_post('user-1', post['id'])
     assert service.repo.posts[post['id']]['status'] == 'failed'
     assert service.queue_adapter.jobs == before_jobs
+
+
+# ----------------------------------------------------------------------
+# TikTok paused by the tiktok_publishing feature flag
+# ----------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_paused_tiktok_blocks_connecting_options_and_publishing(service, tiktok_flag):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["provider"] = "tiktok"
+    tiktok_flag["on"] = False
+    paused = social_module.TIKTOK_PAUSED_MESSAGE
+    with pytest.raises(social_module.SocialProviderUnavailable, match="paused"):
+        await service.start_connection("user-1", "tiktok")
+    with pytest.raises(social_module.SocialProviderUnavailable, match="paused"):
+        await service.complete_connection("user-1", "tiktok", code="good-code", state="old")
+    with pytest.raises(social_module.SocialProviderUnavailable, match="paused"):
+        await service.publishing_options("user-1", account["id"])
+    jobs_before = len(service.queue_adapter.jobs)
+    with pytest.raises(social_module.SocialProviderUnavailable) as exc:
+        await service.create_post("user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+                                  title=None, caption=None, hashtags=None, privacy_level="private", scheduled_for=None)
+    assert str(exc.value) == paused
+    assert len(service.queue_adapter.jobs) == jobs_before
+    assert service.repo.states == {}
+
+
+@pytest.mark.asyncio
+async def test_pause_only_affects_tiktok(service, tiktok_flag):
+    tiktok_flag["on"] = False
+    assert await service.provider_paused("tiktok", "user-1") is True
+    assert await service.provider_paused("youtube", "user-1") is False
+    assert (await _connect(service))["provider"] == "youtube"
+    assert all(key == "tiktok_publishing" for key, _, _ in tiktok_flag["checks"])
+
+
+@pytest.mark.asyncio
+async def test_pause_is_checked_for_the_callers_platform(service, tiktok_flag):
+    service.platform = "ios"
+    await service.provider_paused("tiktok", "user-1")
+    assert tiktok_flag["checks"][-1] == ("tiktok_publishing", "ios", "user-1")
+
+
+@pytest.mark.asyncio
+async def test_queued_tiktok_post_fails_readably_while_paused(service, tiktok_flag):
+    account = await _connect(service)
+    post = await service.create_post("user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+                                     title=None, caption=None, hashtags=None, privacy_level="private", scheduled_for=None)
+    service.repo.posts[post["id"]]["provider"] = "tiktok"
+    service.repo.accounts[account["id"]]["provider"] = "tiktok"
+    tiktok_flag["on"] = False
+    result = await service.publish_post(post["id"])
+    assert result["status"] == "failed"
+    assert result["error_message"] == social_module.TIKTOK_PAUSED_MESSAGE
+    # The worker has no platform: it asked about both before refusing.
+    assert {platform for _, platform, _ in tiktok_flag["checks"][-2:]} == {"web", "ios"}
+
+
+@pytest.mark.asyncio
+async def test_instagram_flag_gates_connecting_options_and_publishing_without_paused_state(service, tiktok_flag):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["provider"] = "instagram"
+    tiktok_flag["on"] = False
+    unavailable = social_module.INSTAGRAM_UNAVAILABLE_MESSAGE
+
+    assert await service.provider_paused("instagram", "user-1") is False
+    assert await service.provider_flag_enabled("instagram", "user-1") is False
+    assert tiktok_flag["checks"][-1] == ("instagram_publishing", "web", "user-1")
+
+    with pytest.raises(social_module.SocialProviderUnavailable) as exc:
+        await service.start_connection("user-1", "instagram")
+    assert str(exc.value) == unavailable
+    with pytest.raises(social_module.SocialProviderUnavailable) as exc:
+        await service.complete_connection("user-1", "instagram", code="good-code", state="old")
+    assert str(exc.value) == unavailable
+    with pytest.raises(social_module.SocialProviderUnavailable) as exc:
+        await service.publishing_options("user-1", account["id"])
+    assert str(exc.value) == unavailable
+
+    jobs_before = len(service.queue_adapter.jobs)
+    with pytest.raises(social_module.SocialProviderUnavailable) as exc:
+        await service.create_post(
+            "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+            title=None, caption=None, hashtags=None, privacy_level="public", scheduled_for=None,
+        )
+    assert str(exc.value) == unavailable
+    assert len(service.queue_adapter.jobs) == jobs_before
+
+    # Queued post created while flag was on fails cleanly if the flag is turned off before publish.
+    tiktok_flag["on"] = True
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title=None, caption=None, hashtags=None, privacy_level="public", scheduled_for=None,
+    )
+    service.repo.posts[post["id"]]["provider"] = "instagram"
+    tiktok_flag["on"] = False
+    result = await service.publish_post(post["id"])
+    assert result["status"] == "failed"
+    assert result["error_message"] == unavailable
+    assert {platform for _, platform, _ in tiktok_flag["checks"][-2:]} == {"web", "ios"}
+
+
+# ----------------------------------------------------------------------
+# Publish email notifications
+# ----------------------------------------------------------------------
+def _stub_publish_email(monkeypatch, *, configured=True, error=None):
+    sent = []
+
+    class FakePublishEmailService:
+        def __init__(self, config):
+            self.config = config
+
+        @property
+        def is_configured(self):
+            return configured
+
+        async def send_clip_published_email(self, **kwargs):
+            if error is not None:
+                raise error
+            sent.append(kwargs)
+            return {"MessageId": f"msg-{len(sent)}"}
+
+    monkeypatch.setattr(
+        social_module, "SocialPublishEmailService", FakePublishEmailService
+    )
+    return sent
+
+
+@pytest.mark.asyncio
+async def test_publish_post_sends_notification_email_when_enabled(service, provider, monkeypatch):
+    sent = _stub_publish_email(monkeypatch)
+    service.repo.users["user-1"]["notify_on_publish"] = True
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="My Clip", caption="c", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+
+    published = await service.publish_post(post["id"])
+
+    assert published["status"] == "published"
+    assert len(sent) == 1
+    assert sent[0]["recipient"].email == "creator@example.com"
+    assert sent[0]["provider"] == "youtube"
+    assert sent[0]["title"] == "My Clip"
+    assert sent[0]["external_url"] == "https://www.youtube.com/shorts/ext-1"
+    assert sent[0]["task_id"] == "task-1"
+    assert service.repo.posts[post["id"]]["publish_notification_sent_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_resolve_pending_post_sends_notification_email_once_published(
+    service, provider, monkeypatch
+):
+    sent = _stub_publish_email(monkeypatch)
+    service.repo.users["user-1"]["notify_on_publish"] = True
+    provider.publish_result = PublishResult(
+        external_post_id=None, external_url=None, pending_handle="handle-1"
+    )
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="Async Clip", caption="c", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+
+    pending = await service.publish_post(post["id"])
+    assert pending["status"] == "publishing"
+    assert sent == []
+
+    provider.resolve_pending = lambda token, handle: PublishResult(
+        external_post_id="vid-9", external_url="https://www.youtube.com/shorts/vid-9"
+    )
+    resolved = await service.publish_post(post["id"])
+
+    assert resolved["status"] == "published"
+    assert len(sent) == 1
+    assert sent[0]["title"] == "Async Clip"
+    assert sent[0]["external_url"] == "https://www.youtube.com/shorts/vid-9"
+
+
+@pytest.mark.asyncio
+async def test_publish_post_skips_notification_email_when_disabled(service, provider, monkeypatch):
+    sent = _stub_publish_email(monkeypatch)
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="Silent Clip", caption="c", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+
+    published = await service.publish_post(post["id"])
+
+    assert published["status"] == "published"
+    assert sent == []
+    assert service.repo.posts[post["id"]]["publish_notification_sent_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_publish_post_skips_duplicate_notification_when_already_sent(
+    service, provider, monkeypatch
+):
+    sent = _stub_publish_email(monkeypatch)
+    service.repo.users["user-1"]["notify_on_publish"] = True
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="Already Notified", caption="c", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+    service.repo.posts[post["id"]]["publish_notification_sent_at"] = datetime.now(timezone.utc).isoformat()
+
+    published = await service.publish_post(post["id"])
+
+    assert published["status"] == "published"
+    assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_publish_post_ignores_notification_email_failure(service, provider, monkeypatch):
+    _stub_publish_email(monkeypatch, error=RuntimeError("SES down"))
+    service.repo.users["user-1"]["notify_on_publish"] = True
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="Resilient Clip", caption="c", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+
+    published = await service.publish_post(post["id"])
+
+    assert published["status"] == "published"
+    assert service.repo.posts[post["id"]]["publish_notification_sent_at"] is None
+
+
+# ----------------------------------------------------------------------
+# YouTube API data retention
+# ----------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_disconnecting_youtube_deletes_its_api_data(service, provider):
+    account = await _connect(service)
+    assert await service.disconnect("user-1", account["id"]) is True
+    assert provider.revoked  # the grant is revoked at Google too
+    assert service.youtube_data.purged_accounts == [account["id"]]
+    # A second disconnect finds nothing to do.
+    assert await service.disconnect("user-1", account["id"]) is False
+    assert service.youtube_data.purged_accounts == [account["id"]]
+
+
+@pytest.mark.asyncio
+async def test_failed_purge_never_blocks_a_disconnect(service, provider, caplog):
+    account = await _connect(service)
+
+    async def broken(db, account_id):
+        raise RuntimeError("database went away")
+
+    service.youtube_data.purge_account = broken
+    assert await service.disconnect("user-1", account["id"]) is True
+    assert "Could not delete YouTube data" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_revoked_grant_disconnects_and_deletes_the_data(service, provider):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["token_expires_at"] = (
+        datetime.now(timezone.utc) - timedelta(minutes=1)
+    ).isoformat()
+
+    def revoked(refresh_token):
+        raise SocialProviderError(
+            "YouTube token refresh failed: invalid_grant: Token has been expired or revoked.",
+            reauth=True,
+            revoked=True,
+        )
+
+    provider.refresh_tokens = revoked
+    stored = await service.repo.get_account_with_tokens(None, account["id"])
+    with pytest.raises(SocialProviderError) as exc:
+        await service._get_valid_access_token(stored)
+    assert exc.value.revoked is True
+    assert service.repo.accounts[account["id"]]["status"] == "revoked"
+    assert service.repo.accounts[account["id"]]["refresh_token_encrypted"] is None
+    assert service.youtube_data.purged_accounts == [account["id"]]
+    # Nothing is revoked at Google: the grant is already gone.
+    assert provider.revoked == []
+
+
+@pytest.mark.asyncio
+async def test_other_refresh_failures_only_flag_the_account(service, provider):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["token_expires_at"] = (
+        datetime.now(timezone.utc) - timedelta(minutes=1)
+    ).isoformat()
+
+    def misconfigured(refresh_token):
+        raise SocialProviderError("YouTube token refresh failed: invalid_client", reauth=True)
+
+    provider.refresh_tokens = misconfigured
+    stored = await service.repo.get_account_with_tokens(None, account["id"])
+    with pytest.raises(SocialProviderError):
+        await service._get_valid_access_token(stored)
+    assert service.repo.accounts[account["id"]]["status"] == "reauth_required"
+    assert service.youtube_data.purged_accounts == []
+
+
+@pytest.mark.asyncio
+async def test_deleted_youtube_video_loses_its_statistics(service, provider):
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="t", caption="c", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+    published = await service.publish_post(post["id"])
+
+    def gone(access_token, external_post_id, account_metadata):
+        raise SocialProviderError("Video not found on YouTube", gone=True)
+
+    provider.fetch_metrics = gone
+    with pytest.raises(SocialValidationError):
+        await service.refresh_post_metrics(published, user_id="user-1")
+    assert service.youtube_data.purged_posts == [post["id"]]
+    assert service.repo.accounts[account["id"]]["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_late_poll_cannot_overwrite_or_requeue_another_attempt(service, provider):
+    account = await _connect(service)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="t", caption="c", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+    provider.publish_result = PublishResult(None, None, pending_handle="accepted")
+    pending = await service.publish_post(post["id"])
+    await service.repo.update_post(service.db, post["id"], attempts=2, pending_handle="new")
+    provider.resolve_pending = lambda *_: PublishResult("stale", None)
+    result = await service.resolve_pending_post(pending)
+    assert result["status"] == "publishing" and result["pending_handle"] == "new"
+    service._enqueue_publish = AsyncMock()
+    result = await service._handle_publish_failure(
+        pending, account, 1, SocialProviderError("delayed", retryable=True)
+    )
+    assert result["status"] == "publishing" and result["attempts"] == 2
+    service._enqueue_publish.assert_not_awaited()

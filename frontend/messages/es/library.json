@@ -26,7 +26,19 @@
     "upload": "Subida",
     "clips": "{count, plural, one {# clip} other {# clips}}",
     "select": "Seleccionar {title}",
-    "deselect": "Quitar selección de {title}"
+    "deselect": "Quitar selección de {title}",
+    "workflow": {
+      "series": "Serie · {count, plural, one {# parte} other {# partes}}",
+      "topic": "Tema · {count, plural, one {# momento} other {# momentos}}",
+      "recap": "Resumen",
+      "trailer": "Tráiler"
+    },
+    "findingByWorkflow": {
+      "series": "Trazando la historia…",
+      "topic": "Buscando momentos sobre tu tema…",
+      "recap": "Eligiendo los puntos clave…",
+      "trailer": "Escribiendo el tráiler…"
+    }
   },
   "title": "Biblioteca",
   "summary": "{count, plural, one {# generación} other {# generaciones}} · pasa el cursor para previsualizar, selecciona para gestionar en lote",
@@ -53,6 +65,10 @@
   "signInBody": "Necesitas iniciar sesión para ver tus generaciones.",
   "signIn": "Iniciar sesión",
   "loadError": "No se pudieron cargar las tareas",
+  "loadMore": "Cargar más",
+  "loadingMore": "Cargando…",
+  "showing": "Mostrando {shown} de {total}",
+  "loadMoreError": "No se pudieron cargar más generaciones. Inténtalo de nuevo.",
   "refreshError": "La acción en lote terminó, pero no se pudo actualizar la lista.",
   "cancel": {
     "empty": "No hay generaciones activas en la selección para cancelar.",
@@ -62,13 +78,13 @@
     "action": "Cancelar",
     "tooltip": "Cancelar {count, plural, one {# generación activa} other {# generaciones activas}}"
   },
-  "resume": {
-    "empty": "No hay generaciones fallidas o canceladas en la selección para reanudar.",
-    "fallback": "No se pudo reanudar la generación",
-    "success": "{count, plural, one {# generación reanudada.} other {# generaciones reanudadas.}}",
-    "partial": "{success} reanudadas, {failed} fallaron. {error}",
-    "action": "Reanudar",
-    "tooltip": "Reanudar {count, plural, one {# generación fallida o cancelada} other {# generaciones fallidas o canceladas}}"
+  "retry": {
+    "empty": "No hay generaciones fallidas o canceladas seleccionadas para reintentar.",
+    "fallback": "No se pudo poner el reintento en cola",
+    "success": "{count, plural, one {# generación en cola para reintentar.} other {# generaciones en cola para reintentar.}}",
+    "partial": "{success} en cola para reintentar, {failed} fallidas. {error}",
+    "action": "Reintentar generación",
+    "tooltip": "Reintentar {count, plural, one {# generación fallida/cancelada} other {# generaciones fallidas/canceladas}}"
   },
   "delete": {
     "empty": "Selecciona al menos una generación para eliminar.",

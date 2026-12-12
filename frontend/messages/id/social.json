@@ -94,6 +94,8 @@
     "connectedNotice": "{label} terhubung.",
     "connectedAs": "{label} terhubung sebagai {account}.",
     "disconnectConfirm": "Putuskan {account}? Postingan terjadwal untuk akun itu akan dibatalkan.",
+    "disconnectConfirmYoutube": "Putuskan {account}? Postingan terjadwalnya akan dibatalkan, dan SupoClip menghapus data YouTube yang disimpannya untuk channel ini: nama dan gambar, tautan ke Shorts kamu, dan statistiknya. Video kamu di YouTube tidak terpengaruh.",
+    "channelUpdated": "Detail channel diperbarui {ago}",
     "disconnectError": "Gagal memutus akun",
     "connectHeading": "Hubungkan akun",
     "connect": "Hubungkan",
@@ -111,7 +113,9 @@
     "reconnect": "Hubungkan ulang",
     "disconnect": "Putuskan",
     "analytics": "Analitik",
-    "analyticsHint": "Penayangan, suka, dan komentar dari clip yang kamu publikasikan, menurut platform, hook, dan durasi."
+    "analyticsHint": "Penayangan, suka, dan komentar dari clip yang kamu publikasikan, menurut platform, hook, dan durasi.",
+    "tiktokPaused": "Publikasi ke TikTok dijeda sementara kami memperbaiki masalah dengan TikTok. Platform lainnya tetap berfungsi seperti biasa.",
+    "paused": "Dijeda"
   },
   "accounts": "Akun",
   "accountsHint": "Pilih satu atau beberapa akun. Judul, keterangan, dan tagar digunakan bersama.",
@@ -125,5 +129,8 @@
   "refreshPrivacy": "Perbarui opsi",
   "loadingPrivacy": "Memeriksa opsi publikasi TikTok…",
   "privacyLoadFailed": "Opsi publikasi tidak dapat dimuat. Perbarui dan coba lagi.",
-  "tiktokPublicUnavailable": "Visibilitas publik tidak tersedia untuk akun TikTok ini. Periksa pengaturan privasi di TikTok, lalu perbarui opsi."
+  "tiktokPublicUnavailable": "Visibilitas publik tidak tersedia untuk akun TikTok ini. Periksa pengaturan privasi di TikTok, lalu perbarui opsi.",
+  "tiktokPrivateAccountRequired": "TikTok belum menyetujui aplikasi SupoClip, jadi hanya menerima postingan privat dari akun privat. Sebelum memublikasikan, aktifkan Pengaturan dan privasi → Privasi → Akun privat di TikTok.",
+  "tiktokPaused": "Publikasi ke TikTok dijeda sementara kami memperbaiki masalah dengan TikTok. Platform lainnya tetap berfungsi seperti biasa.",
+  "unappliedEditsWarning": "Klip ini memiliki perubahan editor yang belum disimpan ke klip. <link>Simpan klip di editor</link> terlebih dahulu untuk memublikasikan editan Anda."
 }

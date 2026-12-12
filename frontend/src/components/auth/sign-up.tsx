@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { signUp } from "../../lib/auth-client";
+import { trackEvent } from "@/lib/analytics";
 import { attributionMetadata, getAnonymousAttribution } from "@/lib/attribution";
 import { postAuthPath } from "@/lib/auth-redirect";
 import { track } from "@/lib/datafast";
@@ -17,6 +18,14 @@ export function SignUp() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [ok, setOk] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
+
+  useEffect(() => {
+    const invitedEmail = new URLSearchParams(window.location.search).get("email")?.trim();
+    if (invitedEmail) {
+      setEmail((current) => current || invitedEmail);
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -24,14 +33,17 @@ export function SignUp() {
     setMessage("");
     setOk(false);
 
+    const next = postAuthPath(window.location.search);
     const response = await signUp.email({
       email,
       password,
       name,
+      // Where the verification link lands, signed in, when the server requires one.
+      callbackURL: next,
     });
 
     if (response.error) {
-      setMessage(response.error.message || t("signUp.failed"));
+      setMessage(response.error.message || t(response.error.status >= 500 ? "signUp.serverError" : "signUp.failed"));
       setLoading(false);
       return;
     }
@@ -40,15 +52,31 @@ export function SignUp() {
       auth_method: "email",
       ...attributionMetadata(getAnonymousAttribution()),
     });
-    setOk(true);
-    setMessage(t("signUp.success"));
+    trackEvent("signup_completed", { method: "email" });
     setLoading(false);
 
-    // Automatically sign in after successful sign up
+    // No session means this server wants the address verified first.
+    if (!response.data?.token) {
+      setSentTo(email);
+      return;
+    }
+
+    setOk(true);
+    setMessage(t("signUp.success"));
     setTimeout(() => {
-      window.location.href = postAuthPath(window.location.search);
+      window.location.href = next;
     }, 1000);
   };
+
+  if (sentTo) {
+    return (
+      <div className="w-full">
+        <h1 className="font-display text-3xl font-bold tracking-tight">{t("signUp.verifyTitle")}</h1>
+        <p className="mt-2 text-sm text-muted-foreground">{t("signUp.verifyBody", { email: sentTo })}</p>
+        <p className="mt-4 text-sm text-muted-foreground">{t("signUp.verifyHint")}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full">

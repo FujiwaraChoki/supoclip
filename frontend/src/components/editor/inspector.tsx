@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import {
   AlignCenter,
@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
   Volume2,
 } from "lucide-react";
@@ -38,6 +39,7 @@ import {
   captionKey,
   captionTransform,
   clamp,
+  outputSize,
   replaceWords,
   setCaptionVisualSize,
   textTransform,
@@ -47,10 +49,16 @@ import {
   type CaptionTransform,
   type EditorState,
 } from "@/lib/editor/document";
+import { fxCaptionRowShift } from "@/lib/editor/render";
+import { isFxTemplate } from "@/lib/fx/core/types";
+import { offeredFxTemplates } from "@/lib/fx/edit-style-request";
 import { cn } from "@/lib/utils";
+import { useEditStylesInfo } from "@/components/edit-intensity";
 import { editorMessage, Field, Panel, Range, Section } from "./studio-ui";
 import { BRollPanel } from "./broll-panel";
-export type InspectorTab = "captions" | "framing" | "broll" | "audio" | "effects";
+import { CaptionTemplatePicker } from "./caption-template-picker";
+import { FxLookControls, FxPanel, useFxEditor } from "./fx-panel";
+export type InspectorTab = "captions" | "framing" | "broll" | "audio" | "effects" | "edits";
 
 const TABS = [
   ["captions", Captions],
@@ -58,6 +66,7 @@ const TABS = [
   ["broll", Clapperboard],
   ["audio", Volume2],
   ["effects", Palette],
+  ["edits", Sparkles],
 ] as const;
 
 function ColorField({
@@ -113,11 +122,21 @@ function SwitchRow({
 interface Props {
   doc: EditDocument;
   asset: EditorState;
+  /** Controlled tab (the studio tour opens "edits" through it). */
   tab: InspectorTab;
-  setTab: (tab: InspectorTab) => void;
+  onTabChange?: (tab: InspectorTab) => void;
+  /** @deprecated Use `onTabChange`. */
+  setTab?: (tab: InspectorTab) => void;
+  /** Stored id of the dynamic-edit cue selected on the timeline; the Edits tab shows its editor. */
+  fxCueId?: string | null;
+  selectFxCue?: (id: string | null) => void;
+  /** Called when a face analysis finished, so the session's face track can be reloaded. */
+  onFxAnalysisReady?: () => void;
+  /** Flush pending draft edits to the server (e.g. before starting face analysis). */
+  save?: () => Promise<void>;
   time: number;
   editTime: number;
-  seek: (value: number) => void;
+  seek: (value: number, end?: number) => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   applyAll: (style: CaptionStyle) => Promise<void>;
   endpoint: string;
@@ -128,7 +147,12 @@ export function Inspector({
   doc,
   asset,
   tab,
+  onTabChange,
   setTab,
+  fxCueId,
+  selectFxCue,
+  onFxAnalysisReady,
+  save,
   time,
   editTime,
   seek,
@@ -139,10 +163,35 @@ export function Inspector({
   selectBroll,
 }: Props) {
   const t = useTranslations("editor");
+  const changeTab = onTabChange ?? setTab;
+  const editStyles = useEditStylesInfo();
+  const fxEditor = useFxEditor({ endpoint, doc, update, save });
+  // Dynamic edits show for users who may turn them on, and on any draft that already has them.
+  const fxAvailable = editStyles?.enabled === true || !!doc.fx || isFxTemplate(doc.captions.template);
+  const tabs = TABS.filter(([id]) => id !== "edits" || fxAvailable);
+  const shownTab: InspectorTab = tab === "edits" && !fxAvailable ? "captions" : tab;
+  // Selecting an edit on the timeline brings its editor into view.
+  useEffect(() => {
+    if (fxCueId && fxAvailable && tab !== "edits") changeTab?.("edits");
+    // Only a new selection moves the tab; switching tabs afterwards is the user's choice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fxCueId]);
+  const changeTemplate = (template: string) => {
+    const change = (d: EditDocument): EditDocument => ({ ...d, captions: { ...d.captions, template } });
+    // Animated templates draw their accents from the edit plan: resolve whenever one is involved,
+    // preserving any pending needsPlan style instead of resetting it to storedStyle(doc).
+    if (isFxTemplate(template) || isFxTemplate(doc.captions.template) || doc.fx)
+      void fxEditor.apply(fxEditor.style, change, { keepChangeOnNeedsPlan: true });
+    else update(change);
+  };
   const activeCaption = captionAt(doc, editTime);
   const captionId = activeCaption ? captionKey(doc, activeCaption) : undefined;
   const placement: CaptionTransform = activeCaption ? captionTransform(doc, activeCaption) : textTransform(doc, "captions");
   const captionSize = (placement.size ?? doc.captions.size) * placement.scale;
+  // A caption on a per-shot row (interview clips) shows where it is drawn until it gets its own position.
+  const outSize = outputSize(doc, asset.width, asset.height);
+  const rowShift = activeCaption && captionId && !doc.captionTransforms?.[captionId]
+    ? fxCaptionRowShift(doc, outSize.width, outSize.height, editTime, asset.captionLooks) : 0;
   const scriptWords = useRef(doc.words);
   const [script, setScript] = useState<string | null>(null),
     [applying, setApplying] = useState(false);
@@ -154,26 +203,44 @@ export function Inspector({
       className="flex flex-col lg:h-full lg:min-h-0"
     >
       <Tabs
-        value={tab}
-        onValueChange={(value) => setTab(value as InspectorTab)}
+        value={shownTab}
+        onValueChange={(value) => changeTab?.(value as InspectorTab)}
         className="gap-0 lg:min-h-0 lg:flex-1"
       >
         <div className="p-2">
-          <TabsList className="grid w-full grid-cols-5 rounded-xl bg-stone-100 p-1 group-data-[orientation=horizontal]/tabs:h-auto dark:bg-stone-900">
-            {TABS.map(([id, Icon]) => (
-              <TabsTrigger
-                key={id}
-                value={id}
-                className="h-auto flex-col gap-1 rounded-lg py-1.5 text-[11px] text-muted-foreground data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
-              >
-                <Icon />
-                {t(`tabs.${id}`)}
-              </TabsTrigger>
-            ))}
+          <TabsList className={cn("grid w-full rounded-xl bg-stone-100 p-1 group-data-[orientation=horizontal]/tabs:h-auto dark:bg-stone-900", tabs.length === 6 ? "grid-cols-6" : "grid-cols-5")}>
+            {tabs.map(([id, Icon]) => {
+              const trigger = {
+                value: id,
+                className: "h-auto min-w-0 flex-col gap-1 rounded-lg px-0.5 py-1.5 text-[11px] text-muted-foreground data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_2px_rgb(0_0_0/0.08)]",
+                children: <><Icon />{t(`tabs.${id}`)}</>,
+              };
+              // The studio tour opens the Edits tab and points at its trigger.
+              return id === "edits"
+                ? <TabsTrigger key={id} data-tour="studio-edits-tab" {...trigger} />
+                : <TabsTrigger key={id} {...trigger} />;
+            })}
           </TabsList>
         </div>
         <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
           <TabsContent value="captions" className="space-y-6 p-4">
+            {fxAvailable && (
+              <Section
+                title={t("captionTemplates.title")}
+                description={t("captionTemplates.description")}
+              >
+                <CaptionTemplatePicker
+                  value={doc.captions.template}
+                  looks={asset.captionLooks}
+                  offered={offeredFxTemplates(editStyles)}
+                  onChange={changeTemplate}
+                  disabled={fxEditor.busy === "plan"}
+                />
+                {fxEditor.error && shownTab === "captions" && (
+                  <p className="text-xs text-destructive" role="alert">{fxEditor.error}</p>
+                )}
+              </Section>
+            )}
             <Section
               title={t("captions.styleTitle")}
               description={t("captions.styleDescription")}
@@ -253,7 +320,7 @@ export function Inspector({
               />
               <Range
                 label={t("captions.position")}
-                value={(doc.captions.y + placement.y) * 100}
+                value={(doc.captions.y + placement.y + rowShift) * 100}
                 min={0}
                 max={100}
                 unit="%"
@@ -321,10 +388,15 @@ export function Inspector({
                   size="sm"
                   variant="outline"
                   onClick={() => {
+                    const effectiveStyle: CaptionStyle = {
+                      ...doc.captions,
+                      size: clamp(Math.round(captionSize), 20, 132),
+                      y: clamp(Number((doc.captions.y + placement.y + rowShift).toFixed(4)), 0.1, 0.9),
+                    };
                     try {
                       localStorage.setItem(
                         "supoclip-caption-style",
-                        JSON.stringify(doc.captions),
+                        JSON.stringify(effectiveStyle),
                       );
                       toast.success(t("captions.saved"));
                     } catch {
@@ -340,12 +412,37 @@ export function Inspector({
                   variant="outline"
                   onClick={() => {
                     try {
-                      const style = JSON.parse(
+                      const raw = JSON.parse(
                         localStorage.getItem("supoclip-caption-style") ||
                           "null",
                       );
-                      if (style?.font && style?.size) caption(style);
-                      else toast.info(t("captions.saveFirst"));
+                      if (!raw?.font || !raw?.size) {
+                        toast.info(t("captions.saveFirst"));
+                        return;
+                      }
+                      const nextStyle: CaptionStyle = {
+                        ...doc.captions,
+                        ...raw,
+                        template:
+                          isFxTemplate(raw.template) && !fxAvailable
+                            ? doc.captions.template
+                            : (raw.template ?? doc.captions.template),
+                      };
+                      const applyStyle = (d: EditDocument): EditDocument => {
+                        const nextTextTransforms = d.textTransforms ? { ...d.textTransforms } : undefined;
+                        if (nextTextTransforms) delete nextTextTransforms.captions;
+                        return {
+                          ...d,
+                          captions: nextStyle,
+                          ...(nextTextTransforms ? { textTransforms: nextTextTransforms } : {}),
+                          ...(d.captionTransforms ? { captionTransforms: {} } : {}),
+                        };
+                      };
+                      if (isFxTemplate(nextStyle.template) || isFxTemplate(doc.captions.template) || doc.fx) {
+                        void fxEditor.apply(fxEditor.style, applyStyle, { keepChangeOnNeedsPlan: true });
+                      } else {
+                        update(applyStyle, "caption-style");
+                      }
                     } catch {
                       toast.error(t("captions.loadFailed"));
                     }
@@ -360,8 +457,13 @@ export function Inspector({
                   disabled={applying}
                   onClick={async () => {
                     setApplying(true);
+                    const effectiveStyle: CaptionStyle = {
+                      ...doc.captions,
+                      size: clamp(Math.round(captionSize), 20, 132),
+                      y: clamp(Number((doc.captions.y + placement.y + rowShift).toFixed(4)), 0.1, 0.9),
+                    };
                     try {
-                      await applyAll(doc.captions);
+                      await applyAll(effectiveStyle);
                     } finally {
                       setApplying(false);
                     }
@@ -420,25 +522,29 @@ export function Inspector({
                     className="min-h-24 bg-background text-sm"
                     aria-label={t("captions.scriptAria")}
                     value={script}
-                    onChange={(e) => {
-                      const text = e.target.value;
-                      setScript(text);
-                      try {
-                        update(
-                          (d) => ({
-                            ...d,
-                            words: replaceWords(
-                              scriptWords.current,
-                              text,
-                              asset.duration,
-                            ),
-                          }),
-                          "script",
-                        );
-                      } catch (error) {
-                        toast.error(editorMessage(t, (error as Error).message));
-                      }
-                    }}
+                      onChange={(e) => {
+                        const text = e.target.value;
+                        setScript(text);
+                        try {
+                          update(
+                            (d) => {
+                              // Re-anchor against current words when external edits changed them
+                              // (e.g., highlight toggles, timing tweaks, or word deletions).
+                              const baseWords = d.words.length === scriptWords.current.length &&
+                                d.words.every((w, i) => w.id === scriptWords.current[i].id)
+                                ? d.words.map((w, i) => ({ ...scriptWords.current[i], highlight: w.highlight, start: w.start, end: w.end }))
+                                : d.words;
+                              return {
+                                ...d,
+                                words: replaceWords(baseWords, text, asset.duration),
+                              };
+                            },
+                            "script",
+                          );
+                        } catch (error) {
+                          toast.error(editorMessage(t, (error as Error).message));
+                        }
+                      }}
                   />
                   <div className="flex items-center justify-between gap-3">
                     <p className="text-xs text-muted-foreground">
@@ -448,14 +554,18 @@ export function Inspector({
                       size="sm"
                       onClick={() => {
                         try {
-                          update((d) => ({
-                            ...d,
-                            words: replaceWords(
-                              scriptWords.current,
-                              script,
-                              asset.duration,
-                            ),
-                          }));
+                          const currentText = doc.words.map((w) => w.text).join(" ").trim().replace(/\s+/g, " ");
+                          const targetText = script.trim().replace(/\s+/g, " ");
+                          if (currentText !== targetText) {
+                            update((d) => ({
+                              ...d,
+                              words: replaceWords(
+                                d.words,
+                                script,
+                                asset.duration,
+                              ),
+                            }));
+                          }
                           setScript(null);
                         } catch (e) {
                           toast.error(editorMessage(t, (e as Error).message));
@@ -483,7 +593,8 @@ export function Inspector({
                         variant="ghost"
                         aria-label={t("captions.seekWord", { n: i + 1 })}
                         title={t("captions.seekWordTitle")}
-                        onClick={() => seek(word.start)}
+                        disabled={!doc.segments.some(s => s.start < word.end && word.start < s.end)}
+                        onClick={() => seek(word.start, word.end)}
                         className="size-7 text-muted-foreground"
                       >
                         <Play className="size-3" />
@@ -553,10 +664,13 @@ export function Inspector({
                           className="w-14 [appearance:textfield] rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                           type="number"
                           min={0}
-                          max={word.end - 0.01}
+                          max={Math.max(0, word.end - 0.01)}
                           step="0.01"
                           value={Number(word.start.toFixed(2))}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            if (e.target.value === "") return;
+                            const value = Number(e.target.value);
+                            if (!Number.isFinite(value)) return;
                             update(
                               (d) => ({
                                 ...d,
@@ -565,17 +679,27 @@ export function Inspector({
                                     ? {
                                         ...w,
                                         start: clamp(
-                                          Number(e.target.value),
+                                          value,
                                           0,
-                                          w.end - 0.01,
+                                          Math.max(0, w.end - 0.01),
                                         ),
                                       }
                                     : w,
                                 ),
                               }),
                               `timing-${word.id}`,
-                            )
-                          }
+                            );
+                          }}
+                          onBlur={() => {
+                            update(
+                              (d) => {
+                                const sorted = [...d.words].sort((a, b) => a.start - b.start);
+                                const changed = sorted.some((w, idx) => w.id !== d.words[idx]?.id);
+                                return changed ? { ...d, words: sorted } : d;
+                              },
+                              `timing-${word.id}`,
+                            );
+                          }}
                         />
                         <span aria-hidden>→</span>
                         <input
@@ -586,7 +710,10 @@ export function Inspector({
                           max={asset.duration}
                           step="0.01"
                           value={Number(word.end.toFixed(2))}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            if (e.target.value === "") return;
+                            const value = Number(e.target.value);
+                            if (!Number.isFinite(value)) return;
                             update(
                               (d) => ({
                                 ...d,
@@ -595,8 +722,8 @@ export function Inspector({
                                     ? {
                                         ...w,
                                         end: clamp(
-                                          Number(e.target.value),
-                                          w.start + 0.01,
+                                          value,
+                                          Math.min(asset.duration, w.start + 0.01),
                                           asset.duration,
                                         ),
                                       }
@@ -604,8 +731,8 @@ export function Inspector({
                                 ),
                               }),
                               `timing-${word.id}`,
-                            )
-                          }
+                            );
+                          }}
                         />
                       </div>
                     </li>
@@ -864,7 +991,25 @@ export function Inspector({
                 />
               ))}
             </Section>
+            {fxAvailable && (
+              <FxLookControls doc={doc} update={update} editor={fxEditor} grades={editStyles?.enabled ? editStyles.grades : undefined} showError />
+            )}
           </TabsContent>
+          {fxAvailable && (
+            <TabsContent value="edits" className="p-4">
+              <FxPanel
+                doc={doc}
+                asset={asset}
+                update={update}
+                seek={seek}
+                editor={fxEditor}
+                info={editStyles}
+                cueId={fxCueId}
+                selectCue={selectFxCue}
+                onAnalysisReady={onFxAnalysisReady}
+              />
+            </TabsContent>
+          )}
         </div>
       </Tabs>
     </Panel>

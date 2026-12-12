@@ -77,18 +77,26 @@
   "broll": "B-roll",
   "brollHint": "Adiciona imagens de banco do Pexels quando quem fala cita algo que dá para mostrar",
   "cleanup": "Limpeza",
+  "composerSettings": {
+    "chip": "Configurações",
+    "tour": "Fazer o tour",
+    "limits": "Limites de envio e detalhes",
+    "reset": "Redefinir todas as configurações",
+    "on": "Ativado",
+    "off": "Desativado"
+  },
   "cleanupTitle": "Limpeza do clipe",
   "cleanupBody": "Encurta os silêncios e corta sons de preenchimento na renderização.",
+  "cleanupMore": "Mais opções",
   "shortenPauses": "Encurtar pausas longas",
   "shortenPausesHint": "Corta silêncios maiores que isso até sobrar uma respiração curta",
   "pauseThreshold": "Limite da pausa (ms)",
-  "milliseconds": "milissegundos",
   "removeFillers": "Remover palavras de preenchimento",
   "removeFillersHint": "“um”, “uh”, “erm” e sons parecidos",
   "extraWords": "Palavras ou frases extras para cortar",
   "extraWordsPlaceholder": "basicamente, literalmente, sendo sincero",
   "generate": "Gerar clipes",
-  "limitNote": "{plan}: vídeos do YouTube de até {minutes} minutos. Cada vídeo usa sua duração em minutos, verificada antes de começar.",
+  "limitNote": "{plan}: vídeos de até {minutes} minutos cada, por link ou upload. Cada vídeo usa sua duração em minutos, verificada antes de começar.",
   "uploadLimits": "Envios de até {size}. Vídeos acima de 1080p ou 60 fps são reduzidos automaticamente, mantendo a proporção.",
   "completionEmails": "Os e-mails de conclusão seguem sua preferência em <settings>Configurações</settings>.",
   "recent": "Recentes",
@@ -106,9 +114,15 @@
   "nudge": {
     "refreshesOn": "Renova em {date}.",
     "refreshesNext": "Renova no próximo mês.",
-    "startTitle": "Escolha um plano para começar a recortar",
-    "startDescription": "A partir de {price}/mês por {length} de vídeo por mês. Fique à vontade para configurar tudo antes.",
-    "seePlans": "Ver planos",
+    "startTitle": "Um vídeo longo. Uma semana de shorts.",
+    "startDescription": "Planos a partir de {price}/mês por {length} de vídeo por mês. Configure tudo antes e escolha um plano quando estiver pronto.",
+    "startPerks": {
+      "ai": "Os melhores momentos, escolhidos e ranqueados por IA",
+      "captions": "Legendas sincronizadas palavra por palavra, em 9:16",
+      "formats": "Prontos para TikTok, Reels e Shorts"
+    },
+    "startAction": "Comece a cortar",
+    "startFootnote": "Cancele quando quiser",
     "limitTitle": "Você usou todos os {length} de vídeo deste mês",
     "limitWithPlan": "{refreshes} Ou continue com o {plan}: {limit} de vídeo por mês.",
     "limitAppStore": "{refreshes} Você pode mudar de plano no app iOS do SupoClip.",
@@ -116,7 +130,19 @@
     "remaining": "{count, plural, one {Resta # minuto de vídeo este mês} other {Restam # minutos de vídeo este mês}}",
     "nearWithPlan": "{refreshes} Precisa de mais espaço? O {plan} oferece {limit} de vídeo por mês.",
     "upgrade": "Fazer upgrade",
-    "limitTitleAll": "Você usou os minutos de vídeo deste mês"
+    "limitTitleAll": "Você usou os minutos de vídeo deste mês",
+    "teamStartTitle": "{team} não tem um plano Equipe ativo",
+    "teamStartOwner": "Ative-o nas configurações da equipe e toda a equipe poderá criar clipes.",
+    "teamStartMember": "Peça ao proprietário da equipe para ativar o plano Equipe.",
+    "teamSettings": "Configurações da equipe",
+    "memberPausedTitle": "Seu assento está pausado para novos vídeos",
+    "memberPausedBody": "Um administrador da equipe pausou a geração de vídeo para você. Peça para reativá-la.",
+    "teamLimitOwner": "{refreshes} Ou adicione assentos para ter mais horas compartilhadas.",
+    "teamLimitMember": "{refreshes} Ou peça ao proprietário da equipe para adicionar assentos.",
+    "manageSeats": "Adicionar assentos",
+    "memberLimitTitle": "Você usou seus {limit} minutos deste mês",
+    "memberLimitBody": "{refreshes} Um administrador da equipe pode aumentar seu limite.",
+    "memberNearBody": "{refreshes} Um administrador da equipe definiu seu limite em {limit} minutos por mês."
   },
   "clipLength": {
     "picker": "Duração do clipe",
@@ -127,5 +153,450 @@
     "long": "Longo (1–2 min)",
     "hint": "Duração desejada antes de remover pausas e vícios de linguagem. Sua escolha é salva como padrão.",
     "saveError": "Não foi possível salvar o padrão. Este vídeo usará sua escolha."
+  },
+  "whatToMake": "O que você quer criar?",
+  "workflows": {
+    "highlights": {
+      "label": "Destaques",
+      "hint": "Os melhores momentos, cada um por si"
+    },
+    "series": {
+      "label": "Série",
+      "hint": "Partes em sequência que contam a história inteira"
+    },
+    "topic": {
+      "label": "Tema",
+      "hint": "Todo momento forte sobre um assunto"
+    },
+    "recap": {
+      "label": "Resumo",
+      "hint": "Um vídeo curto com os pontos principais"
+    },
+    "trailer": {
+      "label": "Trailer",
+      "hint": "Uma prévia curta que dá vontade de ver o vídeo inteiro"
+    }
+  },
+  "subtitleByWorkflow": {
+    "highlights": "Solte um vídeo longo. Receba clipes legendados, prontos para publicar.",
+    "series": "Solte um vídeo longo. Receba uma série numerada que prende a atenção até o fim.",
+    "topic": "Solte um vídeo longo. Receba todos os momentos fortes sobre o seu tema.",
+    "recap": "Solte um vídeo longo. Receba um vídeo curto com os pontos principais.",
+    "trailer": "Solte um vídeo longo. Receba uma prévia curta que dá vontade de ver tudo."
+  },
+  "generateByWorkflow": {
+    "highlights": "Gerar clipes",
+    "series": "Gerar série",
+    "topic": "Encontrar momentos",
+    "recap": "Criar resumo",
+    "trailer": "Criar trailer"
+  },
+  "topic": {
+    "placeholder": "Qual tema? ex.: como montar um negócio",
+    "required": "Digite um tema para procurar.",
+    "label": "Tema"
+  },
+  "parts": {
+    "picker": "Partes: {value}",
+    "title": "Número de partes",
+    "auto": "Auto",
+    "autoHint": "Escolhemos quantas partes a história comporta",
+    "count": "{count, plural, one {# parte} other {# partes}}"
+  },
+  "lengthByWorkflow": {
+    "series": {
+      "picker": "Duração de cada parte",
+      "auto": "Auto (1–1,5 min)",
+      "short": "Curta (30–60 s)",
+      "medium": "Média (45–90 s)",
+      "long": "Longa (1,5–3 min)",
+      "hint": "Duração de cada parte antes de remover pausas e vícios de linguagem."
+    },
+    "recap": {
+      "picker": "Duração do resumo",
+      "auto": "Auto (conforme o vídeo)",
+      "short": "Curto (cerca de 45 s)",
+      "medium": "Médio (cerca de 75 s)",
+      "long": "Longo (cerca de 2 min)",
+      "hint": "Duração total do resumo."
+    },
+    "trailer": {
+      "picker": "Duração do trailer",
+      "auto": "Auto (cerca de 30 s)",
+      "short": "Curto (cerca de 20 s)",
+      "medium": "Médio (cerca de 40 s)",
+      "long": "Longo (cerca de 1 min)",
+      "hint": "Duração total do trailer."
+    }
+  },
+  "instructions": {
+    "chip": "Instruções",
+    "remove": "Remover instruções",
+    "counter": "{used}/{max}",
+    "placeholder": {
+      "highlights": "Algo específico? ex.: só os momentos engraçados, sem o trecho do patrocinador",
+      "series": "Algo específico? ex.: foque na história da primeira startup",
+      "topic": "Algo específico? ex.: só dicas práticas, sem histórias pessoais",
+      "recap": "Algo específico? ex.: foque nas dicas de dinheiro",
+      "trailer": "Algo específico? ex.: deixe no mistério, foque no conflito"
+    }
+  },
+  "urlRescue": {
+    "moved": "Movemos “{text}” para as instruções.",
+    "undo": "Desfazer",
+    "notALink": "Isso parece uma instrução, não um link. Cole o link do vídeo aqui e guardamos isso como instrução.",
+    "moveToInstructions": "Mover para instruções"
+  },
+  "suggestWorkflow": {
+    "series": "Que tal uma série?",
+    "seriesCount": "Que tal uma série em {count} partes?",
+    "topic": "Que tal encontrar todos os momentos sobre “{topic}”?",
+    "recap": "Que tal um resumo?",
+    "trailer": "Que tal um trailer?"
+  },
+  "tooShort": {
+    "series": "Este vídeo tem {duration}. Uma série precisa de pelo menos 2 minutos. Aqui, Destaques funciona muito bem.",
+    "recap": "Este vídeo tem {duration}. Resumos funcionam em vídeos com mais de 3 minutos.",
+    "trailer": "Este vídeo tem {duration}. Trailers funcionam em vídeos com mais de 3 minutos.",
+    "topic": "Este vídeo tem {duration}. A busca por tema precisa de pelo menos 1 minuto.",
+    "useHighlights": "Usar Destaques"
+  },
+  "workflowErrors": {
+    "INVALID_WORKFLOW": "Essa opção não está disponível.",
+    "INVALID_WORKFLOW_OPTIONS": "Essas configurações não estão disponíveis.",
+    "TOPIC_REQUIRED": "Digite um tema para procurar.",
+    "TOPIC_TOO_LONG": "O tema precisa ter menos de 120 caracteres.",
+    "INVALID_PART_COUNT": "Escolha Auto ou de 2 a 10 partes.",
+    "INSTRUCTIONS_TOO_LONG": "As instruções precisam ter menos de 500 caracteres.",
+    "SOURCE_TOO_SHORT_FOR_SERIES": "Este vídeo é curto demais para virar uma série. Experimente Destaques.",
+    "TOO_MANY_PARTS": "Este vídeo comporta no máximo {max_parts} partes. Escolha menos partes ou Auto.",
+    "SOURCE_TOO_SHORT_FOR_RECAP": "Este vídeo já é curto. Resumos funcionam em vídeos com mais de 3 minutos.",
+    "SOURCE_TOO_SHORT_FOR_TRAILER": "Trailers funcionam em vídeos com mais de 3 minutos.",
+    "SOURCE_TOO_SHORT_FOR_TOPIC": "Este vídeo é curto demais para buscar por tema. Experimente Destaques.",
+    "WORKFLOW_NOT_AVAILABLE": "Esta opção ainda não está disponível na sua conta.",
+    "INVALID_WORKFLOW_SETTING": "Essa configuração avançada não é compatível."
+  },
+  "palette": {
+    "series": "Nova série",
+    "topic": "Nova busca por tema",
+    "recap": "Novo resumo",
+    "trailer": "Novo trailer"
+  },
+  "advanced": {
+    "chip": "Avançado",
+    "title": "Avançado",
+    "body": "Os padrões funcionam para a maioria dos vídeos. Mude apenas o que tiver motivo para mudar.",
+    "auto": "Automático",
+    "reset": "Restaurar padrões",
+    "outOfRange": "Digite um número inteiro de {min} a {max}.",
+    "settings": {
+      "hook_title": {
+        "label": "Título no vídeo",
+        "hint": "Mostra o título nos primeiros segundos."
+      },
+      "junction_style": {
+        "label": "Cortes entre trechos",
+        "hint": "Como os pedaços de um clipe se unem."
+      },
+      "cold_open": {
+        "label": "Abertura fria",
+        "hint": "A parte 1 começa com uma frase de mais adiante na série e depois volta ao início."
+      },
+      "part_labels": {
+        "label": "Número da parte nos títulos",
+        "hint": "Cada título começa com “Parte 2:”."
+      },
+      "endings": {
+        "label": "Finais das partes",
+        "hint": "Onde cada parte termina."
+      },
+      "coverage": {
+        "label": "De onde tirar o material",
+        "hint": "Quanto do vídeo o resultado cobre."
+      },
+      "max_clips": {
+        "label": "Número de clipes",
+        "hint": "A quantidade máxima de clipes."
+      },
+      "match": {
+        "label": "Correspondência do tema",
+        "hint": "O que fazer quando o vídeo só chega perto do seu tema."
+      },
+      "on_screen_points": {
+        "label": "Mostrar cada ponto na tela",
+        "hint": "Nomeia cada ponto em texto quando ele começa."
+      },
+      "target_seconds": {
+        "label": "Duração em segundos",
+        "hint": "Substitui a duração escolhida acima."
+      },
+      "max_points": {
+        "label": "Máximo de pontos",
+        "hint": "Menos pontos dão mais espaço a cada um, e o resumo pode ficar mais curto."
+      },
+      "spoilers": {
+        "label": "Spoilers",
+        "hint": "Se o trailer pode usar frases que revelam o final."
+      },
+      "ending": {
+        "label": "Última frase",
+        "hint": "Como o trailer termina."
+      }
+    },
+    "choices": {
+      "auto": "Automático",
+      "soft": "Transição suave",
+      "hard": "Corte seco",
+      "cliffhanger": "Deixar querendo a próxima parte",
+      "natural": "Concluir a ideia",
+      "best_chapters": "Os melhores capítulos",
+      "start_to_finish": "Em ordem, desde o início",
+      "whole_video": "O vídeo inteiro",
+      "best_moments": "Só os melhores momentos",
+      "broad": "Permitir correspondência próxima",
+      "strict": "Só o tema exato",
+      "relaxed": "Permitidos",
+      "question": "Uma pergunta"
+    }
+  },
+  "edits": {
+    "section": "Edição",
+    "title": "Intensidade da edição",
+    "body": "A IA marca os momentos que importam. Você escolhe com que força cada um bate.",
+    "intensity": {
+      "off": {
+        "label": "Desligada",
+        "hint": "Cortes limpos, nada adicionado"
+      },
+      "subtle": {
+        "label": "Sutil",
+        "hint": "Reenquadra de vez em quando, música baixa"
+      },
+      "bold": {
+        "label": "Forte",
+        "hint": "Aproximações nos momentos-chave, impactos nos cortes"
+      },
+      "max": {
+        "label": "Máxima",
+        "hint": "Reenquadres rápidos, impactos e música mais altos"
+      }
+    },
+    "offHint": "Ligue as edições para adicionar reenquadres, efeitos sonoros e música nos momentos que importam.",
+    "groups": {
+      "sound": "Som",
+      "motion": "Movimento",
+      "retention": "Prender a atenção"
+    },
+    "options": {
+      "sfx": {
+        "label": "Efeitos sonoros",
+        "hint": "Impactos e pops curtos em cortes e gráficos"
+      },
+      "music": {
+        "label": "Música",
+        "hint": "Uma trilha que abaixa quando a voz fala"
+      },
+      "musicMood": "Clima da música",
+      "zooms": {
+        "label": "Zooms",
+        "hint": "Reenquadres e aproximações curtas nos momentos-chave"
+      },
+      "shake": {
+        "label": "Tremida de câmera",
+        "hint": "Um tranco nos momentos mais fortes"
+      },
+      "transitions": {
+        "label": "Transições",
+        "hint": "Um flash ocasional onde o clipe corta"
+      },
+      "speed": {
+        "label": "Rampas de velocidade e congelamentos",
+        "hint": "Acelera a preparação e congela antes do desfecho"
+      },
+      "censor": {
+        "label": "Palavrões",
+        "hint": "Como os palavrões são cobertos"
+      },
+      "wait_for_it": {
+        "label": "Sticker “Espera…”",
+        "hint": "Antecipa um desfecho que está chegando"
+      },
+      "progress_bar": {
+        "label": "Barra de progresso",
+        "hint": "Uma barra fina na borda inferior"
+      },
+      "loop_ending": {
+        "label": "Final em loop",
+        "hint": "Funde o fim com o começo para repetir sem corte"
+      },
+      "reactions": {
+        "label": "Reações em GIF",
+        "hint": "Um GIF de reação nos momentos mais engraçados"
+      }
+    },
+    "moods": {
+      "auto": "Combinar com o vídeo",
+      "hype": "Empolgante",
+      "chill": "Tranquila",
+      "dramatic": "Dramática",
+      "funny": "Divertida",
+      "inspiring": "Inspiradora",
+      "dark": "Sombria",
+      "aggressive": "Agressiva"
+    },
+    "censor": {
+      "off": "Deixar como está",
+      "bleep": "Bipe",
+      "bleep_bar": "Bipe e cobrir a boca",
+      "bleep_pixelate": "Bipe e pixelar a boca"
+    },
+    "fineTune": "Ajuste fino"
+  },
+  "animatedCaptions": {
+    "title": "Animadas",
+    "demoLine": "Nossa receita cresceu 300% em apenas um ano",
+    "demoSticker": "Não acredito!",
+    "needsFace": "Melhor com um rosto na câmera",
+    "templates": {
+      "marker_circle": {
+        "name": "Círculo de marcador",
+        "description": "Círculos, sublinhados e setas à mão nas palavras-chave"
+      },
+      "emoji_drop": {
+        "name": "Emoji Drop",
+        "description": "As palavras aparecem conforme são ditas, com um emoji sob os grandes momentos"
+      },
+      "slam": {
+        "name": "Impacto",
+        "description": "Palavras-chave enormes batem na tela"
+      },
+      "behind_head": {
+        "name": "Atrás da Cabeça",
+        "description": "Uma palavra gigante aparece atrás de quem fala"
+      },
+      "stat_counter": {
+        "name": "Contador",
+        "description": "Números falados sobem e carimbam no lugar"
+      },
+      "kinetic_stack": {
+        "name": "Pilha cinética",
+        "description": "O gancho se empilha em linhas grossas"
+      },
+      "decode_glitch": {
+        "name": "Glitch decodificado",
+        "description": "As letras embaralham e se encaixam no lugar"
+      },
+      "highlighter_swipe": {
+        "name": "Marca-texto",
+        "description": "As palavras aparecem conforme são ditas; a palavra-chave entra numa caixa colorida"
+      },
+      "face_doodles": {
+        "name": "Rabiscos no rosto",
+        "description": "Brilhos, chifres e setas que seguem o rosto de quem fala"
+      }
+    }
+  },
+  "sourceRange": {
+    "start": "Início",
+    "end": "Fim",
+    "format": "Use h:mm:ss, como 1:30:00",
+    "first": "Primeiros {minutes} min",
+    "last": "Últimos {minutes} min",
+    "selected": "Vamos cortar {length}. Usa {minutes} minutos.",
+    "problems": {
+      "invalid": "Informe um horário de início e um de fim.",
+      "order": "O fim precisa vir depois do início.",
+      "outOfBounds": "Escolha horários entre 0:00 e {duration}.",
+      "tooShort": "Escolha pelo menos {min} minuto.",
+      "tooLong": "Escolha {max} minutos ou menos."
+    }
+  },
+  "tooLongPanel": {
+    "title": "Este vídeo de {runtime} passa do seu limite de {minutes} minutos",
+    "body": "Escolha uma parte de até {minutes} minutos e cortamos só ela. Só essa parte conta nos seus minutos.",
+    "bodyUpgrade": "Escolha uma parte de até {minutes} minutos e cortamos só ela, ou mude para o {plan} para vídeos de até {nextMinutes} minutos. Só a parte escolhida conta nos seus minutos.",
+    "submit": "Cortar esta parte",
+    "cancel": "Escolher outro vídeo",
+    "label": "Parte do vídeo para cortar",
+    "upgradeTo": "Mude para o {plan} (até {minutes} min por vídeo)",
+    "checkoutFailed": "O checkout não abriu. Tente de novo em instantes.",
+    "bodyUpgradeWhole": "O {plan} aceita vídeos de até {nextMinutes} minutos, então este passa inteiro. Ou escolha uma parte de até {minutes} minutos para cortar no seu plano atual. Só a parte escolhida conta nos seus minutos.",
+    "upgradeWhole": "Fazer upgrade para {plan} e cortar os {runtime}",
+    "prorated": "Mudar para o {plan} custa {amount} pelo restante deste período de cobrança. Você confirma na próxima página.",
+    "wholeTitle": "Ou recorte as {runtime} inteiras em {parts} partes",
+    "wholeBody": "Partes de cerca de {partMinutes} minutos, iniciadas uma após a outra. Usa {totalMinutes} minutos, a duração do vídeo.",
+    "wholeSubmit": "Recortar as {parts} partes",
+    "wholeOnCreator": "No {plan}, você pode recortar tudo em {parts} partes."
+  },
+  "lengthErrors": {
+    "durationUnavailable": {
+      "title": "Não conseguimos ler a duração deste vídeo",
+      "body": "Se for uma live que ainda está rolando, espere terminar e cole a gravação final. Se já terminou, tente de novo em um minuto. Nenhum minuto foi usado."
+    },
+    "tooLongNoRange": {
+      "title": "Este vídeo passa do seu limite de {minutes} minutos",
+      "body": "Ele é mais longo do que seu plano permite e não dá para escolher uma parte aqui. Use a gravação final ou um vídeo mais curto. Nenhum minuto foi usado."
+    },
+    "thePlatform": "a plataforma",
+    "live": {
+      "title": "Esta transmissão ainda está ao vivo",
+      "body": "Uma transmissão em andamento ainda não tem uma gravação pronta para cortar. Cole o link de novo quando ela terminar e a {platform} tiver salvado a gravação. Nenhum minuto foi usado."
+    },
+    "upcoming": {
+      "title": "Esta transmissão ainda não começou",
+      "body": "Não há nada para cortar até ela ir ao ar. Cole o link de novo depois que ela terminar. Nenhum minuto foi usado."
+    },
+    "liveChannel": {
+      "title": "Isso é um canal da {platform}, não uma gravação",
+      "body": "Um link de canal mostra o que está ao vivo agora. Abra as transmissões anteriores do canal, copie o link da que você quer e cole aqui. Nenhum minuto foi usado.",
+      "open": "Abrir transmissões anteriores na {platform}"
+    },
+    "processing": {
+      "title": "A {platform} ainda está processando esta gravação",
+      "body": "A transmissão terminou, mas a gravação ainda não está pronta. Transmissões longas podem levar algumas horas. Tente de novo quando estiver pronta. Nenhum minuto foi usado."
+    }
+  },
+  "askAgentInstead": "Pedir ao agente",
+  "creatorTag": "Creator",
+  "agentLapsed": "Suas conversas com o Agent estão salvas.",
+  "agentTrialEnded": "Você já usou suas mensagens grátis do Agent.",
+  "agentBackWithCreator": "Continue com o Creator",
+  "livePanel": {
+    "title": "{channel} está ao vivo",
+    "elapsed": "ao vivo há {time}",
+    "windowLabel": "Cortar os últimos",
+    "minutes": "{count, plural, one {# minuto} other {# minutos}}",
+    "hours": "{count, plural, one {# hora} other {# horas}}",
+    "wholeStream": "Tudo até agora",
+    "follow": "Continuar cortando até acabar",
+    "locked": "Cortar lives faz parte do plano Creator.",
+    "seeCreator": "Ver Creator",
+    "submitOnce": "Cortar últimos {duration}",
+    "submitAll": "Cortar tudo até agora",
+    "submitFollow": "Começar a cortar ao vivo",
+    "tooNew": "Esta live acabou de começar. Tente de novo em um minuto.",
+    "platforms": {
+      "youtube": "Esta live do YouTube",
+      "twitch": "Esta live da Twitch",
+      "kick": "Esta live da Kick"
+    },
+    "upsellBody": "O {plan} corta transmissões enquanto estão ao vivo: dos últimos 15 minutos a 2 horas, ou continua cortando até a transmissão acabar.",
+    "upgradeLive": "Fazer upgrade para {plan} e cortar {channel} ao vivo",
+    "pastBroadcasts": "Ou corte uma transmissão anterior",
+    "prorated": "Mudar para o {plan} custa {amount} pelo restante deste período de cobrança. Você confirma na próxima página.",
+    "checkoutFailed": "O pagamento não abriu. Tente de novo em instantes."
+  },
+  "liveHint": "Está ao vivo agora? Cole o link do seu canal para cortar a live enquanto acontece.",
+  "resume": {
+    "waitingTitle": "Concluindo seu upgrade…",
+    "waitingBody": "Isso leva alguns segundos.",
+    "readyTitle": "Você está no {plan}",
+    "readyLink": "Seu link voltou para a caixa. Toque em Gerar para cortar os {runtime}.",
+    "readyLinkNoRuntime": "Seu link voltou para a caixa. Toque em Gerar para cortá-lo.",
+    "readyUpload": "Adicione {file} de novo para cortar tudo.",
+    "pendingTitle": "Seu upgrade ainda está sendo processado",
+    "pendingBody": "A Stripe ainda não confirmou. Recarregue esta página em um minuto.",
+    "dismiss": "Fechar",
+    "readyLive": "O link da sua transmissão voltou para a caixa. Escolha quanto cortar e toque em Gerar."
   }
 }

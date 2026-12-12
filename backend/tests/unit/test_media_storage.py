@@ -38,6 +38,10 @@ class MemoryS3:
             raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
         return {"ContentLength": len(self.objects[Key])}
 
+    def list_parts(self, **kwargs):
+        # No multipart part has reached this store.
+        return {"Parts": []}
+
     def get_paginator(self, name):
         def paginate(Bucket, Prefix):
             yield {"Contents": [{"Key": key, "LastModified": datetime.now(timezone.utc)}
@@ -262,11 +266,16 @@ def test_completion_accepts_parts_that_match_the_signed_length(storage):
     storage.client.complete_multipart_upload.assert_called_once()
 
 
-def test_begin_upload_rejects_files_over_the_configured_limit(storage):
+def test_begin_upload_rejects_files_over_the_largest_plan_limit(storage):
+    # Each plan's own cap is checked when the upload is reserved; storage only
+    # refuses what no plan allows.
     storage.config.max_video_upload_bytes = 4_000_000_000
+    storage.config.pro_max_video_upload_bytes = 60_000_000_000
+    storage.config.scale_max_video_upload_bytes = 90_000_000_000
+    storage.config.team_max_video_upload_bytes = 90_000_000_000
     storage._client = Mock()
-    with pytest.raises(ValueError, match="4 GB"):
-        storage.begin_upload("owner", "video.mp4", 4_000_000_001, "video/mp4")
+    with pytest.raises(ValueError, match="90 GB"):
+        storage.begin_upload("owner", "video.mp4", 90_000_000_001, "video/mp4")
     storage.client.create_multipart_upload.assert_not_called()
 
 
@@ -375,21 +384,35 @@ def test_delete_is_idempotent_and_removes_sidecars(storage, tmp_path):
         storage.delete("/etc/passwd")
 
 
-def test_editor_restore_does_not_reupload_unchanged_media(storage, tmp_path):
+def other_machine(storage, tmp_path):
+    """The same bucket seen from a machine with its own, empty disk."""
+    config = Config()
+    config.media_storage = "s3"
+    config.media_s3_bucket = storage.bucket
+    config.temp_dir = str(tmp_path / "other-machine")
+    return MediaStorage(config, storage.client)
+
+
+def test_prepared_editor_media_reaches_a_machine_with_an_empty_disk(storage, tmp_path):
     directory = tmp_path / "editor" / ("a" * 64)
     directory.mkdir(parents=True)
     (directory / "clean.mp4").write_bytes(b"editor preview")
+    (directory / "thumbnails.jpg").write_bytes(b"strip")
+    # Session state is rows now; a stray file must never be published as state.
     (directory / "draft.json").write_text('{"revision": 1}')
-    (directory / "asset.json").write_text('{"status": "ready"}')
     storage.client.upload_file = Mock(wraps=storage.client.upload_file)
-    storage.save_editor(directory)
-    assert storage.client.upload_file.call_count == 3
-    (directory / "clean.mp4").unlink()
-    (directory / "draft.json").unlink()
-    storage.restore_editor(directory, media=True)
-    storage.save_editor(directory)
-    assert storage.client.upload_file.call_count == 3
-    assert (directory / "clean.mp4").read_bytes() == b"editor preview"
+    storage.publish_editor_media(directory)
+    stored = {key.rsplit("/", 1)[1] for key in storage.client.objects}
+    assert stored == {"clean.mp4", "thumbnails.jpg"}
+
+    remote = other_machine(storage, tmp_path)
+    remote_directory = Path(remote.config.temp_dir) / "editor" / directory.name
+    remote.restore_editor_media(remote_directory)
+    assert (remote_directory / "clean.mp4").read_bytes() == b"editor preview"
+    # A second render on that machine reuses its copy, and nothing is uploaded again.
+    storage.client.download_file = Mock(side_effect=AssertionError("Already cached"))
+    remote.restore_editor_media(remote_directory)
+    assert storage.client.upload_file.call_count == 2
 
 
 def test_youtube_word_timings_can_be_restored_without_the_original_download(storage, tmp_path):
@@ -465,16 +488,14 @@ def test_caption_reads_cache_absence_and_do_not_fetch_transcript_sidecars(storag
     assert storage.caption_settings(other) is None
 
 
-def test_editor_snapshot_skips_unfinished_exports_and_restores_only_preview(storage, tmp_path):
+def test_only_a_finished_export_is_stored_and_restore_fetches_only_the_source(storage, tmp_path):
     directory = tmp_path / "editor" / ("c" * 64)
     directory.mkdir(parents=True)
-    (directory / "asset.json").write_text('{"status": "ready"}')
     (directory / "clean.mp4").write_bytes(b"preview")
     job = "d" * 32
     output = directory / f"export-{job}.mp4"
     output.write_bytes(b"unfinished")
-    (directory / f"job-{job}.json").write_text('{"status": "rendering"}')
-    storage.save_editor(directory)
+    storage.publish_editor_media(directory)
     export_key = storage.parse(storage.editor_reference(directory, output.name))
     assert export_key not in storage.client.objects
     output.write_bytes(b"finished")
@@ -482,13 +503,20 @@ def test_editor_snapshot_skips_unfinished_exports_and_restores_only_preview(stor
     assert storage.client.objects[export_key] == b"finished"
     (directory / "clean.mp4").unlink()
     output.unlink()
-    storage.restore_editor(directory, media=True)
+    storage.restore_editor_media(directory)
     assert (directory / "clean.mp4").read_bytes() == b"preview"
     assert not output.exists()
+    # Media stored while S3 was the default is still fetched after a switch to local.
     storage.enabled = False
     (directory / "clean.mp4").unlink()
-    storage.restore_editor(directory, media=True)
+    storage.restore_editor_media(directory)
     assert (directory / "clean.mp4").read_bytes() == b"preview"
+
+
+def test_missing_editor_media_is_reported_by_absence_not_an_exception(storage, tmp_path):
+    directory = tmp_path / "editor" / ("e" * 64)
+    storage.restore_editor_media(directory, has_layout=True)
+    assert not (directory / "clean.mp4").exists()
 
 
 async def test_legacy_cached_path_takes_a_lease_until_last_reader_finishes(storage):
@@ -593,28 +621,58 @@ def test_optional_reader_blocks_lease_release_until_metadata_read_finishes(stora
         assert path.with_suffix(".source_map.json").exists()
 
 
-def test_local_editor_metadata_without_manifest_skips_s3(storage, tmp_path):
+def test_legacy_editor_state_on_this_disk_is_not_replaced_from_s3(storage, tmp_path):
     directory = tmp_path / "editor" / ("b" * 64)
     directory.mkdir(parents=True)
     for name, value in [('asset.json', '{"status": "ready"}'), ('original.json', '{}'), ('draft.json', '{}')]:
         (directory / name).write_text(value)
     storage.client.get_paginator = Mock(side_effect=OSError("offline"))
-    storage.restore_editor(directory)
-    storage.enabled = False
-    storage.restore_editor(directory, s3_backed=True)
+    storage.restore_legacy_editor_state(directory)
+    storage.restore_legacy_editor_state(directory, s3_backed=True)
     storage.client.get_paginator.assert_not_called()
+    # Local storage that never used the bucket has nothing to look for.
+    fresh = tmp_path / "editor" / ("9" * 64)
+    storage.enabled = False
+    storage.restore_legacy_editor_state(fresh)
+    storage.client.get_paginator.assert_not_called()
+
+
+def test_legacy_editor_state_is_fetched_once_for_import_and_media_is_left_in_s3(storage, tmp_path):
+    """Sessions an earlier release snapshotted to S3 must open on a machine without its disk."""
+    directory = tmp_path / "editor" / ("8" * 64)
+    prefix = storage.parse(storage.editor_reference(directory)) + "/"
+    storage.client.objects.update({
+        prefix + "asset.json": b'{"status": "ready", "duration": 2}',
+        prefix + "draft.json": b'{"revision": 3, "document": {}}',
+        prefix + "original.json": b"{}",
+        prefix + "clean.mp4": b"large video",
+    })
+    storage.restore_legacy_editor_state(directory)
+    assert sorted(p.name for p in directory.glob("*.json")) == ["asset.json", "draft.json", "original.json"]
+    assert not (directory / "clean.mp4").exists()
+
+    from src.editor_state import read_legacy_state
+
+    legacy = read_legacy_state(directory)
+    assert legacy["asset"]["status"] == "ready" and legacy["draft"]["revision"] == 3
+    # An unprepared clip is polled often; the bucket is not listed every time.
+    empty = tmp_path / "editor" / ("7" * 64)
+    storage.client.get_paginator = Mock(wraps=storage.client.get_paginator)
+    storage.restore_legacy_editor_state(empty)
+    storage.restore_legacy_editor_state(empty)
+    assert storage.client.get_paginator.call_count == 1
+    assert read_legacy_state(empty) is None
 
 
 async def test_active_editor_render_is_protected_from_cache_pruning(storage, tmp_path):
     directory = tmp_path / "editor" / ("c" * 64)
     directory.mkdir(parents=True)
-    (directory / 'asset.json').write_text('{"status": "ready"}')
     (directory / 'clean.mp4').write_bytes(b'preview')
-    storage.save_editor(directory)
+    storage.publish_editor_media(directory)
 
     @media_work
     async def render():
-        await asyncio.to_thread(storage.restore_editor, directory, media=True)
+        await asyncio.to_thread(storage.restore_editor_media, directory)
         old = time.time() - storage.config.media_cache_ttl_seconds - 1
         os.utime(directory / '.access', (old, old))
         storage.sweep_editor_cache()
@@ -623,22 +681,23 @@ async def test_active_editor_render_is_protected_from_cache_pruning(storage, tmp
     await render()
     storage.sweep_editor_cache()
     assert not (directory / 'clean.mp4').exists()
+    # The evicted copy comes back from object storage for the next render.
+    storage.restore_editor_media(directory)
+    assert (directory / 'clean.mp4').read_bytes() == b'preview'
 
 
-def test_snapshot_retry_continues_after_boto3_wrapped_error(storage, tmp_path):
-    from boto3.exceptions import S3UploadFailedError
-    first, second = tmp_path / 'editor' / 'first', tmp_path / 'editor' / 'second'
-    for directory in (first, second):
-        directory.mkdir(parents=True)
-        (directory / 'draft.json').write_text('{}')
-    original = storage.save_editor
-    def save(directory, **kwargs):
-        if directory == first:
-            raise S3UploadFailedError('SlowDown')
-        return original(directory, **kwargs)
-    storage.save_editor = save
-    storage.sync_editor_drafts()
-    assert storage.parse(storage.editor_reference(second, 'draft.json')) in storage.client.objects
+def test_unpublished_editor_media_is_never_evicted(storage, tmp_path):
+    directory = tmp_path / "editor" / ("6" * 64)
+    directory.mkdir(parents=True)
+    (directory / "clean.mp4").write_bytes(b"published")
+    storage.publish_editor_media(directory)
+    # Rendered again after publishing: this content is not in object storage.
+    (directory / "clean.mp4").write_bytes(b"newer and not yet published")
+    old = time.time() - storage.config.media_cache_ttl_seconds - 1
+    (directory / ".access").touch()
+    os.utime(directory / ".access", (old, old))
+    storage.sweep_editor_cache()
+    assert (directory / "clean.mp4").read_bytes() == b"newer and not yet published"
 
 
 def test_signed_parts_enforce_exact_bytes_and_refresh_declared_size(storage):
@@ -661,9 +720,9 @@ def test_legacy_video_names_remain_uploadable(storage, filename):
     assert storage.begin_upload('owner', filename, 7, 'video/mp4')['video_path'].endswith('.mp4')
 
 
-@pytest.mark.parametrize("prefix", ["apify-", "oxy-", "videoscale-", "ytdl-"])
+@pytest.mark.parametrize("prefix", ["proxy-", "apify-", "rapidapi-", "oxy-", "videoscale-", "ytdl-"])
 @pytest.mark.parametrize("recent", [False, True])
-def test_orphan_scan_reclaims_retired_downloads_after_grace(storage, tmp_path, prefix, recent):
+def test_orphan_scan_reclaims_staged_downloads_after_grace(storage, tmp_path, prefix, recent):
     from src.workers.media_cleanup import orphan_candidates
 
     directory = tmp_path / f"{prefix}abcdefghijk-test"
@@ -679,16 +738,119 @@ def test_orphan_scan_reclaims_retired_downloads_after_grace(storage, tmp_path, p
     assert ((str(directory), True) in candidates) is (not recent)
 
 
+def test_orphan_scan_reclaims_interrupted_proxy_attempt(storage, tmp_path):
+    from src.workers.media_cleanup import orphan_candidates
+
+    directory = tmp_path / "proxy-abcdefghijk-interrupted"
+    attempt = directory / "attempt-partial"
+    attempt.mkdir(parents=True)
+    partial = attempt / "abcdefghijk.f137.mp4.part"
+    partial.write_bytes(b"interrupted video")
+    old = time.time() - storage.config.media_orphan_grace_seconds - 60
+    for path in (partial, attempt, directory):
+        os.utime(path, (old, old))
+
+    assert (str(directory), True) in list(orphan_candidates(storage))
+    storage.delete(str(directory), prefix=True)
+    assert not directory.exists()
+
+
 def test_editor_restores_generated_layout_when_raw_media_is_already_local(storage, tmp_path):
     directory = tmp_path / "editor" / ("f" * 64)
     directory.mkdir(parents=True)
-    (directory / "asset.json").write_text('{"status":"ready","hasLayout":true}')
-    for name in ["draft.json", "original.json"]:
-        (directory / name).write_text('{}')
     (directory / "clean.mp4").write_bytes(b"wide source")
     (directory / "layout.mp4").write_bytes(b"full content composition")
-    storage.save_editor(directory)
+    storage.publish_editor_media(directory)
     (directory / "layout.mp4").unlink()
-    storage.restore_editor(directory, media=True)
+    storage.restore_editor_media(directory, has_layout=True)
     assert (directory / "clean.mp4").read_bytes() == b"wide source"
     assert (directory / "layout.mp4").read_bytes() == b"full content composition"
+
+
+def _gone(operation):
+    return ClientError({"Error": {"Code": "NoSuchUpload"}}, operation)
+
+
+def test_completion_retry_after_a_lost_response_recovers_the_stored_object(storage):
+    storage._client = Mock()
+    size = PART_BYTES + 1
+    url = f"upload://s3/{owner_key('owner')}/upload/video.mp4"
+    payload = {"video_path": url, "uploadId": "done", "parts": [
+        {"partNumber": 1, "etag": "a"}, {"partNumber": 2, "etag": "b"},
+    ]}
+    # The first attempt completed: the multipart session is gone, the object is stored.
+    storage.client.list_parts.side_effect = _gone("ListParts")
+    storage.client.head_object.return_value = {"ContentLength": size, "Metadata": {"expected-size": str(size)}}
+
+    assert storage.complete_upload("owner", payload, size=size) == {"video_path": url}
+    storage.client.complete_multipart_upload.assert_not_called()
+    storage.client.delete_object.assert_not_called()
+
+
+def test_completion_retry_after_an_abort_reports_the_upload_gone(storage):
+    storage._client = Mock()
+    url = f"upload://s3/{owner_key('owner')}/upload/video.mp4"
+    payload = {"video_path": url, "uploadId": "aborted", "parts": [{"partNumber": 1, "etag": "a"}]}
+    storage.client.list_parts.side_effect = _gone("ListParts")
+    storage.client.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
+
+    with pytest.raises(ValueError, match="restart the upload"):
+        storage.complete_upload("owner", payload, size=5)
+    storage.client.delete_object.assert_not_called()
+
+
+def test_completion_recovery_rejects_an_object_of_another_size(storage):
+    storage._client = Mock()
+    url = f"upload://s3/{owner_key('owner')}/upload/video.mp4"
+    payload = {"video_path": url, "uploadId": "done", "parts": [{"partNumber": 1, "etag": "a"}]}
+    storage.client.list_parts.side_effect = _gone("ListParts")
+    # Stored object agrees with its own metadata but not with the authorized size.
+    storage.client.head_object.return_value = {"ContentLength": 4, "Metadata": {"expected-size": "4"}}
+
+    with pytest.raises(ValueError, match="invalid size"):
+        storage.complete_upload("owner", payload, size=5)
+    storage.client.delete_object.assert_called_once()
+
+
+def test_completion_recovery_never_looks_at_another_users_upload(storage):
+    storage._client = Mock()
+    url = f"upload://s3/{owner_key('owner')}/upload/video.mp4"
+    payload = {"video_path": url, "uploadId": "done", "parts": [{"partNumber": 1, "etag": "a"}]}
+
+    with pytest.raises(ValueError, match="belong"):
+        storage.complete_upload("intruder", payload, size=5)
+    storage.client.list_parts.assert_not_called()
+    storage.client.head_object.assert_not_called()
+
+
+def test_other_list_failures_still_fail_completion(storage):
+    storage._client = Mock()
+    url = f"upload://s3/{owner_key('owner')}/upload/video.mp4"
+    payload = {"video_path": url, "uploadId": "open", "parts": [{"partNumber": 1, "etag": "a"}]}
+    storage.client.list_parts.side_effect = ClientError({"Error": {"Code": "SlowDown"}}, "ListParts")
+
+    with pytest.raises(ClientError):
+        storage.complete_upload("owner", payload, size=5)
+    storage.client.head_object.assert_not_called()
+
+
+def test_a_rebuilt_session_replaces_this_machines_older_media(storage, tmp_path):
+    """Another worker prepared the session again; this disk still has the old copy."""
+    directory = tmp_path / "editor" / ("f" * 64)
+    directory.mkdir(parents=True)
+    (directory / "clean.mp4").write_bytes(b"rebuilt source")
+    storage.publish_editor_media(directory)
+    (directory / "clean.mp4").write_bytes(b"truncated source")
+    (directory / "layout.mp4").write_bytes(b"old layout")
+    (directory / ".media-version").write_text("first")
+
+    storage.restore_editor_media(directory, version="second")
+    assert (directory / "clean.mp4").read_bytes() == b"rebuilt source"
+    assert not (directory / "layout.mp4").exists()
+    assert (directory / ".media-version").read_text() == "second"
+
+    # Up to date: nothing is fetched again.
+    storage.client.download_file = Mock(side_effect=AssertionError("refetched"))
+    storage.restore_editor_media(directory, version="second")
+    # Sessions prepared before versions existed keep the earlier behaviour.
+    storage.restore_editor_media(directory)

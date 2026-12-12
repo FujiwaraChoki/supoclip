@@ -2,6 +2,7 @@
 Clip repository - handles all database operations for generated clips.
 """
 
+from ..api.clip_thumbnails import clip_thumbnail_url
 from .clip_export_repository import ClipExportRepository
 from .edit_transaction import commit_unless_editing
 from .media_repository import persist_clip, queue_clip_delete
@@ -11,11 +12,94 @@ from sqlalchemy.exc import DBAPIError
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text as sa_text
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Sequence, Tuple
+import json
 import logging
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
+
+
+async def _execute_newest_supported(
+    db: AsyncSession, attempts: Sequence[Tuple[str, Dict[str, Any]]]
+):
+    """Run the first statement the schema supports, newest first.
+
+    Each later statement drops columns added by a newer migration. A worker can
+    run ahead of the API's migrations, and sqlstate 42703 (undefined column)
+    then moves on to the next statement inside its own savepoint, so the outer
+    transaction and its task lock survive.
+    """
+    for statement, params in attempts[:-1]:
+        try:
+            async with db.begin_nested():
+                return await db.execute(sa_text(statement), params)
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "42703":
+                raise
+    statement, params = attempts[-1]
+    return await db.execute(sa_text(statement), params)
+
+
+def _workflow_meta(value: Any) -> Dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _fx_meta(row: Any) -> Dict[str, Any]:
+    """``{"fx_meta": …}`` for a clip rendered with dynamic edits, else nothing: legacy payloads stay unchanged."""
+    value = getattr(row, "fx_meta", None)
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            value = None
+    return {"fx_meta": value} if isinstance(value, dict) and value else {}
+
+
+def _with_fx_meta(statement: str) -> str:
+    """The newest clip INSERT with ``fx_meta`` added (column, value and upsert)."""
+    out = statement.replace(
+        "workflow_meta, created_at)", "workflow_meta, fx_meta, created_at)"
+    ).replace(
+        "CAST(:workflow_meta AS JSONB), NOW())", "CAST(:workflow_meta AS JSONB), CAST(:fx_meta AS JSONB), NOW())"
+    ).replace(
+        "workflow_meta = EXCLUDED.workflow_meta,", "workflow_meta = EXCLUDED.workflow_meta,\n                    fx_meta = EXCLUDED.fx_meta,"
+    )
+    if out.count("fx_meta") != 4:
+        raise RuntimeError("clip insert statement changed; cannot add fx_meta")
+    return out
+
+
+_CLIP_COLUMNS = """id, task_id, filename, file_path, start_time, end_time, duration,
+       text, relevance_score, reasoning, clip_order, created_at"""
+_SCORE_COLUMNS = """virality_score, hook_score, engagement_score, value_score, shareability_score, hook_type,
+       hook_title"""
+_WORKFLOW_COLUMNS = "workflow_role, part_number, workflow_meta"
+_FX_COLUMNS = "fx_meta"
+
+
+def _clip_select(where: str, *, scores: bool, workflow: bool, fx: bool = False) -> str:
+    columns = [_CLIP_COLUMNS]
+    if scores:
+        columns.append(_SCORE_COLUMNS)
+    if workflow:
+        columns.append(_WORKFLOW_COLUMNS)
+    if fx:
+        columns.append(_FX_COLUMNS)
+    return f"SELECT {', '.join(columns)} FROM generated_clips WHERE {where}"
+
+
+def _clip_selects(where: str) -> List[str]:
+    """Newest schema first: dynamic-edits metadata, workflow columns, then scores, then the base columns."""
+    return [
+        _clip_select(where, scores=True, workflow=True, fx=True),
+        _clip_select(where, scores=True, workflow=True),
+        _clip_select(where, scores=True, workflow=False),
+        _clip_select(where, scores=False, workflow=False),
+    ]
+
+
+_UNSET = object()
 
 
 class ClipRepository:
@@ -42,8 +126,16 @@ class ClipRepository:
         hook_type: Optional[str] = None,
         hook_title: Optional[str] = None,
         clip_id: Optional[str] = None,
+        workflow_role: Optional[str] = None,
+        part_number: Optional[int] = None,
+        workflow_meta: Optional[Dict[str, Any]] = None,
+        fx_meta: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Create a new clip record and return its ID."""
+        """Create a new clip record and return its ID.
+
+        ``fx_meta`` (dynamic edits: level, timing, intensity, template) is written
+        only when given; legacy clips keep the statements they always used.
+        """
         previous = await db.execute(sa_text(
             "SELECT id, task_id, filename, file_path FROM generated_clips "
             "WHERE task_id = :task_id AND clip_order = :clip_order"
@@ -65,75 +157,118 @@ class ClipRepository:
             "reasoning": reasoning,
             "clip_order": clip_order,
         }
-        try:
-            async with db.begin_nested():
-                result = await db.execute(
-                    sa_text("""
-                        INSERT INTO generated_clips
-                        (id, task_id, filename, file_path, start_time, end_time, duration,
-                         text, relevance_score, reasoning, clip_order,
-                         virality_score, hook_score, engagement_score, value_score, shareability_score, hook_type,
-                         hook_title, created_at)
-                        VALUES
-                        (:id, :task_id, :filename, :file_path, :start_time, :end_time, :duration,
-                         :text, :relevance_score, :reasoning, :clip_order,
-                         :virality_score, :hook_score, :engagement_score, :value_score, :shareability_score, :hook_type,
-                         :hook_title, NOW())
-                        ON CONFLICT (task_id, clip_order) DO UPDATE SET
-                            filename = EXCLUDED.filename,
-                            file_path = EXCLUDED.file_path,
-                            start_time = EXCLUDED.start_time,
-                            end_time = EXCLUDED.end_time,
-                            duration = EXCLUDED.duration,
-                            text = EXCLUDED.text,
-                            relevance_score = EXCLUDED.relevance_score,
-                            reasoning = EXCLUDED.reasoning,
-                            virality_score = EXCLUDED.virality_score,
-                            hook_score = EXCLUDED.hook_score,
-                            engagement_score = EXCLUDED.engagement_score,
-                            value_score = EXCLUDED.value_score,
-                            shareability_score = EXCLUDED.shareability_score,
-                            hook_type = EXCLUDED.hook_type,
-                            hook_title = EXCLUDED.hook_title,
-                            updated_at = NOW()
-                        RETURNING id
-                    """),
-                    {
-                        **base_params,
-                        "virality_score": virality_score,
-                        "hook_score": hook_score,
-                        "engagement_score": engagement_score,
-                        "value_score": value_score,
-                        "shareability_score": shareability_score,
-                        "hook_type": hook_type,
-                        "hook_title": hook_title,
-                    },
-                )
-        except DBAPIError as exc:
-            if getattr(exc.orig, "sqlstate", None) != "42703":
-                raise
-            result = await db.execute(
-                sa_text("""
-                    INSERT INTO generated_clips
-                    (id, task_id, filename, file_path, start_time, end_time, duration,
-                     text, relevance_score, reasoning, clip_order, created_at)
-                    VALUES
-                    (:id, :task_id, :filename, :file_path, :start_time, :end_time, :duration,
-                     :text, :relevance_score, :reasoning, :clip_order, NOW())
-                    ON CONFLICT (task_id, clip_order) DO UPDATE SET
-                        filename = EXCLUDED.filename,
-                        file_path = EXCLUDED.file_path,
-                        start_time = EXCLUDED.start_time,
-                        end_time = EXCLUDED.end_time,
-                        duration = EXCLUDED.duration,
-                        text = EXCLUDED.text,
-                        relevance_score = EXCLUDED.relevance_score,
-                        reasoning = EXCLUDED.reasoning,
-                        updated_at = NOW()
-                    RETURNING id
-                """),
+        score_params = {
+            **base_params,
+            "virality_score": virality_score,
+            "hook_score": hook_score,
+            "engagement_score": engagement_score,
+            "value_score": value_score,
+            "shareability_score": shareability_score,
+            "hook_type": hook_type,
+            "hook_title": hook_title,
+        }
+        attempts = [
+            (
+                """
+                INSERT INTO generated_clips
+                (id, task_id, filename, file_path, start_time, end_time, duration,
+                 text, relevance_score, reasoning, clip_order,
+                 virality_score, hook_score, engagement_score, value_score, shareability_score, hook_type,
+                 hook_title, workflow_role, part_number, workflow_meta, created_at)
+                VALUES
+                (:id, :task_id, :filename, :file_path, :start_time, :end_time, :duration,
+                 :text, :relevance_score, :reasoning, :clip_order,
+                 :virality_score, :hook_score, :engagement_score, :value_score, :shareability_score, :hook_type,
+                 :hook_title, :workflow_role, :part_number, CAST(:workflow_meta AS JSONB), NOW())
+                ON CONFLICT (task_id, clip_order) DO UPDATE SET
+                    filename = EXCLUDED.filename,
+                    file_path = EXCLUDED.file_path,
+                    start_time = EXCLUDED.start_time,
+                    end_time = EXCLUDED.end_time,
+                    duration = EXCLUDED.duration,
+                    text = EXCLUDED.text,
+                    relevance_score = EXCLUDED.relevance_score,
+                    reasoning = EXCLUDED.reasoning,
+                    virality_score = EXCLUDED.virality_score,
+                    hook_score = EXCLUDED.hook_score,
+                    engagement_score = EXCLUDED.engagement_score,
+                    value_score = EXCLUDED.value_score,
+                    shareability_score = EXCLUDED.shareability_score,
+                    hook_type = EXCLUDED.hook_type,
+                    hook_title = EXCLUDED.hook_title,
+                    workflow_role = EXCLUDED.workflow_role,
+                    part_number = EXCLUDED.part_number,
+                    workflow_meta = EXCLUDED.workflow_meta,
+                    updated_at = NOW()
+                RETURNING id
+                """,
+                {
+                    **score_params,
+                    "workflow_role": workflow_role,
+                    "part_number": part_number,
+                    "workflow_meta": json.dumps(workflow_meta or {}),
+                },
+            ),
+            (
+                """
+                INSERT INTO generated_clips
+                (id, task_id, filename, file_path, start_time, end_time, duration,
+                 text, relevance_score, reasoning, clip_order,
+                 virality_score, hook_score, engagement_score, value_score, shareability_score, hook_type,
+                 hook_title, created_at)
+                VALUES
+                (:id, :task_id, :filename, :file_path, :start_time, :end_time, :duration,
+                 :text, :relevance_score, :reasoning, :clip_order,
+                 :virality_score, :hook_score, :engagement_score, :value_score, :shareability_score, :hook_type,
+                 :hook_title, NOW())
+                ON CONFLICT (task_id, clip_order) DO UPDATE SET
+                    filename = EXCLUDED.filename,
+                    file_path = EXCLUDED.file_path,
+                    start_time = EXCLUDED.start_time,
+                    end_time = EXCLUDED.end_time,
+                    duration = EXCLUDED.duration,
+                    text = EXCLUDED.text,
+                    relevance_score = EXCLUDED.relevance_score,
+                    reasoning = EXCLUDED.reasoning,
+                    virality_score = EXCLUDED.virality_score,
+                    hook_score = EXCLUDED.hook_score,
+                    engagement_score = EXCLUDED.engagement_score,
+                    value_score = EXCLUDED.value_score,
+                    shareability_score = EXCLUDED.shareability_score,
+                    hook_type = EXCLUDED.hook_type,
+                    hook_title = EXCLUDED.hook_title,
+                    updated_at = NOW()
+                RETURNING id
+                """,
+                score_params,
+            ),
+            (
+                """
+                INSERT INTO generated_clips
+                (id, task_id, filename, file_path, start_time, end_time, duration,
+                 text, relevance_score, reasoning, clip_order, created_at)
+                VALUES
+                (:id, :task_id, :filename, :file_path, :start_time, :end_time, :duration,
+                 :text, :relevance_score, :reasoning, :clip_order, NOW())
+                ON CONFLICT (task_id, clip_order) DO UPDATE SET
+                    filename = EXCLUDED.filename,
+                    file_path = EXCLUDED.file_path,
+                    start_time = EXCLUDED.start_time,
+                    end_time = EXCLUDED.end_time,
+                    duration = EXCLUDED.duration,
+                    text = EXCLUDED.text,
+                    relevance_score = EXCLUDED.relevance_score,
+                    reasoning = EXCLUDED.reasoning,
+                    updated_at = NOW()
+                RETURNING id
+                """,
                 base_params,
-            )
+            ),
+        ]
+        if fx_meta is not None:
+            statement, params = attempts[0]
+            attempts.insert(0, (_with_fx_meta(statement), {**params, "fx_meta": json.dumps(fx_meta) if fx_meta else None}))
+        result = await _execute_newest_supported(db, attempts)
         clip_id = result.scalar()
         if not clip_id:
             raise RuntimeError("Failed to create clip: no ID returned")
@@ -143,33 +278,11 @@ class ClipRepository:
     @staticmethod
     async def get_clips_by_task(db: AsyncSession, task_id: str) -> List[Dict[str, Any]]:
         """Get all clips for a specific task, ordered by clip_order."""
-        try:
-            async with db.begin_nested():
-                result = await db.execute(
-                    sa_text("""
-                        SELECT id, filename, file_path, start_time, end_time, duration,
-                               text, relevance_score, reasoning, clip_order, created_at,
-                               virality_score, hook_score, engagement_score, value_score, shareability_score, hook_type,
-                               hook_title
-                        FROM generated_clips
-                        WHERE task_id = :task_id
-                        ORDER BY clip_order ASC
-                    """),
-                    {"task_id": task_id},
-                )
-        except DBAPIError as exc:
-            if getattr(exc.orig, "sqlstate", None) != "42703":
-                raise
-            result = await db.execute(
-                sa_text("""
-                    SELECT id, filename, file_path, start_time, end_time, duration,
-                           text, relevance_score, reasoning, clip_order, created_at
-                    FROM generated_clips
-                    WHERE task_id = :task_id
-                    ORDER BY clip_order ASC
-                """),
-                {"task_id": task_id},
-            )
+        params = {"task_id": task_id}
+        result = await _execute_newest_supported(db, [
+            (f"{statement} ORDER BY clip_order ASC", params)
+            for statement in _clip_selects("task_id = :task_id")
+        ])
 
         clips = []
         for row in result.fetchall():
@@ -187,6 +300,7 @@ class ClipRepository:
                     "clip_order": row.clip_order,
                     "created_at": row.created_at.isoformat(),
                     "video_url": f"/tasks/{task_id}/clips/{row.id}/file",
+                    "thumbnail_url": clip_thumbnail_url(task_id, row.id, row.filename),
                     "virality_score": getattr(row, "virality_score", 0) or 0,
                     "hook_score": getattr(row, "hook_score", 0) or 0,
                     "engagement_score": getattr(row, "engagement_score", 0) or 0,
@@ -194,6 +308,10 @@ class ClipRepository:
                     "shareability_score": getattr(row, "shareability_score", 0) or 0,
                     "hook_type": getattr(row, "hook_type", None),
                     "hook_title": getattr(row, "hook_title", None),
+                    "workflow_role": getattr(row, "workflow_role", None),
+                    "part_number": getattr(row, "part_number", None),
+                    "workflow_meta": _workflow_meta(getattr(row, "workflow_meta", None)),
+                    **_fx_meta(row),
                 }
             )
 
@@ -252,35 +370,10 @@ class ClipRepository:
         db: AsyncSession, clip_id: str
     ) -> Optional[Dict[str, Any]]:
         """Get one clip by ID."""
-        try:
-            async with db.begin_nested():
-                result = await db.execute(
-                    sa_text(
-                        """
-                        SELECT id, task_id, filename, file_path, start_time, end_time, duration,
-                               text, relevance_score, reasoning, clip_order,
-                               virality_score, hook_score, engagement_score, value_score, shareability_score, hook_type,
-                               hook_title, created_at
-                        FROM generated_clips
-                        WHERE id = :clip_id
-                        """
-                    ),
-                    {"clip_id": clip_id},
-                )
-        except DBAPIError as exc:
-            if getattr(exc.orig, "sqlstate", None) != "42703":
-                raise
-            result = await db.execute(
-                sa_text(
-                    """
-                    SELECT id, task_id, filename, file_path, start_time, end_time, duration,
-                           text, relevance_score, reasoning, clip_order, created_at
-                    FROM generated_clips
-                    WHERE id = :clip_id
-                    """
-                ),
-                {"clip_id": clip_id},
-            )
+        params = {"clip_id": clip_id}
+        result = await _execute_newest_supported(db, [
+            (statement, params) for statement in _clip_selects("id = :clip_id")
+        ])
         row = result.fetchone()
         if not row:
             return None
@@ -304,8 +397,13 @@ class ClipRepository:
             "shareability_score": getattr(row, "shareability_score", 0) or 0,
             "hook_type": getattr(row, "hook_type", None),
             "hook_title": getattr(row, "hook_title", None),
+            "workflow_role": getattr(row, "workflow_role", None),
+            "part_number": getattr(row, "part_number", None),
+            "workflow_meta": _workflow_meta(getattr(row, "workflow_meta", None)),
             "created_at": row.created_at.isoformat(),
             "video_url": f"/tasks/{row.task_id}/clips/{row.id}/file",
+            "thumbnail_url": clip_thumbnail_url(row.task_id, row.id, row.filename),
+            **_fx_meta(row),
         }
 
     @staticmethod
@@ -318,8 +416,18 @@ class ClipRepository:
         end_time: str,
         duration: float,
         text: str,
+        workflow_meta: Optional[Dict[str, Any]] = None,
+        fx_meta: Optional[Dict[str, Any]] = None,
+        hook_title: Any = _UNSET,
     ) -> None:
-        """Update core clip metadata and file path."""
+        """Update core clip metadata and file path.
+
+        ``workflow_meta``, when given, replaces the clip's workflow metadata
+        (a split narrows a planned clip's ranges to the half it kept).
+        ``fx_meta``, when given, replaces the clip's dynamic-edits metadata (an
+        edited FX clip keeps it non-null).
+        ``hook_title``, when given (including None), updates the clip's headline.
+        """
         rows = await db.execute(sa_text(
             "SELECT id, task_id, filename, file_path FROM generated_clips WHERE id = :clip_id"
         ), {"clip_id": clip_id})
@@ -329,30 +437,49 @@ class ClipRepository:
         file_path = await persist_clip(db, file_path, previous["task_id"])
         if previous["file_path"] != file_path:
             await queue_clip_delete(db, previous)
-        await db.execute(
-            sa_text(
-                """
+        params: Dict[str, Any] = {
+            "clip_id": clip_id,
+            "filename": filename,
+            "file_path": file_path,
+            "start_time": start_time,
+            "end_time": end_time,
+            "duration": duration,
+            "text": text,
+        }
+        statement = """
                 UPDATE generated_clips
                 SET filename = :filename,
                     file_path = :file_path,
                     start_time = :start_time,
                     end_time = :end_time,
                     duration = :duration,
-                    text = :text,
+                    text = :text,{meta}
                     updated_at = NOW()
                 WHERE id = :clip_id
                 """
-            ),
-            {
-                "clip_id": clip_id,
-                "filename": filename,
-                "file_path": file_path,
-                "start_time": start_time,
-                "end_time": end_time,
-                "duration": duration,
-                "text": text,
-            },
-        )
+        optional_columns: List[Tuple[str, str, Any]] = []
+        if hook_title is not _UNSET:
+            optional_columns.append(("hook_title", "\n                    hook_title = :hook_title,", hook_title))
+        if workflow_meta is not None:
+            optional_columns.append((
+                "workflow_meta",
+                "\n                    workflow_meta = CAST(:workflow_meta AS JSONB),",
+                json.dumps(workflow_meta),
+            ))
+        if fx_meta is not None:
+            optional_columns.append((
+                "fx_meta",
+                "\n                    fx_meta = CAST(:fx_meta AS JSONB),",
+                json.dumps(fx_meta),
+            ))
+        # Build progressive fallback statements from newest schema down to base columns.
+        attempts: List[Tuple[str, Dict[str, Any]]] = []
+        for count in range(len(optional_columns), -1, -1):
+            subset = optional_columns[:count]
+            meta_sql = "".join(frag for _, frag, _ in subset)
+            attempt_params = {**params, **{name: val for name, _, val in subset}}
+            attempts.append((statement.format(meta=meta_sql), attempt_params))
+        await _execute_newest_supported(db, attempts)
         await commit_unless_editing(db)
 
     @staticmethod

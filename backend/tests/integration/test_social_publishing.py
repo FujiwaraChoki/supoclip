@@ -381,3 +381,263 @@ async def test_refreshed_tokens_cannot_revive_a_disconnected_account(
     account = await service.repo.get_account_with_tokens(db_session, account_id)
     assert account["status"] == "revoked"
     assert account["access_token_encrypted"] == ""
+
+
+@pytest.mark.asyncio
+async def test_providers_report_tiktok_paused_by_its_flag(app, client, auth_headers, feature_flag, monkeypatch):
+    from src import feature_flags
+
+    config = app.state.config
+    monkeypatch.setattr(config, "social_publishing_access", "all")
+    monkeypatch.setattr(config, "social_publishing_providers", frozenset({"youtube", "tiktok"}))
+    for field in ("youtube_oauth_client_id", "youtube_oauth_client_secret", "tiktok_client_key", "tiktok_client_secret"):
+        monkeypatch.setattr(config, field, "test-credential")
+
+    async def providers():
+        feature_flags.clear_cache()
+        response = await client.get("/social/providers", headers=auth_headers)
+        assert response.status_code == 200, response.text
+        return {row["provider"]: row for row in response.json()["providers"]}
+
+    # Seeded off: TikTok reads as unconfigured (older clients hide it) and paused.
+    rows = await providers()
+    assert rows["tiktok"]["configured"] is False and rows["tiktok"]["paused"] is True
+    assert rows["youtube"]["configured"] is True and "paused" not in rows["youtube"]
+    blocked = await client.post("/social/connections/tiktok/authorize", headers=auth_headers)
+    assert blocked.status_code == 503 and "paused" in blocked.json()["detail"]
+
+    await feature_flag("tiktok_publishing", web_enabled=True)
+    rows = await providers()
+    assert rows["tiktok"]["configured"] is True and "paused" not in rows["tiktok"]
+    feature_flags.clear_cache()
+
+
+@pytest.mark.asyncio
+async def test_providers_gate_instagram_behind_flag_with_admin_bypass(
+    app, client, db_session, auth_headers, feature_flag, monkeypatch
+):
+    from src import feature_flags
+    from tests.integration.test_feature_flags import headers_for
+
+    await create_user(db_session, user_id="user-1", is_admin=False)
+    await create_user(db_session, user_id="admin-1", is_admin=True)
+
+    config = app.state.config
+    monkeypatch.setattr(config, "social_publishing_access", "all")
+    monkeypatch.setattr(config, "social_publishing_providers", frozenset({"youtube", "instagram"}))
+    for field in ("youtube_oauth_client_id", "youtube_oauth_client_secret", "instagram_app_id", "instagram_app_secret"):
+        monkeypatch.setattr(config, field, "test-credential")
+
+    async def providers(headers):
+        feature_flags.clear_cache()
+        response = await client.get("/social/providers", headers=headers)
+        assert response.status_code == 200, response.text
+        return {row["provider"]: row for row in response.json()["providers"]}
+
+    # Seeded off with admins_bypass=True: regular users see Coming soon (no paused banner),
+    # while admins can connect and test Instagram Reels.
+    user_rows = await providers(auth_headers)
+    assert user_rows["instagram"]["configured"] is False
+    assert "paused" not in user_rows["instagram"]
+    blocked = await client.post("/social/connections/instagram/authorize", headers=auth_headers)
+    assert blocked.status_code == 503 and "not available" in blocked.json()["detail"]
+
+    admin_headers = headers_for("admin-1")
+    admin_rows = await providers(admin_headers)
+    assert admin_rows["instagram"]["configured"] is True
+    assert "paused" not in admin_rows["instagram"]
+    started = await client.post("/social/connections/instagram/authorize", headers=admin_headers)
+    assert started.status_code == 200
+
+    await feature_flag("instagram_publishing", web_enabled=True)
+    user_rows = await providers(auth_headers)
+    assert user_rows["instagram"]["configured"] is True
+    feature_flags.clear_cache()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "get_post_notification_context", "mark_publish_notification_sent"])
+async def test_pending_publish_has_one_winner_and_notification_errors_are_isolated(
+    social_setup, client, db_session, auth_headers, monkeypatch, initialized_database, failure,
+):
+    import asyncio
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    provider, payload = social_setup
+    await db_session.execute(text("UPDATE users SET notify_on_publish = true WHERE id = 'user-1'"))
+    await db_session.commit()
+    response = await client.post("/social/posts", headers=auth_headers, json=payload)
+    post_id = response.json()["post"]["id"]
+    service = SocialService(db_session, queue_adapter=FakeQueue())
+    provider.publish_result = PublishResult(None, None, pending_handle="accepted")
+    pending = await service.publish_post(post_id)
+    provider.resolve_pending = lambda *_: PublishResult("completed", None)
+    events = []
+    monkeypatch.setattr(social_service, "capture_event", lambda event, *args: events.append(event))
+    sent = []
+
+    class Mail:
+        is_configured = True
+
+        async def send_clip_published_email(self, **kwargs):
+            sent.append(kwargs)
+
+    monkeypatch.setattr(social_service, "SocialPublishEmailService", lambda config: Mail())
+
+    async def fail_query(db, post_id):
+        await db.execute(text("SELECT 1 / 0"))
+
+    if failure:
+        monkeypatch.setattr(service.repo, failure, fail_query)
+    async with async_sessionmaker(initialized_database)() as other_db:
+        second = SocialService(other_db, queue_adapter=FakeQueue())
+        results = await asyncio.gather(
+            service.resolve_pending_post(pending), second.resolve_pending_post(pending)
+        )
+        assert all(result["status"] == "published" for result in results)
+        assert events == ["social_post_published"]
+        assert len(sent) == (0 if failure == "get_post_notification_context" else 1)
+        assert results[0]["published_at"] == results[1]["published_at"]
+
+
+@pytest.mark.asyncio
+async def test_publish_notification_respects_user_setting_and_stamps_once(
+    social_setup, client, db_session, auth_headers, monkeypatch,
+):
+    _, payload = social_setup
+    sent = []
+
+    class FakePublishEmailService:
+        def __init__(self, config):
+            self.config = config
+
+        is_configured = True
+
+        async def send_clip_published_email(self, **kwargs):
+            sent.append(kwargs)
+            return {"MessageId": f"msg-{len(sent)}"}
+
+    monkeypatch.setattr(social_service, "SocialPublishEmailService", FakePublishEmailService)
+
+    # Publish notifications are off by default.
+    first_res = await client.post("/social/posts", headers=auth_headers, json=payload)
+    assert first_res.status_code == 200
+    first_post = first_res.json()["post"]
+
+    service = SocialService(db_session, queue_adapter=FakeQueue())
+    published = await service.publish_post(first_post["id"])
+    assert published["status"] == "published"
+    assert sent == []
+
+    first_row = (
+        await db_session.execute(
+            text("SELECT publish_notification_sent_at FROM social_posts WHERE id = :id"),
+            {"id": first_post["id"]},
+        )
+    ).fetchone()
+    assert first_row.publish_notification_sent_at is None
+
+    # Turn on publish notifications for the user and publish another clip.
+    await db_session.execute(
+        text("UPDATE users SET notify_on_publish = true WHERE id = 'user-1'")
+    )
+    await db_session.commit()
+
+    second_res = await client.post("/social/posts", headers=auth_headers, json=payload)
+    assert second_res.status_code == 200
+    second_post = second_res.json()["post"]
+
+    published_second = await service.publish_post(second_post["id"])
+    assert published_second["status"] == "published"
+    assert len(sent) == 1
+    assert sent[0]["recipient"].email == "user-1@example.com"
+
+    second_row = (
+        await db_session.execute(
+            text("SELECT publish_notification_sent_at FROM social_posts WHERE id = :id"),
+            {"id": second_post["id"]},
+        )
+    ).fetchone()
+    assert second_row.publish_notification_sent_at is not None
+
+
+@pytest.mark.asyncio
+async def test_calendar_window_and_rescheduling_a_scheduled_post(
+    social_setup, client, db_session, auth_headers,
+):
+    """The posting calendar reads one window in time order and moves or rewords scheduled posts only."""
+    _provider, payload = social_setup
+    when = datetime.now(timezone.utc) + timedelta(days=2)
+    created = await client.post(
+        "/social/posts", headers=auth_headers,
+        json={**payload, "scheduled_for": when.isoformat(), "caption": "first"},
+    )
+    assert created.status_code == 200
+    post_id = created.json()["post"]["id"]
+
+    window = {"starts_at": (when - timedelta(days=1)).isoformat(), "ends_at": (when + timedelta(days=1)).isoformat()}
+    listed = await client.get("/social/posts", headers=auth_headers, params=window)
+    assert [p["id"] for p in listed.json()["posts"]] == [post_id]
+    outside = await client.get(
+        "/social/posts", headers=auth_headers,
+        params={"starts_at": (when + timedelta(days=3)).isoformat(), "ends_at": (when + timedelta(days=4)).isoformat()},
+    )
+    assert outside.json()["posts"] == []
+    too_wide = await client.get(
+        "/social/posts", headers=auth_headers,
+        params={"starts_at": when.isoformat(), "ends_at": (when + timedelta(days=200)).isoformat()},
+    )
+    assert too_wide.status_code == 400
+
+    later = when + timedelta(days=1, hours=3)
+    moved = await client.patch(
+        f"/social/posts/{post_id}", headers=auth_headers,
+        json={"scheduled_for": later.isoformat(), "caption": "  new words  ", "hashtags": ["#Clips", "clips"]},
+    )
+    assert moved.status_code == 200, moved.text
+    post = moved.json()["post"]
+    assert post["caption"] == "new words"
+    assert datetime.fromisoformat(post["scheduled_for"]) == later.replace(microsecond=later.microsecond)
+
+    past = await client.patch(
+        f"/social/posts/{post_id}", headers=auth_headers,
+        json={"scheduled_for": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()},
+    )
+    assert past.status_code == 400
+
+    cancelled = await client.post(f"/social/posts/{post_id}/cancel", headers=auth_headers)
+    assert cancelled.status_code == 200
+    after_cancel = await client.patch(f"/social/posts/{post_id}", headers=auth_headers, json={"caption": "late"})
+    assert after_cancel.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_settings_keep_scheduled_clip_and_claim_uses_new_render(
+    social_setup, client, db_session, auth_headers, tmp_path,
+):
+    from unittest.mock import AsyncMock
+    from src.services.task_service import TaskService
+
+    _, payload = social_setup
+    payload["scheduled_for"] = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    post = (await client.post("/social/posts", headers=auth_headers, json=payload)).json()["post"]
+    edited = tmp_path / "edited.mp4"
+    edited.write_bytes(b"edited")
+    service = TaskService(db_session)
+    service.task_repo.get_task_by_id = AsyncMock(return_value={
+        "source_type": "video_url", "source_url": "upload://input.mp4",
+    })
+    service.video_service.resolve_local_video_path = lambda _: edited
+    service._load_task_source_settings = AsyncMock(return_value={"output_format": "original"})
+    service.video_service.create_video_clips = AsyncMock(return_value=[{
+        "clip_id": 1, "filename": edited.name, "path": str(edited), "start_time": "00:00",
+        "end_time": "00:10", "duration": 10,
+    }])
+    await service.regenerate_all_clips_for_task(payload["task_id"], None, 28, None, "default")
+    publishing = SocialService(db_session, queue_adapter=FakeQueue())
+    detail = await publishing.get_post("user-1", post["id"])
+    assert detail["status"] == "scheduled"
+    assert detail["clip_id"] == payload["clip_id"]
+    await publishing.repo.update_post(db_session, post["id"], status="queued")
+    claimed = await publishing.repo.claim_post(db_session, post["id"], media_token_expires_at=None)
+    assert claimed["source_file_path"] == str(edited)

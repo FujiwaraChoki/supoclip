@@ -94,6 +94,8 @@
     "connectedNotice": "已连接 {label}。",
     "connectedAs": "已以 {account} 连接 {label}。",
     "disconnectConfirm": "断开 {account}？它的排期发布会被取消。",
+    "disconnectConfirmYoutube": "要断开 {account} 吗？它的定时帖子会被取消，SupoClip 会删除为此频道从 YouTube 保存的数据：频道名称和头像、你的 Shorts 链接及其统计数据。你在 YouTube 上的视频不受影响。",
+    "channelUpdated": "频道信息更新于{ago}",
     "disconnectError": "无法断开账号",
     "connectHeading": "连接账号",
     "connect": "连接",
@@ -111,7 +113,9 @@
     "reconnect": "重新连接",
     "disconnect": "断开连接",
     "analytics": "数据分析",
-    "analyticsHint": "已发布片段的观看、点赞和评论，按平台、钩子和时长查看。"
+    "analyticsHint": "已发布片段的观看、点赞和评论，按平台、钩子和时长查看。",
+    "tiktokPaused": "我们正在修复 TikTok 的一个问题，TikTok 发布暂时暂停。其他平台照常可用。",
+    "paused": "已暂停"
   },
   "accounts": "账号",
   "accountsHint": "选择一个或多个账号。标题、文案和话题标签将共用。",
@@ -125,5 +129,8 @@
   "refreshPrivacy": "刷新选项",
   "loadingPrivacy": "正在检查 TikTok 发布选项…",
   "privacyLoadFailed": "无法加载发布选项，请刷新后重试。",
-  "tiktokPublicUnavailable": "此 TikTok 账号不支持公开发布。请在 TikTok 中检查隐私设置，然后刷新这些选项。"
+  "tiktokPublicUnavailable": "此 TikTok 账号不支持公开发布。请在 TikTok 中检查隐私设置，然后刷新这些选项。",
+  "tiktokPrivateAccountRequired": "TikTok 尚未批准 SupoClip 的应用，因此只接受来自私密账号的仅自己可见发布。发布前，请在 TikTok 中开启「设置和隐私 → 隐私 → 私密账号」。",
+  "tiktokPaused": "我们正在修复 TikTok 的一个问题，TikTok 发布暂时暂停。其他平台照常可用。",
+  "unappliedEditsWarning": "此片段包含尚未保存到片段的编辑器更改。请先<link>在编辑器中保存片段</link>，然后再发布您的编辑。"
 }

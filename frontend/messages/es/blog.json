@@ -82,7 +82,7 @@
         },
         "source": {
           "label": "Acceso al código",
-          "supoclip": "Repositorio público AGPL-3.0",
+          "supoclip": "Licencia de código fuente no comercial de SupoClip",
           "supolive": "No anuncia en su página de inicio una opción de código abierto ni de autoalojamiento"
         },
         "usecase": {
@@ -163,7 +163,7 @@
     "choose": {
       "heading": "¿Cuál deberías elegir?",
       "p1": "Elige SupoClip para una biblioteca de pódcasts, entrevistas, webinars o VOD de transmisiones que quieras reutilizar con un pipeline personalizable. Reúne descubrimiento de clips, puntaje, subtítulos y encuadre vertical, y te deja inspeccionar y ampliar la aplicación.",
-      "p2": "Si tu requisito esencial es recortar una transmisión mientras sigue en vivo y publicar los resultados automáticamente, evalúa el flujo en vivo que anuncia supo.live. El flujo de SupoClip para video grabado no debe tratarse como un reemplazo verificado de esas funciones."
+      "p2": "Si tu requisito esencial es recortar una transmisión mientras sigue en vivo, SupoClip también lo hace en Creator y Team: recorta la parte más reciente de un directo de YouTube, Twitch o Kick, o sigue recortando cada 30 minutos hasta que termine. Compáralo con el flujo en vivo que anuncia supo.live antes de elegir."
     },
     "start": {
       "heading": "Empieza a armar un flujo de recorte que controlas",
@@ -184,11 +184,11 @@
       },
       "1": {
         "question": "¿Autoalojar SupoClip es gratis?",
-        "answer": "SupoClip ofrece código fuente gratis bajo AGPL-3.0. Ejecutarlo igual implica hardware o alojamiento, almacenamiento, transcripción y cualquier uso de pago de un LLM. SupoClip alojado tiene sus propias condiciones de servicio y precios."
+        "answer": "SupoClip permite el autoalojamiento y las bifurcaciones para fines no comerciales, y los creadores individuales pueden autoalojarlo para hacer clips para sus propios canales monetizados. Las empresas, las agencias, el trabajo para clientes y el alojamiento de pago requieren la autorización previa por escrito de Yves Computer Company LLC. Ejecutarlo igual implica hardware o alojamiento, almacenamiento, transcripción y cualquier uso de pago de un LLM. SupoClip alojado tiene sus propias condiciones de servicio y precios."
       },
       "2": {
         "question": "¿SupoClip puede reemplazar el recorte de transmisiones en vivo y la publicación automática?",
-        "answer": "Esta comparación recomienda SupoClip para videos grabados y VOD de transmisiones. Supo.live anuncia recorte durante transmisiones en vivo y publicaciones sociales programadas; aquí no se presentan esas capacidades como equivalentes de SupoClip."
+        "answer": "En gran parte, sí. SupoClip recorta videos grabados y VOD de transmisiones en todos los planes, y en Creator y Team también recorta directos de YouTube, Twitch y Kick mientras están en vivo y programa publicaciones en las cuentas conectadas. Supo.live también anuncia recorte durante transmisiones en vivo y publicaciones programadas; compara los detalles que te importan."
       }
     },
     "closing": "Explora nuestra <openSource>guía del recortador de video de código abierto</openSource> o lee la <comparison>comparación de SupoClip frente a OpusClip</comparison>."
@@ -251,7 +251,7 @@
       },
       "source": {
         "label": "Código fuente",
-        "supoclip": "Público, <license>AGPL-3.0</license>"
+        "supoclip": "Público, <license>Licencia de código fuente no comercial de SupoClip</license>"
       },
       "pricing": {
         "label": "Modelo de precios",
@@ -330,7 +330,7 @@
     "faqs": {
       "0": {
         "question": "¿SupoClip autoalojado es gratis?",
-        "answer": "El código es gratis bajo AGPL-3.0 y el modo autoalojado no tiene límites de generación ni muro de pago. Igual pagas tu propio hardware o servidor, y cualquier transcripción en la nube o uso de LLM que configures. Una instalación con Whisper y Ollama evita tarifas de IA por solicitud, pero necesita suficiente cómputo local."
+        "answer": "SupoClip permite el autoalojamiento y las bifurcaciones para fines no comerciales, y los creadores individuales pueden autoalojarlo para hacer clips para sus propios canales monetizados. Las empresas, las agencias, el trabajo para clientes y el alojamiento de pago requieren la autorización previa por escrito de Yves Computer Company LLC. Igual pagas tu propio hardware o servidor, y cualquier transcripción en la nube o uso de LLM que configures. Una instalación con Whisper y Ollama evita tarifas de IA por solicitud, pero necesita suficiente cómputo local."
       },
       "1": {
         "question": "¿SupoClip puede correr sin servicios de IA en la nube?",
@@ -438,7 +438,7 @@
       "li5": "<strong>Cambia la contraseña de la base de datos.</strong> <code>docker-compose.yml</code> deja fijo <code>supoclip_password</code> en cuatro lugares: <code>POSTGRES_PASSWORD</code> en el servicio <code>postgres</code> y <code>DATABASE_URL</code> en los servicios <code>frontend</code>, <code>backend</code> y <code>worker</code>. Editar solo <code>POSTGRES_PASSWORD</code> en <code>.env</code> no cambia ninguno. Sobrescribe los cuatro, como se muestra abajo.",
       "li6": "<strong>Define <code>REDIS_PASSWORD</code></strong>; el contenedor de Redis activa AUTH cuando no está vacío.",
       "li7": "<strong>Cierra los registros</strong> con <code>DISABLE_SIGN_UP=true</code> si la instancia es solo para tu equipo.",
-      "li8": "<strong>Revisa los límites:</strong> <code>MAX_VIDEO_DURATION</code> (predeterminado 5400 s, 90 minutos) y <code>MAX_VIDEO_UPLOAD_BYTES</code> (predeterminado 4 GB).",
+      "li8": "<strong>Revisa el límite de subida:</strong> <code>MAX_VIDEO_UPLOAD_BYTES</code> (predeterminado 4 GB). Las instalaciones autoalojadas no tienen límite de duración de vídeo.",
       "labelReset": "docker-compose.override.yml (Compose v2.24+)",
       "passwordIntro": "Para la contraseña de la base de datos, pon un valor nuevo en <code>POSTGRES_PASSWORD</code> dentro de <code>.env</code>. Genéralo con <code>openssl rand -hex 24</code>, porque el hexadecimal no necesita escape dentro de una URL. Luego apunta los cuatro ajustes a ese valor en el mismo archivo de override:",
       "labelPassword": "docker-compose.override.yml (fúndelo en cualquier override que ya tengas)",

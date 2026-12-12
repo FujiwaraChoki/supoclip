@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useEffect, useRef, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -13,6 +13,8 @@ import {
   Github,
   Info,
   Menu,
+  Minus,
+  Plus,
   Upload,
   X,
 } from "lucide-react";
@@ -20,13 +22,17 @@ import {
 import { Announcements } from "@/components/announcements";
 import { BillingIntervalToggle, ComingSoonTag, useBillingPlanText } from "@/components/billing/upgrade-prompt";
 import { FaqSection } from "@/components/landing/faq-section";
+import { DynamicEditsSection } from "@/components/landing/dynamic-edits-section";
 import { EditorSection } from "@/components/landing/editor-section";
 import { FeatureBento } from "@/components/landing/feature-bento";
 import { HeroStage, SourceStickers } from "@/components/landing/hero-stage";
+import { LiveClippingSection } from "@/components/landing/live-clipping-section";
 import { ProductFilm } from "@/components/landing/product-film";
 import { PublishSection } from "@/components/landing/publish-section";
 import { Reveal, SectionHeading } from "@/components/landing/reveal";
 import { CreatorOfferBanner } from "@/components/marketing/creator-offer-banner";
+import { SaleBand, SaleNote, SalePill, useActiveSale } from "@/components/marketing/sale";
+import { saleApplies, salePrice, SALE_MONTHLY_MONTHS, type Sale } from "@/lib/sale";
 import { SiteFooter } from "@/components/marketing/site-footer";
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { Button } from "@/components/ui/button";
@@ -39,7 +45,11 @@ import {
   annualMonthlyEquivalent,
   annualMonthsFree,
   billingPlanMessageKey,
+  calculateTeamPricing,
+  formatCurrencyAmount,
   getPublicBillingPlans,
+  getTeamBillingConfig,
+  MAX_TEAM_SEATS,
   planPrice,
   socialPublishingStage,
   type BillingInterval,
@@ -49,7 +59,8 @@ import {
   getMarketingLink,
   type MarketingLink,
 } from "@/lib/marketing-links";
-import { APP_STORE_URL, GITHUB_URL, HOSTED_APP_URL, PRODUCT_HUNT_BADGE_URL, PRODUCT_HUNT_URL } from "@/lib/site";
+import { contentLangAttr } from "@/lib/localized-guides";
+import { APP_STORE_URL, DISCORD_COMMUNITY_URL, GITHUB_URL, HOSTED_APP_URL, PRODUCT_HUNT_BADGE_URL, PRODUCT_HUNT_URL, SOURCE_LICENSE_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -62,6 +73,8 @@ const NAV_LINKS = [
   { href: "#publish", key: "publishing" },
   { href: "#pricing", key: "pricing" },
   { href: "#open-source", key: "openSource" },
+  { href: "/examples", key: "examples" },
+  { href: "/faq", key: "faq" },
   { href: "/blog", key: "blog" },
   { href: "/affiliate", key: "affiliate" },
 ] as const;
@@ -81,9 +94,10 @@ function getPlans(
   tCommon: Translate,
   interval: BillingInterval,
   planText: ReturnType<typeof useBillingPlanText>,
+  sale: Sale | null = null,
 ) {
   // The landing page states which platforms scheduling reaches, so it swaps the
-  // generic billing line for its own YouTube (live) / TikTok + Instagram (soon) pair.
+  // generic billing line for YouTube + TikTok (live) and Instagram (soon).
   const showScheduling = socialPublishingStage() !== "off";
   const genericScheduling = planText.t("highlights.scheduling");
   return [
@@ -92,10 +106,13 @@ function getPlans(
       name: tCommon("plans.selfHost"),
       price: "$0",
       originalPrice: null as string | null,
+      saleBadge: null as string | null,
+      onSale: false,
       period: t("pricing.period.forever"),
       note: null as string | null,
       soon: null as string | null,
       usageExample: null as string | null,
+      limits: null as PlanLimits | null,
       description: t("pricing.selfHost.description"),
       features: [
         t("pricing.selfHost.features.crop"),
@@ -109,25 +126,38 @@ function getPlans(
       highlighted: false,
     },
     ...getPublicBillingPlans().map((plan) => {
+      // The sale covers some intervals only: elsewhere the card keeps its price and hints at the sale.
+      const onSale = sale !== null && saleApplies(sale, interval);
       const exampleVideos = Math.floor(plan.minuteLimit / PRICING_EXAMPLE_VIDEO_MINUTES);
       const scheduling = plan.scheduling && showScheduling;
       return {
         id: plan.id,
         name: tCommon(`plans.${billingPlanMessageKey(plan.id)}`),
-        price: `$${planPrice(plan, interval)}`,
-        originalPrice: interval === "year" && annualMonthsFree(plan) > 0 ? `$${annualFullPrice(plan)}` : null,
+        // On sale, the regular price is struck through and the note says how long the sale price lasts.
+        price: `$${onSale && sale ? salePrice(planPrice(plan, interval), sale) : planPrice(plan, interval)}`,
+        originalPrice: onSale
+          ? `$${planPrice(plan, interval)}`
+          : interval === "year" && annualMonthsFree(plan) > 0 ? `$${annualFullPrice(plan)}` : null,
         period: interval === "year" ? t("pricing.period.year") : t("pricing.period.month"),
-        note: interval === "year" ? t("pricing.billedYearly", { price: annualMonthlyEquivalent(plan) }) : null,
+        note: onSale && sale
+          ? interval === "year"
+            ? t("sale.noteYearly", { percent: sale.percentOff, price: planPrice(plan, interval) })
+            : t("sale.noteMonthly", { percent: sale.percentOff, months: SALE_MONTHLY_MONTHS, price: planPrice(plan, interval) })
+          : interval === "year" ? t("pricing.billedYearly", { price: annualMonthlyEquivalent(plan) }) : null,
+        saleBadge: sale ? t(onSale ? "sale.badge" : "sale.badgeYearly", { percent: sale.percentOff }) : null,
+        onSale,
         soon: scheduling ? t("pricing.schedulingSoon") : null,
         usageExample:
           exampleVideos > 0
             ? t("pricing.usageExample.videos", { count: exampleVideos })
             : null,
         description: t(`pricing.${plan.id}.description`),
+        limits: { monthly: planText.formatRuntime(plan.minuteLimit * 60), perVideo: planText.formatRuntime(plan.youtubeMaxMinutes * 60) },
         features: [
-          ...planText.highlights(plan).filter((line) => line !== genericScheduling),
+          // Video a month and the per-video length are in the limits block above the list.
+          ...planText.highlights(plan).filter((line) => line !== genericScheduling && line !== planText.perVideo(plan) && line !== planText.monthly(plan)),
           // Creator schedules; plans without scheduling can still post right away.
-          ...(scheduling ? [t("pricing.schedulingYoutube")] : showScheduling ? [t("pricing.publishYoutube")] : []),
+          ...(scheduling ? [t("pricing.schedulingPlatforms")] : showScheduling ? [t("pricing.publishPlatforms")] : []),
           t("pricing.hosted.tracking"),
           t("pricing.hosted.exports"),
         ],
@@ -137,6 +167,46 @@ function getPlans(
       };
     }),
   ];
+}
+
+type PlanLimits = { monthly: string; perVideo: string };
+
+/** Video a month and the longest single video: the two limits people run into, before the feature list. */
+function PlanLimitsBlock({ limits, note, className }: { limits: PlanLimits; note?: string | null; className?: string }) {
+  const t = useTranslations("marketing");
+  return (
+    <dl className={cn("mt-6 divide-y rounded-xl border text-sm", className)} data-testid="plan-limits">
+      {([["monthly", limits.monthly], ["perVideo", limits.perVideo]] as const).map(([key, value]) => (
+        <div key={key} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+          <dt className="flex items-center text-muted-foreground">
+            {t(`pricing.limits.${key}`)}
+            {key === "monthly" && note && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={note}
+                    className="ml-1 inline-flex rounded-full p-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Info className="size-3.5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  sideOffset={6}
+                  // Light so it stands out on the dark Pro card too.
+                  className="max-w-60 bg-background text-foreground shadow-lg ring-1 ring-border [&_svg]:bg-background [&_svg]:fill-background"
+                >
+                  {note}
+                </TooltipContent>
+              </Tooltip>
+            )}
+          </dt>
+          <dd className="shrink-0 font-display font-bold tracking-tight tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 function PrimaryCta({ authEnabled, label, hostedLabel, className }: {
@@ -163,11 +233,25 @@ function PrimaryCta({ authEnabled, label, hostedLabel, className }: {
 }
 
 export default function LandingPage() {
+  const locale = useLocale();
   const t = useTranslations("marketing");
   const tCommon = useTranslations("common");
   const planText = useBillingPlanText();
   const [billingInterval, setBillingInterval] = useState<BillingInterval>("month");
-  const plans = getPlans(t, tCommon, billingInterval, planText);
+  const teamConfig = getTeamBillingConfig();
+  const [teamSeats, setTeamSeats] = useState<number>(teamConfig.includedSeats);
+  const teamPricing = calculateTeamPricing(teamSeats, billingInterval, teamConfig);
+  const sale = useActiveSale();
+  // While a sale covers yearly plans, pricing opens on yearly (the bigger saving), unless the visitor has chosen.
+  const intervalChosen = useRef(false);
+  useEffect(() => {
+    if (sale && !intervalChosen.current && saleApplies(sale, "year")) setBillingInterval("year");
+  }, [sale]);
+  const chooseInterval = (value: BillingInterval) => {
+    intervalChosen.current = true;
+    setBillingInterval(value);
+  };
+  const plans = getPlans(t, tCommon, billingInterval, planText, sale);
   const [scrolled, setScrolled] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const authEnabled = !isLandingOnlyModeEnabled;
@@ -198,7 +282,7 @@ export default function LandingPage() {
             <span className="font-display text-[17px] font-bold tracking-tight">SupoClip</span>
           </Link>
 
-          <div className="hidden items-center gap-1 md:flex">
+          <div className="hidden items-center gap-1 xl:flex">
             {NAV_LINKS.map(({ href, key }) => {
               const className =
                 "whitespace-nowrap rounded-full px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
@@ -210,7 +294,7 @@ export default function LandingPage() {
             })}
           </div>
 
-          <div className="hidden items-center gap-1 md:flex">
+          <div className="hidden items-center gap-1 xl:flex">
             {authEnabled ? (
               <>
                 <Button asChild variant="ghost" size="sm" className="rounded-full">
@@ -234,7 +318,7 @@ export default function LandingPage() {
             variant="ghost"
             size="icon"
             onClick={() => setMobileNavOpen((open) => !open)}
-            className="rounded-full md:hidden"
+            className="rounded-full xl:hidden"
             aria-label={t("nav.toggleMenu")}
             aria-expanded={mobileNavOpen}
           >
@@ -243,7 +327,7 @@ export default function LandingPage() {
         </nav>
 
         {mobileNavOpen && (
-          <div className="animate-rise mx-auto mt-2 max-w-6xl rounded-3xl border bg-background/95 p-3 shadow-lg backdrop-blur-xl md:hidden">
+          <div className="animate-rise mx-auto mt-2 max-w-6xl rounded-3xl border bg-background/95 p-3 shadow-lg backdrop-blur-xl xl:hidden">
             {NAV_LINKS.map(({ href, key }) => {
               const className =
                 "block rounded-2xl px-4 py-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
@@ -286,9 +370,10 @@ export default function LandingPage() {
         <div className="relative mx-auto max-w-6xl px-6">
           <div className="mx-auto max-w-4xl text-center">
             <div
-              className="mb-8 flex flex-wrap items-center justify-center gap-2"
+              className="mb-8 flex flex-col items-center gap-2"
               style={{ animation: "landing-fade-in-up 0.7s ease-out both" }}
             >
+              <SalePill />
               <Announcements landing />
             </div>
 
@@ -342,7 +427,7 @@ export default function LandingPage() {
               <span>{t("hero.sources.label")}</span>
               {(["youtube", "twitch", "kick"] as const).map((source) => (
                 <span key={source} className="flex items-center gap-1.5 text-foreground/80">
-                  <VideoSourceIcon source={source} className="size-4" aria-hidden />
+                  <VideoSourceIcon source={source} className="size-4" aria-hidden labelled />
                   {VIDEO_SOURCE_LABELS[source]}
                 </span>
               ))}
@@ -354,21 +439,25 @@ export default function LandingPage() {
             <span className="hidden h-5 w-px bg-border lg:block" />
             <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
               <span>{t("hero.publishTo")}</span>
-              <span className="flex items-center gap-1.5 text-foreground/80">
-                <SocialProviderIcon provider="youtube" className="size-4" />
-                YouTube
-              </span>
-              {(["tiktok", "instagram"] as const).map((provider) => (
-                <span key={provider} className="flex items-center gap-1.5 opacity-60">
-                  <SocialProviderIcon provider={provider} className="size-4" />
-                  {t(`publish.platforms.${provider}Short`)}
+              {(["youtube", "tiktok"] as const).map((provider) => (
+                <span key={provider} className="flex items-center gap-1.5 text-foreground/80">
+                  <SocialProviderIcon provider={provider} className="size-4" labelled />
+                  {t(`publish.platforms.${provider}`)}
                 </span>
               ))}
-              <ComingSoonTag />
+              <span className="flex flex-wrap items-center gap-1.5 opacity-60">
+                <SocialProviderIcon provider="instagram" className="size-4" />
+                {t("publish.platforms.instagramShort")}
+                <ComingSoonTag />
+              </span>
             </div>
           </Reveal>
         </div>
       </section>
+
+      {/* ─── SALE (only while one runs) ─── */}
+      <SaleBand />
+      <SaleNote />
 
       {/* ─── HOW IT WORKS ─── */}
       <section id="how-it-works" className="scroll-mt-24 border-y bg-canvas py-24 md:py-32">
@@ -382,7 +471,11 @@ export default function LandingPage() {
 
       <FeatureBento />
 
+      <DynamicEditsSection />
+
       <EditorSection />
+
+      <LiveClippingSection />
 
       <PublishSection />
 
@@ -398,12 +491,12 @@ export default function LandingPage() {
             <BillingIntervalToggle
               className="rounded-full bg-background [&_button]:rounded-full"
               value={billingInterval}
-              onChange={setBillingInterval}
+              onChange={chooseInterval}
               plan={getPublicBillingPlans()[0]}
             />
           </Reveal>
 
-          <div className="mx-auto mt-14 grid max-w-5xl items-stretch gap-4 md:grid-cols-3">
+          <div className="mx-auto mt-14 grid max-w-6xl items-stretch gap-4 lg:grid-cols-3">
             {plans.map((plan, i) => (
               <Reveal key={plan.id} delay={i * 0.08} className="h-full">
                 <div
@@ -416,20 +509,31 @@ export default function LandingPage() {
                 >
                   <div className="flex items-center justify-between gap-3">
                     <h3 className="font-display text-xl font-bold tracking-tight">{plan.name}</h3>
-                    {plan.highlighted && (
-                      <span className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        {t("pricing.popular")}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {plan.saleBadge && (
+                        <span data-testid="sale-badge" className="rounded-full bg-brand-soft px-2.5 py-0.5 text-[11px] font-semibold text-brand">
+                          {plan.saleBadge}
+                        </span>
+                      )}
+                      {plan.highlighted && (
+                        <span className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          {t("pricing.popular")}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <p className="mt-1.5 min-h-10 text-sm text-muted-foreground">{plan.description}</p>
+                  <p className="mt-1.5 text-sm text-muted-foreground lg:min-h-10">{plan.description}</p>
 
-                  <div className="mt-7 @container">
+                  <div className="mt-5 @container">
+                    {/* A sale price is wide: the regular price goes on its own line so the period never wraps. */}
+                    {plan.onSale && plan.originalPrice && (
+                      <p className="mb-1 text-base text-muted-foreground line-through">{plan.originalPrice}</p>
+                    )}
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                      {plan.originalPrice && (
+                      {plan.originalPrice && !plan.onSale && (
                         <span className="text-lg text-muted-foreground line-through">{plan.originalPrice}</span>
                       )}
-                      <span className="font-display max-w-full whitespace-nowrap text-[clamp(1.75rem,16cqi,3rem)] font-bold tracking-tight">
+                      <span className="font-display max-w-full whitespace-nowrap text-[clamp(1.75rem,16cqi,3rem)] font-bold tracking-tight leading-none">
                         {plan.price}
                       </span>
                       <span className="shrink-0 whitespace-nowrap text-sm text-muted-foreground">{plan.period}</span>
@@ -437,37 +541,13 @@ export default function LandingPage() {
                     {plan.note && <p className="mt-1 text-xs text-muted-foreground">{plan.note}</p>}
                   </div>
 
+                  {plan.limits && <PlanLimitsBlock limits={plan.limits} note={plan.usageExample} />}
+
                   <ul className="mt-7 flex-1 space-y-3 border-t pt-7">
-                    {plan.features.map((feature, index) => (
+                    {plan.features.map((feature) => (
                       <li key={feature} className="flex items-start gap-3 text-sm">
                         <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                        {/* The first line is the minute allowance; translate it into videos right there. */}
-                        {index === 0 && plan.usageExample ? (
-                          <span>
-                            {feature}
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <button
-                                  type="button"
-                                  aria-label={plan.usageExample}
-                                  className="ml-1 inline-flex translate-y-[2px] rounded-full p-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                >
-                                  <Info className="size-3.5" />
-                                </button>
-                              </TooltipTrigger>
-                              <TooltipContent
-                                side="top"
-                                sideOffset={6}
-                                // Light so it stands out on the dark Pro card too.
-                                className="max-w-60 bg-background text-foreground shadow-lg ring-1 ring-border [&_svg]:bg-background [&_svg]:fill-background"
-                              >
-                                {plan.usageExample}
-                              </TooltipContent>
-                            </Tooltip>
-                          </span>
-                        ) : (
-                          feature
-                        )}
+                        {feature}
                       </li>
                     ))}
                     {plan.soon && (
@@ -501,7 +581,7 @@ export default function LandingPage() {
                         </a>
                       </div>
                     ) : authEnabled ? (
-                      <Button asChild size="lg" variant={plan.highlighted ? "default" : "outline"} className="h-11 w-full rounded-full text-sm">
+                      <Button asChild size="lg" variant={plan.highlighted ? "default" : "outline"} className="upgrade-cta h-11 w-full rounded-full text-sm">
                         <Link href="/sign-up">
                           {plan.cta}
                           <ArrowRight className="size-4" />
@@ -521,6 +601,131 @@ export default function LandingPage() {
             ))}
           </div>
 
+          {/* Team: one wide card under the individual plans. Below lg the columns stack: pricing, details, button. */}
+          <Reveal delay={plans.length * 0.08} className="mx-auto mt-4 max-w-6xl">
+            <div className="grid gap-8 rounded-[26px] border bg-card p-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:grid-rows-[1fr_auto] lg:gap-x-12 lg:gap-y-6 lg:p-9">
+              <div>
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="font-display text-xl font-bold tracking-tight">
+                    {tCommon("plans.team")}
+                  </h3>
+                  <span className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    {t("pricing.team.badge")}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm text-muted-foreground">
+                  {t("pricing.team.description")}
+                </p>
+
+                <div className="mt-7 @container">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    {billingInterval === "year" && teamPricing.monthsFree > 0 && (
+                      <span className="text-lg text-muted-foreground line-through">
+                        ${formatCurrencyAmount(teamPricing.annualFullPrice)}
+                      </span>
+                    )}
+                    <span className="font-display max-w-full whitespace-nowrap text-[clamp(1.75rem,16cqi,3rem)] font-bold tracking-tight leading-none">
+                      ${formatCurrencyAmount(teamPricing.totalPrice)}
+                    </span>
+                    <span className="shrink-0 whitespace-nowrap text-sm text-muted-foreground">
+                      {billingInterval === "year" ? t("pricing.period.year") : t("pricing.period.month")}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {billingInterval === "year"
+                      ? t("pricing.billedYearly", { price: formatCurrencyAmount(Math.round(teamPricing.monthlyEquivalent * 100) / 100) })
+                      : t("pricing.team.seatAddon", {
+                          seats: teamConfig.includedSeats,
+                          price: teamConfig.seatPriceMonthly,
+                          hours: Math.round(teamConfig.extraSeatMinuteLimit / 60),
+                        })}
+                  </p>
+                </div>
+
+                {/* Seat selector */}
+                <div className="mt-4 flex items-center justify-between rounded-xl border bg-background px-3 py-2 text-xs lg:max-w-xs">
+                  <span className="font-medium text-muted-foreground">
+                    {t("pricing.team.seatsLabel", { count: teamPricing.seats })}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={t("pricing.team.decreaseSeats")}
+                      disabled={teamPricing.seats <= teamConfig.includedSeats}
+                      onClick={() => setTeamSeats((value) => Math.max(teamConfig.includedSeats, value - 1))}
+                      className="flex size-6 items-center justify-center rounded-md border text-foreground transition-colors hover:bg-muted disabled:opacity-40"
+                    >
+                      <Minus className="size-3" />
+                    </button>
+                    <span className="w-6 text-center font-semibold tabular-nums">
+                      {teamPricing.seats}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={t("pricing.team.increaseSeats")}
+                      disabled={teamPricing.seats >= MAX_TEAM_SEATS}
+                      onClick={() => setTeamSeats((value) => Math.min(MAX_TEAM_SEATS, value + 1))}
+                      className="flex size-6 items-center justify-center rounded-md border text-foreground transition-colors hover:bg-muted disabled:opacity-40"
+                    >
+                      <Plus className="size-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-l lg:pl-12">
+                <PlanLimitsBlock
+                  className="mt-0"
+                  limits={{ monthly: planText.formatRuntime(teamPricing.totalHours * 3600), perVideo: planText.formatRuntime(teamConfig.youtubeMaxMinutes * 60) }}
+                />
+                <ul className="mt-6 grid gap-x-8 gap-y-3 border-t pt-6 sm:grid-cols-2">
+                  <li className="flex items-start gap-3 text-sm">
+                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    {t("pricing.team.features.pooledHours", { hours: teamPricing.totalHours })}
+                  </li>
+                  <li className="flex items-start gap-3 text-sm">
+                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    {t("pricing.team.features.seats", { seats: teamPricing.seats })}
+                  </li>
+                  <li className="flex items-start gap-3 text-sm">
+                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    {t("pricing.team.features.quality", {
+                      resolution: teamConfig.resolution,
+                      hours: Math.round(teamConfig.youtubeMaxMinutes / 60),
+                    })}
+                  </li>
+                  <li className="flex items-start gap-3 text-sm">
+                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    {/* Scheduling is only promised where publishing is offered, as on the Creator card. */}
+                    {t(socialPublishingStage() === "off" ? "pricing.team.features.aiEdits" : "pricing.team.features.sharedWorkspace", { aiEdits: teamConfig.aiEditLimit })}
+                  </li>
+                  <li className="flex items-start gap-3 text-sm">
+                    <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    {t("pricing.team.features.roles")}
+                  </li>
+                </ul>
+              </div>
+
+              <div className="lg:col-start-1 lg:row-start-2 lg:max-w-xs">
+                {authEnabled ? (
+                  <Button asChild size="lg" variant="outline" className="h-11 w-full rounded-full text-sm">
+                    <Link href="/sign-up?next=/settings/team">
+                      {t("pricing.team.cta")}
+                      <ArrowRight className="size-4" />
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button asChild size="lg" variant="outline" className="h-11 w-full rounded-full text-sm">
+                    <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
+                      {t("hero.useHosted")}
+                      <ExternalLink className="size-4" />
+                    </a>
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Reveal>
+
           <Reveal>
             <p className="mx-auto mt-10 max-w-md text-center text-sm text-muted-foreground">{t("pricing.clipsNote")}</p>
             <p className="mx-auto mt-2 max-w-md text-center text-xs text-muted-foreground">
@@ -536,7 +741,57 @@ export default function LandingPage() {
 
       <FaqSection />
 
-      {/* ─── OPEN SOURCE ─── */}
+      {/* ─── COMMUNITY ─── */}
+      <section id="community" aria-labelledby="community-title" className="relative scroll-mt-24 overflow-hidden border-t py-24 md:py-32">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[34rem] bg-[radial-gradient(currentColor_1px,transparent_1.5px)] bg-[size:22px_22px] text-foreground/[0.13] [mask-image:radial-gradient(ellipse_55%_60%_at_50%_28%,black,transparent)]"
+        />
+        <div className="relative mx-auto max-w-6xl px-6">
+          <Reveal className="flex flex-col items-center text-center">
+            <div className="relative">
+              <div aria-hidden="true" className="absolute inset-0 -z-10 scale-150 rounded-full bg-[#5865f2]/20 blur-2xl" />
+              <div className="flex size-20 items-center justify-center rounded-[22px] border bg-background shadow-[0_18px_40px_-18px_rgba(88,101,242,0.6)]">
+                <Image src="/discord-mark.svg" alt="" width={42} height={31} className="h-auto" />
+              </div>
+            </div>
+            <p className="mt-8 text-sm font-medium text-muted-foreground">{t("community.eyebrow")}</p>
+            <h2
+              id="community-title"
+              className="mt-3 max-w-3xl font-display text-[2.6rem] font-bold leading-[0.98] tracking-[-0.035em] text-balance sm:text-6xl lg:text-7xl"
+            >
+              {t("community.title")}
+            </h2>
+            <p className="mt-6 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">{t("community.body")}</p>
+            <Button asChild size="lg" className="mt-9 h-12 rounded-full bg-[#5865f2] px-7 text-[15px] text-white shadow-[0_10px_30px_-10px_rgba(88,101,242,0.8)] hover:bg-[#4752c4]">
+              <a href={DISCORD_COMMUNITY_URL} target="_blank" rel="noopener noreferrer">
+                {t("community.join")}
+                <ArrowUpRight aria-hidden="true" className="size-4" />
+              </a>
+            </Button>
+          </Reveal>
+
+          <Reveal delay={0.08}>
+            <ol className="mx-auto mt-20 grid max-w-5xl border-t sm:grid-cols-3">
+              {[
+                { key: "showcase", channel: "showcase" },
+                { key: "tips", channel: "creator-tips" },
+                { key: "ideas", channel: "feature-requests" },
+              ].map(({ key, channel }, index) => (
+                <li key={key} className="border-b py-6 sm:border-b-0 sm:px-8 sm:py-8 sm:first:pl-0 sm:[&:not(:first-child)]:border-l">
+                  <div className="flex items-center justify-between font-mono text-xs">
+                    <span className="text-[#4752c4] dark:text-[#a5adff]">#{channel}</span>
+                    <span aria-hidden="true" className="text-muted-foreground/70">0{index + 1}</span>
+                  </div>
+                  <p className="mt-4 font-display text-xl font-bold leading-snug tracking-tight">{t(`community.activities.${key}`)}</p>
+                </li>
+              ))}
+            </ol>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* ─── SELF-HOSTING ─── */}
       <section id="open-source" className="scroll-mt-24 border-y bg-canvas py-24 md:py-32">
         <div className="mx-auto grid max-w-6xl items-center gap-12 px-6 lg:grid-cols-2 lg:gap-16">
           <div>
@@ -546,7 +801,9 @@ export default function LandingPage() {
                 {(["license", "docker", "models"] as const).map((fact) => (
                   <li key={fact} className="flex items-start gap-3">
                     <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    {t(`openSource.facts.${fact}`)}
+                    {fact === "license" ? (
+                      <a href={SOURCE_LICENSE_URL} className="underline underline-offset-4">{t("openSource.facts.license")}</a>
+                    ) : t(`openSource.facts.${fact}`)}
                   </li>
                 ))}
               </ul>
@@ -597,7 +854,7 @@ export default function LandingPage() {
               <Reveal key={resource.href} delay={(index % 2) * 0.06}>
                 <Link
                   href={resource.href}
-                  lang={resource.language}
+                  lang={contentLangAttr(resource.languages, locale)}
                   className="group flex items-start justify-between gap-6 border-b py-6 transition-colors"
                 >
                   <span>
@@ -635,7 +892,7 @@ export default function LandingPage() {
               </h2>
               <p className="mx-auto mt-6 max-w-xl text-base leading-relaxed text-muted-foreground">{t("cta.body")}</p>
               <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
-                <PrimaryCta authEnabled={authEnabled} label={t("nav.getStarted")} hostedLabel={t("nav.openHosted")} />
+                <PrimaryCta authEnabled={authEnabled} label={t("hero.startClipping")} hostedLabel={t("hero.useHosted")} />
                 <a
                   href={APP_STORE_URL}
                   target="_blank"

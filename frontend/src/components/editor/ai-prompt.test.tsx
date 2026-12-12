@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AIPrompt } from "./ai-prompt";
 import { editorRequest } from "./use-editor";
 import { draft } from "@/lib/editor/document.test-fixture";
-import type { EditDocument } from "@/lib/editor/document";
+import type { AIEditUsage, EditDocument } from "@/lib/editor/document";
+import { ApiRequestError } from "@/lib/api-error";
 
 vi.mock("./use-editor", () => ({ editorRequest: vi.fn() }));
 const request = vi.mocked(editorRequest);
@@ -14,10 +15,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-function setup() {
+function setup(initialUsage?: AIEditUsage) {
   let current = structuredClone(draft);
   const update = vi.fn((change: (doc: EditDocument) => EditDocument) => { current = change(current); });
-  const view = render(<AIPrompt endpoint="/editor" basis="clip.mp4" doc={draft} playhead={0} update={update} undo={vi.fn()} />);
+  const view = render(<AIPrompt endpoint="/editor" basis="clip.mp4" initialUsage={initialUsage} doc={draft} playhead={0} update={update} undo={vi.fn()} />);
   const input = screen.getByRole("textbox");
   fireEvent.change(input, { target: { value: "mute it" } });
   const submit = () => fireEvent.submit(input.closest("form")!);
@@ -104,4 +105,85 @@ it("shows a failed job without changing the draft and can run again", async () =
   await act(async () => view.submit());
   await act(async () => vi.advanceTimersByTimeAsync(900));
   expect(view.current().muted).toBe(true);
+});
+
+const allowance: AIEditUsage = {
+  plan: "pro", limit: 10, used: 9, remaining: 1, resetsAt: "2026-12-05T00:00:00Z", allowed: true,
+};
+
+it("shows the last monthly edit, disables submission when spent, and restores failed usage", async () => {
+  const spent = { ...allowance, used: 10, remaining: 0, allowed: false };
+  request.mockResolvedValueOnce({ id: "job", usage: spent }).mockResolvedValueOnce({
+    status: "failed", error: "The AI service is unavailable.", usage: allowance,
+  });
+  const view = setup(allowance);
+  expect(screen.getByText(/1 of 10 AI edits left this month/)).toHaveTextContent(/Resets Dec 5/);
+  await act(async () => view.submit());
+  expect(screen.getByText(/0 of 10 AI edits left this month/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+  expect(screen.getByRole("link", { name: "Upgrade to Creator" })).toHaveAttribute("href", "/settings#plan");
+  await act(async () => vi.advanceTimersByTimeAsync(900));
+  expect(screen.getByText(/1 of 10 AI edits left this month/)).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "try again" } });
+  expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+});
+
+it("uses server allowance on a concurrent limit rejection and keeps the draft", async () => {
+  const spent = { ...allowance, used: 10, remaining: 0, allowed: false };
+  request.mockRejectedValueOnce(new ApiRequestError({
+    message: "Monthly limit reached.", traceId: null, code: "AI_EDIT_LIMIT_REACHED", detail: { usage: spent },
+  }));
+  const view = setup(allowance);
+  await act(async () => view.submit());
+  expect(screen.getByText(/0 of 10 AI edits left this month/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+  expect(view.update).not.toHaveBeenCalled();
+});
+
+it("refreshes an open exhausted editor when its monthly allowance resets", async () => {
+  vi.setSystemTime(new Date("2026-12-04T23:59:59Z"));
+  const view = setup({ ...allowance, used: 10, remaining: 0, allowed: false });
+  request.mockResolvedValueOnce({ ...allowance, used: 0, remaining: 10, resetsAt: "2027-01-05T00:00:00Z" });
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByText(/10 of 10 AI edits left this month/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+  view.unmount();
+});
+
+const teamAllowance: AIEditUsage = {
+  plan: "team", limit: 300, used: 40, remaining: 260, resetsAt: "2026-12-05T00:00:00Z", allowed: true,
+  memberLimit: null, memberUsed: null, memberRemaining: null, memberLimitReached: false,
+};
+
+it("tells a team member at their own limit to ask an admin, with no plans link", () => {
+  const view = setup({ ...teamAllowance, allowed: false, memberLimit: 25, memberUsed: 25, memberRemaining: 0, memberLimitReached: true });
+  expect(screen.getByText(/You've used your 25 AI edits for this month\. Ask a team admin to raise your limit\./)).toHaveTextContent(/Resets Dec 5/);
+  expect(screen.queryByText(/of 300 AI edits left/)).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+  view.unmount();
+});
+
+it("says a paused seat is paused instead of counting the team's pool", () => {
+  const view = setup({ ...teamAllowance, allowed: false, memberLimit: 0, memberUsed: 0, memberRemaining: 0, memberLimitReached: true });
+  expect(screen.getByText("A team admin paused AI edits for your seat.")).toBeVisible();
+  expect(screen.queryByText(/Resets/)).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+  view.unmount();
+});
+
+it("counts down whichever runs out first: the member's limit or the team's pool", () => {
+  const member = setup({ ...teamAllowance, memberLimit: 25, memberUsed: 20, memberRemaining: 5 });
+  expect(screen.getByText(/5 of 25 AI edits left this month/)).toBeVisible();
+  member.unmount();
+  const pool = setup({ ...teamAllowance, used: 298, remaining: 2, memberLimit: 25, memberUsed: 20, memberRemaining: 5 });
+  expect(screen.getByText(/2 of 300 AI edits left this month/)).toBeVisible();
+  pool.unmount();
+});
+
+it("sends a team whose pool ran out to team settings, not to solo plans", () => {
+  const view = setup({ ...teamAllowance, used: 300, remaining: 0, allowed: false });
+  expect(screen.getByText(/0 of 300 AI edits left this month/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Team settings" })).toHaveAttribute("href", "/settings/team");
+  view.unmount();
 });

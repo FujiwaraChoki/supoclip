@@ -23,6 +23,7 @@ from .config import Config, get_config, set_config_override
 from .database import AsyncSessionLocal, close_db, configure_database, get_db, init_db
 from .runtime_settings import load_runtime_settings_cache
 from .workers.job_queue import JobQueue
+from .api.compression import CompressionMiddleware
 from .api.routes import tasks
 from .api.routes.admin import router as admin_router
 from .observability import (
@@ -67,13 +68,51 @@ def create_app(
             async with AsyncSessionLocal() as db:
                 await load_runtime_settings_cache(db)
             logger.info("✅ Runtime settings loaded")
+            try:
+                # Pre-inbox Discord webhooks become admin-managed rows, once (docs/feedback.md).
+                from .feedback.webhooks import import_env_webhooks
 
-            await queue_adapter.get_pool()
+                async with AsyncSessionLocal() as db:
+                    await import_env_webhooks(db, runtime_config)
+            except Exception:
+                logger.exception("Could not import the environment feedback webhooks")
+            try:
+                # Server-configured Hermes assistant webhook (docs/feedback.md).
+                from .feedback.webhooks import sync_hermes_webhook
+
+                async with AsyncSessionLocal() as db:
+                    outcome = await sync_hermes_webhook(db, runtime_config)
+                logger.info("Hermes feedback webhook: %s", outcome)
+            except Exception as exc:
+                # The message may quote configuration; log only the class name.
+                logger.error("Could not set up the Hermes feedback webhook (%s)", type(exc).__name__)
+
+            if hasattr(queue_adapter, "serving_requests"):
+                queue_adapter.serving_requests = True
+            pool = await queue_adapter.get_pool()
             logger.info("✅ Job queue initialized")
+            try:
+                # A worker compares this with its own disk before it renders
+                # clips that only this API's disk could serve.
+                from .local_volume import API_VOLUME_KEY, volume_id
 
+                await pool.set(API_VOLUME_KEY, volume_id(runtime_config.temp_dir))
+            except Exception:
+                logger.warning("Could not publish the API media volume id", exc_info=True)
+
+            # The agent home screen: turns and background jobs run in this process.
+            from .agent import runtime as agent_runtime
+
+            agent_runtime.start(app)
             yield
         finally:
             logger.info("🛑 Shutting down SupoClip API...")
+            try:
+                from .agent import runtime as agent_runtime
+
+                await agent_runtime.stop()
+            except Exception:
+                logger.warning("Could not stop the agent runtime", exc_info=True)
             await close_db()
             await queue_adapter.close_pool()
             logger.info("✅ Cleanup complete")
@@ -87,6 +126,11 @@ def create_app(
     app.state.queue_adapter = queue_adapter
     app.state.config = runtime_config
 
+    # Innermost middleware so JSON responses compress in one shot with exact
+    # Content-Length before CORS and BaseHTTPMiddleware wrap the response,
+    # while SSE (`text/event-stream`) and binary media pass straight through.
+    app.add_middleware(CompressionMiddleware, minimum_size=512)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=runtime_config.cors_origins,
@@ -96,13 +140,16 @@ def create_app(
             "Content-Type",
             "Authorization",
             "x-supoclip-user-id",
+            "x-supoclip-team-id",
             "x-supoclip-ts",
             "x-supoclip-signature",
             "x-trace-id",
             "user_id",
             "Idempotency-Key",
+            "If-None-Match",
+            "If-Modified-Since",
         ],
-        expose_headers=["x-trace-id"],
+        expose_headers=["x-trace-id", "ETag", "Content-Encoding"],
     )
 
     @app.middleware("http")
@@ -147,7 +194,7 @@ def create_app(
         return JSONResponse(
             status_code=exc.status_code,
             content=jsonable_encoder({"detail": exc.detail, "trace_id": trace_id}),
-            headers={TRACE_HEADER: trace_id},
+            headers={**(exc.headers or {}), TRACE_HEADER: trace_id},
         )
 
     @app.exception_handler(RequestValidationError)
@@ -155,13 +202,18 @@ def create_app(
         trace_id = get_trace_id()
         # Task creation logs a sanitized source line instead of exc.errors(),
         # which includes the submitted input (query tokens and all).
-        if is_task_create_request(request.method, request.url.path):
+        errors = exc.errors()
+        if request.url.path == "/admin/feedback-webhooks" or request.url.path.startswith("/admin/feedback-webhooks/"):
+            # Missing fields and malformed JSON can echo the entire secret-bearing body.
+            errors = [{"type": e["type"], "loc": e["loc"], "msg": "Invalid webhook input"} for e in errors]
+            logger.warning("Webhook validation error: %s", errors)
+        elif is_task_create_request(request.method, request.url.path):
             await log_task_create_validation_error(request, exc)
         else:
-            logger.warning("Validation error: %s", exc.errors())
+            logger.warning("Validation error: %s", errors)
         return JSONResponse(
             status_code=422,
-            content={"detail": exc.errors(), "trace_id": trace_id},
+            content={"detail": errors, "trace_id": trace_id},
             headers={TRACE_HEADER: trace_id},
         )
 
@@ -188,19 +240,39 @@ def create_app(
 
     from .api.routes.media import router as media_router
     from .api.routes.feedback import router as feedback_router
+    from .api.routes.admin_feedback import router as admin_feedback_router
     from .api.routes.billing import router as billing_router
     from .api.routes.api_keys import router as api_keys_router
     from .api.routes.account import router as account_router
     from .api.routes.social import router as social_router
+    from .api.routes.agent import router as agent_router
+    from .api.routes.onboarding import router as onboarding_router
     from .api.routes.email_preferences import router as email_preferences_router
+    from .api.routes.feature_flags import router as feature_flags_router
+    from .api.routes.live_sessions import router as live_sessions_router
+    from .api.routes.fx import router as fx_router
+    from .api.routes.stripe_cancellations import router as stripe_cancellations_router
+    from .api.routes.teams import router as teams_router
+    from .api.routes.mcp_oauth import consent_router as mcp_oauth_consent_router
+    from .api.routes.mcp_oauth import internal_router as mcp_oauth_internal_router
 
     app.include_router(media_router)
     app.include_router(feedback_router)
+    app.include_router(admin_feedback_router)
     app.include_router(billing_router)
     app.include_router(api_keys_router)
     app.include_router(account_router)
     app.include_router(social_router)
+    app.include_router(agent_router)
+    app.include_router(onboarding_router)
     app.include_router(email_preferences_router)
+    app.include_router(feature_flags_router)
+    app.include_router(live_sessions_router)
+    app.include_router(fx_router)
+    app.include_router(stripe_cancellations_router)
+    app.include_router(teams_router)
+    app.include_router(mcp_oauth_internal_router)
+    app.include_router(mcp_oauth_consent_router)
 
     @app.get("/")
     def read_root():
@@ -268,19 +340,21 @@ def create_app(
     @app.get("/health/storage")
     async def check_storage_health():
         """Read cached worker probes; public requests never perform writes."""
-        import json
-        from pathlib import Path
+        from .media_replication_ledger import read_storage_health
 
         config = get_config()
         if not getattr(config, "media_fallback_enabled", False):
             return {"status": "unmonitored", "replication": "disabled"}
         try:
-            report = json.loads((Path(config.temp_dir) / "media-replication" / "health.json").read_text())
+            # The probe runs on the cron host; the report is in PostgreSQL so any API host can answer.
+            async with AsyncSessionLocal() as session:
+                report = await read_storage_health(session)
             if time.time() - report["checked_at"] > 180:
                 report = {"status": "unhealthy", "reason": "stale_probe"}
-        except (OSError, ValueError, KeyError):
+        except Exception:
+            # A missing or malformed report and an unreachable database look the same to a monitor.
             report = {"status": "unhealthy", "reason": "probe_unavailable"}
-        return JSONResponse(status_code=200 if report["status"] == "healthy" else 503, content=report,
+        return JSONResponse(status_code=200 if report.get("status") == "healthy" else 503, content=report,
                             headers={"Cache-Control": "no-store"})
 
     return app

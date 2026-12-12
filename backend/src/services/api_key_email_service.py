@@ -5,6 +5,7 @@ from typing import Any, Mapping, Optional
 
 from ..config import Config
 from ..models import User
+from .email_layout import automatic_email_footer
 from .email_service import EmailContent, SesEmailService, first_name_for
 
 
@@ -31,6 +32,7 @@ class ApiKeyEmailService:
         first_name = first_name_for(first_name=user.first_name, full_name=user.name)
         key_name = str(api_key.get("name") or "API Key")
         key_prefix = str(api_key.get("key_prefix") or "unknown")
+        footer_html, footer_text = automatic_email_footer()
 
         return EmailContent(
             subject="A new SupoClip API key was created",
@@ -42,7 +44,8 @@ class ApiKeyEmailService:
                 "<p>If you created this key, no action is needed. If you did not, "
                 "revoke it immediately from your SupoClip API key settings and secure your account.</p>"
                 "<p>For your security, the API key secret is not included in this email.</p>"
-                "<p>Team SupoClip</p>"
+                + footer_html
+                + "<p>Team SupoClip</p>"
             ),
             text=(
                 f"Hi {first_name},\n\n"
@@ -52,6 +55,7 @@ class ApiKeyEmailService:
                 "If you created this key, no action is needed. If you did not, revoke it "
                 "immediately from your SupoClip API key settings and secure your account.\n\n"
                 "For your security, the API key secret is not included in this email.\n\n"
+                f"{footer_text}\n\n"
                 "Team SupoClip"
             ),
         )

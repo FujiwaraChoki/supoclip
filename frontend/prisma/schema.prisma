@@ -27,6 +27,23 @@ model ServiceStatus {
   @@map("service_statuses")
 }
 
+// Planned downtime: a banner in the app ahead of and during the window, and an entry on /status.
+// `hostedOnly` windows are about supoclip.com and stay hidden on self-hosted installs.
+model MaintenanceWindow {
+  id          String   @id @default(uuid())
+  title       String   @db.VarChar(120)
+  description String   @db.VarChar(2000)
+  startsAt    DateTime @map("starts_at") @db.Timestamptz
+  endsAt      DateTime @map("ends_at") @db.Timestamptz
+  isPublished Boolean  @default(false) @map("is_published")
+  hostedOnly  Boolean  @default(false) @map("hosted_only")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([isPublished, endsAt])
+  @@map("maintenance_windows")
+}
+
 // Announcements managed by admins without a frontend deployment.
 model Announcement {
   id          String   @id @default(uuid())
@@ -74,7 +91,17 @@ model User {
   default_font_size   Int?      @default(24)
   default_font_color  String?   @default("#FFFFFF") @db.VarChar(7)
   notify_on_completion Boolean  @default(true)
+  notify_on_publish    Boolean  @default(false)
   default_clip_length  String   @default("auto") @db.VarChar(10)
+  // What the create screen remembers between videos (lib/create-settings.ts).
+  create_settings      Json     @default("{}") @db.JsonB
+  // What the home screen opens on: "agent" (Creator plans), "manual", or null until chosen.
+  home_mode            String?  @db.VarChar(10)
+  // Pebble onboarding: A/B group, what they make, when it ended, and the free preview clip.
+  onboarding_variant      String?   @db.VarChar(16)
+  onboarding_answers      Json?     @db.JsonB
+  onboarding_completed_at DateTime? @db.Timestamptz
+  preview_used_at         DateTime? @db.Timestamptz
   product_updates_unsubscribed_at DateTime? @db.Timestamptz
 
   // Monetization and billing
@@ -83,6 +110,7 @@ model User {
   subscription_provider String?   @db.VarChar(20)
   is_admin             Boolean   @default(false)
   stripe_customer_id   String?   @unique @db.VarChar(255)
+  stripe_account_id    String?   @db.VarChar(255)
   stripe_subscription_id String? @unique @db.VarChar(255)
   billing_period_start DateTime? @db.Timestamptz
   billing_period_end   DateTime? @db.Timestamptz
@@ -95,18 +123,102 @@ model User {
   pending_plan_invoice_id String? @db.VarChar(255)
 
   // Relationships
+  stripe_migration StripeAccountMigration?
+  task_idempotency_keys TaskIdempotencyKey[]
   tasks         Task[]
   sessions      Session[]
   accounts      Account[]
   app_settings  AppSetting[]
+  feature_flags_updated FeatureFlag[]
   acquisition   UserAcquisition?
   affiliate     Affiliate?  @relation("AffiliateApplicant")
   reviewed_affiliates Affiliate[] @relation("AffiliateReviewer")
+  affiliate_referrals       AffiliateReferral[]   @relation("ReferralAffiliate")
+  referred_by               AffiliateReferral[]   @relation("ReferralCustomer")
+  affiliate_commissions     AffiliateCommission[]
+  affiliate_payouts         AffiliatePayout[]     @relation("PayoutAffiliate")
+  created_affiliate_payouts AffiliatePayout[]     @relation("PayoutCreator")
+  social_accounts     SocialAccount[]
+  social_oauth_states SocialOauthState[]
+  social_posts        SocialPost[]
+  email_change_request EmailChangeRequest?
+  email_change_events  EmailChangeEvent[]
+  email_change_log     EmailChangeLog[]
+  owned_teams          Team[]           @relation("TeamOwner")
+  team_memberships     TeamMember[]
+  sent_team_invitations TeamInvitation[] @relation("TeamInviter")
+
+  @@map("users")
+  feature_tours UserFeatureTour[]
+}
+
+model Team {
+  id                      String    @id @default(uuid()) @db.VarChar(36)
+  name                    String    @db.VarChar(120)
+  slug                    String    @unique @db.VarChar(80)
+  owner_id                String    @db.VarChar(36)
+  plan                    String    @default("free") @db.VarChar(20)
+  subscription_status     String    @default("inactive") @db.VarChar(20)
+  subscription_provider   String?   @db.VarChar(20)
+  stripe_customer_id      String?   @unique @db.VarChar(255)
+  stripe_account_id       String?   @db.VarChar(255)
+  stripe_subscription_id  String?   @unique @db.VarChar(255)
+  seat_limit              Int       @default(3)
+  billing_period_start    DateTime? @db.Timestamptz
+  billing_period_end      DateTime? @db.Timestamptz
+  subscription_cancel_at  DateTime? @db.Timestamptz
+  pending_plan            String?   @db.VarChar(20)
+  pending_plan_invoice_id String?   @db.VarChar(255)
+  created_at              DateTime  @default(now()) @db.Timestamptz
+  updated_at              DateTime  @default(now()) @updatedAt @db.Timestamptz
+
+  owner               User               @relation("TeamOwner", fields: [owner_id], references: [id], onDelete: Cascade)
+  members             TeamMember[]
+  invitations         TeamInvitation[]
+  tasks               Task[]
   social_accounts     SocialAccount[]
   social_oauth_states SocialOauthState[]
   social_posts        SocialPost[]
 
-  @@map("users")
+  @@index([owner_id], map: "ix_teams_owner_id")
+  @@map("teams")
+}
+
+model TeamMember {
+  team_id               String   @db.VarChar(36)
+  user_id               String   @db.VarChar(36)
+  role                  String   @default("member") @db.VarChar(20)
+  monthly_minute_limit  Int?
+  monthly_ai_edit_limit Int?
+  created_at            DateTime @default(now()) @db.Timestamptz
+
+  team Team @relation(fields: [team_id], references: [id], onDelete: Cascade)
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@id([team_id, user_id])
+  @@index([user_id], map: "ix_team_members_user_id")
+  @@map("team_members")
+}
+
+model TeamInvitation {
+  id          String    @id @default(uuid()) @db.VarChar(36)
+  team_id     String    @db.VarChar(36)
+  email       String    @db.VarChar(255)
+  role        String    @default("member") @db.VarChar(20)
+  token_hash  String    @unique @db.VarChar(64)
+  invited_by  String?   @db.VarChar(36)
+  expires_at  DateTime  @db.Timestamptz
+  accepted_at DateTime? @db.Timestamptz
+  revoked_at  DateTime? @db.Timestamptz
+  created_at  DateTime  @default(now()) @db.Timestamptz
+  updated_at  DateTime  @default(now()) @updatedAt @db.Timestamptz
+
+  team    Team  @relation(fields: [team_id], references: [id], onDelete: Cascade)
+  inviter User? @relation("TeamInviter", fields: [invited_by], references: [id], onDelete: SetNull)
+
+  @@index([team_id, email], map: "ix_team_invitations_team_email")
+  @@index([email], map: "ix_team_invitations_email")
+  @@map("team_invitations")
 }
 
 // First-touch campaign attribution, written once shortly after sign-up.
@@ -149,6 +261,13 @@ model Affiliate {
   terms_accepted_at        DateTime  @db.Timestamptz
   reviewed_at              DateTime? @db.Timestamptz
   reviewed_by              String?   @db.VarChar(36)
+  /// Stripe Connect Express account that receives commission payouts, and the platform account that owns it.
+  stripe_connect_account_id  String?  @db.VarChar(255)
+  stripe_connect_platform_id String?  @db.VarChar(255)
+  payout_country             String?  @db.VarChar(2)
+  payouts_enabled            Boolean  @default(false)
+  /// Where the creator lives. Commission is only earned in PAYOUT_COUNTRIES; "ZZ" = elsewhere.
+  country                    String?  @db.VarChar(2)
   created_at               DateTime  @default(now()) @db.Timestamptz
   updated_at               DateTime  @default(now()) @updatedAt @db.Timestamptz
 
@@ -157,6 +276,99 @@ model Affiliate {
 
   @@index([status, created_at])
   @@map("affiliates")
+}
+
+/// The creator behind a referred Stripe subscription. Commission is earned on its
+/// invoices for COMMISSION_MONTHS after `first_paid_at` (src/lib/creator-commission.ts).
+model AffiliateReferral {
+  id                     String   @id @db.VarChar(36)
+  affiliate_user_id      String   @db.VarChar(36)
+  customer_user_id       String?  @db.VarChar(36)
+  stripe_account_id      String   @db.VarChar(255)
+  stripe_subscription_id String   @unique @db.VarChar(255)
+  code                   String   @db.VarChar(20)
+  first_paid_at          DateTime @db.Timestamptz
+  created_at             DateTime @default(now()) @db.Timestamptz
+
+  affiliate   User                  @relation("ReferralAffiliate", fields: [affiliate_user_id], references: [id], onDelete: Cascade)
+  customer    User?                 @relation("ReferralCustomer", fields: [customer_user_id], references: [id], onDelete: SetNull)
+  commissions AffiliateCommission[]
+
+  @@index([affiliate_user_id])
+  @@map("affiliate_referrals")
+}
+
+/// Commission ledger. `earned` rows come from paid invoices and become payable at
+/// `available_at`; `refund`/`dispute` rows are negative, `dispute_won` restores one.
+/// Amounts are minor units of the currency the charge settled in.
+model AffiliateCommission {
+  id                String   @id @db.VarChar(36)
+  idempotency_key   String   @unique @db.VarChar(255)
+  affiliate_user_id String   @db.VarChar(36)
+  referral_id       String   @db.VarChar(36)
+  kind              String   @db.VarChar(20)
+  stripe_account_id String   @db.VarChar(255)
+  stripe_invoice_id String?  @db.VarChar(255)
+  stripe_charge_id  String?  @db.VarChar(255)
+  currency          String   @db.VarChar(3)
+  base_amount       Int
+  amount            Int
+  rate_bps          Int
+  occurred_at       DateTime @db.Timestamptz
+  available_at      DateTime @db.Timestamptz
+  payout_id         String?  @db.VarChar(36)
+  created_at        DateTime @default(now()) @db.Timestamptz
+
+  affiliate User              @relation(fields: [affiliate_user_id], references: [id], onDelete: Cascade)
+  referral  AffiliateReferral @relation(fields: [referral_id], references: [id], onDelete: Cascade)
+  payout    AffiliatePayout?  @relation(fields: [payout_id], references: [id], onDelete: SetNull)
+
+  @@index([affiliate_user_id, payout_id])
+  @@index([stripe_charge_id])
+  @@map("affiliate_commissions")
+}
+
+/// One Stripe Connect transfer to a creator. `pending` until Stripe confirms; a
+/// failed transfer releases its commissions for the next run.
+model AffiliatePayout {
+  id                        String   @id @db.VarChar(36)
+  affiliate_user_id         String   @db.VarChar(36)
+  currency                  String   @db.VarChar(3)
+  amount                    Int
+  stripe_platform_id        String   @db.VarChar(255)
+  stripe_connect_account_id String   @db.VarChar(255)
+  stripe_transfer_id        String?  @db.VarChar(255)
+  status                    String   @default("pending") @db.VarChar(20)
+  failure_reason            String?  @db.VarChar(500)
+  created_by                String?  @db.VarChar(36)
+  created_at                DateTime @default(now()) @db.Timestamptz
+  updated_at                DateTime @default(now()) @updatedAt @db.Timestamptz
+
+  affiliate   User                  @relation("PayoutAffiliate", fields: [affiliate_user_id], references: [id], onDelete: Cascade)
+  creator     User?                 @relation("PayoutCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  commissions AffiliateCommission[]
+
+  @@index([affiliate_user_id, created_at])
+  @@index([status])
+  @@map("affiliate_payouts")
+}
+
+// Feature flags per platform (backend/src/feature_flags.py), switched in /admin.
+model FeatureFlag {
+  key           String   @id @db.VarChar(64)
+  description   String   @default("")
+  web_enabled   Boolean  @default(false)
+  ios_enabled   Boolean  @default(false)
+  // Admins get the feature on every platform while it is off for everyone else.
+  admins_bypass Boolean  @default(true)
+  updated_by    String?  @db.VarChar(36)
+  created_at    DateTime @default(now()) @db.Timestamptz
+  updated_at    DateTime @default(now()) @updatedAt @db.Timestamptz
+
+  updated_by_user User?  @relation(fields: [updated_by], references: [id], onDelete: SetNull)
+
+  @@index([updated_by], map: "idx_feature_flags_updated_by")
+  @@map("feature_flags")
 }
 
 model AppSetting {
@@ -173,11 +385,76 @@ model AppSetting {
   @@map("app_settings")
 }
 
+// Keep the original response available even after the task is deleted.
+model TaskIdempotencyKey {
+  user_id         String
+  idempotency_key String
+  request_hash    String
+  task_id         String
+  created_at      DateTime @default(now()) @db.Timestamptz
+  user            User     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([user_id, idempotency_key])
+  @@map("task_idempotency_keys")
+}
+
+/// Self-serve email change in progress (server/email-change.ts). Codes are stored as an HMAC only.
+model EmailChangeRequest {
+  user_id           String    @id @db.VarChar(36)
+  session_id        String    @db.VarChar(36)
+  stage             String    @db.VarChar(20)
+  current_email     String    @db.VarChar(255)
+  new_email         String?   @db.VarChar(255)
+  code_hash         String?   @db.VarChar(64)
+  code_sent_at      DateTime? @db.Timestamptz
+  code_expires_at   DateTime? @db.Timestamptz
+  code_attempts     Int       @default(0)
+  expires_at        DateTime  @db.Timestamptz
+  finish_claimed_at DateTime? @db.Timestamptz
+  created_at        DateTime  @default(now()) @db.Timestamptz
+  user              User      @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("email_change_requests")
+}
+
+/// Rate limit log for email changes, per user, per HMAC'd client IP and per HMAC'd new address.
+model EmailChangeEvent {
+  id          BigInt   @id @default(autoincrement())
+  user_id     String?  @db.VarChar(36)
+  ip_hash     String?  @db.VarChar(64)
+  target_hash String?  @db.VarChar(64)
+  action      String   @db.VarChar(20)
+  created_at  DateTime @default(now()) @db.Timestamptz
+  user        User?    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id, action, created_at], map: "ix_email_change_events_user")
+  @@index([ip_hash, action, created_at], map: "ix_email_change_events_ip")
+  @@index([target_hash, action, created_at], map: "ix_email_change_events_target")
+  @@map("email_change_events")
+}
+
+/// Completed email changes, for support and the one notice to the previous address.
+model EmailChangeLog {
+  id          BigInt    @id @default(autoincrement())
+  user_id     String    @db.VarChar(36)
+  old_email   String    @db.VarChar(255)
+  new_email   String    @db.VarChar(255)
+  session_id  String    @db.VarChar(36)
+  ip_hash     String?   @db.VarChar(64)
+  changed_at  DateTime  @default(now()) @db.Timestamptz
+  notified_at DateTime? @db.Timestamptz
+  user        User      @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id, changed_at], map: "ix_email_change_log_user")
+  @@map("email_change_log")
+}
+
 // Durable billing charges with failure refunds. No task/user relation: deletion must retain usage
 // and the original task idempotency key. The backend owns all writes.
 model MinuteUsageEvent {
   id                      String   @id @db.VarChar(36)
   user_id                 String
+  team_id                 String?  @db.VarChar(36)
   task_id                 String?  @unique
   minutes                 Int
   source_duration_seconds Int
@@ -185,18 +462,35 @@ model MinuteUsageEvent {
   refunded_at             DateTime? @db.Timestamptz
 
   @@index([user_id, created_at], map: "ix_minute_usage_events_user_created")
+  @@index([team_id, created_at], map: "ix_minute_usage_events_team_created")
   @@map("minute_usage_events")
+}
+
+// AI edit usage survives task/clip deletion. The backend reserves and refunds requests.
+model AIEditUsageEvent {
+  job_id      String    @id @db.VarChar(32)
+  user_id     String
+  team_id     String?   @db.VarChar(36)
+  created_at  DateTime  @default(now()) @db.Timestamptz
+  refunded_at DateTime? @db.Timestamptz
+
+  @@index([user_id, created_at], map: "ix_ai_edit_usage_events_user_created")
+  @@index([team_id, created_at], map: "ix_ai_edit_usage_events_team_created")
+  @@map("ai_edit_usage_events")
 }
 
 model Task {
   id                   String    @id @default(uuid())
   user_id              String
+  team_id              String?   @db.VarChar(36)
   source_id            String?
   generated_clips_ids  String[]
   status               String    @default("pending") @db.VarChar(20)
   progress             Int?      @default(0)
   progress_message     String?
   source_metadata      Json      @default("{}") @db.JsonB
+  // A free preview project: the best clip rendered, the rest listed as locked moments.
+  preview              Json?     @db.JsonB
   source_duration_seconds Int?
   completion_notification_sent_at DateTime? @db.Timestamptz
   share_token          String?   @unique @db.VarChar(64)
@@ -214,10 +508,12 @@ model Task {
 
   // Relationships
   user                 User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  team                 Team?     @relation(fields: [team_id], references: [id], onDelete: Cascade)
   source               Source?   @relation(fields: [source_id], references: [id], onDelete: SetNull)
   social_posts         SocialPost[]
 
   @@index([user_id])
+  @@index([team_id], map: "idx_tasks_team_id")
   @@index([source_id])
   @@index([created_at])
   @@index([status])
@@ -228,7 +524,9 @@ model Task {
 // backend key); mirrored here so both migration runners create the same tables.
 model SocialAccount {
   id                      String    @id @default(dbgenerated("(uuid_generate_v4())::text")) @db.VarChar(36)
-  user_id                 String    @db.VarChar(36)
+  // NULL for an account connected in a team workspace: the team owns it (team_id).
+  user_id                 String?   @db.VarChar(36)
+  team_id                 String?   @db.VarChar(36)
   provider                String    @db.VarChar(20)
   external_account_id     String    @db.VarChar(255)
   display_name            String?   @db.VarChar(255)
@@ -245,24 +543,28 @@ model SocialAccount {
   updated_at              DateTime? @default(now()) @db.Timestamptz
   revoked_at              DateTime? @db.Timestamptz
 
-  user  User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user  User?        @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  team  Team?        @relation(fields: [team_id], references: [id], onDelete: Cascade)
   posts SocialPost[]
 
   @@unique([user_id, provider, external_account_id], map: "idx_social_accounts_unique_account")
   @@index([user_id], map: "idx_social_accounts_user_id")
+  @@index([team_id], map: "idx_social_accounts_team_id")
   @@map("social_accounts")
 }
 
 model SocialOauthState {
   state         String    @id @db.VarChar(128)
   user_id       String    @db.VarChar(36)
+  team_id       String?   @db.VarChar(36)
   provider      String    @db.VarChar(20)
   code_verifier String?   @db.VarChar(255)
   redirect_uri  String
   created_at    DateTime? @default(now()) @db.Timestamptz
   expires_at    DateTime  @db.Timestamptz
 
-  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user User  @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  team Team? @relation(fields: [team_id], references: [id], onDelete: Cascade)
 
   @@index([expires_at], map: "idx_social_oauth_states_expires_at")
   @@map("social_oauth_states")
@@ -271,6 +573,7 @@ model SocialOauthState {
 model SocialPost {
   id                     String    @id @default(dbgenerated("(uuid_generate_v4())::text")) @db.VarChar(36)
   user_id                String    @db.VarChar(36)
+  team_id                String?   @db.VarChar(36)
   task_id                String?   @db.VarChar(36)
   /// generated_clips(id), ON DELETE SET NULL (generated_clips is not modeled here).
   clip_id                String?   @db.VarChar(36)
@@ -299,18 +602,21 @@ model SocialPost {
   value_score            Int?
   shareability_score     Int?
   clip_duration          Float?
-  published_at           DateTime? @db.Timestamptz
-  last_metrics_at        DateTime? @db.Timestamptz
+  published_at                 DateTime? @db.Timestamptz
+  publish_notification_sent_at DateTime? @db.Timestamptz
+  last_metrics_at              DateTime? @db.Timestamptz
   metrics                Json?     @db.JsonB
   created_at             DateTime? @default(now()) @db.Timestamptz
   updated_at             DateTime? @default(now()) @db.Timestamptz
 
   user           User               @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  team           Team?              @relation(fields: [team_id], references: [id], onDelete: Cascade)
   task           Task?              @relation(fields: [task_id], references: [id], onDelete: SetNull)
   social_account SocialAccount?     @relation(fields: [social_account_id], references: [id], onDelete: SetNull)
   metric_history SocialPostMetric[]
 
   @@index([user_id], map: "idx_social_posts_user_id")
+  @@index([team_id], map: "idx_social_posts_team_id")
   @@index([clip_id], map: "idx_social_posts_clip_id")
   @@index([task_id], map: "idx_social_posts_task_id")
   @@index([status, scheduled_for], map: "idx_social_posts_status_scheduled")
@@ -398,8 +704,40 @@ model StripeWebhookEvent {
   id         String   @id
   type       String
   created_at DateTime @default(now()) @db.Timestamptz
+  status String @default("processed") @db.VarChar(20)
+  claim_token String? @db.VarChar(255)
+  lease_expires_at DateTime? @db.Timestamptz
 
   @@map("stripe_webhook_events")
+}
+
+model StripeAccountMigration {
+  id String @id @db.VarChar(255)
+  user_id String @unique @db.VarChar(255)
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  source_account String @db.VarChar(255)
+  source_customer String @db.VarChar(255)
+  source_subscription String @db.VarChar(255)
+  destination_account String @db.VarChar(255)
+  destination_customer String @db.VarChar(255)
+  destination_subscription String? @db.VarChar(255)
+  destination_schedule String? @db.VarChar(255)
+  stage String @db.VarChar(32)
+  revision Int @default(0)
+  paid_through DateTime @db.Timestamptz
+  source_stopped_verified Boolean @default(false)
+  source_resumed_verified Boolean @default(false)
+  destination_disabled_verified Boolean @default(false)
+  destination_paid_invoice String? @db.VarChar(255)
+  cancellation_requested Boolean @default(false)
+  recovery_required Boolean @default(false)
+  review_reason String? @db.Text
+  livemode Boolean
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz
+
+  @@unique([source_account, source_customer])
+  @@unique([destination_account, destination_customer])
+  @@map("stripe_account_migrations")
 }
 
 model RevenueCatWebhookEvent {
@@ -408,4 +746,19 @@ model RevenueCatWebhookEvent {
   created_at DateTime @default(now()) @db.Timestamptz
 
   @@map("revenuecat_webhook_events")
+}
+
+/// One row per account and feature tour (lib/feature-tours.ts): shown, then completed or dismissed.
+model UserFeatureTour {
+  user_id      String    @db.VarChar(36)
+  tour_id      String    @db.VarChar(64)
+  shown_at     DateTime  @default(now()) @db.Timestamptz
+  completed_at DateTime? @db.Timestamptz
+  dismissed_at DateTime? @db.Timestamptz
+  last_step    Int?
+  user         User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@id([user_id, tour_id])
+  @@index([tour_id], map: "ix_user_feature_tours_tour")
+  @@map("user_feature_tours")
 }

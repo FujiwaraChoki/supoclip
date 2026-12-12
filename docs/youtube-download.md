@@ -4,17 +4,21 @@ SupoClip can download YouTube media with `yt-dlp` through a residential proxy, t
 
 ## What a configured job does
 
-1. One sticky proxy session for the job, forced over IPv4.
+1. A sticky proxy session, forced over IPv4; a transient transport failure can rotate the session for that failed download.
 2. Modest audio only (about 128 kbps m4a) for the duration check, transcription, audio peaks, and clip selection.
 3. After clips are chosen, only those time ranges, padded (default ±10 seconds) with overlaps merged, at or below 1080p.
 4. Audio and sections land in `{TEMP_DIR}/youtube-cache/{video_id}/`. Regenerating clips, editing captions, and opening the editor reuse that cache. A new section is fetched only when an edit extends past the cached ranges.
 5. Each attempt logs `youtube_provider`, `youtube_video_id`, `youtube_download_kind`, `youtube_outcome`, `youtube_bytes`, and `task_id`. A successful HLS or full-timeline section retry also sets `youtube_fallback` to `hls_audio` or `section`. Axiom can sum bytes per provider. Proxy URLs and signed media URLs are redacted.
 
-When the modest https audio download fails with HTTP 403 or yt-dlp's "unable to download video data" error, the job retries once with an HLS audio format already present in that info response: audio-only `m3u8` / `m3u8_native`, or the lowest muxed HLS rendition at or below the height cap when no audio-only HLS exists. If that also fails and the duration is known, it asks the section downloader for the full timeline (that path prefers timed HLS). Only then does it use the existing chain. With a proxy configured, this audio failure still skips a second full-file proxy attempt and continues to API Router, then Apify, then direct yt-dlp. A byte-budget failure stops the job. Other audio errors, including a bot-check, go straight to that chain. The first audio attempt is unchanged when https audio works.
+When the modest https audio download fails with HTTP 403 or yt-dlp's "unable to download video data" error, the job retries once with an HLS audio format already present in that info response: audio-only `m3u8` / `m3u8_native`, or the lowest muxed HLS rendition at or below the height cap when no audio-only HLS exists. If that also fails and the duration is known, it asks the section downloader for the full timeline (that path prefers timed HLS). Only then does it use the existing chain. With a proxy configured, this audio failure still skips a second full-file proxy attempt and continues to API Router, then Apify, then direct yt-dlp. A byte-budget failure stops the job. A YouTube bot-check retries once with a fresh `{session}` exit IP before falling back to that chain; other non-transient audio errors go straight to that chain. The first audio attempt is unchanged when https audio works.
 
 The HLS retry does not pass a format string such as `bestaudio[protocol^=m3u8]`. A format string can make yt-dlp hand the playlist to ffmpeg, which would leave from the server IP. The retry selects one format and downloads it with the native client. Player clients stay at yt-dlp defaults, so an info response that listed no HLS formats cannot be repaired here. `--download-sections` is still not used.
 
-Uploads and non-YouTube sources are unchanged. Without a proxy, YouTube jobs still download a full file, now capped at 1080p, and that file is cached too.
+Long selections are requested in windows of up to 60 seconds of source video. Each window is saved as soon as it completes, including any extra frames in the final source fragment. A retry reuses those saved windows.
+
+Audio and individual windows retry a transient timeout or proxy connection failure once with fresh metadata and a new session (HTTP 407 / `TRAFFIC_EXHAUSTED` proxy account errors are not treated as transient). When `{session}` is in the proxy URL, a YouTube bot-check also rotates to a new session once before failing over to an alternate proxy provider. An audio transport retry has a 60-second deadline. For a window, 60 seconds without new media bytes triggers recovery. A window that keeps receiving bytes may use the time remaining in that provider's overall allowance for the window (six minutes by default), including on the retry. All attempts count against the same job byte allowance.
+
+Uploads and non-YouTube download paths are unchanged. Without a proxy, YouTube jobs still download a full file, now capped at 1080p, and that file is cached too.
 
 Section bytes go through yt-dlp's HTTP client. ffmpeg only trims and muxes local files. `--download-sections` is not used: ffmpeg does not route SOCKS proxies and does not reliably send authenticated HTTP proxy credentials, so the media would leave from the server IP.
 
@@ -33,7 +37,47 @@ regenerated, while an existing full source remains available.
 
 If a format cannot be sliced, the job tries a bounded full 1080p download through the proxy. A proxy network failure skips that repeat attempt. With a proxy configured, the fallback order is always **proxy → API Router → Apify primary (Titan in production) → configured emergency actors → direct yt-dlp**, regardless of the legacy primary-provider setting. `APIFY_EXPENSIVE_FALLBACKS` defaults to `false`, so only the primary Apify actor runs. Production explicitly enables Marielise then Scraper One with a shared $1 Apify budget and a $0.50 per-actor ceiling (Titan keeps its smaller $0.03 cap). The spending allowance is shared, not reset between actors. Leave high-cap actors (marielise.dev, scraper_one, dami_studio, and anything else with a multi-dollar run cap) out of `APIFY_YOUTUBE_FALLBACK_ACTORS` unless that flag is `true`. Actor ids stay in private environment configuration.
 
-Proxy attempts and API Router default to 300 seconds each (`YOUTUBE_PROXY_TIMEOUT_SECONDS` and `RAPIDAPI_YOUTUBE_TIMEOUT_SECONDS`). Proxy socket requests and progress checks honor the attempt deadline; a timed-out provider hands off to the next provider. Production actor run timeouts are 300 seconds, with a separate bounded allowance for file transfer and verification. The worker job deadline is independent of actor deadlines.
+Proxy attempts and API Router default to 300 seconds each (`YOUTUBE_PROXY_TIMEOUT_SECONDS` and `RAPIDAPI_YOUTUBE_TIMEOUT_SECONDS`). Proxy socket requests and progress checks honor the attempt deadline. One transport retry, one bot-check session rotation (when `{session}` is configured), and one allowed-region retry are permitted, within an overall limit of the initial timeout plus 60 seconds. Region and bot-check retries can use the remaining overall allowance; they are not limited to a new 60-second transfer. When dual proxy providers are configured, an explicit `407 TRAFFIC_EXHAUSTED` error trips a 5-minute provider cooldown in Redis (`{prefix}:cooldown:{provider}`), bare HTTP 407 errors trip a 60-second cooldown after two strikes within 60 seconds, failed fallbacks are not pinned to the job, and failed tasks clear any pinned fallback provider so manual retries start fresh on the primary provider. Once retries are exhausted, independent providers can take over. Full-file proxy attempts use private temporary directories so cleanup cannot remove another job's media or a saved transcript. Production actor run timeouts are 300 seconds, with a separate bounded allowance for file transfer and verification. The worker job deadline is independent of actor deadlines.
+
+## Part of a long video
+
+A task with a picked part (`source.start_seconds`/`end_seconds`, see
+`docs/api-reference.md`) only pays for that part:
+
+1. **Audio of the part only.** With a proxy, the job reuses cached full-length
+   audio when another job left it; otherwise it selects an HLS audio rendition,
+   reads its timed playlist through the proxy and fetches only the fragments
+   under the part (`youtube_download_kind=audio_section`). The few seconds of the
+   first and last fragment outside the part are cut locally. Formats without
+   timed fragments fall back to the modest full audio (cached for later jobs),
+   cut locally. A 2-hour part of an 8-hour stream costs about 2 hours of audio.
+2. **Sections as usual.** Clips are chosen from the part, moved onto the
+   video's own timeline, and fetched as padded sections like any other job.
+3. **Fallback.** If neither audio path works, the full-file chain runs and the
+   part's audio is cut from the downloaded file. Apify actors cannot fetch a
+   time range, and the budget actor refuses videos longer than the largest plan
+   limit, so very long streams rely on the proxy path.
+4. **Twitch and Kick.** The audio-only HLS rendition (Kick: the smallest video
+   rendition) is fetched for the part's fragments only; a VOD that can't be
+   sliced is downloaded whole and cut locally.
+5. **Uploads.** The upload stays whole. The part's audio is cut from it before
+   transcription and clips render from the original file.
+
+The part's transcript is kept apart from the video's: it has its own
+processing-cache and checkpoint keys, is written only beside this job's own
+files (never beside a cached full download or a shared upload), and is never
+backed up as the video's canonical word timings. Its analysis is not cached,
+since the stored segments are already on the video's timeline. The clip
+studio reads a part's word timings from the task's checkpoint when the file
+it downloads for editing has none.
+
+## Generation recovery
+
+`Retry generation` keeps existing clip IDs, edits, exports and scheduled posts. It renders only unfinished positions in the saved clip plan, appending new clips without changing the existing display order. Failed individual renders leave the generation retryable even when other clips succeeded. Queued or processing jobs cannot start an overlapping run; a cancelled worker must finish stopping first.
+
+The backend migration `20261103_0001_task_processing_checkpoints.sql` adds task-private JSON checkpoints for transcript text and original word timings, AI analysis, selected segments, and completed plan positions. Each paid stage is saved before downstream downloads or rendering. A missing local transcript sidecar is restored from the checkpoint. Clip creation and its completed-position checkpoint commit together. Checkpoints are removed when their task is deleted. Existing tasks without checkpoints retain their clips, but cannot recover previously unsaved transcription or analysis results.
+
+Source, processing mode, clip length, or transcription configuration changes invalidate the checkpoint; style changes do not. User edits to clip order do not change completed plan positions. The legacy `/resume` API path and MCP tool name remain compatible.
 
 ## Bandwidth
 
@@ -86,7 +130,16 @@ keep an exit IP for about 30 minutes; an offline residential peer can cause
 the provider to replace the IP sooner. Verify the same exit is used for
 metadata, audio, and selected sections in a canary before enabling production.
 
-`{session}` becomes an 8–24 character id derived from the task id, so one job keeps one exit IP. `{country}` must be two letters; anything else is ignored and the placeholder is removed. Do not log the rendered URL.
+`{session}` initially becomes an 8–24 character id derived from the task id. A transport, region, or bot-check retry uses a new random 24-character id for that download (and bot-check rotation updates the job's cached session so subsequent sections avoid the flagged exit IP). `{country}` must be two letters; anything else is ignored and the placeholder is removed. Do not log the rendered URL.
+
+When YouTube reports a regional restriction and supplies allowed country codes,
+the downloader can retry through an allowed country using the `{country}`
+placeholder. The retry uses a fresh session for both metadata and media, shares
+the original byte allowance, and stays within the bounded retry deadline.
+It does not change the configured country for other jobs. A proxy URL without
+`{country}` cannot perform this recovery. If the remaining download providers
+also fail, the task explains the regional restriction and suggests uploading
+the video file or choosing another source.
 
 yt-dlp is forced to IPv4 (`source_address=0.0.0.0`, the same as `-4`). Player clients stay at yt-dlp defaults.
 

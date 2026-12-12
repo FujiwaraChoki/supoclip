@@ -1,4 +1,11 @@
 {
+  "loadFailed": "No se pudieron cargar tus ajustes de subtítulos y notificaciones.",
+  "retryLoad": "Volver a intentar",
+  "about": {
+    "title": "Acerca de",
+    "credit": "Basado en SupoClip.",
+    "repository": "Repositorio original"
+  },
   "title": "Ajustes",
   "intro": "Valores predeterminados para las nuevas generaciones, las notificaciones y tu plan.",
   "languageDescription": "El idioma de SupoClip.",
@@ -24,9 +31,11 @@
   },
   "notifications": {
     "title": "Notificaciones",
-    "description": "Cómo te avisamos cuando tus clips están listos.",
+    "description": "Cómo te avisamos sobre tus clips.",
     "emails": "Correos al terminar",
-    "emailsHint": "Recibe un correo en cuanto termine una generación."
+    "emailsHint": "Recibe un correo en cuanto termine una generación.",
+    "publishEmails": "Correos al publicar",
+    "publishEmailsHint": "Recibe un correo en cuanto un clip se publique en una cuenta conectada."
   },
   "plan": {
     "title": "Plan y facturación",
@@ -47,7 +56,7 @@
     "upgrade": "Mejorar plan",
     "upgradeMultiplier": "Consigue {multiplier}× más vídeo con {plan}",
     "upgradeMore": "Haz más con {plan}",
-    "upgradeDescription": "${price}/mes · {minutes} al mes · {resolution} · YouTube hasta {length}",
+    "upgradeDescription": "${price}/mes · {minutes} al mes · {resolution} · vídeos de hasta {length}",
     "choose": "Elegir {name}",
     "actionFailed": "No se pudo completar la acción de facturación",
     "usageMinutesOf": "{used} / {limit} min",
@@ -62,7 +71,53 @@
     "switchYearlyTitle": "Cambia a anual y consigue {count, plural, one {# mes} other {# meses}} gratis",
     "switchYearlyDescription": "${price}/año, unos ${monthly}/mes. Mismo plan, se cobra una vez al año.",
     "switch": "Cambiar",
-    "monthlyEquivalentYearly": "${price}/mes, facturado anualmente"
+    "monthlyEquivalentYearly": "${price}/mes, facturado anualmente",
+    "saveAnnual": "Ahorra ${amount} al año con {plan}",
+    "creatorCapacity": "{plan} incluye {minutes} de vídeo al mes",
+    "reviewStripe": "Revisar en Stripe",
+    "offerAnnual": "${price}/año",
+    "offerMonthly": "${price}/mes",
+    "cancelReason": "¿Por qué cancelas? (obligatorio)",
+    "cancelFlow": {
+      "progress": "Pasos de la cancelación",
+      "stepOf": "Paso {current} de {total}",
+      "stepFeedback": "Comentarios",
+      "stepOffer": "Oferta",
+      "stepConfirm": "Confirmar",
+      "feedbackTitle": "Cuéntanos por qué te vas",
+      "feedbackBody": "Tu respuesta llega directamente al equipo y se guarda con tu cancelación.",
+      "placeholder": "Por ejemplo: terminé mi proyecto o algo no me funcionó.",
+      "reasonRequired": "Escribe un motivo breve para continuar.",
+      "characters": "{count}/{limit}",
+      "offerTitle": "Antes de irte",
+      "offerBody": "Una opción que se ajusta a cómo usas SupoClip. No cambia nada a menos que la confirmes en Stripe.",
+      "offerNote": "Revisar abre Stripe en esta pestaña. No cancela nada.",
+      "confirmTitle": "Confirmar cancelación",
+      "confirmBody": "Esto es lo que pasa al cancelar.",
+      "accessUntil": "Conservas {plan} hasta el {date}.",
+      "accessUntilYear": "Conservas {plan} hasta el final de tu año pagado.",
+      "accessUntilPeriod": "Tu suscripción a {plan} terminará al finalizar el periodo actual.",
+      "noRenewal": "Tu suscripción no se renovará, así que no se te volverá a cobrar.",
+      "restart": "Puedes reactivarla desde Ajustes en cualquier momento antes de esa fecha.",
+      "yourFeedback": "Tus comentarios",
+      "edit": "Editar",
+      "failed": "No pudimos cancelar tu suscripción. Tus comentarios siguen aquí; inténtalo de nuevo.",
+      "keep": "Mantener suscripción",
+      "back": "Atrás",
+      "next": "Continuar",
+      "continueToCancel": "Continuar con la cancelación",
+      "cancelling": "Cancelando…",
+      "retry": "Reintentar"
+    },
+    "transferCancel": "Cancelar suscripción",
+    "transferCancelSuccess": "Se han cancelado las próximas renovaciones.",
+    "teamWorkspaceTitle": "Espacio activo: {team}",
+    "teamWorkspaceBody": "La facturación, horas compartidas y puestos de este espacio se administran en Ajustes del equipo.",
+    "manageTeam": "Gestionar equipo y puestos",
+    "teamPriceMonthly": "${price}/mes + ${extraPrice}/puesto extra",
+    "teamPriceYearly": "${price}/año + ${extraPrice}/puesto extra",
+    "teamSummary": "Incluye {seats} puestos y {hours} horas compartidas/mes. Cada puesto extra agrega +{extraHours} horas.",
+    "createTeamCta": "Crear equipo"
   },
   "links": {
     "agentsTitle": "Agentes y API",
@@ -70,7 +125,9 @@
     "socialTitle": "Cuentas sociales",
     "socialDescription": "Conecta YouTube, TikTok e Instagram para publicar clips y ver el rendimiento",
     "creatorTitle": "Programa de creadores",
-    "creatorDescription": "Haz videos sobre SupoClip, obtén Pro gratis y un código para tu audiencia"
+    "creatorDescription": "Haz videos sobre SupoClip, obtén Pro gratis y un código para tu audiencia",
+    "teamTitle": "Equipo y espacios de trabajo",
+    "teamDescription": "Comparte horas de video mensuales, gestiona puestos e invita editores a un espacio conjunto"
   },
   "save": {
     "saved": "¡Preferencias guardadas!",
@@ -80,18 +137,30 @@
     "failed": "No se pudieron guardar las preferencias"
   },
   "toasts": {
-    "upgraded": "Tu plan se actualizó. ¡Aprovecha el espacio extra!",
     "ready": "Listo. ¡Hora de hacer clips!"
+  },
+  "thanks": {
+    "title": "¡Gracias!",
+    "body": "Ya tienes {plan}: {minutes} de vídeo al mes, clips en {resolution}.",
+    "bodyShort": "Ya tienes {plan}. Es hora de crear clips.",
+    "makeClip": "Crear un clip",
+    "done": "Listo"
   },
   "apiKeys": {
     "title": "Agentes y API",
     "intro": "Deja que Claude, Cursor y otros agentes de IA recorten videos por ti con el <brand>servidor MCP de SupoClip</brand>, o llama a la API REST desde tu código. Trata las claves como contraseñas: dan acceso total a tu cuenta.",
-    "docs": {
-      "agentTitle": "Conectar un agente",
-      "agentDescription": "Configura el servidor MCP en Claude, Cursor y otros clientes MCP.",
-      "restTitle": "Referencia de la API REST",
-      "restDescription": "Endpoints, autenticación y ejemplos para usar la API directo."
-    },
+    "docsMcp": "Docs de MCP",
+    "docsRest": "Docs de la API REST",
+    "keysTitle": "Claves de API",
+    "keysIntro": "Para scripts, CI y clientes MCP que no pueden iniciar sesión en el navegador.",
+    "createKey": "Crear clave",
+    "createTitle": "Crear una clave de API",
+    "createDescription": "Ponle el nombre del lugar donde la usarás para saber cuál revocar más adelante.",
+    "nameLabel": "Nombre",
+    "createdTitle": "Tu nueva clave de API",
+    "useIn": "Úsala en un cliente MCP",
+    "done": "Listo",
+    "cancel": "Cancelar",
     "signIn": "Inicia sesión para administrar tus claves de API.",
     "signInAction": "Iniciar sesión",
     "verifyTitle": "Verifica tu correo para crear claves de API",
@@ -104,12 +173,10 @@
     "invalidLink": "Este enlace de verificación no es válido o venció. Pide otro correo abajo.",
     "reveal": "Copia tu clave nueva ahora — no se volverá a mostrar.",
     "copy": "Copiar clave de API",
-    "createLabel": "Crear una clave nueva",
     "namePlaceholder": "p. ej. MCP de mi laptop",
     "create": "Crear",
     "creating": "Creando…",
     "defaultName": "Clave de API",
-    "yourKeys": "Tus claves",
     "empty": "Todavía no hay claves de API.",
     "revoked": "Revocada",
     "meta": "Creada {created} · Último uso {used}",
@@ -117,18 +184,67 @@
     "sendFailed": "No se pudo enviar el correo de verificación",
     "loadFailed": "No se pudieron cargar las claves de API",
     "createFailed": "No se pudo crear la clave de API",
-    "revokeFailed": "No se pudo revocar la clave de API"
+    "revokeFailed": "No se pudo revocar la clave de API",
+    "mcp": {
+      "copy": "Copiar {label}",
+      "tabs": {
+        "json": "Cursor y otros",
+        "stdio": "Local (stdio)"
+      },
+      "hints": {
+        "json": "Para Cursor (~/.cursor/mcp.json), Windsurf y otros clientes que aceptan una URL y encabezados.",
+        "stdio": "Ejecuta el servidor en tu computadora, así los clips descargados se guardan en local. Necesita uv."
+      }
+    },
+    "assistants": {
+      "title": "Conecta Claude, ChatGPT o Grok",
+      "intro": "Sin clave de API que copiar: añade SupoClip como conector personalizado en el asistente, inicia sesión en SupoClip y permite el acceso. El asistente recibe su propia clave, que aparece en Claves de API.",
+      "urlLabel": "URL del servidor",
+      "pick": "Elige un asistente",
+      "open": "Abrir {name}",
+      "guide": "Guía de {name}",
+      "newTab": "(se abre en una pestaña nueva)",
+      "revoke": "Cada conexión aparece en Claves de API con el nombre de la app (por ejemplo, «Claude connector»). Revócala para desconectar. Crear clips con un asistente usa los minutos de vídeo de tu plan.",
+      "claude": {
+        "steps": {
+          "1": "En Claude, abre <b>Customize › Connectors</b>, selecciona <b>Add</b> y luego <b>Add custom connector</b>.",
+          "2": "Llámalo SupoClip, pega la URL del servidor y haz clic en <b>Continue</b>.",
+          "3": "Mantén los ajustes de inicio de sesión que Claude marca como <b>Detected</b>. Si pregunta cómo se identifica Claude, elige <b>Register automatically</b>. Haz clic en <b>Add</b>.",
+          "4": "Haz clic en <b>Connect</b>, inicia sesión en SupoClip y selecciona <b>Allow</b>."
+        },
+        "availability": "Anthropic admite conectores personalizados en Free (un conector), Pro, Max, Ultra, Team y Enterprise. En Team y Enterprise, un Owner lo añade en Organization settings › Connectors y luego cada miembro hace clic en Connect.",
+        "code": "Claude Code: ejecuta estos comandos en una terminal e inicia sesión cuando se abra el navegador.",
+        "codeLabel": "Comandos de Claude Code"
+      },
+      "chatgpt": {
+        "steps": {
+          "1": "En ChatGPT web, abre <b>Plugins</b>, selecciona <b>+</b> y luego <b>Add custom MCP server</b>.",
+          "2": "Llámalo SupoClip y pega la URL del servidor en <b>Connection</b>.",
+          "3": "Elige <b>OAuth</b> como autenticación, acepta el aviso de riesgo y selecciona <b>Create as a plugin</b>.",
+          "4": "Instala el plugin, inicia sesión en SupoClip y selecciona <b>Allow</b>. ChatGPT te pide confirmar cada acción que crea o cambia clips."
+        },
+        "availability": "OpenAI ofrece servidores MCP personalizados en ChatGPT web para Business, Enterprise y Edu; en Business los añaden administradores y propietarios. Las cuentas Pro solo tienen herramientas de lectura: ChatGPT puede listar tus clips, pero no crear nuevos. OpenAI no lo documenta para otros planes."
+      },
+      "grok": {
+        "steps": {
+          "1": "En grok.com, abre <b>Connectors</b>, selecciona <b>New Connector</b> y luego <b>Custom</b>.",
+          "2": "Pega la URL del servidor.",
+          "3": "Completa el inicio de sesión: entra en SupoClip y selecciona <b>Allow</b>."
+        },
+        "availability": "Según xAI, los conectores están disponibles para todos los usuarios de Grok; en Business y Enterprise un administrador añade antes el conector en la consola de xAI. xAI no documenta qué métodos de inicio de sesión admiten los conectores personalizados, así que este flujo no está confirmado para Grok. Si falla, conecta otro asistente o usa una clave de API abajo."
+      }
+    }
   },
   "creator": {
     "title": "Programa de creadores",
-    "intro": "¿Haces videos sobre SupoClip? Consigue tu código: tu audiencia recibe <em>20% de descuento en sus primeros 3 meses</em> y tú recibes SupoClip Pro gratis.",
+    "intro": "¿Haces videos sobre SupoClip? Consigue tu propio código: tu audiencia obtiene <em>un 20 % de descuento en sus primeros 3 meses</em>, tú recibes SupoClip Pro gratis, y los creadores en EE. UU., Reino Unido, Canadá, Suiza y Europa ganan <em>el {percent} % de lo que paga su audiencia durante {months} meses</em>.",
     "howItWorks": "Cómo funciona",
     "signIn": "Crea una cuenta gratis o inicia sesión para postularte al programa de creadores.",
     "createAccount": "Crear cuenta",
     "signInAction": "Iniciar sesión",
     "approvedTitle": "Ya estás",
     "approvedBadge": "Aprobado",
-    "approvedBody": "Comparte tu enlace o tu código. Tu cuenta tiene Pro gratis mientras estés en el programa.",
+    "approvedBody": "Comparte tu enlace o código. Tu cuenta tiene Pro gratis mientras estés en el programa.",
     "yourLink": "Tu enlace",
     "yourCode": "Tu código",
     "iphoneLink": "Tu enlace de iPhone",
@@ -166,6 +282,10 @@
       "from10k": "10,000 – 100,000",
       "from100k": "100,000+"
     },
+    "countryLabel": "Dónde vives",
+    "countryPlaceholder": "Elige tu país",
+    "countryElsewhere": "En otro lugar",
+    "countryHint": "La comisión se paga a creadores en EE. UU., Reino Unido, Canadá, Suiza y Europa. Los creadores de otros lugares reciben Pro gratis y un código para su audiencia.",
     "profileLabel": "Enlace del perfil",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "Un video que hiciste sobre SupoClip",
@@ -173,15 +293,65 @@
     "videoPlaceholder": "https://",
     "planLabel": "¿Cómo vas a promover SupoClip?",
     "termsTitle": "Términos del programa",
+    "termCommission": "Los creadores en EE. UU., Reino Unido, Canadá, Suiza y Europa ganan el {percent} % de lo que pagan en la web los clientes que usan su código, durante sus primeros {months} meses. La comisión se retiene {days} días y se descuenta si un pago se reembolsa o tiene contracargo.",
     "termSponsored": "Marca las publicaciones patrocinadas (por ejemplo #ad).",
     "termAds": "No hagas anuncios con el nombre SupoClip ni publiques tu código en sitios de cupones u ofertas.",
     "termOwn": "No uses tu propio código.",
+    "termTax": "Los pagos se hacen con Stripe, que verifica tu identidad. Tú eres responsable de los impuestos sobre lo que ganes.",
     "termEnd": "Podemos terminar el programa o dar de baja a un creador en cualquier momento.",
     "agree": "Acepto los términos del programa",
     "submit": "Postularme",
     "submitting": "Enviando…",
     "loadFailed": "No se pudo cargar tu solicitud",
-    "submitFailed": "No se pudo enviar tu solicitud"
+    "submitFailed": "No se pudo enviar tu solicitud",
+    "countryPrompt": {
+      "title": "¿Dónde vives?",
+      "body": "La comisión se paga a creadores en EE. UU., Reino Unido, Canadá, Suiza y Europa. Dinos dónde vives para ver tus ganancias y configurar los pagos. Solo puedes indicarlo una vez.",
+      "save": "Guardar",
+      "failed": "No se pudo guardar tu país"
+    },
+    "noCommission": {
+      "title": "La comisión no está disponible donde vives",
+      "body": "Stripe solo puede pagar a creadores en EE. UU., Reino Unido, Canadá, Suiza y Europa. Sigues teniendo Pro gratis, y tu audiencia obtiene un 20 % de descuento con tu código."
+    },
+    "earnings": {
+      "title": "Tus ganancias",
+      "terms": "Ganas el {percent} % de lo que pagan tus clientes en sus primeros {months} meses. La comisión está disponible {days} días después de cada pago, y pagamos cada mes cuando tienes {minimum} o más.",
+      "customers": "Clientes que pagan",
+      "pending": "Pendiente",
+      "pendingHint": "Retenido {days} días",
+      "available": "Listo para cobrar",
+      "availableHint": "En tu próximo pago",
+      "paid": "Pagado",
+      "payoutsTitle": "Pagos",
+      "payoutsOn": "Activos",
+      "setupBody": "La comisión llega directo a tu cuenta bancaria con Stripe. La configuración toma unos 5 minutos: Stripe te pide nombre, dirección, fecha de nacimiento y datos bancarios.",
+      "payoutCountry": "País de pago: {country}",
+      "setup": "Configurar pagos",
+      "incompleteBody": "Stripe aún necesita algunos datos antes de poder pagarte.",
+      "reviewBody": "Stripe está revisando tus datos. Los pagos se activan en cuanto termine.",
+      "finish": "Terminar configuración",
+      "enabledBody": "Te pagamos por transferencia una vez al mes cuando tienes {minimum} o más listos.",
+      "dashboard": "Abrir el panel de Stripe",
+      "unavailableBody": "No pudimos conectar con Stripe. Inténtalo de nuevo en unos minutos.",
+      "activityTitle": "Actividad",
+      "activityEmpty": "Nada todavía. La comisión aparece aquí en cuanto alguien se suscribe con tu código.",
+      "kind": {
+        "earned": "Comisión",
+        "refund": "Reembolso",
+        "dispute": "Contracargo",
+        "dispute_won": "Contracargo ganado"
+      },
+      "status": {
+        "paid": "Pagado",
+        "onTheWay": "En camino",
+        "deducted": "Descontado",
+        "heldUntil": "Retenido hasta el {date}",
+        "available": "Listo"
+      },
+      "loadFailed": "No se pudieron cargar tus ganancias",
+      "setupFailed": "No se pudo abrir Stripe. Inténtalo de nuevo."
+    }
   },
   "deleteAccount": {
     "title": "Zona de peligro",
@@ -201,7 +371,9 @@
     "message": "Tu último pago falló. Actualiza tu método de pago para conservar tu plan.",
     "action": "Actualizar método de pago",
     "failed": "No se pudo abrir el portal de facturación",
-    "paused": "Los clips están en pausa hasta que se complete este pago."
+    "paused": "Los clips están en pausa hasta que se complete este pago.",
+    "teamMessage": "El último pago de tu equipo falló. Actualiza el método de pago para conservar el plan Equipo.",
+    "teamAskOwner": "Pide al propietario del equipo que actualice el método de pago."
   },
   "cancel": {
     "scheduled": "Tu suscripción está programada para cancelarse el <strong>{date}</strong>.",
@@ -227,5 +399,57 @@
     "unsupported": "No del todo compatibles (idiomas frecuentes): ",
     "all": "Todos los idiomas compatibles ({count})",
     "fallback": "Los caracteres que faltan usan una fuente de respaldo y pueden verse distintos. La cobertura se revisa en este archivo de fuente; previsualiza los subtítulos si hay caracteres poco comunes."
+  },
+  "emailChange": {
+    "title": "Cuenta",
+    "description": "El correo con el que inicias sesión.",
+    "label": "Correo electrónico",
+    "verified": "Verificado",
+    "unverified": "Sin verificar",
+    "action": "Cambiar correo",
+    "dialogTitle": "Cambia tu correo",
+    "stepOf": "Paso {step} de 2",
+    "intro": "Primero enviaremos un código a <strong>{email}</strong> para confirmar que eres tú.",
+    "unverifiedNote": "Esta dirección aún no está verificada. Al introducir el código también la verificas.",
+    "password": "Contraseña actual",
+    "noPassword": "Tu cuenta no tiene contraseña, así que el código es cómo confirmas que eres tú.",
+    "sendCurrent": "Enviar código",
+    "codeSent": "Introduce el código de 6 dígitos que enviamos a <strong>{email}</strong>.",
+    "codeLabel": "Código",
+    "codeHint": "El código caduca en 10 minutos. Revisa la carpeta de spam si no llega.",
+    "resend": "Enviar un código nuevo",
+    "resendIn": "Nuevo código en {seconds} s",
+    "useDifferent": "Usar otra dirección",
+    "verify": "Verificar",
+    "confirm": "Cambiar correo",
+    "currentConfirmed": "Tu dirección actual está confirmada.",
+    "newLabel": "Nuevo correo electrónico",
+    "newHint": "Te enviaremos un código allí. Tu correo solo cambia cuando lo introduzcas.",
+    "sendNew": "Enviar código",
+    "finishing": "Ambas direcciones están confirmadas, pero no pudimos actualizar el correo de tu cuenta de facturación. Tu correo aún no ha cambiado.",
+    "retry": "Reintentar",
+    "doneTitle": "Correo cambiado",
+    "done": "Ahora inicias sesión con <strong>{email}</strong>. Los recibos y avisos también llegarán allí.",
+    "doneDetails": "Cerramos tu sesión en tus otros dispositivos y enviamos un aviso a {previous}.",
+    "close": "Listo",
+    "errors": {
+      "generic": "Algo salió mal. Inténtalo de nuevo.",
+      "passwordRequired": "Introduce tu contraseña actual.",
+      "invalidPassword": "Esa contraseña no es correcta.",
+      "reauthRequired": "Por seguridad, cierra sesión y vuelve a iniciarla; después cambia tu correo.",
+      "rateLimited": "Demasiados intentos. Inténtalo de nuevo en {minutes} min.",
+      "cooldown": "Acabamos de enviar un código. Puedes pedir otro en {seconds} segundos.",
+      "noRequest": "Esta solicitud caducó o se reemplazó. Empieza de nuevo.",
+      "wrongCode": "Ese código no es correcto.",
+      "wrongCodeLeft": "Ese código no es correcto. {count, plural, =0 {Pide un código nuevo.} one {Te queda # intento.} other {Te quedan # intentos.}}",
+      "codeExpired": "Ese código ha caducado. Pide uno nuevo.",
+      "tooManyAttempts": "Demasiados códigos incorrectos. Pide uno nuevo.",
+      "invalidEmail": "Introduce un correo electrónico válido.",
+      "sameEmail": "Ese ya es tu correo electrónico.",
+      "emailTaken": "Otra cuenta ya usa ese correo electrónico.",
+      "sendFailed": "No pudimos enviar el correo. Inténtalo de nuevo.",
+      "billingUpdateFailed": "No pudimos actualizar tu correo de facturación, así que no cambió nada. Inténtalo de nuevo.",
+      "inProgress": "Ya estamos guardando el cambio de tu correo. Espera un momento y vuelve a comprobarlo."
+    }
   }
 }

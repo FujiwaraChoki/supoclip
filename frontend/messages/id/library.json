@@ -26,7 +26,19 @@
     "upload": "Unggahan",
     "clips": "{count, plural, one {# clip} other {# clip}}",
     "select": "Pilih {title}",
-    "deselect": "Batalkan pilihan {title}"
+    "deselect": "Batalkan pilihan {title}",
+    "workflow": {
+      "series": "Seri · {count, plural, one {# bagian} other {# bagian}}",
+      "topic": "Topik · {count, plural, one {# momen} other {# momen}}",
+      "recap": "Ringkasan",
+      "trailer": "Trailer"
+    },
+    "findingByWorkflow": {
+      "series": "Memetakan cerita…",
+      "topic": "Mencari momen tentang topikmu…",
+      "recap": "Memilih poin utama…",
+      "trailer": "Menulis trailer…"
+    }
   },
   "title": "Pustaka",
   "summary": "{count, plural, one {# generasi} other {# generasi}} · arahkan untuk pratinjau, pilih untuk kelola sekaligus",
@@ -53,6 +65,10 @@
   "signInBody": "Kamu perlu masuk untuk melihat generasimu.",
   "signIn": "Masuk",
   "loadError": "Gagal memuat tugas",
+  "loadMore": "Muat lebih banyak",
+  "loadingMore": "Memuat…",
+  "showing": "Menampilkan {shown} dari {total}",
+  "loadMoreError": "Tidak dapat memuat generasi lainnya. Coba lagi.",
   "refreshError": "Aksi massal selesai, tapi daftar tidak bisa disegarkan.",
   "cancel": {
     "empty": "Tidak ada generasi yang sedang berjalan di pilihan untuk dibatalkan.",
@@ -62,13 +78,13 @@
     "action": "Batal",
     "tooltip": "Batalkan {count, plural, one {# generasi yang berjalan} other {# generasi yang berjalan}}"
   },
-  "resume": {
-    "empty": "Tidak ada generasi gagal atau dibatalkan di pilihan untuk dilanjutkan.",
-    "fallback": "Gagal melanjutkan generasi",
-    "success": "{count, plural, one {# generasi dilanjutkan.} other {# generasi dilanjutkan.}}",
-    "partial": "{success} dilanjutkan, {failed} gagal. {error}",
-    "action": "Lanjutkan",
-    "tooltip": "Lanjutkan {count, plural, one {# generasi gagal/dibatalkan} other {# generasi gagal/dibatalkan}}"
+  "retry": {
+    "empty": "Tidak ada pembuatan gagal atau dibatalkan yang dipilih untuk dicoba lagi.",
+    "fallback": "Gagal memasukkan percobaan ulang ke antrean",
+    "success": "{count} pembuatan masuk antrean untuk dicoba lagi.",
+    "partial": "{success} masuk antrean untuk dicoba lagi, {failed} gagal. {error}",
+    "action": "Coba pembuatan lagi",
+    "tooltip": "Coba lagi {count} pembuatan yang gagal/dibatalkan"
   },
   "delete": {
     "empty": "Pilih minimal satu generasi untuk dihapus.",

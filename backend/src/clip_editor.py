@@ -10,10 +10,12 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 import subprocess
 import tempfile
 import threading
+import unicodedata
 import uuid
 
 from .caption_templates import get_template
-from .media.ffmpeg import ffmpeg_escape_filter_path, ffprobe_video_size
+from .workflows.language import is_no_space
+from .media.ffmpeg import audio_edge_fades, ffmpeg_escape_filter_path, ffprobe_video_size
 from .media.source_limits import FPS_EPSILON, MAX_OUTPUT_FPS, probe_video_geometry
 from .video_utils import (
     ass_fonts_dir,
@@ -150,6 +152,9 @@ def trim_clip_file(
             str(input_path),
             "-t",
             f"{end - start:.3f}",
+            # The new end is wherever the user cut; fade it so it cannot click.
+            "-af",
+            audio_edge_fades(end - start),
             *_encode_args(),
             str(output_path),
         ]
@@ -174,6 +179,8 @@ def split_clip_file(
             str(input_path),
             "-t",
             f"{split_at:.3f}",
+            "-af",
+            audio_edge_fades(split_at),
             *_encode_args(),
             str(first_path),
         ]
@@ -188,6 +195,8 @@ def split_clip_file(
             str(input_path),
             "-t",
             f"{duration - split_at:.3f}",
+            "-af",
+            audio_edge_fades(duration - split_at),
             *_encode_args(),
             str(second_path),
         ]
@@ -245,11 +254,17 @@ def overlay_custom_captions(
     transcript_video_path: Optional[Path] = None,
     source_ranges: Optional[List[tuple[float, float]]] = None,
     position_y: Optional[float] = None,
+    output_offsets: Optional[List[float]] = None,
 ) -> Path:
+    """Burn edited captions onto ``input_path``.
+
+    ``output_offsets`` are where each source range starts in the clip; planned
+    workflow clips pass the offsets they were rendered with (fades, beats out
+    of source order) so captions stay on the audio at every junction.
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / _safe_name("caption")
-    words = [word for word in caption_text.split() if word.strip()]
-    if not words:
+    if not caption_text.strip():
         _run(["ffmpeg", "-y", "-i", str(input_path), *_encode_args(), str(output_path)])
         return output_path
 
@@ -267,10 +282,11 @@ def overlay_custom_captions(
     timed_words: List[Dict[str, Any]] = []
     if transcript_data and transcript_data.get("words"):
         if source_ranges:
-            timed_words = get_words_for_keep_ranges(transcript_data, source_ranges)
+            timed_words = get_words_for_keep_ranges(transcript_data, source_ranges, output_offsets)
         else:
             timed_words = get_words_in_range(transcript_data, 0.0, duration)
 
+    words = caption_tokens(caption_text, timed_words)
     caption_words = _caption_words_with_timings(words, timed_words, duration)
     if not build_assemblyai_ass_subtitles(
         input_path,
@@ -315,12 +331,38 @@ def overlay_custom_captions(
     return output_path
 
 
+def caption_tokens(text: str, timed_words: List[Dict[str, Any]]) -> List[str]:
+    """Words of a clip's caption text, ready for per-word timing.
+
+    Chinese, Japanese and Thai clips store text without spaces, which would
+    otherwise read as a single word held for the whole clip. Unedited text gets
+    the transcript's own words back; edited text is split by character.
+    """
+    tokens = text.split()
+    if not is_no_space(None, "".join(tokens)):
+        return tokens
+    spoken = [str(word.get("text", "")).strip() for word in timed_words]
+    spoken = [word for word in spoken if word]
+    if "".join(spoken) == "".join(tokens):
+        return spoken
+    characters: List[str] = []
+    for character in "".join(tokens):
+        # Combining marks (Thai vowels and tones) stay on their base character.
+        if characters and unicodedata.category(character).startswith("M"):
+            characters[-1] += character
+        else:
+            characters.append(character)
+    return characters
+
+
 def _caption_words_with_timings(
     words: List[str],
     timed_words: List[Dict[str, Any]],
     duration: float,
 ) -> List[Dict[str, Any]]:
     """Apply edited text to source timings, or evenly split when none exist."""
+    if not words:
+        return []
     if timed_words:
         source_count = len(timed_words)
         edited_count = len(words)
@@ -360,6 +402,37 @@ def _caption_words_with_timings(
         }
         for index, word in enumerate(words)
     ]
+
+
+def edited_caption_words(
+    caption_text: str,
+    transcript_video_path: Optional[Path],
+    source_ranges: Optional[List[tuple[float, float]]],
+    duration: float,
+    output_offsets: Optional[List[float]] = None,
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """The edited caption words on the clip timeline, timed like ``overlay_custom_captions`` times them.
+
+    Returns ``(edited, spoken)``: ``edited`` are ``{id, start, end, text}`` words for the single-pass caption edit of
+    a dynamic-edits clip (§13.3; ``[]`` for empty text); ``spoken`` are the transcript words of the same ranges.
+    """
+    transcript_data = load_cached_transcript_data(transcript_video_path) if transcript_video_path else None
+    spoken: List[Dict[str, Any]] = []
+    if transcript_data and transcript_data.get("words"):
+        if source_ranges:
+            spoken = get_words_for_keep_ranges(transcript_data, source_ranges, output_offsets)
+        else:
+            spoken = get_words_in_range(transcript_data, 0.0, duration)
+    if not caption_text.strip():
+        return [], spoken
+    tokens = caption_tokens(caption_text, spoken)
+    timed = _caption_words_with_timings(tokens, spoken, duration)
+    edited = [
+        {"id": f"w{index}", "start": float(word["start"]), "end": max(float(word["start"]), float(word["end"])),
+         "text": str(word["text"])}
+        for index, word in enumerate(timed)
+    ]
+    return edited, spoken
 
 
 class ExportCancelled(RuntimeError):

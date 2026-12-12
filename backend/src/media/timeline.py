@@ -2,6 +2,7 @@
 
 from typing import Any
 from ..clip_cleanup import DEFAULT_PAUSE_THRESHOLD_MS, default_filtered_words
+from collections import OrderedDict
 from typing import Dict
 from typing import List
 from typing import Optional
@@ -10,6 +11,9 @@ from typing import Tuple
 from ..clip_cleanup import clip_cleanup_enabled
 from ..clip_source_map import normalize_source_ranges
 import re
+import subprocess
+import threading
+import numpy as np
 from .common import (
     CLIP_CAP_SENTENCE_BACKOFF_FRACTION,
     CLIP_END_NEXT_WORD_GUARD_SECONDS,
@@ -32,7 +36,6 @@ from .common import (
 from .ffmpeg import (
     ffprobe_duration,
     output_offsets_for_ranges,
-    run_ffmpeg_command,
     select_audio_stream_index,
 )
 from .gap_activity import active_gap_ranges
@@ -46,15 +49,24 @@ def word_ends_sentence(text: str) -> bool:
     return bool(SENTENCE_END_RE.search((text or "").strip()))
 
 
-def _next_word_start(transcript_data: Optional[Dict], word_start: float) -> Optional[float]:
-    """Source time where the first word after the one starting at ``word_start`` begins."""
+def _next_word(transcript_data: Optional[Dict], word_start: float) -> Optional[Tuple[float, float]]:
+    """(start, end) of the first word after the one starting at ``word_start``."""
     word_start_ms = int(round(word_start * 1000))
-    starts = [
-        int(word["start"])
+    following = [
+        word
         for word in (transcript_data or {}).get("words") or []
         if int(word["start"]) > word_start_ms
     ]
-    return min(starts) / 1000.0 if starts else None
+    if not following:
+        return None
+    word = min(following, key=lambda item: int(item["start"]))
+    return int(word["start"]) / 1000.0, int(word["end"]) / 1000.0
+
+
+def _next_word_start(transcript_data: Optional[Dict], word_start: float) -> Optional[float]:
+    """Source time where the first word after the one starting at ``word_start`` begins."""
+    following = _next_word(transcript_data, word_start)
+    return following[0] if following else None
 
 
 def _padded_clip_end(
@@ -72,6 +84,7 @@ def _padded_clip_end(
     if next_word_start is not None:
         end = min(end, max(word_end, next_word_start - CLIP_END_NEXT_WORD_GUARD_SECONDS))
     return end
+
 
 
 def extend_keep_ranges_to_sentence_boundary(
@@ -112,6 +125,21 @@ def extend_keep_ranges_to_sentence_boundary(
     boundary_words = [
         word for word in nearby_words if float(word["start"]) <= last_end + 0.05
     ]
+    if (
+        len(boundary_words) >= 2
+        and float(boundary_words[-1]["start"]) >= last_end - 0.005
+        and word_ends_sentence(str(boundary_words[-2].get("text", "")))
+        and float(boundary_words[-2]["end"]) - 0.005
+        <= last_end
+        <= _padded_clip_end(
+            float(boundary_words[-2]["end"]), float(boundary_words[-1]["start"]), padding_seconds
+        )
+        + 0.005
+    ):
+        # The end was held back just before the next sentence (by the padding
+        # guard, on an earlier pass), so that sentence is not in the clip. A
+        # clip extended again keeps its end instead of growing by a sentence.
+        boundary_words = boundary_words[:-1]
     last_boundary_word = boundary_words[-1] if boundary_words else None
     if (
         last_boundary_word
@@ -141,8 +169,12 @@ def extend_keep_ranges_to_sentence_boundary(
         # only a short tail after a sentence that already landed, drop the tail
         # ("...payoff. Before we started recording") instead of keeping a fragment.
         trimmed = _drop_dangling_tail(normalized, transcript_data)
-        if trimmed[-1][1] < last_end - 0.05:
+        if _played_seconds(trimmed) < _played_seconds(normalized) - 0.05:
             return trimmed
+        # Playing more of a sentence that still does not finish only moves the
+        # cut deeper into it, and the window's edge can fall inside a word. The
+        # clip keeps its end, on a whole word.
+        extended_end = _whole_word_end(nearby_words, transcript_data, last_end, padding_seconds)
 
     if extended_end <= last_end:
         return normalized
@@ -156,6 +188,51 @@ def extend_keep_ranges_to_sentence_boundary(
     return [*normalized[:-1], (last_start, extended_end)]
 
 
+def _played_seconds(keep_ranges: List[Tuple[float, float]]) -> float:
+    return sum(end - start for start, end in keep_ranges)
+
+
+def _whole_word_end(
+    nearby_words: List[Dict[str, Any]],
+    transcript_data: Dict,
+    last_end: float,
+    padding_seconds: float,
+) -> float:
+    """Where a clip that cannot finish its sentence ends: after the word being said at ``last_end``.
+
+    A whole-second label often lands inside a word. That word is finished (with
+    the usual tail, clear of the next word); an end that already sits between
+    two words stays where it is.
+    """
+    for word in nearby_words:
+        if float(word["start"]) < last_end - 0.02 and float(word["end"]) > last_end + 0.001:
+            return _padded_clip_end(
+                float(word["end"]),
+                _next_word_start(transcript_data, float(word["start"])),
+                padding_seconds,
+            )
+    return last_end
+
+
+def _words_said_between(transcript_data: Dict, start: float, end: float) -> int:
+    """How many words are said, by their middle, between two source times."""
+    if end <= start:
+        return 0
+    start_ms, end_ms = start * 1000.0, end * 1000.0
+    return sum(
+        1
+        for word in repair_word_timings((transcript_data or {}).get("words") or [])
+        if start_ms < (int(word["start"]) + int(word["end"])) / 2.0 < end_ms
+    )
+
+
+# A fragment after the last finished sentence is dropped when it is at most this long.
+DANGLING_TAIL_MAX_WORDS = 12
+DANGLING_TAIL_MAX_SECONDS = 4.0
+# A clip that plays at least this long is not shortened below it to drop a fragment.
+DANGLING_TAIL_MIN_CLIP_SECONDS = 8.0
+
+
 def _drop_dangling_tail(
     keep_ranges: List[Tuple[float, float]],
     transcript_data: Dict,
@@ -165,44 +242,72 @@ def _drop_dangling_tail(
     Extending forward cannot always reach the next period. A leftover like
     "Before we started recording" after the payoff is the next thought's
     opening, not part of this clip.
+
+    Pause cleanup splits a clip into several kept ranges, usually right
+    between two sentences, so the finished sentence is often in the range
+    before the fragment. The ranges are read back from the end until that
+    sentence is found.
+
+    Cleanup cuts a silence or a filler between two ranges. Words skipped there
+    count towards the fragment, so a range from elsewhere in the source (a
+    clip merged in, a separate moment of a recap) is never read as a tail.
     """
     if not keep_ranges:
         return keep_ranges
-    last_start, last_end = keep_ranges[-1]
-    words = get_absolute_words_in_range(
-        transcript_data, max(0.0, last_start), last_end + 0.05
-    )
-    if not words:
-        return keep_ranges
-    last_complete = None
-    for word in words:
-        if float(word["end"]) > last_end + 0.05:
-            break
-        if word_ends_sentence(str(word.get("text", ""))):
-            last_complete = word
-    if last_complete is None:
-        return keep_ranges
-    # Only words that are actually heard count; even a fraction of the next
-    # sentence's first word ("...won't. All right, it's") reads as a fragment.
-    dangling = [
-        word
-        for word in words
-        if float(word["start"]) >= float(last_complete["end"]) - 0.02
-        and float(word["start"]) < last_end - 0.02
-    ]
-    if not dangling or len(dangling) > 12:
-        return keep_ranges
-    if last_end - float(dangling[0]["start"]) > 4.0:
-        return keep_ranges
-    trimmed_end = min(
-        last_end,
-        _padded_clip_end(float(last_complete["end"]), float(dangling[0]["start"])),
-    )
-    # A real clip should stay long enough to stand alone. Ranges that were
-    # already short (or a unit-test fixture) can still drop the fragment.
-    if last_end - last_start >= 8.0 and trimmed_end - last_start < 8.0:
-        return keep_ranges
-    return [*keep_ranges[:-1], (last_start, trimmed_end)]
+    dangling_words = 0
+    dangling_seconds = 0.0
+    for index in range(len(keep_ranges) - 1, -1, -1):
+        range_start, range_end = keep_ranges[index]
+        if index + 1 < len(keep_ranges):
+            following_range_start = keep_ranges[index + 1][0]
+            if range_start > following_range_start:
+                # Played out of source order (a hook teaser): not this clip's tail any more.
+                return keep_ranges
+            dangling_words += _words_said_between(transcript_data, range_end, following_range_start)
+        words = get_absolute_words_in_range(
+            transcript_data, max(0.0, range_start), range_end + 0.05
+        )
+        last_complete = None
+        for word in words:
+            if float(word["end"]) > range_end + 0.05:
+                break
+            if word_ends_sentence(str(word.get("text", ""))):
+                last_complete = word
+        # Only words that are actually heard count; even a fraction of the next
+        # sentence's first word ("...won't. All right, it's") reads as a fragment.
+        dangling = [
+            word
+            for word in words
+            if (last_complete is None or float(word["start"]) >= float(last_complete["end"]) - 0.02)
+            and float(word["start"]) < range_end - 0.02
+        ]
+        dangling_words += len(dangling)
+        if last_complete is None:
+            dangling_seconds += range_end - range_start
+        elif dangling:
+            dangling_seconds += range_end - float(dangling[0]["start"])
+        if dangling_words > DANGLING_TAIL_MAX_WORDS or dangling_seconds > DANGLING_TAIL_MAX_SECONDS:
+            return keep_ranges
+        if last_complete is None:
+            continue
+        if not dangling_words:
+            return keep_ranges
+        following_start = (
+            float(dangling[0]["start"])
+            if dangling
+            else _next_word_start(transcript_data, float(last_complete["start"]))
+        )
+        trimmed_end = min(range_end, _padded_clip_end(float(last_complete["end"]), following_start))
+        trimmed = [*keep_ranges[:index], (range_start, trimmed_end)]
+        # A real clip should stay long enough to stand alone. Ranges that were
+        # already short (or a unit-test fixture) can still drop the fragment.
+        if (
+            _played_seconds(keep_ranges) >= DANGLING_TAIL_MIN_CLIP_SECONDS
+            and _played_seconds(trimmed) < DANGLING_TAIL_MIN_CLIP_SECONDS
+        ):
+            return keep_ranges
+        return trimmed
+    return keep_ranges
 
 
 def clamp_keep_ranges_to_max_duration(
@@ -224,63 +329,86 @@ def clamp_keep_ranges_to_max_duration(
         return ranges
 
     budget = max_seconds
-    trimmed: List[Tuple[float, float]] = []
-    for index, (start, end) in enumerate(ranges):
+    kept: List[Tuple[float, float]] = []
+    for start, end in ranges:
         length = end - start
         if length <= budget + 0.001:
-            trimmed.append((start, end))
+            kept.append((start, end))
             budget -= length
             continue
-        cut = start + max(0.0, budget)
         # Whichever range the cap lands in, end on a word, not mid-syllable.
-        cut = _end_at_cap(
+        capped = _end_ranges_at_cap(
             video_path,
-            start,
-            cut,
+            [*kept, (start, start + max(0.0, budget))],
             max(3.0, max_seconds * CLIP_CAP_SENTENCE_BACKOFF_FRACTION),
         )
-        if cut - start >= 0.5:
-            trimmed.append((start, cut))
-        break
-    return trimmed or ranges
+        return capped or ranges
+    return kept or ranges
 
 
-def _end_at_cap(
+def _end_ranges_at_cap(
     video_path: Path,
-    range_start: float,
-    cut: float,
+    ranges: List[Tuple[float, float]],
     max_backoff_seconds: float = 3.0,
-) -> float:
+) -> List[Tuple[float, float]]:
     """Land the cap on the last sentence end before it, otherwise on the last word.
 
-    A 60s cap that falls in "...when you want to be asleep and when you want"
-    backs off to the previous full stop when it is within
-    ``max_backoff_seconds``; an unfinished thought is worse than a shorter clip.
+    ``ranges`` are the kept ranges with the last one already cut where the cap
+    falls. A 60s cap that falls in "...when you want to be asleep and when you
+    want" backs off to the previous full stop when that is within
+    ``max_backoff_seconds`` of playing time; an unfinished thought is worse
+    than a shorter clip.
+
+    The full stop is looked for across the kept ranges, not only in the one
+    the cap lands in: pause cleanup starts a new range between two sentences,
+    and a cap that falls a word or two into it would otherwise leave "...that
+    I saw. The" at the end of the clip.
     """
+    cap_start, cut = ranges[-1]
     transcript_data = load_cached_transcript_data(video_path)
     if not transcript_data:
-        return cut
-    # Read past the cap so a word it splits keeps its real end and is not
-    # mistaken for one that fits.
-    words = get_absolute_words_in_range(transcript_data, range_start, cut + 5.0)
-    fitting = [word for word in words if float(word["end"]) <= cut + 0.05]
-    if not fitting:
-        return cut
-    chosen = fitting[-1]
-    for word in reversed(fitting):
-        if cut - float(word["end"]) > max_backoff_seconds:
-            break
-        if word_ends_sentence(str(word.get("text", ""))):
-            chosen = word
-            break
-    padded = min(
-        cut,
-        _padded_clip_end(
-            float(chosen["end"]),
-            _next_word_start(transcript_data, float(chosen["start"])),
-        ),
-    )
-    return max(range_start + 0.5, padded)
+        return ranges if cut - cap_start >= 0.5 else ranges[:-1]
+
+    def ending_on(index: int, word: Dict[str, Any]) -> List[Tuple[float, float]]:
+        range_start, range_end = ranges[index]
+        end = min(
+            range_end,
+            _padded_clip_end(
+                float(word["end"]),
+                _next_word_start(transcript_data, float(word["start"])),
+            ),
+        )
+        if index == len(ranges) - 1:
+            end = max(range_start + 0.5, end)
+        return [*ranges[:index], (range_start, end)]
+
+    last_word: Optional[Tuple[int, Dict[str, Any]]] = None
+    behind = 0.0  # playing time between this range's end and the cap
+    for index in range(len(ranges) - 1, -1, -1):
+        range_start, range_end = ranges[index]
+        # Read past the end so a word the cut splits keeps its real end and is
+        # not mistaken for one that fits.
+        words = get_absolute_words_in_range(transcript_data, range_start, range_end + 5.0)
+        fitting = [word for word in words if float(word["end"]) <= range_end + 0.05]
+        if index == len(ranges) - 1 and fitting:
+            last_word = (index, fitting[-1])
+        for word in reversed(fitting):
+            if behind + range_end - float(word["end"]) > max_backoff_seconds:
+                break
+            if word_ends_sentence(str(word.get("text", ""))):
+                return ending_on(index, word)
+        else:
+            behind += range_end - range_start
+            if behind <= max_backoff_seconds:
+                continue
+        break
+    if last_word is not None:
+        return ending_on(*last_word)
+    # No whole word fits in the range the cap lands in. With ranges before it,
+    # the clip ends where the last of them does; a lone range keeps the cut.
+    if len(ranges) > 1 or cut - cap_start < 0.5:
+        return ranges[:-1]
+    return ranges
 
 
 def _word_starts_sentence(
@@ -288,13 +416,65 @@ def _word_starts_sentence(
     index: int,
     pause_seconds: float = SENTENCE_PAUSE_BOUNDARY_SECONDS,
 ) -> bool:
-    """Whether ``words[index]`` opens a sentence (punctuation or a clear pause)."""
+    """Whether ``words[index]`` opens a sentence (punctuation or a clear pause).
+
+    A pause alone is the only sign of a new sentence in speech transcribed
+    without punctuation. Where the transcript does write sentences, a
+    lower-case word after a short pause is the speaker carrying on after a
+    breath ("the thing is ... that nobody checks"), not a new sentence.
+    """
     if index <= 0:
         return True
     previous = words[index - 1]
-    return word_ends_sentence(str(previous.get("text", ""))) or (
-        float(words[index]["start"]) - float(previous["end"]) >= pause_seconds
-    )
+    if word_ends_sentence(str(previous.get("text", ""))):
+        return True
+    gap = float(words[index]["start"]) - float(previous["end"])
+    if gap < pause_seconds:
+        return False
+    if gap < SENTENCE_CONTINUATION_PAUSE_SECONDS and _carries_on_in_lower_case(words, index):
+        return False
+    return True
+
+
+# As media.sentence_bounds.CONTINUATION_PAUSE_SECONDS: a longer silence is a new start even in lower case.
+SENTENCE_CONTINUATION_PAUSE_SECONDS = 2.5
+
+
+def _carries_on_in_lower_case(words: List[Dict[str, Any]], index: int) -> bool:
+    """A lower-case word in a stretch of transcript that marks its sentence ends."""
+    from ..workflows.language import starts_lowercase
+
+    if not starts_lowercase(str(words[index].get("text", ""))):
+        return False
+    nearby = words[max(0, index - 40):index + 20]
+    return any(word_ends_sentence(str(word.get("text", ""))) for word in nearby)
+
+
+# When the start label falls inside a sentence that began longer ago than the
+# snap window, the clip opens on that sentence's first word if it is this
+# close, else on the next sentence if that starts this soon (the distances
+# media.sentence_bounds uses). Only when neither holds does it open mid-sentence.
+CLIP_START_SENTENCE_BACK_SECONDS = 6.0
+CLIP_START_SENTENCE_FORWARD_SECONDS = 4.0
+
+
+def _nearest_sentence_start(
+    words: List[Dict[str, Any]], index: int, position: float
+) -> int:
+    """A sentence-opening word near the mid-sentence word ``index``, or ``index`` when none is close."""
+    back = index
+    while back > 0 and not _word_starts_sentence(words, back):
+        back -= 1
+    # Word 0 only opens a sentence when it is the transcript's first word; the
+    # distance check keeps the edge of the loaded window from passing as one.
+    if _word_starts_sentence(words, back) and position - float(words[back]["start"]) <= CLIP_START_SENTENCE_BACK_SECONDS:
+        return back
+    for ahead in range(index + 1, len(words)):
+        if float(words[ahead]["start"]) - position > CLIP_START_SENTENCE_FORWARD_SECONDS:
+            break
+        if _word_starts_sentence(words, ahead):
+            return ahead
+    return index
 
 
 def _sentence_start_word_index(
@@ -500,7 +680,9 @@ def snap_keep_ranges_to_sentence_start(
     range_start, range_end = normalized[body_index]
     # Load extra context so sentence boundaries before the window are visible.
     words = _words_near(
-        transcript_data, range_start - window_seconds - 10.0, range_start + window_seconds + 1.0
+        transcript_data,
+        range_start - window_seconds - 10.0,
+        range_start + max(window_seconds, CLIP_START_SENTENCE_FORWARD_SECONDS) + 1.0,
     )
     if not words:
         return normalized
@@ -508,6 +690,10 @@ def snap_keep_ranges_to_sentence_start(
     index = _sentence_start_word_index(words, range_start, window_seconds)
     if index is None:
         return normalized
+    if not _word_starts_sentence(words, index):
+        # The sentence began before the snap window: a clip that opens inside
+        # it is the worst choice, so look a little further both ways.
+        index = _nearest_sentence_start(words, index, range_start)
     index = _prefer_self_contained_start(words, index, range_start)
     snapped_start = _start_before_word(words, index, lead_in_seconds)
     if abs(snapped_start - range_start) < 0.01 or range_end - snapped_start < 0.5:
@@ -684,24 +870,24 @@ def parse_timestamp_to_seconds(timestamp_str: str) -> float:
     """Parse timestamp string to seconds."""
     try:
         timestamp_str = timestamp_str.strip()
-        logger.info(f"Parsing timestamp: '{timestamp_str}'")  # Debug logging
+        logger.debug("Parsing timestamp: '%s'", timestamp_str)
 
         if ":" in timestamp_str:
             parts = timestamp_str.split(":")
             if len(parts) == 2:
                 minutes, seconds = map(int, parts)
                 result = minutes * 60 + seconds
-                logger.info(f"Parsed '{timestamp_str}' -> {result}s")
+                logger.debug("Parsed '%s' -> %ss", timestamp_str, result)
                 return result
             elif len(parts) == 3:  # HH:MM:SS format
                 hours, minutes, seconds = map(int, parts)
                 result = hours * 3600 + minutes * 60 + seconds
-                logger.info(f"Parsed '{timestamp_str}' -> {result}s")
+                logger.debug("Parsed '%s' -> %ss", timestamp_str, result)
                 return result
 
         # Try parsing as pure seconds
         result = float(timestamp_str)
-        logger.info(f"Parsed '{timestamp_str}' as seconds -> {result}s")
+        logger.debug("Parsed '%s' as seconds -> %ss", timestamp_str, result)
         return result
 
     except (ValueError, IndexError) as e:
@@ -747,54 +933,159 @@ def parse_transcript_lines(transcript: str) -> List[Dict[str, Any]]:
     return lines
 
 
-def detect_audio_peak_times(video_path: Path, max_peaks: int = 8) -> List[float]:
-    """Find approximate one-second audio energy peaks with ffmpeg astats."""
-    audio_stream = select_audio_stream_index(video_path)
-    if audio_stream is None:
-        return []
-    result = run_ffmpeg_command(
+# Audio energy peaks: RMS over short windows of mono PCM, the loudest windows kept
+# at least AUDIO_PEAK_MIN_SPACING_SECONDS apart. 8 kHz keeps speech, laughs and
+# claps (energy under 4 kHz) while decoding a one-hour source in about two seconds.
+AUDIO_PEAK_SAMPLE_RATE = 8000
+AUDIO_PEAK_WINDOW_SECONDS = 0.05
+AUDIO_PEAK_MIN_SPACING_SECONDS = 4.0
+AUDIO_PEAK_TIMEOUT_SECONDS = 600
+_AUDIO_PEAK_CHUNK_WINDOWS = 200  # windows read from ffmpeg per chunk (10 s of audio)
+_AUDIO_PEAK_CACHE_MAX = 64
+_AUDIO_PEAK_LOCK = threading.Lock()
+_AUDIO_PEAK_CACHE: "OrderedDict[tuple, List[float]]" = OrderedDict()
+_AUDIO_PEAK_INFLIGHT: Dict[tuple, threading.Event] = {}
+
+
+def _audio_peak_key(video_path: Path, max_peaks: int) -> Optional[tuple]:
+    try:
+        stat = Path(video_path).stat()
+    except OSError:
+        return None
+    return (str(Path(video_path)), stat.st_mtime_ns, stat.st_size, int(max_peaks))
+
+
+def _window_rms_levels(command: List[str], sample_rate: int) -> Optional[np.ndarray]:
+    """RMS of every AUDIO_PEAK_WINDOW_SECONDS window of the mono s16le PCM ffmpeg writes.
+
+    The PCM is read in chunks, so a long source never sits in memory whole.
+    None when ffmpeg fails.
+    """
+    window = max(1, int(round(sample_rate * AUDIO_PEAK_WINDOW_SECONDS)))
+    chunk_bytes = window * _AUDIO_PEAK_CHUNK_WINDOWS * 2
+    levels: List[np.ndarray] = []
+    carry = b""
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    timer = threading.Timer(AUDIO_PEAK_TIMEOUT_SECONDS, process.kill)
+    timer.start()
+    try:
+        assert process.stdout is not None
+        while True:
+            data = process.stdout.read(chunk_bytes)
+            if not data:
+                break
+            data = carry + data
+            usable = (len(data) // (window * 2)) * window * 2
+            carry = data[usable:]
+            if usable:
+                samples = np.frombuffer(data[:usable], dtype=np.int16).astype(np.float32)
+                frames = samples.reshape(-1, window)
+                levels.append(np.sqrt(np.einsum("ij,ij->i", frames, frames) / window))
+        returncode = process.wait()
+    finally:
+        timer.cancel()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    if returncode != 0:
+        return None
+    if len(carry) >= 2:
+        tail = np.frombuffer(carry[: len(carry) // 2 * 2], dtype=np.int16).astype(np.float32)
+        levels.append(np.array([np.sqrt(float(np.mean(tail * tail)))], dtype=np.float32))
+    return np.concatenate(levels) if levels else np.zeros(0, dtype=np.float32)
+
+
+def _loudest_spaced_windows(levels: np.ndarray, max_peaks: int) -> List[float]:
+    """Start times of the loudest windows, at least AUDIO_PEAK_MIN_SPACING_SECONDS apart, in time order."""
+    peaks: List[float] = []
+    if levels.size == 0 or max_peaks <= 0:
+        return peaks
+    for index in np.argsort(-levels, kind="stable"):
+        if levels[index] <= 0:
+            break  # silence is never a peak
+        timestamp = round(float(index) * AUDIO_PEAK_WINDOW_SECONDS, 3)
+        if all(abs(timestamp - existing) >= AUDIO_PEAK_MIN_SPACING_SECONDS for existing in peaks):
+            peaks.append(timestamp)
+            if len(peaks) >= max_peaks:
+                break
+    return sorted(peaks)
+
+
+def _measure_audio_peak_times(video_path: Path, max_peaks: int) -> List[float]:
+    sidecar_mp3 = video_path.with_name(f"{video_path.stem}.transcription.mp3")
+    if sidecar_mp3.exists() and sidecar_mp3.stat().st_size > 0:
+        probe_target = sidecar_mp3
+        map_args: List[str] = ["-map", "0:a:0"]
+    else:
+        audio_stream = select_audio_stream_index(video_path)
+        if audio_stream is None:
+            return []
+        probe_target = video_path
+        map_args = ["-map", f"0:a:{audio_stream}"]
+    levels = _window_rms_levels(
         [
-            "ffmpeg",
-            "-i",
-            str(video_path),
-            "-map",
-            f"0:a:{audio_stream}",
-            "-af",
-            "astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
-            "-f",
-            "null",
+            "ffmpeg", "-v", "error", "-nostdin",
+            "-i", str(probe_target),
+            *map_args,
+            "-vn", "-sn", "-dn",
+            "-ac", "1", "-ar", str(AUDIO_PEAK_SAMPLE_RATE),
+            "-f", "s16le", "-acodec", "pcm_s16le",
             "-",
         ],
-        timeout=600,
+        AUDIO_PEAK_SAMPLE_RATE,
     )
-    if result.returncode != 0:
+    if levels is None:
         return []
+    return _loudest_spaced_windows(levels, max_peaks)
 
-    current_time: Optional[float] = None
-    samples: List[Tuple[float, float]] = []
-    for line in result.stderr.splitlines():
-        time_match = re.search(r"pts_time:([0-9.]+)", line)
-        if time_match:
-            current_time = float(time_match.group(1))
-            continue
-        rms_match = re.search(r"lavfi\.astats\.Overall\.RMS_level=([-0-9.]+)", line)
-        if rms_match and current_time is not None:
-            try:
-                samples.append((current_time, float(rms_match.group(1))))
-            except ValueError:
-                pass
-            current_time = None
 
-    if not samples:
-        return []
-    samples.sort(key=lambda item: item[1], reverse=True)
-    peaks: List[float] = []
-    for timestamp, _ in samples:
-        if all(abs(timestamp - existing) >= 4.0 for existing in peaks):
-            peaks.append(timestamp)
-        if len(peaks) >= max_peaks:
-            break
-    return sorted(peaks)
+def detect_audio_peak_times(video_path: Path, max_peaks: int = 8) -> List[float]:
+    """Find the loudest moments of the source's dialogue track (seconds, time order).
+
+    One ffmpeg decode to 8 kHz mono PCM, measured in 50 ms windows with NumPy.
+    Results are cached per file (path, size, mtime), and concurrent callers for
+    the same file wait for one measurement, so a prefetch started next to
+    transcription (``prefetch_audio_peak_times``) is reused by the analysis.
+    """
+    video_path = Path(video_path)
+    key = _audio_peak_key(video_path, max_peaks)
+    if key is None:
+        return _measure_audio_peak_times(video_path, max_peaks)
+    while True:
+        with _AUDIO_PEAK_LOCK:
+            if key in _AUDIO_PEAK_CACHE:
+                _AUDIO_PEAK_CACHE.move_to_end(key)
+                return list(_AUDIO_PEAK_CACHE[key])
+            inflight = _AUDIO_PEAK_INFLIGHT.get(key)
+            if inflight is None:
+                inflight = threading.Event()
+                _AUDIO_PEAK_INFLIGHT[key] = inflight
+                break
+        inflight.wait(timeout=AUDIO_PEAK_TIMEOUT_SECONDS)
+    try:
+        peaks = _measure_audio_peak_times(video_path, max_peaks)
+        with _AUDIO_PEAK_LOCK:
+            _AUDIO_PEAK_CACHE[key] = list(peaks)
+            _AUDIO_PEAK_CACHE.move_to_end(key)
+            while len(_AUDIO_PEAK_CACHE) > _AUDIO_PEAK_CACHE_MAX:
+                _AUDIO_PEAK_CACHE.popitem(last=False)
+        return peaks
+    finally:
+        with _AUDIO_PEAK_LOCK:
+            event = _AUDIO_PEAK_INFLIGHT.pop(key, None)
+        if event is not None:
+            event.set()
+
+
+def prefetch_audio_peak_times(video_path: Path) -> None:
+    """Measure ``detect_audio_peak_times`` ahead of the analysis. Never raises."""
+    try:
+        detect_audio_peak_times(Path(video_path))
+    except Exception as exc:  # noqa: BLE001 - the analysis measures again on demand
+        logger.debug("Audio peak prefetch failed: %s", exc)
 
 
 def build_clip_signal_summary(video_path: Path, transcript: str) -> str:
@@ -956,8 +1247,8 @@ def get_words_in_range(
     if not transcript_data or not transcript_data.get("words"):
         return []
 
-    clip_start_ms = int(clip_start * 1000)
-    clip_end_ms = int(clip_end * 1000)
+    clip_start_ms = int(round(clip_start * 1000))
+    clip_end_ms = int(round(clip_end * 1000))
 
     relevant_words = []
     for word_data in repair_word_timings(transcript_data["words"]):
@@ -991,8 +1282,8 @@ def get_absolute_words_in_range(
     if not transcript_data or not transcript_data.get("words"):
         return []
 
-    clip_start_ms = int(clip_start * 1000)
-    clip_end_ms = int(clip_end * 1000)
+    clip_start_ms = int(round(clip_start * 1000))
+    clip_end_ms = int(round(clip_end * 1000))
 
     relevant_words: List[Dict[str, Any]] = []
     for word_data in repair_word_timings(transcript_data["words"]):
@@ -1074,6 +1365,25 @@ def get_transcript_text_in_range(
     if not relevant_words:
         return ""
     return _join_transcript_tokens([word["text"] for word in relevant_words])
+
+
+EDGE_GAP_MIN_CHECK_SECONDS = 0.6     # a shorter silence at a clip's edge is cut without looking for action
+FILLER_ACTION_MARGIN_SECONDS = 0.25  # action this close to a removed filler is the filler itself
+
+
+def _subtract_intervals(
+    intervals: List[Tuple[float, float]], holes: List[Tuple[float, float]]
+) -> List[Tuple[float, float]]:
+    """``intervals`` without the parts covered by ``holes``, in order."""
+    result = list(intervals)
+    for hole_start, hole_end in holes:
+        result = [
+            piece
+            for start, end in result
+            for piece in ((start, min(end, hole_start)), (max(start, hole_end), end))
+            if piece[1] > piece[0]
+        ]
+    return result
 
 
 def build_clip_keep_ranges(
@@ -1158,42 +1468,75 @@ def build_clip_keep_ranges(
             if removal_end - removal_start >= 0.05:
                 removal_intervals.append((removal_start, removal_end))
 
-        leading_gap = spoken_words[0]["start"] - clip_start
-        if leading_gap >= pause_threshold_seconds:
-            compress_pause(clip_start, spoken_words[0]["start"], 0.0, PAUSE_LEAD_IN_SECONDS)
-
-        internal_gaps = [
-            (current["end"], nxt["start"])
+        # Every silence is checked for action before it is cut: the ones between words, and the ones before
+        # the first word and after the last. Gameplay or music with a single stray word is a clip of the
+        # action, not of that word. Each gap carries the silence kept at its two ends: none at the clip's own
+        # edge, a breath next to a word.
+        gaps: List[Tuple[float, float, float, float]] = []
+        if spoken_words[0]["start"] - clip_start >= pause_threshold_seconds:
+            gaps.append((clip_start, spoken_words[0]["start"], 0.0, PAUSE_LEAD_IN_SECONDS))
+        gaps.extend(
+            (current["end"], nxt["start"], PAUSE_EDGE_PADDING_SECONDS, PAUSE_EDGE_PADDING_SECONDS)
             for current, nxt in zip(spoken_words, spoken_words[1:])
             if nxt["start"] - current["end"] >= pause_threshold_seconds
+        )
+        if clip_end - spoken_words[-1]["end"] >= pause_threshold_seconds:
+            gaps.append((spoken_words[-1]["end"], clip_end, PAUSE_TAIL_SECONDS, 0.0))
+        # An edge gap too short to judge (two frames are needed) is cut as it always was.
+        checked = [
+            index for index, (gap_start, gap_end, keep_first, keep_last) in enumerate(gaps)
+            if (keep_first and keep_last) or gap_end - gap_start >= EDGE_GAP_MIN_CHECK_SECONDS
         ]
-        protected = active_gap_ranges(video_path, internal_gaps, [(word["start"], word["end"]) for word in spoken_words])
-        for (gap_start, gap_end), action in zip(internal_gaps, protected):
-            cursor = gap_start
+        found = active_gap_ranges(
+            video_path,
+            [gaps[index][:2] for index in checked],
+            [(word["start"], word["end"]) for word in spoken_words],
+        ) if checked else []
+        protected: List[List[Tuple[float, float]]] = [[] for _ in gaps]
+        # A filler that is being removed is loud, so it reads as action and would protect the silence around
+        # it: "Um ... so" would open on dead air. Its span is taken out of the action again.
+        fillers = [(start - FILLER_ACTION_MARGIN_SECONDS, end + FILLER_ACTION_MARGIN_SECONDS)
+                   for start, end in removal_intervals]
+        for index, action in zip(checked, found):
+            protected[index] = [
+                window for window in _subtract_intervals(action, fillers)
+                if window[1] - window[0] >= FILLER_ACTION_MARGIN_SECONDS
+            ]
+        for (gap_start, gap_end, keep_first, keep_last), action in zip(gaps, protected):
+            cursor, at_start = gap_start, True
             # Keep detected action, compressing only the quiet windows between it.
             for action_start, action_end in action:
                 if action_start - cursor >= pause_threshold_seconds:
-                    compress_pause(cursor, action_start, PAUSE_EDGE_PADDING_SECONDS, PAUSE_EDGE_PADDING_SECONDS)
-                cursor = max(cursor, action_end)
+                    compress_pause(
+                        cursor, action_start,
+                        keep_first if at_start else PAUSE_EDGE_PADDING_SECONDS, PAUSE_EDGE_PADDING_SECONDS,
+                    )
+                if action_end > cursor:
+                    cursor, at_start = action_end, False
             if gap_end - cursor >= pause_threshold_seconds:
-                compress_pause(cursor, gap_end, PAUSE_EDGE_PADDING_SECONDS, PAUSE_EDGE_PADDING_SECONDS)
-
-        trailing_gap = clip_end - spoken_words[-1]["end"]
-        if trailing_gap >= pause_threshold_seconds:
-            compress_pause(spoken_words[-1]["end"], clip_end, PAUSE_TAIL_SECONDS, 0.0)
+                compress_pause(cursor, gap_end, keep_first if at_start else PAUSE_EDGE_PADDING_SECONDS, keep_last)
 
     merged_removals = _merge_intervals(removal_intervals)
     if not merged_removals:
         return [(clip_start, clip_end)]
 
+    def worth_keeping(start: float, end: float) -> bool:
+        # Slivers between two cuts are dropped, unless a spoken word sits in
+        # one: a quick word between fillers is still part of the sentence.
+        if end - start >= 0.12:
+            return True
+        return end > start and any(
+            start <= (word["start"] + word["end"]) / 2 <= end for word in spoken_words
+        )
+
     keep_ranges: List[Tuple[float, float]] = []
     cursor = clip_start
     for removal_start, removal_end in merged_removals:
-        if removal_start - cursor >= 0.12:
+        if worth_keeping(cursor, removal_start):
             keep_ranges.append((cursor, removal_start))
         cursor = max(cursor, removal_end)
 
-    if clip_end - cursor >= 0.12:
+    if worth_keeping(cursor, clip_end):
         keep_ranges.append((cursor, clip_end))
 
     total_kept = sum(max(0.0, end - start) for start, end in keep_ranges)

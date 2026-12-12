@@ -32,7 +32,12 @@
     "canvasUnavailable": "El lienzo no está disponible. Usa la exportación en segundo plano.",
     "cannotDecode": "Este navegador no puede decodificar el origen. Usa la exportación en segundo plano.",
     "audioEncodeUnavailable": "La codificación de audio no está disponible. Usa la exportación en segundo plano.",
-    "noVideo": "La exportación no produjo un video."
+    "noVideo": "La exportación no produjo un video.",
+    "sourceIncomplete": "No pudimos obtener el video original completo para este clip, así que no lo abrimos con partes faltantes. Vuelve a intentarlo en un minuto.",
+    "uploadShorter": "El video subido es más corto que este clip, así que no se puede abrir para editar.",
+    "rebuildBusy": "Espera a que termine la preparación o exportación en curso y luego vuelve a generar la copia.",
+    "rebuildConflict": "Este borrador cambió en otra pestaña. Recárgalo antes de volver a generar la copia.",
+    "noBackup": "No hay un borrador anterior guardado para este clip."
   },
   "keys": {
     "space": "Espacio",
@@ -44,7 +49,8 @@
     "framing": "Encuadre",
     "broll": "B-roll",
     "audio": "Audio",
-    "effects": "Efectos"
+    "effects": "Efectos",
+    "edits": "Ediciones"
   },
   "inspector": {
     "tools": "Herramientas del editor"
@@ -176,6 +182,13 @@
     "summaryOne": "{count} segmento · {duration}",
     "summaryOther": "{count} segmentos · {duration}",
     "zoom": "Zoom de la línea de tiempo",
+    "mark": "Marcar rango",
+    "clearRange": "Borrar selección",
+    "rangeHint": "Mueve el cabezal de reproducción para seleccionar un rango.",
+    "removeRange": "Eliminar rango",
+    "keepRange": "Conservar solo el rango",
+    "tooShort": "Cada segmento restante debe durar al menos 0,04 segundos. Ajusta la selección.",
+    "tooMany": "Este cambio superaría el límite de 100 segmentos.",
     "split": "Dividir en el cursor",
     "trim": "Rango de recorte",
     "playhead": "Cursor de reproducción",
@@ -252,7 +265,19 @@
     "jobProgress": "Progreso de exportación de {label}",
     "download": "Descargar",
     "cancelJob": "Cancelar la exportación de {label}",
-    "cancellationRequested": "Cancelación solicitada"
+    "cancellationRequested": "Cancelación solicitada",
+    "refusal": {
+      "warp": "Las rampas de velocidad y los congelados se renderizan en el servidor. Usa la exportación en segundo plano.",
+      "reaction": "Los GIF de reacción se renderizan en el servidor. Usa la exportación en segundo plano.",
+      "behind": "El texto detrás de la persona se renderiza en el servidor. Usa la exportación en segundo plano."
+    },
+    "editAudio": "Efectos de sonido y música",
+    "applyToClip": "Guardar cambios en el clip",
+    "applyToClipHint": "Actualiza el video del clip usado para publicar y descargar.",
+    "saveToClip": "Guardar en el clip",
+    "savingToClip": "Guardando…",
+    "savedToClip": "Guardado en el clip",
+    "clipSaved": "Clip actualizado: listo para publicar"
   },
   "workspace": {
     "keepLocal": "Tu borrador se quedó en este dispositivo. Guárdalo antes de cambiar de clip.",
@@ -267,7 +292,7 @@
     "backup": "Respaldar borrador",
     "reloadSaved": "Recargar la versión guardada",
     "retryPreparation": "Reintentar preparación",
-    "storageFull": "El almacenamiento local de borradores está lleno o no está disponible. Mantén esta pestaña abierta hasta que el servidor confirme que tus cambios se guardaron.",
+    "storageFull": "El almacenamiento de este navegador para SupoClip está lleno, así que no puede guardar una copia de seguridad de tus últimos cambios. Tus ediciones se siguen guardando en tu cuenta: espera a ver “Todos los cambios guardados” antes de cerrar esta pestaña.",
     "yourClips": "Tus clips",
     "clips": "Clips",
     "editClip": "Editar clip {order}",
@@ -297,16 +322,24 @@
     "loadSaved": "Cargar versión guardada",
     "switchClip": "Cambiar de clip",
     "clipOf": "de {count}",
-    "more": "Más"
+    "more": "Más",
+    "saveClip": "Guardar clip",
+    "savingClip": "Guardando clip…",
+    "savingClipProgress": "Guardando clip {progress}%",
+    "clipSaved": "Clip guardado: listo para publicar",
+    "clipUpToDate": "Clip guardado",
+    "saveBeforeLeave": "No se pudo guardar tu borrador. Haz clic en Atrás de nuevo para salir de todos modos."
   },
   "shortcuts": {
+    "cuts": "Corte anterior / siguiente",
+    "bounds": "Inicio / fin de la edición",
     "playPause": "Reproducir / pausar",
     "frames": "Fotograma anterior / siguiente",
     "jump": "Saltar un segundo",
     "setIn": "Marcar punto de entrada",
     "setOut": "Marcar punto de salida",
     "split": "Dividir en el cursor",
-    "removeBroll": "Quitar el B-roll seleccionado",
+    "removeSelection": "Quitar el B-roll o la edición seleccionada",
     "undo": "Deshacer",
     "redo": "Rehacer",
     "save": "Guardar borrador",
@@ -367,6 +400,336 @@
     "length": "Ahora {duration} (antes {was})",
     "timeout": "La IA tardó demasiado. Inténtalo de nuevo.",
     "failed": "No se pudo contactar con la IA. Inténtalo de nuevo.",
-    "title": "Edición con IA"
+    "title": "Edición con IA",
+    "remaining": "Te quedan {remaining} de {limit} ediciones con IA este mes.",
+    "resets": "Se renueva el {date}.",
+    "subscriptionRequired": "La edición con IA requiere Pro o Creator.",
+    "upgradeCreator": "Mejorar a Creator",
+    "viewPlans": "Ver planes",
+    "memberPaused": "Un administrador del equipo pausó las ediciones con IA para tu puesto.",
+    "memberLimitReached": "Has usado tus {limit} ediciones con IA de este mes. Pide a un administrador del equipo que aumente tu límite.",
+    "teamPlanRequired": "La edición con IA requiere un plan Equipo activo.",
+    "teamSettings": "Ajustes del equipo"
+  },
+  "partLabel": "Parte {n}",
+  "partClipLabel": "Parte {n} · {title}",
+  "recovery": {
+    "sourceIncomplete": "La copia de edición de este clip dura solo {duration} en lugar de {expected}, así que aquí falta parte del clip. Tu clip generado no se ve afectado. Vuelve a generar la copia de edición para corregirlo.",
+    "rebuild": "Volver a generar la copia de edición",
+    "rebuildTitle": "¿Volver a generar la copia de edición?",
+    "rebuildDescription": "SupoClip prepara este clip de nuevo desde el video original, con su duración completa y el encuadre con el que se generó.",
+    "rebuildWarning": "Las ediciones que hiciste a este clip en el editor no pasan a la nueva copia. Tu borrador actual queda guardado en nuestros servidores: descárgalo cuando quieras con “Descargar borrador anterior” en el menú ⋯.",
+    "rebuildConfirm": "Volver a generar",
+    "rebuildStarted": "Generando de nuevo la copia de edición…",
+    "downloadPrevious": "Descargar borrador anterior",
+    "browserBackups": "Copias en el navegador",
+    "manageBackups": "Ver qué hay guardado",
+    "backupsTitle": "Copias de tus borradores en el navegador",
+    "backupsDescription": "Tus borradores se guardan en tu cuenta de SupoClip. Este navegador además guarda una copia pequeña de los cambios que aún no llegaron al servidor, por si se cierra la pestaña o pierdes la conexión, y un historial corto para deshacer en tus últimos clips. Borrar proyectos no cambia este almacenamiento.",
+    "backupsSummary": "{entries, plural, =0 {Ningún clip tiene copia en el navegador} one {# clip tiene copia en el navegador} other {# clips tienen copia en el navegador}} ({size})",
+    "backupsUnsaved": "{count, plural, =0 {Todos ya están guardados en tu cuenta.} one {# tiene cambios que aún no están en tu cuenta. Se conserva.} other {# tienen cambios que aún no están en tu cuenta. Se conservan.}}",
+    "backupsClear": "Quitar copias ya guardadas",
+    "backupsClearNote": "Quitar las copias ya guardadas solo borra su historial para deshacer después de recargar. Tus borradores siguen en tu cuenta.",
+    "backupsCleared": "Se liberaron {size}. Los cambios sin guardar se conservaron.",
+    "backupsNothing": "No hay nada que quitar. Los cambios sin guardar se conservan hasta que lleguen a tu cuenta.",
+    "backupsBrowserNote": "Borrar los datos del sitio de SupoClip en este navegador también elimina estas copias y cierra tu sesión. Hazlo solo cuando todos los clips abiertos digan “Todos los cambios guardados”.",
+    "done": "Listo"
+  },
+  "captionTemplates": {
+    "title": "Plantilla",
+    "description": "Define cómo se mueven los subtítulos. La fuente y los colores de abajo siguen aplicándose.",
+    "classic": "Clásicas",
+    "animated": "Animadas",
+    "animatedHint": "Dibujadas fotograma a fotograma. Los acentos caen en los momentos que importan.",
+    "names": {
+      "default": "Predeterminada",
+      "hormozi": "Hormozi",
+      "mrbeast": "MrBeast",
+      "minimal": "Minimalista",
+      "tiktok": "TikTok",
+      "neon": "Neón",
+      "podcast": "Pódcast"
+    }
+  },
+  "fx": {
+    "title": "Ediciones dinámicas",
+    "description": "La IA marca los momentos que importan. La intensidad decide con cuánta fuerza golpea cada uno.",
+    "count": "{count, plural, one {# edición} other {# ediciones}}",
+    "dismiss": "Descartar",
+    "applying": "Aplicando…",
+    "planning": "Leyendo la transcripción…",
+    "cancel": "Cancelar",
+    "replan": "Volver a planificar con IA",
+    "musicMood": "Ambiente",
+    "musicVolume": "Volumen de la música",
+    "duckDepth": "Bajada bajo la voz",
+    "noMusicBed": "Aún no hay una pista para este ambiente. Prueba otro.",
+    "intensity": {
+      "label": "Intensidad de edición",
+      "off": "Desactivada",
+      "subtle": "Sutil",
+      "bold": "Marcada",
+      "max": "Máxima"
+    },
+    "intensityHint": {
+      "off": "Sin ediciones automáticas. Las que añadiste tú se quedan.",
+      "subtle": "Reencuadres de vez en cuando y música suave.",
+      "bold": "Acercamientos en los momentos clave y golpes en algunos cortes.",
+      "max": "Reencuadres rápidos, golpes y música más fuertes."
+    },
+    "needsPlan": {
+      "title": "Primero planifica este clip",
+      "body": "La IA lee la transcripción y marca los momentos donde caen las ediciones. Tarda unos segundos y usa una de las planificaciones de hoy.",
+      "action": "Planificar ediciones"
+    },
+    "errors": {
+      "notAvailable": "Las ediciones dinámicas aún no están disponibles en tu cuenta.",
+      "planLimit": "Ya planificaste ediciones todas las veces posibles hoy. Vuelve a intentarlo mañana.",
+      "planFailed": "La planificación falló. Inténtalo de nuevo.",
+      "workerUnavailable": "El servicio de IA no respondió. Vuelve a planificar.",
+      "invalidStyle": "Esa combinación de ajustes no es compatible.",
+      "resolveFailed": "No se pudieron aplicar las ediciones. Inténtalo de nuevo.",
+      "timeout": "La planificación tardó demasiado. Inténtalo de nuevo.",
+      "changedMeanwhile": "El borrador siguió cambiando, así que no se aplicaron las ediciones. Inténtalo de nuevo."
+    },
+    "groups": {
+      "sound": "Sonido",
+      "music": "Música",
+      "motion": "Movimiento",
+      "retention": "Que sigan mirando"
+    },
+    "beats": {
+      "title": "Momentos",
+      "description": "Los momentos que marcó la IA. Salta a uno, cambia su tipo o elimínalo, y las ediciones se ajustan.",
+      "jump": "Ir al momento en {time}",
+      "kind": "Tipo del momento en {time}",
+      "delete": "Eliminar el momento en {time}",
+      "kinds": {
+        "hook": "Gancho",
+        "emphasis": "Énfasis",
+        "number": "Número",
+        "punchline": "Remate",
+        "swear": "Palabrota",
+        "emotional_turn": "Giro emocional",
+        "payoff": "Desenlace",
+        "build": "Tensión"
+      }
+    },
+    "cue": {
+      "title": "Edición seleccionada",
+      "at": "En {time}",
+      "user": "Añadida por ti",
+      "auto": "Añadida por la IA",
+      "jump": "Ir a esta edición",
+      "delete": "Eliminar edición",
+      "close": "Cerrar",
+      "editHint": "Si cambias una edición de la IA pasa a ser tuya, así que al volver a planificar se conserva.",
+      "variant": "Estilo",
+      "text": "Texto",
+      "mode": "Movimiento",
+      "scale": "Zoom",
+      "anchor": "Centrar en",
+      "amount": "Intensidad",
+      "style": "Estilo",
+      "sound": "Sonido",
+      "gain": "Volumen",
+      "tone": "Tono de pitido",
+      "cover": "Tapar la boca",
+      "rate": "Velocidad",
+      "hold": "Duración",
+      "holdBudget": "Los congelados pueden sumar {seconds} s en este clip.",
+      "label": "Etiqueta",
+      "waitForIt": "Muestra un sticker de “Espera” antes del desenlace.",
+      "query": "Reacción: {query}",
+      "modes": {
+        "punch": "Golpe",
+        "push": "Acercar",
+        "pull": "Alejar"
+      },
+      "anchors": {
+        "face": "Cara",
+        "center": "Centro"
+      },
+      "covers": {
+        "none": "Sin tapar",
+        "bar": "Barra",
+        "pixelate": "Pixelar"
+      }
+    },
+    "variants": {
+      "circle": "Círculo",
+      "underline": "Subrayado",
+      "strike": "Tachado",
+      "arrow": "Flecha",
+      "highlight": "Resaltado",
+      "emoji": "Emoji",
+      "emoji_burst": "Lluvia de emojis",
+      "slam": "Impacto",
+      "behind": "Detrás de la persona",
+      "counter": "Contador",
+      "sticker": "Sticker",
+      "decode": "Decodificar",
+      "kinetic": "Cinético",
+      "doodle": "Garabato"
+    },
+    "transitions": {
+      "whip": "Barrido",
+      "flash": "Destello",
+      "glitch": "Glitch",
+      "zoom_through": "Zoom a través",
+      "spin": "Giro",
+      "light_leak": "Fuga de luz"
+    },
+    "sounds": {
+      "whoosh": "Whoosh",
+      "impact": "Impacto",
+      "pop": "Pop",
+      "riser": "Subida",
+      "record_scratch": "Rayado de disco",
+      "boom": "Boom",
+      "cash_register": "Caja registradora",
+      "ticker": "Tictac",
+      "slap": "Bofetada",
+      "stamp": "Sello",
+      "glitch": "Glitch",
+      "tape_stop": "Parada de cinta"
+    },
+    "kinds": {
+      "accent": "Acento de subtítulo",
+      "zoom": "Zoom",
+      "shake": "Sacudida",
+      "flash": "Destello",
+      "glitch": "Glitch",
+      "desaturate": "Desaturar",
+      "transition": "Transición",
+      "sfx": "Efecto de sonido",
+      "bleep": "Pitido",
+      "speed": "Rampa de velocidad",
+      "freeze": "Congelado",
+      "sticker": "Sticker",
+      "reaction": "Reacción"
+    },
+    "face": {
+      "title": "Seguimiento de cara",
+      "body": "Los zooms, garabatos y tapas de boca siguen la cara de quien habla. Analiza el clip una vez para que caigan en su sitio.",
+      "action": "Analizar cara",
+      "running": "Analizando… alrededor de un minuto",
+      "ready": "El seguimiento de cara está listo.",
+      "readyReopen": "El seguimiento de cara está listo. Las exportaciones ya lo usan; vuelve a abrir el clip para verlo en la vista previa.",
+      "failed": "El análisis falló. Inténtalo de nuevo."
+    },
+    "remove": {
+      "action": "Quitar todas las ediciones",
+      "hint": "Borra todas las ediciones, momentos, música y gradación de este clip. Deshacer las recupera.",
+      "done": "Ediciones quitadas. Deshacer las recupera."
+    },
+    "look": {
+      "title": "Aspecto",
+      "description": "Una gradación de color y grano de película en todo el clip.",
+      "grade": "Gradación de color",
+      "grain": "Grano de película",
+      "grades": {
+        "auto": "Automática",
+        "none": "Ninguna",
+        "punchy": "Intensa",
+        "warm": "Cálida",
+        "teal_orange": "Verde azulado y naranja",
+        "noir": "Noir",
+        "vhs": "VHS",
+        "dream": "Sueño"
+      }
+    },
+    "options": {
+      "sfx": {
+        "label": "Efectos de sonido",
+        "hint": "Golpes cortos y pops en cortes y gráficos"
+      },
+      "music": {
+        "label": "Música",
+        "hint": "Una base que baja cuando habla la voz"
+      },
+      "zooms": {
+        "label": "Zooms",
+        "hint": "Reencuadres y acercamientos cortos en los momentos clave"
+      },
+      "shake": {
+        "label": "Sacudida de cámara",
+        "hint": "Un golpe en los momentos más fuertes"
+      },
+      "transitions": {
+        "label": "Transiciones",
+        "hint": "Un destello ocasional donde el clip corta"
+      },
+      "speed": {
+        "label": "Rampas de velocidad y congelados",
+        "hint": "Acelera la preparación y congela antes del remate"
+      },
+      "censor": {
+        "label": "Palabrotas",
+        "hint": "Cómo se tapan las malas palabras"
+      },
+      "wait_for_it": {
+        "label": "Sticker «Espera…»",
+        "hint": "Anticipa un remate que está por llegar"
+      },
+      "progress_bar": {
+        "label": "Barra de progreso",
+        "hint": "Una barra fina en el borde inferior"
+      },
+      "loop_ending": {
+        "label": "Final en bucle",
+        "hint": "Funde el final con el inicio para que se repita sin cortes"
+      },
+      "reactions": {
+        "label": "Reacciones GIF",
+        "hint": "Un GIF de reacción en los momentos más graciosos"
+      }
+    },
+    "censor": {
+      "off": "Dejar tal cual",
+      "bleep": "Pitido",
+      "bleep_bar": "Pitido y tapar la boca",
+      "bleep_pixelate": "Pitido y pixelar la boca"
+    },
+    "moods": {
+      "auto": "Según el video",
+      "hype": "Energética",
+      "chill": "Relajada",
+      "dramatic": "Dramática",
+      "funny": "Divertida",
+      "inspiring": "Inspiradora",
+      "dark": "Oscura",
+      "aggressive": "Agresiva"
+    }
+  },
+  "fxTimeline": {
+    "fxLane": "Ediciones",
+    "fxLaneAria": "Pista de ediciones dinámicas",
+    "musicLane": "Música",
+    "musicLaneAria": "Música de fondo y atenuación",
+    "cueAria": "{kind} en {time}",
+    "suppressedCueAria": "{kind} en {time}, eliminada",
+    "suppressed": "Edición automática eliminada",
+    "suppressedHint": "Las ediciones automáticas que eliminas no vuelven al planificar de nuevo",
+    "deleteCue": "Eliminar edición",
+    "deleteCueHint": "Pulsa Supr o Retroceso para quitar la edición seleccionada",
+    "dragHint": "Arrastra para mover",
+    "openHint": "Doble clic para abrir",
+    "cueTitle": "{kind} · {time}. Arrastra para mover, doble clic para abrir.",
+    "addSound": "Añadir sonido",
+    "addSoundHint": "Haz doble clic en la pista para añadir un sonido en el cursor",
+    "pickSound": "Elige un sonido",
+    "hold": "Congelado {seconds} s",
+    "speed": "{rate}×",
+    "finalDuration": "Final {duration}",
+    "finalDurationHint": "Duración tras rampas de velocidad y congelados",
+    "duck": "La música baja {db} dB bajo la voz",
+    "noMusic": "Sin música",
+    "families": {
+      "sound": "Sonido",
+      "picture": "Imagen",
+      "overlay": "Superposición",
+      "time": "Tiempo"
+    }
   }
 }

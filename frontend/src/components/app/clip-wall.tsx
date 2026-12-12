@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   Check, ChevronLeft, ChevronRight, Download, Flame, Loader2, MessageSquare,
@@ -12,11 +12,15 @@ import DynamicVideoPlayer from "@/components/dynamic-video-player";
 import { TranscriptPreview } from "@/components/transcript-preview";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getClipUrl } from "@/lib/clip-actions";
 import { formatClipDuration } from "@/lib/generations";
+import { DELAY_MESSAGE_KEYS, isDownloadRecovery } from "@/lib/download-recovery";
+import { estimateRemainingSeconds, isDownloadOverdue, seriesEtaRange, type EtaPhase } from "@/lib/processing-eta";
 import { cn } from "@/lib/utils";
+import { SINGLE_OUTPUT, type SourceRange, type Workflow, type WorkflowClipFields } from "@/lib/workflows";
 
-export interface WallClip {
+export interface WallClip extends WorkflowClipFields {
   id: string;
   filename: string;
   start_time: string;
@@ -26,6 +30,7 @@ export interface WallClip {
   relevance_score: number;
   clip_order: number;
   video_url: string;
+  thumbnail_url?: string | null;
   virality_score: number;
   hook_score: number;
   engagement_score: number;
@@ -35,22 +40,72 @@ export interface WallClip {
   hook_title: string | null;
 }
 
-function clipTitle(clip: WallClip, fallback: string) {
-  return clip.hook_title || fallback;
+type TaskT = ReturnType<typeof useTranslations<"task">>;
+
+/** Parts, recaps and trailers are planned pieces, not scored picks. */
+const UNSCORED_ROLES = new Set(["part", "recap", "trailer"]);
+
+export function isPart(clip: WorkflowClipFields): clip is WorkflowClipFields & { part_number: number } {
+  return clip.workflow_role === "part" && typeof clip.part_number === "number";
 }
 
-export function ClipTile({ clip, taskId, busy, best, editable, onOpen, onDownload, onDelete }: {
+export function showsScore(clip: Pick<WallClip, "virality_score" | "workflow_role">) {
+  return clip.virality_score > 0 && !UNSCORED_ROLES.has(clip.workflow_role ?? "");
+}
+
+// "Part 2: ", "Teil 2 – ", "第2部分：", "Parte 2 · " in front of a burned-in hook title.
+const PART_PREFIX = /^\s*\S{0,12}?\s*(\d+)\s*\S{0,3}?\s*[:：–—\-·|]\s*/u;
+
+/** A part's own title: the planned title, else its hook title without the "Part n:" label. */
+export function partTitle(clip: { hook_title?: string | null } & Pick<WallClip, "part_number" | "workflow_meta">): string | null {
+  const planned = clip.workflow_meta?.title?.trim();
+  if (planned) return planned;
+  const hook = clip.hook_title?.trim();
+  if (!hook) return null;
+  const match = PART_PREFIX.exec(hook);
+  if (match && Number(match[1]) === clip.part_number) return hook.slice(match[0].length).trim() || null;
+  return hook;
+}
+
+/**
+ * The clip's title. Parts show their own title (their number is badged next
+ * to it), else "Part n"; other clips their hook title, else "Clip n".
+ */
+export function clipTitle(clip: WallClip, t: TaskT) {
+  if (isPart(clip)) return partTitle(clip) ?? t("partLabel", { n: clip.part_number });
+  return clip.hook_title || t("clipNumber", { order: clip.clip_order });
+}
+
+/** Seconds as M:SS, or H:MM:SS past an hour, for pointing into the source video. */
+export function sourceTimestamp(seconds: number) {
+  const whole = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(whole / 3600);
+  const mins = Math.floor((whole % 3600) / 60);
+  const secs = (whole % 60).toString().padStart(2, "0");
+  return hours ? `${hours}:${mins.toString().padStart(2, "0")}:${secs}` : `${mins}:${secs}`;
+}
+
+/** The planned source ranges of a clip stitched from several moments, else null. */
+function sourceMoments(clip: WallClip): SourceRange[] | null {
+  const ranges = clip.workflow_meta?.ranges;
+  return Array.isArray(ranges) && ranges.length > 1 ? ranges : null;
+}
+
+export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete }: {
   clip: WallClip;
   taskId: string;
   busy: boolean;
   best: boolean;
   editable: boolean;
+  /** Parts in the series, for the "Part n of N" badge. */
+  partTotal?: number;
   onOpen: () => void;
   onDownload: () => void;
   onDelete?: () => void;
 }) {
   const t = useTranslations("task");
-  const title = clipTitle(clip, t("clipNumber", { order: clip.clip_order }));
+  const title = clipTitle(clip, t);
+  const why = clip.workflow_meta?.why;
   return (
     <article className="group @container animate-rise">
       <button
@@ -61,15 +116,20 @@ export function ClipTile({ clip, taskId, busy, best, editable, onOpen, onDownloa
       >
         <ClipCover
           src={getClipUrl(clip.video_url, clip.filename)}
+          poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : null}
           className="aspect-[9/16] rounded-xl ring-1 ring-black/5 transition-shadow duration-200 group-hover:shadow-xl"
         >
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25" />
-          {best && (
+          {isPart(clip) ? (
+            <span className="absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur">
+              {partTotal ? t("partOf", { n: clip.part_number, total: partTotal }) : t("partLabel", { n: clip.part_number })}
+            </span>
+          ) : best && (
             <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-foreground shadow">
               <Flame className="size-3" />{t("topPick")}
             </span>
           )}
-          {clip.virality_score > 0 && (
+          {showsScore(clip) && (
             <span className="absolute right-2 top-2 rounded-full bg-black/55 text-white backdrop-blur">
               <ScoreRing score={clip.virality_score} size={36} />
             </span>
@@ -81,7 +141,16 @@ export function ClipTile({ clip, taskId, busy, best, editable, onOpen, onDownloa
         </ClipCover>
       </button>
       <div className="mt-2.5 px-0.5">
-        <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{title}</h3>
+        {why ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <h3 tabIndex={0} className="line-clamp-2 cursor-default text-sm font-semibold leading-snug focus-visible:outline-none focus-visible:underline">{title}</h3>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-64">{why}</TooltipContent>
+          </Tooltip>
+        ) : (
+          <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{title}</h3>
+        )}
         <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{clip.start_time} – {clip.end_time}</p>
         <div className="mt-2 flex items-center gap-1">
           <Button size="sm" variant="outline" className="h-7 flex-1 px-2 text-xs" onClick={onDownload} disabled={busy} aria-label={t("downloadNamed", { title })}>
@@ -101,7 +170,7 @@ export function ClipTile({ clip, taskId, busy, best, editable, onOpen, onDownloa
       </div>
     </article>
   );
-}
+});
 
 const BREAKDOWN = [
   { key: "hook_score", labelKey: "hook", icon: MessageSquare },
@@ -128,10 +197,18 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
   children?: React.ReactNode;
 }) {
   const t = useTranslations("task");
+  const moments = clip ? sourceMoments(clip) : null;
+  const meta = clip?.workflow_meta;
   useEffect(() => {
     if (!clip) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement | null)?.closest("input, textarea")) return;
+      if (document.querySelector("[data-slot=sheet-content]")) return;
+      if (
+        (event.target as HTMLElement | null)?.closest(
+          "input, textarea, select, [contenteditable=true], [role=listbox], [role=combobox], [role=checkbox], [role=switch], [role=slider]",
+        )
+      )
+        return;
       if (event.key === "ArrowRight" || event.key === "j") { event.preventDefault(); onNavigate(1); }
       if (event.key === "ArrowLeft" || event.key === "k") { event.preventDefault(); onNavigate(-1); }
     };
@@ -145,7 +222,13 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
         {clip && (
           <>
             <div className="relative flex items-center justify-center bg-stone-950 p-3 md:p-4">
-              <DynamicVideoPlayer key={clip.id} src={getClipUrl(clip.video_url, clip.filename)} autoPlay className="h-[min(58dvh,560px)]! md:h-[min(80dvh,640px)]!" />
+              <DynamicVideoPlayer
+                key={clip.id}
+                src={getClipUrl(clip.video_url, clip.filename)}
+                poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : undefined}
+                autoPlay
+                className="h-[min(58dvh,560px)]! md:h-[min(80dvh,640px)]!"
+              />
             </div>
             <div className="flex min-h-0 flex-col overflow-y-auto">
               <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
@@ -157,13 +240,36 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
               </div>
               <div className="space-y-5 p-5">
                 <div>
-                  <DialogTitle className="font-display text-xl font-bold leading-tight">{clipTitle(clip, t("clipNumber", { order: clip.clip_order }))}</DialogTitle>
+                  {isPart(clip) && (
+                    <p className="mb-1 text-xs font-medium tabular-nums text-muted-foreground">
+                      {meta?.part_count ? t("partOf", { n: clip.part_number, total: meta.part_count }) : t("partLabel", { n: clip.part_number })}
+                    </p>
+                  )}
+                  <DialogTitle className="font-display text-xl font-bold leading-tight">{clipTitle(clip, t)}</DialogTitle>
                   <DialogDescription className="mt-1 tabular-nums">
-                    {clip.start_time} – {clip.end_time} · {formatClipDuration(clip.duration)}
+                    {moments ? formatClipDuration(clip.duration) : <>{clip.start_time} – {clip.end_time} · {formatClipDuration(clip.duration)}</>}
                   </DialogDescription>
                 </div>
 
-                {clip.virality_score > 0 && (
+                {isPart(clip) && (meta?.delivers || meta?.ends_on) && (
+                  <section className="space-y-1.5 text-sm">
+                    {meta.delivers && <p>{meta.delivers}</p>}
+                    {meta.ends_on && <p className="text-muted-foreground">{t("endsOn", { text: meta.ends_on })}</p>}
+                  </section>
+                )}
+
+                {moments && (
+                  <section>
+                    <h3 className="text-xs font-medium text-muted-foreground">{t("sourceMoments")}</h3>
+                    <ol className="mt-1.5 flex flex-wrap gap-1.5 text-xs tabular-nums">
+                      {moments.map(([start, end], i) => (
+                        <li key={`${start}-${i}`} className="rounded-md bg-muted px-2 py-1">{sourceTimestamp(start)} – {sourceTimestamp(end)}</li>
+                      ))}
+                    </ol>
+                  </section>
+                )}
+
+                {showsScore(clip) && (
                   <section className="rounded-xl border p-4">
                     <div className="flex items-center gap-4">
                       <ScoreRing score={clip.virality_score} size={56} className="text-foreground [&>span]:text-base" />
@@ -192,7 +298,7 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                   </section>
                 )}
 
-                {clip.text && <TranscriptPreview text={clip.text} clipTitle={clipTitle(clip, t("clipNumber", { order: clip.clip_order }))} />}
+                {clip.text && <TranscriptPreview text={clip.text} clipTitle={clipTitle(clip, t)} />}
                 {children}
               </div>
               <div className="mt-auto flex flex-wrap items-center gap-2 border-t bg-muted/30 px-5 py-3">
@@ -229,8 +335,12 @@ const STEPS = [
 
 function activeStep(status: string, progress: number, message: string) {
   if (status === "queued") return -1;
+  if (isDownloadRecovery(message)) return 0;
   const text = message.toLowerCase();
-  if (/render|creating clip|clip \d|saving/.test(text)) return 3;
+  // Workflow planning ("Mapping the story...", "Finding where '<topic>' comes up..."), checked
+  // first: the quoted topic is the user's own words and may say anything.
+  if (/^(reading|mapping|planning|picking|choosing|writing|checking|finding where)\b/.test(text)) return 2;
+  if (/render|creating (clip|part|recap|trailer)|clip \d|saving/.test(text)) return 3;
   if (/analy|moment|segment|ai /.test(text)) return 2;
   if (/transcri/.test(text)) return 1;
   if (/download|fetch|preparing/.test(text)) return 0;
@@ -238,9 +348,11 @@ function activeStep(status: string, progress: number, message: string) {
   return byProgress === -1 ? STEPS.length - 1 : byProgress;
 }
 
-/** "Creating clip 3/5..." → { current: 3, total: 5 } */
+/** "Creating clip 3/5..." or "Creating part 2/4..." → { current, total } */
 export function clipProgressFromMessage(message: string) {
-  const match = /clip (\d+)\s*\/\s*(\d+)/i.exec(message);
+  // A topic search message quotes the user's topic, which could look like a counter.
+  if (/^finding where/i.test(message)) return null;
+  const match = /(?:clip|part|recap|trailer) (\d+)\s*\/\s*(\d+)/i.exec(message);
   return match ? { current: Number(match[1]), total: Number(match[2]) } : null;
 }
 
@@ -253,33 +365,94 @@ function useElapsed(since: number | undefined) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (since === undefined) return;
+    setNow(Date.now());
     const id = window.setInterval(() => setNow(Date.now()), 5000);
     return () => window.clearInterval(id);
   }, [since]);
   return since === undefined ? 0 : Math.max(0, (now - since) / 1000);
 }
 
-export function ProcessingPanel({ status, progress, message, startedAt, elapsedSeconds, clipProgress }: {
+/** The estimator's phase: step 2 also covers downloading the picked segments, the longest wait of a YouTube run. */
+function etaPhase(step: number, message: string): EtaPhase {
+  if (step >= 3) return "render";
+  if (step === 2) return /selected segments/i.test(message) ? "sections" : "find";
+  return step === 1 ? "transcribe" : "fetch";
+}
+
+/**
+ * When the current phase (or clip) started, and the seconds per clip measured
+ * so far. `initialSince` dates the phase the page opens on.
+ */
+function usePhaseClock(key: string, clip: number | undefined, initialSince: number | undefined) {
+  const [clock, setClock] = useState(() => {
+    const since = Math.min(initialSince ?? Date.now(), Date.now());
+    return { key, since, firstClip: clip === undefined ? null : { clip, at: since }, perClip: null as number | null };
+  });
+  useEffect(() => {
+    setClock((prev) => {
+      if (prev.key === key) return prev;
+      const at = Date.now();
+      if (clip === undefined) return { ...prev, key, since: at };
+      if (!prev.firstClip || clip < prev.firstClip.clip) return { key, since: at, firstClip: { clip, at }, perClip: prev.perClip };
+      const done = clip - prev.firstClip.clip;
+      return { ...prev, key, since: at, perClip: done > 0 ? (at - prev.firstClip.at) / 1000 / done : prev.perClip };
+    });
+  }, [key, clip]);
+  return clock;
+}
+
+export const ProcessingPanel = memo(function ProcessingPanel({ status, progress, message, phaseSince, sourceSeconds, upload = false, outputs, remainingSeconds, clipProgress, workflow = "highlights" }: {
   status: string;
   progress: number;
   message: string;
-  /** Epoch ms the task started; drives the time-left estimate. */
-  startedAt?: number;
-  /** Overrides the clock (landing demo). */
-  elapsedSeconds?: number;
+  /** Relabels the steps and the counter for what the generation makes. */
+  workflow?: Workflow;
+  /** Epoch ms the current progress message was set (the task's updated_at); dates the phase the page opens on. */
+  phaseSince?: number;
+  /** Source length, which most phases scale with. */
+  sourceSeconds?: number | null;
+  /** Uploaded file: no segment download after analysis. */
+  upload?: boolean;
+  /** Outputs the run is expected to make, until the render counter says. */
+  outputs?: number;
+  /** Overrides the estimate (landing demo). */
+  remainingSeconds?: number;
   /** Overrides parsing "clip x/y" out of the message. */
   clipProgress?: { current: number; total: number } | null;
 }) {
   const t = useTranslations("task");
-  const ticking = useElapsed(elapsedSeconds === undefined ? startedAt : undefined);
-  const elapsed = elapsedSeconds ?? ticking;
+  const [delayMessage] = useState(() => DELAY_MESSAGE_KEYS[Math.floor(Math.random() * DELAY_MESSAGE_KEYS.length)]);
+  const recovery = status === "processing" && isDownloadRecovery(message);
   const step = activeStep(status, progress, message);
   const clip = clipProgress === undefined ? clipProgressFromMessage(message) : clipProgress;
-  const remaining = progress > 0 ? (elapsed * (100 - progress)) / progress : Infinity;
-  const eta = status === "queued" ? t("eta.queued")
-    : progress < 10 || elapsed < 5 ? t("eta.estimating")
-      : remaining < 50 ? t("eta.underMinute")
-        : t("eta.minutes", { count: Math.round(remaining / 60) });
+  const phase = etaPhase(step, message);
+  const currentClip = phase === "render" ? clip?.current ?? 1 : undefined;
+  const clock = usePhaseClock(`${status}:${phase}:${currentClip ?? ""}`, currentClip, phaseSince);
+  const phaseElapsed = useElapsed(remainingSeconds === undefined ? clock.since : undefined);
+  const etaInput = {
+    phase,
+    phaseElapsed,
+    sourceSeconds,
+    upload,
+    workflow,
+    outputs: clip?.total ?? outputs ?? 1,
+    currentClip,
+    observedSecondsPerClip: clock.perClip,
+  };
+  const remaining = remainingSeconds ?? estimateRemainingSeconds(etaInput);
+  function timeLeftLabel() {
+    if (recovery) return t("recovery.heading");
+    if (status === "queued") return t("eta.queued");
+    if (remainingSeconds === undefined) {
+      if (!message) return t("eta.estimating");
+      if (/^downloading\b/i.test(message) && isDownloadOverdue(etaInput)) return t("eta.stillDownloading");
+      if (workflow === "series" && !upload && phase !== "render") {
+        return t("eta.minuteRange", seriesEtaRange(remaining));
+      }
+    }
+    return remaining < 50 ? t("eta.underMinute")
+      : t("eta.minutes", { count: Math.max(1, Math.round(remaining / 60)) });
+  }
   return (
     <section className="relative isolate" aria-live="polite">
       <div aria-hidden className="pointer-events-none absolute inset-x-0 -inset-y-16 -z-10 overflow-hidden [mask-image:radial-gradient(60%_70%_at_30%_50%,black,transparent)]">
@@ -287,9 +460,15 @@ export function ProcessingPanel({ status, progress, message, startedAt, elapsedS
           style={{ background: `radial-gradient(circle at 40% 50%, oklch(0.87 0.06 ${stepHue(step)}), transparent 65%)` }} />
       </div>
       <div className="flex items-baseline justify-between gap-6">
-        <p className="font-display text-2xl font-bold tracking-tight tabular-nums">{eta}</p>
-        {clip && <p className="text-sm tabular-nums text-muted-foreground">{t("clipOf", clip)}</p>}
+        <p className="font-display text-2xl font-bold tracking-tight tabular-nums">{timeLeftLabel()}</p>
+        {clip && !SINGLE_OUTPUT.has(workflow) && <p className="text-sm tabular-nums text-muted-foreground">{workflow === "series" ? t("partOf", { n: clip.current, total: clip.total }) : t("clipOf", clip)}</p>}
       </div>
+      {recovery && (
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2.5 text-sm" role="status" aria-label={t("recovery.heading")}>
+          <Loader2 aria-hidden className="mt-0.5 size-4 shrink-0 animate-spin text-amber-700 dark:text-amber-400" />
+          <p>{t(`recovery.messages.${delayMessage}`)}</p>
+        </div>
+      )}
       <div className="mt-4 h-2 rounded-full bg-stone-200/60 dark:bg-stone-800/60" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} aria-label={t("percentComplete", { progress })}>
         <div className="metal-flow h-full rounded-full transition-[width] duration-700 ease-out" style={{ width: `${Math.max(progress, 1)}%` }} />
       </div>
@@ -297,19 +476,18 @@ export function ProcessingPanel({ status, progress, message, startedAt, elapsedS
         {STEPS.map((s, i) => (
           <li key={s.id} className={cn("flex items-center gap-1 truncate pr-2", i < step ? "text-foreground/60" : i === step ? "font-medium text-foreground" : "text-foreground/35")}>
             {i < step && <Check className="size-3 shrink-0" />}
-            <span className="truncate">{t(`steps.${s.id}`)}</span>
+            <span className="truncate">{stepLabel(t, workflow, s.id)}</span>
           </li>
         ))}
       </ol>
       <p className="mt-3 text-xs text-muted-foreground">{t("leavePage")}</p>
     </section>
   );
-}
+});
 
-/** ~1 clip per 5 minutes of source, capped like the backend's MAX_CLIPS default. */
-export function expectedClipCount(sourceSeconds?: number | null) {
-  if (!sourceSeconds) return 4;
-  return Math.min(10, Math.max(1, Math.round(sourceSeconds / 300)));
+function stepLabel(t: TaskT, workflow: Workflow, step: (typeof STEPS)[number]["id"]) {
+  const key = `stepsByWorkflow.${workflow}.${step}`;
+  return t.has(key) ? t(key) : t(`steps.${step}`);
 }
 
 /** The clip grid while processing: finished clips, then 9:16 placeholders for the rest. */

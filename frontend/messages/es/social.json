@@ -94,6 +94,8 @@
     "connectedNotice": "{label} conectado.",
     "connectedAs": "{label} conectado como {account}.",
     "disconnectConfirm": "¿Desconectar {account}? Se cancelarán las publicaciones programadas de esa cuenta.",
+    "disconnectConfirmYoutube": "¿Desconectar {account}? Se cancelarán sus publicaciones programadas y SupoClip borrará lo que guardó de YouTube para este canal: su nombre e imagen, los enlaces a tus Shorts y sus estadísticas. Tus videos en YouTube no cambian.",
+    "channelUpdated": "Datos del canal actualizados {ago}",
     "disconnectError": "No se pudo desconectar la cuenta",
     "connectHeading": "Conectar una cuenta",
     "connect": "Conectar",
@@ -111,7 +113,9 @@
     "reconnect": "Reconectar",
     "disconnect": "Desconectar",
     "analytics": "Analítica",
-    "analyticsHint": "Vistas, me gusta y comentarios de tus clips publicados, por plataforma, gancho y duración."
+    "analyticsHint": "Vistas, me gusta y comentarios de tus clips publicados, por plataforma, gancho y duración.",
+    "tiktokPaused": "La publicación en TikTok está en pausa mientras solucionamos un problema con TikTok. Tus otras plataformas funcionan con normalidad.",
+    "paused": "En pausa"
   },
   "accounts": "Cuentas",
   "accountsHint": "Selecciona una o varias cuentas. El título, la descripción y los hashtags se comparten.",
@@ -125,5 +129,8 @@
   "refreshPrivacy": "Actualizar opciones",
   "loadingPrivacy": "Comprobando las opciones de TikTok…",
   "privacyLoadFailed": "No se pudieron cargar las opciones. Actualiza e inténtalo de nuevo.",
-  "tiktokPublicUnavailable": "La visibilidad pública no está disponible para esta cuenta de TikTok. Revisa su privacidad en TikTok y actualiza las opciones."
+  "tiktokPublicUnavailable": "La visibilidad pública no está disponible para esta cuenta de TikTok. Revisa su privacidad en TikTok y actualiza las opciones.",
+  "tiktokPrivateAccountRequired": "TikTok aún no ha aprobado la app de SupoClip, así que solo acepta publicaciones privadas de cuentas privadas. Antes de publicar, activa en TikTok Ajustes y privacidad → Privacidad → Cuenta privada.",
+  "tiktokPaused": "La publicación en TikTok está en pausa mientras solucionamos un problema con TikTok. Tus otras plataformas funcionan con normalidad.",
+  "unappliedEditsWarning": "Este clip tiene cambios del editor que aún no se han guardado en el clip. <link>Guarda el clip en el editor</link> primero para publicar tus ediciones."
 }

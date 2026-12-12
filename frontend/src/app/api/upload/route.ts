@@ -11,9 +11,9 @@ const UPLOAD_FRAMING_BYTES = 1024 * 1024;
 
 export const dynamic = "force-dynamic";
 // A multi-gigabyte body can take longer than the platform default to stream
-// through. Host nginx in front of this route needs the same room; see
-// docs/media-storage.md.
-export const maxDuration = 3600;
+// through. Keep this within Vercel Pro's 30-minute function limit; self-hosted
+// nginx also needs long upload timeouts (see docs/media-storage.md).
+export const maxDuration = 1800;
 
 export async function POST(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -66,7 +66,22 @@ export async function POST(request: Request) {
     body: request.body,
     duplex: "half",
   };
-  const upstream = await fetch(`${normalizedApiUrl}/upload`, init);
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${normalizedApiUrl}/upload`, init);
+  } catch (error) {
+    // The client hung up mid-upload: the body stream fails, so the forward
+    // fails too, and the API discards the partial file. Nobody reads this
+    // response, and it is not a server error, so don't log or report it.
+    if (request.signal?.aborted) {
+      return new Response(null, { status: 499 });
+    }
+    console.error("Upload could not be forwarded to the API", error);
+    return NextResponse.json(
+      { detail: "The upload could not be stored. Please try again." },
+      { status: 502 },
+    );
+  }
 
   return new Response(upstream.body, {
     status: upstream.status,

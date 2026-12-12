@@ -1,5 +1,6 @@
 """Trusted multipart sessions and admission limits shared across API workers."""
 
+import hashlib
 import json
 import os
 import re
@@ -9,6 +10,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from ..local_volume import volume_id
 from ..media.upload_limits import upload_too_large_detail
 from ..utils.async_helpers import run_in_thread
 
@@ -21,17 +23,15 @@ class UploadIdempotencyConflict(ValueError):
     """The same idempotency key was already used for different bytes."""
 
 
-async def reserve_upload(db, user_id: str, size: int, config):
+async def reserve_upload(db, user_id: str, size: int, config, *, max_bytes: int | None = None):
+    """Admit one direct upload. ``max_bytes`` is the caller's plan cap."""
+    limit = config.max_video_upload_bytes if max_bytes is None else max_bytes
     if type(size) is not int or size <= 0:
         raise ValueError("Uploaded file is too large or empty")
-    if size > config.max_video_upload_bytes:
-        raise ValueError(upload_too_large_detail(config.max_video_upload_bytes))
+    if size > limit:
+        raise ValueError(upload_too_large_detail(limit))
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:owner, 113463))"), {"owner": user_id})
-    counts = (await db.execute(text("""
-        SELECT COUNT(*) FILTER (WHERE state IN ('reserved', 'uploading')) AS active,
-            COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 day') AS daily
-        FROM media_upload_sessions WHERE user_id = :owner
-    """), {"owner": user_id})).one()
+    counts = (await db.execute(_admission_counts(), _admission_params(user_id, config))).one()
     if counts.active >= config.media_upload_concurrency or counts.daily >= config.media_upload_daily_limit:
         await db.rollback()
         raise UploadLimitReached("Upload limit reached. Finish existing uploads or try again later.")
@@ -63,17 +63,86 @@ async def get_upload(db, user_id: str, payload, *, for_abort=False):
     return row
 
 
+class UploadCompletionConflict(ValueError):
+    """A complete request named different parts than the one already recorded."""
+
+
+def completion_digest(parts) -> str:
+    """Digest of a complete request's part numbers and ETags (quotes ignored)."""
+    canonical = [[part["partNumber"], part["etag"].strip().strip('"')] for part in parts]
+    return hashlib.sha256(json.dumps(canonical, separators=(",", ":")).encode()).hexdigest()
+
+
+async def claim_completion(db, session_id: str, digest: str):
+    """Record which parts this session completes with, before asking storage.
+
+    The first complete request's parts stick. A repeat with the same parts
+    passes, so a retry after a lost response can recover the stored object;
+    a different list raises ``UploadCompletionConflict``. Concurrent requests
+    queue on the row, so only one list is ever recorded.
+    """
+    claimed = (await db.execute(text("""
+        UPDATE media_upload_sessions SET completion_parts_sha256 = :digest
+        WHERE id = :id AND (completion_parts_sha256 IS NULL OR completion_parts_sha256 = :digest)
+        RETURNING id
+    """), {"id": session_id, "digest": digest})).first()
+    await db.commit()
+    if claimed is None:
+        raise UploadCompletionConflict(
+            "This upload was already completed with different parts. Restart the upload."
+        )
+
+
+async def release_completion(db, session_id: str, digest: str):
+    """Forget a recorded parts list that storage refused, so a corrected one can try."""
+    await db.execute(text("""
+        UPDATE media_upload_sessions SET completion_parts_sha256 = NULL
+        WHERE id = :id AND completion_parts_sha256 = :digest AND state <> 'completed'
+    """), {"id": session_id, "digest": digest})
+    await db.commit()
+
+
+# An open session with no sign of life for the stale window was abandoned (a
+# closed tab never sends its abort). It stops holding a concurrency slot, and
+# the cleanup worker aborts it. Admission, touches and cleanup share this rule.
+LAST_ACTIVITY = "COALESCE(last_activity_at, created_at)"
+
+
+async def touch_upload(db, session_id: str, config) -> bool:
+    """Record that an open upload is still running.
+
+    A session that already went quiet for the stale window is not revived: its
+    slot may have been handed to another upload, and cleanup will abort it.
+    """
+    touched = (await db.execute(text(f"""
+        UPDATE media_upload_sessions SET last_activity_at = clock_timestamp()
+        WHERE id = :id AND state IN ('reserved', 'uploading')
+          AND {LAST_ACTIVITY} > clock_timestamp() - make_interval(secs => :stale)
+        RETURNING id
+    """), {"id": session_id, "stale": config.media_upload_stale_seconds})).first()
+    await db.commit()
+    return touched is not None
+
+
 async def finish_upload(db, session_id: str, state: str):
     await db.execute(text("UPDATE media_upload_sessions SET state = :state WHERE id = :id AND (:state != 'aborted' OR state != 'completed')"), {"id": session_id, "state": state})
     await db.commit()
 
 
 def _admission_counts():
-    return text("""
-        SELECT COUNT(*) FILTER (WHERE state IN ('reserved', 'uploading')) AS active,
+    # Abandoned sessions still count toward the daily limit.
+    return text(f"""
+        SELECT COUNT(*) FILTER (
+                WHERE state IN ('reserved', 'uploading')
+                  AND {LAST_ACTIVITY} > NOW() - make_interval(secs => :stale)
+            ) AS active,
             COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 day') AS daily
         FROM media_upload_sessions WHERE user_id = :owner
     """)
+
+
+def _admission_params(user_id: str, config):
+    return {"owner": user_id, "stale": config.media_upload_stale_seconds}
 
 
 _COMPLETED_KEY_LOOKUP = text("""
@@ -227,7 +296,7 @@ async def claim_stored_upload(db, user_id: str, size: int, digest: str, video_pa
     if existing is not None:
         return await _reuse_completed_upload(db, user_id, existing, idempotency_key, video_path)
 
-    counts = (await db.execute(_admission_counts(), {"owner": user_id})).one()
+    counts = (await db.execute(_admission_counts(), _admission_params(user_id, config))).one()
     if counts.active >= config.media_upload_concurrency or counts.daily >= config.media_upload_daily_limit:
         await db.rollback()
         raise UploadLimitReached("Upload limit reached. Finish existing uploads or try again later.")
@@ -235,9 +304,9 @@ async def claim_stored_upload(db, user_id: str, size: int, digest: str, video_pa
     try:
         await db.execute(text("""
             INSERT INTO media_upload_sessions
-                (id, user_id, size, state, video_path, content_sha256, idempotency_key)
+                (id, user_id, size, state, video_path, content_sha256, idempotency_key, staging_volume)
             VALUES
-                (:id, :owner, :size, 'completed', :path, :digest, :key)
+                (:id, :owner, :size, 'completed', :path, :digest, :key, :volume)
         """), {
             "id": session_id,
             "owner": user_id,
@@ -245,6 +314,8 @@ async def claim_stored_upload(db, user_id: str, size: int, digest: str, video_pa
             "path": video_path,
             "digest": digest,
             "key": idempotency_key,
+            # Until the copy to object storage finishes, the bytes are only here.
+            "volume": volume_id(config.temp_dir),
         })
         await _remember_idempotency_key(db, user_id, session_id, idempotency_key)
         await db.commit()
@@ -289,10 +360,22 @@ async def get_stored_upload(db, video_path: str):
     if not isinstance(video_path, str) or not video_path.startswith("upload://"):
         return None
     return (await db.execute(text("""
-        SELECT id, user_id, video_path, storage_reference FROM media_upload_sessions
+        SELECT id, user_id, video_path, storage_reference, staging_volume FROM media_upload_sessions
         WHERE video_path = :path AND state = 'completed'
         ORDER BY created_at DESC LIMIT 1
     """), {"path": video_path})).first()
+
+
+async def list_uncopied_uploads(db, volume: str, limit: int = 100) -> list[str]:
+    """Stored uploads on this disk (or of unknown disk) that object storage does not have."""
+    rows = await db.execute(text("""
+        SELECT video_path FROM media_upload_sessions
+        WHERE state = 'completed' AND storage_reference IS NULL
+          AND video_path LIKE 'upload://%' AND video_path NOT LIKE 'upload://s3/%'
+          AND (staging_volume = :volume OR staging_volume IS NULL)
+        ORDER BY created_at DESC LIMIT :limit
+    """), {"volume": volume, "limit": limit})
+    return [row.video_path for row in rows]
 
 
 async def save_storage_reference(db, session_id: str, video_path: str, reference: str) -> None:

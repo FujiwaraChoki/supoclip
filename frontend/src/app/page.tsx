@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 
 import { HomeRouter } from "@/components/home-router";
+import { IntlScope } from "@/components/intl-scope";
 import { getLandingFaqs } from "@/lib/landing-faq";
-import { APP_STORE_URL, COMPANY_NAME, getSiteUrl } from "@/lib/site";
+import { APP_STORE_URL, COMPANY_NAME, COMPANY_PHONE, getSiteUrl } from "@/lib/site";
 
 const siteUrl = getSiteUrl();
 
@@ -51,6 +52,15 @@ export default async function HomePage() {
       legalName: COMPANY_NAME,
       url: siteUrl,
       logo: `${siteUrl}/logo.png`,
+      telephone: COMPANY_PHONE,
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: "8 The Green, Suite B",
+        addressLocality: "Dover",
+        addressRegion: "DE",
+        postalCode: "19901",
+        addressCountry: "US",
+      },
       sameAs: ["https://github.com/FujiwaraChoki/supoclip", APP_STORE_URL],
     },
     {
@@ -117,7 +127,9 @@ export default async function HomePage() {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(entry) }}
         />
       ))}
-      <HomeRouter />
+      <IntlScope namespaces={["marketing", "editor", "agent"]}>
+        <HomeRouter />
+      </IntlScope>
     </>
   );
 }

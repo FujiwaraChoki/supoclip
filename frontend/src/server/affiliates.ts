@@ -1,4 +1,14 @@
+import { isPayoutCountry } from "@/lib/creator-commission";
 import { getStripeClient } from "@/lib/stripe";
+import {
+  BillingAccountHoldError,
+  checkoutStripeAccountId,
+  runWithStripeAccount,
+  sourceStripeAccountId,
+  stripeAccountsEnabled,
+  stripePriceEnvPrefix,
+  verifiedStripeClient,
+} from "@/lib/stripe-accounts";
 import { fetchBackend } from "@/server/backend-api";
 import type { getPrismaClient } from "@/server/prisma";
 
@@ -16,6 +26,13 @@ type PrismaClient = ReturnType<typeof getPrismaClient>;
 export const AFFILIATE_PLATFORMS = ["tiktok", "youtube", "instagram", "x", "other"] as const;
 export const AUDIENCE_SIZES = ["under-1k", "1k-10k", "10k-100k", "100k-plus"] as const;
 export const REAPPLY_AFTER_DAYS = 30;
+/** Country of a creator who lives outside PAYOUT_COUNTRIES (ISO 3166 user-assigned code). */
+export const OTHER_COUNTRY = "ZZ";
+
+/** Cash commission is only earned where Stripe Connect can pay it out. */
+export function earnsCommission(country: string | null | undefined): boolean {
+  return isPayoutCountry(country);
+}
 /** Entitlement owner for Pro granted by the program (see the Stripe/Apple webhooks' provider filters). */
 export const AFFILIATE_PROVIDER = "affiliate";
 /** Error `code` checkout returns when a creator code can't be applied; the client then drops it. */
@@ -28,7 +45,25 @@ const RESERVED_SLUGS = new Set([
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{1,18})[a-z0-9]$/;
 
 export function creatorCouponId() {
-  return process.env.STRIPE_CREATOR_COUPON_ID || "creator-20-3mo";
+  const prefix = stripePriceEnvPrefix();
+  const configured = process.env[`${prefix}CREATOR_COUPON_ID`];
+  if (prefix !== "STRIPE_" && !configured) throw new BillingAccountHoldError();
+  return configured || "creator-20-3mo";
+}
+
+/** Existing affiliate administration owns source codes; destination copies are mapped explicitly. */
+export async function affiliateAdminStripeClient() {
+  return stripeAccountsEnabled() ? verifiedStripeClient(sourceStripeAccountId()) : getStripeClient();
+}
+
+/** A source promotion ID must never be passed to a destination Checkout. */
+function promotionCodeForAccount(sourceId: string): string {
+  if (stripePriceEnvPrefix() === "STRIPE_") return sourceId;
+  const value: unknown = JSON.parse(process.env.STRIPE_DESTINATION_PROMOTION_CODE_MAP || "{}");
+  if (!value || typeof value !== "object" || !(sourceId in value)) throw new BillingAccountHoldError();
+  const mapped = (value as Record<string, unknown>)[sourceId];
+  if (typeof mapped !== "string" || !/^promo_[A-Za-z0-9]+$/.test(mapped)) throw new BillingAccountHoldError();
+  return mapped;
 }
 
 export type SlugCheck = { ok: true; slug: string } | { ok: false; error: string };
@@ -60,6 +95,8 @@ export type AffiliateApplication = {
   audience_size: (typeof AUDIENCE_SIZES)[number];
   video_url: string | null;
   promotion_plan: string | null;
+  /** A PAYOUT_COUNTRIES code, or OTHER_COUNTRY. */
+  country: string;
 };
 
 function parseUrl(raw: unknown, label: string, required: boolean): { value: string | null } | { error: string } {
@@ -86,6 +123,9 @@ export function parseApplication(body: unknown): { ok: true; application: Affili
   const audience = AUDIENCE_SIZES.find((value) => value === input.audience_size);
   if (!audience) return { ok: false, error: "Pick your audience size." };
 
+  const country = isPayoutCountry(input.country) || input.country === OTHER_COUNTRY ? (input.country as string) : null;
+  if (!country) return { ok: false, error: "Pick where you live." };
+
   const profile = parseUrl(input.profile_url, "Profile link", true);
   if ("error" in profile) return { ok: false, error: profile.error };
   const video = parseUrl(input.video_url, "Video link", false);
@@ -107,6 +147,7 @@ export function parseApplication(body: unknown): { ok: true; application: Affili
       audience_size: audience,
       video_url: video.value,
       promotion_plan: plan || null,
+      country,
     },
   };
 }
@@ -141,8 +182,20 @@ export async function findCreatorOffer(prisma: PrismaClient, rawCode: string): P
   return {
     affiliateUserId: affiliate.user_id,
     code: slug.slug.toUpperCase(),
-    promotionCodeId: affiliate.stripe_promotion_code_id,
+    promotionCodeId: promotionCodeForAccount(affiliate.stripe_promotion_code_id),
   };
+}
+
+/**
+ * The offer for a visitor with no billing account yet, as a new checkout would see it.
+ * Public lookups have no user to route, so they use the account new checkouts open in;
+ * malformed codes return before any Stripe work.
+ */
+export async function findCheckoutCreatorOffer(prisma: PrismaClient, rawCode: string): Promise<CreatorOffer | null> {
+  if (!stripeAccountsEnabled() || !validateSlug(rawCode).ok) return findCreatorOffer(prisma, rawCode);
+  const accountId = checkoutStripeAccountId();
+  const client = await verifiedStripeClient(accountId);
+  return runWithStripeAccount({ accountId, client }, () => findCreatorOffer(prisma, rawCode));
 }
 
 /**
@@ -189,7 +242,7 @@ export async function restoreAffiliateProIfApproved(prisma: PrismaClient, userId
 /** Best effort: an inactive code is never applied by our checkout anyway, this just frees it in Stripe. */
 export async function deactivatePromotionCode(promotionCodeId: string) {
   try {
-    await getStripeClient().promotionCodes.update(promotionCodeId, { active: false });
+    await (await affiliateAdminStripeClient()).promotionCodes.update(promotionCodeId, { active: false });
   } catch (error) {
     console.error(`Failed to deactivate Stripe promotion code ${promotionCodeId}`, error);
   }
@@ -203,8 +256,8 @@ export async function revokeAffiliatePro(prisma: PrismaClient, userId: string) {
 }
 
 type AffiliateEmail =
-  | { event: "applied"; slug: string; platform: string; profile_url: string; audience_size: string; video_url: string | null; promotion_plan: string | null }
-  | { event: "approved"; slug: string }
+  | { event: "applied"; slug: string; platform: string; profile_url: string; audience_size: string; video_url: string | null; promotion_plan: string | null; country: string }
+  | { event: "approved"; slug: string; commission: boolean }
   | { event: "declined"; slug: string; decline_reason: string | null };
 
 /** Fire-and-forget: a failed email must never fail the application or review. */

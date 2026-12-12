@@ -4,6 +4,8 @@ from pathlib import Path
 
 from typing import List, Dict, Any, Tuple, Optional
 
+import os
+
 import logging
 
 import numpy as np
@@ -78,6 +80,13 @@ CLIP_END_PADDING_SECONDS = 0.35
 # sentence never picks up the first syllable of the next one.
 CLIP_END_NEXT_WORD_GUARD_SECONDS = 0.03
 
+# Every rendered clip's audio fades out over its last moment, so a cut never
+# clicks. Short enough that it never softens the last word's final consonant.
+CLIP_END_AUDIO_FADE_SECONDS = 0.025
+
+# The same at the clip's first moment, shorter: it must not soften the first consonant.
+CLIP_START_AUDIO_FADE_SECONDS = 0.012
+
 # When the duration cap lands mid-sentence, the end may back off this share of
 # the cap (at least 3s) to the previous sentence end instead of cutting mid-thought.
 CLIP_CAP_SENTENCE_BACKOFF_FRACTION = 0.25
@@ -119,6 +128,17 @@ HOOK_TITLE_SECONDS = 4.0
 
 HOOK_TITLE_MIN_SECONDS = 1.5
 
+
+def hook_title_window(output_duration: float) -> float:
+    """End (clip seconds) of the burned hook title, which shows from 0.12 s.
+
+    The one definition of the window: the ASS builder burns the title over it and
+    the dynamic-edits resolver keeps kinetic text out of the top band during it.
+    Clips no longer than ``HOOK_TITLE_MIN_SECONDS`` show the title over the whole
+    clip instead (``build_hook_title_ass``).
+    """
+    return min(HOOK_TITLE_SECONDS, max(HOOK_TITLE_MIN_SECONDS, output_duration - 0.25))
+
 HOOK_TITLE_SIDE_MARGIN_FRAC = 0.07
 
 # Clears the platform's top UI (tabs, search) with room to spare.
@@ -140,17 +160,63 @@ ANALYSIS_UTTERANCE_SPLIT_THRESHOLD_WORDS = 80
 
 _WHISPER_MODEL_CACHE: Dict[str, Any] = {}
 
-FINAL_VIDEO_CRF = 19
+def _parse_int_env(raw: Optional[str], default: int) -> int:
+    try:
+        return int((raw or "").strip())
+    except (TypeError, ValueError):
+        return default
 
-FINAL_VIDEO_PRESET = "medium"
+
+FINAL_VIDEO_CRF = max(14, min(28, _parse_int_env(os.getenv("FINAL_VIDEO_CRF"), 24)))
+
+FINAL_VIDEO_PRESET = os.getenv("FINAL_VIDEO_PRESET", "superfast").strip() or "superfast"
+
+# Fast single-pass libx264 tuning: matches ultrafast motion/partition speed while
+# keeping CABAC entropy coding (~20% smaller MP4s than CRF 19 baseline).
+FINAL_X264_PARAMS = (
+    os.getenv(
+        "FINAL_X264_PARAMS",
+        "keyint=120:min-keyint=30:scenecut=0:rc-lookahead=0:subme=0:me=dia:refs=1:trellis=0:weightp=0:bframes=0:mbtree=0:aq-mode=0:deblock=0:8x8dct=0:partitions=none:cabac=1",
+    ).strip()
+    or "keyint=120:min-keyint=30:scenecut=40"
+)
 
 INTERMEDIATE_CRF = 16
+
+INTERMEDIATE_VIDEO_PRESET = os.getenv("INTERMEDIATE_VIDEO_PRESET", "ultrafast").strip() or "ultrafast"
+
+
+def _parse_encode_threads(raw: Optional[str], default: int = 4) -> int:
+    try:
+        value = int((raw or "").strip())
+    except (TypeError, ValueError):
+        return default
+    return max(0, value)
+
+
+# Bound per-encode libx264 threads so high-core servers and concurrent clip renders
+# do not oversubscribe CPU cores and thrash cache. Set FFMPEG_ENCODE_THREADS=0 for auto.
+_DEFAULT_ENCODE_THREADS = max(2, min(4, (os.cpu_count() or 4) // max(2, min(6, (os.cpu_count() or 4) // 4))))
+FFMPEG_ENCODE_THREADS = _parse_encode_threads(
+    os.getenv("FFMPEG_ENCODE_THREADS"), default=_DEFAULT_ENCODE_THREADS
+)
 
 OUTPUT_FPS = 30
 
 AUDIO_BITRATE = "192k"
 
 LOUDNORM_FILTER = "loudnorm=I=-14:TP=-1.5:LRA=11"
+
+# One-pass loudnorm only aims at its true-peak target: a scream or a laugh after a quiet stretch, and the AAC
+# encoder after it (it rings on clipped, full-band audio), measured up to +2 dBFS on a rendered clip. The guard
+# runs after loudnorm at the output rate: the top octave the encoder would cut anyway is cut first, so it has
+# nothing left to ring on, and a sample-peak limiter at -3 dBFS leaves the encoder its headroom. Measured on
+# synthetic quiet-speech-and-scream clips: true peak after AAC at most -1.5 dBTP, loudness within 0.4 LU.
+TRUE_PEAK_GUARD_FILTER = (
+    "aresample=48000,lowpass=f=18000,alimiter=limit=0.708:attack=5:release=50:level=disabled:latency=1"
+)
+# The final encode's audio chain: loudness, then the true-peak guard.
+FINAL_AUDIO_FILTER = f"{LOUDNORM_FILTER},{TRUE_PEAK_GUARD_FILTER}"
 
 _EMOJI_SUPPORT_CACHE: Optional[bool] = None
 
@@ -188,12 +254,14 @@ KENBURNS_FOCUS_Y = 0.35
 
 KENBURNS_MIN_SECONDS = 3.0
 
-KENBURNS_SUPERSAMPLE_W = 1620
+KENBURNS_SUPERSAMPLE_W = 1296
 
-KENBURNS_SUPERSAMPLE_H = 2880
+KENBURNS_SUPERSAMPLE_H = 2304
 
 # Mild luma-only sharpen applied after the 9:16 upscale; vertical crops are
 # usually stretched 1.3-2.7x from the source, which softens edges.
-UPSCALE_SHARPEN_FILTER = "unsharp=5:5:0.6:5:5:0.0"
+# Uses ffmpeg's SIMD slice-threaded convolution filter on plane 0 (luma) only
+# instead of scalar unsharp (~0.06/255 MAE, 0 chroma diff, ~3x faster filter).
+UPSCALE_SHARPEN_FILTER = "format=yuv420p,convolution=0m=0 -18 0 -18 172 -18 0 -18 0:0rdiv=0.01"
 
 VERTICAL_SCALE_CHAIN = f"scale=1080:1920:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1"

@@ -307,7 +307,31 @@ def test_fetch_video_info_with_youtube_data_api_normalizes_response(monkeypatch)
             "resolution": None,
             "fps": None,
             "filesize": None,
+            "age_restricted": False,
+            "live_status": None,
         }
+    finally:
+        set_config_override(None)
+
+
+def test_fetch_video_info_with_youtube_data_api_reports_age_restriction(monkeypatch):
+    config = Config()
+    config.youtube_data_api_key = "youtube-key"
+
+    def fake_get(url, params=None, timeout=None):
+        assert "contentRating(ytRating)" in params["fields"]
+        return FakeResponse({"items": [{
+            "id": "abcdefghijk",
+            "snippet": {"title": "Adult"},
+            "contentDetails": {"duration": "PT26M49S", "contentRating": {"ytRating": "ytAgeRestricted"}},
+        }]})
+
+    set_config_override(config)
+    try:
+        monkeypatch.setattr("src.youtube_utils.requests.get", fake_get)
+        result = _fetch_video_info_with_youtube_data_api("https://www.youtube.com/watch?v=abcdefghijk")
+        assert result["age_restricted"] is True
+        assert result["duration"] == 1609
     finally:
         set_config_override(None)
 
@@ -356,7 +380,7 @@ def test_get_youtube_video_info_uses_ytdlp_by_default(monkeypatch):
     try:
         monkeypatch.setattr(
             "src.youtube_utils._fetch_video_info_with_ytdlp",
-            lambda _url: {"title": "From yt-dlp"},
+            lambda _url: {"title": "From yt-dlp", "duration": 60},
         )
         monkeypatch.setattr(
             "src.youtube_utils._fetch_video_info_with_youtube_data_api",
@@ -365,7 +389,7 @@ def test_get_youtube_video_info_uses_ytdlp_by_default(monkeypatch):
 
         result = get_youtube_video_info("https://www.youtube.com/watch?v=abcdefghijk")
 
-        assert result == {"title": "From yt-dlp"}
+        assert result == {"title": "From yt-dlp", "duration": 60}
     finally:
         set_config_override(None)
 
@@ -378,7 +402,7 @@ def test_get_youtube_video_info_uses_youtube_data_api_when_selected(monkeypatch)
     try:
         monkeypatch.setattr(
             "src.youtube_utils._fetch_video_info_with_youtube_data_api",
-            lambda _url: {"title": "From API"},
+            lambda _url: {"title": "From API", "duration": 60},
         )
         monkeypatch.setattr(
             "src.youtube_utils._fetch_video_info_with_ytdlp",
@@ -387,7 +411,7 @@ def test_get_youtube_video_info_uses_youtube_data_api_when_selected(monkeypatch)
 
         result = get_youtube_video_info("https://www.youtube.com/watch?v=abcdefghijk")
 
-        assert result == {"title": "From API"}
+        assert result == {"title": "From API", "duration": 60}
     finally:
         set_config_override(None)
 
@@ -404,12 +428,12 @@ def test_get_youtube_video_info_falls_back_to_ytdlp_on_data_api_failure(monkeypa
         )
         monkeypatch.setattr(
             "src.youtube_utils._fetch_video_info_with_ytdlp",
-            lambda _url: {"title": "Fallback yt-dlp"},
+            lambda _url: {"title": "Fallback yt-dlp", "duration": 60},
         )
 
         result = get_youtube_video_info("https://www.youtube.com/watch?v=abcdefghijk")
 
-        assert result == {"title": "Fallback yt-dlp"}
+        assert result == {"title": "Fallback yt-dlp", "duration": 60}
     finally:
         set_config_override(None)
 
@@ -426,12 +450,12 @@ def test_get_youtube_video_info_falls_back_to_data_api_on_ytdlp_failure(monkeypa
         )
         monkeypatch.setattr(
             "src.youtube_utils._fetch_video_info_with_youtube_data_api",
-            lambda _url: {"title": "Fallback API"},
+            lambda _url: {"title": "Fallback API", "duration": 60},
         )
 
         result = get_youtube_video_info("https://www.youtube.com/watch?v=abcdefghijk")
 
-        assert result == {"title": "Fallback API"}
+        assert result == {"title": "Fallback API", "duration": 60}
     finally:
         set_config_override(None)
 
@@ -449,12 +473,12 @@ def test_get_youtube_video_info_falls_back_when_data_api_returns_empty_items(mon
         monkeypatch.setattr("src.youtube_utils.requests.get", fake_get)
         monkeypatch.setattr(
             "src.youtube_utils._fetch_video_info_with_ytdlp",
-            lambda _url: {"title": "Fallback yt-dlp"},
+            lambda _url: {"title": "Fallback yt-dlp", "duration": 60},
         )
 
         result = get_youtube_video_info("https://www.youtube.com/watch?v=abcdefghijk")
 
-        assert result == {"title": "Fallback yt-dlp"}
+        assert result == {"title": "Fallback yt-dlp", "duration": 60}
     finally:
         set_config_override(None)
 
@@ -472,12 +496,12 @@ def test_get_youtube_video_info_falls_back_when_data_api_http_errors(monkeypatch
         monkeypatch.setattr("src.youtube_utils.requests.get", fake_get)
         monkeypatch.setattr(
             "src.youtube_utils._fetch_video_info_with_ytdlp",
-            lambda _url: {"title": "Fallback yt-dlp"},
+            lambda _url: {"title": "Fallback yt-dlp", "duration": 60},
         )
 
         result = get_youtube_video_info("https://www.youtube.com/watch?v=abcdefghijk")
 
-        assert result == {"title": "Fallback yt-dlp"}
+        assert result == {"title": "Fallback yt-dlp", "duration": 60}
     finally:
         set_config_override(None)
 
@@ -492,12 +516,12 @@ def test_get_youtube_video_info_falls_back_to_ytdlp_when_no_data_api_key(monkeyp
     try:
         monkeypatch.setattr(
             "src.youtube_utils._fetch_video_info_with_ytdlp",
-            lambda _url: {"title": "Fallback yt-dlp"},
+            lambda _url: {"title": "Fallback yt-dlp", "duration": 60},
         )
 
         result = get_youtube_video_info("https://www.youtube.com/watch?v=abcdefghijk")
 
-        assert result == {"title": "Fallback yt-dlp"}
+        assert result == {"title": "Fallback yt-dlp", "duration": 60}
     finally:
         set_config_override(None)
 
@@ -674,5 +698,56 @@ def test_ytdlp_format_enforces_global_cap_and_honors_lower_plan_cap(tmp_path):
         assert downloader.get_optimal_download_options("abcdefghijk")["format"] == "bv*[height<=1080]+ba/b[height<=1080]"
         capped = downloader.get_optimal_download_options("abcdefghijk", 720)["format"]
         assert capped == "bv*[height<=720]+ba/b[height<=720]"
+    finally:
+        set_config_override(None)
+
+
+def test_proxy_cleanup_retains_timings_at_stable_path(tmp_path, monkeypatch):
+    import json
+    from src.youtube_utils import cleanup_downloaded_files
+
+    config = Config()
+    config.temp_dir = str(tmp_path)
+    monkeypatch.setattr("src.youtube_utils.get_config", lambda: config)
+    stage = tmp_path / "proxy-abcdefghijk-owned"
+    stage.mkdir()
+    source = stage / "abcdefghijk.mp4"
+    source.write_bytes(b"video")
+    words = {"words": [{"text": "hello", "start": 0, "end": 500}]}
+    source.with_suffix(".transcript_cache.json").write_text(json.dumps(words))
+    other = tmp_path / "abcdefghijk.mp4"
+    other.write_bytes(b"another job")
+
+    cleanup_downloaded_files("abcdefghijk", source_path=source)
+
+    assert json.loads((tmp_path / "abcdefghijk.transcript_cache.json").read_text()) == words
+    assert other.read_bytes() == b"another job"
+    assert not stage.exists()
+
+
+def test_proxy_adoption_removes_owned_directory_and_keeps_sidecar(tmp_path, monkeypatch):
+    import json
+    from src.youtube_source import adopt_full_download
+
+    config = Config()
+    config.temp_dir = str(tmp_path)
+    config.youtube_source_cache = True
+    config.media_storage = "local"
+    set_config_override(config)
+    try:
+        stage = tmp_path / "proxy-abcdefghijk-owned"
+        stage.mkdir()
+        source = stage / "abcdefghijk.mp4"
+        source.write_bytes(b"video")
+        words = {"words": [{"text": "hello", "start": 0, "end": 500}]}
+        source.with_suffix(".transcript_cache.json").write_text(json.dumps(words))
+        monkeypatch.setattr("src.youtube_source._persist_named", lambda *a: None)
+        monkeypatch.setattr("src.youtube_source._restore_remote_cache", lambda *a: None)
+
+        saved = adopt_full_download("abcdefghijk", source)
+
+        assert saved.read_bytes() == b"video"
+        assert json.loads(saved.with_suffix(".transcript_cache.json").read_text()) == words
+        assert not stage.exists()
     finally:
         set_config_override(None)

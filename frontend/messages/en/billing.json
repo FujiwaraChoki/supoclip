@@ -11,13 +11,14 @@
   },
   "highlights": {
     "videos": "{count} videos clipped every month",
-    "youtube": "YouTube videos up to {length}",
+    "youtube": "Videos up to {length} each",
     "fonts": "Custom fonts, B-roll and caption templates",
     "priority": "Priority processing",
     "minutes": "{length} of video every month",
     "hd": "720p clips",
     "fullHd": "Full HD 1080p clips",
-    "scheduling": "Auto-post and schedule clips to YouTube and TikTok"
+    "scheduling": "Auto-post and schedule clips to YouTube and TikTok",
+    "live": "Clip streams while they're live"
   },
   "runtime": {
     "minutes": "{count} min",
@@ -45,7 +46,7 @@
     "start": {
       "eyebrow": "Ready when you are",
       "title": "Turn long videos into ready-to-post clips",
-      "body": "Choose a hosted plan and we handle the processing, or self-host the open-source app on your own computer for free."
+      "body": "Choose a hosted plan and we handle the processing, or self-host on your own computer for noncommercial use or as an individual creator."
     },
     "limit": {
       "eyebrow": "What a month",
@@ -62,8 +63,8 @@
       "eyebrow": "A long one",
       "title": "{plan} can take this {runtime} video",
       "fallbackPlan": "A bigger plan",
-      "body": "{plan} covers YouTube videos up to {length}. {next} handles up to {nextLength}, so this one goes straight through. This try didn't use any minutes.",
-      "bodyNoNext": "{plan} covers YouTube videos up to {length}. This try didn't use any minutes."
+      "body": "{plan} takes videos up to {length} each. {next} handles up to {nextLength}, so this one goes straight through. This try didn't use any minutes.",
+      "bodyNoNext": "{plan} takes videos up to {length} each. This try didn't use any minutes."
     },
     "fonts": {
       "eyebrow": "Make it yours",
@@ -75,6 +76,46 @@
       "title": "Do more with {plan}",
       "titleFallback": "Plans for every creator",
       "body": "More video each month, Full HD clips, longer sources and priority processing."
+    },
+    "member": {
+      "eyebrow": "Your limit in {team}",
+      "pausedTitle": "Your seat is paused for new videos",
+      "pausedBody": "A team admin paused video generation for your seat. Ask them to turn it back on. This try didn't use any minutes.",
+      "title": "You've used your {limit} minutes for this month",
+      "titleShort": "This video needs {required} minutes, and you have {remaining} left in your limit",
+      "bodyRefresh": "A team admin set your limit to {limit} minutes a month. It resets on {date}, or ask an admin to raise it. This try didn't use any minutes.",
+      "bodyPeriod": "A team admin set your limit to {limit} minutes a month. It resets next month, or ask an admin to raise it. This try didn't use any minutes."
+    },
+    "teamStart": {
+      "title": "{team} needs a Team plan to make clips",
+      "body": "Clips made here use the team's shared hours, so the team needs an active Team plan first."
+    },
+    "agent": {
+      "eyebrow": "Agent · Creator",
+      "title": "Clip, plan and post just by asking",
+      "titleUsed": "That was your last free Agent message",
+      "body": "Agent is part of Creator. Tell it what you want and it makes the clips, books your week and keeps posting, while you get on with your day.",
+      "bodyUsed": "Hope it helped. Agent is part of Creator: keep chatting where you left off, with every conversation kept.",
+      "perks": {
+        "0": "Agent: clips, edits, schedules and posts for you",
+        "1": "A posting calendar it fills and keeps tidy",
+        "2": "Plus everything else in Creator, like Full HD 1080p"
+      }
+    },
+    "preview": {
+      "eyebrow": "Your free clip",
+      "title": "{count, plural, one {Unlock the other clip} other {Unlock the other # clips}}",
+      "body": "They're already found and waiting. Pick a plan and they're made right here, in this project."
+    },
+    "live": {
+      "eyebrow": "Live clipping · Creator",
+      "title": "Clip streams while they're live",
+      "body": "Creator clips YouTube, Twitch and Kick streams as they happen: the newest part now, or a new batch every half hour until the stream ends.",
+      "perks": {
+        "0": "Clip the newest part of a stream that's still going",
+        "1": "Keep clipping while live: new clips every 30 minutes",
+        "2": "Only the minutes of stream you clip are used"
+      }
     }
   },
   "illustration": {
@@ -108,5 +149,12 @@
     "yearly": "Yearly",
     "monthsFree": "{count, plural, one {# month free} other {# months free}}"
   },
-  "comingSoon": "Coming soon"
+  "comingSoon": "Coming soon",
+  "teamWorkspaceBody": "{team} uses a pooled Team subscription. Owners can activate the plan or add seats to expand pooled monthly hours.",
+  "manageTeamSeats": "Manage team & seats",
+  "teamAskOwner": "{team} uses a pooled Team subscription. Ask the team owner to start the plan or add seats.",
+  "gallery": {
+    "regionLabel": "Example clips made with SupoClip",
+    "viewAll": "More examples"
+  }
 }

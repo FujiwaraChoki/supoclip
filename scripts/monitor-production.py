@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Read-only SupoClip production health, job, and OpenRouter balance snapshot.
 
-Run from this checkout using Python 3. No purchases, job submissions, or service
+Run from this checkout using Python 3 with SUPOCLIP_PROD_SSH_HOST set to the
+production SSH alias. No purchases, job submissions, or service
 changes. API keys are read on the production host and never returned.
 """
 import json
+import os
 import shlex
 import subprocess
+import sys
 import urllib.request
 
 REMOTE = r'''
-import asyncio, json, subprocess, urllib.request
+import asyncio, json, os, subprocess, time, urllib.request
 from datetime import datetime, timezone
 from sqlalchemy import text
 from src.config import get_config
@@ -23,13 +26,33 @@ async def main():
   rows=await db.execute(text("""
    SELECT id::text,status,progress,error_code,created_at,updated_at
    FROM tasks WHERE created_at > NOW()-INTERVAL '48 hours'
-      OR status IN ('queued','processing')
+      OR status IN ('pending','queued','processing')
    ORDER BY created_at DESC LIMIT 100
   """))
   result['tasks']=[dict(row) for row in rows.mappings()]
  cfg=get_config()
  result['configuration']={'downloader':cfg.youtube_download_provider,'model':cfg.llm,
    'fallback':getattr(cfg,'openrouter_fallback_model',None)}
+ try:
+  import redis
+  rc=redis.Redis(host=cfg.redis_host,port=cfg.redis_port,password=cfg.redis_password,
+    decode_responses=True,socket_connect_timeout=2,socket_timeout=2)
+  prefix=os.environ.get('YOUTUBE_PROXY_TRIAL_PREFIX','').strip()
+  if not prefix:
+   prefixes=sorted(k[:-len(':events')] for k in rc.scan_iter('supoclip:proxy:*:events'))
+   prefix=prefixes[-1] if prefixes else ''
+  if prefix:
+   cooldowns={p:bool(rc.get(f'{prefix}:cooldown:{p}')) for p in ('geonode','dataimpulse')}
+   cutoff=time.time()-86400
+   stats={'geonode':{'success':0,'fail':0},'dataimpulse':{'success':0,'fail':0}}
+   for raw in rc.lrange(f'{prefix}:events',0,-1):
+    try:ev=json.loads(raw)
+    except Exception:continue
+    if ev.get('event')=='provider_call' and float(ev.get('timestamp') or 0)>=cutoff:
+     p=ev.get('provider')
+     if p in stats:stats[p]['success' if ev.get('success') else 'fail']+=1
+   result['proxy_health']={'prefix':prefix,'cooldowns':cooldowns,'calls_24h':stats}
+ except Exception as error:result['proxy_health']={'error_type':type(error).__name__}
  try:
   with urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=15) as response:
    result['backend_health']=json.load(response)
@@ -42,7 +65,8 @@ async def main():
   try:result['storage_health']['details']=json.load(error)
   except (ValueError, OSError):pass
  except Exception as error:result['storage_health']={'error_type':type(error).__name__}
- if cfg.openrouter_api_key:
+ models=[getattr(cfg,attr,'') or '' for attr in ('llm','rerank_llm','clip_edge_llm')]
+ if cfg.openrouter_api_key and any(m.startswith('openrouter:') for m in models):
   result['openrouter']={}
   for route in ['key','credits']:
    request=urllib.request.Request('https://openrouter.ai/api/v1/'+route,
@@ -57,21 +81,28 @@ asyncio.run(main())
 '''
 
 def main():
+    HOST=os.environ.get('SUPOCLIP_PROD_SSH_HOST','').strip()
+    if not HOST:
+        sys.exit('Set SUPOCLIP_PROD_SSH_HOST to the SSH alias or host of the production server.')
     snapshot={}
     try:
         with urllib.request.urlopen('https://www.supoclip.com/',timeout=20) as response:
             snapshot['public_site_status']=response.status
     except Exception as error:
         snapshot['public_site_error']=type(error).__name__
-    command='docker exec supoclip-backend /app/.venv/bin/python -c '+shlex.quote(REMOTE)
+    command=(
+        "c=$(docker ps --filter status=running --filter name=supoclip-api-r- --format '{{.Names}}' | grep -E '^supoclip-api-r-[A-Za-z0-9_.-]+$' | head -n 1); "
+        'docker exec "${c:-supoclip-backend}" /app/.venv/bin/python -c '
+        + shlex.quote(REMOTE)
+    )
     try:
-        response=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15','hetzner',command],
+        response=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15',HOST,command],
             check=True,capture_output=True,text=True,timeout=90)
         snapshot['production']=json.loads(response.stdout)
     except Exception as error:
         snapshot['production_error']=type(error).__name__
     try:
-        response=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15','hetzner',
+        response=subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15',HOST,
             'docker ps -a --filter name=supoclip --format '+shlex.quote('{{.Names}}: {{.Status}}')],
             check=True,capture_output=True,text=True,timeout=25)
         snapshot['containers']=response.stdout.strip().splitlines()

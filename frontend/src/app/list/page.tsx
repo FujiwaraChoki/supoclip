@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { removeTaskDrafts } from "@/lib/editor/draft-cache";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useTranslations } from "next-intl";
-import { ACTIVE_TASK_STATUSES, RESUMABLE_TASK_STATUSES } from "@/components/app/status-badge";
+import { ACTIVE_TASK_STATUSES, RETRYABLE_TASK_STATUSES } from "@/components/app/status-badge";
 import { PageLoading } from "@/components/app/page-state";
 import { Button } from "@/components/ui/button";
 
@@ -10,7 +11,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { GenerationCard } from "@/components/app/generation-card";
-import { fetchGenerations, type GenerationSummary } from "@/lib/generations";
+import { type GenerationSummary } from "@/lib/generations";
+import { useGenerationLibrary } from "@/lib/queries/generations";
 import { groupByOriginalVideo, type LibrarySort } from "@/lib/library-groups";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -49,9 +51,7 @@ import Link from "next/link";
 
 type Task = GenerationSummary;
 
-type BatchAction = "cancel" | "resume" | "delete" | null;
-
-const fetchTasksList = fetchGenerations;
+type BatchAction = "cancel" | "retry" | "delete" | null;
 
 async function buildSupportError(response: Response, fallbackMessage: string) {
   const parsed = await parseApiError(response, fallbackMessage);
@@ -61,10 +61,27 @@ async function buildSupportError(response: Response, fallbackMessage: string) {
 export default function ListPage() {
   const t = useTranslations("library");
   const { data: session, isPending } = useSession();
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const generations = useGenerationLibrary(session?.user?.id);
+  const pages = generations.data?.pages;
+  // A task created while paging shifts later pages by one; never show it twice.
+  const tasks: Task[] = useMemo(() => {
+    const seen = new Set<string>();
+    return (pages ?? []).flatMap((page) => page.generations).filter((task) => {
+      if (seen.has(task.id)) return false;
+      seen.add(task.id);
+      return true;
+    });
+  }, [pages]);
+  const totalCount = Math.max(pages?.[0]?.totalCount ?? 0, tasks.length);
+  const paged = (pages?.length ?? 0) > 1 || generations.hasNextPage;
+  const isLoading = generations.isLoading;
+  // A failed background refresh keeps the last list on screen; only a failed first load shows an error.
+  const error = !generations.data && generations.error
+    ? generations.error.message || t("loadError")
+    : null;
+  const [selectedIds, setSelectedTaskIds] = useState<string[]>([]);
+  // Tasks that disappeared (deleted elsewhere) drop out of the selection.
+  const selectedTaskIds = selectedIds.filter((id) => tasks.some((task) => task.id === id));
   const [batchNotice, setBatchNotice] = useState<{
     tone: "success" | "error";
     message: string;
@@ -88,68 +105,20 @@ export default function ListPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(() => {
-    const loadTasks = async () => {
-      if (!session?.user?.id) {
-        setTasks([]);
-        setSelectedTaskIds([]);
-        setIsLoading(false);
-        return;
-      }
-
-      try {
-        setIsLoading(true);
-        setError(null);
-        const nextTasks = await fetchTasksList();
-        setTasks(nextTasks);
-        setSelectedTaskIds((current) =>
-          current.filter((taskId) => nextTasks.some((task) => task.id === taskId)),
-        );
-      } catch (err) {
-        console.error("Error fetching tasks:", err);
-        setError(err instanceof Error ? err.message : t("loadError"));
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    void loadTasks();
-  }, [session?.user?.id, t]);
-
-  const refreshTasks = useCallback(async () => {
-    const nextTasks = await fetchTasksList();
-    setTasks(nextTasks);
-    setSelectedTaskIds((current) =>
-      current.filter((taskId) => nextTasks.some((task) => task.id === taskId)),
-    );
-  }, []);
-
-  const hasActiveTasks = tasks.some((task) => ACTIVE_TASK_STATUSES.includes(task.status));
-  useEffect(() => {
-    if (!session?.user?.id || !hasActiveTasks) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      try { await refreshTasks(); }
-      catch { /* Preserve the last list during a transient network outage. */ }
-      if (!stopped) timer = setTimeout(refresh, 5000);
-    };
-    timer = setTimeout(refresh, 5000);
-    const onFocus = () => { void refreshTasks().catch(() => {}); };
-    window.addEventListener("focus", onFocus);
-    return () => { stopped = true; clearTimeout(timer); window.removeEventListener("focus", onFocus); };
-  }, [session?.user?.id, hasActiveTasks, refreshTasks]);
+  const refreshTasks = async () => {
+    await generations.refetch({ throwOnError: true });
+  };
 
   const selectedTasks = tasks.filter((task) => selectedTaskIds.includes(task.id));
   const selectedCount = selectedTasks.length;
   const completedCount = tasks.filter((task) => task.status === "completed").length;
   const activeCount = tasks.filter((task) => ACTIVE_TASK_STATUSES.includes(task.status)).length;
-  const attentionCount = tasks.filter((task) => RESUMABLE_TASK_STATUSES.includes(task.status)).length;
+  const attentionCount = tasks.filter((task) => RETRYABLE_TASK_STATUSES.includes(task.status)).length;
   const cancelableCount = selectedTasks.filter((task) =>
     ACTIVE_TASK_STATUSES.includes(task.status),
   ).length;
-  const resumableCount = selectedTasks.filter((task) =>
-    RESUMABLE_TASK_STATUSES.includes(task.status),
+  const retryableCount = selectedTasks.filter((task) =>
+    RETRYABLE_TASK_STATUSES.includes(task.status),
   ).length;
   const allVisibleSelected = tasks.length > 0 && tasks.every((task) => selectedTaskIds.includes(task.id));
   const someSelected = selectedCount > 0 && !allVisibleSelected;
@@ -261,20 +230,20 @@ export default function ListPage() {
     );
   };
 
-  const handleResumeSelected = async () => {
+  const handleRetrySelected = async () => {
     const targetTaskIds = selectedTasks
-      .filter((task) => RESUMABLE_TASK_STATUSES.includes(task.status))
+      .filter((task) => RETRYABLE_TASK_STATUSES.includes(task.status))
       .map((task) => task.id);
 
     await runBatchAction(
-      "resume",
+      "retry",
       targetTaskIds,
       (taskId) => fetch(`/api/tasks/${taskId}/resume`, { method: "POST" }),
       {
-        empty: t("resume.empty"),
-        fallback: t("resume.fallback"),
-        success: (count) => t("resume.success", { count }),
-        partial: (s, f, err) => t("resume.partial", { success: s, failed: f, error: err }),
+        empty: t("retry.empty"),
+        fallback: t("retry.fallback"),
+        success: (count) => t("retry.success", { count }),
+        partial: (s, f, err) => t("retry.partial", { success: s, failed: f, error: err }),
       },
     );
   };
@@ -285,7 +254,11 @@ export default function ListPage() {
     await runBatchAction(
       "delete",
       targetTaskIds,
-      (taskId) => fetch(`/api/tasks/${taskId}`, { method: "DELETE" }),
+      async (taskId) => {
+        const response = await fetch(`/api/tasks/${taskId}`, { method: "DELETE" });
+        if (response.ok) removeTaskDrafts(taskId);
+        return response;
+      },
       {
         empty: t("delete.empty"),
         fallback: t("delete.fallback"),
@@ -324,7 +297,7 @@ export default function ListPage() {
     if (query && !task.source_title.toLowerCase().includes(query)) return false;
     if (filter === "ready") return task.status === "completed";
     if (filter === "active") return ACTIVE_TASK_STATUSES.includes(task.status);
-    if (filter === "attention") return RESUMABLE_TASK_STATUSES.includes(task.status);
+    if (filter === "attention") return RETRYABLE_TASK_STATUSES.includes(task.status);
     return true;
   });
   const filters: { id: typeof filter; label: string; count: number }[] = [
@@ -351,11 +324,11 @@ export default function ListPage() {
 
   return (
     <main className={cn("mx-auto w-full max-w-7xl px-4 py-8 sm:px-8 md:py-10", selectedCount > 0 && "pb-32")}>
-      <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+      <div data-tour="library-header" className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
         <div>
           <h1 className="font-display text-3xl font-bold tracking-tight">{t("title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {t("summary", { count: tasks.length })}
+            {t("summary", { count: totalCount })}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -436,7 +409,7 @@ export default function ListPage() {
         </Alert>
       )}
 
-      <div className="mt-6">
+      <div data-tour="library-content" className="mt-6">
         {isLoading ? (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="aspect-[3/4] rounded-xl" />)}
@@ -470,6 +443,29 @@ export default function ListPage() {
           renderGenerationGrid(visibleTasks)
         )}
       </div>
+
+      {!isLoading && !error && paged && (
+        <div className="mt-10 flex flex-col items-center gap-3">
+          <p className="text-xs tabular-nums text-muted-foreground">
+            {t("showing", { shown: tasks.length, total: totalCount })}
+          </p>
+          {generations.isFetchNextPageError && (
+            <p className="text-xs text-red-600">{t("loadMoreError")}</p>
+          )}
+          {generations.hasNextPage && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-lg"
+              onClick={() => void generations.fetchNextPage()}
+              disabled={generations.isFetchingNextPage}
+            >
+              {generations.isFetchingNextPage && <Loader2 className="size-4 animate-spin" />}
+              {generations.isFetchingNextPage ? t("loadingMore") : t("loadMore")}
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* ── Floating batch command bar ────────────────────────── */}
       {selectedCount > 0 && (
@@ -532,23 +528,23 @@ export default function ListPage() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => void handleResumeSelected()}
-                    disabled={resumableCount === 0 || activeBatchAction !== null}
+                    onClick={() => void handleRetrySelected()}
+                    disabled={retryableCount === 0 || activeBatchAction !== null}
                     className="text-stone-300 hover:text-white hover:bg-stone-800 disabled:text-stone-600 disabled:hover:bg-transparent dark:hover:bg-stone-700 dark:disabled:text-stone-500"
                   >
-                    {activeBatchAction === "resume" ? (
+                    {activeBatchAction === "retry" ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <RotateCcw className="w-4 h-4" />
                     )}
-                    <span className="hidden sm:inline">{t("resume.action")}</span>
-                    {resumableCount > 0 && (
-                      <span className="text-xs text-stone-500 dark:text-stone-400">{resumableCount}</span>
+                    <span className="hidden sm:inline">{t("retry.action")}</span>
+                    {retryableCount > 0 && (
+                      <span className="text-xs text-stone-500 dark:text-stone-400">{retryableCount}</span>
                     )}
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={8}>
-                  {t("resume.tooltip", { count: resumableCount })}
+                  {t("retry.tooltip", { count: retryableCount })}
                 </TooltipContent>
               </Tooltip>
 

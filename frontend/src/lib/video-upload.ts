@@ -28,30 +28,69 @@ export function uploadTooLargeMessage(limitBytes: number, fileBytes?: number): s
   return `This file is over the ${limit} upload limit. Try a shorter export or a smaller file.`;
 }
 
+/**
+ * Length of a local video file in seconds, read from its metadata without
+ * uploading it. Null when the browser cannot read the file in time; callers
+ * treat that as unknown and leave the check to the server.
+ */
+export function readVideoDuration(file: File, timeoutMs = 8000): Promise<number | null> {
+  if (typeof document === "undefined" || typeof URL.createObjectURL !== "function") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const video = document.createElement("video");
+    const objectUrl = URL.createObjectURL(file);
+    let done = false;
+    const finish = (seconds: number | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(objectUrl);
+      resolve(seconds !== null && Number.isFinite(seconds) && seconds > 0 ? seconds : null);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    video.preload = "metadata";
+    video.muted = true;
+    video.onloadedmetadata = () => finish(video.duration);
+    video.onerror = () => finish(null);
+    video.src = objectUrl;
+  });
+}
+
 // Only surface the font search box once the list is long enough to need it.
 export const FONT_SEARCH_THRESHOLD = 8;
 
 export type SupportedVideoSource = "youtube" | "twitch" | "kick";
 const TWITCH_RESERVED_PATHS = new Set(["/videos", "/directory", "/search", "/settings"]);
 const KICK_RESERVED_PATHS = new Set(["/video", "/videos", "/categories", "/browse", "/search"]);
-export function validateVideoSourceUrl(value: string): { source?: SupportedVideoSource; error?: string } {
+const YOUTUBE_CHANNEL_LIVE = /^\/(?:@[^/]+|channel\/[A-Za-z0-9_-]+|c\/[^/]+|user\/[^/]+)\/live$/;
+/**
+ * `live` marks a link that can only be a live stream (a Twitch/Kick channel, a YouTube
+ * channel's /live page). The server decides whether it is live and whether this account
+ * may clip it (Creator plan, `live_clipping` flag); with the flag off it refuses the link
+ * with the same message this check used to show.
+ */
+export function validateVideoSourceUrl(value: string): { source?: SupportedVideoSource; error?: string; live?: boolean } {
   let parsed: URL; try { parsed = new URL(value.trim()); } catch { return { error: "Enter a valid YouTube, Twitch VOD/clip, or Kick VOD/clip URL." }; }
   if (!["http:", "https:"].includes(parsed.protocol)) return { error: "Enter a valid video URL." };
   const host = parsed.hostname.toLowerCase().replace(/^www\./, ""), path = parsed.pathname.replace(/\/$/, "");
-  if (isYouTubeHost(host)) return youtubeVideoId(value) ? { source: "youtube" } : { error: "Enter a valid YouTube video URL." };
+  if (isYouTubeHost(host)) {
+    if (youtubeVideoId(value)) return { source: "youtube" };
+    return YOUTUBE_CHANNEL_LIVE.test(path) ? { source: "youtube", live: true } : { error: "Enter a valid YouTube video URL." };
+  }
   if (host === "clips.twitch.tv" && /^\/[A-Za-z0-9_-]+$/.test(path)) return { source: "twitch" };
   if (["twitch.tv", "m.twitch.tv", "go.twitch.tv"].includes(host)) {
     if (/^\/videos\/\d+$/.test(path) || /^\/[A-Za-z0-9_]+\/clip\/[A-Za-z0-9_-]+$/.test(path)) return { source: "twitch" };
     // Mirrors the backend: only a bare channel page is a live stream; listing
     // and directory pages get the unsupported-URL message.
-    if (/^\/[A-Za-z0-9_]+$/.test(path) && !TWITCH_RESERVED_PATHS.has(path.toLowerCase())) return { error: "Live streams aren't supported. Use a Twitch VOD or clip URL instead." };
+    if (/^\/[A-Za-z0-9_]+$/.test(path) && !TWITCH_RESERVED_PATHS.has(path.toLowerCase())) return { source: "twitch", live: true };
     return { error: "Enter a valid Twitch VOD or clip URL." };
   }
   if (host === "kick.com") {
     const vod = /^(?:\/[A-Za-z0-9_-]+\/videos|\/video)\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(path);
     const clip = /^\/[A-Za-z0-9_-]+\/clips\/clip_[A-Za-z0-9_-]+$/.test(path) || (/^\/[A-Za-z0-9_-]+$/.test(path) && /^clip_[A-Za-z0-9_-]+$/.test(parsed.searchParams.get("clip") || ""));
     if (vod || clip) return { source: "kick" };
-    if (/^\/[A-Za-z0-9_-]+$/.test(path) && !KICK_RESERVED_PATHS.has(path.toLowerCase())) return { error: "Live streams aren't supported. Use a Kick VOD or clip URL instead." };
+    if (/^\/[A-Za-z0-9_-]+$/.test(path) && !KICK_RESERVED_PATHS.has(path.toLowerCase())) return { source: "kick", live: true };
     return { error: "Enter a valid Kick VOD or clip URL." };
   }
   return { error: "Enter a YouTube, Twitch VOD/clip, or Kick VOD/clip URL." };
@@ -144,10 +183,37 @@ export async function uploadVideoFile(
   return uploadResult.video_path;
 }
 
+const PROGRESS_REPORT_MS = 60_000;
+
 async function uploadVideoFileToS3(file: File, authorization: S3UploadAuthorization): Promise<string> {
   const completedParts: { partNumber: number; etag: string }[] = [];
   const controller = new AbortController();
   const payload = { video_path: authorization.video_path, uploadId: authorization.uploadId };
+  const abortUpload = () =>
+    fetch("/api/upload/abort", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      // Outlives the page, so a closed tab still releases its upload slot.
+      keepalive: true,
+    }).catch(() => undefined);
+  const onPageHide = (event: PageTransitionEvent) => {
+    // A page kept in the back/forward cache may resume the upload.
+    if (!event.persisted) void abortUpload();
+  };
+  window.addEventListener("pagehide", onPageHide);
+  // Finished parts tell the server the upload is alive. Without them, a session
+  // quiet for a few hours is treated as abandoned and aborted.
+  let lastReport = Date.now();
+  const reportProgress = () => {
+    if (Date.now() - lastReport < PROGRESS_REPORT_MS) return;
+    lastReport = Date.now();
+    void fetch("/api/upload/progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => undefined);
+  };
   let nextPart = 0;
   let failure: unknown;
   const workers = Array.from({ length: Math.min(3, authorization.parts.length) }, async () => {
@@ -191,14 +257,15 @@ async function uploadVideoFileToS3(file: File, authorization: S3UploadAuthorizat
           throw new Error("Video upload failed. Please try again.");
         }
         completedParts.push({ partNumber: part.partNumber, etag });
+        reportProgress();
       } catch (error) {
         failure ??= error;
         controller.abort();
       }
     }
   });
-  await Promise.all(workers);
   try {
+    await Promise.all(workers);
     if (failure) throw failure;
     let response: Response | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -223,12 +290,10 @@ async function uploadVideoFileToS3(file: File, authorization: S3UploadAuthorizat
     }
     return result.video_path;
   } catch (error) {
-    await fetch("/api/upload/abort", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).catch(() => undefined);
+    await abortUpload();
     throw error;
+  } finally {
+    window.removeEventListener("pagehide", onPageHide);
   }
 }
 

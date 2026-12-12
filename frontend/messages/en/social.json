@@ -94,6 +94,8 @@
     "connectedNotice": "{label} connected.",
     "connectedAs": "{label} connected as {account}.",
     "disconnectConfirm": "Disconnect {account}? Scheduled posts for it will be cancelled.",
+    "disconnectConfirmYoutube": "Disconnect {account}? Scheduled posts for it will be cancelled, and SupoClip deletes what it stored from YouTube for this channel: its name and picture, the links to your Shorts and their stats. Your videos on YouTube are not affected.",
+    "channelUpdated": "Channel details updated {ago}",
     "disconnectError": "Failed to disconnect account",
     "connectHeading": "Connect an account",
     "connect": "Connect",
@@ -111,7 +113,9 @@
     "reconnect": "Reconnect",
     "disconnect": "Disconnect",
     "analytics": "Analytics",
-    "analyticsHint": "Views, likes and comments from your published clips, by platform, hook and length."
+    "analyticsHint": "Views, likes and comments from your published clips, by platform, hook and length.",
+    "tiktokPaused": "TikTok publishing is paused while we fix an issue with TikTok. Your other platforms work as usual.",
+    "paused": "Paused"
   },
   "accounts": "Accounts",
   "accountsHint": "Select one or more accounts. Your title, caption and hashtags are shared.",
@@ -125,5 +129,8 @@
   "refreshPrivacy": "Refresh options",
   "loadingPrivacy": "Checking TikTok publishing options…",
   "privacyLoadFailed": "Couldn’t load publishing options. Refresh and try again.",
-  "tiktokPublicUnavailable": "Public isn’t available for this TikTok account. Check its privacy settings in TikTok, then refresh these options."
+  "tiktokPublicUnavailable": "Public isn’t available for this TikTok account. Check its privacy settings in TikTok, then refresh these options.",
+  "tiktokPrivateAccountRequired": "TikTok hasn’t approved SupoClip’s app yet, so it only accepts private posts from accounts set to Private. In TikTok, turn on Settings and privacy → Privacy → Private account before publishing.",
+  "tiktokPaused": "TikTok publishing is paused while we fix an issue with TikTok. Your other platforms work as usual.",
+  "unappliedEditsWarning": "This clip has editor changes that haven't been saved to the clip yet. <link>Save the clip in the editor</link> first to publish your edits."
 }

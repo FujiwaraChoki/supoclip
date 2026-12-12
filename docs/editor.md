@@ -6,11 +6,17 @@ caption styling, framing, audio gain, and video effects separately from the medi
 
 ## Editing
 
-- Select a clip in the left sidebar. Drafts autosave to the server and are also
-  cached locally for recovery after an interrupted save.
+- Select a clip from the menu beside the generation title. Drafts autosave to
+  the server and are cached locally for recovery after an interrupted save.
 - Use the thumbnail/waveform timeline to seek and drag the trim handles, or enter
-  exact in/out seconds. Split, duplicate, remove, and reorder segments. Playback
-  follows the resulting segment order; looping can be disabled.
+  exact in/out seconds and press Enter. Escape cancels a number you are typing.
+  Split, duplicate, remove, and reorder segments. Playback and frame stepping
+  follow the resulting segment order.
+- Choose **Mark range** or press **M**, then move the playhead in either direction.
+  The blue area can cross several cuts. Choose **Remove range** to close the gap
+  or **Keep only range** to discard everything outside it. Press **Escape** to
+  cancel. You can undo either edit in one step. Each segment must be at least
+  0.04 seconds long, and a draft can contain up to 100 segments.
 - Correct individual words and their timestamps in **Captions**. Highlights apply
   to individual occurrences, including non-English words. The script editor keeps
   unchanged words anchored when adding or replacing text; review inserted timings.
@@ -29,9 +35,39 @@ caption styling, framing, audio gain, and video effects separately from the medi
   Selection order controls sequence. The first clip supplies caption, framing,
   effect, and audio settings for the combined draft. Input clips stay intact.
 
-Shortcuts: Space plays/pauses; arrows step frames; Shift+arrows jump one second;
-I/O set boundaries; S splits; Ctrl/Cmd+Z undoes; Ctrl/Cmd+Shift+Z redoes;
-Ctrl/Cmd+S saves. Shortcuts are inactive in text fields and dialogs.
+Outside text fields and dialogs, press Space to play or pause. Left and right
+step one frame, or one second with Shift. Up and Down jump between cuts.
+Home and End jump to the beginning and end of the edit. I and O set boundaries
+and S splits at the playhead.
+Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z redoes, and Ctrl/Cmd+S saves.
+
+## Dynamic edits
+
+When dynamic edits are on for the account ([dynamic-edits.md](dynamic-edits.md)),
+a clip's draft carries its effects in `document.fx`: the style, the beats, the
+cues (S time) and what you removed. Clips generated with effects open with them.
+
+- **Edits** tab: intensity (Off, Subtle, Bold, Max), the switches, music mood,
+  bed volume and duck depth, retention options and reactions. Changing them
+  re-resolves on the server (`/fx/resolve`, pure and fast) and lands as one
+  undoable change. A clip without beats offers **Plan edits**, which asks the AI
+  worker for them (counts against `EDIT_PLAN_DAILY_LIMIT`); **Re-plan with AI**
+  asks again. The beat list seeks, deletes and re-kinds beats. **Remove all
+  edits** clears the effects. **Analyse face** appears when face-anchored effects
+  need a face track the clip doesn't have yet (combined clips, for example).
+- **Effects** tab: grade and grain, next to brightness, contrast and saturation.
+- **Captions** tab: the three animated styles (Highlighter, Emoji Drop, Behind Head) appear in the template
+  picker; a draft that already uses an older animated style keeps it.
+- **Timeline**: the FX lane shows each effect, coloured by family (sound,
+  picture, overlay, time). Click selects, drag moves (the effect becomes yours and
+  survives a re-resolve), double-click opens it, Delete removes it (an automatic
+  one is remembered as removed), and double-clicking an empty spot adds a sound.
+  The Music lane shows the duck envelope. Durations show the final length after
+  speed ramps and freezes.
+
+The preview draws effects with the same renderer the server uses, through the
+time warp, with sound. Safari and Firefox measure text slightly differently from
+the server, so the preview is approximate there.
 
 ## Export
 
@@ -55,24 +91,39 @@ framing, audio, and effects document. Font rasterization and color filtering can
 differ slightly between rendering engines, and power-word emphasis and emojis are
 only drawn by the server export.
 
+With dynamic edits, the background export renders `document.fx` through the
+same three-process chain as generation (ffmpeg, the deno compositor, ffmpeg).
+The browser export draws effects too, but refuses documents with a time warp,
+reactions or behind-the-head accents (the export panel says why); those need the
+background export. The browser export has no loudness stage or 720p cap.
+
 ## Persistence and operation
 
-No database migration or additional service is required. Deploy the frontend,
-API, and worker together and restart the worker so it registers `prepare_editor`,
-`export_editor`, and `combine_editor`.
+No additional service is required. Deploy the frontend, API, and worker together
+and restart the worker so it registers `prepare_editor`, `export_editor`, and
+`combine_editor` (and, for dynamic edits, `editor_fx_analysis` on the video
+worker and `edit_fx_plan_job` on the AI worker).
 
-The API and worker must share the existing `TEMP_DIR` volume. Editor files live
-under `TEMP_DIR/editor/<hash-of-task-clip-and-source-version>/`:
+Editor state is in PostgreSQL, one session per task, clip and clip filename:
 
-- `clean.mp4`, thumbnails, and waveform metadata: prepared media cache.
-- `original.json`: initial editing baseline.
-- `draft.json`: current document and optimistic revision number.
-- Export request snapshots, progress/status, cancellation markers, and MP4 outputs.
+- `editor_sessions`: preparation state and media metadata, the initial editing
+  baseline, and the current draft with its optimistic revision number.
+- `editor_jobs`: export and combine jobs with the document they render, their
+  status, progress, and cancel request.
 
-Back up this volume with generated clips. Removing it removes saved drafts and
-exports. Undo history and saved caption presets are local to the browser; the
-current draft is shared across devices. A changed original filename creates a new
-editing baseline rather than applying old offsets to different media.
+Editor media is separate. `clean.mp4`, thumbnails and export MP4s are stored
+under `media/editor/<session>/` in the bucket when object storage is on, and
+under `TEMP_DIR/editor/<session>/` otherwise. With object storage that directory
+is only a cache on whichever machine rendered last, so the API and workers do
+not need to share it. With local storage they must share `TEMP_DIR`, on one
+machine.
+
+Drafts are covered by the database backup. Sessions written as files by earlier
+releases (`draft.json`, `original.json`, `asset.json`, `job-*.json`) are imported
+the first time the clip is opened; after that the files are ignored. Undo history
+and saved caption presets are local to the browser; the current draft is shared
+across devices. A changed original filename creates a new editing baseline rather
+than applying old offsets to different media.
 
 Preparation may redownload a YouTube source that generation cleanup removed.
 Unavailable sources show a retryable error; the editor does not overlay a second
@@ -93,6 +144,14 @@ All routes require ownership of both the task and clip.
 | `/exports` | POST | Queue an immutable `{basis, preset, document}` snapshot |
 | `/exports/{job}` | GET / DELETE | Poll / request cancellation |
 | `/exports/{job}/file` | GET | Download a completed export |
+| `/fx/resolve` | POST | `{document, style}` → `{document}`: re-resolve effects (sync, no media work). 409 `NEEDS_PLAN` when the clip has no beats |
+| `/fx/plan` | POST | Queue beat tagging on the AI worker → `{job_id}` (202) |
+| `/fx/plan/{job}` | GET | `{status, beats?, error?}`; a request with no answer after 3 × `EDIT_PLAN_TIMEOUT_SECONDS` reports `WORKER_UNAVAILABLE` and is refunded |
+| `/fx/analysis` | POST | Queue face tracking and the person matte for the session (202) |
+| `/media/matte.mp4` | GET | The person matte for behind-the-head previews |
+| `/fx/reaction/{cue}` | GET | A reaction GIF clip for the preview; 404 when unavailable |
+
+Effects routes need the `dynamic_edits` flag only when they turn effects on.
 
 `POST /tasks/{task}/editor/combine` takes ordered `clip_ids` and returns a background
 job ID plus its anchor clip ID. Completion includes the new `clip_id`.

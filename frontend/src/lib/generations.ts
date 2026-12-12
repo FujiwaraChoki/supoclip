@@ -1,4 +1,8 @@
-export interface GenerationSummary {
+import { getClipUrl } from "@/lib/clip-actions";
+import { getYouTubeThumbnailUrl } from "@/lib/video-upload";
+import type { WorkflowSummaryFields } from "@/lib/workflows";
+
+export interface GenerationSummary extends WorkflowSummaryFields {
   id: string;
   user_id: string;
   source_id: string;
@@ -9,19 +13,51 @@ export interface GenerationSummary {
   clips_count: number;
   top_virality_score?: number | null;
   cover_clip_id?: string | null;
+  cover_thumbnail_url?: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export async function fetchGenerations(): Promise<GenerationSummary[]> {
-  const response = await fetch("/api/tasks/", { cache: "no-store" });
+  const response = await fetch("/api/tasks/", { cache: "no-cache" });
   if (!response.ok) throw new Error(`Failed to fetch tasks: ${response.status}`);
   const data = await response.json();
   return (data.tasks || []) as GenerationSummary[];
 }
 
+export interface GenerationPage {
+  generations: GenerationSummary[];
+  /** Every generation in the workspace, not just this page. */
+  totalCount: number;
+  /** Where the next page starts; null on the last page. */
+  nextOffset: number | null;
+}
+
+export const GENERATION_PAGE_SIZE = 50;
+
+export async function fetchGenerationPage(offset: number, limit = GENERATION_PAGE_SIZE): Promise<GenerationPage> {
+  const response = await fetch(`/api/tasks/?limit=${limit}&offset=${offset}`, { cache: "no-cache" });
+  if (!response.ok) throw new Error(`Failed to fetch tasks: ${response.status}`);
+  const data = await response.json();
+  const generations = (data.tasks || []) as GenerationSummary[];
+  return {
+    generations,
+    totalCount: typeof data.total_count === "number" ? data.total_count : offset + generations.length,
+    nextOffset: typeof data.next_offset === "number" ? data.next_offset : null,
+  };
+}
+
 export function coverClipUrl(generation: Pick<GenerationSummary, "id" | "cover_clip_id">) {
   return generation.cover_clip_id ? `/api/tasks/${generation.id}/clips/${generation.cover_clip_id}/file` : null;
+}
+
+export function coverThumbnailUrl(
+  generation: Pick<GenerationSummary, "cover_thumbnail_url" | "source_url">,
+): string | null {
+  if (generation.cover_thumbnail_url) {
+    return getClipUrl(generation.cover_thumbnail_url);
+  }
+  return generation.source_url ? getYouTubeThumbnailUrl(generation.source_url) : null;
 }
 
 export function formatClipDuration(seconds: number) {

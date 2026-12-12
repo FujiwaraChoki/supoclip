@@ -134,16 +134,20 @@ def build_speaker_turns(
 
 
 def build_clip_speaker_turns(
-    video_path: Path, keep_ranges: Sequence[Tuple[float, float]]
+    video_path: Path,
+    keep_ranges: Sequence[Tuple[float, float]],
+    output_offsets: Optional[List[float]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Speaker turns and diarized words for a clip, on the output timeline.
 
+    ``output_offsets`` are the clip's explicit range starts (workflow clips);
+    without them the renderer's default crossfades apply.
     Returns ([], []) when the transcript has no usable speaker labels.
     """
     transcript_data = load_cached_transcript_data(video_path)
     if not transcript_data:
         return [], []
-    words = get_words_for_keep_ranges(transcript_data, list(keep_ranges))
+    words = get_words_for_keep_ranges(transcript_data, list(keep_ranges), output_offsets)
     if not words or not any(word.get("speaker") for word in words):
         return [], []
     return build_speaker_turns(words), words
@@ -168,6 +172,7 @@ def _detect_all_faces(frame_bgr, face_detector, cascades) -> List[Tuple[float, f
     """
     h, w = frame_bgr.shape[:2]
     boxes: List[Tuple[float, float, float, float]] = []
+    use_haar = face_detector is None
     if face_detector is not None:
         try:
             for fx, fy, fw, fh, _ in face_detector.detect(frame_bgr):
@@ -175,7 +180,8 @@ def _detect_all_faces(frame_bgr, face_detector, cascades) -> List[Tuple[float, f
                     boxes.append((float(fx), float(fy), float(fw), float(fh)))
         except Exception:
             boxes = []
-    if not boxes:
+            use_haar = True
+    if use_haar:
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
         min_side = max(14, int(w * 0.04))
         detect_kwargs = dict(
@@ -199,9 +205,21 @@ def _detect_all_faces(frame_bgr, face_detector, cascades) -> List[Tuple[float, f
     )
 
 
-def analyze_speaker_clip(input_path: Path, width: int, height: int) -> Optional[Dict[str, Any]]:
+def analyze_speaker_clip(
+    input_path: Path,
+    width: int,
+    height: int,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
     """One low-res decode: all faces (every few frames), a coarse per-cell
     motion grid (every frame) and scene cuts. Coordinates are in source px."""
+    from .face_detection import open_profile_haar_cascade
+    from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
+    from .frame_pack import fast_decode_input_args
     from .reframing import _open_face_detectors, _scene_cuts_from_diffs
 
     if width <= 0 or height <= 0:
@@ -212,13 +230,36 @@ def analyze_speaker_clip(input_path: Path, width: int, height: int) -> Optional[
     scale = width / float(proc_w)
     grid_h, grid_w = max(1, proc_h // SPEAKER_MOTION_CELL), max(1, proc_w // SPEAKER_MOTION_CELL)
 
-    command = [
-        "ffmpeg", "-v", "error", "-an", "-sn",
-        "-i", str(input_path),
-        "-vf", f"fps={SPEAKER_ANALYSIS_FPS:.3f},scale={proc_w}:{proc_h}",
-        "-pix_fmt", "bgr24", "-f", "rawvideo",
-        "-threads", "0", "-",
-    ]
+    vf_base = f"fps={SPEAKER_ANALYSIS_FPS:.3f},scale={proc_w}:{proc_h}:flags=bilinear"
+    decode_args = fast_decode_input_args()
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(
+            input_path,
+            list(keep_ranges),
+            vf_base,
+            list(output_offsets) if output_offsets is not None else None,
+        )
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn",
+            *decode_args,
+            *in_args,
+            *flt_args,
+            "-pix_fmt", "bgr24", "-f", "rawvideo",
+            "-threads", str(resolve_ffmpeg_threads()), "-",
+        ]
+    else:
+        seek_args: List[str] = []
+        if clip_duration is not None:
+            seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn",
+            *decode_args,
+            *seek_args,
+            "-i", str(input_path),
+            "-vf", vf_base,
+            "-pix_fmt", "bgr24", "-f", "rawvideo",
+            "-threads", str(resolve_ffmpeg_threads()), "-",
+        ]
     try:
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except Exception as exc:
@@ -226,7 +267,7 @@ def analyze_speaker_clip(input_path: Path, width: int, height: int) -> Optional[
         return None
 
     face_detector, frontal = _open_face_detectors()
-    profile = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
+    profile = open_profile_haar_cascade() if face_detector is None else None
     face_samples: List[Tuple[float, List[Tuple[float, float, float, float]]]] = []
     motion: List[np.ndarray] = []
     diffs: List[Tuple[float, float]] = []
@@ -548,15 +589,17 @@ def shot_trajectory_pieces(
 
     start, end = shot
     track: List[Tuple[float, Optional[float], float]] = []
+    widths = {}
     for t, faces in face_samples:
         if not start <= t < end:
             continue
         if faces:
             x, _, w, h = max(faces, key=lambda f: f[2] * f[3])
+            widths[t] = w
             track.append((t, x + w / 2, (w * h) / float(max(1, width * height))))
         else:
             track.append((t, None, 0.0))
-    keys = build_crop_trajectory(track, width, crop_w) if len(track) >= 3 else []
+    keys = build_crop_trajectory(track, width, crop_w, face_widths=widths) if len(track) >= 3 else []
     if not keys or not trajectory_has_movement(keys, crop_w):
         return None
     keys = [(min(max(t, start), end), x) for t, x in keys]
@@ -865,6 +908,7 @@ def build_stacked_overlap_filter(
     height: int,
     clusters: Sequence[Dict[str, float]],
     overlaps: Sequence[Tuple[float, float]],
+    panels=None,
 ) -> str:
     """Full-bleed 1080x1920: two independent 1080x960 crops during overlap."""
     branches = [f"[0:v]split=3[solo_src][top_src][bottom_src];[solo_src]{crop_chain}[solo]"]
@@ -876,6 +920,8 @@ def build_stacked_overlap_filter(
         panel_h = min(round_to_even(height), round_to_even(int(panel_w * 8 / 9)))
         x = clamp_even(int(face["cx"] - panel_w / 2), 0, width - panel_w)
         y = clamp_even(int(face["cy"] - panel_h * 0.4), 0, height - panel_h)
+        if panels is not None:
+            panels.append([x, y, panel_w, panel_h])
         branches.append(
             f"[{label}_src]crop={panel_w}:{panel_h}:{x}:{y},"
             f"scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[{label}]"
@@ -902,15 +948,29 @@ def build_speaker_filter_plan(
     duration: float,
     turns: Sequence[Dict[str, Any]],
     words: Sequence[Dict[str, Any]],
+    *,
+    report=None,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Optional[Tuple[str, str]]:
     """Return (filter, vf/complex), or None to use the default face layout.
 
-    The caller only invokes this for clips without content shots.
+    The optional report exposes the validated time ranges for reuse in mixed clips.
     """
     labelled = {str(w["speaker"]) for w in words if w.get("speaker") is not None}
     if (len(turns) < 2 and len(labelled) < 2) or crop_w >= width or duration <= 0:
         return None
-    analysis = analyze_speaker_clip(input_path, width, height)
+    analyze_kwargs: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        analyze_kwargs["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            analyze_kwargs["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        analyze_kwargs["clip_start"] = clip_start
+        analyze_kwargs["clip_duration"] = clip_duration
+    analysis = analyze_speaker_clip(input_path, width, height, **analyze_kwargs)
     if not analysis:
         return None
     face_samples = analysis["face_samples"]
@@ -1022,7 +1082,28 @@ def build_speaker_filter_plan(
         f"crop={crop_w}:{crop_h}:x='{build_crop_x_expression(pieces)}':y=0,"
         f"{VERTICAL_SCALE_CHAIN}"
     )
+    panels = []
+    result = (crop_chain, "vf")
     if overlaps:
         logger.info("Speaker framing: %d stacked overlap section(s)", len(overlaps))
-        return build_stacked_overlap_filter(crop_chain, width, height, overlap_clusters, overlaps), "complex"
-    return crop_chain, "vf"
+        result = (build_stacked_overlap_filter(crop_chain, width, height, overlap_clusters, overlaps, panels), "complex")
+    if report is not None:
+        from .framing_report import foreground
+        bounds = sorted({t for a, b, *_ in pieces for t in (a, b)} | {t for a, b in overlaps for t in (a, b)})
+        rows = []
+        for start, end in zip(bounds, bounds[1:]):
+            mid = (start + end) / 2
+            if any(a <= mid < b for a, b in overlaps):
+                row = dict(foreground(start, end, "pair", "speaker_overlap", 1920), panels=panels)
+            else:
+                piece = next((p for p in pieces if p[0] <= mid < p[1]), None)
+                if piece is None:
+                    continue  # a sliver between two pieces
+                a, b, x0, x1 = piece
+                left, right = np.interp([start, end], [a, b], [x0, x1]).round().astype(int).tolist()
+                row = foreground(start, end, "speaker", "speaker_crop", 1920, [left, 0, crop_w, crop_h])
+                if left != right:
+                    row["end_x"] = right
+            rows.append(row)
+        report.update(foregrounds=rows, mapped_ranges=wide_shots + overlaps)
+    return result

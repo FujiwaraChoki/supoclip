@@ -189,6 +189,73 @@ def test_youtube_metrics_and_reauth_detection():
     assert exc.value.reauth is True
 
 
+@pytest.mark.parametrize(
+    ("status", "payload", "revoked", "reauth", "retryable"),
+    [
+        (400, {"error": "invalid_grant", "error_description": "Token has been expired or revoked."}, True, True, False),
+        (401, {"error": "invalid_client"}, False, True, False),
+        (400, {"error": "unauthorized_client"}, False, True, False),
+        (503, {"error": "backendError"}, False, False, True),
+    ],
+)
+def test_youtube_token_refresh_tells_a_revoked_grant_from_other_failures(
+    status, payload, revoked, reauth, retryable
+):
+    session = FakeSession({("POST", "oauth2.googleapis.com/token"): FakeResponse(status, payload)})
+    with pytest.raises(SocialProviderError) as exc:
+        YouTubeProvider(_config(), session=session).refresh_tokens("refresh")
+    assert (exc.value.revoked, exc.value.reauth, exc.value.retryable) == (revoked, reauth, retryable)
+
+
+def test_youtube_statistics_are_read_fifty_videos_per_call():
+    session = FakeSession(
+        {
+            ("GET", "/videos"): FakeResponse(
+                200,
+                {"items": [
+                    {"id": "a", "statistics": {"viewCount": "10", "likeCount": "2", "commentCount": "0"}},
+                    {"id": "c", "statistics": {"viewCount": "7"}},
+                ]},
+            )
+        }
+    )
+    provider = YouTubeProvider(_config(), session=session)
+    stats = provider.fetch_video_statistics("token", ["a", "b", "c", "a"])
+    assert {key: value.views for key, value in stats.items()} == {"a": 10, "c": 7}
+    assert "b" not in stats  # deleted on YouTube
+    params = session.calls[0][2]["params"]
+    assert params["id"] == "a,b,c" and params["part"] == "statistics"
+    assert provider.fetch_video_statistics("token", []) == {}
+    with pytest.raises(ValueError):
+        provider.fetch_video_statistics("token", [str(n) for n in range(51)])
+
+
+def test_youtube_quota_and_missing_objects_are_flagged():
+    quota = {"error": {"code": 403, "message": "The request cannot be completed because you have exceeded your quota.",
+                       "errors": [{"reason": "quotaExceeded", "domain": "youtube.quota"}]}}
+    rate = {"error": {"code": 403, "message": "Rate limit exceeded",
+                      "errors": [{"reason": "rateLimitExceeded"}]}}
+    session = FakeSession(
+        {
+            ("GET", "/videos"): [FakeResponse(403, quota), FakeResponse(403, rate), FakeResponse(200, {"items": []})],
+            ("GET", "/channels"): FakeResponse(200, {"items": []}),
+        }
+    )
+    provider = YouTubeProvider(_config(), session=session)
+    with pytest.raises(SocialProviderError) as exc:
+        provider.fetch_video_statistics("token", ["a"])
+    assert exc.value.quota_exceeded is True
+    with pytest.raises(SocialProviderError) as exc:
+        provider.fetch_video_statistics("token", ["a"])
+    assert exc.value.quota_exceeded is False and exc.value.retryable is True
+    with pytest.raises(SocialProviderError) as exc:
+        provider.fetch_metrics("token", "a", {})
+    assert exc.value.gone is True
+    with pytest.raises(SocialProviderError) as exc:
+        provider.fetch_profile("token")
+    assert exc.value.gone is True
+
+
 # ----------------------------------------------------------------------
 # TikTok
 # ----------------------------------------------------------------------
@@ -243,8 +310,89 @@ def test_legacy_privacy_error_keeps_actual_failure_without_guessed_audit_status(
     actual = "TikTok does not allow 'public' posts for this account right now. Allowed: followers, friends, private."
     suffix = " (Unaudited TikTok apps can only post privately until TikTok approves the app.)"
     assert present_post_error("tiktok", actual + suffix) == actual
-    real_api_error = "unaudited_client_can_only_post_to_private_accounts"
-    assert present_post_error("tiktok", real_api_error) == real_api_error
+
+
+def test_stored_unaudited_tiktok_failures_show_how_to_post():
+    from src.repositories.social_repository import present_post_error
+    stored = (
+        "Failed to start the TikTok upload: Unaudited clients can only post to a private "
+        "account (unaudited_client_can_only_post_to_private_accounts)"
+    )
+    shown = present_post_error("tiktok", stored)
+    assert "Private account" in shown
+    assert "unaudited_client" not in shown
+    assert present_post_error("youtube", stored) == stored
+
+
+def _tiktok_init_error(code, message="blocked"):
+    return {
+        ("POST", "creator_info/query"): FakeResponse(
+            200, {"data": {"privacy_level_options": ["SELF_ONLY"]}, "error": {"code": "ok"}}
+        ),
+        ("POST", "video/init"): FakeResponse(
+            403, {"data": {}, "error": {"code": code, "message": message}}
+        ),
+    }
+
+
+def test_tiktok_unaudited_private_account_error_explains_the_account_setting(clip_file):
+    from src.social.base import PublishRequest
+
+    session = FakeSession(
+        _tiktok_init_error(
+            "unaudited_client_can_only_post_to_private_accounts",
+            "Unaudited clients can only post to a private account",
+        )
+    )
+    with pytest.raises(SocialProviderError) as exc:
+        TikTokProvider(_config(), session=session).publish(
+            "token", PublishRequest(file_path=clip_file, title="t", caption="c", hashtags=[], privacy_level="private")
+        )
+    assert "Private account" in str(exc.value)
+    assert not exc.value.retryable and not exc.value.reauth
+    init_body = next(call for call in session.calls if "video/init" in call[1])[2]["json"]
+    assert init_body["post_info"]["privacy_level"] == "SELF_ONLY"
+    assert not any(call[0] == "PUT" for call in session.calls)
+
+
+def test_tiktok_active_user_cap_says_to_retry_tomorrow(clip_file):
+    from src.social.base import PublishRequest
+
+    session = FakeSession(_tiktok_init_error("reached_active_user_cap"))
+    with pytest.raises(SocialProviderError, match="tomorrow") as exc:
+        TikTokProvider(_config(), session=session).publish(
+            "token", PublishRequest(file_path=clip_file, title="t", caption="c", hashtags=[], privacy_level="private")
+        )
+    assert not exc.value.retryable
+
+
+def test_tiktok_daily_post_limit_explains_account_limit_without_retrying(clip_file):
+    from src.social.base import PublishRequest
+
+    session = FakeSession(_tiktok_init_error("spam_risk_too_many_posts"))
+    with pytest.raises(SocialProviderError, match="daily posting limit") as exc:
+        TikTokProvider(_config(), session=session).publish(
+            "token", PublishRequest(file_path=clip_file, title="t", caption="c", hashtags=[], privacy_level="private")
+        )
+    assert not exc.value.retryable and not exc.value.reauth
+
+
+def test_unaudited_tiktok_never_starts_a_public_upload(clip_file):
+    from src.social.base import PublishRequest
+
+    session = FakeSession(
+        {
+            ("POST", "creator_info/query"): FakeResponse(
+                200,
+                {"data": {"privacy_level_options": ["PUBLIC_TO_EVERYONE", "SELF_ONLY"]}, "error": {"code": "ok"}},
+            )
+        }
+    )
+    with pytest.raises(SocialProviderError, match="Choose Private"):
+        TikTokProvider(_config(), session=session).publish(
+            "token", PublishRequest(file_path=clip_file, title="t", caption="c", hashtags=[], privacy_level="public")
+        )
+    assert len(session.calls) == 1
 
 
 def test_tiktok_publish_persists_handle_before_checking_status(clip_file):
@@ -274,7 +422,7 @@ def test_tiktok_publish_persists_handle_before_checking_status(clip_file):
             ),
         }
     )
-    provider = TikTokProvider(_config(), session=session)
+    provider = TikTokProvider(_config(tiktok_app_audited=True), session=session)
     from src.social.base import PublishRequest
 
     result = provider.publish(
@@ -385,6 +533,7 @@ def test_instagram_publish_polls_container_then_publishes(clip_file):
     assert result.external_url == "https://instagram.com/reel/abc"
 
     create_call = next(call for call in session.calls if call[1].endswith("/me/media"))
+    assert create_call[1] == "https://graph.instagram.com/v26.0/me/media"
     # Tokens travel in the Authorization header, never in URLs or form bodies.
     for _method, _url, kwargs in session.calls:
         assert kwargs["headers"]["Authorization"] == "Bearer token"
@@ -596,13 +745,15 @@ def test_instagram_has_no_revocation_endpoint():
     assert session.calls == []
 
 
-def test_tiktok_offers_public_and_private_only_and_defaults_to_private():
-    provider = TikTokProvider(_config(), session=FakeSession({}))
+@pytest.mark.parametrize("audited,privacy", [(True, "public"), (False, "private")])
+def test_tiktok_offers_public_and_private_only_and_defaults_by_audit(audited, privacy):
+    config = _config(tiktok_app_audited=audited)
+    provider = TikTokProvider(config, session=FakeSession({}))
     assert provider.supported_privacy_levels == ("public", "private")
-    assert provider.default_privacy_level == "private"
-    statuses = {row["provider"]: row for row in list_provider_status(_config())}
+    assert provider.default_privacy_level == privacy
+    statuses = {row["provider"]: row for row in list_provider_status(config)}
     assert statuses["tiktok"]["supported_privacy_levels"] == ["public", "private"]
-    assert statuses["tiktok"]["default_privacy_level"] == "private"
+    assert statuses["tiktok"]["default_privacy_level"] == privacy
     assert statuses["youtube"]["default_privacy_level"] == "public"
 
 

@@ -1,4 +1,11 @@
 {
+  "loadFailed": "无法加载字幕和通知设置。",
+  "retryLoad": "重试",
+  "about": {
+    "title": "关于",
+    "credit": "基于 SupoClip。",
+    "repository": "原始代码仓库"
+  },
   "title": "设置",
   "intro": "新生成内容的默认值、通知和你的方案。",
   "languageDescription": "SupoClip 使用的语言。",
@@ -24,9 +31,11 @@
   },
   "notifications": {
     "title": "通知",
-    "description": "短片做好后，我们怎么通知你。",
+    "description": "我们如何向你发送短片通知。",
     "emails": "完成邮件",
-    "emailsHint": "生成一结束就给你发邮件。"
+    "emailsHint": "生成一结束就给你发邮件。",
+    "publishEmails": "发布邮件",
+    "publishEmailsHint": "短片发布到已关联账号后立即给你发邮件。"
   },
   "plan": {
     "title": "方案与账单",
@@ -47,7 +56,7 @@
     "upgrade": "升级",
     "upgradeMultiplier": "使用 {plan} 获得 {multiplier} 倍视频额度",
     "upgradeMore": "用 {plan} 做更多",
-    "upgradeDescription": "${price}/月 · 每月 {minutes} · {resolution} · YouTube 最长 {length}",
+    "upgradeDescription": "${price}/月 · 每月 {minutes} · {resolution} · 单个视频最长 {length}",
     "choose": "选择 {name}",
     "actionFailed": "账单操作失败",
     "usageMinutesOf": "{used} / {limit} 分钟",
@@ -62,7 +71,53 @@
     "switchYearlyTitle": "切换为按年付费，免费 {count} 个月",
     "switchYearlyDescription": "${price}/年，约 ${monthly}/月。同一方案，每年计费一次。",
     "switch": "切换",
-    "monthlyEquivalentYearly": "${price}/月，按年计费"
+    "monthlyEquivalentYearly": "${price}/月，按年计费",
+    "saveAnnual": "{plan} 年付可节省 ${amount}",
+    "creatorCapacity": "{plan} 每月可处理 {minutes} 视频",
+    "reviewStripe": "在 Stripe 中查看",
+    "offerAnnual": "${price}/年",
+    "offerMonthly": "${price}/月",
+    "cancelReason": "请填写取消订阅的原因（必填）",
+    "cancelFlow": {
+      "progress": "取消步骤",
+      "stepOf": "第 {current} 步，共 {total} 步",
+      "stepFeedback": "反馈",
+      "stepOffer": "优惠",
+      "stepConfirm": "确认",
+      "feedbackTitle": "告诉我们你为什么要离开",
+      "feedbackBody": "你的回答会直接发送给团队，并随取消一起保存。",
+      "placeholder": "例如：项目已经完成，或者某些功能不适合我。",
+      "reasonRequired": "请简单写下原因后继续。",
+      "characters": "{count}/{limit}",
+      "offerTitle": "离开之前",
+      "offerBody": "一个适合你使用 SupoClip 方式的选项。除非你在 Stripe 中确认，否则不会有任何变化。",
+      "offerNote": "查看会在当前标签页打开 Stripe，不会取消任何内容。",
+      "confirmTitle": "确认取消",
+      "confirmBody": "取消后会发生以下情况。",
+      "accessUntil": "你可以继续使用 {plan} 至 {date}。",
+      "accessUntilYear": "你可以继续使用 {plan} 至已付费年度结束。",
+      "accessUntilPeriod": "你的 {plan} 订阅将在当前周期结束时终止。",
+      "noRenewal": "你的订阅不会续费，因此不会再次扣款。",
+      "restart": "在此之前，你随时可以在设置中重新开启。",
+      "yourFeedback": "你的反馈",
+      "edit": "编辑",
+      "failed": "无法取消你的订阅。你的反馈仍然保留，请重试。",
+      "keep": "保留订阅",
+      "back": "返回",
+      "next": "继续",
+      "continueToCancel": "继续取消",
+      "cancelling": "正在取消…",
+      "retry": "重试"
+    },
+    "transferCancel": "取消订阅",
+    "transferCancelSuccess": "已取消后续续费。",
+    "teamWorkspaceTitle": "当前工作区：{team}",
+    "teamWorkspaceBody": "此工作区的账单、共享视频时长和席位请在团队设置中管理。",
+    "manageTeam": "管理团队与席位",
+    "teamPriceMonthly": "${price}/月 + ${extraPrice}/额外席位",
+    "teamPriceYearly": "${price}/年 + ${extraPrice}/额外席位",
+    "teamSummary": "含 {seats} 个席位和每月 {hours} 小时共享时长。每个额外席位增加 +{extraHours} 小时。",
+    "createTeamCta": "创建团队"
   },
   "links": {
     "agentsTitle": "智能体与 API",
@@ -70,7 +125,9 @@
     "socialTitle": "社交账号",
     "socialDescription": "连接 YouTube、TikTok 和 Instagram，发布短片并查看表现",
     "creatorTitle": "创作者计划",
-    "creatorDescription": "制作关于 SupoClip 的视频，免费获得 Pro，并给你的观众一个代码"
+    "creatorDescription": "制作关于 SupoClip 的视频，免费获得 Pro，并给你的观众一个代码",
+    "teamTitle": "团队与工作区",
+    "teamDescription": "共享每月视频时长、管理席位并邀请剪辑师协作"
   },
   "save": {
     "saved": "偏好已保存！",
@@ -80,18 +137,30 @@
     "failed": "无法保存偏好"
   },
   "toasts": {
-    "upgraded": "方案已升级。去用多出来的额度吧！",
     "ready": "都准备好了。开始做短片吧！"
+  },
+  "thanks": {
+    "title": "谢谢！",
+    "body": "你现在使用的是 {plan}：每月 {minutes} 视频，剪辑为 {resolution}。",
+    "bodyShort": "你现在使用的是 {plan}。开始制作剪辑吧。",
+    "makeClip": "制作剪辑",
+    "done": "完成"
   },
   "apiKeys": {
     "title": "智能体与 API",
     "intro": "让 Claude、Cursor 和其他 AI 智能体通过 <brand>SupoClip MCP 服务器</brand>帮你剪视频，或者在你自己的代码里调用 REST API。密钥和密码一样：它们可以完全访问你的账号。",
-    "docs": {
-      "agentTitle": "连接智能体",
-      "agentDescription": "在 Claude、Cursor 和其他 MCP 客户端里设置 MCP 服务器。",
-      "restTitle": "REST API 参考",
-      "restDescription": "直接调用 API 的端点、身份验证和示例。"
-    },
+    "docsMcp": "MCP 文档",
+    "docsRest": "REST API 文档",
+    "keysTitle": "API 密钥",
+    "keysIntro": "用于脚本、CI 以及无法通过浏览器登录的 MCP 客户端。",
+    "createKey": "创建密钥",
+    "createTitle": "创建 API 密钥",
+    "createDescription": "按使用位置命名，方便以后知道该撤销哪一个。",
+    "nameLabel": "名称",
+    "createdTitle": "你的新 API 密钥",
+    "useIn": "在 MCP 客户端中使用",
+    "done": "完成",
+    "cancel": "取消",
     "signIn": "登录后管理你的 API 密钥。",
     "signInAction": "登录",
     "verifyTitle": "验证邮箱后才能创建 API 密钥",
@@ -104,12 +173,10 @@
     "invalidLink": "这个验证链接无效或已过期。请在下面重新请求邮件。",
     "reveal": "请马上复制新密钥 — 之后不会再显示。",
     "copy": "复制 API 密钥",
-    "createLabel": "创建新密钥",
     "namePlaceholder": "例如：我的笔记本电脑 MCP",
     "create": "创建",
     "creating": "正在创建…",
     "defaultName": "API 密钥",
-    "yourKeys": "你的密钥",
     "empty": "还没有 API 密钥。",
     "revoked": "已撤销",
     "meta": "创建于 {created} · 上次使用 {used}",
@@ -117,18 +184,67 @@
     "sendFailed": "无法发送验证邮件",
     "loadFailed": "无法加载 API 密钥",
     "createFailed": "无法创建 API 密钥",
-    "revokeFailed": "无法撤销 API 密钥"
+    "revokeFailed": "无法撤销 API 密钥",
+    "mcp": {
+      "copy": "复制{label}",
+      "tabs": {
+        "json": "Cursor 等",
+        "stdio": "本地（stdio）"
+      },
+      "hints": {
+        "json": "适用于 Cursor（~/.cursor/mcp.json）、Windsurf 以及其他可以填写 URL 和请求头的客户端。",
+        "stdio": "在你的电脑上运行服务器，下载的片段会保存在本地。需要 uv。"
+      }
+    },
+    "assistants": {
+      "title": "连接 Claude、ChatGPT 或 Grok",
+      "intro": "无需复制 API 密钥：在助手中将 SupoClip 添加为自定义连接器，然后登录 SupoClip 并允许访问。助手会获得自己的密钥，显示在“API 密钥”中。",
+      "urlLabel": "服务器 URL",
+      "pick": "选择助手",
+      "open": "打开 {name}",
+      "guide": "{name} 设置指南",
+      "newTab": "（在新标签页中打开）",
+      "revoke": "每个连接都会以应用名称显示在“API 密钥”中（例如“Claude connector”）。撤销即可断开连接。通过助手制作剪辑会消耗你套餐的视频分钟数。",
+      "claude": {
+        "steps": {
+          "1": "在 Claude 中打开 <b>Customize › Connectors</b>，选择 <b>Add</b>，再选择 <b>Add custom connector</b>。",
+          "2": "命名为 SupoClip，粘贴服务器 URL，然后点击 <b>Continue</b>。",
+          "3": "保留 Claude 标记为 <b>Detected</b> 的登录设置。如果询问 Claude 如何标识自己，请选择 <b>Register automatically</b>。点击 <b>Add</b>。",
+          "4": "点击 <b>Connect</b>，登录 SupoClip 并选择 <b>Allow</b>。"
+        },
+        "availability": "Anthropic 在 Free（一个连接器）、Pro、Max、Ultra、Team 和 Enterprise 中支持自定义连接器。在 Team 和 Enterprise 中，由 Owner 在 Organization settings › Connectors 中添加，然后每位成员点击 Connect。",
+        "code": "Claude Code：在终端运行以下命令，并在浏览器打开时登录。",
+        "codeLabel": "Claude Code 命令"
+      },
+      "chatgpt": {
+        "steps": {
+          "1": "在网页版 ChatGPT 中打开 <b>Plugins</b>，选择 <b>+</b>，再选择 <b>Add custom MCP server</b>。",
+          "2": "命名为 SupoClip，并在 <b>Connection</b> 下粘贴服务器 URL。",
+          "3": "将身份验证设为 <b>OAuth</b>，接受风险提示，然后选择 <b>Create as a plugin</b>。",
+          "4": "安装插件，登录 SupoClip 并选择 <b>Allow</b>。ChatGPT 会在每次制作或修改剪辑前请你确认。"
+        },
+        "availability": "OpenAI 在网页版 ChatGPT 中为 Business、Enterprise 和 Edu 提供自定义 MCP 服务器；在 Business 中由管理员和所有者添加。Pro 账户只能使用只读工具：ChatGPT 可以列出你的剪辑，但不能制作新剪辑。OpenAI 未说明其他套餐的情况。"
+      },
+      "grok": {
+        "steps": {
+          "1": "在 grok.com 打开 <b>Connectors</b>，选择 <b>New Connector</b>，再选择 <b>Custom</b>。",
+          "2": "粘贴服务器 URL。",
+          "3": "完成登录：登录 SupoClip 并选择 <b>Allow</b>。"
+        },
+        "availability": "xAI 表示所有 Grok 用户都可以使用连接器；在 Business 和 Enterprise 中，需要管理员先在 xAI 控制台添加连接器。xAI 未说明自定义连接器支持哪些登录方式，因此此流程尚未在 Grok 上得到确认。如果失败，请连接其他助手或使用下方的 API 密钥。"
+      }
+    }
   },
   "creator": {
     "title": "创作者计划",
-    "intro": "在做关于 SupoClip 的视频？领取你的代码：观众可获得<em>前 3 个月 20% 折扣</em>，你则免费获得 SupoClip Pro。",
+    "intro": "在做关于 SupoClip 的视频？获取你自己的代码：你的观众<em>前 3 个月享 8 折</em>，你免费使用 SupoClip Pro，美国、英国、加拿大、瑞士和欧洲的创作者还能获得<em>观众 {months} 个月内付款的 {percent}%</em>。",
     "howItWorks": "如何运作",
     "signIn": "创建免费账号或登录，申请加入创作者计划。",
     "createAccount": "创建账号",
     "signInAction": "登录",
     "approvedTitle": "你已加入",
     "approvedBadge": "已通过",
-    "approvedBody": "分享你的链接或代码。在计划期间，你的账号免费拥有 Pro。",
+    "approvedBody": "分享你的链接或代码。在计划期间你的账户免费使用 Pro。",
     "yourLink": "你的链接",
     "yourCode": "你的代码",
     "iphoneLink": "你的 iPhone 链接",
@@ -166,6 +282,10 @@
       "from10k": "10,000 – 100,000",
       "from100k": "100,000+"
     },
+    "countryLabel": "你居住的地方",
+    "countryPlaceholder": "选择你的国家/地区",
+    "countryElsewhere": "其他地方",
+    "countryHint": "佣金支付给美国、英国、加拿大、瑞士和欧洲的创作者。其他地方的创作者可免费使用 Pro，并获得给观众的代码。",
     "profileLabel": "主页链接",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "你做过的一条关于 SupoClip 的视频",
@@ -173,15 +293,65 @@
     "videoPlaceholder": "https://",
     "planLabel": "你打算怎么推广 SupoClip？",
     "termsTitle": "计划条款",
+    "termCommission": "美国、英国、加拿大、瑞士和欧洲的创作者，可获得使用其代码的客户在网页上前 {months} 个月付款的 {percent}%。佣金会保留 {days} 天，如果付款被退款或拒付会被扣回。",
     "termSponsored": "赞助内容请标明（例如 #ad）。",
     "termAds": "不要用 SupoClip 这个名字投放广告，也不要把代码发到优惠券或折扣网站。",
     "termOwn": "不要使用你自己的代码。",
+    "termTax": "付款通过 Stripe 进行，Stripe 会验证你的身份。你需要自行承担收入相关的税费。",
     "termEnd": "我们可以随时结束计划或移除创作者。",
     "agree": "我同意计划条款",
     "submit": "申请",
     "submitting": "正在提交…",
     "loadFailed": "无法加载你的申请",
-    "submitFailed": "无法提交你的申请"
+    "submitFailed": "无法提交你的申请",
+    "countryPrompt": {
+      "title": "你住在哪里？",
+      "body": "佣金支付给美国、英国、加拿大、瑞士和欧洲的创作者。告诉我们你住在哪里，即可查看收入并设置收款。只能设置一次。",
+      "save": "保存",
+      "failed": "无法保存你的国家/地区"
+    },
+    "noCommission": {
+      "title": "你所在的地方暂不支持佣金",
+      "body": "Stripe 只能向美国、英国、加拿大、瑞士和欧洲的创作者付款。你仍然免费使用 Pro，你的观众用你的代码可享 8 折。"
+    },
+    "earnings": {
+      "title": "你的收入",
+      "terms": "你的客户前 {months} 个月支付的金额，你获得 {percent}%。佣金在每笔付款 {days} 天后可用，余额达到 {minimum} 或以上时每月支付。",
+      "customers": "付费客户",
+      "pending": "待定",
+      "pendingHint": "保留 {days} 天",
+      "available": "可支付",
+      "availableHint": "在下次付款中",
+      "paid": "已支付",
+      "payoutsTitle": "收款",
+      "payoutsOn": "已开启",
+      "setupBody": "佣金通过 Stripe 直接打到你的银行账户。设置大约需要 5 分钟：Stripe 会要求你的姓名、地址、出生日期和银行信息。",
+      "payoutCountry": "收款国家/地区：{country}",
+      "setup": "设置收款",
+      "incompleteBody": "Stripe 还需要一些信息才能给你付款。",
+      "reviewBody": "Stripe 正在核实你的信息。完成后即开启收款。",
+      "finish": "完成设置",
+      "enabledBody": "余额达到 {minimum} 或以上时，每月通过银行转账付款一次。",
+      "dashboard": "打开 Stripe 控制台",
+      "unavailableBody": "暂时无法连接 Stripe。请几分钟后再试。",
+      "activityTitle": "动态",
+      "activityEmpty": "暂无记录。有人用你的代码订阅后，佣金会显示在这里。",
+      "kind": {
+        "earned": "佣金",
+        "refund": "退款",
+        "dispute": "拒付",
+        "dispute_won": "拒付胜诉"
+      },
+      "status": {
+        "paid": "已支付",
+        "onTheWay": "支付中",
+        "deducted": "已扣除",
+        "heldUntil": "保留至 {date}",
+        "available": "可用"
+      },
+      "loadFailed": "无法加载你的收入",
+      "setupFailed": "无法打开 Stripe。请重试。"
+    }
   },
   "deleteAccount": {
     "title": "危险操作",
@@ -201,7 +371,9 @@
     "message": "你的上次付款失败了。请更新付款方式以保留你的方案。",
     "action": "更新付款方式",
     "failed": "无法打开账单门户",
-    "paused": "在这笔付款完成之前，剪辑会暂停。"
+    "paused": "在这笔付款完成之前，剪辑会暂停。",
+    "teamMessage": "你的团队上次付款失败了。请更新付款方式以保留团队套餐。",
+    "teamAskOwner": "请联系团队所有者更新付款方式。"
   },
   "cancel": {
     "scheduled": "你的订阅将于 <strong>{date}</strong> 取消。",
@@ -227,5 +399,57 @@
     "unsupported": "未完全支持（常见语言）：",
     "all": "全部支持的语言（{count}）",
     "fallback": "缺少的字符会用后备字体，看起来可能不一样。覆盖范围根据这个字体文件检查；少见字符请预览字幕。"
+  },
+  "emailChange": {
+    "title": "账户",
+    "description": "你用于登录的邮箱地址。",
+    "label": "邮箱地址",
+    "verified": "已验证",
+    "unverified": "未验证",
+    "action": "更改邮箱",
+    "dialogTitle": "更改邮箱",
+    "stepOf": "第 {step} 步，共 2 步",
+    "intro": "我们会先向 <strong>{email}</strong> 发送验证码，确认是你本人。",
+    "unverifiedNote": "该地址尚未验证。输入验证码后也会一并完成验证。",
+    "password": "当前密码",
+    "noPassword": "你的账户没有设置密码，因此需要通过验证码确认是你本人。",
+    "sendCurrent": "发送验证码",
+    "codeSent": "请输入我们发送到 <strong>{email}</strong> 的 6 位验证码。",
+    "codeLabel": "验证码",
+    "codeHint": "验证码 10 分钟内有效。如果没有收到，请检查垃圾邮件文件夹。",
+    "resend": "重新发送验证码",
+    "resendIn": "{seconds} 秒后可重新发送",
+    "useDifferent": "使用其他地址",
+    "verify": "验证",
+    "confirm": "更改邮箱",
+    "currentConfirmed": "当前地址已确认。",
+    "newLabel": "新邮箱地址",
+    "newHint": "我们会向该地址发送验证码。输入验证码后邮箱才会更改。",
+    "sendNew": "发送验证码",
+    "finishing": "两个地址都已确认，但我们无法更新你账单账户中的邮箱。你的邮箱尚未更改。",
+    "retry": "重试",
+    "doneTitle": "邮箱已更改",
+    "done": "你现在使用 <strong>{email}</strong> 登录。收据和通知也会发送到该地址。",
+    "doneDetails": "我们已让你在其他设备上退出登录，并向 {previous} 发送了通知。",
+    "close": "完成",
+    "errors": {
+      "generic": "出了点问题，请重试。",
+      "passwordRequired": "请输入当前密码。",
+      "invalidPassword": "密码不正确。",
+      "reauthRequired": "为了安全，请先退出并重新登录，然后再更改邮箱。",
+      "rateLimited": "尝试次数过多，请在 {minutes} 分钟后重试。",
+      "cooldown": "验证码刚刚已发送，{seconds} 秒后可再次获取。",
+      "noRequest": "此请求已过期或已被替换，请重新开始。",
+      "wrongCode": "验证码不正确。",
+      "wrongCodeLeft": "验证码不正确。{count, plural, =0 {请获取新的验证码。} other {还可尝试 # 次。}}",
+      "codeExpired": "验证码已过期，请获取新的验证码。",
+      "tooManyAttempts": "错误次数过多，请获取新的验证码。",
+      "invalidEmail": "请输入有效的邮箱地址。",
+      "sameEmail": "这已经是你的邮箱地址。",
+      "emailTaken": "该邮箱地址已被其他账户使用。",
+      "sendFailed": "无法发送邮件，请重试。",
+      "billingUpdateFailed": "无法更新你的账单邮箱，因此没有任何更改。请重试。",
+      "inProgress": "正在保存你的邮箱更改。请稍等片刻后再查看。"
+    }
   }
 }

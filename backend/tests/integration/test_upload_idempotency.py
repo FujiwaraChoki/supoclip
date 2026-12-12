@@ -165,7 +165,7 @@ async def test_idempotency_key_reuses_one_file_and_rejects_a_different_file(
 
 
 @pytest.mark.asyncio
-async def test_task_retry_reuses_the_upload_until_options_change(
+async def test_task_retry_reuses_the_upload_until_the_first_finishes(
     client, app, auth_headers, db_session, tmp_path, monkeypatch,
 ):
     await create_user(db_session, user_id="user-1")
@@ -197,18 +197,91 @@ async def test_task_retry_reuses_the_upload_until_options_change(
     ]
     assert len(added) == 1
 
+    # A different length does not start a second render while the first is queued.
     changed = await client.post(
         "/tasks/",
         headers=auth_headers,
         json={"source": {"url": video_path}, "clip_length": "short"},
     )
     assert changed.status_code == 200, changed.text
-    assert changed.json()["task_id"] != first.json()["task_id"]
+    assert changed.json()["task_id"] == first.json()["task_id"]
+    assert changed.json()["duplicate"] is True
+    added = [
+        job for job in queued[before:]
+        if job["function_name"] == "process_video_task"
+    ]
+    assert len(added) == 1
+
+    await db_session.execute(
+        text("UPDATE tasks SET status = 'completed' WHERE id = :id"),
+        {"id": first.json()["task_id"]},
+    )
+    await db_session.commit()
+    after = await client.post(
+        "/tasks/",
+        headers=auth_headers,
+        json={"source": {"url": video_path}, "clip_length": "short"},
+    )
+    assert after.status_code == 200, after.text
+    assert after.json()["task_id"] != first.json()["task_id"]
     added = [
         job for job in queued[before:]
         if job["function_name"] == "process_video_task"
     ]
     assert len(added) == 2
+
+
+@pytest.mark.asyncio
+async def test_task_retry_dedupe_includes_workflow_topic_and_instructions(
+    client, app, auth_headers, db_session, tmp_path, monkeypatch, feature_flag,
+):
+    await create_user(db_session, user_id="user-1")
+    app.state.config.temp_dir = str(tmp_path)
+    app.state.config.workflows_access = "all"
+    await feature_flag("workflows", web_enabled=True)
+
+    async def _duration(*_args):
+        return 600.0
+
+    monkeypatch.setattr("src.api.routes.tasks._preflight_upload_source", _duration)
+    uploaded = await _upload(client, auth_headers, b"workflow-source")
+    assert uploaded.status_code == 200, uploaded.text
+    source = {"url": uploaded.json()["video_path"]}
+    variants = [
+        {},
+        {"workflow": "series"},
+        {"workflow": "recap"},
+        {"workflow": "topic", "workflow_options": {"topic": "pricing"}},
+        {"workflow": "topic", "workflow_options": {"topic": "hiring"}},
+        {"instructions": "Skip the sponsor read"},
+        {"instructions": "Focus on the founders"},
+        {"workflow": "series", "workflow_options": {"part_count": 3}},
+    ]
+    first = await client.post("/tasks/", headers=auth_headers, json={"source": source, **variants[0]})
+    assert first.status_code == 200, first.text
+    task_id = first.json()["task_id"]
+    assert first.json()["message"] == "Task created and queued for processing"
+    for variant in variants[1:]:
+        response = await client.post("/tasks/", headers=auth_headers, json={"source": source, **variant})
+        assert response.status_code == 200, response.text
+        assert response.json()["task_id"] == task_id
+        assert response.json()["duplicate"] is True
+
+    # Once that render is finished, another workflow can start. The request
+    # key stays a hash, so the topic is not stored in it.
+    await db_session.execute(text("UPDATE tasks SET status = 'completed' WHERE id = :id"), {"id": task_id})
+    await db_session.commit()
+    follow = await client.post(
+        "/tasks/",
+        headers=auth_headers,
+        json={"source": source, "workflow": "topic", "workflow_options": {"topic": "pricing"}},
+    )
+    assert follow.status_code == 200, follow.text
+    assert follow.json()["task_id"] != task_id
+    stored = (await db_session.execute(text(
+        "SELECT source_metadata->>'upload_request_key' FROM tasks WHERE id = ANY(:ids)"
+    ), {"ids": [task_id, follow.json()["task_id"]]})).scalars().all()
+    assert all(key and len(key) == 64 and "pricing" not in key for key in stored)
 
 
 @pytest.mark.asyncio

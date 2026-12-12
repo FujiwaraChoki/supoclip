@@ -26,7 +26,19 @@
     "upload": "Upload",
     "clips": "{count, plural, one {# clip} other {# clips}}",
     "select": "Select {title}",
-    "deselect": "Deselect {title}"
+    "deselect": "Deselect {title}",
+    "workflow": {
+      "series": "Series · {count, plural, one {# part} other {# parts}}",
+      "topic": "Topic · {count, plural, one {# moment} other {# moments}}",
+      "recap": "Recap",
+      "trailer": "Trailer"
+    },
+    "findingByWorkflow": {
+      "series": "Mapping the story…",
+      "topic": "Finding moments about your topic…",
+      "recap": "Picking the main points…",
+      "trailer": "Writing the trailer…"
+    }
   },
   "title": "Library",
   "summary": "{count, plural, one {# generation} other {# generations}} · hover to preview, select to batch-manage",
@@ -53,6 +65,10 @@
   "signInBody": "You need to be signed in to view your generations.",
   "signIn": "Sign In",
   "loadError": "Failed to load tasks",
+  "loadMore": "Load more",
+  "loadingMore": "Loading…",
+  "showing": "Showing {shown} of {total}",
+  "loadMoreError": "Couldn't load more generations. Try again.",
   "refreshError": "The batch action finished, but the list could not be refreshed.",
   "cancel": {
     "empty": "No active generations in selection to cancel.",
@@ -62,13 +78,13 @@
     "action": "Cancel",
     "tooltip": "Cancel {count, plural, one {# active generation} other {# active generations}}"
   },
-  "resume": {
-    "empty": "No failed or cancelled generations in selection to resume.",
-    "fallback": "Failed to resume generation",
-    "success": "{count, plural, one {# generation resumed.} other {# generations resumed.}}",
-    "partial": "{success} resumed, {failed} failed. {error}",
-    "action": "Resume",
-    "tooltip": "Resume {count, plural, one {# failed/cancelled generation} other {# failed/cancelled generations}}"
+  "retry": {
+    "empty": "No failed or cancelled generations in selection to retry.",
+    "fallback": "Failed to queue generation retry",
+    "success": "{count, plural, one {# generation queued for retry.} other {# generations queued for retry.}}",
+    "partial": "{success} queued for retry, {failed} failed. {error}",
+    "action": "Retry generation",
+    "tooltip": "Retry {count, plural, one {# failed/cancelled generation} other {# failed/cancelled generations}}"
   },
   "delete": {
     "empty": "Select at least one generation to delete.",

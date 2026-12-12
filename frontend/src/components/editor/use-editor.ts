@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatSupportMessage, parseApiError } from "@/lib/api-error";
+import { ApiRequestError, parseApiError } from "@/lib/api-error";
 import { remapCaptionTransforms, type EditDocument, type EditorState } from "@/lib/editor/document";
+import { draftCacheKey, readDraft, removeDraft, writeDraft } from "@/lib/editor/draft-cache";
 
 export async function editorRequest<T>(
   url: string,
@@ -21,11 +22,7 @@ export async function editorRequest<T>(
         }),
   });
   if (!response.ok)
-    throw new Error(
-      formatSupportMessage(
-        await parseApiError(response, "Could not update the editor."),
-      ),
-    );
+    throw new ApiRequestError(await parseApiError(response, "Could not update the editor."));
   return response.json();
 }
 interface History {
@@ -34,8 +31,18 @@ interface History {
   future: EditDocument[];
 }
 
+/** Deterministic JSON serialization so object key order never triggers false draft diffs or conflict prompts. */
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => (item === undefined ? "null" : stableStringify(item))).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
+}
+
 function upgradeCachedHistory(history: History, server: EditDocument): History {
-  const upgrade = (document: EditDocument): EditDocument => ({
+  const upgrade = (document: EditDocument): EditDocument => withFx({
     ...server,
     ...document,
     // Missing means this cache predates editable B-roll; [] is an intentional removal.
@@ -49,6 +56,13 @@ function upgradeCachedHistory(history: History, server: EditDocument): History {
     ...(document.captionTransforms !== undefined || server.captionTransforms !== undefined
       ? { captionTransforms: Object.fromEntries(Object.entries(document.captionTransforms ?? {}).map(([key, value]) => [key, { ...value, size: value.size ?? null }])) } : {}),
   });
+  // Dynamic edits: a cached draft without `fx` predates them, and null means absent (the server reads both alike and
+  // seeds the clip's edits), so both take the server's. "Removed" is an inert DocFx, never null. Null is never kept.
+  const withFx = (document: EditDocument): EditDocument => {
+    const { fx, ...rest } = document;
+    const value = fx ?? server.fx;
+    return value ? { ...rest, fx: structuredClone(value) } : rest;
+  };
   return {
     past: history.past.map(upgrade),
     present: upgrade(history.present),
@@ -61,30 +75,28 @@ export function useEditor(endpoint: string) {
   const [status, setStatus] = useState("Preparing preview…");
   const [error, setError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState(false);
+  const [savedRevision, setSavedRevision] = useState(0);
   const historyRef = useRef<History | null>(null);
   const assetRef = useRef<EditorState | null>(null);
   const revision = useRef(0),
-    saved = useRef("");
+    saved = useRef(""),
+    originalKey = useRef("");
+  const conflictRef = useRef(false);
+  const rebuildingRef = useRef(false);
   const inFlight = useRef<Promise<void> | null>(null);
+  const inFlightDoc = useRef<string | null>(null);
   const mounted = useRef(true);
-  const cacheKey = `supoclip-editor:${endpoint}`;
+  const cacheKey = draftCacheKey(endpoint);
   const lastEdit = useRef({ group: "", at: 0 });
+  const [generation, setGeneration] = useState(0);
+  // A bounded browser copy: unsaved edits, plus a short undo history across reloads.
   const cache = useCallback(
     (value: History) => {
-      try {
-        localStorage.setItem(
-          cacheKey,
-          JSON.stringify({
-            basis: assetRef.current?.basis,
-            revision: revision.current,
-            saved: saved.current,
-            history: value,
-          }),
-        );
-        setStorageError(false);
-      } catch {
-        setStorageError(true);
-      }
+      const basis = assetRef.current?.basis;
+      const unsaved = stableStringify(value.present) !== saved.current;
+      const stored = !!basis && writeDraft(cacheKey, basis, revision.current, value, unsaved);
+      // Failing to keep undo history for a saved draft is not worth a warning.
+      if (mounted.current) setStorageError(!stored && unsaved);
     },
     [cacheKey],
   );
@@ -93,7 +105,7 @@ export function useEditor(endpoint: string) {
       historyRef.current = next;
       setHistory(next);
       cache(next);
-      const isSaved = JSON.stringify(next.present) === saved.current;
+      const isSaved = !conflictRef.current && stableStringify(next.present) === saved.current;
       setStatus(isSaved ? "All changes saved" : "Unsaved changes");
       if (isSaved) setError(null);
     },
@@ -106,7 +118,7 @@ export function useEditor(endpoint: string) {
       const changed = change(current.present);
       const next = changed.words !== current.present.words || changed.captions.wordsPerLine !== current.present.captions.wordsPerLine
         ? remapCaptionTransforms(current.present, changed) : changed;
-      if (JSON.stringify(next) === JSON.stringify(current.present)) return;
+      if (stableStringify(next) === stableStringify(current.present)) return;
       const coalesce =
         group &&
         lastEdit.current.group === group &&
@@ -145,29 +157,49 @@ export function useEditor(endpoint: string) {
   const save = useCallback(async () => {
     // All callers drain the same serialized queue, including edits made during a save.
     for (;;) {
-      while (inFlight.current) await inFlight.current;
+      while (inFlight.current) {
+        const pending = inFlight.current;
+        const pendingDoc = inFlightDoc.current;
+        const currentKey = historyRef.current ? stableStringify(historyRef.current.present) : null;
+        if (pendingDoc !== null && currentKey !== pendingDoc) {
+          // A newer edit superseded the in-flight save; ignore its failure and save the latest draft.
+          await pending.catch(() => {});
+        } else {
+          await pending;
+        }
+      }
+      if (rebuildingRef.current) return;
       const h = historyRef.current,
         a = assetRef.current;
-      if (!h || !a || JSON.stringify(h.present) === saved.current) return;
+      if (!h || !a) return;
+      const docKey = stableStringify(h.present);
+      if (docKey === saved.current) return;
       const document = h.present;
-      setStatus("Saving…");
+      if (mounted.current) setStatus("Saving…");
       const operation = (async () => {
         try {
-          const result = await editorRequest<{ revision: number }>(
+          const result = await editorRequest<{ revision: number; basis?: string }>(
             endpoint,
             "PATCH",
             { basis: a.basis, revision: revision.current, document },
           );
           revision.current = result.revision;
-          saved.current = JSON.stringify(document);
+          saved.current = docKey;
+          conflictRef.current = false;
+          if (result.basis && assetRef.current && result.basis !== assetRef.current.basis) {
+            assetRef.current = { ...assetRef.current, basis: result.basis };
+            if (mounted.current) setAsset(assetRef.current);
+          }
+          // Persist the updated revision locally even if the user navigated away while the save was in flight.
+          if (historyRef.current) cache(historyRef.current);
           if (mounted.current) {
+            setSavedRevision(result.revision);
             setError(null);
             setStatus(
-              JSON.stringify(historyRef.current?.present) === saved.current
+              historyRef.current && stableStringify(historyRef.current.present) === saved.current
                 ? "All changes saved"
                 : "Unsaved changes",
             );
-            if (historyRef.current) cache(historyRef.current);
           }
         } catch (e) {
           if (mounted.current) {
@@ -178,15 +210,20 @@ export function useEditor(endpoint: string) {
         }
       })();
       inFlight.current = operation;
+      inFlightDoc.current = docKey;
       try {
         await operation;
       } finally {
-        if (inFlight.current === operation) inFlight.current = null;
+        if (inFlight.current === operation) {
+          inFlight.current = null;
+          inFlightDoc.current = null;
+        }
       }
     }
   }, [cache, endpoint]);
   useEffect(() => {
     mounted.current = true;
+    rebuildingRef.current = false;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
@@ -209,26 +246,30 @@ export function useEditor(endpoint: string) {
         }
         assetRef.current = state;
         revision.current = state.draft.revision;
-        saved.current = JSON.stringify(state.draft.document);
+        setSavedRevision(state.draft.revision);
+        saved.current = stableStringify(state.draft.document);
+        originalKey.current = stableStringify(state.original);
         let h: History = {
           past: [],
           present: state.draft.document,
           future: [],
         };
+        let conflict = false;
         try {
-          const local = JSON.parse(localStorage.getItem(cacheKey) || "null");
+          const local = readDraft(cacheKey);
           if (
             local?.basis === state.basis &&
-            local.history?.present?.version === 1
+            local.history.present?.version === 1
           ) {
             const restored = upgradeCachedHistory(local.history, state.draft.document);
             if (
               local.revision === state.draft.revision ||
-              JSON.stringify(restored.present) === saved.current
+              stableStringify(restored.present) === saved.current
             )
               h = restored;
-            else if (JSON.stringify(local.history.present) !== local.saved) {
+            else if (local.unsaved) {
               h = restored;
+              conflict = true;
               revision.current = local.revision;
               setError(
                 "A newer draft exists on the server. Your local changes are retained. Download a draft backup, then reload the saved version to resolve the conflict.",
@@ -238,10 +279,16 @@ export function useEditor(endpoint: string) {
         } catch {
           /* An unreadable local cache never prevents server recovery. */
         }
+        conflictRef.current = conflict;
+        // Rewrite the copy in the bounded format (older releases kept 50 steps).
+        if (!conflict) {
+          const unsaved = stableStringify(h.present) !== saved.current;
+          if (!writeDraft(cacheKey, state.basis, revision.current, h, unsaved) && unsaved) setStorageError(true);
+        }
         historyRef.current = h;
         setHistory(h);
         setStatus(
-          JSON.stringify(h.present) === saved.current
+          !conflict && stableStringify(h.present) === saved.current
             ? "All changes saved"
             : "Recovered local draft",
         );
@@ -256,9 +303,9 @@ export function useEditor(endpoint: string) {
       mounted.current = false;
       clearTimeout(timer);
     };
-  }, [cacheKey, endpoint]);
+  }, [cacheKey, endpoint, generation]);
   useEffect(() => {
-    if (!history || error) return;
+    if (!history || error || conflictRef.current || rebuildingRef.current) return;
     const timer = setTimeout(() => void save().catch(() => {}), 700);
     return () => clearTimeout(timer);
   }, [history, save, error]);
@@ -266,7 +313,7 @@ export function useEditor(endpoint: string) {
     const warn = (event: BeforeUnloadEvent) => {
       if (
         historyRef.current &&
-        JSON.stringify(historyRef.current.present) !== saved.current
+        stableStringify(historyRef.current.present) !== saved.current
       )
         event.preventDefault();
     };
@@ -277,17 +324,104 @@ export function useEditor(endpoint: string) {
     if (inFlight.current) await inFlight.current.catch(() => {});
     const state = await editorRequest<EditorState>(endpoint);
     if (state.status !== "ready") throw new Error("Preview is not ready");
+    lastEdit.current.group = "";
+    conflictRef.current = false;
     revision.current = state.draft.revision;
-    saved.current = JSON.stringify(state.draft.document);
+    saved.current = stableStringify(state.draft.document);
+    originalKey.current = stableStringify(state.original);
     assetRef.current = state;
-    setAsset(state);
     const h = { past: [], present: state.draft.document, future: [] };
     historyRef.current = h;
-    setHistory(h);
     cache(h);
-    setError(null);
-    setStatus("All changes saved");
+    if (mounted.current) {
+      setSavedRevision(state.draft.revision);
+      setAsset(state);
+      setHistory(h);
+      setError(null);
+      setStatus("All changes saved");
+    }
   };
+  /**
+   * Re-read the session's media facts (face track, matte, analysis state) after a job on the server changed them,
+   * e.g. "Analyse face". The draft, its history and its revision are left alone; a session that was rebuilt
+   * meanwhile (another basis) is not adopted, so a save never lands on a basis the draft was not made for.
+   */
+  const refreshAsset = useCallback(async () => {
+    const current = assetRef.current;
+    if (!current) return false;
+    const state = await editorRequest<EditorState>(endpoint);
+    if (state.status !== "ready" || state.basis !== current.basis || assetRef.current !== current) return false;
+    const next = { ...state, draft: current.draft };
+    assetRef.current = next;
+    if (mounted.current) setAsset(next);
+    return true;
+  }, [endpoint]);
+  /** Retry unsaved changes after freeing space without recreating a saved copy. */
+  const recache = useCallback(() => {
+    const current = historyRef.current;
+    if (current && stableStringify(current.present) !== saved.current) cache(current);
+  }, [cache]);
+  /**
+   * Adopt a new clip filename (basis) after an export is saved back to the clip, keeping the current
+   * draft, undo history, and revision intact without forcing a full editor reload.
+   */
+  const adoptBasis = useCallback(
+    (newBasis: string, appliedRevision?: number | null) => {
+      const current = assetRef.current;
+      if (!current) return;
+      const next: EditorState = {
+        ...current,
+        basis: newBasis,
+        appliedRevision:
+          typeof appliedRevision === "number" ? appliedRevision : revision.current,
+      };
+      assetRef.current = next;
+      if (mounted.current) {
+        setAsset(next);
+        // Clear any transient basis-mismatch error that raced with the clip filename flip.
+        if (!conflictRef.current) setError(null);
+      }
+      if (historyRef.current) cache(historyRef.current);
+    },
+    [cache],
+  );
+  /**
+   * Prepare the clip's editing copy again from the original video and start
+   * a fresh draft. The server keeps the replaced draft as a backup; the
+   * caller explains that before calling this.
+   */
+  const rebuild = async () => {
+    rebuildingRef.current = true;
+    try {
+      if (inFlight.current) await inFlight.current.catch(() => {});
+      await editorRequest(`${endpoint}/rebuild`, "POST", { revision: revision.current });
+      conflictRef.current = false;
+      removeDraft(cacheKey);
+      historyRef.current = null;
+      assetRef.current = null;
+      saved.current = "";
+      originalKey.current = "";
+      if (mounted.current) {
+        setHistory(null);
+        setAsset(null);
+        setError(null);
+        setStorageError(false);
+        setStatus("Preparing preview…");
+        setGeneration((value) => value + 1);
+      }
+    } catch (e) {
+      rebuildingRef.current = false;
+      throw e;
+    }
+  };
+  const presentKey = history ? stableStringify(history.present) : "";
+  const isDraftSaved = presentKey !== "" && presentKey === saved.current && !conflictRef.current;
+  const hasUnappliedEdits =
+    !!asset &&
+    !!history &&
+    (asset.appliedRevision != null
+      ? !isDraftSaved || savedRevision !== asset.appliedRevision
+      : !isDraftSaved || presentKey !== originalKey.current);
   return {
     asset,
     document: history?.present ?? null,
@@ -298,8 +432,14 @@ export function useEditor(endpoint: string) {
     canRedo: !!history?.future.length,
     save,
     reload,
+    refreshAsset,
+    recache,
+    adoptBasis,
+    rebuild,
     status,
     error,
     storageError,
+    savedRevision,
+    hasUnappliedEdits,
   };
 }

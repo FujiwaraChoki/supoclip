@@ -5,11 +5,10 @@ Worker tasks - background jobs processed by arq workers.
 import logging
 from typing import Dict, Any, Optional
 import json
-from arq import Retry, cron
+from arq import Retry
 from arq.worker import func
-from .media_cleanup import cleanup_media, sweep_orphaned_media
-from .media_replication import check_media_storage, replicate_pending_media
 from ..repositories.task_run_guard import TaskRunBusy
+from ..youtube_proxy_trial import run_trial_job
 
 from ..errors import UserInputError
 from ..observability import configure_logging, set_trace_id, set_user_id
@@ -60,12 +59,75 @@ async def process_video_task(
     set_user_id(user_id)
     logger.info(f"Worker processing task {task_id}")
 
+    from ..font_registry import fetch_user_font
+    from ..utils.async_helpers import run_in_thread
+    from .video_admission import (
+        UPLOAD_LOST_MESSAGE,
+        UPLOAD_WAIT_MESSAGE,
+        admit_video_job,
+        hold_for_upload,
+        release_video_slot,
+        wake_next_video_jobs,
+    )
+
+    job_args = (
+        task_id,
+        url,
+        source_type,
+        user_id,
+        font_family,
+        font_size,
+        font_color,
+        caption_template,
+        processing_mode,
+        output_format,
+        add_subtitles,
+        cleanup_settings,
+        clip_length,
+    )
+
     # Create progress tracker
     progress = ProgressTracker(ctx["redis"], task_id)
 
     async with AsyncSessionLocal() as db:
+        from ..repositories.task_repository import TaskRepository
+
         await load_runtime_settings_cache(db)
+        task_record = await TaskRepository.get_task_by_id(db, task_id)
+        task_team_id = task_record.get("team_id") if task_record else None
+        decision = await admit_video_job(
+            ctx, db, task_id=task_id, user_id=user_id, job_args=job_args, url=url
+        )
+        if decision != "run":
+            logger.info("Video task %s admission=%s", task_id, decision)
+            return {"task_id": task_id, "admission": decision}
+
+        # An upload this machine cannot read yet goes back on the queue.
+        decision = await hold_for_upload(
+            ctx,
+            db,
+            task_id=task_id,
+            user_id=user_id,
+            url=url,
+            job_args=job_args,
+            team_id=task_team_id,
+        )
+        if decision != "run":
+            if decision == "failed":
+                await progress.error(UPLOAD_LOST_MESSAGE)
+            else:
+                await progress.update(0, UPLOAD_WAIT_MESSAGE, "queued")
+            return {"task_id": task_id, "admission": decision}
+
+        # Admission only read. Close that transaction before the render writes.
+        await db.commit()
         task_service = TaskService(db)
+        if font_family:
+            try:
+                # A font the user uploaded lives on the API's disk and in object storage.
+                await run_in_thread(fetch_user_font, font_family, user_id)
+            except Exception:
+                logger.warning("Could not fetch font for task %s; captions use the default", task_id, exc_info=True)
 
         try:
             # Progress callback
@@ -85,7 +147,8 @@ async def process_video_task(
                 await progress.clip_ready(clip_index, total_clips, clip_data)
 
             # Process the video
-            result = await task_service.process_task(
+            result = await run_trial_job(
+                task_service.process_task, ctx["redis"], task_id, source_type,
                 task_id=task_id,
                 url=url,
                 source_type=source_type,
@@ -138,6 +201,17 @@ async def process_video_task(
                 logger.exception("Failed to persist dead-letter payload")
             # Error will be caught by arq and task status will be updated
             raise
+        finally:
+            # The slot is held only while this process is actually rendering.
+            await release_video_slot(ctx["redis"], user_id, task_id, team_id=task_team_id)
+            # Hand it to the workspace's next task now instead of after its deferral.
+            try:
+                async with AsyncSessionLocal() as wake_db:
+                    await wake_next_video_jobs(
+                        wake_db, ctx["redis"], user_id, team_id=task_team_id
+                    )
+            except Exception:
+                logger.exception("Could not wake the next video task after task %s", task_id)
 
 
 async def _social_service(db):
@@ -192,6 +266,63 @@ async def dispatch_scheduled_social_posts(ctx: Dict[str, Any]) -> Dict[str, Any]
     }
 
 
+UNLOCKS_PER_RUN = 50
+
+
+async def advance_live_sessions(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Cron: add the next part to every continuous live session that is due (live_sessions.py)."""
+    from ..live_sessions import advance_live_sessions as advance
+
+    return await advance()
+
+
+async def unlock_paid_previews(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Cron: unlock free previews whose owner asked to before checkout, once the plan is active.
+
+    The page that came back from checkout usually does this first; this covers a closed tab, an
+    App Store purchase finishing in the background, and a webhook that landed late.
+    """
+    from sqlalchemy import text
+
+    from ..api.routes.tasks import unlock_requested_preview
+    from ..database import AsyncSessionLocal
+    from ..services.billing_service import grants_paid_access
+
+    async with AsyncSessionLocal() as db:
+        pending = (
+            await db.execute(
+                text(
+                    """
+                    SELECT t.id, u.plan, u.subscription_status, u.subscription_provider
+                    FROM tasks t JOIN users u ON u.id = t.user_id
+                    WHERE t.preview IS NOT NULL
+                      AND t.preview ? 'unlock_requested_at'
+                      AND NOT t.preview ? 'unlocked_at'
+                      AND t.status = 'completed'
+                      AND (t.preview->>'unlock_requested_at')::timestamptz > NOW() - INTERVAL '14 days'
+                    ORDER BY (t.preview->>'unlock_requested_at')::timestamptz ASC
+                    """
+                )
+            )
+        ).fetchall()
+        await db.commit()
+    # Most people who ask never pay. Only owners with a plan are tried, oldest first, so a buyer is never
+    # stuck behind a page of requests that will never unlock.
+    rows = [
+        row for row in pending
+        if grants_paid_access(row.plan, row.subscription_status, row.subscription_provider)
+    ][:UNLOCKS_PER_RUN]
+    unlocked = 0
+    for row in rows:
+        async with AsyncSessionLocal() as db:
+            try:
+                if await unlock_requested_preview(db, str(row.id)):
+                    unlocked += 1
+            except Exception:  # noqa: BLE001 - one preview must not stop the others
+                logger.exception("Could not unlock preview %s", row.id)
+    return {"pending": len(pending), "checked": len(rows), "unlocked": unlocked}
+
+
 async def refresh_social_metrics(ctx: Dict[str, Any]) -> Dict[str, Any]:
     """Cron: pull fresh audience metrics for recently published posts."""
     from ..database import AsyncSessionLocal
@@ -204,19 +335,118 @@ async def refresh_social_metrics(ctx: Dict[str, Any]) -> Dict[str, Any]:
     return {"refreshed": refreshed, "purged_oauth_states": purged}
 
 
-from ..services.editor_service import prepare_editor, export_editor, combine_editor
+async def enforce_youtube_data_retention(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Cron: refresh stored YouTube API data or delete it (docs/youtube-data-retention.md)."""
+    from ..database import AsyncSessionLocal
+    from ..services.youtube_data_retention import run_youtube_data_retention
+
+    async with AsyncSessionLocal() as db:
+        return await run_youtube_data_retention(db, social=await _social_service(db))
+
+
+SCRATCH_SWEEP_SECONDS = 10 * 60
+ORPHAN_SWEEP_EVERY = 36  # passes, about six hours
+
+
+async def check_media_volume(redis) -> None:
+    """Refuse to render into a disk the API cannot read.
+
+    With local storage, finished clips are files the API serves from its own
+    disk. That only works when this worker mounts the same volume. A worker
+    on another machine needs MEDIA_STORAGE=s3.
+    """
+    from ..config import get_config
+    from ..local_volume import API_VOLUME_KEY, volume_id
+
+    config = get_config()
+    if config.media_storage == "s3":
+        return
+    api_volume = await redis.get(API_VOLUME_KEY)
+    if isinstance(api_volume, bytes):
+        api_volume = api_volume.decode()
+    if api_volume and api_volume != volume_id(config.temp_dir):
+        raise RuntimeError(
+            "This worker does not share the API's media volume (TEMP_DIR). "
+            "Mount the same volume, or set MEDIA_STORAGE=s3 on the API and every worker "
+            "so they exchange media through object storage."
+        )
+
+
+async def _maintain_scratch_forever() -> None:
+    """Each machine cleans its own disk; the scheduler only sees the one it runs on."""
+    import asyncio
+    import random
+
+    from .media_cleanup import maintain_local_scratch
+
+    passes = 0
+    # Workers started together should not all sweep in the same second.
+    await asyncio.sleep(random.uniform(30, 120))
+    while True:
+        try:
+            await maintain_local_scratch(orphans=passes % ORPHAN_SWEEP_EVERY == 0)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Local scratch cleanup failed; it runs again next pass")
+        passes += 1
+        await asyncio.sleep(SCRATCH_SWEEP_SECONDS)
+
+
+async def on_worker_startup(ctx: Dict[str, Any]) -> None:
+    import asyncio
+
+    from .redis_settings import use_socket_options
+
+    await use_socket_options(ctx["redis"])
+    await check_media_volume(ctx["redis"])
+    hold = overflow.overflow_after_seconds()
+    if hold:
+        overflow.take_only_overflow(ctx["redis"], DEFAULT_QUEUE_NAME, hold)
+        logger.info("Overflow worker: takes video jobs once they have waited %s s", hold)
+    ctx["scratch_maintenance"] = asyncio.create_task(_maintain_scratch_forever())
+
+
+async def on_worker_shutdown(ctx: Dict[str, Any]) -> None:
+    import asyncio
+
+    maintenance = ctx.get("scratch_maintenance")
+    if maintenance is not None:
+        maintenance.cancel()
+        try:
+            await maintenance
+        except asyncio.CancelledError:
+            pass
+
+
+from ..services.editor_service import prepare_editor, export_editor, apply_editor_export, combine_editor
+from ..services.editor_fx_analysis import ANALYSIS_JOB_TIMEOUT_SECONDS, editor_fx_analysis
+from ..services.fx_clip_jobs import FX_CLIP_JOB_TIMEOUT_SECONDS, fx_clip_job
 from ..services.clip_export_service import (
     CLIP_EXPORT_JOB_TIMEOUT_SECONDS,
     export_clip_preset,
 )
 from ..services.social_service import PUBLISH_JOB_TIMEOUT_SECONDS
+from . import arq_resilience, host_jobs, overflow
+from .job_queue import DEFAULT_QUEUE_NAME
+from .queue_delay import on_video_job_start
+
+# A Redis blip while claiming a job must not end the worker (arq_resilience.py).
+arq_resilience.install()
+
+
+async def on_video_job_begin(ctx) -> None:
+    await on_video_job_start(ctx)
+    # Lets the render autoscaler see that this machine is busy (host_jobs.py).
+    await host_jobs.record_job_start(ctx)
+
 
 # Worker configuration for arq
 class WorkerSettings:
     """Configuration for arq worker."""
 
     from ..config import Config
-    from arq.connections import RedisSettings
+    from .redis_settings import arq_redis_settings
 
     config = Config()
 
@@ -225,7 +455,13 @@ class WorkerSettings:
         process_video_task,
         prepare_editor,
         export_editor,
+        apply_editor_export,
         combine_editor,
+        # Studio face track and person matte (dynamic edits). Idempotent per media version, so a retry is safe.
+        func(editor_fx_analysis, timeout=ANALYSIS_JOB_TIMEOUT_SECONDS, max_tries=2),
+        # Clip edits that re-render dynamic-edits clips (settings, captions, trim, split, merge; §13.0). One try:
+        # a retry would render the edit twice. The job keeps its own max(1800, 120 x clips) budget inside this cap.
+        func(fx_clip_job, timeout=FX_CLIP_JOB_TIMEOUT_SECONDS, max_tries=1),
         # One try: a lost running export is failed by the heartbeat sweep, and a
         # retry would start a second encode for the same row.
         func(
@@ -241,23 +477,19 @@ class WorkerSettings:
     health_check_interval = 30
 
     # Redis settings from environment
-    redis_settings = RedisSettings(
-        host=config.redis_host, port=config.redis_port, password=config.redis_password, database=0
-    )
+    redis_settings = arq_redis_settings(config)
 
     # Retry settings
     max_tries = 3  # Retry failed jobs up to 3 times
     job_timeout = 10800  # 3 hour timeout for video processing
 
-    # Worker pool settings
+    # Worker pool settings. Cron jobs live on CronWorkerSettings so they never
+    # take one of these slots or pile up behind a long render.
     max_jobs = 4  # Process up to 4 jobs simultaneously
-    cron_jobs = [
-        cron(check_media_storage, second=20, run_at_startup=True, timeout=120),
-        cron(replicate_pending_media, second=40, run_at_startup=True, timeout=1800),
-        cron(cleanup_media, minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}, run_at_startup=True),
-        cron(sweep_orphaned_media, hour={0, 6, 12, 18}, minute=15),
-        # Every minute: promote due scheduled posts and poll async publishes.
-        cron(dispatch_scheduled_social_posts, second=0, timeout=300),
-        # Hourly: pull audience metrics back for the performance loop.
-        cron(refresh_social_metrics, minute=7, second=0, timeout=1800),
-    ]
+    cron_jobs = []
+
+    on_job_start = on_video_job_begin
+    on_job_end = host_jobs.record_job_end
+
+    on_startup = on_worker_startup
+    on_shutdown = on_worker_shutdown

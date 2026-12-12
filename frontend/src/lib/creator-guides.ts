@@ -1,15 +1,14 @@
+import type { Locale } from "@/i18n/config";
 import type { BlogPost } from "@/lib/blog-posts";
+import {
+  GUIDE_LOCALES,
+  getLocalizedCreatorGuideContent,
+  isLocalizedGuideSlug,
+  resolveContentLocale,
+  type GuideSection,
+} from "@/lib/localized-guides";
 
-export interface GuideSection {
-  id: string;
-  heading: string;
-  paragraphs: string[];
-  steps?: string[];
-  bullets?: string[];
-  table?: { caption: string; headers: string[]; rows: string[][] };
-  links?: Array<{ href: string; label: string }>;
-  example?: "editor";
-}
+export type { GuideSection };
 
 export interface CreatorGuide {
   post: BlogPost;
@@ -21,7 +20,14 @@ export interface CreatorGuide {
 }
 
 const publishedAt = "2026-10-26";
-const post = (slug: string, title: string, description: string, keywords: string[], readingTime: string): BlogPost => ({
+const post = (
+  slug: string,
+  title: string,
+  description: string,
+  keywords: string[],
+  readingTime: string,
+  languages: readonly Locale[] = isLocalizedGuideSlug(slug) ? GUIDE_LOCALES : ["en"],
+): BlogPost => ({
   slug, title, description, keywords, readingTime,
   summary: description,
   eyebrow: "Creator workflow",
@@ -29,10 +35,10 @@ const post = (slug: string, title: string, description: string, keywords: string
   publishedAt,
   updatedAt: publishedAt,
   author: "SupoClip Team",
-  language: "en",
+  languages,
 });
 
-/** English editorial guides. Explicit language keeps untranslated copy and schema honest. */
+/** Editorial creator guides. Explicit `languages` keeps translated locales and English fallbacks honest. */
 export const creatorGuides: CreatorGuide[] = [
   {
     post: {
@@ -123,7 +129,7 @@ export const creatorGuides: CreatorGuide[] = [
     sections: [
       {
         id: "import", heading: "1. Import a finished broadcast",
-        paragraphs: ["Wait for the stream to finish and use a Twitch VOD or clip link, or upload your own recording. SupoClip accepts those sources; it does not clip an ongoing live stream. Retain an original copy of recordings you plan to reuse.", "If a VOD is unavailable, restricted, or cannot be downloaded, use a local recording you have permission to edit. Start with a manageable recording rather than sending your entire archive in one attempt. Check the upload and duration limits shown by the app for your deployment."],
+        paragraphs: ["Use a Twitch VOD or clip link, or upload your own recording. On Creator and Team you can also paste your channel while you're still live and clip the newest part of the stream. Retain an original copy of recordings you plan to reuse.", "If a VOD is unavailable, restricted, or cannot be downloaded, use a local recording you have permission to edit. Start with a manageable recording rather than sending your entire archive in one attempt. Check the upload and duration limits shown by the app for your deployment."],
       },
       {
         id: "moments", heading: "2. Separate spoken highlights from silent action",
@@ -134,7 +140,7 @@ export const creatorGuides: CreatorGuide[] = [
           ["Silent gameplay", "The actual play in the source footage", "Select manually; speech analysis may miss it"],
           ["Chat response", "The question plus a clear answer", "Preserve context without exposing private information"],
         ] },
-        links: [{ href: "/blog/find-best-moments-in-video", label: "Check whether a highlight stands on its own" }],
+        links: [{ href: "/blog/find-best-moments-in-video", label: "Check whether a highlight stands on its own" }, { href: "/blog/how-to-clip-gta-6", label: "Clipping GTA 6 streams? Follow the full workflow" }],
       },
       {
         id: "frame", heading: "3. Keep the important action inside the vertical frame",
@@ -152,7 +158,7 @@ export const creatorGuides: CreatorGuide[] = [
       },
     ],
     faqs: [
-      { question: "Can SupoClip clip my Twitch stream while I am live?", answer: "No. Use a VOD or clip after the broadcast ends, or upload your recording. The workflow described here is for recorded video." },
+      { question: "Can SupoClip clip my Twitch stream while I am live?", answer: "Yes, on Creator and Team. Paste your channel link while you're live and clip the last 15 minutes to 2 hours, or keep clipping: a new batch every 30 minutes until the stream ends. On other plans, use a VOD or clip after the broadcast ends." },
       { question: "Will AI detect every gaming highlight?", answer: "No. SupoClip uses the transcript to select moments, so important silent gameplay can be missed. Review visual events manually and inspect the final crop." },
       { question: "Does this post clips directly to TikTok?", answer: "This guide uses downloaded TikTok exports. Do not assume direct TikTok publishing is available; check the connected platforms and access shown in your account." },
     ],
@@ -311,7 +317,7 @@ export const creatorGuides: CreatorGuide[] = [
       },
       {
         id: "supoclip", heading: "SupoClip: a clipping workflow with an interface",
-        paragraphs: ["SupoClip accepts supported source links and uploaded video, proposes segments from speech, and gives you an editor for cuts, captions, framing, and exports. You can use the paid hosted service or run the application yourself under AGPL-3.0. The public demo shows actual generated clips with linked source moments.", "Self-hosting means operating the application, worker, database, media storage, and your chosen transcription and model providers. A local Whisper and Ollama configuration is available; using external providers changes where data is processed and what usage costs you incur. Choose the hosted service if your main goal is publishing rather than maintaining that stack."],
+        paragraphs: ["SupoClip accepts supported source links and uploaded video, proposes segments from speech, and gives you an editor for cuts, captions, framing, and exports. You can use the paid hosted service, or self-host for noncommercial use or as an individual creator posting to your own monetized channels. Other commercial use of the self-hosted software, such as by companies, agencies, or for client work, requires prior written permission from Yves Computer Company LLC. The public demo shows actual generated clips with linked source moments.", "Self-hosting means operating the application, worker, database, media storage, and your chosen transcription and model providers. A local Whisper and Ollama configuration is available; using external providers changes where data is processed and what usage costs you incur. Choose the hosted service if your main goal is publishing rather than maintaining that stack."],
         links: [{ href: "/demo", label: "Inspect real SupoClip output" }, { href: "/blog/self-host-supoclip-docker", label: "Read the setup requirements" }],
       },
       {
@@ -336,6 +342,31 @@ export const creatorGuides: CreatorGuide[] = [
   },
 ];
 
-export function getCreatorGuide(slug: string) {
-  return creatorGuides.find((guide) => guide.post.slug === slug);
+export function getCreatorGuide(slug: string, locale?: string): CreatorGuide | undefined {
+  const base = creatorGuides.find((guide) => guide.post.slug === slug);
+  if (!base) return undefined;
+  const resolved = resolveContentLocale(base.post.languages, locale);
+  if (resolved === "en") return base;
+  const localized = getLocalizedCreatorGuideContent(slug, resolved);
+  if (!localized) return base;
+  return {
+    ...base,
+    post: {
+      ...base.post,
+      title: localized.post.title,
+      description: localized.post.description,
+      eyebrow: localized.post.eyebrow,
+      category: localized.post.category,
+      readingTime: localized.post.readingTime,
+      summary: localized.post.summary,
+      keywords: localized.post.keywords ?? base.post.keywords,
+      image: base.post.image
+        ? { ...base.post.image, alt: localized.post.imageAlt ?? base.post.image.alt }
+        : undefined,
+    },
+    intro: localized.intro,
+    sections: localized.sections,
+    faqs: localized.faqs,
+    cta: localized.cta,
+  };
 }

@@ -20,6 +20,7 @@ from urllib.parse import quote, urljoin, urlsplit
 import requests
 
 from .config import get_config
+from .download_progress import DownloadRecovery, report_download_recovery
 
 logger = logging.getLogger(__name__)
 ADAPTERS = {"kv_file", "url_objects", "signed_url", "kv_media", "private_s3"}
@@ -307,8 +308,22 @@ def _run(actor, video_id, temp_dir, quality, token, run_timeout, charge_cap):
     provider = _providers()[actor]
     run_timeout = min(run_timeout, int(provider.get("run_timeout_seconds", run_timeout)))
     adapter = provider["adapter"]
-    maximum_minutes = min(720, math.ceil(max(config.max_video_duration,
-        config.pro_youtube_max_video_duration, config.scale_youtube_max_video_duration) / 60))
+    maximum_minutes = (
+        720
+        if not config.monetization_enabled
+        else min(
+            720,
+            math.ceil(
+                max(
+                    config.max_video_duration,
+                    config.pro_youtube_max_video_duration,
+                    config.scale_youtube_max_video_duration,
+                    config.team_youtube_max_video_duration,
+                )
+                / 60
+            ),
+        )
+    )
     expected_duration = None
     if adapter in {"signed_url", "private_s3"}:
         # Establish duration using the configured metadata provider before spending.
@@ -481,6 +496,8 @@ def download_budget_apify(video_id: str, temp_dir: Path, quality: str, token: st
         cap = min(providers[candidate]["max_charge_usd"], provider_cap, budget)
         if cap < .001:
             raise BudgetApifyError("YouTube download exhausted its spending allowance.")
+        if index:
+            report_download_recovery(DownloadRecovery.ANOTHER_BACKUP)
         try:
             return _run(candidate, video_id, temp_dir, quality, token, timeout, cap)
         except BudgetApifyError as exc:

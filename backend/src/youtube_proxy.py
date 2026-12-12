@@ -11,17 +11,29 @@ from __future__ import annotations
 import logging
 import math
 import re
+import secrets
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urljoin, urlsplit
 
 from .config import get_config
+from .download_progress import DownloadRecovery, report_download_recovery
+from .media.source_limits import contain_raw_aac
+from .youtube_proxy_trial import (
+    exception_chain as _exception_chain,
+    is_proxy_account_error,
+    trial_config,
+    trial_log,
+    trial_retry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +52,73 @@ class YouTubeDownloadError(RuntimeError):
     """A YouTube download attempt failed."""
 
 
+class YouTubeGeoRestrictedError(YouTubeDownloadError):
+    """The source has region restrictions and download recovery did not succeed."""
+
+    def __init__(self):
+        super().__init__(
+            "This YouTube video has regional restrictions, and we could not download it. "
+            "Upload the video file or choose a different source."
+        )
+
+
+class YouTubeAgeRestrictedError(YouTubeDownloadError):
+    """YouTube only plays the source to signed-in adults, which no provider can do."""
+
+    def __init__(self):
+        super().__init__(
+            "This YouTube video is age-restricted, and we can't download it. "
+            "Download the video yourself and upload the file instead."
+        )
+
+
+def is_geo_restricted_error(exc: BaseException) -> bool:
+    from yt_dlp.utils import GeoRestrictedError
+
+    for error in _exception_chain(exc):
+        if isinstance(error, (GeoRestrictedError, YouTubeGeoRestrictedError)):
+            return True
+        message = str(error).lower()
+        if any(marker in message for marker in (
+            "not made this video available in your country",
+            "not available in your country",
+            "not available from your location",
+            "this youtube video has regional restrictions",
+        )):
+            return True
+    return False
+
+
+def is_age_restricted_error(exc: BaseException) -> bool:
+    for error in _exception_chain(exc):
+        if isinstance(error, YouTubeAgeRestrictedError):
+            return True
+        message = str(error).lower()
+        if "confirm your age" in message or "age-restricted" in message:
+            return True
+    return False
+
+
+def _allowed_geo_countries(exc: BaseException) -> list[str]:
+    """Use structured extractor evidence, never guess from a generic 403."""
+    from yt_dlp.utils import GeoRestrictedError, ISO3166Utils
+
+    countries = set()
+    for error in _exception_chain(exc):
+        if not isinstance(error, GeoRestrictedError):
+            continue
+        values = error.countries
+        if not isinstance(values, (list, tuple, set)):
+            continue
+        for value in values:
+            if isinstance(value, str) and re.fullmatch(r"[A-Za-z]{2}", value):
+                if ISO3166Utils.short2full(value.upper()):
+                    countries.add(value.lower())
+    # Prefer widely available proxy exits when the source explicitly permits them.
+    preferred = [country for country in ("us", "ca", "gb") if country in countries]
+    return preferred + sorted(countries.difference(preferred))
+
+
 class DownloadBudgetExceeded(YouTubeDownloadError):
     """The per-job byte limit was crossed."""
 
@@ -56,8 +135,23 @@ class AudioDownloadForbidden(YouTubeDownloadError):
     """Direct audio was forbidden and the HLS audio retry did not produce a file."""
 
 
+_SECTION_IDLE_SECONDS = 60
+
+
+@dataclass
+class _SectionTransferClock:
+    # Socket options are copied for each audio/video format. Both clients and
+    # yt-dlp's progress hook must observe the same deadline.
+    deadline: float
+    hard_deadline: float
+
+    def on_new_bytes(self) -> None:
+        self.deadline = min(self.hard_deadline, time.monotonic() + _SECTION_IDLE_SECONDS)
+
+
 def _check_deadline(options: dict) -> float:
-    deadline = options.get("_youtube_deadline")
+    section_clock = options.get("_youtube_section_clock")
+    deadline = section_clock.deadline if section_clock else options.get("_youtube_deadline")
     remaining = deadline - time.monotonic() if deadline is not None else 20.0
     if remaining <= 0:
         raise DownloadDeadlineExceeded("Residential proxy download attempt timed out")
@@ -90,35 +184,67 @@ def _proxy_client(options: dict):
 class ByteBudget:
     """Shared byte counter for one job (audio, sections, and fallbacks)."""
 
-    def __init__(self, limit: int):
+    def __init__(self, limit: int, *, job: Optional["ByteBudget"] = None):
+        self._job = job
         self.limit = max(0, int(limit))
         self.total = 0
-        self._lock = threading.Lock()
+        self._lock = job._lock if job else threading.Lock()
+        self.format_lock = job.format_lock if job else threading.Lock()
+        # Recovery belongs to this job, never to the process-wide configuration.
+        self._proxy_routes: dict[tuple[Optional[str], str], tuple[str, str]] = (
+            job._proxy_routes if job else {}
+        )
+
+    def transfer(self) -> "ByteBudget":
+        """Isolate progress deltas for one downloader while enforcing the job limit."""
+        return ByteBudget(self.limit, job=self._job or self)
 
     def add(self, nbytes: int) -> None:
         if nbytes <= 0:
             return
         with self._lock:
             self.total += int(nbytes)
-            if self.limit and self.total > self.limit:
+            if self._job is not None:
+                self._job.total += int(nbytes)
+            total = (self._job or self).total
+            if self.limit and total > self.limit:
                 raise DownloadBudgetExceeded(
                     f"YouTube download exceeded the {self.limit} byte job limit "
-                    f"({self.total} bytes)"
+                    f"({total} bytes)"
                 )
 
     def snapshot(self) -> int:
         with self._lock:
             return self.total
 
+    def proxy_route(self, task_id: Optional[str], video_id: str) -> Optional[tuple[str, str]]:
+        with self._lock:
+            return self._proxy_routes.get((task_id, video_id))
+
+    def remember_proxy_route(self, task_id: Optional[str], video_id: str,
+                             country: str, session: str) -> None:
+        with self._lock:
+            self._proxy_routes[(task_id, video_id)] = (country, session)
+
+    def rotate_proxy_session(self, task_id: Optional[str], video_id: str,
+                             country: str, session: str, previous: str) -> str:
+        with self._lock:
+            route = self._proxy_routes.get((task_id, video_id))
+            if route and route[1] != previous:
+                return route[1]
+            kept_country = route[0] if route is not None else country
+            self._proxy_routes[(task_id, video_id)] = (kept_country, session)
+            return session
+
 
 def proxy_configured(config=None) -> bool:
-    runtime = config or get_config()
+    runtime = trial_config(config or get_config())
     return bool((getattr(runtime, "youtube_proxy_url", "") or "").strip())
 
 
 def capped_height(value: int | None = None, config=None) -> int:
     """Never request above 1080p. Lower env values are honored."""
-    runtime = config or get_config()
+    runtime = trial_config(config or get_config())
     raw = runtime.youtube_max_height if value is None else value
     try:
         height = int(raw)
@@ -213,6 +339,7 @@ def is_forbidden_media_error(exc: BaseException) -> bool:
     return False
 
 
+@trial_log
 def log_youtube_attempt(
     *,
     provider: str,
@@ -253,17 +380,22 @@ def log_youtube_attempt(
     logger.info(message, *args, extra=extra)
 
 
-def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = None, config=None) -> dict[str, Any]:
+def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = None, config=None,
+                      *, session_id: Optional[str] = None,
+                      country: Optional[str] = None, allow_direct: bool = False) -> dict[str, Any]:
     """yt-dlp params that send metadata and media through the proxy.
 
     Player clients are left at yt-dlp defaults. PO tokens are requested only
-    when a bgutil HTTP provider URL is configured.
+    when a bgutil HTTP provider URL is configured. ``allow_direct`` leaves the
+    proxy out when none is configured (a part of a live stream on a self-hosted
+    server); otherwise an empty ``YOUTUBE_PROXY_URL`` is an error as before.
     """
-    runtime = config or get_config()
-    session = sticky_session_id(task_id, video_id)
-    country = normalize_country(getattr(runtime, "youtube_proxy_country", ""))
+    runtime = trial_config(config or get_config())
+    session = session_id or sticky_session_id(task_id, video_id)
+    country = normalize_country(
+        getattr(runtime, "youtube_proxy_country", "") if country is None else country
+    )
     params: dict[str, Any] = {
-        "proxy": render_proxy_url(runtime.youtube_proxy_url, session, country),
         # yt-dlp treats 0.0.0.0 as "force IPv4" (the -4 flag).
         "source_address": "0.0.0.0",
         "socket_timeout": 30,
@@ -282,6 +414,8 @@ def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = N
             "Accept-Language": "en-US,en;q=0.9",
         },
     }
+    if (getattr(runtime, "youtube_proxy_url", "") or "").strip() or not allow_direct:
+        params["proxy"] = render_proxy_url(runtime.youtube_proxy_url, session, country)
     pot_url = (getattr(runtime, "youtube_pot_provider_url", "") or "").strip()
     if pot_url:
         params["extractor_args"] = {
@@ -294,16 +428,21 @@ def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = N
     return params
 
 
-def _progress_hook(budget: ByteBudget, seen: dict[str, int]) -> Callable[[dict], None]:
-    def hook(status: dict) -> None:
+def _progress_hook(budget: ByteBudget, seen: dict[str, int]) -> Callable[[dict], bool]:
+    def hook(status: dict) -> bool:
         if status.get("status") not in {"downloading", "finished"}:
-            return
+            return False
         filename = str(status.get("filename") or status.get("tmpfilename") or "")
-        downloaded = int(status.get("downloaded_bytes") or status.get("total_bytes") or 0)
+        downloaded = status.get("downloaded_bytes")
+        if downloaded is None and status["status"] == "finished":
+            downloaded = status.get("total_bytes")
+        downloaded = int(downloaded or 0)
         previous = seen.get(filename, 0)
         if downloaded > previous:
-            budget.add(downloaded - previous)
             seen[filename] = downloaded
+            budget.add(downloaded - previous)
+            return True
+        return False
 
     return hook
 
@@ -314,22 +453,160 @@ def download_options(
     budget: ByteBudget,
     *,
     seen: Optional[dict[str, int]] = None,
+    session_id: Optional[str] = None,
+    country: Optional[str] = None,
+    allow_direct: bool = False,
 ) -> dict[str, Any]:
     """Options for a native yt-dlp download. Never sets ``download_ranges``."""
-    options = base_proxy_params(task_id, video_id)
+    options = base_proxy_params(
+        task_id, video_id, session_id=session_id, country=country, allow_direct=allow_direct,
+    )
     options["_youtube_deadline"] = time.monotonic() + max(
         30, getattr(get_config(), "youtube_proxy_timeout_seconds", 300)
     )
-    count_bytes = _progress_hook(budget, seen if seen is not None else {})
+    observed = seen if seen is not None else {}
+    count_bytes = _progress_hook(budget, observed)
+    options["_youtube_count_bytes"] = count_bytes
+    options["_youtube_seen_bytes"] = observed
 
     def bounded_progress(status):
+        received = count_bytes(status)
         _check_deadline(options)
-        count_bytes(status)
+        section_clock = options.get("_youtube_section_clock")
+        if received and section_clock:
+            section_clock.on_new_bytes()
 
     options["progress_hooks"] = [bounded_progress]
     # Guard: section cuts must not be delegated to ffmpeg's protocol handler.
     options.pop("download_ranges", None)
     return options
+
+
+def is_bot_check_error(exc: BaseException) -> bool:
+    """True when YouTube flags the current residential exit IP with a bot check."""
+    for error in _exception_chain(exc):
+        if isinstance(error, (DownloadBudgetExceeded, PartialDownloadUnavailable)):
+            return False
+        message = str(error).lower()
+        if "sign in to confirm" in message and "not a bot" in message:
+            return True
+    return False
+
+
+def is_transient_proxy_error(exc: BaseException) -> bool:
+    """Only transport failures merit a new residential session, never bad media."""
+    if is_proxy_account_error(exc):
+        return False
+    transient = False
+    for error in _exception_chain(exc):
+        if isinstance(error, (DownloadBudgetExceeded, PartialDownloadUnavailable)):
+            return False
+        if isinstance(error, (DownloadDeadlineExceeded, TimeoutError, ConnectionError)):
+            transient = True
+        message = str(error).lower()
+        if any(marker in message for marker in (
+            "unable to connect to proxy", "tunnel connection failed", "no_host_connection",
+            "no_ray", "timed out", "connection reset", "connection aborted",
+            "remote end closed", "http error 502", "http error 503", "http error 504",
+        )):
+            transient = True
+        # yt-dlp's IncompleteRead is often wrapped in a DownloadError. A peer
+        # closing a response early is recoverable just like a connection reset.
+        if re.search(r"\b\d+ bytes read, \d+ more expected\b", message):
+            transient = True
+    return transient
+
+
+@trial_retry
+def _with_proxy_retry(operation: Callable, *, task_id: Optional[str], video_id: str,
+                      budget: ByteBudget, cleanup: Callable[[], None],
+                      deadline: Optional[float] = None, allow_direct: bool = False):
+    """Bounded retries for region, bot-check exit IP, and transport failures.
+
+    Each attempt re-extracts metadata, keeping signed URLs and all fragments on
+    that attempt's session. Completed sections outside this operation are kept.
+    """
+    runtime = trial_config(get_config())
+    initial_seconds = max(30, getattr(runtime, "youtube_proxy_timeout_seconds", 300))
+    overall_deadline = time.monotonic() + initial_seconds + 60
+    if deadline is not None:
+        overall_deadline = min(overall_deadline, deadline)
+    route = budget.proxy_route(task_id, video_id)
+    country = route[0] if route else normalize_country(getattr(runtime, "youtube_proxy_country", ""))
+    session = route[1] if route else sticky_session_id(task_id, video_id)
+    geo_retry = False
+    bot_retry = False
+    transport_retry = False
+    retry_deadline = None
+    for attempt in range(4):
+        options = download_options(
+            task_id, video_id, budget,
+            session_id=session, country=country, allow_direct=allow_direct,
+        )
+        options["_youtube_deadline"] = min(
+            overall_deadline, retry_deadline if attempt else time.monotonic() + initial_seconds
+        )
+        options["_youtube_overall_deadline"] = overall_deadline
+        options["_youtube_metadata_ready"] = lambda country=country, session=session: (
+            budget.remember_proxy_route(task_id, video_id, country, session)
+        )
+        try:
+            _check_deadline(options)
+            result = operation(options)
+            budget.remember_proxy_route(task_id, video_id, country, session)
+            return result
+        except Exception as exc:
+            cleanup()
+            if isinstance(exc, DownloadBudgetExceeded):
+                raise
+            is_geo = is_geo_restricted_error(exc)
+            now = time.monotonic()
+            allowed = [value for value in _allowed_geo_countries(exc) if value != country] if is_geo else []
+            can_switch_region = (
+                is_geo and not geo_retry and allowed
+                and "{country}" in (runtime.youtube_proxy_url or "")
+            )
+            can_rotate_bot = (
+                not is_geo and not bot_retry and is_bot_check_error(exc)
+                and "{session}" in (runtime.youtube_proxy_url or "")
+            )
+            if now < overall_deadline and can_switch_region:
+                country = allowed[0]
+                geo_retry = True
+                # Region errors normally happen before transfer. Preserve the
+                # unused initial allowance for downloading from the working exit.
+                retry_deadline = overall_deadline
+                logger.info(
+                    "youtube_proxy_region_retry country=%s video_id=%s task_id=%s",
+                    country, video_id, task_id or "-",
+                )
+            elif now < overall_deadline and can_rotate_bot:
+                bot_retry = True
+                # Bot-check errors happen during metadata extraction on a flagged
+                # residential exit IP; rotate session and preserve download time.
+                retry_deadline = overall_deadline
+                session = budget.rotate_proxy_session(
+                    task_id, video_id, country, secrets.token_hex(12), session
+                )
+                report_download_recovery(DownloadRecovery.CONNECTION)
+                logger.info(
+                    "youtube_proxy_retry attempt=%s video_id=%s task_id=%s error=%s",
+                    attempt + 2, video_id, task_id or "-", public_download_error(exc),
+                )
+                continue
+            elif now < overall_deadline and not is_geo and not transport_retry and is_transient_proxy_error(exc):
+                transport_retry = True
+                retry_deadline = min(overall_deadline, now + 60)
+            else:
+                if is_geo:
+                    raise YouTubeGeoRestrictedError() from exc
+                raise
+            session = secrets.token_hex(12)
+            report_download_recovery(DownloadRecovery.CONNECTION)
+            logger.info(
+                "youtube_proxy_retry attempt=%s video_id=%s task_id=%s error=%s",
+                attempt + 2, video_id, task_id or "-", public_download_error(exc),
+            )
 
 
 def _is_video_format(fmt: dict) -> bool:
@@ -793,6 +1070,26 @@ def parse_hls_fragments(playlist: str, base_url: str, duration: float) -> list[d
     return fragments
 
 
+# A media playlist grows with its source: one signed segment URL (hundreds of
+# bytes up to ~2 KB) every few seconds. Multi-hour sources were seen above
+# 180 bytes per second, so the cap allows 1,000 (a 24 h source: ~86 MB) between
+# a floor that is also used when the duration is unknown and a hard ceiling.
+HLS_PLAYLIST_MIN_BYTES = 4_000_000
+HLS_PLAYLIST_BYTES_PER_SECOND = 1_000
+HLS_PLAYLIST_MAX_BYTES = 96_000_000
+
+
+def hls_playlist_byte_limit(duration: float | None) -> int:
+    try:
+        seconds = float(duration or 0)
+    except (TypeError, ValueError):
+        return HLS_PLAYLIST_MIN_BYTES
+    if not math.isfinite(seconds) or seconds <= 0:
+        return HLS_PLAYLIST_MIN_BYTES
+    scaled = int(seconds * HLS_PLAYLIST_BYTES_PER_SECOND)
+    return min(HLS_PLAYLIST_MAX_BYTES, max(HLS_PLAYLIST_MIN_BYTES, scaled))
+
+
 def expand_hls_format(fmt: dict, options: dict, budget: ByteBudget, duration: float) -> dict:
     if "m3u8" not in (fmt.get("protocol") or "") or _has_media_timing(fmt):
         return fmt
@@ -800,16 +1097,17 @@ def expand_hls_format(fmt: dict, options: dict, budget: ByteBudget, duration: fl
     from yt_dlp.networking import Request
 
     address = _hls_url(fmt["url"], fmt["url"])
+    limit = hls_playlist_byte_limit(duration)
     try:
         with _proxy_client(options) as ydl:
             response = ydl.urlopen(Request(address, headers=fmt.get("http_headers") or {}))
             try:
                 base_url = _hls_url(address, response.url)
-                payload = response.read(4_000_001)
+                payload = response.read(limit + 1)
             finally:
                 response.close()
         budget.add(len(payload))
-        if len(payload) > 4_000_000:
+        if len(payload) > limit:
             raise PartialDownloadUnavailable("HLS playlist exceeds its size limit")
         fragments = parse_hls_fragments(payload.decode("utf-8"), base_url, duration)
     except (DownloadBudgetExceeded, DownloadDeadlineExceeded, PartialDownloadUnavailable):
@@ -942,7 +1240,7 @@ def native_download_format(
         "acodec": fmt.get("acodec"),
         "width": fmt.get("width"),
         "height": fmt.get("height"),
-        "downloader_options": fmt.get("downloader_options"),
+        "downloader_options": fmt.get("downloader_options") or {},
         "fragment_base_url": fmt.get("fragment_base_url"),
         "extra_param_to_segment_url": fmt.get("extra_param_to_segment_url"),
     }
@@ -957,14 +1255,27 @@ def native_download_format(
     # Section metadata would make yt-dlp pick FFmpegFD and bypass the proxy.
     info.pop("section_start", None)
     info.pop("section_end", None)
-    with _proxy_client(params) as ydl:
-        ydl.process_info(info)
+    try:
+        with _proxy_client(params) as ydl:
+            ydl.process_info(info)
+    except Exception as exc:
+        _account_failed_media(
+            options, dest_stem, exc, extensions={"." + info["ext"]},
+            include_incomplete=fragments is None,
+            incomplete_filename=str(dest_stem) + "." + info["ext"],
+        )
+        raise
     return _find_download(dest_stem)
 
 
-def extract_video_info(url: str, options: dict[str, Any]) -> dict:
-    import yt_dlp
+def _metadata_ready(options: dict[str, Any]) -> None:
+    """Keep a proven route even if format selection or media transfer later fails."""
+    callback = options.get("_youtube_metadata_ready")
+    if callback:
+        callback()
 
+
+def extract_video_info(url: str, options: dict[str, Any]) -> dict:
     params = dict(options)
     params.pop("download_ranges", None)
     params.update({"skip_download": True, "quiet": True, "noplaylist": True})
@@ -972,7 +1283,25 @@ def extract_video_info(url: str, options: dict[str, Any]) -> dict:
         info = ydl.extract_info(url, download=False)
     if not isinstance(info, dict):
         raise YouTubeDownloadError("yt-dlp returned no video info")
+    _metadata_ready(options)
     return info
+
+
+def extract_video_info_with_proxy(
+    url: str,
+    video_id: str,
+    *,
+    task_id: Optional[str] = None,
+    budget: Optional[ByteBudget] = None,
+    deadline: Optional[float] = None,
+) -> dict:
+    """Metadata preflight gets the same bounded region recovery as media."""
+    return _with_proxy_retry(
+        lambda options: extract_video_info(url, options),
+        task_id=task_id, video_id=video_id,
+        budget=budget or ByteBudget(get_config().youtube_download_max_bytes),
+        cleanup=lambda: None, deadline=deadline,
+    )
 
 
 def _account_file(path: Path, budget: ByteBudget, seen_before: int) -> int:
@@ -990,6 +1319,25 @@ def download_audio(
     task_id: Optional[str] = None,
     budget: Optional[ByteBudget] = None,
 ) -> Path:
+    counter = budget or ByteBudget(get_config().youtube_download_max_bytes)
+    return _with_proxy_retry(
+        lambda options: _download_audio_attempt(
+            url, video_id, dest_stem, task_id=task_id, budget=counter, options=options,
+        ),
+        task_id=task_id, video_id=video_id, budget=counter,
+        cleanup=lambda: _discard_output(dest_stem),
+    )
+
+
+def _download_audio_attempt(
+    url: str,
+    video_id: str,
+    dest_stem: Path,
+    *,
+    task_id: Optional[str],
+    budget: ByteBudget,
+    options: dict[str, Any],
+) -> Path:
     """Download modest full-duration audio. ``dest_stem`` has no suffix.
 
     The first attempt is unchanged: the modest https/m4a format (typically
@@ -998,10 +1346,7 @@ def download_audio(
     that same info response. The format dict is passed to ``process_info``
     so ffmpeg is not asked to fetch a remote playlist.
     """
-    runtime = get_config()
-    counter = budget or ByteBudget(runtime.youtube_download_max_bytes)
-    seen: dict[str, int] = {}
-    options = download_options(task_id, video_id, counter, seen=seen)
+    counter = budget
     started = counter.snapshot()
     logged_failure = False
     hls_retry = False
@@ -1053,6 +1398,7 @@ def download_audio(
             if hls is None:
                 raise AudioDownloadForbidden("No HLS audio format is available") from exc
             hls_retry = True
+            report_download_recovery(DownloadRecovery.AUDIO)
             logger.info(
                 "youtube_audio_fallback retrying via=hls_audio video_id=%s format_id=%s protocol=%s task_id=%s",
                 video_id,
@@ -1071,6 +1417,9 @@ def download_audio(
                 _discard_output(dest_stem)
                 _fail("audio_hls", hls_exc, attempt_started)
                 raise AudioDownloadForbidden("HLS audio download failed") from hls_exc
+            # HLS audio is raw ADTS: without a container its length is a
+            # bitrate guess, which once cut the last minute off a series.
+            path = contain_raw_aac(path)
         nbytes = _account_file(path, counter, started if not hls_retry else attempt_started)
         log_youtube_attempt(
             provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
@@ -1088,6 +1437,306 @@ def download_audio(
         raise
 
 
+# ------------------------------------------------------------- live DVR
+#
+# A live YouTube video has no complete HLS playlist, but its DASH formats are
+# addressable by segment number from the first second of the stream: segment
+# ``sq=N`` covers ``[N*d, (N+1)*d)`` where ``d`` is the format's target duration
+# (``X-Head-Seqnum`` on the base URL says how far it goes). yt-dlp exposes these
+# formats with ``live_from_start``. A part of the stream is the segments under
+# it, fetched by yt-dlp's own HTTP client (through the proxy) and remuxed once
+# locally, because each segment repeats the MP4 header.
+
+LIVE_DVR_STATUSES = frozenset({"is_live", "post_live"})
+
+
+class LiveDvrUnavailable(YouTubeDownloadError):
+    """The stream does not keep (or no longer keeps) the requested part."""
+
+
+def is_live_info(info: dict) -> bool:
+    return info.get("live_status") in LIVE_DVR_STATUSES
+
+
+def dvr_formats(info: dict) -> list[dict]:
+    """Formats addressable by segment number (``live_from_start``)."""
+    return [
+        fmt for fmt in info.get("formats") or []
+        if fmt.get("target_duration") and fmt.get("url") and "dash" in str(fmt.get("protocol") or "")
+    ]
+
+
+def _with_query(url: str, **params: Any) -> str:
+    from yt_dlp.utils import update_url_query
+
+    return update_url_query(url, {key: str(value) for key, value in params.items()})
+
+
+def dvr_head_sequence(fmt: dict, options: dict) -> int:
+    """The newest segment number the stream has published."""
+    from yt_dlp.networking import HEADRequest
+
+    with _proxy_client(options) as ydl:
+        response = ydl.urlopen(HEADRequest(fmt["url"], headers=fmt.get("http_headers") or {}))
+        try:
+            value = response.headers.get("X-Head-Seqnum")
+        finally:
+            response.close()
+    try:
+        head = int(value)
+    except (TypeError, ValueError):
+        raise LiveDvrUnavailable("The live stream did not say how far its recording goes") from None
+    if head <= 0:
+        raise LiveDvrUnavailable("The live stream has no recorded segments yet")
+    return head
+
+
+def _dvr_segment_available(fmt: dict, options: dict, sequence: int) -> bool:
+    from yt_dlp.networking import HEADRequest
+    from yt_dlp.networking.exceptions import HTTPError
+
+    try:
+        with _proxy_client(options) as ydl:
+            response = ydl.urlopen(HEADRequest(
+                _with_query(fmt["url"], sq=sequence), headers=fmt.get("http_headers") or {},
+            ))
+            response.close()
+        return True
+    except HTTPError as exc:
+        if exc.status in (403, 404, 410):
+            return False
+        raise
+
+
+def live_dvr_fragments(
+    fmt: dict, start: float, end: float, *, head: int,
+) -> tuple[list[dict], float, float]:
+    """Segments of one DVR format under ``[start, end)`` and their timeline bounds.
+
+    The newest segment (``head``) may still be growing, so a part ends before it.
+    """
+    duration = float(fmt["target_duration"])
+    if duration <= 0:
+        raise LiveDvrUnavailable("The live stream reported no segment length")
+    first = max(0, int(math.floor(start / duration)))
+    last = min(int(head), int(math.ceil(end / duration)))
+    if last <= first:
+        raise LiveDvrUnavailable(
+            f"The live stream's recording does not reach {start:.0f}s yet ({head * duration:.0f}s so far)"
+        )
+    fragments = [
+        {
+            "url": _with_query(fmt["url"], sq=index),
+            "start_time": index * duration,
+            "end_time": (index + 1) * duration,
+            "duration": duration,
+        }
+        for index in range(first, last)
+    ]
+    return fragments, first * duration, last * duration
+
+
+def _remux_dvr_download(path: Path) -> Path:
+    """One clean MP4 from concatenated live segments (each repeats the header).
+
+    yt-dlp does the same after a ``--live-from-start`` download
+    (FFmpegFixupDuplicateMoovPP). Local file only.
+    """
+    fixed = path.with_name(path.stem + ".dvr" + path.suffix)
+    command = [
+        "ffmpeg", "-y", "-nostdin", "-v", "error", "-i", str(path),
+        "-map", "0", "-dn", "-ignore_unknown", "-c", "copy", str(fixed),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0 or not fixed.exists() or fixed.stat().st_size <= 0:
+        fixed.unlink(missing_ok=True)
+        raise YouTubeDownloadError(
+            "Could not remux the live segments locally: " + redact_secrets((result.stderr or "")[-400:])
+        )
+    fixed.replace(path)
+    return path
+
+
+def _download_dvr_format(
+    options: dict, url: str, video_id: str, fmt: dict, stem: Path, start: float, end: float, head: int,
+) -> tuple[Path, float, float]:
+    fragments, media_start, media_end = live_dvr_fragments(fmt, start, end, head=head)
+    if not _dvr_segment_available(fmt, options, int(round(media_start / float(fmt["target_duration"])))):
+        raise LiveDvrUnavailable(
+            "This stream doesn't let viewers rewind that far, so that part can't be clipped"
+        )
+    path = native_download_format(
+        options, url, video_id, dict(fmt, protocol="http_dash_segments"), stem, fragments,
+    )
+    return _remux_dvr_download(path), media_start, media_end
+
+
+def _live_info(url: str, options: dict) -> dict:
+    """Metadata with DVR formats when the video is live (a no-op for any other video)."""
+    return extract_video_info(url, dict(options, live_from_start=True))
+
+
+def _download_live_audio(
+    info: dict, url: str, video_id: str, start: float, end: float, dest_stem: Path,
+    options: dict, counter: ByteBudget, before: int, task_id: Optional[str],
+) -> tuple[Path, float, float]:
+    formats = dvr_formats(info)
+    source_language = _video_language(info)
+    fmt = pick_audio_format(formats, source_language=source_language)
+    if fmt is None:
+        raise LiveDvrUnavailable("This live stream has no rewindable audio")
+    options["_youtube_section_clock"] = _SectionTransferClock(
+        deadline=min(options["_youtube_deadline"], time.monotonic() + _SECTION_IDLE_SECONDS),
+        hard_deadline=options["_youtube_overall_deadline"],
+    )
+    head = dvr_head_sequence(fmt, options)
+    path, media_start, media_end = _download_dvr_format(
+        options, url, video_id, fmt, dest_stem, start, end, head,
+    )
+    nbytes = _account_file(path, counter, before)
+    log_youtube_attempt(
+        provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY, video_id=video_id, kind="live_audio",
+        outcome="success", nbytes=nbytes, task_id=task_id,
+    )
+    return path, media_start, media_end
+
+
+def _download_live_section(
+    info: dict, url: str, video_id: str, start: float, end: float, dest: Path, work: Path,
+    options: dict, counter: ByteBudget, before: int, task_id: Optional[str],
+) -> tuple[Path, float, float]:
+    formats = dvr_formats(info)
+    source_language = _video_language(info)
+    video_fmt = pick_video_format(formats)
+    audio_fmt = pick_audio_format(formats, modest=False, source_language=source_language)
+    if not video_fmt or not audio_fmt:
+        raise LiveDvrUnavailable("This live stream has no rewindable video at or below 1080p")
+    work.mkdir(parents=True, exist_ok=True)
+    options["_youtube_section_clock"] = _SectionTransferClock(
+        deadline=min(options["_youtube_deadline"], time.monotonic() + _SECTION_IDLE_SECONDS),
+        hard_deadline=options["_youtube_overall_deadline"],
+    )
+    head = min(dvr_head_sequence(video_fmt, options), dvr_head_sequence(audio_fmt, options))
+    video_path, video_start, video_end = _download_dvr_format(
+        options, url, video_id, video_fmt, work / "video", start, end, head,
+    )
+    audio_path, audio_start, audio_end = _download_dvr_format(
+        options, url, video_id, audio_fmt, work / "audio", start, end, head,
+    )
+    media_start = max(video_start, audio_start)
+    media_end = min(video_end, audio_end)
+    if media_end - media_start < 0.5:
+        raise PartialDownloadUnavailable("Live audio and video segments do not overlap")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _mux_local_window(
+        video_path, audio_path, dest,
+        video_offset=max(0.0, media_start - video_start),
+        audio_offset=max(0.0, media_start - audio_start),
+        duration=media_end - media_start,
+    )
+    _account_file(dest, counter, counter.snapshot())
+    log_youtube_attempt(
+        provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY, video_id=video_id, kind="live_section",
+        outcome="success", nbytes=counter.snapshot() - before, task_id=task_id,
+    )
+    return dest, media_start, media_end
+
+
+def download_audio_section(
+    url: str,
+    video_id: str,
+    start: float,
+    end: float,
+    dest_stem: Path,
+    *,
+    task_id: Optional[str] = None,
+    budget: Optional[ByteBudget] = None,
+    live: bool = False,
+) -> tuple[Path, float, float]:
+    """Audio of one time window only, for a picked part of a long video.
+
+    Returns the file and its original-timeline bounds (whole HLS fragments,
+    so it may start a few seconds before ``start``). Formats without timed
+    fragments raise ``PartialDownloadUnavailable``. ``live``: a part of a live
+    stream, read from the live DVR while the video is still live.
+    """
+    counter = budget or ByteBudget(get_config().youtube_download_max_bytes)
+    return _with_proxy_retry(
+        lambda options: _download_audio_section_attempt(
+            url, video_id, start, end, dest_stem, task_id=task_id, budget=counter, options=options,
+            live=live,
+        ),
+        task_id=task_id, video_id=video_id, budget=counter,
+        cleanup=lambda: _discard_output(dest_stem), allow_direct=live,
+    )
+
+
+def _download_audio_section_attempt(
+    url: str,
+    video_id: str,
+    start: float,
+    end: float,
+    dest_stem: Path,
+    *,
+    task_id: Optional[str],
+    budget: ByteBudget,
+    options: dict[str, Any],
+    live: bool = False,
+) -> tuple[Path, float, float]:
+    counter = budget
+    before = counter.snapshot()
+    try:
+        info = _live_info(url, options)
+        if is_live_info(info) and dvr_formats(info):
+            return _download_live_audio(
+                info, url, video_id, start, end, dest_stem, options, counter, before, task_id,
+            )
+        formats = info.get("formats") or []
+        source_language = _video_language(info)
+        fmt = pick_hls_audio_format(
+            formats,
+            source_language=source_language,
+            original_audio=_original_audio_resolution(formats, source_language),
+        )
+        if fmt is None:
+            raise PartialDownloadUnavailable("No HLS audio format is available for a section")
+        duration = info.get("duration") or 0
+        fmt = expand_hls_format(fmt, options, counter, duration)
+        window = select_window(fmt, start, min(end, float(duration)) if duration else end)
+        if not window:
+            raise PartialDownloadUnavailable(
+                "Audio format has no timed fragments; refusing an ffmpeg section download"
+            )
+        fragments, media_start, media_end = window
+        options["_youtube_section_clock"] = _SectionTransferClock(
+            deadline=min(options["_youtube_deadline"], time.monotonic() + _SECTION_IDLE_SECONDS),
+            hard_deadline=options["_youtube_overall_deadline"],
+        )
+        path = native_download_format(options, url, video_id, fmt, dest_stem, fragments)
+        path = contain_raw_aac(path)
+        nbytes = _account_file(path, counter, before)
+        log_youtube_attempt(
+            provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
+            video_id=video_id,
+            kind="audio_section",
+            outcome="success",
+            nbytes=nbytes,
+            task_id=task_id,
+        )
+        return path, media_start, media_end
+    except Exception as exc:
+        log_youtube_attempt(
+            provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
+            video_id=video_id,
+            kind="audio_section",
+            outcome="failure",
+            nbytes=max(0, counter.snapshot() - before),
+            task_id=task_id,
+            error=str(exc),
+        )
+        raise
+
+
 def download_section_file(
     url: str,
     video_id: str,
@@ -1098,34 +1747,78 @@ def download_section_file(
     task_id: Optional[str] = None,
     budget: Optional[ByteBudget] = None,
     fallback: Optional[str] = None,
+    live: bool = False,
+    section_cache: Optional[dict[Any, Any]] = None,
+) -> tuple[Path, float, float]:
+    counter = budget or ByteBudget(get_config().youtube_download_max_bytes)
+    return _with_proxy_retry(
+        lambda options: _download_section_attempt(
+            url, video_id, start, end, dest, task_id=task_id, budget=counter,
+            fallback=fallback, options=options, live=live, section_cache=section_cache,
+        ),
+        task_id=task_id, video_id=video_id, budget=counter,
+        cleanup=lambda: dest.unlink(missing_ok=True), allow_direct=live,
+    )
+
+
+def _download_section_attempt(
+    url: str,
+    video_id: str,
+    start: float,
+    end: float,
+    dest: Path,
+    *,
+    task_id: Optional[str],
+    budget: ByteBudget,
+    fallback: Optional[str],
+    options: dict[str, Any],
+    live: bool = False,
+    section_cache: Optional[dict[Any, Any]] = None,
 ) -> tuple[Path, float, float]:
     """Download one time window. Returns the file and its original-timeline bounds.
 
     Media bytes go through yt-dlp. ffmpeg only trims and muxes local files.
+    A video that is live (or just ended and still processing) is read from its
+    DVR by segment number; anything else is unchanged.
     """
-    runtime = get_config()
-    counter = budget or ByteBudget(runtime.youtube_download_max_bytes)
-    seen: dict[str, int] = {}
-    options = download_options(task_id, video_id, counter, seen=seen)
+    counter = budget
     before = counter.snapshot()
     work = dest.parent / f".parts-{dest.stem}"
+    cache_key = (url, options.get("proxy") or "", bool(live))
     try:
-        info = extract_video_info(url, options)
-        formats = info.get("formats") or []
-        source_language = _video_language(info)
-        original_audio = _original_audio_resolution(formats, source_language)
-        video_fmt = pick_video_format(formats)
-        audio_fmt = pick_audio_format(
-            formats,
-            modest=False,
-            source_language=source_language,
-            original_audio=original_audio,
-        )
-        if not video_fmt or not audio_fmt:
-            raise PartialDownloadUnavailable("No capped video or audio format is available")
-        duration = info.get("duration") or 0
-        video_fmt = expand_hls_format(video_fmt, options, counter, duration)
-        audio_fmt = expand_hls_format(audio_fmt, options, counter, duration)
+        # Only resolve signed formats once per route. The media transfers
+        # below remain independent and use separate temporary files.
+        with nullcontext() if live else counter.format_lock:
+            cached = (
+                section_cache.get(cache_key)
+                if section_cache is not None and not live
+                else None
+            )
+            if cached is not None:
+                duration, video_fmt, audio_fmt = cached
+            else:
+                info = _live_info(url, options)
+                if is_live_info(info) and dvr_formats(info):
+                    return _download_live_section(
+                        info, url, video_id, start, end, dest, work, options, counter, before, task_id,
+                    )
+                formats = info.get("formats") or []
+                source_language = _video_language(info)
+                original_audio = _original_audio_resolution(formats, source_language)
+                video_fmt = pick_video_format(formats)
+                audio_fmt = pick_audio_format(
+                    formats,
+                    modest=False,
+                    source_language=source_language,
+                    original_audio=original_audio,
+                )
+                if not video_fmt or not audio_fmt:
+                    raise PartialDownloadUnavailable("No capped video or audio format is available")
+                duration = info.get("duration") or 0
+                video_fmt = expand_hls_format(video_fmt, options, counter, duration)
+                audio_fmt = expand_hls_format(audio_fmt, options, counter, duration)
+                if section_cache is not None and not live and not is_live_info(info):
+                    section_cache[cache_key] = (duration, video_fmt, audio_fmt)
         window_end = min(end, float(duration)) if duration else end
         video_window = select_window(video_fmt, start, window_end)
         audio_window = select_window(audio_fmt, start, window_end)
@@ -1141,6 +1834,12 @@ def download_section_file(
             raise PartialDownloadUnavailable("Audio and video fragment windows do not overlap")
         work.mkdir(parents=True, exist_ok=True)
         before_media = counter.snapshot()
+        # First byte still has to arrive inside this attempt's deadline.
+        # After that, a moving transfer can use the remaining shared time.
+        options["_youtube_section_clock"] = _SectionTransferClock(
+            deadline=min(options["_youtube_deadline"], time.monotonic() + _SECTION_IDLE_SECONDS),
+            hard_deadline=options["_youtube_overall_deadline"],
+        )
         video_path = native_download_format(
             options, url, video_id, video_fmt, work / "video", video_fragments
         )
@@ -1169,6 +1868,9 @@ def download_section_file(
         )
         return dest, media_start, media_end
     except Exception as exc:
+        if section_cache is not None:
+            with counter.format_lock:
+                section_cache.pop(cache_key, None)
         log_youtube_attempt(
             provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
             video_id=video_id,
@@ -1185,6 +1887,106 @@ def download_section_file(
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _account_failed_media(
+    options: dict[str, Any],
+    stem: Path,
+    exc: BaseException,
+    *,
+    extensions: Optional[set[str]] = None,
+    include_incomplete: bool = True,
+    incomplete_filename: Optional[str] = None,
+) -> None:
+    """Charge an attempt's bytes missed between socket reads and progress hooks.
+
+    ``stem`` must belong to this attempt. Local merged output contains already
+    charged component bytes and is excluded even if yt-dlp removed those inputs.
+    """
+    count_bytes = options.get("_youtube_count_bytes")
+    if count_bytes is None:
+        return
+    extensions = extensions or {".mp4", ".m4a", ".webm", ".mkv", ".opus", ".ogg", ".mp3"}
+    seen = options.get("_youtube_seen_bytes", {})
+    component_prefix = str(stem) + ".f"
+    media = [
+        path for path in stem.parent.glob(stem.name + ".*")
+        if path.is_file() and Path(str(path).removesuffix(".part")).suffix.lower() in extensions
+    ]
+    has_components = any(name.startswith(component_prefix) for name in seen) or any(
+        str(path).startswith(component_prefix) for path in media
+    )
+    if has_components:
+        media = [path for path in media if str(path).startswith(component_prefix)]
+    incomplete = re.search(r"\b(\d+) bytes read, \d+ more expected\b", str(exc)) if include_incomplete else None
+    for path in media:
+        count_bytes({
+            "status": "downloading", "filename": str(path).removesuffix(".part"),
+            "downloaded_bytes": path.stat().st_size,
+        })
+    if incomplete:
+        # A complete video can remain while the next audio response fails before
+        # its first write. Only an explicit name or a unique partial identifies
+        # that response; a sole completed file is not evidence of ownership.
+        partials = [path for path in media if path.suffix == ".part"]
+        filename = incomplete_filename
+        if filename is None and len(partials) == 1:
+            filename = str(partials[0]).removesuffix(".part")
+        if filename is None:
+            filename = str(stem) + ".incomplete"
+        count_bytes({"status": "downloading", "filename": filename,
+                     "downloaded_bytes": int(incomplete.group(1))})
+
+
+# A full download is refused up front only when its estimate is clearly past
+# what the job has left: an exact size over it, or an estimate 1.5x over it.
+# Missing or unreadable sizes fall through to the download, which the byte
+# budget still stops.
+FULL_DOWNLOAD_ESTIMATE_MARGIN = 1.5
+
+
+def _positive(value) -> float:
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) and number > 0 else 0.0
+
+
+def estimate_download_bytes(info: dict) -> tuple[int, bool]:
+    """Expected bytes of the selected format(s) and whether every size was exact.
+
+    Returns ``(0, False)`` when any selected format has no usable estimate.
+    """
+    formats = info.get("requested_formats") or [info]
+    duration = _positive(info.get("duration"))
+    total = 0.0
+    exact = True
+    for fmt in formats:
+        size = _positive(fmt.get("filesize"))
+        if not size:
+            exact = False
+            size = _positive(fmt.get("filesize_approx"))
+        if not size and duration:
+            # tbr is in kbit/s.
+            size = _positive(fmt.get("tbr")) * 1000 / 8 * duration
+        if not size:
+            return 0, False
+        total += size
+    return int(total), exact
+
+
+def full_download_refusal(info: dict, budget: ByteBudget) -> Optional[str]:
+    if not budget.limit or not isinstance(info, dict):
+        return None
+    estimate, exact = estimate_download_bytes(info)
+    remaining = budget.limit - budget.snapshot()
+    if not estimate or estimate <= remaining * (1 if exact else FULL_DOWNLOAD_ESTIMATE_MARGIN):
+        return None
+    return (
+        f"This video is too large to download in full (about {estimate / 1e9:.1f} GB, "
+        f"over the {budget.limit / 1e9:.1f} GB download limit for one video)."
+    )
+
+
 def download_full_with_proxy(
     url: str,
     video_id: str,
@@ -1194,32 +1996,61 @@ def download_full_with_proxy(
     budget: Optional[ByteBudget] = None,
     quality: Optional[str] = None,
 ) -> Path:
-    """Full-file fallback through the proxy, capped at 1080p, native downloader."""
-    import yt_dlp
-
-    runtime = get_config()
+    """Download into owned staging paths, preserving shared media and sidecars."""
+    runtime = trial_config(get_config())
     counter = budget or ByteBudget(runtime.youtube_download_max_bytes)
-    seen: dict[str, int] = {}
-    before = counter.snapshot()
     dest_dir.mkdir(parents=True, exist_ok=True)
-    options = download_options(task_id, video_id, counter, seen=seen)
-    options.update({
-        "format": video_format_selector(int(quality) if quality else None),
-        "merge_output_format": "mp4",
-        "outtmpl": str(dest_dir / f"{video_id}.%(ext)s"),
-    })
-    options.pop("download_ranges", None)
+    job_dir = Path(tempfile.mkdtemp(prefix=f"proxy-{video_id}-", dir=dest_dir))
+
+    def download(options):
+        before = counter.snapshot()
+        with tempfile.TemporaryDirectory(prefix="attempt-", dir=job_dir) as directory:
+            stem = Path(directory) / video_id
+            refused: list[str] = []
+
+            def metadata_available(info, *, incomplete=False):
+                if not incomplete:
+                    # Called after format selection and before any media byte.
+                    refusal = full_download_refusal(info, counter)
+                    if refusal:
+                        refused.append(refusal)
+                        return refusal
+                    _metadata_ready(options)
+                return None
+
+            options.update({
+                "format": video_format_selector(int(quality) if quality else None),
+                "merge_output_format": "mp4",
+                "outtmpl": str(stem) + ".%(ext)s",
+                "match_filter": metadata_available,
+            })
+            try:
+                with _proxy_client(options) as ydl:
+                    ydl.download([url])
+            except Exception as exc:
+                _account_failed_media(options, stem, exc)
+                raise
+            if refused:
+                raise DownloadBudgetExceeded(refused[0])
+            path = _find_download(stem)
+            _account_file(path, counter, before)
+            result = job_dir / (video_id + path.suffix)
+            path.replace(result)
+            return result
+
     try:
-        with _proxy_client(options) as ydl:
-            ydl.download([url])
-        path = _find_download(dest_dir / video_id)
-        _account_file(path, counter, before)
-        return path
-    except Exception:
-        partials = list(dest_dir.glob(f"{video_id}.*"))
-        for partial in partials:
-            if partial.suffix.lower() in {".part", ".ytdl"}:
-                partial.unlink(missing_ok=True)
+        result = _with_proxy_retry(
+            download, task_id=task_id, video_id=video_id, budget=counter,
+            cleanup=lambda: None,  # Each operation owns a TemporaryDirectory.
+        )
+        # Uncached-source deployments keep their transcript beside the old
+        # shared download. A unique download still reuses those word timings.
+        from .youtube_source import copy_transcript_sidecar
+
+        copy_transcript_sidecar(dest_dir / f"{video_id}.mp4", result)
+        return result
+    except BaseException:
+        shutil.rmtree(job_dir, ignore_errors=True)
         raise
 
 

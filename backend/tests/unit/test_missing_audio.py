@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -192,7 +193,7 @@ async def test_worker_does_not_retry_a_missing_audio_upload(monkeypatch):
 
     class Session:
         async def __aenter__(self):
-            return object()
+            return SimpleNamespace(commit=AsyncMock())
 
         async def __aexit__(self, *_args):
             return False
@@ -218,6 +219,15 @@ async def test_worker_does_not_retry_a_missing_audio_upload(monkeypatch):
     monkeypatch.setattr("src.runtime_settings.load_runtime_settings_cache", AsyncMock())
     monkeypatch.setattr("src.services.task_service.TaskService", Service)
     monkeypatch.setattr("src.workers.progress.ProgressTracker", Progress)
+    monkeypatch.setattr(
+        "src.repositories.task_repository.TaskRepository.get_task_by_id",
+        AsyncMock(return_value={"id": "task-1", "team_id": None}),
+    )
+    monkeypatch.setattr("src.workers.video_admission.admit_video_job", AsyncMock(return_value="run"))
+    monkeypatch.setattr("src.workers.video_admission.hold_for_upload", AsyncMock(return_value="run"))
+    release = AsyncMock()
+    monkeypatch.setattr("src.workers.video_admission.release_video_slot", release)
+    monkeypatch.setattr("src.workers.video_admission.wake_next_video_jobs", AsyncMock())
 
     result = await worker_tasks.process_video_task(
         {"redis": redis, "job_try": 1},
@@ -230,3 +240,5 @@ async def test_worker_does_not_retry_a_missing_audio_upload(monkeypatch):
     assert result == {"task_id": "task-1", "status": "error", "error_code": "no_audio"}
     redis.set.assert_not_awaited()
     redis.sadd.assert_not_awaited()
+    # The render slot is still handed back.
+    release.assert_awaited_once()

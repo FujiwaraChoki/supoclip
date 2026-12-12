@@ -12,12 +12,14 @@
     "exportClip": "Falha ao exportar o clipe",
     "share": "Falha ao criar o link de compartilhamento",
     "disableShare": "Falha ao desativar o link de compartilhamento",
-    "downloadAll": "Não foi possível baixar os clipes. Tente novamente."
+    "downloadAll": "Não foi possível baixar os clipes. Tente novamente.",
+    "createTask": "Não foi possível iniciar a nova geração"
   },
+  "alreadyProcessing": "Este vídeo já está sendo processado.",
   "toasts": {
     "settingsApplied": "Configurações da geração aplicadas",
     "cancelled": "Geração cancelada",
-    "resumed": "Geração retomada"
+    "retryQueued": "Geração na fila para nova tentativa"
   },
   "hooks": {
     "question": "Gancho de pergunta",
@@ -34,9 +36,10 @@
   "cancelTitle": "Cancelar edição do título",
   "editTitle": "Editar título",
   "clipsTotal": "{count, plural, one {# clipe} other {# clipes}} · {duration} no total",
+  "outputLength": "{duration} no total",
   "readOnly": "Visualização somente leitura da geração de outra conta.",
   "cancel": "Cancelar",
-  "resume": "Retomar",
+  "retryGeneration": "Tentar geração novamente",
   "restyle": "Reestilizar",
   "creatingLink": "Criando link…",
   "linkCopied": "Link copiado",
@@ -50,9 +53,11 @@
   "reconnectingOwn": "Reconectando às atualizações ao vivo. Seu vídeo ainda está sendo processado.",
   "reconnectingOther": "Reconectando às atualizações ao vivo. Esta geração ainda está sendo processada.",
   "cancelledTitle": "Geração cancelada",
-  "cancelledBody": "Retome esta geração quando quiser continuar.",
+  "cancelledBody": "Tente esta geração novamente quando quiser. Seus clipes concluídos serão mantidos.",
   "failedTitle": "Falha no processamento",
-  "failedBody": "Houve um erro ao processar seu vídeo. Retome para tentar de onde parou, ou experimente outro vídeo.",
+  "failedBody": "O processamento falhou. Tente a geração novamente. Seus clipes concluídos serão mantidos.",
+  "failedBodyAgeRestricted": "Este vídeo do YouTube tem restrição de idade, então não conseguimos baixá-lo. Baixe o vídeo você mesmo e envie o arquivo. Nenhum minuto foi usado.",
+  "failedBodyGeoRestricted": "Este vídeo do YouTube não está disponível na nossa região, então não conseguimos baixá-lo. Baixe o vídeo você mesmo e envie o arquivo. Nenhum minuto foi usado.",
   "noAudio": "Este vídeo não tem faixa de áudio. O SupoClip precisa de fala para encontrar clipes. Envie um arquivo com som ou cole o link do YouTube. Nenhum minuto foi usado.",
   "backHome": "Voltar ao início",
   "noClipsTitle": "Nenhum clipe gerado",
@@ -127,6 +132,8 @@
   "eta": {
     "queued": "Aguardando um worker",
     "estimating": "Calculando o tempo restante…",
+    "stillDownloading": "O download do vídeo continua…",
+    "minuteRange": "Faltam cerca de {low} a {high} min",
     "underMinute": "Menos de um minuto",
     "minutes": "Cerca de {count} min restantes"
   },
@@ -140,5 +147,208 @@
     "full": "Transcrição completa",
     "forTitle": "Transcrição de {title}",
     "complete": "Transcrição completa deste clipe"
+  },
+  "workflowBadge": {
+    "series": "Série · {count, plural, one {# parte} other {# partes}}",
+    "topic": "Tema: {topic}",
+    "recap": "Resumo",
+    "trailer": "Trailer",
+    "seriesPending": "Série"
+  },
+  "partOf": "Parte {n} de {total}",
+  "partLabel": "Parte {n}",
+  "endsOn": "Termina com: {text}",
+  "postCaption": "Legenda do post",
+  "copyCaption": "Copiar legenda",
+  "captionCopied": "Legenda copiada",
+  "downloadAllParts": "Baixar todas as partes",
+  "downloadAllPartsHint": "Baixe todas as partes em um ZIP com os arquivos originais, numeradas em ordem",
+  "incompleteSeries": "Parado na parte {done} de {total}. Tente novamente para terminar a série.",
+  "coversPoints": "{count, plural, one {Cobre # ponto} other {Cobre # pontos}}",
+  "pointKinds": {
+    "opener": "Introdução",
+    "closer": "Conclusão"
+  },
+  "beatsTitle": "Estrutura",
+  "beatRoles": {
+    "cold_open": "Gancho",
+    "context": "Contexto",
+    "escalation": "Tensão",
+    "button": "Final"
+  },
+  "sourceMoment": "A partir de {time} no original",
+  "sourceMoments": "Trechos do original",
+  "playFrom": "Tocar a partir de {time}",
+  "topicHeader": "Sobre {topic} · {count, plural, one {# momento} other {# momentos}}",
+  "instructionsUsed": "Instruções",
+  "stepsByWorkflow": {
+    "series": {
+      "finding": "Mapeando a história",
+      "rendering": "Cortando as partes"
+    },
+    "topic": {
+      "finding": "Encontrando momentos sobre o seu tema",
+      "rendering": "Renderizando clipes"
+    },
+    "recap": {
+      "finding": "Escolhendo os pontos principais",
+      "rendering": "Editando o seu resumo"
+    },
+    "trailer": {
+      "finding": "Escrevendo o trailer",
+      "rendering": "Editando o seu trailer"
+    }
+  },
+  "workflowNotes": {
+    "PART_COUNT_REDUCED": "Você pediu {requested} partes. Este vídeo comporta {actual}.",
+    "STORY_ARC_SELECTED": "Feita a partir da história mais forte ({start}–{end}). Adicione instruções para escolher outra.",
+    "CHAPTERS_LEFT_OUT": "Deixado de fora para caber: {chapters}. Adicione instruções para mudar o que fica.",
+    "NO_SINGLE_STORY": "Este vídeo não tem uma única história contínua. Esta série segue o fio conectado mais longo.",
+    "TOPIC_THIN": "Só {count, plural, one {# momento fala} other {# momentos falam}} de fato sobre este tema.",
+    "TOPIC_BROADENED": "“{topic}” é amplo demais para este vídeo, então entendemos como: {interpretation}",
+    "TARGET_SHORTENED": "O vídeo é curto, então o resumo também ficou mais curto.",
+    "COARSE_TRANSCRIPT": "Esta transcrição não tem tempos por palavra, então os cortes são menos precisos.",
+    "SPONSOR_SKIPPED": "Deixamos de fora um trecho de patrocínio.",
+    "COLD_OPEN_SKIPPED": "Nenhuma frase foi forte o bastante para uma abertura fria, então a parte 1 começa do início."
+  },
+  "workflowErrors": {
+    "topic_not_found": {
+      "title": "“{topic}” quase não aparece neste vídeo",
+      "body": "Só encontramos menções de passagem, não momentos completos. Seus minutos foram reembolsados.",
+      "suggestionsLabel": "Este vídeo fala mais sobre:",
+      "mentions": "Mencionado de passagem em {times}.",
+      "cta": "Criar destaques"
+    },
+    "source_too_short": {
+      "series": {
+        "title": "Este vídeo é curto demais para uma série",
+        "body": "Uma série precisa de história suficiente para pelo menos duas partes. Seus minutos foram reembolsados."
+      },
+      "topic": {
+        "title": "Este vídeo é curto demais para buscar por tema",
+        "body": "A busca por tema funciona em vídeos com mais de um minuto. Seus minutos foram reembolsados."
+      },
+      "recap": {
+        "title": "Este vídeo é curto demais para um resumo",
+        "body": "Resumos funcionam em vídeos com mais de 3 minutos. Seus minutos foram reembolsados."
+      },
+      "trailer": {
+        "title": "Este vídeo é curto demais para um trailer",
+        "body": "Trailers funcionam em vídeos com mais de 3 minutos. Seus minutos foram reembolsados."
+      },
+      "cta": "Criar destaques"
+    },
+    "no_story": {
+      "title": "Não encontramos uma história para dividir em partes",
+      "body": "Este vídeo não tem uma linha narrativa longa o bastante. Seus minutos foram reembolsados.",
+      "cta": "Criar um resumo"
+    },
+    "recap_unsupported": {
+      "title": "Não há pontos distintos suficientes para um resumo",
+      "body": "Seus minutos foram reembolsados.",
+      "cta": "Criar destaques"
+    },
+    "trailer_unbuildable": {
+      "title": "Não conseguimos montar um trailer sem entregar o final",
+      "body": "Seus minutos foram reembolsados.",
+      "cta": "Criar um resumo"
+    },
+    "analysis_incomplete": {
+      "title": "Não conseguimos ler o vídeo inteiro",
+      "body": "Parte da análise falhou. Seus minutos foram reembolsados.",
+      "cta": "Tentar de novo"
+    },
+    "plan_failed": {
+      "title": "O editor de IA não conseguiu concluir este plano",
+      "body": "Seus minutos foram reembolsados.",
+      "cta": "Tentar de novo"
+    },
+    "render_incomplete": {
+      "title": "Uma parte do vídeo não pôde ser renderizada",
+      "body": "Seus minutos foram reembolsados.",
+      "cta": "Tentar de novo"
+    },
+    "transcript_untimed": {
+      "title": "Esta transcrição não tem tempos",
+      "body": "Precisamos de tempos para cortar com precisão. Envie o arquivo em vez disso.",
+      "cta": "Voltar ao início"
+    },
+    "highlightsInstead": "Criar destaques"
+  },
+  "clipLoadFailed": "Não foi possível carregar este clipe.",
+  "retryPlayback": "Tentar reproduzir de novo",
+  "recovery": {
+    "heading": "Só mais um pouquinho",
+    "messages": {
+      "snags": "Encontramos alguns obstáculos, então está demorando um pouco mais que o normal.",
+      "hiccup": "Um pequeno imprevisto está atrasando as coisas. Pode levar um pouquinho mais de tempo.",
+      "scenicRoute": "Este vídeo escolheu o caminho panorâmico. Vai demorar um pouco mais que o normal.",
+      "bumps": "Alguns solavancos pelo caminho. Estamos resolvendo—só mais um pouquinho de tempo.",
+      "slower": "As coisas estão um pouco mais lentas que o normal. Seguimos trabalhando."
+    }
+  },
+  "fx": {
+    "title": "Edição",
+    "intensity": "Intensidade da edição",
+    "intensityHint": "Com que força a edição bate. Mudar isso renderiza todos os clipes de novo.",
+    "rendering": "Renderizando a edição…",
+    "queued": "Renderizando seus clipes de novo. Pode levar alguns minutos; você pode sair desta página.",
+    "applied": "Edição aplicada",
+    "jobFailed": "Não foi possível aplicar a edição: {message}",
+    "jobErrors": {
+      "WORKER_UNAVAILABLE": "nenhum renderizador pegou o trabalho. Tente de novo em alguns minutos.",
+      "WORKER_STOPPED": "o renderizador parou antes de a edição terminar.",
+      "CLIP_JOB_TIMEOUT": "a renderização demorou demais."
+    },
+    "jobInProgress": "Já existe uma nova renderização em andamento. Seus clipes serão atualizados quando ela terminar.",
+    "jobUnreachable": "Perdemos o contato com a renderização. Ela pode ainda estar em andamento.",
+    "jobDenied": "Você não tem mais acesso a esta renderização. Entre de novo e recarregue a página.",
+    "retry": "Tentar de novo",
+    "approxTiming": "Este vídeo não tinha tempo por palavra, então legendas e efeitos seguem um tempo aproximado.",
+    "simplified": "Alguns efeitos foram simplificados neste clipe."
+  },
+  "sourceRange": "Parte {start}–{end}",
+  "liveFrom": "Ao vivo de {channel}",
+  "liveSource": "Cortado ao vivo",
+  "liveSession": {
+    "title": "Cortando {channel} ao vivo",
+    "titleStopped": "{channel} cortado ao vivo",
+    "nextPart": "próxima parte por volta das {time}",
+    "nextPartSoon": "próxima parte em instantes",
+    "part": "Parte {number}",
+    "thisStream": "esta live",
+    "stopReason": {
+      "user": "parado por você",
+      "ended": "a live terminou",
+      "minutes": "sem minutos este mês",
+      "max_hours": "limite de 12 horas",
+      "plan": "requer Creator",
+      "errors": "live inacessível",
+      "error": "a próxima parte não começou",
+      "disabled": "pausado"
+    },
+    "stop": "Parar",
+    "stopped": "Corte ao vivo parado",
+    "stopFailed": "Não foi possível parar o corte ao vivo. Tente de novo.",
+    "partsLabel": "Partes desta live",
+    "partsSoFar": "Partes até agora:",
+    "recording": {
+      "title": "Recortando o vídeo inteiro em {total} partes",
+      "titleDone": "Vídeo inteiro recortado em {total} partes",
+      "progress": "{created} de {total} partes iniciadas",
+      "parts": "Partes:",
+      "partsLabel": "Partes deste vídeo",
+      "stop": "Parar de adicionar partes",
+      "stopped": "Nenhuma parte nova será adicionada",
+      "stopReason": {
+        "complete": "todas as partes iniciadas",
+        "user": "parado por você",
+        "minutes": "sem minutos neste mês",
+        "plan": "requer Creator",
+        "errors": "vídeo inacessível",
+        "error": "a próxima parte não pôde começar",
+        "disabled": "pausado"
+      }
+    }
   }
 }
