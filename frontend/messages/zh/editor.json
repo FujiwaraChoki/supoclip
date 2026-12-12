@@ -182,6 +182,13 @@
     "summaryOne": "{count} 段 · {duration}",
     "summaryOther": "{count} 段 · {duration}",
     "zoom": "时间线缩放",
+    "mark": "标记范围",
+    "clearRange": "清除选区",
+    "rangeHint": "移动播放头以选择范围。",
+    "removeRange": "删除选区",
+    "keepRange": "仅保留选区",
+    "tooShort": "每个保留的片段至少需要 0.04 秒。请调整选区。",
+    "tooMany": "此次编辑将超出 100 个片段的上限。",
     "split": "在播放头处分割",
     "trim": "修剪范围",
     "playhead": "播放头",
@@ -324,6 +331,8 @@
     "saveBeforeLeave": "无法保存草稿。再次点击返回以强制离开。"
   },
   "shortcuts": {
+    "cuts": "上一个 / 下一个剪切点",
+    "bounds": "剪辑开头 / 结尾",
     "playPause": "播放 / 暂停",
     "frames": "上一帧 / 下一帧",
     "jump": "跳过一秒",

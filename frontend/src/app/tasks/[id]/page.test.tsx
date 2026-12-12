@@ -4,6 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import TaskPage from "./page";
+import { trackEvent } from "@/lib/analytics";
+import { getClipUrl } from "@/lib/clip-actions";
+
+vi.mock("@/lib/analytics", () => ({ trackEvent: vi.fn() }));
 import { taskDetailKeys } from "@/lib/queries/task-detail";
 import { generationKeys } from "@/lib/queries/generations";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -558,6 +562,26 @@ describe("task page data loading", () => {
     await act(async () => { await progress.refresh?.(); });
     expect(screen.getByRole("heading", { name: "Second clip" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "First clip" })).toBeInTheDocument();
+  });
+
+  it("measures the first playable output once during a generation visit", async () => {
+    const output = clip(1);
+    serve(task({ status: "processing", created_at: new Date(Date.now() - 10000).toISOString() }), [output]);
+    const { container } = renderPage();
+    await screen.findByText("Founder interview");
+    const video = document.createElement("video");
+    container.querySelector("main")!.appendChild(video);
+    vi.mocked(trackEvent).mockClear();
+    fireEvent.canPlay(video);
+    expect(trackEvent).not.toHaveBeenCalled();
+    video.src = getClipUrl(String(output.video_url), String(output.filename)) + "#t=0.5";
+    fireEvent.canPlay(video);
+    fireEvent.canPlay(video);
+    expect(trackEvent).toHaveBeenCalledTimes(1);
+    expect(trackEvent).toHaveBeenCalledWith("first_clip_can_play", expect.objectContaining({
+      seconds_since_creation: expect.any(Number),
+      seconds_since_visible: expect.any(Number),
+    }));
   });
 
   it("keeps the task on screen when a background refresh fails", async () => {

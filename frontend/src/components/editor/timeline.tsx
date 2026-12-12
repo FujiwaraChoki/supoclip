@@ -7,24 +7,29 @@ import {
   Clapperboard,
   CaptionsOff,
   Copy,
+  Crop,
   Film,
   Music,
+  Flag,
   Scissors,
   Sparkles,
   Trash2,
   Type,
   Volume2,
   VolumeX,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import {
+  canSplitSegment,
   captionGroups,
   clamp,
   editDuration,
@@ -37,12 +42,15 @@ import {
   placeBrollOnTimeline,
   replaceCaptionGroup,
   sequence,
-  splitSegment,
+  MAX_SEGMENTS,
+  MIN_SEGMENT,
+  trimSegment,
   timecode,
   uid,
   type EditDocument,
   type EditorState,
 } from "@/lib/editor/document";
+import { editRange, markedRange } from "@/lib/editor/range";
 import { Panel, ToolButton } from "./studio-ui";
 import { Filmstrip } from "./filmstrip";
 import { InlineText } from "./inline-text";
@@ -67,8 +75,9 @@ interface Props {
   selectBroll: (id: string | null) => void;
   /** Open the B-roll panel to add footage. */
   addBroll?: (time: number) => void;
-  /** Seek for B-roll, which may sit in another segment. */
-  seekBroll?: (time: number) => void;
+  split: () => void;
+  mark: number | null;
+  toggleMark: () => void;
   /** Selected dynamic-edit cue (stored id) shared with the inspector. */
   fxCueId?: string | null;
   selectFxCue?: (id: string | null) => void;
@@ -76,7 +85,6 @@ interface Props {
   openFxCue?: (id: string) => void;
 }
 
-const MIN_SEGMENT = 0.04;
 const TRACK = {
   video: "h-12 [@media(max-height:780px)]:h-10",
   broll: "h-8",
@@ -95,9 +103,10 @@ function rulerLabel(seconds: number, step: number) {
 }
 
 /** A readable ruler step for the visible duration. */
-function rulerStep(visibleSeconds: number) {
+function rulerStep(visibleSeconds: number, width: number) {
   const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120];
-  return steps.find((step) => visibleSeconds / step <= 10) ?? 300;
+  const labels = clamp(Math.floor(width / 64), 1, 10);
+  return steps.find((step) => visibleSeconds / step <= labels) ?? Math.ceil(visibleSeconds / labels / 60) * 60;
 }
 
 /**
@@ -122,6 +131,9 @@ export function Timeline({
   fxCueId = null,
   selectFxCue,
   openFxCue,
+  split,
+  mark,
+  toggleMark,
 }: Props) {
   const t = useTranslations("editor");
   const [zoom, setZoom] = useState(1);
@@ -163,22 +175,25 @@ export function Timeline({
       box.scrollLeft = Math.max(0, x - box.clientWidth / 3);
   }, [playhead, total, zoom]);
 
-  const setEdge = (edge: "start" | "end", value: number) => {
-    if (!Number.isFinite(value)) return;
-    update(
-      (d) => ({
-        ...d,
-        segments: d.segments.map((s) =>
-          s.id !== active.id
-            ? s
-            : edge === "start"
-              ? { ...s, start: clamp(value, 0, Math.max(0, s.end - MIN_SEGMENT)) }
-              : { ...s, end: clamp(value, Math.min(asset.duration, s.start + MIN_SEGMENT), asset.duration) },
-        ),
-      }),
-      "trim",
-    );
+  const range = mark === null ? null : markedRange(mark, playhead, total);
+  const applyRange = (mode: "keep" | "remove") => {
+    if (!range) return;
+    pause();
+    const next = editRange(doc, range, mode);
+    if (typeof next === "string") {
+      toast.error(t(`timeline.${next}`));
+      return;
+    }
+    if (next === doc) return;
+    const target = locate(next, mode === "keep" ? 0 : range.start);
+    update(() => next);
+    select(target.index);
+    seek(target.source);
+    selectBroll(null);
+    selectFxCue?.(null);
   };
+  const setEdge = (edge: "start" | "end", value: number) =>
+    update(d => trimSegment(d, active.id, edge, value, asset.duration), `trim-${active.id}-${edge}`);
   const move = (direction: number) => {
     const target = index + direction;
     if (target < 0 || target >= doc.segments.length) return;
@@ -189,12 +204,12 @@ export function Timeline({
     });
     select(target);
   };
-  const canSplit = currentTime > active.start + MIN_SEGMENT && currentTime < active.end - MIN_SEGMENT;
 
   // Scrub: press on the ruler or empty track space and drag.
   const scrub = useRef(false);
   const startScrub = (e: React.PointerEvent) => {
     if (e.target !== e.currentTarget || e.button !== 0) return;
+    pause();
     scrub.current = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     seekOut(at(e.clientX));
@@ -224,6 +239,7 @@ export function Timeline({
     if (e.button !== 0) return;
     e.stopPropagation();
     const segment = doc.segments[segmentIndex];
+    pause();
     select(segmentIndex);
     trim.current = {
       id: segment.id,
@@ -244,24 +260,19 @@ export function Timeline({
       return;
     }
     const delta = (e.clientX - d.x) * d.scale;
-    update(
-      (current) => ({
-        ...current,
-        segments: current.segments.map((s) =>
-          s.id !== d.id
-            ? s
-            : d.edge === "start"
-              ? { ...s, start: clamp(d.start + delta, 0, Math.max(0, d.end - MIN_SEGMENT)) }
-              : { ...s, end: clamp(d.end + delta, Math.min(asset.duration, d.start + MIN_SEGMENT), asset.duration) },
-        ),
-      }),
-      d.group,
-    );
+    update(current => trimSegment(current, d.id, d.edge, d[d.edge] + delta, asset.duration), d.group);
   };
 
   const groups = captionGroups(mappedWords(doc), doc.captions.wordsPerLine);
   const pieces = mappedBroll(doc);
-  const step = rulerStep(total / zoom);
+  const [rulerWidth, setRulerWidth] = useState(640);
+  useEffect(() => {
+    if (!scroller.current) return;
+    const observer = new ResizeObserver(([entry]) => setRulerWidth(entry.contentRect.width));
+    observer.observe(scroller.current);
+    return () => observer.disconnect();
+  }, []);
+  const step = rulerStep(total / zoom, rulerWidth);
   // Labels too close to the end would be clipped by the card edge.
   const ticks = Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step).filter(
     (tick) => tick === 0 || total - tick > step * 0.35,
@@ -284,94 +295,136 @@ export function Timeline({
   return (
     <Panel aria-label={t("timeline.region")} className="flex min-h-0 flex-col lg:h-full">
       <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-3 pt-2 pb-1">
-        <ToolButton
-          label={t("timeline.split")}
-          shortcut="S"
-          size="icon-sm"
-          disabled={!canSplit}
-          onClick={() => update((d) => splitSegment(d, index, currentTime))}
-        >
-          <Scissors />
-        </ToolButton>
-        <ToolButton
-          label={t("timeline.remove")}
-          size="icon-sm"
-          className="hover:text-destructive"
-          disabled={doc.segments.length === 1}
-          onClick={() => {
-            const remaining = doc.segments.filter((s) => s.id !== active.id);
-            const nextIndex = Math.max(0, Math.min(index - 1, remaining.length - 1));
-            const nextSegment = remaining[nextIndex];
-            update((d) => ({ ...d, segments: d.segments.filter((s) => s.id !== active.id) }));
-            select(nextIndex);
-            if (nextSegment && (currentTime < nextSegment.start || currentTime > nextSegment.end)) {
-              seek(nextSegment.start);
-            }
-          }}
-        >
-          <Trash2 />
-        </ToolButton>
-        <ToolButton
-          label={t("timeline.duplicate")}
-          size="icon-sm"
-          onClick={() =>
-            update((d) => ({
-              ...d,
-              segments: [...d.segments.slice(0, index + 1), { ...active, id: uid() }, ...d.segments.slice(index + 1)],
-            }))
-          }
-        >
-          <Copy />
-        </ToolButton>
-        <ToolButton label={t("timeline.moveEarlier")} size="icon-sm" disabled={index === 0} onClick={() => move(-1)}>
-          <ArrowLeft />
-        </ToolButton>
-        <ToolButton
-          label={t("timeline.moveLater")}
-          size="icon-sm"
-          disabled={index >= doc.segments.length - 1}
-          onClick={() => move(1)}
-        >
-          <ArrowRight />
-        </ToolButton>
-        <Separator orientation="vertical" className="mx-1.5 !h-4" />
-        {(["in", "out"] as const).map((edge) => (
-          <label key={edge} htmlFor={`studio-${edge}`} className="flex items-center gap-1 text-xs text-muted-foreground">
-            {t(`timeline.${edge}`)}
-            <Input
-              id={`studio-${edge}`}
-              className="h-7 w-[4.5rem] rounded-md border-0 bg-stone-100 px-2 font-mono text-xs shadow-none [appearance:textfield] tabular-nums focus-visible:ring-2 dark:bg-stone-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              aria-label={t(edge === "in" ? "timeline.inPoint" : "timeline.outPoint")}
-              type="number"
-              min={edge === "in" ? 0 : active.start + MIN_SEGMENT}
-              max={edge === "in" ? active.end - MIN_SEGMENT : asset.duration}
-              step="0.01"
-              value={Number((edge === "in" ? active.start : active.end).toFixed(2))}
-              onChange={(e) => {
-                if (e.target.value === "") return;
-                setEdge(edge === "in" ? "start" : "end", Number(e.target.value));
+        {range ? (
+          <>
+            <ToolButton label={t("timeline.clearRange")} shortcut="Esc" size="icon-sm" onClick={toggleMark}>
+              <X />
+            </ToolButton>
+            {range.end - range.start < 0.00001 ? (
+              <span className="px-2 text-xs text-muted-foreground">{t("timeline.rangeHint")}</span>
+            ) : (
+              <>
+                <span className="px-2 font-mono text-xs tabular-nums text-sky-700 dark:text-sky-300">
+                  {timecode(range.start)} – {timecode(range.end)}
+                </span>
+                <div className="flex flex-wrap gap-1 max-sm:order-last max-sm:w-full">
+                  <ToolButton
+                    label={t("timeline.removeRange")}
+                    size="sm"
+                    variant="outline"
+                    disabled={range.end - range.start >= total}
+                    onClick={() => applyRange("remove")}
+                  >
+                    <Scissors />{t("timeline.removeRange")}
+                  </ToolButton>
+                  <ToolButton
+                    label={t("timeline.keepRange")}
+                    size="sm"
+                    variant="secondary"
+                    disabled={range.end - range.start >= total}
+                    onClick={() => applyRange("keep")}
+                  >
+                    <Crop />{t("timeline.keepRange")}
+                  </ToolButton>
+                </div>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <ToolButton
+              label={t("timeline.split")}
+              shortcut="S"
+              size="icon-sm"
+              disabled={!canSplitSegment(doc, index, currentTime)}
+              onClick={split}
+            >
+              <Scissors />
+            </ToolButton>
+            <ToolButton
+              label={t("timeline.remove")}
+              size="icon-sm"
+              className="hover:text-destructive"
+              disabled={doc.segments.length === 1}
+              onClick={() => {
+                const remaining = doc.segments.filter((s) => s.id !== active.id);
+                const nextIndex = Math.max(0, Math.min(index - 1, remaining.length - 1));
+                const nextSegment = remaining[nextIndex];
+                update((d) => ({ ...d, segments: d.segments.filter((s) => s.id !== active.id) }));
+                select(nextIndex);
+                if (nextSegment && (currentTime < nextSegment.start || currentTime > nextSegment.end)) {
+                  seek(nextSegment.start);
+                }
               }}
-            />
-          </label>
-        ))}
-        <ToolButton
-          label={t("timeline.setIn")}
-          shortcut="I"
-          size="sm"
-          className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-          onClick={() => setEdge("start", clamp(currentTime, 0, Math.max(0, active.end - MIN_SEGMENT)))}
-        >
-          {t("timeline.setIn")}
-        </ToolButton>
-        <ToolButton
-          label={t("timeline.setOut")}
-          shortcut="O"
-          size="sm"
-          className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-          onClick={() => setEdge("end", clamp(currentTime, Math.min(asset.duration, active.start + MIN_SEGMENT), asset.duration))}
-        >
-          {t("timeline.setOut")}
-        </ToolButton>
+            >
+              <Trash2 />
+            </ToolButton>
+            <ToolButton
+              label={t("timeline.duplicate")}
+              disabled={doc.segments.length >= MAX_SEGMENTS}
+              size="icon-sm"
+              onClick={() =>
+                update((d) => ({
+                  ...d,
+                  segments: [...d.segments.slice(0, index + 1), { ...active, id: uid() }, ...d.segments.slice(index + 1)],
+                }))
+              }
+            >
+              <Copy />
+            </ToolButton>
+            <ToolButton label={t("timeline.moveEarlier")} size="icon-sm" disabled={index === 0} onClick={() => move(-1)}>
+              <ArrowLeft />
+            </ToolButton>
+            <ToolButton
+              label={t("timeline.moveLater")}
+              size="icon-sm"
+              disabled={index >= doc.segments.length - 1}
+              onClick={() => move(1)}
+            >
+              <ArrowRight />
+            </ToolButton>
+            <Separator orientation="vertical" className="mx-1.5 !h-4" />
+            {(["in", "out"] as const).map((edge) => (
+              <label key={edge} htmlFor={`studio-${edge}`} className="flex items-center gap-1 text-xs text-muted-foreground">
+                {t(`timeline.${edge}`)}
+                <TrimInput
+                  id={`studio-${edge}`}
+                  className="h-7 w-[4.5rem] rounded-md border-0 bg-stone-100 px-2 font-mono text-xs shadow-none [appearance:textfield] tabular-nums focus-visible:ring-2 dark:bg-stone-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  aria-label={t(edge === "in" ? "timeline.inPoint" : "timeline.outPoint")}
+                  type="number"
+                  min={edge === "in" ? 0 : active.start + MIN_SEGMENT}
+                  max={edge === "in" ? active.end - MIN_SEGMENT : asset.duration}
+                  step="0.01"
+                  onFocus={pause}
+                  seconds={edge === "in" ? active.start : active.end}
+                  commit={value => setEdge(edge === "in" ? "start" : "end", value)}
+                />
+              </label>
+            ))}
+            <ToolButton
+              label={t("timeline.setIn")}
+              shortcut="I"
+              size="sm"
+              className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setEdge("start", currentTime)}
+            >
+              {t("timeline.setIn")}
+            </ToolButton>
+            <ToolButton
+              label={t("timeline.setOut")}
+              shortcut="O"
+              size="sm"
+              className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setEdge("end", currentTime)}
+            >
+              {t("timeline.setOut")}
+            </ToolButton>
+            <ToolButton label={t("timeline.mark")} shortcut="M" size="sm"
+              className="h-7 rounded-md px-2 text-xs" onClick={toggleMark}>
+              <Flag />{t("timeline.mark")}
+            </ToolButton>
+          </>
+        )}
         <div className="ml-auto flex items-center gap-1.5">
           <span
             className="mr-2 font-mono text-xs text-muted-foreground tabular-nums max-xl:hidden"
@@ -468,7 +521,7 @@ export function Timeline({
         </div>
         <div ref={scroller} className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
           <div ref={lanes} className="relative space-y-1" style={{ width: `${zoom * 100}%` }}>
-            <div className="relative h-7 cursor-ew-resize select-none" {...scrubbing}>
+            <div className="relative h-7 cursor-ew-resize touch-none select-none" {...scrubbing}>
               {ticks.map((tick) => (
                 <span
                   key={tick}
@@ -508,6 +561,7 @@ export function Timeline({
                     }}
                     onPointerDown={(e) => {
                       e.stopPropagation();
+                      pause();
                       seekOut(at(e.clientX));
                     }}
                     onKeyDown={(e) => {
@@ -522,7 +576,7 @@ export function Timeline({
                     <span className="pointer-events-none absolute bottom-1 left-2.5 max-w-[calc(100%-1.25rem)] truncate rounded bg-black/55 px-1.5 py-px text-[10px] font-medium text-white backdrop-blur-sm">
                       {t("timeline.segment", { n: item.index + 1 })}
                     </span>
-                    {(["start", "end"] as const).map((edge) => (
+                    {!range && (["start", "end"] as const).map((edge) => (
                       <span
                         key={edge}
                         aria-hidden
@@ -624,6 +678,13 @@ export function Timeline({
                 })}
             </div>
             {doc.fx?.music && <MusicTrack doc={doc} {...scrubbing} />}
+            {range && (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 z-10 min-w-0.5 border-x-2 border-sky-500 bg-sky-400/20"
+                style={{ left: pct(range.start), width: pct(range.end - range.start) }}
+              />
+            )}
             <div aria-hidden className="pointer-events-none absolute inset-y-0 z-20 w-0.5 -translate-x-1/2 rounded-full bg-foreground" style={{ left: pct(playhead) }}>
               <div className="absolute top-1 left-1/2 size-3 -translate-x-1/2 rounded-full bg-foreground ring-2 ring-background" />
             </div>
@@ -645,6 +706,29 @@ export function Timeline({
       />
     </Panel>
 
+  );
+}
+
+/** Wait until commit so an empty or partially typed number never changes the cut. */
+function TrimInput({ seconds, commit, ...props }: React.ComponentProps<typeof Input> & {
+  seconds: number;
+  commit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Input
+      {...props}
+      value={draft ?? Number(seconds.toFixed(2))}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft) commit(Number(draft));
+        setDraft(null);
+      }}
+      onKeyDown={e => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") setDraft(null);
+      }}
+    />
   );
 }
 

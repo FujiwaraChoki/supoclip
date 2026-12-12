@@ -1145,9 +1145,12 @@ class SocialService:
             _fallback_post_url(post["provider"], account, external_post_id)
             if external_post_id else None
         )
-        await self.repo.update_post(
+        # A cron poll and a redelivered job can resolve the same accepted upload.
+        # Only the worker that commits this transition owns its event and email.
+        published = await self.repo.update_post(
             self.db,
             post["id"],
+            publishing_attempt=post["attempts"],
             status="published",
             external_post_id=external_post_id,
             external_url=url,
@@ -1156,6 +1159,8 @@ class SocialService:
             published_at=datetime.now(timezone.utc),
             media_token_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
         )
+        if not published:
+            return
         logger.info("Published post %s to %s: %s", post["id"], post["provider"], url)
         capture_event(
             "social_post_published",
@@ -1171,12 +1176,16 @@ class SocialService:
 
     async def _send_publish_notification_if_needed(self, post_id: str) -> None:
         try:
-            context = await self.repo.get_post_notification_context(self.db, post_id)
-        except Exception:  # noqa: BLE001 - notification must never fail publishing
-            logger.exception(
-                "Failed to load publish notification context for post %s", post_id
-            )
-            return
+            await self._send_publish_notification(post_id)
+        except Exception:  # A failed query must not poison the next poll in the batch.
+            logger.exception("Failed to send publish notification for post %s", post_id)
+            try:
+                await self.db.rollback()
+            except Exception:
+                logger.exception("Could not roll back the notification transaction")
+
+    async def _send_publish_notification(self, post_id: str) -> None:
+        context = await self.repo.get_post_notification_context(self.db, post_id)
         if not context:
             logger.warning("Post %s missing notification context; skipping email", post_id)
             return
@@ -1201,29 +1210,24 @@ class SocialService:
                 post_id,
             )
             return
-        try:
-            await email_service.send_clip_published_email(
-                recipient=SocialPublishRecipient(
-                    email=user_email,
-                    name=context.get("user_name"),
-                    first_name=context.get("user_first_name"),
-                ),
-                provider=context["provider"],
-                title=context.get("title") or context.get("hook_title"),
-                external_url=context.get("external_url"),
-                task_id=context.get("task_id"),
-                account_display_name=context.get("account_display_name"),
-                account_username=context.get("account_username"),
-            )
-            stamped = await self.repo.mark_publish_notification_sent(self.db, post_id)
-            if not stamped:
-                logger.info(
-                    "Publish notification stamp already existed for post %s",
-                    post_id,
-                )
-        except Exception:  # noqa: BLE001 - notification must never fail publishing
-            logger.exception(
-                "Failed to send publish notification for post %s", post_id
+        await email_service.send_clip_published_email(
+            recipient=SocialPublishRecipient(
+                email=user_email,
+                name=context.get("user_name"),
+                first_name=context.get("user_first_name"),
+            ),
+            provider=context["provider"],
+            title=context.get("title") or context.get("hook_title"),
+            external_url=context.get("external_url"),
+            task_id=context.get("task_id"),
+            account_display_name=context.get("account_display_name"),
+            account_username=context.get("account_username"),
+        )
+        stamped = await self.repo.mark_publish_notification_sent(self.db, post_id)
+        if not stamped:
+            logger.info(
+                "Publish notification stamp already existed for post %s",
+                post_id,
             )
 
     async def _handle_publish_failure(
@@ -1249,9 +1253,12 @@ class SocialService:
         )
         if can_retry:
             delay = min(3600, 300 * attempts)
-            await self.repo.update_post(
-                self.db, post["id"], status="queued", error_message=message, **handle_fields
+            updated = await self.repo.update_post(
+                self.db, post["id"], publishing_attempt=attempts,
+                status="queued", error_message=message, **handle_fields
             )
+            if not updated:
+                return await self.repo.get_post(self.db, post["id"]) or post
             await self._enqueue_publish(post["id"], attempts, defer_seconds=delay)
             logger.warning(
                 "Publish attempt %s for post %s failed, retrying in %ss: %s",
@@ -1262,7 +1269,7 @@ class SocialService:
             )
         else:
             await self.repo.update_post(
-                self.db, post["id"], status="failed", error_message=message, **handle_fields
+                self.db, post["id"], publishing_attempt=attempts, status="failed", error_message=message, **handle_fields
             )
             logger.error("Publish failed for post %s: %s", post["id"], message)
         return await self.repo.get_post(self.db, post["id"]) or post
@@ -1278,7 +1285,7 @@ class SocialService:
             await self.repo.update_post(
                 self.db,
                 post["id"],
-                status="failed",
+                publishing_attempt=post["attempts"], status="failed",
                 error_message="Lost track of the pending upload.",
             )
             return await self.repo.get_post(self.db, post["id"]) or post
@@ -1289,7 +1296,7 @@ class SocialService:
             minutes=PENDING_PUBLISH_TIMEOUT_MINUTES
         ):
             await self.repo.update_post(
-                self.db, post["id"], status="failed",
+                self.db, post["id"], publishing_attempt=post["attempts"], status="failed",
                 error_message="Could not confirm the upload within 45 minutes. Retry to check its status again.",
             )
             return await self.repo.get_post(self.db, post["id"]) or post

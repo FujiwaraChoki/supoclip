@@ -85,6 +85,22 @@ function cachedEditor(present: typeof draft, revision = 0, serverRevision = 0, s
   return { requests, storage };
 }
 
+it("only retries unsaved changes after clearing browser backups", async () => {
+  const { storage } = cachedEditor({ ...draft, broll: generated });
+  const { result } = renderHook(() => useEditor("/test/editor"));
+  await waitFor(() => expect(result.current.status).toBe("All changes saved"));
+  storage.clear();
+  act(() => result.current.recache());
+  expect(storage.size).toBe(0);
+
+  act(() => result.current.update(doc => ({ ...doc, volume: 0.5 })));
+  storage.clear();
+  act(() => result.current.recache());
+  expect(JSON.parse(storage.get("supoclip-editor:/test/editor")!)).toMatchObject({
+    unsaved: true, history: { present: { volume: 0.5 } },
+  });
+});
+
 it("restores original placements when undoing a cached edit after reload", async () => {
   const transformed = { ...draft, textTransforms: { hook: { x: .1, y: .2, scale: 1.5 } }, captionTransforms: { '["s","a"]': { x: -.1, y: -.2, scale: 1.4 } } };
   cachedEditor(transformed, 0, 0, transformed);

@@ -136,7 +136,7 @@ interface Props {
   save?: () => Promise<void>;
   time: number;
   editTime: number;
-  seek: (value: number) => void;
+  seek: (value: number, end?: number) => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   applyAll: (style: CaptionStyle) => Promise<void>;
   endpoint: string;
@@ -593,7 +593,8 @@ export function Inspector({
                         variant="ghost"
                         aria-label={t("captions.seekWord", { n: i + 1 })}
                         title={t("captions.seekWordTitle")}
-                        onClick={() => seek(word.start)}
+                        disabled={!doc.segments.some(s => s.start < word.end && word.start < s.end)}
+                        onClick={() => seek(word.start, word.end)}
                         className="size-7 text-muted-foreground"
                       >
                         <Play className="size-3" />

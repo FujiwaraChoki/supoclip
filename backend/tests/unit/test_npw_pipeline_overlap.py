@@ -16,6 +16,8 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
+from src.transcription_profile import transcription_profile
+
 from src import ai
 from src.media import timeline
 from src.services import video_service as vs_mod
@@ -160,7 +162,10 @@ async def test_upload_copy_overlaps_transcription_instead_of_blocking_it(monkeyp
     async def transcribe(path: Path, **_kwargs) -> str:
         events.append("transcribe_start")
         path.with_suffix(".transcript_cache.json").write_text(
-            json.dumps({"words": [{"text": "hello", "start": 0, "end": 500}]}), encoding="utf-8"
+            json.dumps({
+                "transcription_profile": transcription_profile(None),
+                "words": [{"text": "hello", "start": 0, "end": 500}],
+            }), encoding="utf-8"
         )
         return "[00:00 - 00:05] hello world"
 
@@ -183,7 +188,10 @@ async def test_upload_copy_still_runs_first_when_transcript_is_cached(monkeypatc
     source = tmp_path / "upload.mp4"
     source.write_bytes(b"video")
     source.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hello", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hello", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
     _patch_upload_pipeline(monkeypatch, source, copy_owed=True)
     events: list[str] = []
@@ -242,7 +250,10 @@ async def test_audio_peaks_prefetch_runs_next_to_transcription(monkeypatch, tmp_
     async def transcribe(path: Path, **_kwargs) -> str:
         transcript_saw_prefetch.append(await asyncio.to_thread(prefetch_started.wait, 1.0))
         path.with_suffix(".transcript_cache.json").write_text(
-            json.dumps({"words": [{"text": "hello", "start": 0, "end": 500}]}), encoding="utf-8"
+            json.dumps({
+                "transcription_profile": transcription_profile(None),
+                "words": [{"text": "hello", "start": 0, "end": 500}],
+            }), encoding="utf-8"
         )
         return "[00:00 - 00:05] hello world"
 
@@ -261,7 +272,10 @@ async def test_source_metadata_upload_overlaps_analysis_and_finishes_before_retu
     source = tmp_path / "talk.mp4"
     source.write_bytes(b"video")
     source.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hello", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hello", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
     _patch_upload_pipeline(monkeypatch, source, copy_owed=False)
     monkeypatch.setattr(vs_mod.VideoService, "prepare_source", staticmethod(AsyncMock(side_effect=lambda p: p)))
@@ -294,7 +308,10 @@ async def test_failed_pipeline_still_finishes_source_metadata_upload(monkeypatch
     source = tmp_path / "talk.mp4"
     source.write_bytes(b"video")
     source.with_suffix(".transcript_cache.json").write_text(
-        json.dumps({"words": [{"text": "hello", "start": 0, "end": 500}]}), encoding="utf-8"
+        json.dumps({
+            "transcription_profile": transcription_profile(None),
+            "words": [{"text": "hello", "start": 0, "end": 500}],
+        }), encoding="utf-8"
     )
     _patch_upload_pipeline(monkeypatch, source, copy_owed=False)
     monkeypatch.setattr(vs_mod.VideoService, "prepare_source", staticmethod(AsyncMock(side_effect=lambda p: p)))

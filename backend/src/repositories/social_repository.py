@@ -745,12 +745,14 @@ class SocialRepository:
         return [SocialRepository.serialize_post(row) for row in result.fetchall()]
 
     @staticmethod
-    async def update_post(db: AsyncSession, post_id: str, **fields: Any) -> None:
+    async def update_post(
+        db: AsyncSession, post_id: str, *, publishing_attempt: Optional[int] = None, **fields: Any
+    ) -> bool:
         unknown = set(fields) - _POST_UPDATABLE_COLUMNS
         if unknown:
             raise ValueError(f"Cannot update social post columns: {sorted(unknown)}")
         if not fields:
-            return
+            return False
         assignments = []
         params: Dict[str, Any] = {"id": post_id}
         for column, value in fields.items():
@@ -764,11 +766,17 @@ class SocialRepository:
                 assignments.append(f"{column} = :{column}")
                 params[column] = value
         assignments.append("updated_at = NOW()")
-        await db.execute(
-            text(f"UPDATE social_posts SET {', '.join(assignments)} WHERE id = :id"),
+        condition = "id = :id"
+        if publishing_attempt is not None:
+            condition += " AND status = 'publishing' AND attempts = :attempt"
+            params["attempt"] = publishing_attempt
+        result = await db.execute(
+            text(f"UPDATE social_posts SET {', '.join(assignments)} WHERE {condition} RETURNING id"),
             params,
         )
+        updated = result.first() is not None
         await db.commit()
+        return updated
 
     @staticmethod
     async def delete_post(
@@ -1122,6 +1130,8 @@ class SocialRepository:
             {"post_id": post_id},
         )
         row = result.fetchone()
+        # Release the read transaction before waiting on the mail provider.
+        await db.commit()
         if not row:
             return None
         return {

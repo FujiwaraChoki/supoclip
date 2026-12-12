@@ -193,7 +193,9 @@ async def test_editor_prepares_stream_source_and_cleans_only_its_download(stream
 
     @asynccontextmanager
     async def sessions():
-        yield SimpleNamespace(close=AsyncMock())
+        yield SimpleNamespace(
+            close=AsyncMock(), execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: None)),
+        )
 
     def render(*args, **kwargs):
         if render_succeeds:

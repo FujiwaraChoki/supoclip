@@ -26,15 +26,31 @@ describe("generation progress recovery", () => {
     expect(result.current.reconnecting).toBe(true);
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(refresh).toHaveBeenCalledTimes(2);
-    act(() => { source.onopen?.(); source.emit("clip_ready", { clip: { id: "clip" } }); });
+    await act(async () => { source.onopen?.(); source.emit("clip_ready", { clip: { id: "clip" } }); });
+    expect(refresh).toHaveBeenCalledTimes(3);
     expect(onClip).toHaveBeenCalledWith({ id: "clip" });
     expect(result.current.reconnecting).toBe(false);
     await act(async () => { source.emit("progress", { status: "completed", progress: 100 }); });
-    expect(refresh).toHaveBeenCalledTimes(3);
+    expect(refresh).toHaveBeenCalledTimes(4);
     rerender({ active: false });
     expect(source.close).toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(refresh).toHaveBeenCalledTimes(3);
+    expect(refresh).toHaveBeenCalledTimes(4);
+    unmount();
+  });
+
+  it("queues a fresh snapshot if the reconnect races the disconnect read", async () => {
+    let finish!: () => void;
+    const refresh = vi.fn().mockResolvedValue(true)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const { unmount } = renderHook(() =>
+      useTaskProgress({ taskId: "one", active: true, refresh, onProgress: vi.fn(), onClip: vi.fn() }),
+    );
+    const source = FakeEventSource.instances[0];
+    act(() => { source.onerror?.(); source.onopen?.(); });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(refresh).toHaveBeenCalledTimes(2);
     unmount();
   });
 
