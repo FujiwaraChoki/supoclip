@@ -15,6 +15,7 @@
     "uploadFontRetry": "Gagal mengunggah font. Coba lagi, ya.",
     "processVideo": "Gagal memproses video. Coba lagi, ya.",
     "noAudio": "Video ini tidak punya trek audio. SupoClip butuh ucapan untuk menemukan klip. Unggah file yang ada suaranya, atau tempel tautan YouTube. Tidak ada menit yang terpakai.",
+    "audioUnreadable": "Kami tidak bisa membaca trek audio video ini. Pastikan file diputar dengan suara, lalu unggah lagi. Tidak ada menit yang terpakai.",
     "fileTooLarge": "File ini {size}, melebihi batas unggah {limit}. Coba ekspor yang lebih pendek atau file yang lebih kecil.",
     "api": "Error API: {status}"
   },

@@ -19,6 +19,8 @@ def creation(monkeypatch):
     monkeypatch.setattr(tasks.BillingService, "assert_can_create_task", AsyncMock(return_value=billing))
     monkeypatch.setattr(tasks, "_get_user_id_from_headers", AsyncMock(return_value="user-1"))
     monkeypatch.setattr(tasks, "_save_task_source_metadata", AsyncMock())
+    # Uploads have sound unless a test says otherwise.
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_has_audio", MagicMock(return_value=True))
     service = SimpleNamespace(
         video_service=VideoService(),
         create_task_with_source=AsyncMock(return_value="task-1"),
@@ -302,16 +304,39 @@ async def test_upload_without_audio_is_rejected_before_charge_or_queue(monkeypat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("has_audio", [True, None])
-async def test_upload_with_audio_or_unreadable_audio_probe_still_queues(monkeypatch, creation, has_audio):
+@pytest.mark.parametrize("probe_results", [[True], [None, True]])
+async def test_upload_with_audio_queues_even_after_one_failed_audio_probe(monkeypatch, creation, probe_results):
     request, service, queue, _billing = creation
     request.json.return_value = {"source": {"url": "upload://video.mp4"}}
     monkeypatch.setattr(tasks.VideoService, "probe_upload_duration", MagicMock(return_value=90.0))
-    monkeypatch.setattr(tasks.VideoService, "probe_upload_has_audio", MagicMock(return_value=has_audio))
+    probe = MagicMock(side_effect=probe_results)
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_has_audio", probe)
     result = await tasks.create_task(request, db=None)
     assert result["task_id"] == "task-1"
+    assert probe.call_count == len(probe_results)
     service.create_task_with_source.assert_awaited()
     queue.enqueue_processing_job.assert_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, OSError("signed URL refused")])
+async def test_upload_whose_audio_cannot_be_read_is_refused_before_charge(monkeypatch, creation, failure):
+    # A probe that keeps failing must not pass the file as if it had sound:
+    # it would be charged, queued and fail later in the worker.
+    request, service, queue, _billing = creation
+    request.json.return_value = {"source": {"url": "upload://video.mp4"}}
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_duration", MagicMock(return_value=90.0))
+    probe = MagicMock(side_effect=failure) if isinstance(failure, Exception) else MagicMock(return_value=None)
+    monkeypatch.setattr(tasks.VideoService, "probe_upload_has_audio", probe)
+    with pytest.raises(HTTPException) as error:
+        await tasks.create_task(request, db=None)
+    assert error.value.status_code == 422
+    assert error.value.detail["code"] == "VIDEO_AUDIO_UNREADABLE"
+    assert "No minutes were used" in error.value.detail["message"]
+    assert probe.call_count == 2
+    service.create_task_with_source.assert_not_awaited()
+    queue.enqueue_processing_job.assert_not_awaited()
+    assert tasks.BillingService.assert_can_create_task.await_args_list == [call("user-1")]
 
 
 @pytest.mark.asyncio

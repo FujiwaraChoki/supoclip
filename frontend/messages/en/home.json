@@ -15,6 +15,7 @@
     "uploadFontRetry": "Failed to upload font. Please try again.",
     "processVideo": "Failed to process video. Please try again.",
     "noAudio": "This video has no audio track. SupoClip needs speech to find clips. Please upload a file with sound or paste the YouTube link instead. No minutes were used.",
+    "audioUnreadable": "We couldn't read this video's audio track. Check that the file plays with sound and upload it again. No minutes were used.",
     "fileTooLarge": "This file is {size}, which is over the {limit} upload limit. Try a shorter export or a smaller file.",
     "api": "API error: {status}"
   },

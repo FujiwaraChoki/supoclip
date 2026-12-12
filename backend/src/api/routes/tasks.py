@@ -39,7 +39,13 @@ from ...repositories.task_idempotency_repository import (
 from ...database import get_db
 from ...database import AsyncSessionLocal
 from ...services.task_service import TaskService
-from ...errors import NO_AUDIO_ERROR_CODE, NO_AUDIO_MESSAGE, VIDEO_NO_AUDIO
+from ...errors import (
+    AUDIO_UNREADABLE_MESSAGE,
+    NO_AUDIO_ERROR_CODE,
+    NO_AUDIO_MESSAGE,
+    VIDEO_AUDIO_UNREADABLE,
+    VIDEO_NO_AUDIO,
+)
 from ...services.fx_clip_jobs import stale_job_error
 from ...services.video_service import VideoService
 from ...media.upload_ingest import foreign_upload
@@ -582,19 +588,34 @@ async def _preflight_upload_source(url: str, user_id: str, duration_limit: Optio
         raise HTTPException(status_code=422, detail=video_too_long_detail(duration, duration_limit, upload=True))
 
     # Same headers as the duration probe, still before the task is created
-    # or any minutes are recorded. A failed probe is not a silent video.
+    # or any minutes are recorded. The duration probe just read this file, so
+    # a probe that fails now is usually a blip: ask once more. A file whose
+    # audio still can't be read is refused here rather than charged, queued
+    # and failed later in the worker.
     has_audio = None
-    try:
-        if reference:
-            has_audio = await run_in_thread(
-                VideoService.probe_upload_has_audio, url, user_id, reference
-            )
-        else:
-            has_audio = await run_in_thread(VideoService.probe_upload_has_audio, url, user_id)
-    except Exception:
-        logger.warning("Could not probe upload audio for %s", url)
+    for _attempt in range(2):
+        try:
+            if reference:
+                has_audio = await run_in_thread(
+                    VideoService.probe_upload_has_audio, url, user_id, reference
+                )
+            else:
+                has_audio = await run_in_thread(VideoService.probe_upload_has_audio, url, user_id)
+        except Exception:
+            logger.warning("Could not probe upload audio for %s", url, exc_info=True)
+            has_audio = None
+        if has_audio is not None:
+            break
     if has_audio is False:
         raise HTTPException(status_code=422, detail=_no_audio_detail())
+    if has_audio is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": VIDEO_AUDIO_UNREADABLE,
+                "message": AUDIO_UNREADABLE_MESSAGE,
+            },
+        )
     return duration
 
 
