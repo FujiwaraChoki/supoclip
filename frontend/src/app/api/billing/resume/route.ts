@@ -22,20 +22,21 @@ export async function POST() {
   }
 
   return billingAccountRoute(session.user.id, "resume", async () => {
-    const user = await getPrismaClient().user.findUnique({
-      where: { id: session.user.id },
-      select: { stripe_subscription_id: true, subscription_provider: true },
-    });
-
-    if (!user?.stripe_subscription_id || user.subscription_provider === "apple") {
-      return NextResponse.json(
-        { error: "No Stripe subscription to restart" },
-        { status: 400 },
-      );
-    }
-
-    const stripe = getServerStripeClient();
+    // The lookup is inside the handled path too: a database failure is a retryable 503.
     try {
+      const user = await getPrismaClient().user.findUnique({
+        where: { id: session.user.id },
+        select: { stripe_subscription_id: true, subscription_provider: true },
+      });
+
+      if (!user?.stripe_subscription_id || user.subscription_provider === "apple") {
+        return NextResponse.json(
+          { error: "No Stripe subscription to restart" },
+          { status: 400 },
+        );
+      }
+
+      const stripe = getServerStripeClient();
       let subscription: Stripe.Subscription = await stripe.subscriptions.retrieve(
         user.stripe_subscription_id,
       );

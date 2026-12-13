@@ -167,6 +167,17 @@ describe("/api/billing/resume", () => {
     expect(await syncFailure.json()).toMatchObject({ code: "billing_retry", retryable: true });
   });
 
+  it("answers the user lookup failing with a retryable 503 before calling Stripe", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(getPrismaClient).mockReturnValue({
+      user: { findUnique: vi.fn().mockRejectedValue(new Error("database unavailable")) },
+    } as never);
+    const response = await POST();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "billing_retry", retryable: true });
+    expect(getServerStripeClient).not.toHaveBeenCalled();
+  });
+
   it("refuses subscriptions that have already ended", async () => {
     mockUser({ stripe_subscription_id: "sub_123", subscription_provider: "stripe" });
     const update = vi.fn();

@@ -23,16 +23,17 @@ export async function POST(request: Request): Promise<Response> {
     return NextResponse.json({ error: "Invalid cancellation reason" }, { status: 400 });
 
   return billingAccountRoute(session.user.id, "cancel", async () => {
-    const user = await getPrismaClient().user.findUniqueOrThrow({
-      where: { id: session.user.id },
-    });
-    if (!user.stripe_subscription_id || user.subscription_provider !== "stripe")
-      return NextResponse.json(
-        { error: "No Stripe subscription" },
-        { status: 400 },
-      );
-    const stripe = getServerStripeClient();
+    // The lookup is inside the handled path too: a database failure is a retryable 503.
     try {
+      const user = await getPrismaClient().user.findUniqueOrThrow({
+        where: { id: session.user.id },
+      });
+      if (!user.stripe_subscription_id || user.subscription_provider !== "stripe")
+        return NextResponse.json(
+          { error: "No Stripe subscription" },
+          { status: 400 },
+        );
+      const stripe = getServerStripeClient();
       const current = await stripe.subscriptions.retrieve(
         user.stripe_subscription_id,
       );

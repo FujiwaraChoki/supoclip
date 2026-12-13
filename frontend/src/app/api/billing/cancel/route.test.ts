@@ -202,6 +202,18 @@ describe("cancelling a subscription that a schedule manages", () => {
     expect((await response.json()).code).toBe("billing_unavailable");
   });
 
+  it("answers the user lookup failing with a retryable 503 before calling Stripe", async () => {
+    const { release, update } = stripeWithSchedule();
+    vi.mocked(getPrismaClient).mockReturnValue({
+      user: { findUniqueOrThrow: vi.fn().mockRejectedValue(new Error("database unavailable")) },
+    } as never);
+    const response = await POST(request());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "billing_retry", retryable: true });
+    expect(release).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("answers a database or sync failure with a retryable 503, never a raw 500", async () => {
     stripeWithSchedule();
     vi.mocked(syncSubscriptionUpdate).mockRejectedValue(new Error("database unavailable"));
