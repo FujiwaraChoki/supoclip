@@ -431,9 +431,11 @@ def test_rendered_interview_keeps_every_frame_at_1080x1920(cut_clip):
         interview_layout.Segment(1.0167, 2.0, "single", "one_person", [(280.0, 60.0, 80.0, 100.0)]),
     ]
     graph, _ = build_interview_filter(segments, 640, 360)
+    # The concat filter has a variable time base. Some rawvideo muxers
+    # default to 25 fps, so inspect every frame emitted by the filter.
     result = subprocess.run([
         "ffmpeg", "-v", "error", "-i", str(cut_clip), "-filter_complex", graph + ";[vout]scale=54:96[p]",
-        "-map", "[p]", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+        "-map", "[p]", "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
     ], capture_output=True, timeout=60)
     assert result.returncode == 0, result.stderr
     frames = np.frombuffer(result.stdout, np.uint8).reshape(-1, 96, 54, 3)
@@ -446,6 +448,29 @@ def test_rendered_interview_keeps_every_frame_at_1080x1920(cut_clip):
         "-map", "[vout]", "-frames:v", "1", "-f", "null", "-",
     ], capture_output=True, timeout=60)
     assert probe.returncode == 0, probe.stderr
+
+
+@needs_ffmpeg
+def test_exported_interview_keeps_the_cut_when_tracking_starts(cut_clip, tmp_path):
+    times = [1.03, 1.3, 1.6, 1.9]
+    boxes = {t: (210. + (t - 1) * 180, 60., 80., 100.) for t in times}
+    graph, _ = build_interview_filter([
+        interview_layout.Segment(0, 1.0167, "pair", "two_people",
+                                 [(150., 80., 50., 64.), (440., 80., 50., 64.)]),
+        interview_layout.Segment(1.0167, 2., "single", "one_person",
+                                 [(280., 60., 80., 100.)], times=times, tracks=[boxes]),
+    ], 640, 360)
+    assert ":exact=1" in graph
+    out = tmp_path / "interview.mp4"
+    assert reframing.render_reframed_clip_ffmpeg(
+        cut_clip, out, "vertical", vertical_plan=(graph, "complex"),
+    )[0]
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(out), "-vf", "scale=54:96",
+        "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+    ], timeout=60)
+    frames = np.frombuffer(raw, np.uint8).reshape(-1, 96, 54, 3)
+    assert (frames[:, 48, 27, 0] > 180).tolist() == [True] * 31 + [False] * 29
 
 
 def test_opening_on_a_two_shot_moves_the_hook_title_to_the_panel_seam():

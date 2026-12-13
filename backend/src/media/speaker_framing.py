@@ -1078,10 +1078,18 @@ def build_speaker_filter_plan(
         "%d tracked shot(s)",
         len(mapping or {}), len(segments), len(tracked),
     )
-    crop_chain = (
-        f"crop={crop_w}:{crop_h}:x='{build_crop_x_expression(pieces)}':y=0,"
-        f"{VERTICAL_SCALE_CHAIN}"
-    )
+    if tracked:
+        from .motion_crop import pan_curve, precision_crop
+
+        # Interpolate each tracked shot independently. Speaker changes in
+        # the underlying plan must remain instantaneous.
+        expr = build_step_x_expression(segments)
+        for (a, b), path in tracked.items():
+            keys = [(t, x) for t, _, x, _ in path] + [(path[-1][1], path[-1][3])]
+            expr = f"if(gte(t\\,{a:.6f})-gte(t\\,{b:.6f})\\,{pan_curve(keys)}\\,{expr})"
+        crop_chain = precision_crop(width, height, crop_w, crop_h, expr) + "," + VERTICAL_SCALE_CHAIN
+    else:
+        crop_chain = f"crop={crop_w}:{crop_h}:x='{build_step_x_expression(segments)}':y=0,{VERTICAL_SCALE_CHAIN}"
     panels = []
     result = (crop_chain, "vf")
     if overlaps:

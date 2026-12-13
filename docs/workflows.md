@@ -154,6 +154,13 @@ Download and transcription are shared with highlights. After that:
 Highlights with instructions take the original pipeline with one extra block
 in the user prompt and a derived cache key.
 
+### Camera movement in vertical clips
+
+Tracked crops use fractional positions and ease into stops and turns. A cut
+resets tracking without panning between shots. Moving crops follow common
+source rates from 20 to 60 fps, including 23.976, 29.97 and 59.94 fps.
+Dynamic edits and fixed-rate zoom effects keep their own cadence.
+
 ## Failures, refunds, cancel and resume
 
 A workflow never pads its output. When it cannot deliver what it promised it
