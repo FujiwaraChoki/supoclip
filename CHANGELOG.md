@@ -6,6 +6,8 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-13
 
+- **New:** Continue your last project from Home, reuse a favorite look, and follow a YouTube channel for new videos. Choose which uploads to clip or set a monthly limit for automatic highlights. Creators can also plan one post per day for YouTube or Instagram. ([#693](https://github.com/FujiwaraChoki/supoclip/pull/693))
+
 - **Improved:** Vertical clips follow speakers and moving subjects more smoothly through slow pans and stops. When a presenter stands beside a diagram, both can stay in view. ([#692](https://github.com/FujiwaraChoki/supoclip/pull/692))
 
 - **Improved:** When a YouTube video is available only in certain countries, SupoClip can try up to three other countries where YouTube allows playback. ([#688](https://github.com/FujiwaraChoki/supoclip/pull/688))

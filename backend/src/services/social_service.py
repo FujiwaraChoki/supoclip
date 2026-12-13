@@ -603,6 +603,7 @@ class SocialService:
         hashtags: Optional[List[str]],
         privacy_level: Optional[str],
         scheduled_for: Optional[str],
+        schedule_only: bool = False,
         team_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         task = await self.task_repo.get_task_by_id(self.db, task_id)
@@ -675,6 +676,8 @@ class SocialService:
         when = _parse_schedule(scheduled_for)
         now = datetime.now(timezone.utc)
         status = "scheduled" if when and when > now + timedelta(seconds=30) else "queued"
+        if schedule_only and (status != "scheduled" or when > now + timedelta(days=MAX_SCHEDULE_DAYS)):
+            raise SocialValidationError("Choose a future posting time within the scheduling window.")
         if status == "scheduled" and not await self.can_schedule(user_id, team_id=team_id):
             raise SocialPlanRequired(
                 "Scheduling posts requires an active Team plan. You can still publish right away."

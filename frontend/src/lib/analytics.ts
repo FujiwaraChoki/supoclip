@@ -20,6 +20,7 @@ import type { Workflow } from "@/lib/workflows";
 export type SourceKind = SupportedVideoSource | "upload";
 
 export type ProductEvents = {
+  creator_tools_shown: { variant: "tools" | "control"; surface: "home" | "project" };
   first_clip_can_play: { workflow: Workflow; seconds_since_creation: number; seconds_since_visible: number };
   signup_completed: { method: "email" };
   /** A recognised link in the create composer, or a picked video file. */

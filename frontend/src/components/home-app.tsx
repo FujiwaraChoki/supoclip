@@ -1,5 +1,8 @@
 "use client";
 
+import { CreatorTools } from "@/components/creator-tools";
+import { loadStyle } from "@/lib/creator-tools";
+import { toast } from "sonner";
 import { PebbleIcon } from "@/components/agent/agent-mark";
 import { useState, useRef, useEffect, useCallback, useMemo, useId } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -272,6 +275,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const workflowLength: ClipLength = workflowLengths[lengthWorkflow] ?? "auto";
   const setWorkflowLength = (length: ClipLength) => setWorkflowLengths((current) => ({ ...current, [lengthWorkflow]: length }));
 
+  const styleProject = searchParams.get("style");
   const requestedWorkflow = searchParams.get("workflow");
   useEffect(() => {
     // "/?workflow=series" from the command palette: pick it, then tidy the address bar.
@@ -467,8 +471,11 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     setSettingsLoaded(false);
     if (session?.user?.id) {
       setIsClipLengthLoading(true);
-      void fetch("/api/preferences")
-        .then((response) => response.ok ? response.json() : null)
+      const defaults = () => fetch("/api/preferences").then(response => response.ok ? response.json() : null);
+      void (styleProject ? loadStyle(styleProject).catch(() => {
+        if (!cancelled) toast.error(tCommon("creator.failed"));
+        return defaults();
+      }) : defaults())
         .then((preferences) => {
           if (cancelled) return;
           if (!clipLengthEdited.current && isClipLength(preferences?.clipLength)) {
@@ -487,7 +494,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
       setIsClipLengthLoading(false);
     }
     return () => { cancelled = true; };
-  }, [session?.user?.id]);
+  }, [session?.user?.id, styleProject, tCommon]);
 
   // Saved settings fill in whatever the user hasn't already changed while they loaded.
   function applyCreateSettings(saved: CreateSettings) {
@@ -1898,7 +1905,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
           </p>
         </div>
 
-        <section className="mt-16 md:mt-24" aria-labelledby="recent-heading">
+        {!preview?.active && <div className="mx-auto max-w-3xl"><CreatorTools /></div>}
+        <section className="mt-12" aria-labelledby="recent-heading">
           <div className="mb-4 flex items-end justify-between">
             <h2 id="recent-heading" className="font-display text-lg font-bold tracking-tight">{t("recent")}</h2>
             {recent && recent.length > 0 && (

@@ -15,6 +15,9 @@ import { getClipUrl, requestAction, EXPORT_PRESETS } from "@/lib/clip-actions";
 import { clipExportFilePath, pollClipExport, triggerFileDownload } from "@/lib/clip-export";
 import { followClipJob } from "@/lib/clip-job";
 import { downloadAllClips } from "@/lib/clip-archive";
+import { CreatorTools } from "@/components/creator-tools";
+import { DailyPlanner } from "@/components/daily-planner";
+import { recordChoice } from "@/lib/creator-tools";
 import { trackClipExport } from "@/lib/clip-export-tracking";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { taskPathFromCreate } from "@/lib/task-create";
@@ -480,11 +483,13 @@ export default function TaskPage() {
   const isSeries = workflow === "series";
   const heroClip = SINGLE_OUTPUT.has(workflow) && clips.length === 1 ? clips[0] : null;
   const socialEnabled = Boolean(session?.user?.id) && task?.status === "completed";
-  const publishSurfaceVisible = focusIndex !== null || isSeries || Boolean(heroClip);
+  const [exported, setExported] = useState(false);
+  const showPlanner = billingSummary?.can_schedule_posts === true && clips.length > 1;
+  const publishSurfaceVisible = focusIndex !== null || isSeries || Boolean(heroClip) || showPlanner;
   const socialContext = useSocialPublishContext(socialEnabled && publishSurfaceVisible);
   const socialConnections = socialContext.connections ?? NO_CONNECTIONS;
   const socialProviders = socialContext.providers ?? NO_PROVIDERS;
-  const { posts: socialPosts, reload: loadSocialPosts } = useTaskSocialPosts(taskId, socialEnabled);
+  const { posts: socialPosts, loaded: postsReady, reload: loadSocialPosts } = useTaskSocialPosts(taskId, socialEnabled);
   useSocialPostToasts(socialPosts);
 
   const buildSupportError = useCallback(async (response: Response, fallbackMessage: string) => {
@@ -654,6 +659,7 @@ export default function TaskPage() {
       });
 
       if (response.ok) {
+        recordChoice(taskId, "discard");
         removeTaskDrafts(String(params.id), clipId);
         updateTaskDetail<TaskDetails, Clip>(queryClient, taskId, (current) => ({ ...current, clips: current.clips.filter((clip) => clip.id !== clipId) }));
         setDeletingClipId(null);
@@ -822,6 +828,11 @@ export default function TaskPage() {
     }
   };
 
+  function noteDownload() {
+    recordChoice(taskId, "download");
+    setExported(true);
+  }
+
   const handleExportClip = async (clipId: string, fallbackFilename: string) => {
     if (!session?.user?.id || !task?.id) return;
 
@@ -845,6 +856,7 @@ export default function TaskPage() {
       `${fallbackFilename.replace(/\.mp4$/i, "")}_${exportPreset}.mp4`,
     );
     void trackClipExport({ userId: session.user.id, surface: "task", format: exportPreset });
+    noteDownload();
   };
 
   const downloadOriginal = (clip: Clip) => {
@@ -856,6 +868,7 @@ export default function TaskPage() {
     link.click();
     link.remove();
     if (session?.user?.id) void trackClipExport({ userId: session.user.id, surface: "task", format: "original" });
+    noteDownload();
   };
 
   const handleDownloadClip = (clip: Clip) => {
@@ -878,6 +891,7 @@ export default function TaskPage() {
         fallbackMessage: t("errors.downloadAll"),
       });
       if (session?.user?.id) void trackClipExport({ userId: session.user.id, surface: "task", format: "zip" });
+      noteDownload();
     } catch (downloadError) {
       toast.error(downloadError instanceof Error ? downloadError.message : t("errors.downloadAll"));
     } finally {
@@ -1270,6 +1284,12 @@ export default function TaskPage() {
       <div className="mt-8">
         {alreadyProcessing && task && (task.status === "queued" || task.status === "processing") && (
           <p role="status" className="mb-4 text-sm text-muted-foreground">{t("alreadyProcessing")}</p>
+        )}
+        {tileEditable && !clipJobActive && clips.length > 0 && (
+          <CreatorTools key={taskId} taskId={taskId}>
+            {showPlanner && postsReady && <DailyPlanner taskId={taskId} clips={sortedClips} exported={exported} accounts={socialConnections}
+              providers={socialProviders} posts={socialPosts} reload={loadSocialPosts} />}
+          </CreatorTools>
         )}
         {reconnecting && <p role="status" className="mb-4 text-sm text-muted-foreground">{readOnly ? t("reconnectingOther") : t("reconnectingOwn")}</p>}
         {clipJob && (

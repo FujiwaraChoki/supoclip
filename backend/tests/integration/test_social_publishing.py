@@ -77,6 +77,11 @@ async def test_schedule_publish_and_metrics_with_real_repository(
     refreshed = await client.post(f"/social/posts/{post['id']}/refresh-metrics", headers=auth_headers)
     assert refreshed.status_code == 200
     assert refreshed.json()["post"]["metrics"]["views"] == 100
+    home = (await client.get("/creator/home", headers=auth_headers)).json()
+    assert home["top"]["task_id"] == payload["task_id"]
+    assert home["top"]["views"] == 100
+    assert home["top"]["total"] >= 100
+    assert home["top"]["hook_type"] is None
     detail = await client.get(f"/social/posts/{post['id']}", headers=auth_headers)
     assert len(detail.json()["post"]["metrics_history"]) == 1
     assert len(provider.publish_calls) == 1
@@ -641,3 +646,15 @@ async def test_settings_keep_scheduled_clip_and_claim_uses_new_render(
     await publishing.repo.update_post(db_session, post["id"], status="queued")
     claimed = await publishing.repo.claim_post(db_session, post["id"], media_token_expires_at=None)
     assert claimed["source_file_path"] == str(edited)
+
+
+@pytest.mark.asyncio
+async def test_daily_plan_never_publishes_a_stale_slot(social_setup, client, auth_headers):
+    provider, payload = social_setup
+    payload["scheduled_for"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    payload["schedule_only"] = True
+    response = await client.post("/social/posts", headers=auth_headers, json=payload)
+    assert response.status_code == 400
+    posts = await client.get("/social/posts", params={"task_id": payload["task_id"]}, headers=auth_headers)
+    assert posts.json()["posts"] == []
+    assert not provider.publish_calls

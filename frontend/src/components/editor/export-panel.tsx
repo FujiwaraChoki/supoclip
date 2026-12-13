@@ -35,6 +35,7 @@ import {
   type ExportJob,
 } from "@/lib/editor/document";
 import { useSession } from "@/lib/auth-client";
+import { recordChoice } from "@/lib/creator-tools";
 import { trackClipExport } from "@/lib/clip-export-tracking";
 import { exportDraft } from "@/lib/editor/export-draft";
 import {
@@ -288,6 +289,7 @@ export function ExportPanel({
           control.signal,
           setProgress,
         );
+        if (userId) recordChoice(taskId, "download");
         if (userId) void trackClipExport({ userId, surface: "editor", format: preset });
         toast.success(t("export.exported"));
       } else {
@@ -641,7 +643,7 @@ export function ExportPanel({
                         <a
                           href={`${job.endpoint}/exports/${job.id}/file`}
                           download
-                          onClick={() => { if (userId) void trackClipExport({ userId, surface: "editor_queue", format: "queued_render" }); }}
+                          onClick={() => { if (userId) recordChoice(taskId, "download"); if (userId) void trackClipExport({ userId, surface: "editor_queue", format: "queued_render" }); }}
                         >
                           <Download />
                           {t("export.download")}

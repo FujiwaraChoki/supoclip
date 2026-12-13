@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { AgentComposer } from "@/components/agent/agent-composer";
 import { AgentMark } from "@/components/agent/agent-mark";
 import { PostRow } from "@/components/agent/agent-cards";
+import { CreatorTools } from "@/components/creator-tools";
 import { AppShell } from "@/components/app/app-shell";
 import { ClipCover } from "@/components/app/clip-cover";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -192,6 +193,7 @@ export function AgentHome({ manualHref = "/?mode=manual" }: { manualHref?: strin
               {t("manualLink")}
             </Link>
           </p>
+          <CreatorTools />
           {gate.dialog}
         </div>
 

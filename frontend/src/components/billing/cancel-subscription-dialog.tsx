@@ -57,6 +57,7 @@ export function CancelSubscriptionDialog({
   onCancelled,
 }: CancelSubscriptionDialogProps) {
   const t = useTranslations("settings.plan");
+  const creator = useTranslations("common.creator");
   const plans = useBillingPlanText();
   const locale = useLocale();
   const [currentStep, setStep] = useState<Step>("feedback");
@@ -155,7 +156,12 @@ export function CancelSubscriptionDialog({
     offer: t("cancelFlow.stepOffer"),
     confirm: t("cancelFlow.stepConfirm"),
   };
-  const offerText = offer && (offer.kind === "upgrade"
+  const offerText = offer && (offer.kind === "smaller"
+    ? {
+        title: creator("smaller"),
+        detail: `${t(offer.interval === "year" ? "offerAnnual" : "offerMonthly", { price: planPrice(offer.plan, offer.interval) })} · ${offer.plan.resolution} · ${creator("smallerDetail", { minutes: plans.formatMinutes(offer.plan.minuteLimit) })}`,
+      }
+    : offer.kind === "upgrade"
     ? {
         title: t("creatorCapacity", { plan: plans.planName(offer.plan.id), minutes: plans.formatMinutes(offer.plan.minuteLimit) }),
         detail: `${t(offer.interval === "year" ? "offerAnnual" : "offerMonthly", { price: planPrice(offer.plan, offer.interval) })} · ${offer.plan.resolution}`,

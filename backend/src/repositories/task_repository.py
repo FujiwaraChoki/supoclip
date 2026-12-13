@@ -164,6 +164,13 @@ class TaskRepository:
                     text("UPDATE tasks SET source_metadata = CAST(:metadata AS JSONB) WHERE id = :task_id"),
                     {"metadata": json.dumps(source_metadata), "task_id": task_id},
                 )
+            if source_metadata and source_metadata.get("channel_upload"):
+                from ..creator_channels import bind_upload
+
+                await bind_upload(
+                    db, user_id, source_metadata["channel_upload"], task_id, source_duration_seconds,
+                    automatic=source_metadata.get("channel_automatic") is True,
+                )
             if charge_minutes:
                 await record_minute_usage(
                     db, user_id, task_id, source_duration_seconds, team_id=team_id

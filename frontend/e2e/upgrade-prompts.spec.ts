@@ -248,7 +248,7 @@ test("cancellation walks through feedback, an offer and confirmation, keeping th
 
 test("cancellation works with only a keyboard on a phone", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await mockApp(page, { ...renewing, plan: "scale", billing_interval: "year" });
+  await mockApp(page, { ...renewing, plan: "scale", billing_interval: "year", minute_limit: 1500, usage_minutes: 900, remaining_minutes: 600 });
   let reason = "";
   await page.route("**/api/billing/cancel", (route) => {
     reason = route.request().postDataJSON().reason;
@@ -259,7 +259,7 @@ test("cancellation works with only a keyboard on a phone", async ({ page }, test
   await cancel.focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
-  // Annual Creator has no relevant offer, so the flow is two steps.
+  // Annual Creator usage exceeds Pro, so the flow is two steps.
   await expect(dialog.getByText("Step 1 of 2")).toBeVisible();
   await page.keyboard.type("Taking a break for a few months.");
   await page.keyboard.press("ControlOrMeta+Enter");
@@ -291,7 +291,8 @@ for (const [name, billing, plan, interval] of [
   ["annual savings", summary, "pro", "year"],
   ["more capacity", proAtLimit, "scale", "month"],
   ["yearly capacity", { ...summary, billing_interval: "year" }, "scale", "year"],
-  ["Creator savings", { ...summary, plan: "scale" }, "scale", "year"],
+  ["Creator savings", { ...summary, plan: "scale", minute_limit: 1500, usage_minutes: 900, remaining_minutes: 600 }, "scale", "year"],
+  ["a smaller plan", { ...summary, plan: "scale", minute_limit: 1500, remaining_minutes: 1380 }, "pro", "month"],
 ] as const) {
   test(`cancellation offers ${name} for review without cancelling`, async ({ page }, testInfo) => {
     await mockApp(page, billing);
@@ -307,8 +308,9 @@ for (const [name, billing, plan, interval] of [
     await page.getByRole("button", { name: "Cancel subscription" }).click();
     const dialog = await writeReason(page, "Testing the offer.");
     await expect(dialog.getByText("Step 2 of 3")).toBeVisible();
-    await expect(dialog.getByText(plan === billing.plan ? /Save \$/ : /Creator includes/)).toBeVisible();
+    await expect(dialog.getByText(plan === billing.plan ? /Save \$/ : plan === "pro" ? /Review the smaller Pro plan/ : /Creator includes/)).toBeVisible();
     await expect(dialog.getByText(interval === "year" ? /\/yr/ : /\/mo/)).toBeVisible();
+    if (name === "a smaller plan") await expect(dialog.getByText(/10 hours per month/)).toBeVisible();
     await dialog.screenshot({ path: testInfo.outputPath("offer.png") });
     const checkout = page.waitForRequest("**/api/billing/checkout");
     await dialog.getByRole("button", { name: "Review in Stripe" }).click();
