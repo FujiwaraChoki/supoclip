@@ -858,7 +858,14 @@ def content_reason(
                     and (word.top >= 0.52 if corner >= 2 else word.bottom <= 0.48))
 
         def action_elsewhere(sample):
-            return any(q != corner and changed >= 0.035 for q, changed in enumerate(sample.motion_quadrants))
+            other = [changed for q, changed in enumerate(sample.motion_quadrants) if q != corner]
+            # Thin moving details can be softened by half-resolution flow.
+            # Require motion across multiple regions to distinguish these
+            # from a cursor or a single animated label on a static slide.
+            return any(changed >= .035 for changed in other) or (
+                not sample.face_count and sample.motion >= COVER_MIN_MOTION
+                and sum(changed >= COVER_MIN_MOTION for changed in other) >= 2
+            )
 
         if _rate(shot, action_elsewhere) < 0.5:
             continue

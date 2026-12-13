@@ -1333,7 +1333,6 @@ def build_crop_trajectory(
             eased[index] = float(np.clip(np.clip(eased[index], target - room, target + room), 0, max_x))
 
     # Preserve subpixel positions and the timing of holds until rendering.
-    eased = smooth_values(eased, window=5)
     return simplify_path(times, eased, max(.12, crop_w * .0006))
 
 
