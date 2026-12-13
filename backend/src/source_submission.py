@@ -98,6 +98,7 @@ def record_fields(
     reason = _rejection_reason(status_code, detail) if outcome == "rejected" else None
     safe_user = user_id.strip()[:255] if isinstance(user_id, str) and user_id.strip() else None
     return {
+        **(_rejection_context(detail) if outcome == "rejected" else {}),
         "user_id": safe_user,
         "client": client_label(user_agent),
         "source_type": described.source_type,
@@ -380,6 +381,31 @@ def _classify_source(url: str) -> str:
         return "unsupported"
 
 
+def _seconds(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return float(value)
+
+
+def _rejection_context(detail: Any) -> dict[str, Any]:
+    """Code, source length, the limit it hit and the plan, when the rejection carries them.
+
+    ``VIDEO_TOO_LONG`` carries the length and limit; a billing rejection carries the
+    plan's summary. The plan is otherwise read from the account when it is stored.
+    """
+    if not isinstance(detail, dict):
+        return {}
+    billing = detail.get("billing") if isinstance(detail.get("billing"), dict) else {}
+    code = detail.get("code")
+    plan = billing.get("plan")
+    return {
+        "code": code[:64] if isinstance(code, str) and code else None,
+        "source_seconds": _seconds(detail.get("duration_seconds")),
+        "limit_seconds": _seconds(detail.get("max_duration_seconds")),
+        "plan": plan[:20] if isinstance(plan, str) and plan else None,
+    }
+
+
 def _rejection_reason(status_code: int, detail: Any) -> str:
     text = _reason_text(detail)
     combined = f"{status_code}: {text}" if text else str(status_code)
@@ -451,10 +477,14 @@ async def _persist_rejection(fields: dict[str, Any]) -> None:
                 text(
                     """
                     INSERT INTO rejected_source_attempts (
-                        id, user_id, domain, sanitized_url, reason, client, created_at
+                        id, user_id, domain, sanitized_url, reason, client, code, source_seconds,
+                        limit_seconds, plan, created_at
                     )
                     VALUES (
-                        :id, :user_id, :domain, :sanitized_url, :reason, :client, CURRENT_TIMESTAMP
+                        :id, :user_id, :domain, :sanitized_url, :reason, :client, :code, :source_seconds,
+                        :limit_seconds,
+                        COALESCE(CAST(:plan AS VARCHAR), (SELECT u.plan FROM users u WHERE u.id = :plan_user_id)),
+                        CURRENT_TIMESTAMP
                     )
                     """
                 ),
@@ -465,6 +495,12 @@ async def _persist_rejection(fields: dict[str, Any]) -> None:
                     "sanitized_url": (fields.get("sanitized_url") or "")[:_MAX_URL_LENGTH],
                     "reason": (fields.get("reason") or "")[:_MAX_REASON_LENGTH],
                     "client": (fields.get("client") or "web")[:128],
+                    "code": fields.get("code"),
+                    "source_seconds": fields.get("source_seconds"),
+                    "limit_seconds": fields.get("limit_seconds"),
+                    "plan": fields.get("plan"),
+                    # Its own parameter: users.id and user_id have different types.
+                    "plan_user_id": fields.get("user_id"),
                 },
             )
             await session.commit()

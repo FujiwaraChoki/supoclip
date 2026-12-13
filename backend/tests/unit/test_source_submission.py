@@ -433,3 +433,46 @@ async def test_task_validation_handler_does_not_log_the_raw_body(monkeypatch, ca
     assert _submission_record(caplog).source_url == "https://drive.google.com/open"
     assert SECRET not in caplog.text
     assert "Validation error:" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_too_long_rejection_keeps_its_length_limit_and_plan(monkeypatch):
+    session = _RecordingSession()
+    monkeypatch.setattr("src.database.AsyncSessionLocal", lambda: session)
+
+    await record_source_submission(
+        raw_url="https://www.youtube.com/watch?v=abcdefghijk",
+        user_id="user-1",
+        user_agent=None,
+        outcome="rejected",
+        status_code=422,
+        detail={"code": "VIDEO_TOO_LONG", "message": "This video is 182.0 minutes long.",
+                "duration_seconds": 10920.0, "max_duration_seconds": 7200},
+        persist=True,
+    )
+
+    assert session.params["code"] == "VIDEO_TOO_LONG"
+    assert session.params["source_seconds"] == 10920.0
+    assert session.params["limit_seconds"] == 7200.0
+    # No plan in the detail: the insert reads the account's plan at that moment.
+    assert session.params["plan"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_billing_rejection_keeps_the_plan_it_was_on(monkeypatch):
+    session = _RecordingSession()
+    monkeypatch.setattr("src.database.AsyncSessionLocal", lambda: session)
+
+    await record_source_submission(
+        raw_url="https://www.youtube.com/watch?v=abcdefghijk",
+        user_id="user-1",
+        user_agent=None,
+        outcome="rejected",
+        status_code=402,
+        detail={"code": "SUBSCRIPTION_REQUIRED", "message": "Out of minutes", "billing": {"plan": "pro"}},
+        persist=True,
+    )
+
+    assert session.params["code"] == "SUBSCRIPTION_REQUIRED"
+    assert session.params["plan"] == "pro"
+    assert session.params["source_seconds"] is None
