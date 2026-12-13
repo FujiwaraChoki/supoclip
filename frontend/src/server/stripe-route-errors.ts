@@ -11,22 +11,29 @@ const REJECTED = new Set([
   "StripeInvalidRequestError", "StripeCardError", "StripeIdempotencyError", "StripePermissionError",
 ]);
 
+const UNAVAILABLE_MESSAGE = "Billing is temporarily unavailable. Please try again in a few minutes.";
+
 /**
- * A JSON answer for a failed subscription change instead of an unhandled 500.
+ * The answer for a failed billing request, never a raw 500.
+ *
+ * - Stripe refused the request (an invalid request, including a schedule in
+ *   the wrong state): 409, since the same request would fail again.
+ * - Stripe was unreachable or failed (connection, API, rate limit): 502.
+ * - Anything else (our database, a sync): 503 with ``retryable``.
+ *
  * Logs only the error's kind and Stripe request id: Stripe's messages name
  * the customer's objects.
  */
-export function subscriptionChangeFailure(
-  action: keyof typeof FAILURE_MESSAGES,
-  error: unknown,
-): Response {
-  const failure = FAILURE_MESSAGES[action];
+export function billingFailureResponse(scope: string, failure: string, error: unknown): Response {
   if (!(error instanceof Stripe.errors.StripeError)) {
-    console.error(`[billing/${action}] ${failure}`, error);
-    return NextResponse.json({ error: failure }, { status: 500 });
+    console.error(`[billing/${scope}] ${failure}`, error);
+    return NextResponse.json(
+      { error: UNAVAILABLE_MESSAGE, code: "billing_retry", retryable: true },
+      { status: 503, headers: { "Retry-After": "30" } },
+    );
   }
   const { type, code, statusCode, requestId } = error;
-  console.error(`[billing/${action}] Stripe request failed`, {
+  console.error(`[billing/${scope}] Stripe request failed`, {
     type, code, statusCode, requestId,
   });
   if (REJECTED.has(type))
@@ -38,10 +45,15 @@ export function subscriptionChangeFailure(
       { status: 409 },
     );
   return NextResponse.json(
-    {
-      error: "Billing is temporarily unavailable. Please try again in a few minutes.",
-      code: "billing_unavailable",
-    },
+    { error: UNAVAILABLE_MESSAGE, code: "billing_unavailable" },
     { status: 502 },
   );
+}
+
+/** A JSON answer for a failed subscription change instead of an unhandled 500. */
+export function subscriptionChangeFailure(
+  action: keyof typeof FAILURE_MESSAGES,
+  error: unknown,
+): Response {
+  return billingFailureResponse(action, FAILURE_MESSAGES[action], error);
 }

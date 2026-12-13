@@ -202,11 +202,15 @@ describe("cancelling a subscription that a schedule manages", () => {
     expect((await response.json()).code).toBe("billing_unavailable");
   });
 
-  it("answers any other failure with a JSON 500", async () => {
+  it("answers a database or sync failure with a retryable 503, never a raw 500", async () => {
     stripeWithSchedule();
     vi.mocked(syncSubscriptionUpdate).mockRejectedValue(new Error("database unavailable"));
     const response = await POST(request());
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: "We couldn't cancel your subscription" });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: expect.stringContaining("try again"),
+      code: "billing_retry",
+      retryable: true,
+    });
   });
 });

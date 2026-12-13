@@ -146,6 +146,27 @@ describe("/api/billing/resume", () => {
     expect(syncSubscriptionUpdate).not.toHaveBeenCalled();
   });
 
+  it("answers Stripe being unreachable with 502 and a sync failure with a retryable 503", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockUser({ stripe_subscription_id: "sub_test_123", subscription_provider: "stripe" });
+    const subscription = { id: "sub_test_123", status: "active", cancel_at_period_end: true, cancel_at: null };
+    const update = vi.fn().mockRejectedValueOnce(
+      new Stripe.errors.StripeConnectionError({ type: "api_error", message: "offline" }),
+    ).mockResolvedValue({ ...subscription, cancel_at_period_end: false });
+    vi.mocked(getServerStripeClient).mockReturnValue({
+      subscriptions: { retrieve: vi.fn().mockResolvedValue(subscription), update },
+    } as never);
+
+    const outage = await POST();
+    expect(outage.status).toBe(502);
+    expect((await outage.json()).code).toBe("billing_unavailable");
+
+    vi.mocked(syncSubscriptionUpdate).mockRejectedValueOnce(new Error("database unavailable"));
+    const syncFailure = await POST();
+    expect(syncFailure.status).toBe(503);
+    expect(await syncFailure.json()).toMatchObject({ code: "billing_retry", retryable: true });
+  });
+
   it("refuses subscriptions that have already ended", async () => {
     mockUser({ stripe_subscription_id: "sub_123", subscription_provider: "stripe" });
     const update = vi.fn();
