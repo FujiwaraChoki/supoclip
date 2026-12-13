@@ -27,7 +27,9 @@ logger = logging.getLogger(__name__)
 STRIPE_API = "https://api.stripe.com/v1"
 # Invoices still carry `charge` and `tax` in this version, which the summary reads.
 STRIPE_VERSION = "2024-06-20"
-MAX_PAGES = 5
+# 100 invoices a page: 50 pages are over eight years of monthly invoices per account. A history
+# longer than that is marked incomplete instead of being shown as the whole story.
+MAX_PAGES = 50
 REQUEST_TIMEOUT_SECONDS = 20
 ACCOUNT_ID = re.compile(r"^acct_[A-Za-z0-9]+$")
 # Currencies Stripe counts in whole units (no cents).
@@ -101,6 +103,7 @@ class PaymentHistory:
     first_paid_at: datetime | None = None
     list_price: dict[str, Any] | None = None
     gaps: list[str] = field(default_factory=list)
+    complete: bool = True
 
     @property
     def last(self) -> Invoice | None:
@@ -128,6 +131,7 @@ class PaymentHistory:
                 "period": [last.period_start, last.period_end],
             },
             "list_price": self.list_price,
+            "history_complete": self.complete,
             "gaps": self.gaps,
         }
 
@@ -159,8 +163,12 @@ def _invoice(raw: dict[str, Any], account: str | None) -> Invoice | None:
     )
 
 
-def summarize_invoices(invoices: list[tuple[str | None, dict[str, Any]]]) -> PaymentHistory:
-    """Paid invoices from every account, oldest first. Tenure starts at the first one that was kept."""
+def summarize_invoices(invoices: list[tuple[str | None, dict[str, Any]]], complete: bool = True) -> PaymentHistory:
+    """Paid invoices from every account, oldest first. Tenure starts at the first one that was kept.
+
+    ``complete`` is False when the listing stopped at its page bound: Stripe lists newest
+    first, so the oldest invoices (and the true start of the tenure) may be missing.
+    """
     parsed = sorted((i for i in (_invoice(raw, account) for account, raw in invoices) if i), key=lambda i: i.paid_at)
     history = PaymentHistory(read_from="invoices", invoices=parsed,
                              accounts=len({i.account for i in parsed if i.account}))
@@ -168,8 +176,12 @@ def summarize_invoices(invoices: list[tuple[str | None, dict[str, Any]]]) -> Pay
     history.first_paid_at = kept[0].paid_at if kept else None
     if parsed and not kept:
         history.gaps.append("every paid invoice was fully refunded: no paid tenure")
-    if not parsed:
+    if not parsed and complete:
         history.gaps.append("Stripe has no paid invoice for this customer (trial, 100% coupon or never charged)")
+    if not complete:
+        history.complete = False
+        history.gaps.append(f"invoice history is incomplete: listing stopped after {MAX_PAGES} pages on an account, "
+                            "so the paying-since date and totals cover only the newest invoices")
     return history
 
 
@@ -193,19 +205,23 @@ def fallback_history(snapshots: list[dict[str, Any]], reason: str) -> PaymentHis
 
 
 async def read_invoices(keys: dict[str, str], customers: list[tuple[str, str]],
-                        client: httpx.AsyncClient | None = None) -> list[tuple[str, dict[str, Any]]]:
-    """Every paid invoice of these (account, customer) pairs. Raises when an account can't be read."""
+                        client: httpx.AsyncClient | None = None) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
+    """Every paid invoice of these (account, customer) pairs, and whether the listing finished.
+
+    Raises when an account can't be read.
+    """
     missing = sorted({account for account, _ in customers if account not in keys})
     if missing:
         raise PaymentsUnavailable(f"no Stripe read key for {len(missing)} of the customer's accounts")
     owned = client is None
     client = client or http_client()
     found: list[tuple[str, dict[str, Any]]] = []
+    complete = True
     try:
         for account, customer in customers:
             params: dict[str, Any] = {"customer": customer, "status": "paid", "limit": 100,
                                       "expand[]": "data.charge"}
-            for _ in range(MAX_PAGES):
+            for page_number in range(MAX_PAGES):
                 try:
                     response = await client.get(f"{STRIPE_API}/invoices", params=params, headers={
                         "Authorization": f"Bearer {keys[account]}", "Stripe-Version": STRIPE_VERSION,
@@ -219,11 +235,14 @@ async def read_invoices(keys: dict[str, str], customers: list[tuple[str, str]],
                 found.extend((account, item) for item in data)
                 if not page.get("has_more") or not data:
                     break
+                if page_number == MAX_PAGES - 1:
+                    complete = False  # more pages exist past the bound
+                    break
                 params["starting_after"] = data[-1].get("id")
     finally:
         if owned:
             await client.aclose()
-    return found
+    return found, complete
 
 
 async def payment_history(keys: dict[str, str], customers: list[tuple[str, str]],
@@ -233,7 +252,8 @@ async def payment_history(keys: dict[str, str], customers: list[tuple[str, str]]
     if not customers:
         return fallback_history(snapshots, "no Stripe customer is linked")
     try:
-        return summarize_invoices(await read_invoices(keys, customers))
+        found, complete = await read_invoices(keys, customers)
+        return summarize_invoices(found, complete)
     except PaymentsUnavailable as exc:
         logger.warning("Cancellation review could not read invoices: %s", exc)
         return fallback_history(snapshots, str(exc))

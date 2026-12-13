@@ -694,3 +694,79 @@ async def test_the_report_counts_studio_exports_and_lists_rejected_sources_and_f
     assert "VIDEO_TOO_LONG · source 182 min · limit 120 min · plan then: Pro" in report
     assert "Feedback (bug, open)" in report and "“Captions drift after a minute”" in report
     assert report.count("Too slow for me") == 1  # the cancellation note, not repeated as feedback
+
+
+async def test_a_customer_who_subscribes_again_and_cancels_again_gets_a_second_report(
+    client, db_session, review_config, clean_tables, stub_model, chat, monkeypatch, tmp_path
+):
+    _user_id, customer = await seed_customer(db_session, tmp_path, with_clip=False)
+    monkeypatch.setattr(runner, "assess_case", _assess_anything)
+    now = int(time.time())
+    await post_event(client, subscription_event(f"sub_{uuid4().hex[:10]}", customer, previous={"cancel_at": None},
+                                                canceled_at=now - 5 * 86400, created=now - 5 * 86400))
+    assert (await run_until_idle(monkeypatch, review_config))["reviews"] == ["reported"]
+    # Five days later: a new subscription, cancelled too. A new cancellation, not a repeat.
+    await post_event(client, subscription_event(f"sub_{uuid4().hex[:10]}", customer, previous={"cancel_at": None},
+                                                comment="Still not for me", feedback="other"))
+    assert (await run_until_idle(monkeypatch, review_config))["reviews"] == ["reported"]
+    assert [m["kind"] for m in chat] == ["report", "report"]
+    assert "“Still not for me”" in chat[1]["message"]
+
+
+async def test_feedback_that_arrives_on_a_merged_subscription_reaches_the_surviving_report(
+    client, db_session, review_config, clean_tables, migrations, stub_model, chat, monkeypatch, tmp_path
+):
+    user_id, customer = await seed_customer(db_session, tmp_path, with_clip=False)
+    monkeypatch.setattr(runner, "assess_case", _assess_anything)
+    source_sub, dest_sub, dest_customer = f"sub_{uuid4().hex[:10]}", f"sub_{uuid4().hex[:10]}", f"cus_{uuid4().hex[:10]}"
+    await migrations(user_id, customer, source_sub, dest_customer, dest_sub, "destination_active")
+    now = int(time.time())
+    await post_event(client, subscription_event(
+        source_sub, customer, previous={"cancel_at_period_end": False}, cancel_at_period_end=True,
+        canceled_at=now - 3 * 86400, created=now - 3 * 86400, metadata={"billing_migration_operation": "op-1"}))
+    await post_event(client, subscription_event(dest_sub, dest_customer, previous={"cancel_at": None},
+                                                canceled_at=now - 3600, created=now - 3600),
+                     DEST_ACCOUNT, DEST_SECRET)
+    first = await run_until_idle(monkeypatch, review_config)
+    assert sorted(first["reviews"]) == ["excluded (account_migration_transfer)", "reported"]
+
+    await db_session.execute(text("UPDATE stripe_account_migrations SET cancellation_requested = TRUE, "
+                                  "cancellation_requested_at = NOW() WHERE source_subscription = :s"), {"s": source_sub})
+    await db_session.commit()
+    assert (await run_until_idle(monkeypatch, review_config))["reviews"] == ["merged"]
+
+    # Stripe's survey answer lands on the merged source subscription afterwards.
+    await post_event(client, subscription_event(
+        source_sub, customer, previous={"cancellation_details": {"feedback": None}}, cancel_at_period_end=True,
+        canceled_at=now - 3 * 86400, created=now, feedback="too_expensive", comment="Late words about price",
+        metadata={"billing_migration_operation": "op-1"}))
+    await run_until_idle(monkeypatch, review_config)
+    assert [m["kind"] for m in chat] == ["report", "update"]
+    assert "survey answer: too expensive" in chat[1]["message"] and "“Late words about price”" in chat[1]["message"]
+    dest_review = (await db_session.execute(
+        text("SELECT id FROM cancellation_reviews WHERE subscription_id = :s"), {"s": dest_sub})).scalar()
+    assert dest_review[:8] in chat[1]["message"]
+
+
+async def test_recent_activity_stops_at_the_cancel_and_lists_every_feedback_message(
+    client, db_session, review_config, clean_tables, stub_model, chat, monkeypatch, tmp_path
+):
+    user_id, customer = await seed_customer(db_session, tmp_path, with_clip=False)
+    monkeypatch.setattr(runner, "assess_case", _assess_anything)
+    for day in range(1, 13):
+        await db_session.execute(
+            text("""INSERT INTO feedback_submissions (id, user_id, email, category, message, created_at)
+                    VALUES (:id, :u, 'someone@example.com', 'bug', :m, NOW() - make_interval(days => :d))"""),
+            {"id": str(uuid4()), "u": user_id, "m": f"Problem number {day}", "d": day})
+    await db_session.execute(
+        text("""INSERT INTO feedback_submissions (id, user_id, email, category, message)
+                VALUES (:id, :u, 'someone@example.com', 'general', 'Written after cancelling')"""),
+        {"id": str(uuid4()), "u": user_id})
+    await db_session.commit()
+    await post_event(client, subscription_event(f"sub_{uuid4().hex[:10]}", customer, previous={"cancel_at": None},
+                                                canceled_at=int(time.time()) - 3600))
+    await run_until_idle(monkeypatch, review_config)
+    report = chat[0]["message"]
+    assert all(f"“Problem number {day}”" in report for day in range(1, 13))
+    before, _, after = report.partition("After cancelling")
+    assert "Written after cancelling" not in before and "Written after cancelling" in after

@@ -558,9 +558,9 @@ async def test_invoices_are_read_from_every_account_with_its_own_key():
         return httpx.Response(200, json={"data": [{"id": "in_2"}], "has_more": False})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        found = await read_invoices({"acct_A": "rk_a", "acct_B": "rk_b"},
+        found, complete = await read_invoices({"acct_A": "rk_a", "acct_B": "rk_b"},
                                     [("acct_A", "cus_src"), ("acct_B", "cus_dest")], client)
-    assert [account for account, _ in found] == ["acct_A", "acct_A", "acct_B"]
+    assert [account for account, _ in found] == ["acct_A", "acct_A", "acct_B"] and complete
     assert seen == [("Bearer rk_a", "cus_src", None), ("Bearer rk_a", "cus_src", "in_1"),
                     ("Bearer rk_b", "cus_dest", None)]
     with pytest.raises(PaymentsUnavailable):
@@ -658,3 +658,98 @@ def test_a_deleted_account_is_reported_from_what_survives():
     assert "account deleted after cancelling · user user-gone" in text
     assert "Minute ledger: 4 tasks charged, 95 minutes kept, 1 refunded" in text
     assert "never linked" not in text
+
+
+# --- review follow-ups: lineage-only dedupe, full invoice history, worker configuration ---------
+
+def test_a_new_subscriptions_cancellation_is_never_merged_into_an_old_report():
+    from src.cancellation_reviews.runner import duplicate_of
+
+    first = review_row(id="first", subscription_id="sub_old", status="reported", user_id="user-1",
+                       created_at=T0 - timedelta(days=6))
+    again = review_row(id="again", subscription_id="sub_new", user_id="user-1", created_at=T0)
+    assert duplicate_of(again, None, [first]) is None
+
+
+def test_the_move_link_kept_on_a_review_still_dedupes_after_the_migration_row_is_gone():
+    from src.cancellation_reviews.runner import duplicate_of
+
+    destination = review_row(id="dest", subscription_id="sub_dest", status="reported", moved_subscription_id="sub_src")
+    source = review_row(id="src", subscription_id="sub_src", moved_subscription_id="sub_dest")
+    assert duplicate_of(source, None, [destination]) == "dest"
+
+
+def _paged_stripe(pages_for_customer: int, seen: list):
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params.get("starting_after"))
+        page = len(seen)
+        data = [{"id": f"in_{page}_{i}", "status": "paid", "amount_paid": 999, "currency": "usd",
+                 "status_transitions": {"paid_at": 1760000000 - page * 86400 * 30}} for i in range(2)]
+        return httpx.Response(200, json={"data": data, "has_more": page < pages_for_customer})
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+async def test_invoice_history_is_read_past_five_pages():
+    from src.cancellation_reviews.payments import read_invoices
+
+    seen = []
+    async with _paged_stripe(7, seen) as client:
+        found, complete = await read_invoices({"acct_A": "rk_a"}, [("acct_A", "cus_1")], client)
+    assert len(seen) == 7 and len(found) == 14 and complete
+
+
+async def test_invoice_history_cut_at_the_bound_is_marked_incomplete():
+    from src.cancellation_reviews.payments import MAX_PAGES, read_invoices, summarize_invoices
+
+    seen = []
+    async with _paged_stripe(10_000, seen) as client:
+        found, complete = await read_invoices({"acct_A": "rk_a"}, [("acct_A", "cus_1")], client)
+    assert len(seen) == MAX_PAGES and not complete
+    history = summarize_invoices(found, complete)
+    assert not history.complete and "invoice history is incomplete" in history.gaps[-1]
+    lines = "\n".join(payments_lines(history, T0))
+    assert "or earlier (invoice history incomplete" in lines and "in the invoices read" in lines
+
+
+def test_all_recent_feedback_is_listed_with_each_message_shortened():
+    feedback = [{"id": f"f{i}", "category": "bug", "status": "open", "created_at": T0 - timedelta(days=1),
+                 "message": f"message {i} " + "more words " * 60} for i in range(14)]
+    text = render(extra={"feedback": feedback})
+    assert all(f"message {i} " in text for i in range(14))
+    assert "more words " * 30 not in text  # each message is shortened, the list is not
+
+
+def test_activity_after_the_cancel_is_kept_apart():
+    after = [{"id": "f1", "category": "general", "status": "open", "created_at": T0 + timedelta(days=1),
+              "message": "Thanks anyway"}]
+    text = render(extra={"feedback_after": after})
+    assert "After cancelling" in text and "Last 30 days before cancelling" not in text
+    assert text.index("After cancelling") < text.index("Thanks anyway")
+
+
+def test_the_cron_and_ai_workers_receive_the_stripe_read_keys_setting():
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).parents[3]
+    compose = yaml.safe_load((root / "docker-compose.yml").read_text())
+    for service in ("cron-worker", "ai-worker", "worker"):
+        names = [entry.split("=", 1)[0] for entry in compose["services"][service]["environment"]]
+        assert "CANCELLATION_REVIEW_STRIPE_READ_KEYS" in names, service
+    example = (root / ".env.example").read_text().splitlines()
+    assert "CANCELLATION_REVIEW_STRIPE_READ_KEYS=" in example  # a name, never a value
+
+
+async def test_without_read_keys_reports_use_the_labelled_list_price(monkeypatch):
+    from src.cancellation_reviews.payments import payment_history
+    from src.config import Config
+
+    monkeypatch.delenv("CANCELLATION_REVIEW_STRIPE_READ_KEYS", raising=False)
+    assert Config().cancellation_review_stripe_read_keys in (None, "")
+    history = await payment_history({}, [("acct_A", "cus_1")], [{"amount": 999, "currency": "usd"}])
+    assert history.read_from == "subscriptions"
+    assert "no Stripe read key is configured" in history.gaps[0]

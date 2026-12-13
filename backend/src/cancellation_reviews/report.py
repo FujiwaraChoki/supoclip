@@ -32,6 +32,8 @@ REASON_LABELS = {
     "payment_disputed": "ended after a payment dispute (involuntary)",
 }
 CUSTOMER_TEXT_LIMIT = 600
+# Every recent feedback message is listed; each is shortened to this.
+FEEDBACK_MESSAGE_CHARS = 240
 _REDACTIONS = (
     (re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE), "[link removed]"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[email removed]"),
@@ -128,11 +130,16 @@ def payments_lines(payments: PaymentHistory | None, now: datetime) -> list[str]:
     if payments.read_from == "invoices":
         if payments.first_paid_at:
             accounts = f" across {payments.accounts} Stripe accounts" if payments.accounts > 1 else ""
-            lines.append(f"Paying since {_date(payments.first_paid_at)} ({_days_between(payments.first_paid_at, now)} "
-                         f"days, first paid invoice{accounts}) · {len(payments.invoices)} paid invoices")
+            if payments.complete:
+                lines.append(f"Paying since {_date(payments.first_paid_at)} ({_days_between(payments.first_paid_at, now)} "
+                             f"days, first paid invoice{accounts}) · {len(payments.invoices)} paid invoices")
+            else:
+                lines.append(f"Paying since {_date(payments.first_paid_at)} or earlier (invoice history incomplete: "
+                             f"only the newest {len(payments.invoices)} paid invoices were read{accounts})")
         collected = payments.collected()
         if collected:
-            lines.append("Collected (after coupons, with tax, less refunds): "
+            lines.append(("Collected (after coupons, with tax, less refunds)"
+                          + ("" if payments.complete else ", in the invoices read") + ": ")
                          + ", ".join(money(v, c) for c, v in sorted(collected.items())))
         last = payments.last
         if last is not None:
@@ -339,17 +346,21 @@ def render_report(
         if tasks["errors"]:
             lines.append(f"  Failed tasks by error: {_breakdown(tasks['errors'])}")
 
-    attempts, feedback = extra.get("attempts") or [], extra.get("feedback") or []
-    if attempts or feedback:
+    for title, attempts, feedback in (
+        ("Last 30 days before cancelling", extra.get("attempts") or [], extra.get("feedback") or []),
+        ("After cancelling", extra.get("attempts_after") or [], extra.get("feedback_after") or []),
+    ):
+        if not (attempts or feedback):
+            continue
         lines.append("")
-        lines.append("Last 30 days before cancelling")
+        lines.append(title)
         for attempt in attempts[:8]:
             lines.append(f"  Rejected source: {attempt_line(attempt)}")
         if len(attempts) > 8:
             lines.append(f"  … and {len(attempts) - 8} more rejected sources")
         for item in feedback:
             lines.append(f"  Feedback ({item['category']}, {item.get('status') or 'open'}) {_date(item['created_at'])} "
-                         f"(quoted): “{customer_text(item['message'])}”")
+                         f"(quoted): “{_short(customer_text(item['message']) or '', FEEDBACK_MESSAGE_CHARS)}”")
 
     lines.append("")
     reviewed = [c for c in clips if c.available]

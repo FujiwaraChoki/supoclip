@@ -39,7 +39,8 @@ signing secrets, not a Stripe API key.
 | an in-app "Why are you cancelling?" note (`POST /feedback`, category `cancellation`) | part of the report, or an update if it comes later |
 | the account migration stopping a source subscription (`stripe_account_migrations`, no customer request) | `excluded`. Reopened if the migration later records a customer cancellation |
 | an excluded transfer whose account was deleted since (within 45 days) | reopened and reported from what survives |
-| a second review of the same customer (the other side of a move between Stripe accounts, or the same user within 14 days) | `merged` into the one report; words it adds become an update |
+| the same cancellation seen on the other side of a move between Stripe accounts (source stop and destination subscription) | `merged` into the one report; words it adds, then or later, become an update |
+| a new subscription cancelled after an earlier one was reported | its own report: a new cancellation, never merged by user |
 | a subscription id with an open review | the event updates that review |
 
 Reviews wait `CANCELLATION_REVIEW_SETTLE_SECONDS` (10 min) after their first event, so the survey answer
@@ -59,8 +60,10 @@ row and are never reported.
   back to the earliest subscription start and the list price with its coupon, and says so.
 - **Usage**: tasks by status and error code, inputs (source types, lengths, formats, workflows, instructions),
   studio sessions, Studio exports (`editor_jobs`) and preset exports (`clip_exports`), social posts.
-- **Last 30 days**: sources the API rejected (`rejected_source_attempts`: reason, the source's length, the
-  limit and the plan at that moment) and every in-app feedback message (`feedback_submissions`, all categories).
+- **Last 30 days before cancelling**: sources the API rejected (`rejected_source_attempts`: reason, the source's
+  length, the limit and the plan at that moment) and every in-app feedback message (`feedback_submissions`, all
+  categories; each message shortened, none dropped), up to the cancel time. Anything after the cancel is listed
+  apart, under "After cancelling".
 - **Deleted accounts**: a customer who deleted their account after cancelling is still reported, from what
   survives: Stripe (and the `userId` in its subscription metadata), the minute ledger (`minute_usage_events`),
   rejected sources and cancellation notes.
@@ -119,7 +122,8 @@ Events: `customer.subscription.updated`, `customer.subscription.deleted`. URL:
 To show what a customer actually paid, give the cron worker one restricted key per Stripe account
 (`rk_...`; secret `sk_` keys are refused) with read access to Invoices and Charges and nothing else. The
 worker lists the customer's paid invoices on every account they were billed on (pinned API version
-`2024-06-20`). Without a key for every one of those accounts the report uses list prices and says so. The API
+`2024-06-20`), up to 50 pages of 100 per account; a longer history is marked incomplete in the report.
+`docker-compose.yml` passes the setting to the workers; leave it empty to keep list prices. Without a key for every one of those accounts the report uses list prices and says so. The API
 never gets these keys.
 
 ### Hermes (operator chat)

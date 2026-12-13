@@ -214,8 +214,9 @@ async def user_context(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
     }
 
 
-async def rejected_attempts(db: AsyncSession, user_id: str, since: datetime, limit: int = 20) -> list[dict[str, Any]]:
-    """Sources the API refused this customer, with the length, limit and plan recorded then."""
+async def rejected_attempts(db: AsyncSession, user_id: str, since: datetime, until: datetime | None = None,
+                            limit: int = 20) -> list[dict[str, Any]]:
+    """Sources the API refused this customer in [since, until), with the length, limit and plan recorded then."""
     if not await has_table(db, "rejected_source_attempts"):
         return []
     context = await has_column(db, "rejected_source_attempts", "limit_seconds")
@@ -228,17 +229,21 @@ async def rejected_attempts(db: AsyncSession, user_id: str, since: datetime, lim
             SELECT created_at, domain, reason, {columns}
             FROM rejected_source_attempts
             WHERE user_id = :user_id AND created_at >= :since
+              AND (CAST(:until AS TIMESTAMPTZ) IS NULL OR created_at < :until)
             ORDER BY created_at DESC LIMIT :limit
             """
         ),
-        {"user_id": user_id, "since": since, "limit": limit},
+        {"user_id": user_id, "since": since, "until": until, "limit": limit},
     )
     return [dict(r._mapping) for r in rows]
 
 
-async def feedback_submissions(db: AsyncSession, user_id: str, since: datetime,
-                               skip_ids: set[str] | None = None, limit: int = 10) -> list[dict[str, Any]]:
-    """Every in-app feedback message (bugs, ideas, sales, cancellation) the customer sent recently."""
+async def feedback_submissions(db: AsyncSession, user_id: str, since: datetime, until: datetime | None = None,
+                               skip_ids: set[str] | None = None) -> list[dict[str, Any]]:
+    """Every in-app feedback message (bugs, ideas, sales, cancellation) the customer sent in [since, until).
+
+    All of them: the report shortens each message, never the list.
+    """
     if not await has_table(db, "feedback_submissions"):
         return []
     rows = await db.execute(
@@ -246,13 +251,13 @@ async def feedback_submissions(db: AsyncSession, user_id: str, since: datetime,
             """
             SELECT id, category, message, status, created_at FROM feedback_submissions
             WHERE user_id = :user_id AND created_at >= :since
-            ORDER BY created_at DESC LIMIT :limit
+              AND (CAST(:until AS TIMESTAMPTZ) IS NULL OR created_at < :until)
+            ORDER BY created_at DESC
             """
         ),
-        {"user_id": user_id, "since": since, "limit": limit + len(skip_ids or ())},
+        {"user_id": user_id, "since": since, "until": until},
     )
-    found = [dict(r._mapping) for r in rows if r.id not in (skip_ids or set())]
-    return found[:limit]
+    return [dict(r._mapping) for r in rows if r.id not in (skip_ids or set())]
 
 
 async def surviving_usage(db: AsyncSession, user_id: str) -> dict[str, Any] | None:

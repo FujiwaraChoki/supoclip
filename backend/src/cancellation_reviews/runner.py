@@ -64,10 +64,6 @@ DELIVERY_DELAYS = (60, 300, 900, 3600, 3 * 3600, 6 * 3600)
 NOTE_WINDOW = timedelta(days=45)
 RECONCILE_GRACE = timedelta(hours=2)
 TRANSFER_STAGES = ("source_stopped", "destination_staged", "destination_active")
-# Another review of the same user this close is the same cancellation (one report per customer).
-DUPLICATE_WINDOW = timedelta(days=14)
-# How far apart a customer's reviews may be and still describe one customer (payments, words).
-LINK_WINDOW = timedelta(days=60)
 # An excluded transfer whose account was deleted since is reported, if it is this recent.
 DELETED_ACCOUNT_WINDOW = timedelta(days=45)
 # Rejected sources and feedback shown in a report: this long before the cancellation.
@@ -109,6 +105,11 @@ async def fold_pending_events(db, settle: timedelta, source_account: str | None)
                     outcome.update.update(account_id=row["account_id"], customer_id=row["customer_id"],
                                           livemode=row["livemode"])
                 await store.update_review(db, review.id, **outcome.update)
+            if (review is not None and review.status == "merged" and review.merged_into
+                    and outcome.update.get("snapshot")
+                    and feedback_of(outcome.update["snapshot"]) != feedback_of(review.snapshot)):
+                # Feedback that arrives on a merged subscription belongs to the surviving report.
+                await carry_feedback(db, review.merged_into, outcome.update["snapshot"])
             if review is not None and outcome.notices:
                 current = await store.get_review(db, review.id)
                 label = await _context_label(db, current.get("user_id"))
@@ -217,38 +218,50 @@ async def attach_late_notes(db, now: datetime) -> int:
     return count
 
 
-async def linked_reviews(db, review: dict[str, Any], migration: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """The customer's other reviews: the other side of a move between Stripe accounts, or the same user."""
+def moved_subscriptions(review: dict[str, Any], migration: dict[str, Any] | None) -> set[str]:
+    """Both sides of the customer's move between Stripe accounts: one subscription lineage."""
     migration = migration or {}
-    subscriptions = [x for x in (migration.get("source_subscription"), migration.get("destination_subscription"))
-                     if x and x != review["subscription_id"]]
-    user_id = review.get("user_id") or migration.get("user_id")
+    found = {migration.get("source_subscription"), migration.get("destination_subscription"),
+             review.get("moved_subscription_id"), review["subscription_id"]}
+    return {x for x in found if x}
+
+
+def other_side(review: dict[str, Any], migration: dict[str, Any] | None) -> str | None:
+    if not migration:
+        return None
+    if migration["is_source"]:
+        return migration.get("destination_subscription")
+    return migration.get("source_subscription")
+
+
+async def linked_reviews(db, review: dict[str, Any], migration: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Reviews of the same cancellation on the other Stripe account (source stop and destination).
+
+    Linked by the move between accounts only, never by user: a customer who subscribes
+    again and cancels again has made a new cancellation.
+    """
+    subscriptions = sorted(moved_subscriptions(review, migration) - {review["subscription_id"]})
     rows = await db.execute(
         text(
             f"""
             SELECT {store.REVIEW_COLUMNS} FROM cancellation_reviews
             WHERE id <> :id AND status NOT IN ('withdrawn', 'baseline')
-              AND (subscription_id = ANY(CAST(:subscriptions AS VARCHAR[]))
-                   OR (user_id = CAST(:user_id AS VARCHAR) AND created_at BETWEEN :after AND :before))
+              AND (subscription_id = ANY(CAST(:subscriptions AS VARCHAR[])) OR moved_subscription_id = :subscription)
             ORDER BY created_at
             """
         ),
-        {"id": review["id"], "subscriptions": subscriptions, "user_id": user_id,
-         "after": review["created_at"] - LINK_WINDOW, "before": review["created_at"] + LINK_WINDOW},
+        {"id": review["id"], "subscriptions": subscriptions, "subscription": review["subscription_id"]},
     )
     return [dict(row._mapping) for row in rows]
 
 
 def duplicate_of(review: dict[str, Any], migration: dict[str, Any] | None, linked: list[dict[str, Any]]) -> str | None:
-    """The review this one repeats: one report per customer, whichever Stripe account the events came from."""
-    moved = {x for x in ((migration or {}).get("source_subscription"), (migration or {}).get("destination_subscription")) if x}
-    user_id = review.get("user_id") or (migration or {}).get("user_id")
+    """The review this one repeats: the same cancellation seen on the other side of a move between accounts."""
+    moved = moved_subscriptions(review, migration)
     for other in sorted(linked, key=lambda o: (o["status"] != "reported", o["created_at"])):
         if other["status"] not in ("reported", "processing"):
             continue
-        if other["subscription_id"] in moved:
-            return other["id"]
-        if user_id and other.get("user_id") == user_id and abs(other["created_at"] - review["created_at"]) <= DUPLICATE_WINDOW:
+        if other["subscription_id"] in moved or other.get("moved_subscription_id") == review["subscription_id"]:
             return other["id"]
     if migration and migration["cancellation_requested"] and not migration["is_source"]:
         # The customer cancelled mid-move: the source subscription carries their request and words,
@@ -288,8 +301,7 @@ def access_until(review: dict[str, Any], context: dict[str, Any] | None, migrati
     own = snapshot.get("cancel_at") or snapshot.get("current_period_end")
     user = (context or {}).get("user") or {}
     live = user.get("current_subscription_id") or (migration or {}).get("destination_subscription")
-    related = {o["subscription_id"] for o in linked} | {
-        x for x in ((migration or {}).get("source_subscription"), (migration or {}).get("destination_subscription")) if x}
+    related = {o["subscription_id"] for o in linked} | moved_subscriptions(review, migration)
     if not live or live == review["subscription_id"] or live not in related:
         return own
     if user.get("current_subscription_id") == live and user.get("subscription_cancel_at"):
@@ -331,18 +343,39 @@ async def classify(db, review: dict[str, Any], migration: dict[str, Any] | None,
 async def _merge(db, review: dict[str, Any], into: str) -> None:
     """Fold a repeat into the customer's report; words it carries that the report lacks become an update."""
     await store.update_review(db, review["id"], status="merged", exclusion_reason=f"merged into {into}",
-                              lease_expires_at=None)
-    canonical = await store.get_review(db, into)
-    words = feedback_of(review.get("snapshot") or {})
-    if canonical is None or canonical["status"] != "reported" or not (words["feedback"] or words["comment"]):
-        return
-    reported = canonical.get("reported_feedback") or {}
+                              merged_into=into, lease_expires_at=None)
+    await carry_feedback(db, into, review.get("snapshot") or {})
+
+
+async def surviving_review(db, review_id: str) -> dict[str, Any] | None:
+    """The review a merged one ended up in, following merges of merges."""
+    current = await store.get_review(db, review_id)
+    for _ in range(5):
+        if current is None or current["status"] != "merged" or not current.get("merged_into"):
+            return current
+        current = await store.get_review(db, current["merged_into"])
+    return current
+
+
+async def carry_feedback(db, into: str, snapshot: dict[str, Any]) -> bool:
+    """Survey words from a merged subscription reach the surviving report, as an update once it is out.
+
+    A pending survivor reads them from its linked reviews when it is investigated.
+    """
+    words = feedback_of(snapshot)
+    if not (words["feedback"] or words["comment"]):
+        return False
+    survivor = await surviving_review(db, into)
+    if survivor is None or survivor["status"] != "reported":
+        return False
+    reported = survivor.get("reported_feedback") or {}
     if (words["feedback"], words["comment"]) == (reported.get("feedback"), reported.get("comment")):
-        return
-    label = await _context_label(db, canonical.get("user_id"))
-    await store.enqueue_delivery(db, into, "update",
-                                 render_update("feedback", {**canonical, "snapshot": review.get("snapshot") or {}}, label))
-    await store.update_review(db, into, reported_feedback=words)
+        return False
+    label = await _context_label(db, survivor.get("user_id"))
+    await store.enqueue_delivery(db, survivor["id"], "update",
+                                 render_update("feedback", {**survivor, "snapshot": snapshot}, label))
+    await store.update_review(db, survivor["id"], reported_feedback=words)
+    return True
 
 
 def _customer_words(review: dict[str, Any], linked: list[dict[str, Any]]) -> dict[str, Any]:
@@ -373,6 +406,10 @@ def _case(review, context, usage, notes, evidence, judgments, extra=None) -> dic
             "feedback_last_30_days": [
                 {"category": f["category"], "at": f["created_at"], "message": customer_text(f["message"])}
                 for f in extra["feedback"]
+            ],
+            "feedback_after_cancelling": [
+                {"category": f["category"], "at": f["created_at"], "message": customer_text(f["message"])}
+                for f in extra.get("feedback_after") or []
             ],
         },
         "rejected_sources_last_30_days": [
@@ -436,6 +473,11 @@ async def investigate(review: dict[str, Any], storage_factory, temp_root: str, s
         async with AsyncSessionLocal() as db:
             await load_runtime_settings_cache(db)  # the Anthropic key is an admin setting
             migration = await migration_for_subscription(db, review["account_id"], review["subscription_id"])
+            moved = other_side(review, migration)
+            if moved and review.get("moved_subscription_id") != moved:
+                # Kept on the review: the migration row is deleted with the account.
+                await store.update_review(db, review["id"], moved_subscription_id=moved)
+                review = {**review, "moved_subscription_id": moved}
             linked = await linked_reviews(db, review, migration)
             decision, detail, flags = await classify(db, review, migration, linked)
             if decision == "exclude":
@@ -479,10 +521,15 @@ async def investigate(review: dict[str, Any], storage_factory, temp_root: str, s
             cancelled_at = review.get("requested_at") or review["created_at"]
             since = cancelled_at - timedelta(days=2)
             notes = await store.notes_for_user(db, user_id, since) if user_id else []
-            attempts = await rejected_attempts(db, user_id, cancelled_at - ACTIVITY_WINDOW) if user_id else []
-            feedback = (await feedback_submissions(db, user_id, cancelled_at - ACTIVITY_WINDOW,
-                                                   skip_ids={n["id"] for n in notes})
+            seen_notes = {n["id"] for n in notes}
+            attempts = (await rejected_attempts(db, user_id, cancelled_at - ACTIVITY_WINDOW, cancelled_at)
                         if user_id else [])
+            feedback = (await feedback_submissions(db, user_id, cancelled_at - ACTIVITY_WINDOW, cancelled_at,
+                                                   skip_ids=seen_notes) if user_id else [])
+            # After the cancellation: kept apart, so it never reads as a reason for leaving.
+            attempts_after = await rejected_attempts(db, user_id, cancelled_at) if user_id else []
+            feedback_after = (await feedback_submissions(db, user_id, cancelled_at, skip_ids=seen_notes)
+                              if user_id else [])
             all_clips = await candidate_clips(db, user_id) if user_id and not deleted else []
             review["access_until"] = access_until(review, context, migration, linked)
             await db.commit()
@@ -510,6 +557,7 @@ async def investigate(review: dict[str, Any], storage_factory, temp_root: str, s
                 judgments[item.clip["id"]] = str(exc)
                 failures.append(str(exc))
         extra = {"payments": payments, "attempts": attempts, "feedback": feedback, "ledger": ledger,
+                 "attempts_after": attempts_after, "feedback_after": feedback_after,
                  "deleted": deleted, "user_id": user_id}
         case = _case(review, context, usage, notes, evidence, judgments, extra)
         try:
@@ -609,7 +657,9 @@ async def process_cancellation_reviews(ctx: dict[str, Any] | None = None) -> dic
     source_account = config.stripe_source_account_id
     now = _now()
     async with AsyncSessionLocal() as db:
-        if not await has_table(db, "cancellation_reviews"):
+        if not await has_table(db, "cancellation_reviews") or not await has_column(
+            db, "cancellation_reviews", "merged_into"
+        ):
             return {"enabled": True, "waiting_for": "the API to apply the migration"}
         folded = await fold_pending_events(db, settle, source_account)
         reconciled = await reconcile(db, now, source_account)
