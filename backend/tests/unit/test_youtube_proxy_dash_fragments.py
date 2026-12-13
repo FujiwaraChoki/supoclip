@@ -127,7 +127,7 @@ def live_vod_server(tmp_path):
     from urllib.parse import parse_qs, urlparse
 
     segments = [f"live-{index};".encode() * 64 for index in range(4)]
-    state = {"head_delay": 0.0, "seqnum": len(segments) + 1}
+    state = {"head_delay": 0.0, "seqnum": len(segments) + 1, "drip": False, "drip_ended": None}
     requests = []
     heads = []
 
@@ -136,6 +136,25 @@ def live_vod_server(tmp_path):
 
         def do_HEAD(self):
             heads.append(self.path)
+            if state.get("head_status"):
+                self.send_response(state["head_status"])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if state["drip"]:
+                # Never idle long enough for an inactivity timeout: one byte
+                # every 50 ms, for about 10 s, before the headers end.
+                payload = b"HTTP/1.1 200 OK\r\nX-Pad: " + b"a" * 200
+                try:
+                    for byte in payload:
+                        self.wfile.write(bytes([byte]))
+                        self.wfile.flush()
+                        time.sleep(0.05)
+                except OSError:
+                    pass
+                state["drip_ended"] = time.monotonic()
+                self.close_connection = True
+                return
             if state["head_delay"]:
                 time.sleep(state["head_delay"])
             self.send_response(200)
@@ -306,3 +325,51 @@ def test_a_stream_that_is_still_live_is_not_expanded():
     with pytest.raises(mod.FragmentListUnavailable, match="still live"):
         mod.resolve_fragments(fmt)
     assert calls == []
+
+
+def test_a_server_that_keeps_trickling_bytes_is_cut_off_at_the_deadline(live_vod_server, monkeypatch):
+    import time
+
+    server = live_vod_server
+    server["state"]["drip"] = True
+    monkeypatch.setattr(mod, "FRAGMENT_LIST_MAX_SECONDS", 0.4)
+
+    started = time.monotonic()
+    with pytest.raises(mod.FragmentListUnavailable, match="took longer"):
+        mod.native_download_format(
+            _options(), URL, VIDEO_ID, _live_vod_format(server["base"], 4), server["dir"] / "audio",
+        )
+    returned = time.monotonic()
+    # An absolute deadline: incoming bytes don't extend it.
+    assert returned - started < 0.9
+    # The connection was closed, not left trickling: the server notices well
+    # before its own ~10 s of bytes would have ended.
+    deadline = returned + 2.0
+    while server["state"]["drip_ended"] is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert server["state"]["drip_ended"] is not None
+    assert server["state"]["drip_ended"] - returned < 2.0
+    assert server["requests"] == []
+
+
+def test_the_request_process_keeps_the_proxy_and_drops_what_it_cannot_take():
+    from src.youtube_head_probe import _child_params
+
+    params = _child_params({
+        "proxy": "http://proxy.invalid:8080", "http_headers": {"User-Agent": "x"},
+        "logger": Quiet(), "_youtube_deadline": 1.0, "match_filter": lambda *_: None,
+    }, 3.0)
+    assert params["proxy"] == "http://proxy.invalid:8080"
+    assert params["http_headers"] == {"User-Agent": "x"}
+    assert "logger" not in params and "_youtube_deadline" not in params and "match_filter" not in params
+    assert params["socket_timeout"] == 3.0
+
+
+def test_an_http_error_from_the_request_process_is_a_download_error(live_vod_server):
+    server = live_vod_server
+    server["state"]["head_status"] = 403
+    with pytest.raises(mod.YouTubeDownloadError, match="HTTP 403"):
+        mod.native_download_format(
+            _options(), URL, VIDEO_ID, _live_vod_format(server["base"], 4), server["dir"] / "audio",
+        )
+    assert server["requests"] == []

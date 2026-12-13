@@ -1186,17 +1186,32 @@ def _live_vod_fragments(fmt: dict, options: dict, limit: float) -> list:
     """
     from yt_dlp.utils import update_url_query
 
-    bounded = dict(options, _youtube_deadline=limit)
-    bounded.pop("_youtube_section_clock", None)
+    from .youtube_head_probe import HeadProbeFailed, HeadProbeTimeout, head_header
+
+    # One HEAD, ended at ``limit`` even if the server keeps trickling bytes:
+    # a socket timeout only covers inactivity, so it runs in a child process
+    # that is terminated at the deadline (see youtube_head_probe).
     try:
-        head = dvr_head_sequence(fmt, bounded)
-    except Exception as exc:
-        # A request cut short by the deadline is the time cap, whatever it raised.
-        if isinstance(exc, DownloadDeadlineExceeded) or time.monotonic() >= limit:
-            raise FragmentListUnavailable(
-                f"The fragment list took longer than {FRAGMENT_LIST_MAX_SECONDS:g} s to read"
-            ) from exc
-        raise
+        value = head_header(
+            fmt["url"], fmt.get("http_headers") or {}, options, "X-Head-Seqnum",
+            limit - time.monotonic(),
+        )
+    except HeadProbeTimeout:
+        raise FragmentListUnavailable(
+            f"The fragment list took longer than {FRAGMENT_LIST_MAX_SECONDS:g} s to read"
+        ) from None
+    except HeadProbeFailed as exc:
+        raise YouTubeDownloadError(
+            f"Fragment list request failed ({exc.kind}"
+            + (f", HTTP {exc.status}" if exc.status else "")
+            + f"): {public_download_error(str(exc))}"
+        ) from None
+    try:
+        head = int(value)
+    except (TypeError, ValueError):
+        raise LiveDvrUnavailable("The live stream did not say how far its recording goes") from None
+    if head <= 0:
+        raise LiveDvrUnavailable("The live stream has no recorded segments yet")
     count = max(0, head - 1)
     first = max(0, count - int(_LIVE_VOD_WINDOW_SECONDS // float(fmt["target_duration"])))
     if count - first > FRAGMENT_LIST_MAX_ITEMS:
