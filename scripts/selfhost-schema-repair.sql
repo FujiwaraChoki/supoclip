@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS stripe_account_migrations (
     destination_disabled_verified BOOLEAN NOT NULL DEFAULT false,
     destination_paid_invoice VARCHAR(255),
     cancellation_requested BOOLEAN NOT NULL DEFAULT false,
+    cancellation_requested_at TIMESTAMP WITH TIME ZONE,
     recovery_required BOOLEAN NOT NULL DEFAULT false,
     review_reason TEXT,
     livemode BOOLEAN NOT NULL,
@@ -260,6 +261,7 @@ ALTER TABLE "affiliates" ADD COLUMN IF NOT EXISTS "payout_country" VARCHAR(2);
 ALTER TABLE "affiliates" ADD COLUMN IF NOT EXISTS "payouts_enabled" BOOLEAN NOT NULL DEFAULT false;
 -- Where the creator lives: commission is only earned where Stripe can pay it ("ZZ" = elsewhere).
 ALTER TABLE "affiliates" ADD COLUMN IF NOT EXISTS "country" VARCHAR(2);
+ALTER TABLE "stripe_account_migrations" ADD COLUMN IF NOT EXISTS "cancellation_requested_at" TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS "affiliate_referrals" (
     "id" VARCHAR(36) PRIMARY KEY,
