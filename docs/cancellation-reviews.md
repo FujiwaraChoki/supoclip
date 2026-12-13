@@ -41,6 +41,7 @@ signing secrets, not a Stripe API key.
 | an excluded transfer whose account was deleted since (within 45 days) | reopened and reported from what survives |
 | the same cancellation seen on the other side of a move between Stripe accounts (source stop and destination subscription) | `merged` into the one report; words it adds, then or later, become an update |
 | a new subscription cancelled after an earlier one was reported | its own report: a new cancellation, never merged by user |
+| a moved subscription resumed and cancelled again, or cancelled more than 10 minutes after the reported cancel | its own report: a new cancellation |
 | a subscription id with an open review | the event updates that review |
 
 Reviews wait `CANCELLATION_REVIEW_SETTLE_SECONDS` (10 min) after their first event, so the survey answer
@@ -62,7 +63,9 @@ row and are never reported.
   studio sessions, Studio exports (`editor_jobs`) and preset exports (`clip_exports`), social posts.
 - **Last 30 days before cancelling**: sources the API rejected (`rejected_source_attempts`: reason, the source's
   length, the limit and the plan at that moment) and every in-app feedback message (`feedback_submissions`, all
-  categories; each message shortened, none dropped), up to the cancel time. Anything after the cancel is listed
+  categories; each message shortened to 300 characters, none dropped), up to the cancel time. A report that would
+  not fit one chat message (12,000 characters) shortens each feedback message further, then drops the clips'
+  judgment details; it is cut only after that, at the end. Anything after the cancel is listed
   apart, under "After cancelling".
 - **Deleted accounts**: a customer who deleted their account after cancelling is still reported, from what
   survives: Stripe (and the `userId` in its subscription metadata), the minute ledger (`minute_usage_events`),

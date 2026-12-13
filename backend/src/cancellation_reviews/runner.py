@@ -68,6 +68,9 @@ TRANSFER_STAGES = ("source_stopped", "destination_staged", "destination_active")
 DELETED_ACCOUNT_WINDOW = timedelta(days=45)
 # Rejected sources and feedback shown in a report: this long before the cancellation.
 ACTIVITY_WINDOW = timedelta(days=30)
+# How far apart the two sides of one cancellation may be: SupoClip ends the replacement subscription
+# seconds after the customer's in-app cancel. A cancel later than this is a new cancellation.
+SAME_CANCELLATION = timedelta(minutes=10)
 NOT_RECORDED_FLAG = ("the moment the customer cancelled was not recorded: the request time shown is when "
                      "SupoClip noticed the cancellation, not when the customer cancelled")
 
@@ -255,20 +258,52 @@ async def linked_reviews(db, review: dict[str, Any], migration: dict[str, Any] |
     return [dict(row._mapping) for row in rows]
 
 
-def duplicate_of(review: dict[str, Any], migration: dict[str, Any] | None, linked: list[dict[str, Any]]) -> str | None:
-    """The review this one repeats: the same cancellation seen on the other side of a move between accounts."""
+def _new_cancellation(review: dict[str, Any], earlier: Any, resumed_at: datetime | None) -> bool:
+    """A cancel after the customer resumed, or requested well after ``earlier``, is not that cancellation."""
+    if earlier is None:
+        return False
+    if resumed_at is not None and resumed_at > earlier:
+        return True
+    requested = review.get("requested_at")
+    return requested is not None and requested - earlier > SAME_CANCELLATION
+
+
+async def last_resume(db, subscriptions: set[str]) -> datetime | None:
+    """When the customer last resumed any subscription of this lineage (a withdrawn cancellation)."""
+    return (
+        await db.execute(
+            text("SELECT max(withdrawn_at) FROM cancellation_reviews "
+                 "WHERE subscription_id = ANY(CAST(:subscriptions AS VARCHAR[])) AND status = 'withdrawn'"),
+            {"subscriptions": sorted(subscriptions)},
+        )
+    ).scalar()
+
+
+def duplicate_of(review: dict[str, Any], migration: dict[str, Any] | None, linked: list[dict[str, Any]],
+                 resumed_at: datetime | None = None) -> str | None:
+    """The review this one repeats: the same cancellation seen on the other side of a move between accounts.
+
+    Resumed and cancelled again, or cancelled again later, is a new cancellation with its own report.
+    """
     moved = moved_subscriptions(review, migration)
+    if migration and migration["is_source"] and migration["cancellation_requested"] \
+            and not migration.get("cancellation_requested_at"):
+        review = {**review, "requested_at": None}  # the reopen time, not the customer's: no time to compare
     for other in sorted(linked, key=lambda o: (o["status"] != "reported", o["created_at"])):
         if other["status"] not in ("reported", "processing"):
             continue
         if other["subscription_id"] in moved or other.get("moved_subscription_id") == review["subscription_id"]:
+            if _new_cancellation(review, other.get("requested_at"), resumed_at):
+                continue
             return other["id"]
     if migration and migration["cancellation_requested"] and not migration["is_source"]:
         # The customer cancelled mid-move: the source subscription carries their request and words,
         # and SupoClip ended the replacement. The source's review is the report.
         source = next((o for o in linked if o["subscription_id"] == migration.get("source_subscription")
                        and o["status"] in ("pending", "excluded")), None)
-        if source is not None:
+        if source is not None and not _new_cancellation(
+            review, migration.get("cancellation_requested_at") or source.get("requested_at"), resumed_at
+        ):
             return source["id"]
     return None
 
@@ -331,7 +366,7 @@ async def classify(db, review: dict[str, Any], migration: dict[str, Any] | None,
         flags.append("cancelled during the move between Stripe accounts")
     elif migration:
         flags.append("moved between Stripe accounts: tenure and payments cover both")
-    other = duplicate_of(review, migration, linked)
+    other = duplicate_of(review, migration, linked, await last_resume(db, moved_subscriptions(review, migration)))
     if other:
         return "merge", other, flags
     if snapshot.get("reconciled"):

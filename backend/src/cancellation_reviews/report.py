@@ -14,6 +14,7 @@ from typing import Any
 
 from .evidence import ClipEvidence
 from .judging import CaseAssessment, ClipJudgment
+from .delivery import MAX_MESSAGE_CHARS
 from .payments import PaymentHistory, money
 
 FEEDBACK_LABELS = {
@@ -32,8 +33,10 @@ REASON_LABELS = {
     "payment_disputed": "ended after a payment dispute (involuntary)",
 }
 CUSTOMER_TEXT_LIMIT = 600
-# Every recent feedback message is listed; each is shortened to this.
-FEEDBACK_MESSAGE_CHARS = 240
+# Every recent feedback message is listed; each is shortened to this, and further when the
+# report would not fit in one chat message (FEEDBACK_FIT_CHARS), never dropped.
+FEEDBACK_MESSAGE_CHARS = 300
+FEEDBACK_FIT_CHARS = (150, 80, 40)
 _REDACTIONS = (
     (re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE), "[link removed]"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[email removed]"),
@@ -267,6 +270,43 @@ def render_report(
     flags: list[str],
     now: datetime,
     extra: dict[str, Any] | None = None,
+    limit: int = MAX_MESSAGE_CHARS,
+) -> str:
+    """The report, fitted to one chat message without losing a feedback message.
+
+    Too long, each feedback message is shortened first, then the clips' judgment
+    details give way (scores, measurements and checks stay). Only a report still
+    too long after that is cut, at the end, after the feedback.
+    """
+    args = (review, context, usage, notes, clips, judgments, assessment, total_clips, plan, flags, now, extra)
+    text = _render_report(*args)
+    for chars in FEEDBACK_FIT_CHARS:
+        if len(text) <= limit:
+            return text
+        text = _render_report(*args, feedback_chars=chars)
+    if len(text) > limit:
+        text = _render_report(*args, feedback_chars=FEEDBACK_FIT_CHARS[-1], clip_detail=False)
+    if len(text) > limit:
+        marker = "\n… [report cut to fit one chat message]"
+        text = text[: limit - len(marker)] + marker
+    return text
+
+
+def _render_report(
+    review: dict[str, Any],
+    context: dict[str, Any] | None,
+    usage: dict[str, Any] | None,
+    notes: list[dict[str, Any]],
+    clips: list[ClipEvidence],
+    judgments: dict[str, ClipJudgment | str],
+    assessment: CaseAssessment | str | None,
+    total_clips: int,
+    plan: str,
+    flags: list[str],
+    now: datetime,
+    extra: dict[str, Any] | None = None,
+    feedback_chars: int = FEEDBACK_MESSAGE_CHARS,
+    clip_detail: bool = True,
 ) -> str:
     snapshot = review.get("snapshot") or {}
     plan, what = headline(review, plan)
@@ -354,13 +394,16 @@ def render_report(
             continue
         lines.append("")
         lines.append(title)
+        if feedback and feedback_chars < FEEDBACK_MESSAGE_CHARS:
+            lines.append(f"  ({len(feedback)} feedback messages, each shortened to {feedback_chars} characters "
+                         "to fit one chat message)")
         for attempt in attempts[:8]:
             lines.append(f"  Rejected source: {attempt_line(attempt)}")
         if len(attempts) > 8:
             lines.append(f"  … and {len(attempts) - 8} more rejected sources")
         for item in feedback:
             lines.append(f"  Feedback ({item['category']}, {item.get('status') or 'open'}) {_date(item['created_at'])} "
-                         f"(quoted): “{_short(customer_text(item['message']) or '', FEEDBACK_MESSAGE_CHARS)}”")
+                         f"(quoted): “{_short(customer_text(item['message']) or '', feedback_chars)}”")
 
     lines.append("")
     reviewed = [c for c in clips if c.available]
@@ -386,14 +429,15 @@ def render_report(
             judgment = judgments.get(clip["id"])
             if isinstance(judgment, ClipJudgment):
                 lines.append(f"   Judged {judgment.score}/5 ({judgment.verdict}, {judgment.confidence} confidence)")
-                lines.append(f"   Hook: {_short(judgment.hook)}")
-                lines.append(f"   Framing: {_short(judgment.framing)}")
-                lines.append(f"   Captions: {_short(judgment.captions)}")
-                lines.append(f"   Story: {_short(judgment.story)}")
-                if judgment.problems:
-                    lines.append("   Problems: " + "; ".join(_short(p, 170) for p in judgment.problems[:4]))
-                if judgment.strengths:
-                    lines.append("   Strengths: " + "; ".join(_short(p, 150) for p in judgment.strengths[:2]))
+                if clip_detail:
+                    lines.append(f"   Hook: {_short(judgment.hook)}")
+                    lines.append(f"   Framing: {_short(judgment.framing)}")
+                    lines.append(f"   Captions: {_short(judgment.captions)}")
+                    lines.append(f"   Story: {_short(judgment.story)}")
+                    if judgment.problems:
+                        lines.append("   Problems: " + "; ".join(_short(p, 170) for p in judgment.problems[:4]))
+                    if judgment.strengths:
+                        lines.append("   Strengths: " + "; ".join(_short(p, 150) for p in judgment.strengths[:2]))
             else:
                 lines.append(f"   Visual judgment unavailable: {judgment or 'not attempted'}. Measurements only.")
             lines.append(f"   Measured: {_metrics_line(item.metrics)} · {item.frame_count} frames reviewed")

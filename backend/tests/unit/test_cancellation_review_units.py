@@ -753,3 +753,36 @@ async def test_without_read_keys_reports_use_the_labelled_list_price(monkeypatch
     history = await payment_history({}, [("acct_A", "cus_1")], [{"amount": 999, "currency": "usd"}])
     assert history.read_from == "subscriptions"
     assert "no Stripe read key is configured" in history.gaps[0]
+
+
+def test_a_later_cancel_or_one_after_a_resume_is_a_new_cancellation():
+    from src.cancellation_reviews.runner import duplicate_of
+
+    first = review_row(id="first", subscription_id="sub_src", status="reported", moved_subscription_id="sub_dest",
+                       requested_at=T0 - timedelta(days=10))
+    again = review_row(id="again", subscription_id="sub_dest", requested_at=T0)
+    assert duplicate_of(again, None, [first]) is None
+    # The replacement SupoClip ended seconds after the in-app cancel: the same cancellation.
+    same = review_row(id="same", subscription_id="sub_dest", requested_at=T0 - timedelta(days=10) + timedelta(seconds=20))
+    assert duplicate_of(same, None, [first]) == "first"
+    # Resumed after the first cancel, then cancelled again: new, whatever the times say.
+    assert duplicate_of(same, None, [first], resumed_at=T0 - timedelta(days=5)) is None
+
+
+def test_a_long_report_keeps_every_feedback_message_within_one_chat_message():
+    from src.cancellation_reviews.delivery import MAX_MESSAGE_CHARS, signed_request
+
+    feedback = [{"id": f"f{i}", "category": "bug", "status": "open", "created_at": T0 - timedelta(days=1),
+                 "message": f"Feedback number {i}: " + "the captions drift out of sync " * 20} for i in range(80)]
+    judgment = ClipJudgment(hook="h " * 200, framing="f " * 200, captions="c " * 200, story="s " * 200,
+                            problems=["p " * 100] * 4, strengths=["g " * 100] * 2, score=3, verdict="acceptable",
+                            confidence="medium")
+    clips = [ClipEvidence(f"role {i}", {"id": f"c{i}", "hook_title": "Hook", "virality_score": 60}, True,
+                          metrics={"duration_seconds": 30.0, "has_audio": False}) for i in range(3)]
+    text = render(clips=clips, judgments={c.clip["id"]: judgment for c in clips}, total_clips=3,
+                  extra={"feedback": feedback})
+    body, _headers = signed_request("secret", "delivery-1", text, "report")
+    delivered = json.loads(body)["text"]
+    assert len(text) <= MAX_MESSAGE_CHARS
+    assert all(f"Feedback number {i}:" in delivered for i in range(80))
+    assert "80 feedback messages, each shortened" in delivered
