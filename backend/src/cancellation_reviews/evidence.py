@@ -88,7 +88,9 @@ async def migration_for_subscription(db: AsyncSession, account_id: str, subscrip
             text(
                 f"""
                 SELECT user_id, stage, cancellation_requested, review_reason, {requested_at} AS cancellation_requested_at,
-                       (source_subscription = :subscription) AS is_source
+                       (source_subscription = :subscription) AS is_source,
+                       source_account, source_customer, source_subscription,
+                       destination_account, destination_customer, destination_subscription
                 FROM stripe_account_migrations
                 WHERE source_subscription = :subscription OR destination_subscription = :subscription
                 LIMIT 1
@@ -109,7 +111,7 @@ async def user_context(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
             text(
                 f"""
                 SELECT u.id, u.email, u."createdAt" AS created_at, u.plan, u.subscription_status, u.subscription_provider,
-                       u.stripe_subscription_id, u.is_admin, u.subscription_cancel_at,
+                       u.stripe_subscription_id, u.is_admin, u.subscription_cancel_at, u.billing_period_end,
                        {"u.legacy_hd" if legacy_hd else "FALSE"} AS legacy_hd,
                        {"a.utm_source, a.ref, a.referrer_host, a.first_clip_exported_at" if acquisition else
                         "NULL AS utm_source, NULL AS ref, NULL AS referrer_host, NULL AS first_clip_exported_at"},
@@ -171,6 +173,10 @@ async def user_context(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
                   (SELECT count(*) FROM editor_sessions e JOIN tasks t ON t.id = e.task_id WHERE t.user_id = :user_id)
                      AS editor_sessions,
                   (SELECT count(*) FROM clip_exports WHERE user_id = :user_id) AS exports,
+                  (SELECT count(*) FROM editor_jobs j JOIN editor_sessions e ON e.id = j.session_id
+                     JOIN tasks t ON t.id = e.task_id
+                     WHERE t.user_id = :user_id AND j.kind IN ('export', 'combine') AND j.status = 'completed')
+                     AS studio_exports,
                   (SELECT count(*) FROM social_posts WHERE user_id = :user_id) AS social_posts,
                   (SELECT count(*) FROM social_posts WHERE user_id = :user_id AND status = 'published') AS social_published
                 """
@@ -187,6 +193,8 @@ async def user_context(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
             "subscription_status_now": user.subscription_status,
             "provider_now": user.subscription_provider,
             "current_subscription_id": user.stripe_subscription_id,
+            "subscription_cancel_at": user.subscription_cancel_at,
+            "billing_period_end": user.billing_period_end,
             "legacy_hd": bool(user.legacy_hd),
             "is_admin": bool(user.is_admin),
             "acquisition": {k: v for k, v in {
@@ -204,6 +212,72 @@ async def user_context(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
         },
         "activity": {k: (int(v) if v is not None else None) for k, v in activity._mapping.items()},
     }
+
+
+async def rejected_attempts(db: AsyncSession, user_id: str, since: datetime, limit: int = 20) -> list[dict[str, Any]]:
+    """Sources the API refused this customer, with the length, limit and plan recorded then."""
+    if not await has_table(db, "rejected_source_attempts"):
+        return []
+    context = await has_column(db, "rejected_source_attempts", "limit_seconds")
+    columns = "code, source_seconds, limit_seconds, plan" if context else (
+        "CAST(NULL AS VARCHAR) AS code, CAST(NULL AS FLOAT) AS source_seconds, "
+        "CAST(NULL AS FLOAT) AS limit_seconds, CAST(NULL AS VARCHAR) AS plan")
+    rows = await db.execute(
+        text(
+            f"""
+            SELECT created_at, domain, reason, {columns}
+            FROM rejected_source_attempts
+            WHERE user_id = :user_id AND created_at >= :since
+            ORDER BY created_at DESC LIMIT :limit
+            """
+        ),
+        {"user_id": user_id, "since": since, "limit": limit},
+    )
+    return [dict(r._mapping) for r in rows]
+
+
+async def feedback_submissions(db: AsyncSession, user_id: str, since: datetime,
+                               skip_ids: set[str] | None = None, limit: int = 10) -> list[dict[str, Any]]:
+    """Every in-app feedback message (bugs, ideas, sales, cancellation) the customer sent recently."""
+    if not await has_table(db, "feedback_submissions"):
+        return []
+    rows = await db.execute(
+        text(
+            """
+            SELECT id, category, message, status, created_at FROM feedback_submissions
+            WHERE user_id = :user_id AND created_at >= :since
+            ORDER BY created_at DESC LIMIT :limit
+            """
+        ),
+        {"user_id": user_id, "since": since, "limit": limit + len(skip_ids or ())},
+    )
+    found = [dict(r._mapping) for r in rows if r.id not in (skip_ids or set())]
+    return found[:limit]
+
+
+async def surviving_usage(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
+    """What outlives a deleted account: the minute ledger (no foreign key to users or tasks)."""
+    if not await has_table(db, "minute_usage_events"):
+        return None
+    row = (
+        await db.execute(
+            text(
+                """
+                SELECT count(*) AS tasks_charged, COALESCE(sum(minutes) FILTER (WHERE refunded_at IS NULL), 0) AS minutes,
+                       count(*) FILTER (WHERE refunded_at IS NOT NULL) AS refunded,
+                       count(*) FILTER (WHERE created_at >= NOW() - INTERVAL '30 days') AS last_30_days,
+                       min(created_at) AS first_at, max(created_at) AS last_at
+                FROM minute_usage_events WHERE user_id = :user_id
+                """
+            ),
+            {"user_id": user_id},
+        )
+    ).first()
+    return dict(row._mapping) if row else None
+
+
+async def user_exists(db: AsyncSession, user_id: str) -> bool:
+    return (await db.execute(text("SELECT 1 FROM users WHERE id = :id"), {"id": user_id})).first() is not None
 
 
 async def candidate_clips(db: AsyncSession, user_id: str) -> list[dict[str, Any]]:
@@ -445,6 +519,10 @@ class ClipEvidence:
     metrics: dict[str, Any] = field(default_factory=dict)
     checks: list[str] = field(default_factory=list)
     frames: list[tuple[float, Path]] = field(default_factory=list)
+
+    @property
+    def frame_count(self) -> int:
+        return len(self.frames)
 
 
 def fetch_and_measure(storage, role: str, clip: dict[str, Any], work_dir: Path,

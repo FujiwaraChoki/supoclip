@@ -378,6 +378,7 @@ SOCIAL_PUBLISHING_ALLOWED_EMAILS=    # Comma-separated beta emails when access=a
 STRIPE_CANCELLATION_WEBHOOK_SECRETS= # Cancellation reviews: acct_X:whsec_... per Stripe endpoint (API)
 CANCELLATION_REVIEWS_ENABLED=false   # Cron worker investigates cancellations and posts reports (docs/cancellation-reviews.md)
 CANCELLATION_REPORT_WEBHOOK_URL=     # Signed operator-chat webhook (+ CANCELLATION_REPORT_WEBHOOK_SECRET)
+CANCELLATION_REVIEW_STRIPE_READ_KEYS= # Optional acct_X:rk_... read keys (cron worker): reports show what was actually paid
 HERMES_FEEDBACK_WEBHOOK_URL=         # Hermes assistant route for every feedback submission (+ HERMES_FEEDBACK_WEBHOOK_SECRET; API + cron worker)
 LIVE_CLIPPING_PLATFORMS=youtube,twitch,kick  # Live clipping platforms (also needs the live_clipping flag)
 LIVE_PREFER_DIRECT=true              # In-progress Twitch/Kick VODs: server IP before the proxy

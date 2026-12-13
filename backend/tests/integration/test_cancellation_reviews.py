@@ -456,3 +456,241 @@ async def test_a_reopened_transfer_without_a_recorded_cancel_time_says_so(
             await db_session.execute(text("DELETE FROM stripe_account_migrations WHERE source_subscription = :s"),
                                      {"s": sub_id})
         await db_session.commit()
+
+
+# --- customers moved between Stripe accounts, deleted accounts, recent activity ----------------
+
+DEST_ACCOUNT = "acct_testdest"
+DEST_SECRET = "whsec_integration_dest"
+
+
+def signed_for(payload: dict, secret: str) -> tuple[bytes, dict]:
+    body = json.dumps(payload).encode()
+    timestamp = int(time.time())
+    signature = hmac.new(secret.encode(), f"{timestamp}.".encode() + body, hashlib.sha256).hexdigest()
+    return body, {"stripe-signature": f"t={timestamp},v1={signature}", "content-type": "application/json"}
+
+
+async def _assess_anything(case):
+    return CaseAssessment(clip_quality="not_assessed", quality_explains_cancellation="unknown", likely_drivers=[],
+                          summary="Nothing to judge.", follow_up="None.", evidence_gaps=[])
+
+
+@pytest.fixture
+async def migrations(db_session, review_config):
+    """stripe_account_migrations (a Prisma table) and a second Stripe account's endpoint."""
+    review_config.stripe_cancellation_webhook_secrets = f"{ACCOUNT}:{SECRET},{DEST_ACCOUNT}:{DEST_SECRET}"
+    created = not (await db_session.execute(text("SELECT to_regclass('public.stripe_account_migrations')"))).scalar()
+    if created:
+        await db_session.execute(text(
+            """CREATE TABLE stripe_account_migrations (id VARCHAR(255) PRIMARY KEY, user_id VARCHAR(255),
+               source_account VARCHAR(255), source_customer VARCHAR(255), source_subscription VARCHAR(255),
+               destination_account VARCHAR(255), destination_customer VARCHAR(255),
+               destination_subscription VARCHAR(255), stage VARCHAR(32), cancellation_requested BOOLEAN,
+               review_reason TEXT, cancellation_requested_at TIMESTAMPTZ)"""))
+        await db_session.commit()
+    ids = []
+
+    async def add(user_id, customer, source_sub, dest_customer, dest_sub, stage):
+        row_id = str(uuid4())
+        ids.append(row_id)
+        await db_session.execute(
+            text("""INSERT INTO stripe_account_migrations VALUES (:id, :u, :acct, :cus, :sub, :dacct, :dcus, :dsub,
+                    :stage, FALSE, NULL, NULL)"""),
+            {"id": row_id, "u": user_id, "acct": ACCOUNT, "cus": customer, "sub": source_sub, "dacct": DEST_ACCOUNT,
+             "dcus": dest_customer, "dsub": dest_sub, "stage": stage},
+        )
+        await db_session.commit()
+
+    yield add
+    if created:
+        await db_session.execute(text("DROP TABLE stripe_account_migrations"))
+    else:
+        await db_session.execute(text("DELETE FROM stripe_account_migrations WHERE id = ANY(:ids)"), {"ids": ids})
+    await db_session.commit()
+
+
+async def post_event(client, payload, account=ACCOUNT, secret=SECRET):
+    body, headers = signed_for(payload, secret)
+    response = await client.post(f"/webhooks/stripe/cancellations/{account}", content=body, headers=headers)
+    assert response.status_code == 200 and response.json()["stored"] is True, response.text
+
+
+def _day(value: datetime) -> str:
+    return value.astimezone(timezone.utc).strftime("%-d %b %Y")
+
+
+async def test_a_customer_who_cancels_mid_move_gets_one_report_with_their_own_cancel_time(
+    client, db_session, review_config, clean_tables, migrations, stub_model, chat, monkeypatch, tmp_path
+):
+    user_id, customer = await seed_customer(db_session, tmp_path, with_clip=False)
+    monkeypatch.setattr(runner, "assess_case", _assess_anything)
+    source_sub, dest_sub, dest_customer = f"sub_{uuid4().hex[:10]}", f"sub_{uuid4().hex[:10]}", f"cus_{uuid4().hex[:10]}"
+    await migrations(user_id, customer, source_sub, dest_customer, dest_sub, "destination_staged")
+    now = int(time.time())
+    stop = now - 2 * 86400
+    paid_through = now + 20 * 86400
+    await post_event(client, subscription_event(
+        source_sub, customer, previous={"cancel_at_period_end": False}, cancel_at_period_end=True, cancel_at=paid_through,
+        canceled_at=stop, created=stop, metadata={"billing_migration_operation": "op-1"}))
+    assert (await run_until_idle(monkeypatch, review_config))["reviews"] == ["excluded (account_migration_transfer)"]
+
+    # The customer cancels in the app three hours ago: the migration records it, the source subscription
+    # gets their comment and SupoClip ends the replacement on the destination account.
+    cancelled = datetime.fromtimestamp(now - 3 * 3600, timezone.utc).replace(microsecond=0)
+    await db_session.execute(text("UPDATE stripe_account_migrations SET cancellation_requested = TRUE, "
+                                  "cancellation_requested_at = :at WHERE source_subscription = :s"),
+                             {"at": cancelled, "s": source_sub})
+    await db_session.commit()
+    at = int(cancelled.timestamp())
+    await post_event(client, subscription_event(
+        source_sub, customer, previous={"cancellation_details": {"comment": None}}, cancel_at_period_end=True,
+        cancel_at=paid_through, canceled_at=stop, created=at + 5, feedback="other", comment="Too pricey for me",
+        metadata={"billing_migration_operation": "op-1"}))
+    await post_event(client, subscription_event(
+        dest_sub, dest_customer, event_type="customer.subscription.deleted", status="canceled", cancel_at=None,
+        canceled_at=at + 10, ended_at=at + 10, created=at + 10), DEST_ACCOUNT, DEST_SECRET)
+
+    result = await run_until_idle(monkeypatch, review_config)
+    assert sorted(result["reviews"]) == ["merged", "reported"]
+    assert len(chat) == 1
+    report = chat[0]["message"]
+    assert f"End-of-period cancellation requested {_day(cancelled)}" in report
+    assert f"access continues until {_day(datetime.fromtimestamp(paid_through, timezone.utc))}" in report
+    assert "“Too pricey for me”" in report and "cancelled during the move" in report
+    assert (await run_until_idle(monkeypatch, review_config))["delivered"] == 0 and len(chat) == 1
+
+
+async def test_a_moved_customer_report_counts_tenure_and_payments_across_both_accounts(
+    client, db_session, review_config, clean_tables, migrations, stub_model, chat, monkeypatch, tmp_path
+):
+    import httpx
+
+    from src.cancellation_reviews import payments
+
+    user_id, customer = await seed_customer(db_session, tmp_path, with_clip=False)
+    monkeypatch.setattr(runner, "assess_case", _assess_anything)
+    source_sub, dest_sub, dest_customer = f"sub_{uuid4().hex[:10]}", f"sub_{uuid4().hex[:10]}", f"cus_{uuid4().hex[:10]}"
+    await migrations(user_id, customer, source_sub, dest_customer, dest_sub, "destination_active")
+    now = int(time.time())
+    live_end = now + 25 * 86400
+    await db_session.execute(
+        text("UPDATE users SET stripe_subscription_id = :s, subscription_cancel_at = :end WHERE id = :u"),
+        {"s": dest_sub, "end": datetime.fromtimestamp(live_end, timezone.utc), "u": user_id})
+    await db_session.commit()
+    first_paid = now - 150 * 86400
+    moved = now - 5 * 86400
+
+    def stripe(request: httpx.Request) -> httpx.Response:
+        assert request.headers["stripe-version"] == payments.STRIPE_VERSION
+        key, who = request.headers["authorization"], request.url.params["customer"]
+        invoices = {
+            ("Bearer rk_test_source", customer): [
+                {"id": "in_a", "status": "paid", "amount_paid": 799, "currency": "usd", "subtotal": 999,
+                 "total_discount_amounts": [{"amount": 200}], "tax": 0, "status_transitions": {"paid_at": first_paid},
+                 "charge": {"amount_refunded": 0}},
+            ],
+            ("Bearer rk_test_dest", dest_customer): [
+                {"id": "in_b", "status": "paid", "amount_paid": 1189, "currency": "eur", "subtotal": 999, "tax": 190,
+                 "status_transitions": {"paid_at": moved}, "charge": {"amount_refunded": 0}},
+            ],
+        }
+        return httpx.Response(200, json={"data": invoices.get((key, who), []), "has_more": False})
+
+    monkeypatch.setattr(payments, "http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(stripe)))
+    review_config.cancellation_review_stripe_read_keys = f"{ACCOUNT}:rk_test_source,{DEST_ACCOUNT}:rk_test_dest"
+
+    await post_event(client, subscription_event(
+        source_sub, customer, previous={"cancel_at_period_end": False}, cancel_at_period_end=True,
+        cancel_at=moved, canceled_at=moved - 86400, created=moved - 86400, start_date=first_paid,
+        metadata={"billing_migration_operation": "op-1"}))
+    await post_event(client, subscription_event(
+        dest_sub, dest_customer, previous={"cancel_at": None}, cancel_at=live_end, start_date=moved,
+        comment="Too pricey for me", feedback="too_expensive"), DEST_ACCOUNT, DEST_SECRET)
+
+    result = await run_until_idle(monkeypatch, review_config)
+    assert sorted(result["reviews"]) == ["excluded (account_migration_transfer)", "reported"]
+    report = chat[0]["message"]
+    assert f"Paying since {_day(datetime.fromtimestamp(first_paid, timezone.utc))} (150 days" in report
+    assert "across 2 Stripe accounts" in report and "paying 5 days" not in report
+    assert "Collected (after coupons, with tax, less refunds): 11.89 EUR, 7.99 USD" in report
+    assert "incl. tax 1.90 EUR" in report
+    assert f"access continues until {_day(datetime.fromtimestamp(live_end, timezone.utc))}" in report
+
+
+async def test_a_transfer_whose_account_was_deleted_is_reported_from_what_survives(
+    client, db_session, review_config, clean_tables, migrations, stub_model, chat, monkeypatch, tmp_path
+):
+    user_id, customer = await seed_customer(db_session, tmp_path, with_clip=False)
+    monkeypatch.setattr(runner, "assess_case", _assess_anything)
+    source_sub = f"sub_{uuid4().hex[:10]}"
+    await migrations(user_id, customer, source_sub, f"cus_{uuid4().hex[:10]}", None, "destination_staged")
+    now = int(time.time())
+    await post_event(client, subscription_event(
+        source_sub, customer, previous={"cancel_at_period_end": False}, cancel_at_period_end=True,
+        canceled_at=now - 86400, created=now - 86400, metadata={"billing_migration_operation": "op-1"}))
+    assert (await run_until_idle(monkeypatch, review_config))["reviews"] == ["excluded (account_migration_transfer)"]
+
+    # What survives the deletion: the minute ledger and the rejected sources (no foreign keys to users).
+    for minutes, refunded in ((30, None), (65, None), (10, datetime.now(timezone.utc))):
+        await db_session.execute(
+            text("""INSERT INTO minute_usage_events (id, user_id, minutes, source_duration_seconds, refunded_at)
+                    VALUES (:id, :u, :m, :s, :r)"""),
+            {"id": str(uuid4()), "u": user_id, "m": minutes, "s": minutes * 60, "r": refunded})
+    await db_session.execute(
+        text("""INSERT INTO rejected_source_attempts (id, user_id, domain, sanitized_url, reason, client, code,
+                source_seconds, limit_seconds, plan) VALUES (:id, :u, 'youtube.com', 'https://www.youtube.com/watch',
+                '422: too long', 'web', 'VIDEO_TOO_LONG', 10800, 7200, 'pro')"""),
+        {"id": str(uuid4()), "u": user_id})
+    await db_session.execute(text("DELETE FROM stripe_account_migrations WHERE user_id = :u"), {"u": user_id})
+    await db_session.execute(text("DELETE FROM tasks WHERE user_id = :u"), {"u": user_id})
+    await db_session.execute(text("DELETE FROM users WHERE id = :u"), {"u": user_id})
+    await db_session.commit()
+
+    result = await run_until_idle(monkeypatch, review_config)
+    assert result["reviews"] == ["reported"]
+    report = chat[0]["message"]
+    assert f"account deleted after cancelling · user {user_id}" in report
+    assert "Minute ledger: 3 tasks charged, 95 minutes kept, 1 refunded" in report
+    assert "VIDEO_TOO_LONG · source 180 min · limit 120 min · plan then: Pro" in report
+    assert "the moment the customer cancelled is not known" in report
+
+
+async def test_the_report_counts_studio_exports_and_lists_rejected_sources_and_feedback(
+    client, db_session, review_config, clean_tables, stub_model, chat, monkeypatch, tmp_path
+):
+    from src.source_submission import record_source_submission
+
+    user_id, customer = await seed_customer(db_session, tmp_path, with_clip=False)
+    monkeypatch.setattr(runner, "assess_case", _assess_anything)
+    task_id = (await db_session.execute(text("SELECT id FROM tasks WHERE user_id = :u"), {"u": user_id})).scalar()
+    session_id = uuid4().hex
+    await db_session.execute(
+        text("INSERT INTO editor_sessions (id, task_id, clip_id, filename, asset) VALUES (:id, :t, :c, 'c.mp4', '{}')"),
+        {"id": session_id, "t": task_id, "c": str(uuid4())})
+    for kind, status in (("export", "completed"), ("combine", "completed"), ("export", "failed")):
+        await db_session.execute(
+            text("INSERT INTO editor_jobs (id, session_id, kind, status) VALUES (:id, :s, :k, :st)"),
+            {"id": uuid4().hex, "s": session_id, "k": kind, "st": status})
+    for category, message in (("bug", "Captions drift after a minute"), ("cancellation", "Too slow for me")):
+        await db_session.execute(
+            text("""INSERT INTO feedback_submissions (id, user_id, email, category, message)
+                    VALUES (:id, :u, 'someone@example.com', :c, :m)"""),
+            {"id": (note_id := str(uuid4())), "u": user_id, "c": category, "m": message})
+        if category == "cancellation":
+            await db_session.execute(text("INSERT INTO cancellation_notes (id, user_id, message) VALUES (:id, :u, :m)"),
+                                     {"id": note_id, "u": user_id, "m": message})
+    await db_session.commit()
+    await record_source_submission(
+        raw_url="https://www.youtube.com/watch?v=abcdefghijk", user_id=user_id, user_agent=None, outcome="rejected",
+        status_code=422, persist=True,
+        detail={"code": "VIDEO_TOO_LONG", "message": "This video is 182.0 minutes long.",
+                "duration_seconds": 10920.0, "max_duration_seconds": 7200})
+
+    await post_event(client, subscription_event(f"sub_{uuid4().hex[:10]}", customer, previous={"cancel_at": None}))
+    await run_until_idle(monkeypatch, review_config)
+    report = chat[0]["message"]
+    assert "2 Studio exports" in report
+    assert "VIDEO_TOO_LONG · source 182 min · limit 120 min · plan then: Pro" in report
+    assert "Feedback (bug, open)" in report and "“Captions drift after a minute”" in report
+    assert report.count("Too slow for me") == 1  # the cancellation note, not repeated as feedback

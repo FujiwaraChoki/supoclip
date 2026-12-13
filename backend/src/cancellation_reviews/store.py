@@ -69,7 +69,10 @@ async def is_supoclip_customer(db: AsyncSession, account_id: str, customer_id: s
         """
         if (await db.execute(text(query), params)).first():
             return True
-    return False
+    # A customer already under review stays one after deleting their account, so the
+    # subscription's later events (its end, a late survey answer) still arrive.
+    query = "SELECT 1 FROM cancellation_reviews WHERE account_id = :account AND customer_id = :customer LIMIT 1"
+    return (await db.execute(text(query), params)).first() is not None
 
 
 MAX_FOLD_ATTEMPTS = 5

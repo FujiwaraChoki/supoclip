@@ -343,6 +343,9 @@ class Config:
         # Signed chat webhook that receives the finished reports (HMAC V2, see delivery.py).
         self.cancellation_report_webhook_url = self._get_optional_env("CANCELLATION_REPORT_WEBHOOK_URL")
         self.cancellation_report_webhook_secret = self._get_optional_env("CANCELLATION_REPORT_WEBHOOK_SECRET")
+        # Optional read-only restricted keys, one per Stripe account ("acct_A:rk_...,acct_B:rk_..."),
+        # so a report shows what the customer actually paid. Cron worker only, never the API.
+        self.cancellation_review_stripe_read_keys = self._get_optional_env("CANCELLATION_REVIEW_STRIPE_READ_KEYS")
 
         # Social publishing. Each provider needs an OAuth app registered by the
         # operator; users then connect their own accounts through that app.

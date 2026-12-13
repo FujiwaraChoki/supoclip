@@ -27,6 +27,7 @@ from src.cancellation_reviews.intake import (
 from src.cancellation_reviews.judging import CaseAssessment, ClipJudgment
 from src.cancellation_reviews.report import (
     customer_text,
+    payments_lines,
     plan_hint,
     render_report,
     render_update,
@@ -456,3 +457,204 @@ async def test_an_empty_assessment_is_asked_for_again(monkeypatch):
     monkeypatch.setattr(judging, "_parse", parse)
     result = await judging.assess_case({"x": 1})
     assert result.summary == "Never used it." and len(prompts) == 2 and "non-empty summary" in prompts[1]
+
+
+# --- payments, customers moved between accounts, deleted accounts, recent activity -----------
+
+def _invoice(paid_at, amount, currency="usd", *, refunded=0, discount=0, tax=0, subtotal=None, start=None):
+    return {
+        "id": f"in_{paid_at}", "status": "paid", "amount_paid": amount, "currency": currency,
+        "subtotal": subtotal if subtotal is not None else amount + discount - tax,
+        "status_transitions": {"paid_at": paid_at}, "created": paid_at, "tax": tax,
+        "total_discount_amounts": [{"amount": discount}] if discount else [],
+        "charge": {"amount_refunded": refunded},
+        "lines": {"data": [{"period": {"start": start or paid_at, "end": (start or paid_at) + 30 * 86400}}]},
+    }
+
+
+def test_paid_tenure_and_amounts_come_from_invoices_on_both_accounts():
+    from src.cancellation_reviews.payments import summarize_invoices
+
+    first = int(datetime(2026, 6, 1, tzinfo=timezone.utc).timestamp())
+    moved = int(datetime(2026, 10, 1, tzinfo=timezone.utc).timestamp())
+    history = summarize_invoices([
+        ("acct_dest", _invoice(moved, 958, "eur", discount=250, tax=160)),
+        ("acct_src", _invoice(first, 799, "usd", discount=200)),
+        ("acct_src", {"status": "paid", "amount_paid": 0, "currency": "usd", "created": first - 86400}),  # trial
+    ])
+    assert history.first_paid_at == datetime(2026, 6, 1, tzinfo=timezone.utc)
+    assert history.accounts == 2 and len(history.invoices) == 2
+    assert history.collected() == {"usd": 799, "eur": 958}
+    lines = "\n".join(payments_lines(history, T0))
+    assert "Paying since 1 Jun 2026" in lines and "across 2 Stripe accounts" in lines
+    assert "7.99 USD" in lines and "9.58 EUR" in lines
+    assert "discount 2.50 EUR" in lines and "incl. tax 1.60 EUR" in lines
+
+
+def test_a_fully_refunded_period_is_not_counted_as_collected_or_as_tenure():
+    from src.cancellation_reviews.payments import summarize_invoices
+
+    paid = int(datetime(2026, 11, 1, tzinfo=timezone.utc).timestamp())
+    history = summarize_invoices([("acct_src", _invoice(paid, 2499, refunded=2499))])
+    assert history.collected() == {"usd": 0}
+    assert history.first_paid_at is None
+    assert history.last.fully_refunded
+    assert "every paid invoice was fully refunded" in history.gaps[0]
+    assert "fully refunded: nothing was kept" in "\n".join(payments_lines(history, T0))
+
+
+def test_report_tenure_is_not_the_cancelling_subscriptions_start():
+    from src.cancellation_reviews.payments import summarize_invoices
+
+    first = int(datetime(2026, 6, 1, tzinfo=timezone.utc).timestamp())
+    review = review_row(snapshot={**review_row()["snapshot"], "start_date": int((T0 - timedelta(days=3)).timestamp())})
+    text = render(review=review, extra={"payments": summarize_invoices([("acct_src", _invoice(first, 999))])})
+    assert "paying 3 days" not in text
+    assert "Paying since 1 Jun 2026 (167 days" in text
+
+
+def test_without_invoices_the_report_shows_the_list_price_and_coupon_as_such():
+    from src.cancellation_reviews.payments import fallback_history
+
+    source = {"start_date": int(datetime(2026, 5, 1, tzinfo=timezone.utc).timestamp()), "amount": 999,
+              "currency": "usd", "interval": "month"}
+    destination = {"start_date": int(datetime(2026, 10, 1, tzinfo=timezone.utc).timestamp()), "amount": 999,
+                   "currency": "eur", "interval": "month",
+                   "coupon": {"percent_off": 20, "duration": "repeating", "duration_in_months": 3}}
+    history = fallback_history([destination, source], "no Stripe read key is configured")
+    lines = "\n".join(payments_lines(history, T0))
+    assert "Paying since about 1 May 2026" in lines
+    assert "List price 9.99 EUR per month, coupon 20% off for 3 months; amount collected unknown" in lines
+    assert "list prices, not what was collected" in history.gaps[0]
+
+
+def test_coupons_are_kept_in_the_snapshot():
+    snap = subscription_snapshot(subscription(discount={"coupon": {"percent_off": 20, "duration": "repeating",
+                                                                   "duration_in_months": 3}},
+                                              metadata={"userId": "user-9"}), None)
+    assert snap["coupon"]["percent_off"] == 20
+    assert snap["metadata_user_id"] == "user-9"
+
+
+def test_only_restricted_read_keys_are_accepted():
+    from src.cancellation_reviews.payments import parse_read_keys
+
+    assert parse_read_keys("acct_A:rk_live_1, acct_B:sk_live_2,junk,acct_C:rk_test_3") == {
+        "acct_A": "rk_live_1", "acct_C": "rk_test_3"}
+
+
+async def test_invoices_are_read_from_every_account_with_its_own_key():
+    import httpx
+
+    from src.cancellation_reviews.payments import PaymentsUnavailable, read_invoices
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.headers["authorization"], request.url.params.get("customer"),
+                     request.url.params.get("starting_after")))
+        if request.url.params.get("customer") == "cus_src" and not request.url.params.get("starting_after"):
+            return httpx.Response(200, json={"data": [{"id": "in_1"}], "has_more": True})
+        return httpx.Response(200, json={"data": [{"id": "in_2"}], "has_more": False})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        found = await read_invoices({"acct_A": "rk_a", "acct_B": "rk_b"},
+                                    [("acct_A", "cus_src"), ("acct_B", "cus_dest")], client)
+    assert [account for account, _ in found] == ["acct_A", "acct_A", "acct_B"]
+    assert seen == [("Bearer rk_a", "cus_src", None), ("Bearer rk_a", "cus_src", "in_1"),
+                    ("Bearer rk_b", "cus_dest", None)]
+    with pytest.raises(PaymentsUnavailable):
+        await read_invoices({"acct_A": "rk_a"}, [("acct_A", "cus_src"), ("acct_B", "cus_dest")])
+
+
+def _migration(**overrides):
+    row = {"user_id": "user-1", "stage": "destination_staged", "cancellation_requested": True, "review_reason": None,
+           "cancellation_requested_at": None, "is_source": True,
+           "source_account": "acct_src", "source_customer": "cus_src", "source_subscription": "sub_src",
+           "destination_account": "acct_dest", "destination_customer": "cus_dest", "destination_subscription": "sub_dest"}
+    row.update(overrides)
+    return row
+
+
+def test_the_customers_cancel_time_is_never_the_migration_source_stop():
+    from src.cancellation_reviews.runner import customer_cancel_time
+
+    stop = T0 - timedelta(days=20)
+    source = review_row(subscription_id="sub_src", requested_at=stop,
+                        snapshot={"migration_operation": "op-1", "cancellation_reason": "cancellation_requested"})
+    in_app = T0 - timedelta(days=2)
+    assert customer_cancel_time(source, _migration(cancellation_requested_at=in_app), []) == in_app
+    destination = review_row(id="dest", subscription_id="sub_dest", requested_at=T0 - timedelta(days=1),
+                             snapshot={"cancellation_reason": "cancellation_requested"})
+    assert customer_cancel_time(source, _migration(), [destination]) == T0 - timedelta(days=1)
+    assert customer_cancel_time(source, _migration(), []) is None
+
+
+def test_one_report_per_customer_across_stripe_accounts():
+    from src.cancellation_reviews.runner import duplicate_of
+
+    source = review_row(id="src", subscription_id="sub_src", status="reported", user_id="user-1",
+                        created_at=T0 - timedelta(days=40))
+    destination = review_row(id="dest", subscription_id="sub_dest", user_id="user-1", status="processing")
+    # The source stop was reported weeks ago: still the same customer's cancellation.
+    assert duplicate_of(destination, _migration(is_source=False), [source]) == "src"
+    # Mid-move: the replacement SupoClip ended merges into the source's pending review.
+    assert duplicate_of(destination, _migration(is_source=False), [{**source, "status": "pending"}]) == "src"
+    # Another user, or nothing linked: reported on its own.
+    assert duplicate_of(destination, None, []) is None
+    other = review_row(id="x", subscription_id="sub_x", status="reported", user_id="user-2", created_at=T0)
+    assert duplicate_of(destination, None, [other]) is None
+
+
+def test_access_until_reads_the_live_subscription():
+    from src.cancellation_reviews.runner import access_until
+
+    stop = int((T0 + timedelta(days=5)).timestamp())
+    live_end = datetime(2027, 1, 20, tzinfo=timezone.utc)
+    source = review_row(subscription_id="sub_src", snapshot={"cancel_at": stop})
+    user = context()
+    user["user"].update(current_subscription_id="sub_dest", subscription_cancel_at=live_end)
+    assert access_until(source, user, _migration(), []) == live_end
+    destination = review_row(id="dest", subscription_id="sub_dest",
+                             snapshot={"cancel_at": int(live_end.timestamp())})
+    assert access_until(source, None, _migration(), [destination]) == int(live_end.timestamp())
+    text = render(review={**source, "access_until": live_end, "requested_at": T0 - timedelta(days=1)})
+    assert "requested 14 Nov 2026: access continues until 20 Jan 2027" in text
+
+
+def test_measured_frame_count_is_reported(tmp_path):
+    frames = [(float(i), tmp_path / f"f{i}.jpg") for i in range(5)]
+    item = ClipEvidence("best clip of the latest task", {"id": "c1", "hook_title": "Hook", "virality_score": 70},
+                        True, metrics={"duration_seconds": 3.0, "has_audio": False}, frames=frames)
+    text = render(clips=[item], judgments={}, total_clips=1)
+    assert "5 still frames" in text and "8 still frames" not in text
+    assert "5 frames reviewed" in text
+
+
+def test_studio_exports_are_counted_with_preset_exports():
+    ctx = context()
+    ctx["activity"].update(exports=1, studio_exports=3)
+    text = render(context=ctx)
+    assert "3 Studio exports · 1 preset exports" in text
+
+
+def test_rejected_sources_and_feedback_are_in_the_report():
+    attempts = [{"created_at": T0 - timedelta(days=3), "domain": "youtube.com", "code": "VIDEO_TOO_LONG",
+                 "source_seconds": 10920.0, "limit_seconds": 7200.0, "plan": "pro",
+                 "reason": "422: This video is 182.0 minutes long. See https://example.com/x"}]
+    feedback = [{"id": "f1", "category": "bug", "status": "open", "created_at": T0 - timedelta(days=5),
+                 "message": "Captions drift after a minute"}]
+    text = render(extra={"attempts": attempts, "feedback": feedback})
+    assert "Last 30 days before cancelling" in text
+    assert "VIDEO_TOO_LONG · source 182 min · limit 120 min · plan then: Pro" in text
+    assert "https://" not in text
+    assert "Feedback (bug, open) 10 Nov 2026 (quoted): “Captions drift after a minute”" in text
+
+
+def test_a_deleted_account_is_reported_from_what_survives():
+    ledger = {"tasks_charged": 4, "minutes": 95, "refunded": 1, "last_30_days": 2, "first_at": T0 - timedelta(days=60),
+              "last_at": T0 - timedelta(days=2)}
+    text = render(context=None, extra={"deleted": True, "user_id": "user-gone", "ledger": ledger})
+    assert "account deleted after cancelling · user user-gone" in text
+    assert "Minute ledger: 4 tasks charged, 95 minutes kept, 1 refunded" in text
+    assert "never linked" not in text
