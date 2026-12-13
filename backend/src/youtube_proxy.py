@@ -24,6 +24,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any, Callable, Optional
 from urllib.parse import urljoin, urlsplit
 
@@ -1089,24 +1090,92 @@ def pick_hls_audio_format(
     return chosen
 
 
-def resolve_fragments(fmt: dict) -> Optional[list]:
+# Expanding a fragment list is bounded. yt-dlp gives a finished live stream
+# (live-VOD) its fragments as a LazyList over a generator that first asks
+# YouTube how far the recording goes (HEAD requests, retried before giving up)
+# and then yields one dict per segment, up to YouTube's 120-hour window. At
+# 1-5 s per segment that can be hundreds of thousands of items.
+#   50,000 fragments ≈ 69 h of 5 s segments or 27 h of 2 s ones, more than any
+#   source our limits accept (hosted plans take at most 3 h), and keeps the
+#   list itself around 40 MB at worst.
+#   30 s covers those requests at yt-dlp's socket timeout, so a stalled
+#   manifest fails the attempt instead of holding the download.
+FRAGMENT_LIST_MAX_ITEMS = 50_000
+FRAGMENT_LIST_MAX_SECONDS = 30.0
+
+
+class FragmentListUnavailable(YouTubeDownloadError):
+    """A format's fragment list could not be expanded within its limits."""
+
+
+def resolve_fragments(fmt: dict, *, deadline: Optional[float] = None) -> Optional[list]:
+    """The format's fragments as a list, or None when it has none.
+
+    Accepts every shape yt-dlp produces: a list, a callable that returns an
+    iterator (live streams), or a lazy sequence such as ``LazyList`` (finished
+    live streams). Expansion runs off the caller's thread so a stalled
+    request can't outlast ``FRAGMENT_LIST_MAX_SECONDS`` (or ``deadline``, a
+    ``time.monotonic()`` value, if sooner); more than
+    ``FRAGMENT_LIST_MAX_ITEMS`` fragments raises ``FragmentListUnavailable``.
+    """
     fragments = fmt.get("fragments")
     if fragments is None:
         return None
+    if isinstance(fragments, list):
+        return fragments or None
     if callable(fragments):
-        try:
-            fragments = list(fragments({
+        def produce():
+            return fragments({
                 "filename": "section",
                 "live": False,
                 "total_frags": None,
                 "fragment_index": 0,
-            }))
-        except Exception as exc:
-            logger.info("Could not expand media fragments: %s", redact_secrets(str(exc)))
-            return None
-    if not isinstance(fragments, list) or not fragments:
+            })
+    elif isinstance(fragments, Iterable) and not isinstance(fragments, (str, bytes, dict)):
+        def produce():
+            return iter(fragments)
+    else:
         return None
-    return fragments
+    listed = _expand_fragments(produce, deadline)
+    return listed or None
+
+
+def _expand_fragments(produce: Callable[[], Iterable], deadline: Optional[float]) -> list:
+    limit = time.monotonic() + FRAGMENT_LIST_MAX_SECONDS
+    if deadline is not None:
+        limit = min(limit, deadline)
+    stop = threading.Event()
+    result: dict[str, Any] = {"items": []}
+
+    def run():
+        try:
+            for item in produce():
+                if stop.is_set():
+                    return
+                if len(result["items"]) >= FRAGMENT_LIST_MAX_ITEMS:
+                    result["too_many"] = True
+                    return
+                result["items"].append(item)
+        except Exception as exc:  # noqa: BLE001
+            result["error"] = exc
+
+    worker = threading.Thread(target=run, name="fragment-list", daemon=True)
+    worker.start()
+    worker.join(max(0.0, limit - time.monotonic()))
+    if worker.is_alive():
+        # The generator stops at its next item; nothing is written meanwhile.
+        stop.set()
+        raise FragmentListUnavailable(
+            f"The fragment list took longer than {FRAGMENT_LIST_MAX_SECONDS:g} s to read"
+        )
+    if result.get("too_many"):
+        raise FragmentListUnavailable(
+            f"The fragment list has more than {FRAGMENT_LIST_MAX_ITEMS} fragments"
+        )
+    if "error" in result:
+        logger.info("Could not expand media fragments: %s", redact_secrets(str(result["error"])))
+        return []
+    return result["items"]
 
 
 def _hls_url(base: str, value: str) -> str:
@@ -1302,7 +1371,12 @@ def select_fragments_for_window(
 
 
 def select_window(fmt: dict, start: float, end: float) -> Optional[tuple[list, float, float]]:
-    fragments = resolve_fragments(fmt)
+    try:
+        fragments = resolve_fragments(fmt)
+    except FragmentListUnavailable as exc:
+        # A section needs a sliceable list; without one the caller falls back.
+        logger.info("No usable fragment list for a section: %s", exc)
+        return None
     if not fragments:
         return None
     return select_fragments_for_window(fragments, start, end)
@@ -1367,7 +1441,7 @@ def native_download_format(
     }
     if fragments is None and "dash" in info["protocol"]:
         # DashSegmentsFD reads info['fragments'] even for a full download.
-        listed = resolve_fragments(fmt)
+        listed = resolve_fragments(fmt, deadline=options.get("_youtube_deadline"))
         if not listed:
             raise YouTubeDownloadError(
                 f"DASH format {fmt.get('format_id') or '-'} has no fragment list"
