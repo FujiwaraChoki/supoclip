@@ -63,7 +63,7 @@ row and are never reported.
   studio sessions, Studio exports (`editor_jobs`) and preset exports (`clip_exports`), social posts.
 - **Last 30 days before cancelling**: sources the API rejected (`rejected_source_attempts`: reason, the source's
   length, the limit and the plan at that moment) and every in-app feedback message (`feedback_submissions`, all
-  categories; each message shortened to 300 characters, none dropped), up to the cancel time. A report that would
+  categories; each message shortened to 300 characters, never dropped silently), up to the cancel time. A report that would
   not fit one chat message (12,000 characters) shortens each feedback message further, then drops the clips'
   judgment details, then shows only the newest feedback messages that fit and ends with "+N more feedback
   messages not shown (see /admin/feedback)"; it is cut only after that, at the end. Anything after the cancel is listed
