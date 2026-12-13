@@ -53,6 +53,8 @@ import tempfile
 
 import numpy as np
 
+from .motion_crop import precision_crop
+
 from .common import HOOK_TITLE_SECONDS, UPSCALE_SHARPEN_FILTER, logger
 from .ffmpeg import clamp_even, round_to_even
 from .framing_report import foreground
@@ -1368,7 +1370,7 @@ def _crop(segment: Segment, index: int, size: Tuple[int, int], face_y: float, wi
     if windows is not None:
         windows.append([int(x) if x.isdigit() else x, int(y) if y.isdigit() else y, w, h])
     bottom = (box[1] + box[3] - clamp_even(int(still_y), 0, max(0, height - h))) / h
-    return f"crop={w}:{h}:x={x}:y={y}", bottom
+    return precision_crop(width, height, w, h, x, y, out_h=OUT_H if segment.kind == "single" else PANEL_H), bottom
 
 
 def _single_placement(box: Box, width: int, height: int) -> Tuple[float, float]:

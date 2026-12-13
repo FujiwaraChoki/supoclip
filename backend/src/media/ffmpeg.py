@@ -1,6 +1,7 @@
 """Ffmpeg helpers for the video pipeline."""
 
 from collections import OrderedDict
+from fractions import Fraction
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Dict
@@ -574,6 +575,31 @@ def clamp_even(value: int, minimum: int, maximum: int) -> int:
     return round_to_even(max(minimum, min(value, maximum)))
 
 
+@contextmanager
+def _filter_args(command: List[str]) -> Iterator[List[str]]:
+    for index, option in enumerate(command[:-1]):
+        if option not in ("-vf", "-filter_complex") or len(command[index + 1].encode()) < 100_000:
+            continue
+        with tempfile.TemporaryDirectory(prefix="clip_filters_") as folder:
+            script = Path(folder) / "video.ffgraph"
+            script.write_text(command[index + 1], encoding="utf-8")
+            yield [*command[:index], "-/" + option[1:], str(script), *command[index + 2:]]
+        return
+    yield command
+
+
+def _execute(command: List[str], timeout: int) -> subprocess.CompletedProcess:
+    """Move long camera curves into worker-local scratch after graph optimization."""
+    with _filter_args(command) as args:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        if args is not command and result.returncode and "Unrecognized option" in result.stderr:
+            # Older FFmpeg builds predate the generic file argument syntax.
+            legacy = {"-/vf": "-filter_script:v", "-/filter_complex": "-filter_complex_script"}
+            args = [legacy.get(arg, arg) for arg in args]
+            result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    return result
+
+
 def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.CompletedProcess:
     """Run ffmpeg/ffprobe and log stderr on failure.
 
@@ -605,12 +631,7 @@ def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.Com
                 fused_cmd = optimize_render_filtergraph(
                     inject_bounded_thread_args(injected, active_encodes=active)
                 )
-                fused_result = subprocess.run(
-                    fused_cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
-                )
+                fused_result = _execute(fused_cmd, timeout)
                 if fused_result.returncode == 0:
                     return fused_result
                 logger.warning(
@@ -627,12 +648,7 @@ def run_ffmpeg_command(command: List[str], timeout: int = 900) -> subprocess.Com
             if is_ffmpeg
             else command
         )
-        result = subprocess.run(
-            run_cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        result = _execute(run_cmd, timeout)
         if result.returncode != 0:
             logger.error("Command failed: %s\n%s", " ".join(run_cmd), result.stderr[-4000:])
         return result
@@ -1373,7 +1389,7 @@ def _range_inputs(
 
 
 def _crossfade_video_frames(
-    durations: List[float], fades: List[float]
+    durations: List[float], fades: List[float], fps: float = OUTPUT_FPS
 ) -> Tuple[List[float], List[int], List[int]]:
     """Whole-frame layout of a crossfaded clip: (lead seconds, frames, overlaps).
 
@@ -1399,9 +1415,9 @@ def _crossfade_video_frames(
     for index, duration in enumerate(durations):
         if index > 0:
             position += durations[index - 1] - fades[index - 1]
-        first = round(position * OUTPUT_FPS)
-        end = round((position + duration) * OUTPUT_FPS)
-        leads.append(first / OUTPUT_FPS - position)
+        first = round(position * fps)
+        end = round((position + duration) * fps)
+        leads.append(first / fps - position)
         counts.append(max(1, end - first))
         if index > 0:
             overlaps.append(max(0, previous_end - first) if fades[index - 1] > 1e-6 else 0)
@@ -1428,6 +1444,7 @@ def build_ranges_stitch_preamble(
     transition: str = "fade",
     pre_video_filter: Optional[str] = None,
     share_pre_filter: bool = False,
+    fps: int | str = OUTPUT_FPS,
 ) -> Tuple[List[str], str, Optional[str]]:
     """Build filtergraph parts that trim + stitch kept ranges into (parts, video_label, audio_label).
 
@@ -1451,7 +1468,8 @@ def build_ranges_stitch_preamble(
     pre_prefix = f"{pre_video_filter}," if pre_video_filter else ""
 
     if any(fades):
-        leads, frame_counts, overlaps = _crossfade_video_frames(durations, fades)
+        rate = float(Fraction(fps))
+        leads, frame_counts, overlaps = _crossfade_video_frames(durations, fades, rate)
         if share_pre_filter:
             source_uses: Dict[int, List[int]] = {}
             for idx, (src_idx, _origin) in enumerate(sources):
@@ -1462,22 +1480,22 @@ def build_ranges_stitch_preamble(
                     idx = indices[0]
                     src_v_in[idx] = f"[st_pre_{src_idx}]"
                     parts.append(
-                        f"[{src_idx}:v]{pre_prefix}fps={OUTPUT_FPS}:start_time=0,tpad=stop=-1:stop_mode=clone[st_pre_{src_idx}]"
+                        f"[{src_idx}:v]{pre_prefix}fps={fps}:start_time=0,tpad=stop=-1:stop_mode=clone[st_pre_{src_idx}]"
                     )
                 else:
                     labels = "".join(f"[st_sp_{i}]" for i in indices)
                     parts.append(
-                        f"[{src_idx}:v]{pre_prefix}fps={OUTPUT_FPS}:start_time=0,tpad=stop=-1:stop_mode=clone,"
+                        f"[{src_idx}:v]{pre_prefix}fps={fps}:start_time=0,tpad=stop=-1:stop_mode=clone,"
                         f"split={len(indices)}{labels}"
                     )
                     for i in indices:
                         src_v_in[i] = f"[st_sp_{i}]"
             for idx, ((start, end), (source, origin)) in enumerate(zip(keep_ranges, sources)):
                 rel_start, rel_end = start - origin, end - origin
-                first_frame = max(0, round((rel_start + leads[idx]) * OUTPUT_FPS))
+                first_frame = max(0, round((rel_start + leads[idx]) * rate))
                 parts.append(
                     f"{src_v_in[idx]}trim=start_frame={first_frame}:end_frame={first_frame + frame_counts[idx]},"
-                    f"setpts=PTS-STARTPTS,fps={OUTPUT_FPS},format=yuv420p,setsar=1[st_v{idx}]"
+                    f"setpts=PTS-STARTPTS,fps={fps},format=yuv420p,setsar=1[st_v{idx}]"
                 )
                 if has_audio:
                     parts.append(
@@ -1486,11 +1504,11 @@ def build_ranges_stitch_preamble(
         else:
             for idx, ((start, end), (source, origin)) in enumerate(zip(keep_ranges, sources)):
                 rel_start, rel_end = start - origin, end - origin
-                first_frame = max(0, round((rel_start + leads[idx]) * OUTPUT_FPS))
+                first_frame = max(0, round((rel_start + leads[idx]) * rate))
                 parts.append(
-                    f"[{source}:v]{pre_prefix}fps={OUTPUT_FPS}:start_time=0,tpad=stop=-1:stop_mode=clone,"
+                    f"[{source}:v]{pre_prefix}fps={fps}:start_time=0,tpad=stop=-1:stop_mode=clone,"
                     f"trim=start_frame={first_frame}:end_frame={first_frame + frame_counts[idx]},"
-                    f"setpts=PTS-STARTPTS,fps={OUTPUT_FPS},format=yuv420p,setsar=1[st_v{idx}]"
+                    f"setpts=PTS-STARTPTS,fps={fps},format=yuv420p,setsar=1[st_v{idx}]"
                 )
                 if has_audio:
                     parts.append(
@@ -1503,11 +1521,11 @@ def build_ranges_stitch_preamble(
             overlap = overlaps[i - 1]
             out = f"[st_vx{i}]"
             parts.append(
-                f"{cur_v}[st_v{i}]concat=n=2:v=1:a=0,settb=1/{OUTPUT_FPS}{out}"
+                f"{cur_v}[st_v{i}]concat=n=2:v=1:a=0,settb=1/({fps}){out}"
                 if overlap == 0
                 else (
-                    f"{cur_v}[st_v{i}]xfade=transition={transition}:duration={overlap / OUTPUT_FPS:.6f}"
-                    f":offset={(played_frames - overlap) / OUTPUT_FPS:.6f}{out}"
+                    f"{cur_v}[st_v{i}]xfade=transition={transition}:duration={overlap / rate:.6f}"
+                    f":offset={(played_frames - overlap) / rate:.6f}{out}"
                 )
             )
             played_frames += frame_counts[i] - overlap

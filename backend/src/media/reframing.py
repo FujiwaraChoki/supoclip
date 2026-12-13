@@ -16,6 +16,7 @@ import os
 import subprocess
 import tempfile
 from .common import (
+    HOOK_TITLE_SECONDS,
     FACE_PRESENCE_MIN_AREA,
     FACE_PRESENCE_RATE,
     FACE_RATE_WINDOW,
@@ -38,6 +39,7 @@ from .common import (
     logger,
 )
 from .framing_report import foreground, scene_foregrounds
+from .motion_crop import pan_curve, precision_crop, simplify_path
 from .face_detection import open_haar_cascade, open_yunet_detector
 from .scene_context import (
     ContextAnalyzer,
@@ -1232,7 +1234,7 @@ def build_crop_trajectory(
     deadzone_frac: float = 0.05,
     smooth_time: float = 0.9,
     max_pan_speed_frac: float = 0.4,
-) -> List[Tuple[float, int]]:
+) -> List[Tuple[float, float]]:
     """Turn a raw face-centre track into a smooth, eased crop-x trajectory.
 
     Returns keyframes [(t, x)] for the crop's left edge. The motion is produced
@@ -1330,29 +1332,12 @@ def build_crop_trajectory(
             target = desired[index]
             eased[index] = float(np.clip(np.clip(eased[index], target - room, target + room), 0, max_x))
 
-    # Keep keyframes fine enough that linear interpolation tracks the smooth
-    # curve without visible faceting.
-    def simplify(tol: float) -> List[Tuple[float, int]]:
-        keys: List[Tuple[float, int]] = [(0.0, int(round(eased[0])))]
-        for i in range(1, len(eased)):
-            if abs(eased[i] - keys[-1][1]) >= tol:
-                keys.append((times[i], int(round(eased[i]))))
-        if keys[-1][0] < times[-1]:
-            keys.append((times[-1], int(round(eased[-1]))))
-        return keys
-
-    tol = max(1.5, crop_w * 0.006)
-    keys = simplify(tol)
-    while len(keys) > 90:
-        tol *= 1.5
-        keys = simplify(tol)
-
-    if keys and keys[0][0] > 0.0:
-        keys[0] = (0.0, keys[0][1])
-    return keys
+    # Preserve subpixel positions and the timing of holds until rendering.
+    eased = smooth_values(eased, window=5)
+    return simplify_path(times, eased, max(.12, crop_w * .0006))
 
 
-def trajectory_has_movement(keys: List[Tuple[float, int]], crop_w: int) -> bool:
+def trajectory_has_movement(keys: List[Tuple[float, float]], crop_w: int) -> bool:
     """Whether a trajectory pans enough to be worth a moving crop."""
     if len(keys) < 2:
         return False
@@ -1360,25 +1345,26 @@ def trajectory_has_movement(keys: List[Tuple[float, int]], crop_w: int) -> bool:
     return (max(xs) - min(xs)) >= max(8, crop_w * 0.04)
 
 
-def build_smooth_pan_expression(keys: List[Tuple[float, int]]) -> str:
-    """Piecewise-linear ffmpeg crop-x expression interpolating the keyframes.
+def _action_pan(samples: Sequence[SceneEvidence], width: int, crop_w: int) -> Optional[str]:
+    """Follow compact action in a single uninterrupted, mostly stationary shot."""
+    if any(s.face_count for s in samples):
+        return None
+    track = []
+    for sample in samples:
+        x = sample.action_x if sample.action_width <= .8 * crop_w / width and sample.camera_motion < .025 else None
+        track.append((sample.time, x * width if x is not None else None, 0.0))
+    if sum(x is not None for _, x, _ in track) < max(4, len(track) * .5):
+        return None
+    keys = build_crop_trajectory(track, width, crop_w, smooth_time=.35, deadzone_frac=.025)
+    if not trajectory_has_movement(keys, crop_w):
+        return None
+    # Lead the spring slightly since the motion mask spans consecutive frames.
+    return pan_curve([(max(0., t - .35), x) for t, x in keys if t == 0 or t > .35])
 
-    Commas are escaped for use inside a quoted filtergraph expression. The
-    result is rounded to an even integer for clean chroma subsampling.
-    """
-    if not keys:
-        return "0"
-    if len(keys) == 1:
-        return str(int(keys[0][1]))
 
-    expr = str(int(keys[-1][1]))
-    for i in range(len(keys) - 2, -1, -1):
-        t0, x0 = keys[i]
-        t1, x1 = keys[i + 1]
-        span = max(1e-3, t1 - t0)
-        lerp = f"({int(x0)}+({int(x1) - int(x0)})*(t-{t0:.3f})/{span:.3f})"
-        expr = f"if(lt(t\\,{t1:.3f})\\,{lerp}\\,{expr})"
-    return f"trunc(({expr})/2)*2"
+def build_smooth_pan_expression(keys: List[Tuple[float, float]]) -> str:
+    """A continuous, bounded camera position, before chroma alignment."""
+    return pan_curve(keys)
 
 
 def build_layout_plan(
@@ -2379,6 +2365,25 @@ def _describe_vertical_layout(
         result["foregrounds"] = interview.get("foregrounds", [])
         return mixed(result)
 
+    # A single camera can push in from a presenter beside a board to
+    # the same person alone. Keep the slide only while both are visible.
+    # Mixed shots, overlays and multi-person footage keep their own plans.
+    if (context and not scene_cuts and sum(len(boxes) > 1 for _, boxes in face_samples) <= 1
+            and sum(bool(boxes) for _, boxes in face_samples) >= .85 * len(context)
+            and any(getattr(sample, "display", None) for sample in context)):
+        from .presenter_layout import compose, presentations
+
+        windows = presentations(context, face_samples, scene_cuts, duration, width, height)
+        if windows:
+            face_widths = {t: boxes[0][2] for t, boxes in face_samples if boxes}
+            x_expr = build_scene_crop_expression(track, scene_cuts, duration, width, crop_w, face_widths)
+            crop = precision_crop(width, height, crop_w, crop_h, x_expr)
+            base = f"[0:v]{crop},{VERTICAL_SCALE_CHAIN}[vout]"
+            result = described("presentation", compose(base, windows, width, height), "complex", .815)
+            if windows[0].start == 0 and windows[0].end >= HOOK_TITLE_SECONDS:
+                result["hook_center_y"] = .49
+            return result
+
     if all(s["kind"] in ("fit", "cover") for s in plan) and content_fits:
         if all(s["kind"] == "cover" for s in plan):
             # A full-height cover fills the entire 1080x1920 canvas; when all
@@ -2388,6 +2393,15 @@ def _describe_vertical_layout(
             if fit_windows and len(cover_widths) == 1:
                 cw_val = next(iter(cover_widths))
                 ordered = sorted(fit_windows, key=lambda item: item[0])
+                if len(ordered) == 1 and not scene_cuts and not plan[0].get("inner_picture"):
+                    pan = _action_pan(context, width, cw_val)
+                    if pan:
+                        crop = precision_crop(width, height, cw_val, crop_h, pan)
+                        graph = f"[0:v]{crop},{VERTICAL_SCALE_CHAIN}[vout]"
+                        result = described("crop", graph, "complex", None)
+                        result["foregrounds"] = [foreground(0, duration, "cover", "moving_action", 1920,
+                                                            [pan, 0, cw_val, crop_h])]
+                        return result
                 x_expr = str(ordered[-1][3])
                 for _, w_end, _, wx in reversed(ordered[:-1]):
                     x_expr = f"if(lt(t\\,{w_end:.3f})\\,{wx}\\,{x_expr})"
@@ -2465,7 +2479,7 @@ def _describe_vertical_layout(
             build_scene_crop_expression(track, scene_cuts, duration, width, crop_w, face_widths)
             if scene_cuts else build_smooth_pan_expression(keys)
         )
-        crop_chain = f"crop={crop_w}:{crop_h}:x='{x_expr}':y=0,{VERTICAL_SCALE_CHAIN}"
+        crop_chain = precision_crop(width, height, crop_w, crop_h, x_expr) + "," + VERTICAL_SCALE_CHAIN
     else:
         if keys:
             static_x = clamp_even(
@@ -2552,6 +2566,22 @@ def _short_side_target_dims(out_w: int, out_h: int, max_short_side: Optional[int
         return out_w, out_h
     ratio = max_short_side / float(min(out_w, out_h))
     return round_to_even(round(out_w * ratio)), round_to_even(round(out_h * ratio))
+
+
+def _pan_encode_settings(path: Path, graph: str) -> dict:
+    """Avoid repeating frames on tracked pans. Keep fixed-rate effects on their own clock."""
+    if ":exact=1" not in graph or "zoompan=" in graph:
+        return {}
+    geometry = probe_video_geometry(path)
+    if not geometry or not geometry.fps or geometry.fps < 20:
+        return {}
+    rate = min(MAX_OUTPUT_FPS, geometry.fps)
+    return {"fps": output_rate_token(rate), "level": "4.2" if rate > 30 else "4.1"}
+
+
+def _speaker_pan_chain(plan: dict) -> str:
+    crop = precision_crop(plan["width"], plan["height"], plan["crop_w"], plan["crop_h"], plan["x_expression"])
+    return f"{crop},{VERTICAL_SCALE_CHAIN}"
 
 
 def render_reframed_clip_ffmpeg(
@@ -2671,6 +2701,7 @@ def render_reframed_clip_ffmpeg(
                 output_offsets=input_output_offsets,
                 pre_video_filter=pre_crop,
                 share_pre_filter=True,
+                fps=(encode_kwargs or {}).get("fps", OUTPUT_FPS),
             )
             if chain_mode == "complex":
                 reads = remaining_chain.count("[0:v]")
@@ -2854,19 +2885,17 @@ def render_reframed_clip_ffmpeg(
         return run_ffmpeg_command(command).returncode == 0, 1080, 1920
 
     if plan and plan["mode"] == "pan":
-        video_filter = (
-            f"crop={plan['crop_w']}:{plan['crop_h']}:x='{plan['x_expression']}':y=0,"
-            f"{VERTICAL_SCALE_CHAIN}"
-        )
+        video_filter = _speaker_pan_chain(plan)
+        encode = {} if fx_request is not None else _pan_encode_settings(input_path, video_filter)
         if overlays or fx_request is not None:
-            return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920), 1080, 1920
+            return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920, **encode), 1080, 1920
         if subs:
             video_filter = f"{video_filter},{subs}"
         video_filter = f"{video_filter}{_cap_suffix(1080, 1920)}"
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
             "-vf", video_filter,
-            *build_final_video_encode_args(),
+            *build_final_video_encode_args(**encode),
             *audio_args,
             "-movflags", "+faststart",
             str(output_path),
@@ -2894,10 +2923,11 @@ def render_reframed_clip_ffmpeg(
             **({"allow_kenburns": False} if fx_request is not None else {}),
             **plan_slice_kwargs,
         )
+    encode = {} if fx_request is not None else _pan_encode_settings(input_path, video_filter)
     if overlays or fx_request is not None:
         if mode == "complex":
-            return composited(video_filter, "[vout]", 1080, 1920), 1080, 1920
-        return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920), 1080, 1920
+            return composited(video_filter, "[vout]", 1080, 1920, **encode), 1080, 1920
+        return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920, **encode), 1080, 1920
     if mode == "complex":
         cap_scale = short_side_scale_filter(1080, 1920, max_short_side)
         final_w, final_h = _short_side_target_dims(1080, 1920, max_short_side)
@@ -2916,12 +2946,12 @@ def render_reframed_clip_ffmpeg(
             graph = effective_complex
             map_label = "[vout]"
         if direct_multi:
-            return _run_fused_multi_range(graph, "complex", 1080, 1920, out_label=map_label)
+            return _run_fused_multi_range(graph, "complex", 1080, 1920, encode, out_label=map_label)
         command = [
             "ffmpeg", "-y", "-filter_complex_threads", filter_threads, *input_prefix, "-i", str(input_path),
             "-filter_complex", graph,
             "-map", map_label, *audio_map_args,
-            *build_final_video_encode_args(),
+            *build_final_video_encode_args(**encode),
             *audio_args,
             "-movflags", "+faststart",
             str(output_path),
@@ -2952,13 +2982,13 @@ def render_reframed_clip_ffmpeg(
         if cap_scale:
             video_filter = f"{video_filter},{cap_scale}"
     if direct_multi:
-        return _run_fused_multi_range(video_filter, "vf", 1080, 1920)
+        return _run_fused_multi_range(video_filter, "vf", 1080, 1920, encode)
     map_args = ["-map", "0:v:0", *audio_map_args] if direct_slice else []
     command = [
         "ffmpeg", "-y", "-filter_threads", filter_threads, *input_prefix, "-i", str(input_path),
         *map_args,
         "-vf", video_filter,
-        *build_final_video_encode_args(),
+        *build_final_video_encode_args(**encode),
         *audio_args,
         "-movflags", "+faststart",
         str(output_path),
@@ -3022,7 +3052,7 @@ def caption_probe_plan(input_path: Path, output_format: str, vertical_plan=None)
             left, right = plan["regions"]["left"], plan["regions"]["right"]
             return (f"[0:v]split=2[a][b];[a]crop={left['tile_w']}:{left['tile_h']}:{left['tile_x']}:{left['tile_y']},scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[top];[b]crop={right['tile_w']}:{right['tile_h']}:{right['tile_x']}:{right['tile_y']},scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[bottom];[top][bottom]vstack,setsar=1[vout]", "complex")
         if plan and plan["mode"] == "pan":
-            return f"crop={plan['crop_w']}:{plan['crop_h']}:x='{plan['x_expression']}':y=0,{VERTICAL_SCALE_CHAIN}", "vf"
+            return _speaker_pan_chain(plan), "vf"
     if vertical_plan is not None:
         return vertical_plan
     width, height = ffprobe_video_size(input_path)

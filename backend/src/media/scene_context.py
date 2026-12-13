@@ -135,6 +135,8 @@ class SceneEvidence:
     motion_quadrants: Tuple[float, ...] = ()
     action_x: Optional[float] = None
     face_bounds: Optional[Tuple[float, float]] = None
+    display: Optional[Tuple[float, float, float, float]] = None
+    action_width: float = 1.0
 
 
 class ContextAnalyzer:
@@ -474,6 +476,7 @@ class ContextAnalyzer:
         motion = outside = spread = camera = 0.0
         quadrants = ()
         action_x = None
+        action_width = 1.0
         delta = 0.0
         cut = False
         near_static = False
@@ -537,6 +540,8 @@ class ContextAnalyzer:
                     total = float(active.sum())
                     energy = active.sum(axis=0)
                     if motion >= COVER_MIN_MOTION and np.count_nonzero(energy > fh_flow * 0.035) < fw_flow * 0.5:
+                        lo, hi = np.searchsorted(np.cumsum(energy), [total * .1, total * .9])
+                        action_width = float((hi - lo + 1) / fw_flow)
                         action_x = float(np.dot(energy, np.arange(fw_flow)) / (max(total, 1) * fw_flow))
                     outside = float((active[:, :flow_left].sum() + active[:, flow_right:].sum()) / max(1, total))
                     columns = np.array_split(active, 6, axis=1)
@@ -593,13 +598,18 @@ class ContextAnalyzer:
             block = 0
             focus = 0.5
             self._last_static_visual = None
+        display = None
+        if w >= 1.45 * h and len(significant) == 1 and .0015 <= area <= .016 and not .35 < center < .65:
+            from .presenter_layout import find_display
+
+            display = find_display(cv2.Canny(gray, 50, 150), center)
         return SceneEvidence(
             time, area, span, len(significant), center, motion, outside, spread, camera,
             self._text_rows(components, w, left, right), cut, delta,
             detail_left=detail_left, detail_right=detail_right,
             protect_left=max(0.0, protect_left), protect_right=min(1.0, protect_right),
             cut_text_lines=cut_lines, text_block_lines=block, focus_center=focus,
-            motion_quadrants=quadrants, action_x=action_x,
+            motion_quadrants=quadrants, action_x=action_x, action_width=action_width, display=display,
             face_bounds=(min(b[0] for b in significant) / w, max(b[0] + b[2] for b in significant) / w)
             if significant else None,
         )
@@ -681,6 +691,14 @@ def fill_x(shot: Sequence[SceneEvidence]) -> float:
     if len(action) >= len(shot) * 0.5:
         return float(np.median(action))
     return float(np.median([(s.detail_left + s.detail_right) / 2 for s in shot]))
+
+
+def _moving_subject(shot: Sequence[SceneEvidence], crop_fraction: float) -> bool:
+    """A slow pan can carry a lone speaker outside a fixed median crop."""
+    centers = [s.face_center for s in shot if s.face_count == 1 and s.face_area >= .002]
+    return bool(len(centers) >= max(6, .75 * len(shot))
+                and not any(s.face_count > 1 for s in shot)
+                and np.ptp(np.percentile(centers, [10, 90])) > .4 * crop_fraction)
 
 
 def _one_close_face(shot: Sequence[SceneEvidence]) -> bool:
@@ -1017,6 +1035,8 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
             entry = {"start": start, "end": end, "kind": "cover", "reason": "analysis_unavailable", "x": x}
         elif not item["risky"]:
             entry = {"start": start, "end": end, "kind": "face", "reason": "confident_subject"}
+        elif item["reason"] == "no_reliable_close_subject" and _moving_subject(item["shot"], crop_fraction):
+            entry = {"start": start, "end": end, "kind": "face", "reason": "moving_subject"}
         elif item["reason"] in TEXT_ONLY_REASONS and _one_close_face(item["shot"]):
             # The only doubt was text the crop would cut, and it was not content (posters behind a speaker,
             # a subtitle under them): a person talking to the camera, followed like any other.
