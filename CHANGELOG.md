@@ -10,6 +10,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-13
 
+- **Fixed:** Cancelling or restarting a subscription in Settings works again for subscribers whose billing was moved to a new payment account. Your plan, price and paid-through date stay the same. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
 - **Improved:** Vertical clips follow speakers and moving subjects more smoothly through slow pans and stops. When a presenter stands beside a diagram, both can stay in view. ([#692](https://github.com/FujiwaraChoki/supoclip/pull/692))
 
 - **Improved:** When a YouTube video is available only in certain countries, SupoClip can try up to three other countries where YouTube allows playback. ([#688](https://github.com/FujiwaraChoki/supoclip/pull/688))

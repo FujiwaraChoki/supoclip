@@ -5,7 +5,9 @@ import { monetizationEnabled } from "@/lib/monetization";
 import { cancellationReasonLimit, cancellationUpdate } from "@/lib/cancellation-feedback";
 import { billingAccountRoute } from "@/server/stripe-account-routing";
 import { getPrismaClient } from "@/server/prisma";
+import { releaseSubscriptionSchedule } from "@/lib/stripe-subscription-schedule";
 import { getServerStripeClient } from "@/server/stripe";
+import { subscriptionChangeFailure } from "@/server/stripe-route-errors";
 import { syncSubscriptionUpdate } from "@/server/stripe-subscription-sync";
 
 /** Explicit cancellation remains available while a staged import holds plan changes. */
@@ -30,19 +32,25 @@ export async function POST(request: Request): Promise<Response> {
         { status: 400 },
       );
     const stripe = getServerStripeClient();
-    const current = await stripe.subscriptions.retrieve(
-      user.stripe_subscription_id,
-    );
-    const owner = typeof current.customer === "string" ? current.customer : current.customer.id;
-    if (!user.stripe_customer_id || owner !== user.stripe_customer_id)
-      return NextResponse.json({ error: "Subscription unavailable" }, { status: 409 });
-    if (current.status !== "canceled") {
-      // A retry after a local sync failure must preserve the original feedback.
-      const updated = current.cancel_at_period_end || current.cancel_at
-        ? current
-        : await stripe.subscriptions.update(current.id, cancellationUpdate(reason));
-      await syncSubscriptionUpdate(updated);
+    try {
+      const current = await stripe.subscriptions.retrieve(
+        user.stripe_subscription_id,
+      );
+      const owner = typeof current.customer === "string" ? current.customer : current.customer.id;
+      if (!user.stripe_customer_id || owner !== user.stripe_customer_id)
+        return NextResponse.json({ error: "Subscription unavailable" }, { status: 409 });
+      if (current.status !== "canceled") {
+        // A retry after a local sync failure must preserve the original feedback.
+        let updated = current;
+        if (!current.cancel_at_period_end && !current.cancel_at) {
+          await releaseSubscriptionSchedule(stripe, current);
+          updated = await stripe.subscriptions.update(current.id, cancellationUpdate(reason));
+        }
+        await syncSubscriptionUpdate(updated);
+      }
+      return NextResponse.json({ ok: true });
+    } catch (error) {
+      return subscriptionChangeFailure("cancel", error);
     }
-    return NextResponse.json({ ok: true });
   }, reason);
 }
