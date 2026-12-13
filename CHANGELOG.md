@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-13
 
-- **Under the hood:** Cancellation reports are more accurate: clip lengths are checked against each clip's own workflow, a customer moved between Stripe accounts gets one report with their real cancel time, paid tenure and the amount actually collected, Studio exports, rejected videos and recent feedback are included, and a customer who deleted their account is still reported. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+- **Under the hood:** Cancellation reports are more accurate: clip lengths are checked against each clip's own workflow, a customer moved between Stripe accounts gets one report with their real cancel time, paid tenure and the amount actually collected, Studio exports, rejected videos and recent feedback are included, and a customer who deleted their account is still reported. ([#691](https://github.com/FujiwaraChoki/supoclip/pull/691))
 - **Improved:** When a YouTube video is available only in certain countries, SupoClip can try up to three other countries where YouTube allows playback. ([#688](https://github.com/FujiwaraChoki/supoclip/pull/688))
 
 ## 2026-12-12
