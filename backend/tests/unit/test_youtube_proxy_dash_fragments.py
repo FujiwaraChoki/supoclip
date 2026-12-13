@@ -118,17 +118,30 @@ def test_audio_failure_logs_the_exception_type_and_traceback(monkeypatch, tmp_pa
 
 # A finished live stream (live-VOD), as yt-dlp's YouTube extractor gives it:
 # _prepare_live_from_start_formats sets ``fragments = LazyList(gen({}))`` over
-# _live_adaptive_fragments, which yields ``{"url": base?sq=N, "fragment_count": n}``
+# _live_adaptive_fragments, which HEADs the base URL for X-Head-Seqnum and then
+# yields ``{"url": base?sq=N, "fragment_count": n}`` for N < X-Head-Seqnum - 1,
 # with no fragment_base_url and protocol ``http_dash_segments``.
 @pytest.fixture
 def live_vod_server(tmp_path):
+    import time
     from urllib.parse import parse_qs, urlparse
 
     segments = [f"live-{index};".encode() * 64 for index in range(4)]
+    state = {"head_delay": 0.0, "seqnum": len(segments) + 1}
     requests = []
+    heads = []
 
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args): pass
+
+        def do_HEAD(self):
+            heads.append(self.path)
+            if state["head_delay"]:
+                time.sleep(state["head_delay"])
+            self.send_response(200)
+            self.send_header("X-Head-Seqnum", str(state["seqnum"]))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_GET(self):
             sequence = int(parse_qs(urlparse(self.path).query)["sq"][0])
@@ -143,20 +156,20 @@ def live_vod_server(tmp_path):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}/videoplayback?itag=140", tmp_path, segments, requests
+        yield {
+            "base": f"http://127.0.0.1:{server.server_port}/videoplayback?itag=140",
+            "dir": tmp_path, "segments": segments, "requests": requests, "heads": heads, "state": state,
+        }
     finally:
         server.shutdown()
         thread.join()
         server.server_close()
 
 
-def _live_vod_format(base: str, count: int, pulled: list | None = None, delay: float = 0.0) -> dict:
-    import time
+def _live_vod_format(base: str, count: int, pulled: list | None = None) -> dict:
     from yt_dlp.utils import LazyList, update_url_query
 
     def gen(_ctx):
-        if delay:
-            time.sleep(delay)  # the HEAD request for X-Head-Seqnum
         for index in range(count):
             if pulled is not None:
                 pulled.append(index)
@@ -175,63 +188,121 @@ def _live_vod_format(base: str, count: int, pulled: list | None = None, delay: f
     }
 
 
+def _options(**extra):
+    return {"quiet": True, "logger": Quiet(), "proxy": "", "socket_timeout": 5, **extra}
+
+
 def test_full_download_of_a_finished_live_stream_reads_its_lazy_fragment_list(live_vod_server):
-    base, directory, segments, requests = live_vod_server
-    options = {"quiet": True, "logger": Quiet(), "proxy": "", "socket_timeout": 5}
+    server = live_vod_server
+    pulled: list[int] = []
 
-    path = mod.native_download_format(options, URL, VIDEO_ID, _live_vod_format(base, 4), directory / "audio")
+    path = mod.native_download_format(
+        _options(), URL, VIDEO_ID, _live_vod_format(server["base"], 4, pulled), server["dir"] / "audio",
+    )
 
-    assert path.read_bytes() == b"".join(segments)
-    assert requests == [0, 1, 2, 3]
+    assert path.read_bytes() == b"".join(server["segments"])
+    assert server["requests"] == [0, 1, 2, 3]
+    # The list came from our own bounded HEAD request; yt-dlp's generator never ran.
+    assert len(server["heads"]) == 1
+    assert pulled == []
 
 
 def test_a_live_vod_fragment_list_is_also_sliceable_for_a_section(live_vod_server):
-    base, _directory, _segments, _requests = live_vod_server
-    fmt = _live_vod_format(base, 4)
-    assert [fragment["url"].rsplit("sq=", 1)[1] for fragment in mod.resolve_fragments(fmt)] == ["0", "1", "2", "3"]
+    fmt = _live_vod_format(live_vod_server["base"], 4)
+    listed = mod.resolve_fragments(fmt, options=_options())
+    assert [fragment["url"].rsplit("sq=", 1)[1] for fragment in listed] == ["0", "1", "2", "3"]
 
 
-def test_a_fragment_list_over_the_size_cap_stops_reading_and_fails_clearly(live_vod_server, monkeypatch):
-    base, directory, _segments, requests = live_vod_server
+def test_a_fragment_list_over_the_size_cap_fails_clearly_without_reading_it(live_vod_server, monkeypatch):
+    server = live_vod_server
+    server["state"]["seqnum"] = 10_001
     monkeypatch.setattr(mod, "FRAGMENT_LIST_MAX_ITEMS", 3)
     pulled: list[int] = []
-    fmt = _live_vod_format(base, 10_000, pulled)
-    options = {"quiet": True, "logger": Quiet(), "proxy": "", "socket_timeout": 5}
 
     with pytest.raises(mod.FragmentListUnavailable, match="more than 3 fragments"):
-        mod.native_download_format(options, URL, VIDEO_ID, fmt, directory / "audio")
+        mod.native_download_format(
+            _options(), URL, VIDEO_ID, _live_vod_format(server["base"], 10_000, pulled), server["dir"] / "audio",
+        )
 
-    # Reading stopped at the cap instead of building the whole list, and nothing was downloaded.
-    assert len(pulled) <= 4
-    assert requests == []
+    assert pulled == []
+    assert server["requests"] == []
     # A section download can't slice it either, and falls back as before.
-    assert mod.select_window(_live_vod_format(base, 10_000), 0.0, 10.0) is None
+    assert mod.select_window(_live_vod_format(server["base"], 10_000), 0.0, 10.0, _options()) is None
 
 
-def test_a_fragment_list_that_stalls_fails_within_the_time_cap(live_vod_server, monkeypatch):
+def test_a_stalled_fragment_list_request_is_cut_off_at_the_time_cap(live_vod_server, monkeypatch):
     import time
 
-    base, directory, _segments, requests = live_vod_server
-    monkeypatch.setattr(mod, "FRAGMENT_LIST_MAX_SECONDS", 0.3)
-    fmt = _live_vod_format(base, 4, delay=5.0)
-    options = {"quiet": True, "logger": Quiet(), "proxy": "", "socket_timeout": 5}
+    server = live_vod_server
+    server["state"]["head_delay"] = 5.0
+    monkeypatch.setattr(mod, "FRAGMENT_LIST_MAX_SECONDS", 0.5)
 
     started = time.monotonic()
     with pytest.raises(mod.FragmentListUnavailable, match="took longer"):
-        mod.native_download_format(options, URL, VIDEO_ID, fmt, directory / "audio")
+        mod.native_download_format(
+            _options(), URL, VIDEO_ID, _live_vod_format(server["base"], 4), server["dir"] / "audio",
+        )
+    # The request itself carried the remaining time as its timeout.
     assert time.monotonic() - started < 2.0
-    assert requests == []
+    assert server["requests"] == []
 
 
 def test_the_attempt_deadline_tightens_the_time_cap(live_vod_server):
     import time
 
-    base, directory, _segments, _requests = live_vod_server
-    fmt = _live_vod_format(base, 4, delay=5.0)
-    options = {"quiet": True, "logger": Quiet(), "proxy": "", "socket_timeout": 5,
-               "_youtube_deadline": time.monotonic() + 0.3}
+    server = live_vod_server
+    server["state"]["head_delay"] = 5.0
 
     started = time.monotonic()
     with pytest.raises(mod.FragmentListUnavailable):
-        mod.native_download_format(options, URL, VIDEO_ID, fmt, directory / "audio")
+        mod.native_download_format(
+            _options(_youtube_deadline=time.monotonic() + 0.5), URL, VIDEO_ID,
+            _live_vod_format(server["base"], 4), server["dir"] / "audio",
+        )
     assert time.monotonic() - started < 2.0
+
+
+def test_a_deadline_that_already_passed_reads_nothing(live_vod_server):
+    import time
+
+    server = live_vod_server
+    pulled: list[int] = []
+
+    with pytest.raises(mod.FragmentListUnavailable, match="No time was left"):
+        mod.native_download_format(
+            _options(_youtube_deadline=time.monotonic() - 1), URL, VIDEO_ID,
+            _live_vod_format(server["base"], 4, pulled), server["dir"] / "audio",
+        )
+    assert server["heads"] == [] and server["requests"] == [] and pulled == []
+
+
+def test_any_other_lazy_list_stops_at_the_deadline_and_is_not_read_afterwards(monkeypatch):
+    import time
+
+    monkeypatch.setattr(mod, "FRAGMENT_LIST_MAX_SECONDS", 0.5)
+    pulled: list[int] = []
+
+    def slow(_ctx):
+        for index in range(1_000):
+            pulled.append(index)
+            time.sleep(0.1)
+            yield {"path": f"seg{index}", "duration": 5.0}
+
+    fmt = {"format_id": "140", "protocol": "http_dash_segments_generator", "fragments": slow}
+    started = time.monotonic()
+    with pytest.raises(mod.FragmentListUnavailable, match="took longer"):
+        mod.resolve_fragments(fmt)
+    assert time.monotonic() - started < 1.5
+    # Read in the caller's thread: nothing keeps reading once it has given up.
+    read = len(pulled)
+    time.sleep(0.4)
+    assert len(pulled) == read
+
+
+def test_a_stream_that_is_still_live_is_not_expanded():
+    calls = []
+    fmt = {"format_id": "140", "protocol": "http_dash_segments_generator", "is_live": True,
+           "fragments": lambda ctx: calls.append(ctx) or iter(())}
+    with pytest.raises(mod.FragmentListUnavailable, match="still live"):
+        mod.resolve_fragments(fmt)
+    assert calls == []
