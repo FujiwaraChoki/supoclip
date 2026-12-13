@@ -22,7 +22,11 @@ def _clip(path, shots):
     inputs, labels = [], []
     for index, (colour, seconds) in enumerate(shots):
         inputs += ["-f", "lavfi", "-i", f"color=c={colour}:s=320x180:r={FPS}:d={seconds}"]
-        labels.append(f"[{index}:v]drawbox=x='20+40*t':y=60:w=40:h=40:color=white:t=fill[v{index}]")
+        # The t in drawbox is thickness. Use overlay's timestamp to move the box.
+        labels.append(
+            f"color=white:s=40x40:r={FPS}:d={seconds}[box{index}];"
+            f"[{index}:v][box{index}]overlay=x='20+40*t':y=60[v{index}]"
+        )
     total = sum(seconds for _, seconds in shots)
     graph = ";".join(labels) + ";" + "".join(f"[v{i}]" for i in range(len(shots))) + f"concat=n={len(shots)}:v=1:a=0[v]"
     subprocess.run(
