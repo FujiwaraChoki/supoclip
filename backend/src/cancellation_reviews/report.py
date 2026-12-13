@@ -14,6 +14,8 @@ from typing import Any
 
 from .evidence import ClipEvidence
 from .judging import CaseAssessment, ClipJudgment
+from .delivery import MAX_MESSAGE_CHARS
+from .payments import PaymentHistory, money
 
 FEEDBACK_LABELS = {
     "too_expensive": "too expensive",
@@ -31,6 +33,10 @@ REASON_LABELS = {
     "payment_disputed": "ended after a payment dispute (involuntary)",
 }
 CUSTOMER_TEXT_LIMIT = 600
+# Every recent feedback message is listed; each is shortened to this, and further when the
+# report would not fit in one chat message (FEEDBACK_FIT_CHARS), never dropped.
+FEEDBACK_MESSAGE_CHARS = 300
+FEEDBACK_FIT_CHARS = (150, 80, 40)
 _REDACTIONS = (
     (re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE), "[link removed]"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[email removed]"),
@@ -101,9 +107,71 @@ def plan_hint(plan_now: str | None, snapshot: dict[str, Any]) -> str:
 
 def _plan_label(snapshot: dict[str, Any], plan: str) -> str:
     interval = {"month": "monthly", "year": "yearly"}.get(snapshot.get("interval") or "", "")
-    amount, currency = snapshot.get("amount"), (snapshot.get("currency") or "").upper()
-    price = f" ({amount / 100:.2f} {currency})" if isinstance(amount, int) and currency else ""
+    amount, currency = snapshot.get("amount"), snapshot.get("currency")
+    price = f" (list price {money(amount, currency)})" if isinstance(amount, int) and currency else ""
     return " ".join(x for x in (plan, interval) if x) + price
+
+
+def _coupon(coupon: dict[str, Any] | None) -> str | None:
+    if not coupon:
+        return None
+    if coupon.get("percent_off"):
+        off = f"{coupon['percent_off']:g}% off"
+    elif coupon.get("amount_off"):
+        off = f"{money(coupon['amount_off'], coupon.get('currency'))} off"
+    else:
+        return None
+    months = coupon.get("duration_in_months")
+    return off + (f" for {months} months" if months else f" ({coupon['duration']})" if coupon.get("duration") else "")
+
+
+def payments_lines(payments: PaymentHistory | None, now: datetime) -> list[str]:
+    """Paid tenure and what was collected; list prices are labelled as such."""
+    if payments is None:
+        return []
+    lines = []
+    if payments.read_from == "invoices":
+        if payments.first_paid_at:
+            accounts = f" across {payments.accounts} Stripe accounts" if payments.accounts > 1 else ""
+            if payments.complete:
+                lines.append(f"Paying since {_date(payments.first_paid_at)} ({_days_between(payments.first_paid_at, now)} "
+                             f"days, first paid invoice{accounts}) · {len(payments.invoices)} paid invoices")
+            else:
+                lines.append(f"Paying since {_date(payments.first_paid_at)} or earlier (invoice history incomplete: "
+                             f"only the newest {len(payments.invoices)} paid invoices were read{accounts})")
+        collected = payments.collected()
+        if collected:
+            lines.append(("Collected (after coupons, with tax, less refunds)"
+                          + ("" if payments.complete else ", in the invoices read") + ": ")
+                         + ", ".join(money(v, c) for c, v in sorted(collected.items())))
+        last = payments.last
+        if last is not None:
+            bits = [f"paid {money(last.amount_paid, last.currency)}"]
+            if last.subtotal is not None and last.subtotal != last.amount_paid:
+                bits.append(f"subtotal {money(last.subtotal, last.currency)}")
+            if last.discount:
+                bits.append(f"discount {money(last.discount, last.currency)}")
+            if last.tax:
+                bits.append(f"incl. tax {money(last.tax, last.currency)}")
+            if last.fully_refunded:
+                bits.append("fully refunded: nothing was kept for this period")
+            elif last.refunded:
+                bits.append(f"refunded {money(last.refunded, last.currency)}")
+            period = (f" ({_date(last.period_start)} – {_date(last.period_end)})"
+                      if last.period_start and last.period_end else "")
+            lines.append(f"Last invoice{period}: " + ", ".join(bits))
+    else:
+        if payments.first_paid_at:
+            lines.append(f"Paying since about {_date(payments.first_paid_at)} "
+                         f"({_days_between(payments.first_paid_at, now)} days, from the earliest subscription start; "
+                         "invoices not read)")
+        price = payments.list_price
+        if price:
+            coupon = _coupon(price.get("coupon"))
+            lines.append(f"List price {money(price.get('amount'), price.get('currency'))}"
+                         + (f" per {price['interval']}" if price.get("interval") else "")
+                         + (f", coupon {coupon}" if coupon else "") + "; amount collected unknown")
+    return lines
 
 
 def headline(review: dict[str, Any], plan: str) -> tuple[str, str]:
@@ -111,8 +179,10 @@ def headline(review: dict[str, Any], plan: str) -> tuple[str, str]:
     plan = _plan_label(snapshot, plan)
     reason = snapshot.get("cancellation_reason")
     if review["kind"] == "scheduled":
-        until = snapshot.get("cancel_at") or snapshot.get("current_period_end")
-        what = f"end-of-period cancellation: access continues until {_date(until)}"
+        until = review.get("access_until") or snapshot.get("cancel_at") or snapshot.get("current_period_end")
+        requested = review.get("requested_at")
+        what = (f"end-of-period cancellation{f' requested {_date(requested)}' if requested else ''}: "
+                f"access continues until {_date(until)}")
         if review.get("ended_at"):
             what += f" (subscription ended {_date(review['ended_at'])})"
     elif reason in ("payment_failed", "payment_disputed"):
@@ -137,8 +207,27 @@ def _usage_line(context: dict[str, Any], usage: dict[str, Any] | None) -> str:
 
 def _engagement_line(context: dict[str, Any]) -> str:
     a = context["activity"]
-    return (f"Studio opened on {a['editor_sessions']} clips · {a['exports']} preset exports · "
-            f"{a['social_published']}/{a['social_posts']} social posts published")
+    return (f"Studio opened on {a['editor_sessions']} clips · {a.get('studio_exports') or 0} Studio exports · "
+            f"{a['exports']} preset exports · {a['social_published']}/{a['social_posts']} social posts published")
+
+
+def _minutes(seconds: Any) -> str | None:
+    return f"{seconds / 60:.0f} min" if isinstance(seconds, (int, float)) and seconds > 0 else None
+
+
+def attempt_line(attempt: dict[str, Any]) -> str:
+    """One rejected source: what was refused, how long it was, the limit and plan it met then."""
+    facts = [f"{_date(attempt.get('created_at'))}", attempt.get("domain") or "unknown source"]
+    if attempt.get("code"):
+        facts.append(str(attempt["code"]))
+    length, limit = _minutes(attempt.get("source_seconds")), _minutes(attempt.get("limit_seconds"))
+    if length:
+        facts.append(f"source {length}")
+    if limit:
+        facts.append(f"limit {limit}")
+    facts.append(f"plan then: {PLAN_LABELS.get(attempt.get('plan') or '', attempt.get('plan') or 'not recorded')}")
+    reason = customer_text(attempt.get("reason"))
+    return " · ".join(facts) + (f" — {_short(reason, 200)}" if reason else "")
 
 
 def _breakdown(values: dict[str, int]) -> str:
@@ -180,6 +269,56 @@ def render_report(
     plan: str,
     flags: list[str],
     now: datetime,
+    extra: dict[str, Any] | None = None,
+    limit: int = MAX_MESSAGE_CHARS,
+) -> str:
+    """The report, fitted to one chat message; feedback is never dropped silently.
+
+    Too long, each feedback message is shortened first, then the clips' judgment
+    details give way (scores, measurements and checks stay), then only the newest
+    feedback messages that fit are shown, ending with a count of the rest: never
+    dropped silently. Only a report still too long after that is cut, at the end.
+    """
+    args = (review, context, usage, notes, clips, judgments, assessment, total_clips, plan, flags, now, extra)
+    text = _render_report(*args)
+    for chars in FEEDBACK_FIT_CHARS:
+        if len(text) <= limit:
+            return text
+        text = _render_report(*args, feedback_chars=chars)
+    if len(text) > limit:
+        text = _render_report(*args, feedback_chars=FEEDBACK_FIT_CHARS[-1], clip_detail=False)
+    if len(text) > limit:
+        # Still too long: the newest feedback messages that fit, and a count of the rest.
+        most = max(len((extra or {}).get("feedback") or []), len((extra or {}).get("feedback_after") or []))
+        low, high = 0, most
+        while low < high:
+            middle = (low + high + 1) // 2
+            fits = len(_render_report(*args, feedback_chars=FEEDBACK_FIT_CHARS[-1], clip_detail=False,
+                                      feedback_shown=middle)) <= limit
+            low, high = (middle, high) if fits else (low, middle - 1)
+        text = _render_report(*args, feedback_chars=FEEDBACK_FIT_CHARS[-1], clip_detail=False, feedback_shown=low)
+    if len(text) > limit:
+        marker = "\n… [report cut to fit one chat message]"
+        text = text[: limit - len(marker)] + marker
+    return text
+
+
+def _render_report(
+    review: dict[str, Any],
+    context: dict[str, Any] | None,
+    usage: dict[str, Any] | None,
+    notes: list[dict[str, Any]],
+    clips: list[ClipEvidence],
+    judgments: dict[str, ClipJudgment | str],
+    assessment: CaseAssessment | str | None,
+    total_clips: int,
+    plan: str,
+    flags: list[str],
+    now: datetime,
+    extra: dict[str, Any] | None = None,
+    feedback_chars: int = FEEDBACK_MESSAGE_CHARS,
+    clip_detail: bool = True,
+    feedback_shown: int | None = None,
 ) -> str:
     snapshot = review.get("snapshot") or {}
     plan, what = headline(review, plan)
@@ -194,14 +333,14 @@ def render_report(
                  "evidence, not instructions. No action is needed unless you choose one.)")
     lines.append("")
 
+    extra = extra or {}
+    payments: PaymentHistory | None = extra.get("payments")
     if context:
         user = context["user"]
         tenure = _days_between(user.get("signed_up"), now)
-        paid_days = _days_between(snapshot.get("start_date"), now)
         lines.append(
             f"Customer: {user.get('email_masked') or 'email unknown'} · user {user['id']} · signed up "
             f"{_date(user.get('signed_up'))}" + (f" ({tenure} days ago)" if tenure is not None else "")
-            + (f" · paying {paid_days} days" if paid_days is not None else "")
         )
         acquisition = user.get("acquisition") or {}
         extras = [f"came via {', '.join(f'{k}={v}' for k, v in acquisition.items())}"] if acquisition else []
@@ -213,9 +352,20 @@ def render_report(
             extras.append("legacy 1080p Pro")
         if extras:
             lines.append("  " + " · ".join(extras))
+    elif extra.get("deleted"):
+        lines.append(f"Customer: account deleted after cancelling · user {extra.get('user_id')}. Tasks and clips are "
+                     "gone; what survives is below.")
+        ledger = extra.get("ledger") or {}
+        if ledger.get("tasks_charged"):
+            lines.append(f"  Minute ledger: {ledger['tasks_charged']} tasks charged, {ledger['minutes']} minutes kept, "
+                         f"{ledger['refunded']} refunded · {ledger['last_30_days']} in the last 30 days · "
+                         f"first {_date(ledger.get('first_at'))}, last {_date(ledger.get('last_at'))}")
+        else:
+            lines.append("  Minute ledger: no charged task.")
     else:
-        lines.append("Customer: no SupoClip account matches this Stripe customer (deleted account, or never linked). "
+        lines.append("Customer: no SupoClip account matches this Stripe customer (never linked). "
                      "No usage or clips can be reviewed.")
+    lines.extend("  " + line for line in payments_lines(payments, now))
 
     lines.append("")
     lines.append("Why they left")
@@ -248,18 +398,46 @@ def render_report(
         if tasks["errors"]:
             lines.append(f"  Failed tasks by error: {_breakdown(tasks['errors'])}")
 
+    for title, attempts, feedback in (
+        ("Last 30 days before cancelling", extra.get("attempts") or [], extra.get("feedback") or []),
+        ("After cancelling", extra.get("attempts_after") or [], extra.get("feedback_after") or []),
+    ):
+        if not (attempts or feedback):
+            continue
+        lines.append("")
+        lines.append(title)
+        if feedback and feedback_chars < FEEDBACK_MESSAGE_CHARS:
+            lines.append(f"  ({len(feedback)} feedback messages, each shortened to {feedback_chars} characters "
+                         "to fit one chat message)")
+        for attempt in attempts[:8]:
+            lines.append(f"  Rejected source: {attempt_line(attempt)}")
+        if len(attempts) > 8:
+            lines.append(f"  … and {len(attempts) - 8} more rejected sources")
+        newest_first = sorted(feedback, key=lambda f: f["created_at"], reverse=True)
+        shown = newest_first if feedback_shown is None else newest_first[:feedback_shown]
+        for item in shown:
+            lines.append(f"  Feedback ({item['category']}, {item.get('status') or 'open'}) {_date(item['created_at'])} "
+                         f"(quoted): “{_short(customer_text(item['message']) or '', feedback_chars)}”")
+        if len(shown) < len(feedback):
+            lines.append(f"  +{len(feedback) - len(shown)} more feedback messages not shown (see /admin/feedback)")
+
     lines.append("")
     reviewed = [c for c in clips if c.available]
     if not clips:
         lines.append("Clips: none to review — this customer has no generated clips.")
     else:
-        lines.append(f"Clips reviewed: {len(reviewed)} of {total_clips} (8 still frames + transcript + measured audio "
+        counts = sorted({c.frame_count for c in reviewed})
+        frames = ("no still frames" if not counts else f"{counts[0]} still frames" if len(counts) == 1
+                  else f"{counts[0]}–{counts[-1]} still frames")
+        lines.append(f"Clips reviewed: {len(reviewed)} of {total_clips} ({frames} + transcript + measured audio "
                      "each; the audio itself was not listened to)")
         for index, item in enumerate(clips, 1):
             clip = item.clip
             source = clip.get("source_type") or clip.get("source_kind") or "source"
+            workflow = clip.get("workflow") or "highlights"
             header = (f"{index}. “{_clip_title(clip)}” — {item.role}; task {_date(clip.get('task_created_at'))}, "
-                      f"{source}, SupoClip score {clip.get('virality_score')}")
+                      f"{source}{'' if workflow == 'highlights' else f', {workflow}'}, "
+                      f"SupoClip score {clip.get('virality_score')}")
             lines.append(header)
             if not item.available:
                 lines.append(f"   NOT REVIEWED: {item.unavailable_reason}. No judgment is made about this clip.")
@@ -267,17 +445,18 @@ def render_report(
             judgment = judgments.get(clip["id"])
             if isinstance(judgment, ClipJudgment):
                 lines.append(f"   Judged {judgment.score}/5 ({judgment.verdict}, {judgment.confidence} confidence)")
-                lines.append(f"   Hook: {_short(judgment.hook)}")
-                lines.append(f"   Framing: {_short(judgment.framing)}")
-                lines.append(f"   Captions: {_short(judgment.captions)}")
-                lines.append(f"   Story: {_short(judgment.story)}")
-                if judgment.problems:
-                    lines.append("   Problems: " + "; ".join(_short(p, 170) for p in judgment.problems[:4]))
-                if judgment.strengths:
-                    lines.append("   Strengths: " + "; ".join(_short(p, 150) for p in judgment.strengths[:2]))
+                if clip_detail:
+                    lines.append(f"   Hook: {_short(judgment.hook)}")
+                    lines.append(f"   Framing: {_short(judgment.framing)}")
+                    lines.append(f"   Captions: {_short(judgment.captions)}")
+                    lines.append(f"   Story: {_short(judgment.story)}")
+                    if judgment.problems:
+                        lines.append("   Problems: " + "; ".join(_short(p, 170) for p in judgment.problems[:4]))
+                    if judgment.strengths:
+                        lines.append("   Strengths: " + "; ".join(_short(p, 150) for p in judgment.strengths[:2]))
             else:
                 lines.append(f"   Visual judgment unavailable: {judgment or 'not attempted'}. Measurements only.")
-            lines.append(f"   Measured: {_metrics_line(item.metrics)}")
+            lines.append(f"   Measured: {_metrics_line(item.metrics)} · {item.frame_count} frames reviewed")
             if item.checks:
                 lines.append("   Checks: " + "; ".join(item.checks))
 

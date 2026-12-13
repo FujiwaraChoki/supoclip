@@ -19,6 +19,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..clip_duration import CLIP_DURATIONS, normalize_clip_length
+from ..workflows.durations import RENDER_CAP_PADDING_SECONDS, workflow_budget
+from ..workflows.settings import read_settings
 from .schema import account_column, has_column, has_table
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,9 @@ MAX_CLIP_BYTES = 400 * 1024 * 1024
 FRAME_COUNT = 8
 FFMPEG_TIMEOUT_SECONDS = 180
 FULL_HD_SHORT_SIDE = 1080
+# A rendered file's container runs a frame or an audio packet past its cut.
+DURATION_MEASUREMENT_SLACK = 0.5
+WORKFLOW_LENGTH_NOUNS = {"series": "series part", "topic": "topic clip", "recap": "recap", "trailer": "trailer"}
 CONJUNCTION_START = re.compile(r"^(and|but|so|or|because|then|which|that)\b", re.IGNORECASE)
 
 
@@ -73,12 +78,19 @@ async def resolve_user(db: AsyncSession, account_id: str, customer_id: str | Non
 async def migration_for_subscription(db: AsyncSession, account_id: str, subscription_id: str) -> dict[str, Any] | None:
     if not await has_table(db, "stripe_account_migrations"):
         return None
+    requested_at = (
+        "cancellation_requested_at"
+        if await has_column(db, "stripe_account_migrations", "cancellation_requested_at")
+        else "CAST(NULL AS TIMESTAMPTZ)"
+    )
     row = (
         await db.execute(
             text(
-                """
-                SELECT user_id, stage, cancellation_requested, review_reason,
-                       (source_subscription = :subscription) AS is_source
+                f"""
+                SELECT user_id, stage, cancellation_requested, review_reason, {requested_at} AS cancellation_requested_at,
+                       (source_subscription = :subscription) AS is_source,
+                       source_account, source_customer, source_subscription,
+                       destination_account, destination_customer, destination_subscription
                 FROM stripe_account_migrations
                 WHERE source_subscription = :subscription OR destination_subscription = :subscription
                 LIMIT 1
@@ -99,7 +111,7 @@ async def user_context(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
             text(
                 f"""
                 SELECT u.id, u.email, u."createdAt" AS created_at, u.plan, u.subscription_status, u.subscription_provider,
-                       u.stripe_subscription_id, u.is_admin, u.subscription_cancel_at,
+                       u.stripe_subscription_id, u.is_admin, u.subscription_cancel_at, u.billing_period_end,
                        {"u.legacy_hd" if legacy_hd else "FALSE"} AS legacy_hd,
                        {"a.utm_source, a.ref, a.referrer_host, a.first_clip_exported_at" if acquisition else
                         "NULL AS utm_source, NULL AS ref, NULL AS referrer_host, NULL AS first_clip_exported_at"},
@@ -161,6 +173,10 @@ async def user_context(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
                   (SELECT count(*) FROM editor_sessions e JOIN tasks t ON t.id = e.task_id WHERE t.user_id = :user_id)
                      AS editor_sessions,
                   (SELECT count(*) FROM clip_exports WHERE user_id = :user_id) AS exports,
+                  (SELECT count(*) FROM editor_jobs j JOIN editor_sessions e ON e.id = j.session_id
+                     JOIN tasks t ON t.id = e.task_id
+                     WHERE t.user_id = :user_id AND j.kind IN ('export', 'combine') AND j.status = 'completed')
+                     AS studio_exports,
                   (SELECT count(*) FROM social_posts WHERE user_id = :user_id) AS social_posts,
                   (SELECT count(*) FROM social_posts WHERE user_id = :user_id AND status = 'published') AS social_published
                 """
@@ -177,6 +193,8 @@ async def user_context(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
             "subscription_status_now": user.subscription_status,
             "provider_now": user.subscription_provider,
             "current_subscription_id": user.stripe_subscription_id,
+            "subscription_cancel_at": user.subscription_cancel_at,
+            "billing_period_end": user.billing_period_end,
             "legacy_hd": bool(user.legacy_hd),
             "is_admin": bool(user.is_admin),
             "acquisition": {k: v for k, v in {
@@ -196,6 +214,77 @@ async def user_context(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
     }
 
 
+async def rejected_attempts(db: AsyncSession, user_id: str, since: datetime, until: datetime | None = None,
+                            limit: int = 20) -> list[dict[str, Any]]:
+    """Sources the API refused this customer in [since, until), with the length, limit and plan recorded then."""
+    if not await has_table(db, "rejected_source_attempts"):
+        return []
+    context = await has_column(db, "rejected_source_attempts", "limit_seconds")
+    columns = "code, source_seconds, limit_seconds, plan" if context else (
+        "CAST(NULL AS VARCHAR) AS code, CAST(NULL AS FLOAT) AS source_seconds, "
+        "CAST(NULL AS FLOAT) AS limit_seconds, CAST(NULL AS VARCHAR) AS plan")
+    rows = await db.execute(
+        text(
+            f"""
+            SELECT created_at, domain, reason, {columns}
+            FROM rejected_source_attempts
+            WHERE user_id = :user_id AND created_at >= :since
+              AND (CAST(:until AS TIMESTAMPTZ) IS NULL OR created_at < :until)
+            ORDER BY created_at DESC LIMIT :limit
+            """
+        ),
+        {"user_id": user_id, "since": since, "until": until, "limit": limit},
+    )
+    return [dict(r._mapping) for r in rows]
+
+
+async def feedback_submissions(db: AsyncSession, user_id: str, since: datetime, until: datetime | None = None,
+                               skip_ids: set[str] | None = None) -> list[dict[str, Any]]:
+    """Every in-app feedback message (bugs, ideas, sales, cancellation) the customer sent in [since, until).
+
+    All of them: the report shortens each message, never the list.
+    """
+    if not await has_table(db, "feedback_submissions"):
+        return []
+    rows = await db.execute(
+        text(
+            """
+            SELECT id, category, message, status, created_at FROM feedback_submissions
+            WHERE user_id = :user_id AND created_at >= :since
+              AND (CAST(:until AS TIMESTAMPTZ) IS NULL OR created_at < :until)
+            ORDER BY created_at DESC
+            """
+        ),
+        {"user_id": user_id, "since": since, "until": until},
+    )
+    return [dict(r._mapping) for r in rows if r.id not in (skip_ids or set())]
+
+
+async def surviving_usage(db: AsyncSession, user_id: str) -> dict[str, Any] | None:
+    """What outlives a deleted account: the minute ledger (no foreign key to users or tasks)."""
+    if not await has_table(db, "minute_usage_events"):
+        return None
+    row = (
+        await db.execute(
+            text(
+                """
+                SELECT count(*) AS tasks_charged, COALESCE(sum(minutes) FILTER (WHERE refunded_at IS NULL), 0) AS minutes,
+                       count(*) FILTER (WHERE refunded_at IS NOT NULL) AS refunded,
+                       count(*) FILTER (WHERE created_at >= NOW() - INTERVAL '30 days') AS last_30_days,
+                       min(created_at) AS first_at, max(created_at) AS last_at
+                FROM minute_usage_events WHERE user_id = :user_id
+                """
+            ),
+            {"user_id": user_id},
+        )
+    ).first()
+    return dict(row._mapping) if row else None
+
+
+async def user_exists(db: AsyncSession, user_id: str) -> bool:
+    return (await db.execute(text("SELECT 1 FROM users WHERE id = :id"), {"id": user_id})).first() is not None
+
+
 async def candidate_clips(db: AsyncSession, user_id: str) -> list[dict[str, Any]]:
     rows = await db.execute(
         text(
@@ -206,6 +295,7 @@ async def candidate_clips(db: AsyncSession, user_id: str) -> list[dict[str, Any]
                    t.created_at AS task_created_at, t.workflow, t.caption_template, t.processing_mode, t.include_broll,
                    t.source_duration_seconds, t.source_metadata->>'clip_length' AS clip_length,
                    t.source_metadata->>'output_format' AS output_format,
+                   t.workflow_options->'advanced'->>'target_seconds' AS target_seconds,
                    t.source_metadata->>'source_type' AS source_type,
                    s.title AS source_title, s.type AS source_kind
             FROM generated_clips g
@@ -334,13 +424,15 @@ def objective_checks(clip: dict[str, Any], metrics: dict[str, Any], expected_sho
             checks.append(f"short side {short_side}px is below the plan's {target}px")
         else:
             checks.append(f"resolution {width}×{height} meets the {target}px plan cap")
-    preset = CLIP_DURATIONS[normalize_clip_length(clip.get("clip_length"))]
     duration = metrics.get("duration_seconds") or 0
-    length_name = normalize_clip_length(clip.get("clip_length"))
-    if duration and not (preset.minimum - 1 <= duration <= preset.maximum + 5):
-        checks.append(f"{duration:.0f}s is outside the '{length_name}' range {preset.minimum}–{preset.maximum}s")
+    expected = expected_length(clip)
+    if duration and expected is None:
+        checks.append(f"{duration:.0f}s; length not checked: no known range for workflow "
+                      f"'{clip.get('workflow')}' with length '{normalize_clip_length(clip.get('clip_length'))}'")
+    elif duration and not expected.fits(duration):
+        checks.append(f"{duration:.0f}s is outside the {expected.describe()}")
     elif duration:
-        checks.append(f"{duration:.0f}s fits the '{length_name}' range {preset.minimum}–{preset.maximum}s")
+        checks.append(f"{duration:.0f}s fits the {expected.describe()}")
     if not metrics.get("has_audio"):
         checks.append("no audio stream")
     else:
@@ -366,6 +458,63 @@ def objective_checks(clip: dict[str, Any], metrics: dict[str, Any], expected_sho
     return checks
 
 
+@dataclass(frozen=True)
+class LengthExpectation:
+    """The length a clip's own workflow and settings promise, in rendered seconds."""
+
+    label: str
+    minimum: float
+    maximum: float
+    cap: float  # the renderer's safety cap: a valid clip may run up to it
+    target: float | None = None
+
+    def describe(self) -> str:
+        text = f"{self.label} range {self.minimum:g}–{self.maximum:g}s"
+        if self.target is not None:
+            text += f" (target {self.target:g}s)"
+        if self.cap > self.maximum:
+            text += f", render cap {self.cap:g}s"
+        return text
+
+    def fits(self, seconds: float) -> bool:
+        return self.minimum - 1 <= seconds <= self.cap + DURATION_MEASUREMENT_SLACK
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def expected_length(clip: dict[str, Any]) -> LengthExpectation | None:
+    """What length the task asked for, read the way its workflow reads ``clip_length``.
+
+    The chip means per-clip length for highlights and topic clips, part length for a
+    series and total length for a recap or trailer. None when it can't be known: an
+    unknown workflow, or an automatic recap whose source length was never recorded.
+    """
+    workflow = clip.get("workflow") or "highlights"
+    length_name = normalize_clip_length(clip.get("clip_length"))
+    if workflow == "highlights":
+        preset = CLIP_DURATIONS[length_name]
+        return LengthExpectation(f"'{length_name}'", preset.minimum, preset.maximum,
+                                 preset.maximum + RENDER_CAP_PADDING_SECONDS)
+    if workflow not in WORKFLOW_LENGTH_NOUNS:
+        return None
+    advanced = read_settings(workflow, {"target_seconds": _int_or_none(clip.get("target_seconds"))})
+    target_seconds = advanced.get("target_seconds")
+    source_seconds = float(clip.get("source_duration_seconds") or 0)
+    if workflow == "recap" and length_name == "auto" and target_seconds is None and source_seconds <= 0:
+        return None
+    try:
+        budget = workflow_budget(workflow, length_name, source_seconds, target_seconds)
+    except ValueError:
+        return None
+    return LengthExpectation(f"{WORKFLOW_LENGTH_NOUNS[workflow]} '{length_name}'", budget.min, budget.max,
+                             budget.render_cap, budget.target)
+
+
 @dataclass
 class ClipEvidence:
     role: str
@@ -375,6 +524,10 @@ class ClipEvidence:
     metrics: dict[str, Any] = field(default_factory=dict)
     checks: list[str] = field(default_factory=list)
     frames: list[tuple[float, Path]] = field(default_factory=list)
+
+    @property
+    def frame_count(self) -> int:
+        return len(self.frames)
 
 
 def fetch_and_measure(storage, role: str, clip: dict[str, Any], work_dir: Path,

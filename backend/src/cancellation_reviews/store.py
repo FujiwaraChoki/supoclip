@@ -17,7 +17,7 @@ from .schema import has_column, has_table
 REVIEW_COLUMNS = (
     "id, account_id, livemode, subscription_id, customer_id, user_id, kind, status, origin, exclusion_reason, "
     "snapshot, snapshot_at, reported_feedback, requested_at, ended_at, withdrawn_at, not_before, attempts, "
-    "lease_expires_at, last_error, report_text, reported_at, created_at"
+    "lease_expires_at, last_error, report_text, reported_at, created_at, moved_subscription_id, merged_into"
 )
 
 
@@ -69,7 +69,10 @@ async def is_supoclip_customer(db: AsyncSession, account_id: str, customer_id: s
         """
         if (await db.execute(text(query), params)).first():
             return True
-    return False
+    # A customer already under review stays one after deleting their account, so the
+    # subscription's later events (its end, a late survey answer) still arrive.
+    query = "SELECT 1 FROM cancellation_reviews WHERE account_id = :account AND customer_id = :customer LIMIT 1"
+    return (await db.execute(text(query), params)).first() is not None
 
 
 MAX_FOLD_ATTEMPTS = 5
@@ -101,7 +104,7 @@ async def lock_open_review(db: AsyncSession, subscription_id: str) -> OpenReview
         await db.execute(
             text(
                 """
-                SELECT id, status, kind, snapshot, snapshot_at, reported_feedback
+                SELECT id, status, kind, snapshot, snapshot_at, reported_feedback, merged_into
                 FROM cancellation_reviews
                 WHERE subscription_id = :subscription_id AND status <> 'withdrawn'
                 FOR UPDATE
@@ -114,7 +117,7 @@ async def lock_open_review(db: AsyncSession, subscription_id: str) -> OpenReview
         return None
     return OpenReview(
         id=row.id, status=row.status, kind=row.kind, snapshot=row.snapshot or {},
-        snapshot_at=row.snapshot_at, reported_feedback=row.reported_feedback,
+        snapshot_at=row.snapshot_at, reported_feedback=row.reported_feedback, merged_into=row.merged_into,
     )
 
 
@@ -146,6 +149,7 @@ async def create_review(db: AsyncSession, *, account_id: str, livemode: bool, su
 _UPDATABLE = {
     "status", "requested_at", "account_id", "customer_id", "livemode", "snapshot", "snapshot_at", "reported_feedback", "ended_at", "withdrawn_at", "not_before", "user_id",
     "exclusion_reason", "attempts", "lease_expires_at", "last_error", "evidence", "report_text", "reported_at",
+    "moved_subscription_id", "merged_into",
 }
 _JSON_COLUMNS = {"snapshot", "reported_feedback", "evidence"}
 

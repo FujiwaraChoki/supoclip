@@ -499,6 +499,8 @@ services:
       - CANCELLATION_REVIEW_MODEL=${CANCELLATION_REVIEW_MODEL:-claude-sonnet-5-5}
       - CANCELLATION_REPORT_WEBHOOK_URL=${CANCELLATION_REPORT_WEBHOOK_URL:-}
       - CANCELLATION_REPORT_WEBHOOK_SECRET=${CANCELLATION_REPORT_WEBHOOK_SECRET:-}
+      # Optional read-only restricted keys (acct_X:rk_...): reports show what was actually paid; unset = list prices
+      - CANCELLATION_REVIEW_STRIPE_READ_KEYS=${CANCELLATION_REVIEW_STRIPE_READ_KEYS:-}
       # Feedback outbox (cron worker): the Hermes assistant route, same values as the API
       - HERMES_FEEDBACK_WEBHOOK_URL=${HERMES_FEEDBACK_WEBHOOK_URL:-}
       - HERMES_FEEDBACK_WEBHOOK_SECRET=${HERMES_FEEDBACK_WEBHOOK_SECRET:-}

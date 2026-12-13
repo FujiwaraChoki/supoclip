@@ -94,6 +94,25 @@ class CancellationEvent:
     snapshot: dict[str, Any]
 
 
+def _coupon(subscription: dict[str, Any]) -> dict[str, Any] | None:
+    """The subscription's coupon, when the event carries it expanded (older API versions do)."""
+    candidates = [subscription.get("discount"), *(subscription.get("discounts") or [])]
+    for discount in candidates:
+        coupon = discount.get("coupon") if isinstance(discount, dict) else None
+        if not isinstance(coupon, dict):
+            source = discount.get("source") if isinstance(discount, dict) else None
+            coupon = source.get("coupon") if isinstance(source, dict) else None
+        if isinstance(coupon, dict):
+            return {
+                "percent_off": coupon.get("percent_off"),
+                "amount_off": coupon.get("amount_off"),
+                "currency": coupon.get("currency"),
+                "duration": coupon.get("duration"),
+                "duration_in_months": coupon.get("duration_in_months"),
+            }
+    return None
+
+
 def subscription_snapshot(subscription: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any]:
     """The fields a review uses. Customer-entered text stays here and nowhere else."""
     items = ((subscription.get("items") or {}).get("data") or [])
@@ -119,10 +138,13 @@ def subscription_snapshot(subscription: dict[str, Any], previous: dict[str, Any]
         "interval": recurring.get("interval"),
         "amount": price.get("unit_amount"),
         "currency": price.get("currency"),
+        "coupon": _coupon(subscription),
         "cancellation_reason": details.get("reason"),
         "cancellation_feedback": details.get("feedback"),
         "cancellation_comment": details.get("comment"),
         "migration_operation": metadata.get(MIGRATION_OPERATION_METADATA),
+        # Checkout writes the SupoClip user id here; it outlives a deleted account.
+        "metadata_user_id": metadata.get("userId") if isinstance(metadata.get("userId"), str) else None,
         "synthetic_test": str(metadata.get(SYNTHETIC_TEST_METADATA, "")).lower() == "true",
         "previous": {
             "keys": sorted(k for k in previous if k in CANCELLATION_FIELDS),

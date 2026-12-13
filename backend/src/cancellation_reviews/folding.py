@@ -36,6 +36,7 @@ class OpenReview:
     snapshot: dict[str, Any]
     snapshot_at: datetime | None
     reported_feedback: dict[str, Any] | None
+    merged_into: str | None = None
 
 
 @dataclass
