@@ -786,3 +786,20 @@ def test_a_long_report_keeps_every_feedback_message_within_one_chat_message():
     assert len(text) <= MAX_MESSAGE_CHARS
     assert all(f"Feedback number {i}:" in delivered for i in range(80))
     assert "80 feedback messages, each shortened" in delivered
+
+
+def test_feedback_that_still_does_not_fit_is_counted_never_dropped_silently():
+    import re
+
+    from src.cancellation_reviews.delivery import MAX_MESSAGE_CHARS, signed_request
+
+    feedback = [{"id": f"f{i}", "category": "bug", "status": "open", "created_at": T0 - timedelta(minutes=i),
+                 "message": f"Feedback number {i}: " + "the captions drift out of sync " * 20} for i in range(160)]
+    text = render(extra={"feedback": feedback})
+    delivered = json.loads(signed_request("secret", "delivery-1", text, "report")[0])["text"]
+    assert len(text) <= MAX_MESSAGE_CHARS and delivered == text
+    shown = {int(n) for n in re.findall(r"Feedback number (\d+):", delivered)}
+    more = re.search(r"\+(\d+) more feedback messages not shown \(see /admin/feedback\)", delivered)
+    assert more is not None and 0 < len(shown) < 160
+    assert len(shown) + int(more.group(1)) == 160
+    assert shown == set(range(len(shown)))  # the newest ones

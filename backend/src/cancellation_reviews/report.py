@@ -272,11 +272,12 @@ def render_report(
     extra: dict[str, Any] | None = None,
     limit: int = MAX_MESSAGE_CHARS,
 ) -> str:
-    """The report, fitted to one chat message without losing a feedback message.
+    """The report, fitted to one chat message; feedback is never dropped silently.
 
     Too long, each feedback message is shortened first, then the clips' judgment
-    details give way (scores, measurements and checks stay). Only a report still
-    too long after that is cut, at the end, after the feedback.
+    details give way (scores, measurements and checks stay), then only the newest
+    feedback messages that fit are shown, ending with a count of the rest: never
+    dropped silently. Only a report still too long after that is cut, at the end.
     """
     args = (review, context, usage, notes, clips, judgments, assessment, total_clips, plan, flags, now, extra)
     text = _render_report(*args)
@@ -286,6 +287,16 @@ def render_report(
         text = _render_report(*args, feedback_chars=chars)
     if len(text) > limit:
         text = _render_report(*args, feedback_chars=FEEDBACK_FIT_CHARS[-1], clip_detail=False)
+    if len(text) > limit:
+        # Still too long: the newest feedback messages that fit, and a count of the rest.
+        most = max(len((extra or {}).get("feedback") or []), len((extra or {}).get("feedback_after") or []))
+        low, high = 0, most
+        while low < high:
+            middle = (low + high + 1) // 2
+            fits = len(_render_report(*args, feedback_chars=FEEDBACK_FIT_CHARS[-1], clip_detail=False,
+                                      feedback_shown=middle)) <= limit
+            low, high = (middle, high) if fits else (low, middle - 1)
+        text = _render_report(*args, feedback_chars=FEEDBACK_FIT_CHARS[-1], clip_detail=False, feedback_shown=low)
     if len(text) > limit:
         marker = "\n… [report cut to fit one chat message]"
         text = text[: limit - len(marker)] + marker
@@ -307,6 +318,7 @@ def _render_report(
     extra: dict[str, Any] | None = None,
     feedback_chars: int = FEEDBACK_MESSAGE_CHARS,
     clip_detail: bool = True,
+    feedback_shown: int | None = None,
 ) -> str:
     snapshot = review.get("snapshot") or {}
     plan, what = headline(review, plan)
@@ -401,9 +413,13 @@ def _render_report(
             lines.append(f"  Rejected source: {attempt_line(attempt)}")
         if len(attempts) > 8:
             lines.append(f"  … and {len(attempts) - 8} more rejected sources")
-        for item in feedback:
+        newest_first = sorted(feedback, key=lambda f: f["created_at"], reverse=True)
+        shown = newest_first if feedback_shown is None else newest_first[:feedback_shown]
+        for item in shown:
             lines.append(f"  Feedback ({item['category']}, {item.get('status') or 'open'}) {_date(item['created_at'])} "
                          f"(quoted): “{_short(customer_text(item['message']) or '', feedback_chars)}”")
+        if len(shown) < len(feedback):
+            lines.append(f"  +{len(feedback) - len(shown)} more feedback messages not shown (see /admin/feedback)")
 
     lines.append("")
     reviewed = [c for c in clips if c.available]

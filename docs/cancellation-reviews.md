@@ -65,7 +65,8 @@ row and are never reported.
   length, the limit and the plan at that moment) and every in-app feedback message (`feedback_submissions`, all
   categories; each message shortened to 300 characters, none dropped), up to the cancel time. A report that would
   not fit one chat message (12,000 characters) shortens each feedback message further, then drops the clips'
-  judgment details; it is cut only after that, at the end. Anything after the cancel is listed
+  judgment details, then shows only the newest feedback messages that fit and ends with "+N more feedback
+  messages not shown (see /admin/feedback)"; it is cut only after that, at the end. Anything after the cancel is listed
   apart, under "After cancelling".
 - **Deleted accounts**: a customer who deleted their account after cancelling is still reported, from what
   survives: Stripe (and the `userId` in its subscription metadata), the minute ledger (`minute_usage_events`),
