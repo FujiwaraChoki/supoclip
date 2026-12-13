@@ -17,7 +17,7 @@ CHANNEL = "UC" + "a" * 22
 async def test_review_budget_and_ownership(client, db_session, auth_headers, monkeypatch):
     await create_user(db_session, user_id="user-1")
     await create_user(db_session, user_id="other-user")
-    monkeypatch.setattr(channels, "feed", AsyncMock(return_value=[]))
+    monkeypatch.setattr(channels, "feed", AsyncMock(return_value=("Demo channel", [])))
     monkeypatch.setattr("src.api.routes.creator.feed", channels.feed)
     monkeypatch.setattr(tasks, "_preflight_youtube_source", AsyncMock(return_value={"duration": 61}))
     enqueue = AsyncMock(return_value="queued")
@@ -25,11 +25,17 @@ async def test_review_budget_and_ownership(client, db_session, auth_headers, mon
     config = dict(channel=CHANNEL, clips=2, budget=2)
     assert (await client.post("/creator/channel", headers=auth_headers, json=config)).status_code == 200
     now = datetime.now(timezone.utc)
-    channels.feed.return_value = [("a" * 11, "Past", now - timedelta(days=1)),
+    channels.feed.return_value = "Demo channel", [("a" * 11, "Past", now - timedelta(days=1)),
                                   ("b" * 11, "First", now), ("c" * 11, "Next", now)]
     await channels.poll_channels({})
     home = (await client.get("/creator/home", headers=auth_headers)).json()
     assert len(home["uploads"]) == 2
+    assert home["prefs"]["channel_name"] == "Demo channel"
+    updated = await client.post("/creator/limits", headers=auth_headers, json={**config, "automatic": True, "clips": 1})
+    assert updated.is_success
+    refreshed = (await client.get("/creator/home", headers=auth_headers)).json()
+    assert refreshed["prefs"]["automatic"]
+    assert refreshed["uploads"] == home["uploads"]
     first, other = home["uploads"]
     with pytest.raises(HTTPException, match="409"):
         await channels.make_clips(db_session, "other-user", first["id"])
@@ -43,7 +49,7 @@ async def test_review_budget_and_ownership(client, db_session, auth_headers, mon
     assert (await approve(other)).status_code == 409
     assert enqueue.await_count == 1
     assert await db_session.scalar(text("SELECT source_metadata->>'channel_limit' FROM tasks WHERE id=:id"),
-                                   {"id": result.json()["task_id"]}) == "2"
+                                   {"id": result.json()["task_id"]}) == "1"
     await client.post("/creator/action", headers=auth_headers, json={"action": "stop"})
     assert (await approve(other)).status_code == 409
     home = (await client.get("/creator/home", headers=auth_headers)).json()
@@ -90,7 +96,7 @@ async def test_opt_in_cadence_and_opt_out(client, db_session, auth_headers, monk
 
 async def test_automatic_only_for_new_uploads(client, db_session, auth_headers, monkeypatch):
     await create_user(db_session, user_id="user-1")
-    monkeypatch.setattr(channels, "feed", AsyncMock(return_value=[]))
+    monkeypatch.setattr(channels, "feed", AsyncMock(return_value=("Demo channel", [])))
     monkeypatch.setattr("src.api.routes.creator.feed", channels.feed)
     monkeypatch.setattr(tasks, "_preflight_youtube_source", AsyncMock(return_value={"duration": 120}))
     enqueue = AsyncMock(return_value="queued")
@@ -98,7 +104,7 @@ async def test_automatic_only_for_new_uploads(client, db_session, auth_headers, 
     config = dict(channel=CHANNEL, clips=3, budget=2, automatic=True)
     assert (await client.post("/creator/channel", headers=auth_headers, json=config)).is_success
     now = datetime.now(timezone.utc)
-    channels.feed.return_value = [("a" * 11, "Past", now - timedelta(days=2)),
+    channels.feed.return_value = "Demo channel", [("a" * 11, "Past", now - timedelta(days=2)),
                                   ("b" * 11, "One", now), ("c" * 11, "Two", now)]
     for _ in range(2):
         await db_session.execute(text("UPDATE creator_preferences SET next_poll=now() WHERE user_id='user-1'"))

@@ -31,21 +31,21 @@ export function savedCaptionDefaults(preferences: {
   fontFamily?: unknown;
   fontSize?: unknown;
   fontColor?: unknown;
-} | null | undefined): { fontFamily: string | null; fontSize: number | null; fontColor: string | null } {
+} | null | undefined, source: "account" | "project" = "account"): { fontFamily: string | null; fontSize: number | null; fontColor: string | null } {
   const { fontFamily, fontSize, fontColor } = preferences ?? {};
   return {
     fontFamily:
-      typeof fontFamily === "string" && fontFamily.trim() && fontFamily !== STOCK_FONT_DEFAULTS.fontFamily
+      typeof fontFamily === "string" && fontFamily.trim() && (source === "project" || fontFamily !== STOCK_FONT_DEFAULTS.fontFamily)
         ? fontFamily
         : null,
     fontSize:
       typeof fontSize === "number" && Number.isInteger(fontSize) && fontSize >= 12 && fontSize <= 48
-        && fontSize !== STOCK_FONT_DEFAULTS.fontSize
+        && (source === "project" || fontSize !== STOCK_FONT_DEFAULTS.fontSize)
         ? fontSize
         : null,
     fontColor:
       typeof fontColor === "string" && /^#[0-9A-Fa-f]{6}$/.test(fontColor)
-        && fontColor.toUpperCase() !== STOCK_FONT_DEFAULTS.fontColor
+        && (source === "project" || fontColor.toUpperCase() !== STOCK_FONT_DEFAULTS.fontColor)
         ? fontColor
         : null,
   };

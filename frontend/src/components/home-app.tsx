@@ -1,6 +1,6 @@
 "use client";
 
-import { CreatorTools } from "@/components/creator-tools";
+import { CreatorTools, PerformanceSummary, useCreatorWorkspace } from "@/components/creator-tools";
 import { loadStyle } from "@/lib/creator-tools";
 import { toast } from "sonner";
 import { PebbleIcon } from "@/components/agent/agent-mark";
@@ -276,6 +276,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const setWorkflowLength = (length: ClipLength) => setWorkflowLengths((current) => ({ ...current, [lengthWorkflow]: length }));
 
   const styleProject = searchParams.get("style");
+  const creator = useCreatorWorkspace("home", !preview?.active);
+  const [loadingStyle, setLoadingStyle] = useState(false);
+  const [appliedStyle, setAppliedStyle] = useState<{ id: string; undo: () => void } | null>(null);
   const requestedWorkflow = searchParams.get("workflow");
   useEffect(() => {
     // "/?workflow=series" from the command palette: pick it, then tidy the address bar.
@@ -472,7 +475,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     if (session?.user?.id) {
       setIsClipLengthLoading(true);
       const defaults = () => fetch("/api/preferences").then(response => response.ok ? response.json() : null);
-      void (styleProject ? loadStyle(styleProject).catch(() => {
+      void (styleProject ? loadStyle(styleProject).then(project => ({ ...project, project: true })).catch(() => {
         if (!cancelled) toast.error(tCommon("creator.failed"));
         return defaults();
       }) : defaults())
@@ -482,7 +485,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
             setClipLength(preferences.clipLength);
           }
           // Caption defaults from Settings; anything picked here meanwhile wins.
-          const captionDefaults = savedCaptionDefaults(preferences);
+          const captionDefaults = savedCaptionDefaults(preferences, preferences?.project ? "project" : "account");
           setFontFamily((current) => current ?? captionDefaults.fontFamily);
           setFontSize((current) => current ?? captionDefaults.fontSize);
           setFontColor((current) => current ?? captionDefaults.fontColor);
@@ -516,6 +519,51 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     setSettingsLoaded(true);
   }
 
+  // Try a look without navigating away, losing a local file or changing account defaults.
+  async function tryStyle(id: string) {
+    if (loadingStyle || isLoading) return;
+    setLoadingStyle(true);
+    try {
+      const next = await loadStyle(id);
+      const saved = next.createSettings;
+      const undo = appliedStyle?.undo ?? (() => {
+        setWorkflow(workflow);
+        setClipLength(clipLength);
+        setFontFamily(fontFamily);
+        setFontSize(fontSize);
+        setFontColor(fontColor);
+        setCaptionTemplate(captionTemplate);
+        setAddSubtitles(addSubtitles);
+        setOutputFormat(outputFormat);
+        setIncludeBroll(includeBroll);
+        setCutLongPauses(cutLongPauses);
+        setPauseThresholdMs(pauseThresholdMs);
+        setRemoveFillerWords(removeFillerWords);
+        setEditStyle(editStyle);
+        setAppliedStyle(null);
+      });
+      setAppliedStyle({ id, undo });
+      setWorkflow("highlights");
+      setClipLength(next.clipLength);
+      setFontFamily(next.fontFamily);
+      setFontSize(next.fontSize);
+      setFontColor(next.fontColor);
+      setCaptionTemplate(saved.captionTemplate ?? "default");
+      setAddSubtitles(saved.addSubtitles ?? true);
+      setOutputFormat(saved.outputFormat ?? "vertical");
+      setIncludeBroll(saved.includeBroll ?? false);
+      setCutLongPauses(saved.cutLongPauses ?? true);
+      setPauseThresholdMs(String(saved.pauseThresholdMs ?? 1200));
+      setRemoveFillerWords(saved.removeFillerWords ?? true);
+      setEditStyle({ ...DEFAULT_EDIT_STYLE, ...saved.editStyle });
+      if (!file) requestAnimationFrame(() => urlInputRef.current?.focus());
+    } catch {
+      toast.error(tCommon("creator.failed"));
+    } finally {
+      setLoadingStyle(false);
+    }
+  }
+
   function resetCreateSettings() {
     chooseClipLength("auto");
     setFontFamily(null);
@@ -539,6 +587,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     setClipLength(value);
     setIsClipLengthLoading(false);
     setClipLengthSaveError(false);
+    if (appliedStyle) return;
     // Serialize changes so a slow previous save cannot overwrite the latest choice.
     clipLengthSave.current = clipLengthSave.current.then(async () => {
       try {
@@ -863,7 +912,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const billingTeamId = billingSummary?.workspace_type === "team" ? billingSummary.team_id : null;
   const teamRole = useTeamRole(billingTeamId);
   // Users can explore every option; the plan prompt only appears when they hit Generate.
-  const controlsDisabled = isLoading;
+  const controlsDisabled = isLoading || loadingStyle;
   const hasSource = sourceType === "upload" ? Boolean(file) : Boolean(url.trim());
   const cleanupCount = [cutLongPauses, removeFillerWords, filteredWords.trim().length > 0].filter(Boolean).length;
   const customized = fontFamily !== null || fontSize !== null || fontColor !== null;
@@ -1022,6 +1071,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     void fetch("/api/preferences", { method: "PATCH", headers: { "Content-Type": "application/json" }, body, keepalive }).catch(() => {});
   });
   useEffect(() => {
+    if (appliedStyle) return;
     if (!settingsLoaded) {
       savedSettings.current = null;
       return;
@@ -1038,7 +1088,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     pendingSettings.current = settingsToSave;
     const timer = setTimeout(() => saveSettings.current(settingsToSave), SETTINGS_SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [settingsLoaded, settingsToSave]);
+  }, [settingsLoaded, settingsToSave, appliedStyle]);
   // Generating navigates away straight after a change: don't lose it.
   useEffect(() => () => {
     if (pendingSettings.current) saveSettings.current(pendingSettings.current, true);
@@ -1817,27 +1867,30 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               {t("liveHint")}
             </p>
           )}
-          {agentLink && (
-            <p className="mt-3 text-center text-xs text-muted-foreground">
-              <Link href={agentLink} className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline">
-                <PebbleIcon className="size-3.5" />{t("askAgentInstead")}
-              </Link>
-            </p>
-          )}
-          {agentLocked && (
-            <p className="mt-3 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center text-xs text-muted-foreground">
-              {agentLocked.lapsed && <span>{t(agentLocked.reason === "trial_used" ? "agentTrialEnded" : "agentLapsed")}</span>}
-              <button
-                type="button"
-                onClick={() => openUpgrade({ kind: "agent", trialUsed: agentLocked.reason === "trial_used" })}
-                className="group inline-flex items-center gap-1.5 underline-offset-2 hover:text-foreground"
-              >
-                <PebbleIcon className="size-3.5" />
-                <span className="group-hover:underline">{t(agentLocked.lapsed ? "agentBackWithCreator" : "askAgentInstead")}</span>
-                <span className="rounded-full border border-brand/25 bg-brand/5 px-1.5 py-px text-[10px] font-medium leading-4 text-brand">{t("creatorTag")}</span>
-              </button>
-            </p>
-          )}
+          {(agentLocked || agentLink || creator) && <div className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            {creator && <CreatorTools workspace={creator} onStyle={tryStyle} applied={appliedStyle} disabled={controlsDisabled || isClipLengthLoading} />}
+            {agentLink && (
+              <p className="text-center text-xs text-muted-foreground">
+                <Link href={agentLink} className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline">
+                  <PebbleIcon className="size-3.5" />{t("askAgentInstead")}
+                </Link>
+              </p>
+            )}
+            {agentLocked && (
+              <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center text-xs text-muted-foreground">
+                {agentLocked.lapsed && <span>{t(agentLocked.reason === "trial_used" ? "agentTrialEnded" : "agentLapsed")}</span>}
+                <button
+                  type="button"
+                  onClick={() => openUpgrade({ kind: "agent", trialUsed: agentLocked.reason === "trial_used" })}
+                  className="group inline-flex items-center gap-1.5 underline-offset-2 hover:text-foreground"
+                >
+                  <PebbleIcon className="size-3.5" />
+                  <span className="group-hover:underline">{t(agentLocked.lapsed ? "agentBackWithCreator" : "askAgentInstead")}</span>
+                  <span className="rounded-full border border-brand/25 bg-brand/5 px-1.5 py-px text-[10px] font-medium leading-4 text-brand">{t("creatorTag")}</span>
+                </button>
+              </p>
+            )}
+          </div>}
 
           {isLoading && statusMessage && <p role="status" className="mt-3 text-center text-sm text-muted-foreground sm:hidden">{statusMessage}</p>}
 
@@ -1905,12 +1958,14 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
           </p>
         </div>
 
-        {!preview?.active && <div className="mx-auto max-w-3xl"><CreatorTools /></div>}
         <section className="mt-12" aria-labelledby="recent-heading">
-          <div className="mb-4 flex items-end justify-between">
-            <h2 id="recent-heading" className="font-display text-lg font-bold tracking-tight">{t("recent")}</h2>
+          <div className="mb-4 flex items-center justify-between gap-x-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 id="recent-heading" className="font-display text-lg font-bold tracking-tight">{t("recent")}</h2>
+              {creator?.top && <PerformanceSummary top={creator.top} onStyle={tryStyle} disabled={controlsDisabled || isClipLengthLoading} />}
+            </div>
             {recent && recent.length > 0 && (
-              <Link href="/list" className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+              <Link href="/list" className="group flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
                 {t("viewLibrary")}<ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
               </Link>
             )}
@@ -1925,7 +1980,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
-              {recent.map((generation) => <GenerationCard key={generation.id} generation={generation} />)}
+              {recent.map((generation) => <GenerationCard key={generation.id} generation={generation} resumeLabel={creator?.latest?.id === generation.id ? tCommon("creator.resume") : undefined} />)}
             </div>
           )}
         </section>

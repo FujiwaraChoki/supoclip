@@ -57,7 +57,7 @@ async def resolve_channel(value: str) -> str:
     raise ValueError("Invalid channel")
 
 
-def parse_feed(xml: str, channel: str) -> list:
+def parse_feed(xml: str, channel: str) -> tuple[str, list]:
     if "<!DOCTYPE" in xml.upper() or "<!ENTITY" in xml.upper():
         raise ValueError("Unsupported XML declaration")
     root = ElementTree.fromstring(xml)
@@ -72,10 +72,11 @@ def parse_feed(xml: str, channel: str) -> list:
             if published.tzinfo is None:
                 raise ValueError("Missing time zone")
             items.append((video, (entry.findtext("{*}title") or "YouTube")[:200], published))
-    return sorted(items, key=lambda item: item[2])
+    name = (root.findtext("{*}title") or "").strip()[:160]
+    return name, sorted(items, key=lambda item: item[2])
 
 
-async def feed(channel: str) -> list:
+async def feed(channel: str) -> tuple[str, list]:
     if not CHANNEL.fullmatch(channel):
         raise ValueError("Invalid channel")
     return parse_feed(await _youtube("feeds/videos.xml?channel_id=" + channel), channel)
@@ -148,7 +149,7 @@ async def poll_channels(ctx):
         await db.commit()
         for row in due:
             try:
-                entries = await feed(row.channel)
+                name, entries = await feed(row.channel)
                 now = datetime.now(timezone.utc)
                 # Never rediscover a dormant channel's old entries after inbox cleanup.
                 after = max(row.following_since, now - timedelta(days=28))
@@ -163,11 +164,12 @@ async def poll_channels(ctx):
                 failed = False
             except Exception as exc:
                 await db.rollback()
-                failed = True
+                name, failed = "", True
                 logger.warning("Channel refresh failed (%s)", type(exc).__name__)
             await db.execute(text("""
-                UPDATE creator_preferences SET feed_error=:failed WHERE user_id=:uid AND channel IS NOT NULL AND following_since=:since
-            """), dict(uid=row.user_id, since=row.following_since, failed=failed))
+                UPDATE creator_preferences SET feed_error=:failed, channel_name=coalesce(nullif(:name,''),channel_name)
+                WHERE user_id=:uid AND channel IS NOT NULL AND following_since=:since
+            """), dict(uid=row.user_id, since=row.following_since, failed=failed, name=name))
             await db.commit()
 
         pending = (await db.execute(text("""

@@ -27,11 +27,14 @@ async def personal(request: Request, db: AsyncSession = Depends(get_db)) -> str:
     return ctx.user_id
 
 
-class Watch(BaseModel):
+class ChannelLimits(BaseModel):
     channel: str = Field(min_length=1, max_length=180)
     automatic: bool = False
     budget: int = Field(ge=1, le=10000)
     clips: int = Field(ge=1, le=10)
+
+
+class Watch(ChannelLimits):
     style: str | None = Field(default=None, max_length=36)
 
 
@@ -78,7 +81,7 @@ async def can_offer_mail(db: AsyncSession, uid: str) -> bool:
 async def home(uid: str = Depends(personal), db: AsyncSession = Depends(get_db)):
     args = {"uid": uid}
     prefs = (await db.execute(text(f"""
-        SELECT channel, automatic, budget, clip_limit, feed_error, reminders_since IS NOT NULL AS reminders,
+        SELECT channel, channel_name, automatic, budget, clip_limit, feed_error, reminders_since IS NOT NULL AS reminders,
           (SELECT coalesce(sum(minutes),0) FROM creator_uploads
            WHERE user_id=:uid AND charged_at >= {MONTH}) AS spent
         FROM creator_preferences WHERE user_id=:uid
@@ -154,17 +157,34 @@ async def watch(body: Watch, uid: str = Depends(personal), db: AsyncSession = De
     style = await style_for(db, uid, body.style) if body.style else {}
     try:
         channel = await resolve_channel(body.channel)
-        await feed(channel)
+        name, _ = await feed(channel)
     except (httpx.HTTPError, ValueError, SyntaxError, AttributeError):
         raise HTTPException(422, "Channel unavailable") from None
     await db.execute(text("""
-        INSERT INTO creator_preferences AS p(user_id,channel,automatic,budget,clip_limit,style,following_since,next_poll)
-        VALUES (:uid,:channel,:auto,:budget,:clips,CAST(:style AS jsonb),now(),now())
-        ON CONFLICT (user_id) DO UPDATE SET channel=:channel,automatic=:auto,budget=:budget,clip_limit=:clips,
+        INSERT INTO creator_preferences AS p(user_id,channel,channel_name,automatic,budget,clip_limit,style,following_since,next_poll)
+        VALUES (:uid,:channel,:name,:auto,:budget,:clips,CAST(:style AS jsonb),now(),now())
+        ON CONFLICT (user_id) DO UPDATE SET channel=:channel,channel_name=:name,automatic=:auto,budget=:budget,clip_limit=:clips,
           style=excluded.style,following_since=now(),next_poll=now(),feed_error=false
-    """), dict(uid=uid, channel=channel, auto=body.automatic, budget=body.budget,
+    """), dict(uid=uid, channel=channel, name=name, auto=body.automatic, budget=body.budget,
                clips=body.clips, style=json.dumps(style)))
     await clear_pending(db, uid)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/limits")
+async def update_limits(body: ChannelLimits, uid: str = Depends(personal), db: AsyncSession = Depends(get_db)):
+    # Change future uploads without resetting the feed cursor or approving pending videos.
+    result = await db.execute(text("""
+        UPDATE creator_preferences SET automatic=:auto, budget=:budget, clip_limit=:clips
+        WHERE user_id=:uid AND channel=:channel
+    """), dict(uid=uid, channel=body.channel, auto=body.automatic, budget=body.budget, clips=body.clips))
+    if not result.rowcount:
+        raise HTTPException(409, "Channel changed")
+    if not body.automatic:
+        await db.execute(text("""
+            UPDATE creator_uploads SET state='review' WHERE user_id=:uid AND state='auto'
+        """), {"uid": uid})
     await db.commit()
     return {"ok": True}
 
@@ -186,7 +206,7 @@ async def action(body: Action, uid: str = Depends(personal), db: AsyncSession = 
         """), params)
     elif body.action == "stop":
         await db.execute(text("""
-            UPDATE creator_preferences SET channel=NULL,style='{}',automatic=false,next_poll=NULL,feed_error=false
+            UPDATE creator_preferences SET channel=NULL,channel_name=NULL,style='{}',automatic=false,next_poll=NULL,feed_error=false
             WHERE user_id=:uid
         """), params)
         await clear_pending(db, uid)

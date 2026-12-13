@@ -11,8 +11,9 @@ import { coverClipUrl, coverThumbnailUrl, timeAgoLabel, type GenerationSummary }
 import { cn } from "@/lib/utils";
 import { SCORED, taskWorkflow } from "@/lib/workflows";
 
-export const GenerationCard = memo(function GenerationCard({ generation, selected, onToggle, selectionDisabled, showStatus, className }: {
+export const GenerationCard = memo(function GenerationCard({ generation, resumeLabel, selected, onToggle, selectionDisabled, showStatus, className }: {
   generation: GenerationSummary;
+  resumeLabel?: string;
   /** Always show the status badge (management views); otherwise only non-completed states. */
   showStatus?: boolean;
   selected?: boolean;
@@ -43,6 +44,12 @@ export const GenerationCard = memo(function GenerationCard({ generation, selecte
           )}
         >
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/0 to-black/20" />
+          {resumeLabel && (
+            <span className={cn("absolute left-2 top-2 max-w-[calc(100%-1rem)] rounded-xl bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur",
+              SCORED.has(workflow) && generation.top_virality_score && "max-w-[calc(100%-3.5rem)]")}>
+              {resumeLabel}
+            </span>
+          )}
           {active && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-stone-950/60 text-white">
               <Loader2 className="size-5 animate-spin" aria-hidden />

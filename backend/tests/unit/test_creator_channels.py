@@ -10,12 +10,14 @@ from src.creator_reminders import offer_reminders, message
 def test_only_matching_feed_entries(prefix):
     channel = "UC" + "a" * 22
     xml = f"""<feed xmlns="urn:atom" xmlns:yt="urn:youtube">
+      <title>Demo channel</title>
       <yt:channelId>{prefix + channel[2:]}</yt:channelId>
       <entry><yt:videoId>aaaaaaaaaaa</yt:videoId><yt:channelId>{channel}</yt:channelId>
         <published>2030-03-01T12:00:00Z</published><title>New video</title></entry>
       <entry><yt:videoId>bbbbbbbbbbb</yt:videoId><yt:channelId>other</yt:channelId></entry>
     </feed>"""
-    entries = channels.parse_feed(xml, channel)
+    name, entries = channels.parse_feed(xml, channel)
+    assert name == "Demo channel"
     assert len(entries) == 1
     assert entries[0][1] == "New video"
     with pytest.raises(ValueError):

@@ -9,6 +9,7 @@ async function workspace(page: Page) {
   const home = { variant: "tools", latest: { id: task.id, title: task.source_title, clips: 3 }, preferred: task.id, top: { task_id: task.id, title: clips[0].hook_title, views: 3650, total: 7210, hook_type: "question" }, can_mail: true, uploads: [], prefs: null };
   const endpoints: Record<string, unknown> = {
     "auth/get-session": { session: { id: "demo", userId: user.id, expiresAt: "2099-01-01T00:00:00Z" }, user },
+    "preferences": { fontFamily: "TikTokSans-Regular", fontSize: 24, fontColor: "#FFFFFF", notifyOnCompletion: true, notifyOnPublish: false },
     "creator/home": home, "creator/style/sample": { clip_length: "short", output_format: "vertical_fit" },
     "tasks/sample": task, "tasks/sample/clips": { clips }, "tasks": { tasks: [task] },
     "tasks/billing-summary": { monetization_enabled: false, can_schedule_posts: true },
@@ -32,7 +33,11 @@ test("continues a project, offers review before automation, and reuses the look"
     return route.fulfill({ json: { ok: true } });
   });
   await page.goto("/?mode=manual");
-  await expect(page.getByText("7,210 total views")).toBeVisible();
+  await expect(page.getByText("Continue editing")).toBeVisible();
+  await expect(page.getByText("Email me project ideas")).toHaveCount(0);
+  await page.getByRole("button", { name: "7,210 views" }).click();
+  await expect(page.getByText("The light before sunrise")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Follow a channel" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Clip new uploads automatically")).not.toBeChecked();
@@ -40,8 +45,16 @@ test("continues a project, offers review before automation, and reuses the look"
   await dialog.getByRole("button", { name: "Follow a channel" }).click();
   await expect.poll(() => watch).toMatchObject({ automatic: false, style: "sample", clips: 3, budget: 60 });
   await page.keyboard.press("Escape");
-  await page.getByRole("link", { name: "Use favorite style" }).click();
-  await expect(page.getByRole("button", { name: /^Settings:/ })).toContainText(/15.*30/);
+  const source = page.locator("#youtube-url");
+  const url = "https://www.youtube.com/watch?v=aaaaaaaaaaa";
+  await source.fill(url);
+  await page.getByRole("button", { name: "Use favorite style" }).click();
+  const settings = page.getByRole("button", { name: /^Settings:/ });
+  await expect(settings).toContainText(/15.*30/);
+  await expect(source).toHaveValue(url);
+  await page.getByRole("button", { name: "Undo style" }).click();
+  await expect(settings).not.toContainText(/15.*30/);
+  await expect(source).toHaveValue(url);
 });
 
 test("plans one reviewed clip per day on mobile", async ({ page }) => {
@@ -86,4 +99,53 @@ test("a retry keeps the next date and skips confirmed posts", async ({ page }) =
   await expect(dialog).toBeHidden();
   expect(attempts.map(p => p.clip_id)).toEqual(["clip-0", "clip-1", "clip-1", "clip-2"]);
   expect(attempts[2].scheduled_for).toEqual(attempts[1].scheduled_for);
+});
+
+test("checks the latest editor changes again before planning", async ({ page }) => {
+  await workspace(page);
+  await page.goto("/tasks/sample");
+  const plan = page.getByRole("button", { name: "Plan daily posts" });
+  await expect(plan).toBeVisible();
+  await page.route("**/api/tasks/sample/clips", route => route.fulfill({ json: { clips: [
+    { id: "clip-0" }, { id: "clip-1", has_unapplied_edits: true }, { id: "clip-2" },
+  ] } }));
+  await plan.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(2);
+  await expect(dialog.getByRole("checkbox", { name: "A change in the tide" })).toHaveCount(0);
+  await expect(dialog.getByRole("link", { name: /Apply your editor changes/ })).toHaveAttribute("href", "/tasks/sample/edit");
+});
+
+test("offers an explicit opt-in in Notifications", async ({ page }) => {
+  await workspace(page);
+  await page.goto("/settings");
+  const toggle = page.getByRole("switch", { name: /Project reminders/ });
+  await expect(toggle).not.toBeChecked();
+  const request = page.waitForRequest("**/api/creator/action");
+  await toggle.click();
+  expect((await request).postDataJSON()).toEqual({ action: "enable" });
+});
+
+test("changes limits without dropping videos waiting for review", async ({ page }) => {
+  await workspace(page);
+  await page.route("**/api/creator/home", route => route.fulfill({ json: {
+    variant: "tools", uploads: [{ id: "review", video: "aaaaaaaaaaa", title: "Waiting for review" }],
+    prefs: { channel: "demo", channel_name: "Demo channel", budget: 60, clip_limit: 3, spent: 5, automatic: true },
+  } }));
+  await page.goto("/?mode=manual");
+  await page.getByRole("button", { name: /Channel uploads/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Demo channel")).toBeVisible();
+  await dialog.getByRole("button", { name: "Edit channel settings" }).click();
+  await dialog.getByLabel("Minutes per month").fill("90");
+  await dialog.getByRole("switch", { name: "Clip new uploads automatically" }).click();
+  const update = page.waitForRequest("**/api/creator/limits");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  expect((await update).postDataJSON()).toEqual({ channel: "demo", budget: 90, clips: 3, automatic: false });
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: /Channel uploads/ }).click();
+  await expect(dialog.getByRole("link", { name: /Waiting for review/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Stop following" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog.getByRole("link", { name: /Waiting for review/ })).toBeVisible();
 });

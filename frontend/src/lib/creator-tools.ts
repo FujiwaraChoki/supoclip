@@ -23,7 +23,7 @@ export async function loadStyle(id: string) {
     remove_filler_words?: boolean; pause_threshold_ms?: number; edit_style?: unknown;
   }>(`style/${id}`);
   return {
-    ...savedCaptionDefaults({ fontFamily: style.font_options?.font_family, fontSize: style.font_options?.font_size, fontColor: style.font_options?.font_color }),
+    ...savedCaptionDefaults({ fontFamily: style.font_options?.font_family, fontSize: style.font_options?.font_size, fontColor: style.font_options?.font_color }, "project"),
     clipLength: isClipLength(style.clip_length) ? style.clip_length : "auto",
     createSettings: parseCreateSettings({
       workflow: "highlights", captionTemplate: style.caption_template, addSubtitles: style.add_subtitles,
