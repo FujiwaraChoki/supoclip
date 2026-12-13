@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import traceback
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
@@ -387,11 +388,13 @@ def log_youtube_attempt(
     task_id: Optional[str] = None,
     error: Optional[str] = None,
     fallback: Optional[str] = None,
+    exc: Optional[BaseException] = None,
 ) -> None:
     """One structured line per attempt so Axiom can sum bytes and cost.
 
     ``fallback`` is set only when that retry produced the file (``hls_audio``
     or ``section``). Failure lines stay free of proxy credentials and media URLs.
+    ``exc`` adds its type, and the stack of an unexpected (non-download) error.
     """
     message = (
         "youtube_download provider=%s video_id=%s kind=%s outcome=%s bytes=%s task_id=%s"
@@ -409,12 +412,38 @@ def log_youtube_attempt(
         extra["youtube_fallback"] = fallback
         message += " fallback=%s"
         args.append(fallback)
+    if exc is not None:
+        extra["youtube_error_type"] = type(exc).__name__
+        message += " error_type=%s"
+        args.append(type(exc).__name__)
     if error:
         message += " error=%s"
         args.append(public_download_error(error))
         logger.warning(message, *args, extra=extra)
+        if exc is not None and not _is_download_error(exc):
+            logger.warning(
+                "youtube_download_traceback video_id=%s kind=%s task_id=%s error_type=%s\n%s",
+                video_id, kind, task_id or "-", type(exc).__name__, _stack_text(exc),
+                extra=extra,
+            )
         return
     logger.info(message, *args, extra=extra)
+
+
+def _is_download_error(exc: BaseException) -> bool:
+    """yt-dlp and SupoClip download failures; anything else is a code-path bug."""
+    if isinstance(exc, YouTubeDownloadError):
+        return True
+    try:
+        from yt_dlp.utils import DownloadError
+    except Exception:
+        return False
+    return isinstance(exc, DownloadError)
+
+
+def _stack_text(exc: BaseException) -> str:
+    """Code frames only (file, line, function, source); never the error's values."""
+    return "".join(traceback.format_tb(exc.__traceback__, limit=-20)).rstrip()
 
 
 def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = None, config=None,
@@ -1336,7 +1365,16 @@ def native_download_format(
         "fragment_base_url": fmt.get("fragment_base_url"),
         "extra_param_to_segment_url": fmt.get("extra_param_to_segment_url"),
     }
-    if fragments is not None:
+    if fragments is None and "dash" in info["protocol"]:
+        # DashSegmentsFD reads info['fragments'] even for a full download.
+        listed = resolve_fragments(fmt)
+        if not listed:
+            raise YouTubeDownloadError(
+                f"DASH format {fmt.get('format_id') or '-'} has no fragment list"
+            )
+        info["fragments"] = listed
+        info["protocol"] = "http_dash_segments"
+    elif fragments is not None:
         info["fragments"] = fragments
         protocol = fmt.get("protocol") or ""
         info["protocol"] = "m3u8_native" if "m3u8" in protocol else "http_dash_segments"
@@ -1483,6 +1521,7 @@ def _download_audio_attempt(
             nbytes=max(0, counter.snapshot() - attempt_started),
             task_id=task_id,
             error=str(exc),
+            exc=exc,
         )
 
     try:
