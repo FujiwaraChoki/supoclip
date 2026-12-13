@@ -2580,6 +2580,10 @@ def _pan_encode_settings(path: Path, graph: str) -> dict:
 
 
 def _speaker_pan_chain(plan: dict) -> str:
+    # Older saved pan plans lack source dimensions. Keep their original
+    # filter because the extra guard pixels may extend beyond the picture.
+    if not plan.get("width") or not plan.get("height"):
+        return f"crop={plan['crop_w']}:{plan['crop_h']}:x='{plan['x_expression']}':y=0,{VERTICAL_SCALE_CHAIN}"
     crop = precision_crop(plan["width"], plan["height"], plan["crop_w"], plan["crop_h"], plan["x_expression"])
     return f"{crop},{VERTICAL_SCALE_CHAIN}"
 
