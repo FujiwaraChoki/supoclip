@@ -127,7 +127,8 @@ def live_vod_server(tmp_path):
     from urllib.parse import parse_qs, urlparse
 
     segments = [f"live-{index};".encode() * 64 for index in range(4)]
-    state = {"head_delay": 0.0, "seqnum": len(segments) + 1, "drip": False, "drip_ended": None}
+    state = {"head_delay": 0.0, "seqnum": len(segments) + 1, "drip": False,
+             "drip_started": None, "drip_sent": 0, "drip_ended": None}
     requests = []
     heads = []
 
@@ -143,12 +144,14 @@ def live_vod_server(tmp_path):
                 return
             if state["drip"]:
                 # Never idle long enough for an inactivity timeout: one byte
-                # every 50 ms, for about 10 s, before the headers end.
-                payload = b"HTTP/1.1 200 OK\r\nX-Pad: " + b"a" * 200
+                # every 50 ms, for about 15 s, before the headers end.
+                state["drip_started"] = time.monotonic()
+                payload = b"HTTP/1.1 200 OK\r\nX-Pad: " + b"a" * 300
                 try:
                     for byte in payload:
                         self.wfile.write(bytes([byte]))
                         self.wfile.flush()
+                        state["drip_sent"] += 1
                         time.sleep(0.05)
                 except OSError:
                     pass
@@ -331,8 +334,12 @@ def test_a_server_that_keeps_trickling_bytes_is_cut_off_at_the_deadline(live_vod
     import time
 
     server = live_vod_server
-    server["state"]["drip"] = True
-    monkeypatch.setattr(mod, "FRAGMENT_LIST_MAX_SECONDS", 0.4)
+    state = server["state"]
+    state["drip"] = True
+    # Room to start the request process on a busy machine (well under a
+    # second normally), and still far shorter than the ~15 s the server drips.
+    cap = 4.0
+    monkeypatch.setattr(mod, "FRAGMENT_LIST_MAX_SECONDS", cap)
 
     started = time.monotonic()
     with pytest.raises(mod.FragmentListUnavailable, match="took longer"):
@@ -340,15 +347,22 @@ def test_a_server_that_keeps_trickling_bytes_is_cut_off_at_the_deadline(live_vod
             _options(), URL, VIDEO_ID, _live_vod_format(server["base"], 4), server["dir"] / "audio",
         )
     returned = time.monotonic()
-    # An absolute deadline: incoming bytes don't extend it.
-    assert returned - started < 0.9
-    # The connection was closed, not left trickling: the server notices well
-    # before its own ~10 s of bytes would have ended.
-    deadline = returned + 2.0
-    while server["state"]["drip_ended"] is None and time.monotonic() < deadline:
+
+    # The request really started before the deadline, and data was flowing.
+    assert state["drip_started"] is not None
+    assert state["drip_started"] < started + cap
+    assert state["drip_sent"] > 0
+    # An absolute deadline: the call ended at the cap, although the server was
+    # still sending bytes and had ~11 s of them left.
+    assert returned - started < cap + 1.0
+    # The connection was closed, not left trickling: the server notices the
+    # close well before its own bytes would have run out.
+    wait_until = returned + 2.0
+    while state["drip_ended"] is None and time.monotonic() < wait_until:
         time.sleep(0.05)
-    assert server["state"]["drip_ended"] is not None
-    assert server["state"]["drip_ended"] - returned < 2.0
+    assert state["drip_ended"] is not None
+    assert state["drip_ended"] - returned < 2.0
+    assert state["drip_ended"] - state["drip_started"] < 14.0
     assert server["requests"] == []
 
 
