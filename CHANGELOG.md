@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-13
 
-- **Improved:** Vertical clips follow speakers and moving subjects more smoothly through slow pans and stops. When a presenter stands beside a diagram, both can stay in view. ([camera movement](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/workflows.md#camera-movement-in-vertical-clips))
+- **Improved:** Vertical clips follow speakers and moving subjects more smoothly through slow pans and stops. When a presenter stands beside a diagram, both can stay in view. ([#692](https://github.com/FujiwaraChoki/supoclip/pull/692))
 
 - **Improved:** When a YouTube video is available only in certain countries, SupoClip can try up to three other countries where YouTube allows playback. ([#688](https://github.com/FujiwaraChoki/supoclip/pull/688))
 
