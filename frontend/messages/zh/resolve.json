@@ -1,0 +1,12 @@
+{
+  "sendAll": "发送到 Resolve",
+  "sendClip": "将此片段发送到 Resolve",
+  "hint": "将干净片段和可编辑的逐词字幕（Text+）添加到 {project} 中的新时间线",
+  "closedHint": "打开 DaVinci Resolve Studio 并打开一个项目以发送片段",
+  "sent": "已将 {count} 个片段发送到 {project}。时间线：{timeline}",
+  "unavailable": "无法连接 DaVinci Resolve。请打开一个项目，并将外部脚本设为本地。",
+  "failed": "发送到 Resolve 失败，请重试。",
+  "starting": "正在检查 DaVinci Resolve…",
+  "preparing": "正在为 Resolve 准备干净片段：已完成 {ready}/{total}",
+  "timeout": "准备片段耗时过长，请几分钟后重试。"
+}

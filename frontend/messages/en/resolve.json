@@ -1,0 +1,12 @@
+{
+  "sendAll": "Send to Resolve",
+  "sendClip": "Send this clip to Resolve",
+  "hint": "Adds clean clips with editable word captions (Text+) to a new timeline in {project}",
+  "closedHint": "Open DaVinci Resolve Studio with a project to send clips",
+  "sent": "Sent {count} clips to {project}. Timeline: {timeline}",
+  "unavailable": "DaVinci Resolve isn't reachable. Open it with a project and set External scripting to Local.",
+  "failed": "Couldn't send to Resolve. Try again.",
+  "starting": "Checking DaVinci Resolve…",
+  "preparing": "Preparing clean clips for Resolve: {ready} of {total} ready",
+  "timeout": "Preparing the clips is taking too long. Try again in a few minutes."
+}

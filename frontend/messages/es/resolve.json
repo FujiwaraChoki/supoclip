@@ -1,0 +1,12 @@
+{
+  "sendAll": "Enviar a Resolve",
+  "sendClip": "Enviar este clip a Resolve",
+  "hint": "Añade clips limpios con subtítulos de palabras editables (Text+) a una nueva línea de tiempo en {project}",
+  "closedHint": "Abre DaVinci Resolve Studio con un proyecto para enviar clips",
+  "sent": "Se enviaron {count} clips a {project}. Línea de tiempo: {timeline}",
+  "unavailable": "No se puede conectar con DaVinci Resolve. Ábrelo con un proyecto y activa el scripting externo en Local.",
+  "failed": "No se pudo enviar a Resolve. Inténtalo de nuevo.",
+  "starting": "Comprobando DaVinci Resolve…",
+  "preparing": "Preparando clips limpios para Resolve: {ready} de {total} listos",
+  "timeout": "La preparación está tardando demasiado. Inténtalo de nuevo en unos minutos."
+}

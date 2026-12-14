@@ -49,7 +49,7 @@ export function unfinishedSeries(
 
 export function SeriesView<C extends WallClip>({
   clips, plan, taskId, status, editable, locked, busyId, downloadingAll, toolbar,
-  onOpen, onDownload, onDownloadAll, onResume, resumeDisabled, renderActions,
+  onOpen, onDownload, onDownloadAll, onResume, resumeDisabled, renderActions, headerActions,
 }: {
   clips: C[];
   plan?: WorkflowPlan | null;
@@ -70,6 +70,8 @@ export function SeriesView<C extends WallClip>({
   resumeDisabled?: boolean;
   /** Extra per-part actions (publishing). */
   renderActions?: (clip: C) => React.ReactNode;
+  /** Series-wide actions shown beside "Download all parts" (e.g. Send to Resolve). */
+  headerActions?: React.ReactNode;
 }) {
   const t = useTranslations("task");
   const parts = orderedParts(clips);
@@ -79,9 +81,12 @@ export function SeriesView<C extends WallClip>({
   return (
     <section aria-label={t("workflowBadge.series", { count: total })}>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        {onDownloadAll && parts.length > 1 ? (
-          <DownloadAllButton label={t("downloadAllParts")} hint={t("downloadAllPartsHint")} busy={downloadingAll} onClick={onDownloadAll} />
-        ) : <span />}
+        <div className="flex flex-wrap items-center gap-2">
+          {onDownloadAll && parts.length > 1 ? (
+            <DownloadAllButton label={t("downloadAllParts")} hint={t("downloadAllPartsHint")} busy={downloadingAll} onClick={onDownloadAll} />
+          ) : null}
+          {headerActions}
+        </div>
         {toolbar}
       </div>
 

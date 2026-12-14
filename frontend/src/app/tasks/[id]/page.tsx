@@ -79,6 +79,7 @@ import { LockedMomentTile, PreviewBanner, usePreviewUnlock } from "@/components/
 import { isLockedPreview, previewOf, requestUnlockWhenPaid } from "@/lib/onboarding";
 import { hasPaidAccess } from "@/lib/subscription-status";
 import { DownloadAllButton } from "@/components/app/download-all-button";
+import { SendToResolveButton } from "@/components/app/send-to-resolve-button";
 import { buildRecreateBody, createActionId, isWorkflowErrorCode, WorkflowFailure } from "@/components/app/workflow-failure";
 
 const LiveSessionPanel = dynamic(() => import("@/components/app/live-session-panel").then((m) => m.LiveSessionPanel));
@@ -1073,14 +1074,16 @@ export default function TaskPage() {
   const renderingClip = (clip: Clip) => Boolean(clipJob && clipJobActive && (clipJob.clipIds === "all" || clipJob.clipIds.includes(clip.id)));
 
   const publishButton = (clip: Clip) => task?.status === "completed" && !renderingClip(clip) ? (
-    <ClipPublishButton
-      key={clip.id}
-      taskId={task.id}
-      clip={clip}
-      connections={socialConnections}
-      providers={socialProviders}
-      onChanged={loadSocialPosts}
-    />
+    <span key={clip.id} className="inline-flex items-center gap-2">
+      <ClipPublishButton
+        taskId={task.id}
+        clip={clip}
+        connections={socialConnections}
+        providers={socialProviders}
+        onChanged={loadSocialPosts}
+      />
+      <SendToResolveButton taskId={task.id} clipIds={[clip.id]} compact />
+    </span>
   ) : null;
 
   const focusedRendering = focusedClip ? renderingClip(focusedClip) : false;
@@ -1352,6 +1355,7 @@ export default function TaskPage() {
             onResume={readOnly ? undefined : handleResume}
             resumeDisabled={pendingAction !== null}
             renderActions={publishButton}
+            headerActions={task.status === "completed" ? <SendToResolveButton taskId={task.id} /> : null}
           />
         ) : heroClip && SINGLE_OUTPUT.has(workflow) ? (
           <>
@@ -1396,6 +1400,7 @@ export default function TaskPage() {
               ) : <span />}
               <div className="flex items-center gap-2">
                 <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
+                {task?.status === "completed" && <SendToResolveButton taskId={task.id} />}
                 {formatSelect}
               </div>
             </div>

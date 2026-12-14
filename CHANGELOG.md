@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-14
+
+- **New:** Send clips to DaVinci Resolve Studio running on the same Mac or PC. Each clip arrives as a clean video (no burned captions) on its own vertical timeline, ready to edit. Works for highlights and series parts, and is off unless `RESOLVE_ENABLED=true`. ([#NEW](https://github.com/FujiwaraChoki/supoclip/pull/NEW))
+
 ## 2026-12-13
 
 - **Improved:** Vertical clips follow speakers and moving subjects more smoothly through slow pans and stops. When a presenter stands beside a diagram, both can stay in view. ([#692](https://github.com/FujiwaraChoki/supoclip/pull/692))

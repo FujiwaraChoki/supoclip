@@ -1,0 +1,12 @@
+{
+  "sendAll": "Kirim ke Resolve",
+  "sendClip": "Kirim klip ini ke Resolve",
+  "hint": "Menambahkan klip bersih dengan teks per kata yang bisa diedit (Text+) ke timeline baru di {project}",
+  "closedHint": "Buka DaVinci Resolve Studio dengan sebuah proyek untuk mengirim klip",
+  "sent": "{count} klip terkirim ke {project}. Timeline: {timeline}",
+  "unavailable": "DaVinci Resolve tidak dapat dijangkau. Buka dengan sebuah proyek dan atur scripting eksternal ke Lokal.",
+  "failed": "Gagal mengirim ke Resolve. Coba lagi.",
+  "starting": "Memeriksa DaVinci Resolve…",
+  "preparing": "Menyiapkan klip bersih untuk Resolve: {ready} dari {total} siap",
+  "timeout": "Persiapan klip terlalu lama. Coba lagi dalam beberapa menit."
+}
