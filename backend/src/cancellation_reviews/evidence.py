@@ -78,6 +78,7 @@ async def migration_for_subscription(db: AsyncSession, account_id: str, subscrip
             text(
                 """
                 SELECT user_id, stage, cancellation_requested, review_reason,
+                       destination_subscription,
                        (source_subscription = :subscription) AS is_source
                 FROM stripe_account_migrations
                 WHERE source_subscription = :subscription OR destination_subscription = :subscription

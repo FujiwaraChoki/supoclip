@@ -403,3 +403,66 @@ async def test_a_baseline_reopened_by_a_late_event_takes_the_event_account(
     result = await run_until_idle(monkeypatch, review_config)
     assert result["reviews"] == ["reported"]
     assert f"account {ACCOUNT}" in chat[0]["message"]
+
+
+async def test_old_reopened_migration_source_and_destination_cancel_report_once(
+    client, db_session, review_config, clean_tables, stub_model, chat, monkeypatch, tmp_path
+):
+    """A source review created >14d ago and reopened on cancellation must not duplicate the destination review."""
+    user_id, customer = await seed_customer(db_session, tmp_path, with_clip=False)
+    monkeypatch.setattr(runner, "assess_case", _assess_no_words)
+    src_sub = f"sub_src_{uuid4().hex[:8]}"
+    dst_sub = f"sub_dst_{uuid4().hex[:8]}"
+    dest_account = "acct_testdest"
+    review_config.stripe_cancellation_webhook_secrets = f"{ACCOUNT}:{SECRET},{dest_account}:{SECRET}"
+    created_table = not (await db_session.execute(text("SELECT to_regclass('public.stripe_account_migrations')"))).scalar()
+    if created_table:
+        await db_session.execute(text(
+            """CREATE TABLE stripe_account_migrations (id VARCHAR(255) PRIMARY KEY, user_id VARCHAR(255),
+               source_account VARCHAR(255), source_customer VARCHAR(255), source_subscription VARCHAR(255),
+               destination_account VARCHAR(255), destination_customer VARCHAR(255),
+               destination_subscription VARCHAR(255), stage VARCHAR(32), cancellation_requested BOOLEAN,
+               review_reason TEXT)"""))
+    await db_session.execute(
+        text("""INSERT INTO stripe_account_migrations VALUES (:id, :u, :acct, :cus, :src, :dacct, :dcus,
+                :dst, 'destination_staged', FALSE, NULL)"""),
+        {"id": str(uuid4()), "u": user_id, "acct": ACCOUNT, "cus": customer, "src": src_sub,
+         "dacct": dest_account, "dcus": customer, "dst": dst_sub},
+    )
+    await db_session.commit()
+    try:
+        # 1. Source sub stopped by transfer 25 days ago -> excluded.
+        transfer = subscription_event(src_sub, customer, previous={"cancel_at_period_end": False},
+                                      cancel_at_period_end=True, metadata={"billing_migration_operation": "op-2"})
+        body, headers = signed(transfer)
+        await client.post(f"/webhooks/stripe/cancellations/{ACCOUNT}", content=body, headers=headers)
+        result = await run_until_idle(monkeypatch, review_config)
+        assert result["reviews"] == ["excluded (account_migration_transfer)"] and chat == []
+        await db_session.execute(
+            text("UPDATE cancellation_reviews SET created_at = NOW() - INTERVAL '25 days' WHERE subscription_id = :s"),
+            {"s": src_sub},
+        )
+        # 2. Customer cancels mid-transfer: source review reopens and is reported first.
+        await db_session.execute(
+            text("UPDATE stripe_account_migrations SET cancellation_requested = TRUE, stage = 'cancelled' "
+                 "WHERE source_subscription = :s"),
+            {"s": src_sub},
+        )
+        await db_session.commit()
+        result = await run_until_idle(monkeypatch, review_config)
+        assert result["reviews"] == ["reported"] and len(chat) == 1
+
+        # 3. Destination sub's immediate deletion arrives 10 minutes later -> must merge, never double-report.
+        dest_deleted = subscription_event(dst_sub, customer, event_type="customer.subscription.deleted",
+                                          status="canceled", cancel_at=None)
+        body, headers = signed(dest_deleted)
+        await client.post(f"/webhooks/stripe/cancellations/{dest_account}", content=body, headers=headers)
+        result = await run_until_idle(monkeypatch, review_config)
+        assert result["reviews"] == ["merged"] and len(chat) == 1
+    finally:
+        if created_table:
+            await db_session.execute(text("DROP TABLE stripe_account_migrations"))
+        else:
+            await db_session.execute(text("DELETE FROM stripe_account_migrations WHERE source_subscription = :s"),
+                                     {"s": src_sub})
+        await db_session.commit()
