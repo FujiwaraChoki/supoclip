@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-14
 
-- **New:** Send clips to DaVinci Resolve Studio running on the same Mac or PC. Each clip arrives as a clean video (no burned captions) on its own vertical timeline, ready to edit. Works for highlights and series parts, and is off unless `RESOLVE_ENABLED=true`. ([#NEW](https://github.com/FujiwaraChoki/supoclip/pull/NEW))
+- **New:** Send clips to DaVinci Resolve Studio running on the same Mac or PC. Each clip arrives as a clean video (no burned captions) on its own vertical timeline, ready to edit. Works for highlights and series parts, and is off unless `RESOLVE_ENABLED=true`. ([#695](https://github.com/FujiwaraChoki/supoclip/pull/695))
 
 ## 2026-12-13
 
