@@ -47,6 +47,7 @@ from .task_completion_email_service import (
     TaskCompletionRecipient,
 )
 from ..config import Config, get_config
+from ..errors import UserInputError
 from ..transcription_profile import transcription_profile
 from ..youtube_utils import cleanup_downloaded_files, extract_video_id
 from ..youtube_proxy import YouTubeGeoRestrictedError, is_age_restricted_error
@@ -69,6 +70,29 @@ from ..edit_fx.jobs import FxJob, fx_active
 from ..edit_fx.settings import read_edit_style
 
 logger = logging.getLogger(__name__)
+
+
+def classify_task_error(exc: BaseException) -> str:
+    """Stable ``tasks.error_code`` for a processing failure.
+
+    User-input errors win over the message heuristics. The no-audio message
+    mentions YouTube, and a substring match would otherwise file it as a
+    download error next to provider failures.
+    """
+    if isinstance(exc, UserInputError):
+        return exc.error_code
+    message = str(exc).lower()
+    if "download" in message or "youtube" in message:
+        return "download_error"
+    if "analysis" in message:
+        return "analysis_error"
+    if "transcript" in message:
+        return "transcription_error"
+    if "cancelled" in message:
+        return "cancelled"
+    return "task_error"
+
+
 PROCESSING_CACHE_VERSION = "20260319_grounded_segments_v1"
 # What one rendered output is called in progress messages ("Creating part 2/5...").
 OUTPUT_NOUNS = {"series": "part", "recap": "recap", "trailer": "trailer"}
@@ -1213,7 +1237,10 @@ class TaskService(ClipEditingMixin):
             }
 
         except Exception as e:
-            logger.error(f"Error processing task {task_id}: {e}")
+            if isinstance(e, UserInputError):
+                logger.warning("Task %s rejected user input: %s", task_id, e)
+            else:
+                logger.error(f"Error processing task {task_id}: {e}")
             # Clear failed writes before recording the terminal error state.
             await self.db.rollback()
             if pending_clip_path is not None:
@@ -1262,22 +1289,14 @@ class TaskService(ClipEditingMixin):
             )
             if failed is False:
                 raise
-            error_code = "task_error"
-            message = str(e).lower()
             if is_workflow_error:
                 error_code = e.code
             elif isinstance(e, YouTubeGeoRestrictedError):
                 error_code = "youtube_geo_restricted"
             elif is_age_restricted_error(e):
                 error_code = "youtube_age_restricted"
-            elif "download" in message or "youtube" in message:
-                error_code = "download_error"
-            elif "analysis" in message:
-                error_code = "analysis_error"
-            elif "transcript" in message:
-                error_code = "transcription_error"
-            elif "cancelled" in message:
-                error_code = "cancelled"
+            else:
+                error_code = classify_task_error(e)
 
             await self.task_repo.update_task_runtime_metadata(
                 self.db,

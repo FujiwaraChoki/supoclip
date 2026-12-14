@@ -117,9 +117,11 @@ from ..media.upload_ingest import (
     upload_needs_remote_copy,
 )
 from ..media_storage import MediaStorage
+from ..errors import MissingAudioError, UserInputError
 from ..source_range import SourceRange, cut_audio_range, private_link, segment_end_seconds, shift_segment
 from ..media.mp4_fragments import fragmented_mp4_duration
 from ..media.ffmpeg import (
+    audio_stream_present,
     cap_video_short_side,
     clip_thumbnail_path,
     ffprobe_duration,
@@ -1315,6 +1317,39 @@ class VideoService:
         if materialized is not None and materialized.is_file():
             return materialized
         return local
+
+    @staticmethod
+    def _upload_probe_target(url: str, user_id: str, storage_reference: str | None = None) -> str:
+        """Local path or signed URL whose container headers ffprobe can read."""
+        if url.startswith("upload://s3/"):
+            storage = MediaStorage()
+            reference = storage.validate_source(url, user_id)
+            # ffprobe reads only the container headers through ranged requests.
+            return storage.signed_url(reference, "source.mp4", expires_in=300)
+        path = VideoService.resolve_local_video_path(url)
+        if path.is_file():
+            return str(path)
+        # Local file and sidecar are both gone. The upload session still names
+        # the durable object; ffprobe reads its headers through a signed URL.
+        if storage_reference:
+            storage = MediaStorage()
+            if storage.enabled:
+                return storage.signed_url(storage_reference, "source.mp4", expires_in=300)
+        return str(path)
+
+    @staticmethod
+    def probe_upload_has_audio(
+        url: str, user_id: str, storage_reference: str | None = None, timeout: int = 10,
+    ) -> Optional[bool]:
+        """Whether an uploaded file has an audio stream.
+
+        ``None`` means the probe failed. Callers must not treat that as a
+        silent video; a confirmed absence is ``False``. ``timeout`` is short:
+        this runs inside the create-task request.
+        """
+        return audio_stream_present(
+            VideoService._upload_probe_target(url, user_id, storage_reference), timeout=timeout,
+        )
 
     @staticmethod
     def probe_upload_duration(url: str, user_id: str, storage_reference: str | None = None) -> float:
@@ -2519,6 +2554,12 @@ class VideoService:
                 video_path = preserve_geo_restriction(video_path, metadata_error)
                 if not video_path:
                     raise Exception("Failed to download video")
+                # A video-only download is a bad file from that provider, not a
+                # problem with the user's link. The provider chain already
+                # tried the next fallback; still refuse it before transcription
+                # so AssemblyAI never reports "No audio stream".
+                if await run_in_thread(audio_stream_present, video_path) is False:
+                    raise Exception("Failed to download video: file has no audio stream")
             elif source_type in {"twitch", "kick"}:
                 # The API preflight already measured the source (and the task
                 # seeds that length), so no second metadata request is made here.
@@ -2558,6 +2599,10 @@ class VideoService:
                         video_path = VideoService.resolve_local_video_path(url)
                 if video_path is None or not video_path.exists():
                     raise Exception("Video file not found")
+                # First worker step when the upload could not be probed before
+                # it was queued. A confirmed missing audio track stops here.
+                if await run_in_thread(audio_stream_present, video_path) is False:
+                    raise MissingAudioError()
 
             # Post-download duration guard (catches cases where preflight info was unavailable)
             # A full file fetched for a picked part is checked once the part is cut from it.
@@ -3176,7 +3221,10 @@ class VideoService:
                         cleanup_downloaded_files(video_id, source_path=video_path)
                     except Exception:
                         logger.exception("Could not clean up failed YouTube download")
-            logger.error(f"Error in video processing pipeline: {e}")
+            if isinstance(e, UserInputError):
+                logger.warning("Video processing rejected user input: %s", e)
+            else:
+                logger.error(f"Error in video processing pipeline: {e}")
             raise
         finally:
             if timing_dir is not None:

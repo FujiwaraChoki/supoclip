@@ -58,6 +58,8 @@
   "failedBody": "El procesamiento ha fallado. Reintenta la generación. Los clips terminados se conservarán.",
   "failedBodyAgeRestricted": "Este video de YouTube tiene restricción de edad, así que no podemos descargarlo. Descarga el video tú mismo y sube el archivo. No se usaron minutos.",
   "failedBodyGeoRestricted": "Este video de YouTube no está disponible en nuestra región, así que no podemos descargarlo. Descarga el video tú mismo y sube el archivo. No se usaron minutos.",
+  "noAudio": "Este video no tiene pista de audio. SupoClip necesita voz para encontrar clips. Sube un archivo con sonido o pega el enlace de YouTube. No se usaron minutos.",
+  "noUsableAudio": "No pudimos usar el audio de este video, así que no había voz en la que buscar clips. Expórtalo de nuevo con una pista de audio estándar (por ejemplo, AAC) y sube el archivo nuevo. Te devolvimos los minutos de este video.",
   "backHome": "Volver al inicio",
   "noClipsTitle": "No se generaron clips",
   "noClipsBody": "La generación terminó, pero no se crearon clips. Es posible que el video no tuviera contenido adecuado para recortar.",

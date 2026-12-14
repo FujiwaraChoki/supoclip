@@ -130,10 +130,11 @@ class VideoUtilsDiarizationTests(unittest.TestCase):
                 )
             ],
         )
+        # The empty placeholder has no audio to extract; this test is about the request config.
         with patch(
             "src.media.transcription._submit_and_wait_for_assemblyai_transcript",
             return_value=transcript,
-        ):
+        ), patch("src.media.transcription._prepare_audio_for_transcription", side_effect=lambda path: path):
             with tempfile.TemporaryDirectory() as temp_dir:
                 video_path = Path(temp_dir) / "sample.mp4"
                 video_path.touch()
