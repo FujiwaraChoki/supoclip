@@ -254,6 +254,120 @@ describe("/api/billing/revenuecat-webhook", () => {
     consoleWarn.mockRestore();
   });
 
+  it.each(["CUSTOMER_SUPPORT", "DEVELOPER_INITIATED"])(
+    "revokes Apple access immediately on %s cancellation using purchased_at_ms",
+    async (reason) => {
+      const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+      vi.mocked(getPrismaClient).mockReturnValue({
+        revenueCatWebhookEvent: {
+          create: vi.fn().mockResolvedValue({}),
+          delete: vi.fn().mockResolvedValue({}),
+        },
+        affiliate: { findUnique: vi.fn().mockResolvedValue(null) },
+        user: {
+          findUnique: vi.fn().mockResolvedValue({ id: "user-1" }),
+          updateMany,
+        },
+      } as never);
+
+      const response = await POST(
+        createRequest(
+          event({
+            type: "CANCELLATION",
+            cancel_reason: reason,
+            purchased_at_ms: 1770000000000,
+            expiration_at_ms: 1770086400000, // moved backwards to refund time
+          }),
+        ),
+      );
+
+      expect(response.status).toBe(200);
+      expect(updateMany).toHaveBeenCalledWith({
+        where: {
+          id: "user-1",
+          subscription_provider: "apple",
+          OR: [
+            { billing_period_start: null },
+            { billing_period_start: { lte: new Date(1770000000000) } },
+          ],
+        },
+        data: {
+          plan: "free",
+          subscription_status: "inactive",
+          subscription_provider: null,
+          billing_period_start: null,
+          billing_period_end: null,
+          trial_ends_at: null,
+          subscription_cancel_at: null,
+          legacy_hd: false,
+        },
+      });
+      expect(fetchBackend).toHaveBeenCalled();
+    },
+  );
+
+  it("does not downgrade on normal UNSUBSCRIBE cancellation", async () => {
+    const updateMany = vi.fn();
+    vi.mocked(getPrismaClient).mockReturnValue({
+      revenueCatWebhookEvent: {
+        create: vi.fn().mockResolvedValue({}),
+        delete: vi.fn().mockResolvedValue({}),
+      },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ id: "user-1" }),
+        updateMany,
+      },
+    } as never);
+
+    const response = await POST(
+      createRequest(event({ type: "CANCELLATION", cancel_reason: "UNSUBSCRIBE" })),
+    );
+
+    expect(response.status).toBe(200);
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(fetchBackend).not.toHaveBeenCalled();
+  });
+
+  it("checks billing_period_start instead of billing_period_end on refund expiration", async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+    vi.mocked(getPrismaClient).mockReturnValue({
+      revenueCatWebhookEvent: {
+        create: vi.fn().mockResolvedValue({}),
+        delete: vi.fn().mockResolvedValue({}),
+      },
+      affiliate: { findUnique: vi.fn().mockResolvedValue(null) },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ id: "user-1" }),
+        updateMany,
+      },
+    } as never);
+
+    const response = await POST(
+      createRequest(
+        event({
+          type: "EXPIRATION",
+          expiration_reason: "CUSTOMER_SUPPORT",
+          purchased_at_ms: 1770000000000,
+          expiration_at_ms: 1770086400000,
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "user-1",
+          subscription_provider: "apple",
+          OR: [
+            { billing_period_start: null },
+            { billing_period_start: { lte: new Date(1770000000000) } },
+          ],
+        },
+      }),
+    );
+  });
+
   it("maps trial RevenueCat purchases to trialing", async () => {
     const update = vi.fn().mockResolvedValue({});
     vi.mocked(getPrismaClient).mockReturnValue({
@@ -385,6 +499,24 @@ describe("/api/billing/revenuecat-webhook analytics", () => {
       ["subscription_cancel_scheduled", "UNSUBSCRIBE", null],
       ["subscription_canceled", null, { plan: "free", subscription_status: "inactive" }],
     ]);
+  });
+
+  it("records subscription_canceled immediately for CUSTOMER_SUPPORT refunds", async () => {
+    mockPrisma();
+
+    expect(
+      (await deliver({ id: "rc_refund", type: "CANCELLATION", cancel_reason: "CUSTOMER_SUPPORT" })).status,
+    ).toBe(200);
+
+    expect(capture).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      distinctId: "user-1",
+      event: "subscription_canceled",
+      properties: expect.objectContaining({
+        provider: "apple",
+        kept_creator_pro: false,
+        $set: { plan: "free", subscription_status: "inactive" },
+      }),
+    }));
   });
 
   it("does not send an event when an expiration changed nothing", async () => {
