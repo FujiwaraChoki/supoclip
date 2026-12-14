@@ -1,4 +1,4 @@
-import { cancellationUpdate } from "./cancellation-feedback";
+import { cancellationDetails, cancellationUpdate } from "./cancellation-feedback";
 import type Stripe from "stripe";
 import {
   parseBillingMigration,
@@ -111,6 +111,7 @@ export function subscriptionSnapshot(
 export async function cancelMigrationReplacement(
   record: MigrationRecord,
   dependencies: MigrationEngineDependencies,
+  reason?: string,
 ): Promise<void> {
   const destination = record.destination;
   if (!destination) return;
@@ -125,8 +126,18 @@ export async function cancelMigrationReplacement(
     if (current.status !== "canceled" && !current.cancel_at_period_end) {
       await client.subscriptions.update(
         current.id,
-        { cancel_at_period_end: true },
+        cancellationUpdate(reason),
         { idempotencyKey: key + ":subscription" },
+      );
+    } else if (
+      current.status !== "canceled" &&
+      reason &&
+      !current.cancellation_details?.comment
+    ) {
+      await client.subscriptions.update(
+        current.id,
+        cancellationDetails(reason),
+        { idempotencyKey: key + ":subscription-feedback" },
       );
     }
   } else if (destination.scheduleId) {
@@ -142,6 +153,21 @@ export async function cancelMigrationReplacement(
         { idempotencyKey: key + ":schedule" },
       );
     }
+    const subId =
+      destination.subscriptionId ??
+      (schedule.subscription ? stripeObjectId(schedule.subscription) : undefined);
+    if (reason && subId) {
+      const current = await client.subscriptions.retrieve(subId);
+      if (stripeObjectId(current.customer) !== destination.customerId)
+        throw new Error("Destination cancellation owner mismatch");
+      if (current.status === "canceled" && !current.cancellation_details?.comment) {
+        await client.subscriptions.update(
+          current.id,
+          cancellationDetails(reason),
+          { idempotencyKey: key + ":schedule-feedback" },
+        );
+      }
+    }
   } else if (destination.subscriptionId) {
     const current = await client.subscriptions.retrieve(
       destination.subscriptionId,
@@ -151,8 +177,18 @@ export async function cancelMigrationReplacement(
     if (current.status !== "canceled") {
       await client.subscriptions.cancel(
         current.id,
-        { invoice_now: false, prorate: false },
+        {
+          invoice_now: false,
+          prorate: false,
+          ...cancellationDetails(reason),
+        },
         { idempotencyKey: key + ":pending" },
+      );
+    } else if (reason && !current.cancellation_details?.comment) {
+      await client.subscriptions.update(
+        current.id,
+        cancellationDetails(reason),
+        { idempotencyKey: key + ":pending-feedback" },
       );
     }
   }
@@ -168,7 +204,7 @@ export async function requestMigrationCancellation(
     record.operationId,
     record.appUserId,
   );
-  await cancelMigrationReplacement(current, dependencies);
+  await cancelMigrationReplacement(current, dependencies, reason);
   const source = await dependencies.client(current.source.accountId);
   const sub = await source.subscriptions.retrieve(
     current.source.subscriptionId,
@@ -180,6 +216,16 @@ export async function requestMigrationCancellation(
       sub.id,
       cancellationUpdate(reason),
       { idempotencyKey: `migration:${record.operationId}:source-user-cancel` },
+    );
+  } else if (
+    sub.status !== "canceled" &&
+    reason &&
+    !sub.cancellation_details?.comment
+  ) {
+    await source.subscriptions.update(
+      sub.id,
+      cancellationDetails(reason),
+      { idempotencyKey: `migration:${record.operationId}:source-user-cancel-feedback` },
     );
   }
   const verifiedSource = await source.subscriptions.retrieve(

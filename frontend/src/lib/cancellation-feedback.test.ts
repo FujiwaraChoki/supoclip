@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { getPublicBillingPlans } from "@/lib/billing-plans";
-import { cancellationUpdate, pickCancellationOffer } from "./cancellation-feedback";
+import { cancellationDetails, cancellationUpdate, pickCancellationOffer } from "./cancellation-feedback";
 
 const [pro, creator] = getPublicBillingPlans();
 
@@ -39,5 +39,12 @@ describe("cancellationUpdate", () => {
       cancel_at_period_end: true,
       cancellation_details: { feedback: "other", comment: "Project done" },
     });
+  });
+
+  it("formats standalone cancellation details only when a reason is present", () => {
+    expect(cancellationDetails("Too expensive")).toEqual({
+      cancellation_details: { feedback: "other", comment: "Too expensive" },
+    });
+    expect(cancellationDetails()).toEqual({});
   });
 });
