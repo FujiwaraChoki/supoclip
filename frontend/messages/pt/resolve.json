@@ -1,0 +1,12 @@
+{
+  "sendAll": "Enviar ao Resolve",
+  "sendClip": "Enviar este clipe ao Resolve",
+  "hint": "Adiciona clipes limpos com legendas por palavra editáveis (Text+) a uma nova linha do tempo em {project}",
+  "closedHint": "Abra o DaVinci Resolve Studio com um projeto para enviar clipes",
+  "sent": "{count} clipes enviados para {project}. Linha do tempo: {timeline}",
+  "unavailable": "O DaVinci Resolve não está acessível. Abra-o com um projeto e defina o scripting externo como Local.",
+  "failed": "Não foi possível enviar ao Resolve. Tente de novo.",
+  "starting": "Verificando o DaVinci Resolve…",
+  "preparing": "Preparando clipes limpos para o Resolve: {ready} de {total} prontos",
+  "timeout": "A preparação está demorando demais. Tente de novo em alguns minutos."
+}
