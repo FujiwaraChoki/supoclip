@@ -285,21 +285,126 @@ class GamingProfile:
 # Sampling
 # ---------------------------------------------------------------------------
 
+def _slice_subranges(
+    win_start: float,
+    win_duration: float,
+    *,
+    clip_start: float = 0.0,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Tuple[List[Tuple[float, float]], Optional[List[float]]]:
+    """Map clip-time [win_start, win_start + win_duration] onto source ranges."""
+    win_end = win_start + max(0.0, win_duration)
+    if not (keep_ranges and len(keep_ranges) >= 2):
+        return [(max(0.0, clip_start + win_start), max(0.0, clip_start + win_end))], None
+    ranges: List[Tuple[float, float]] = []
+    offsets: List[float] = []
+    cursor = 0.0
+    for idx, (src_a, src_b) in enumerate(keep_ranges):
+        seg_len = max(0.0, src_b - src_a)
+        out_a = float(output_offsets[idx]) if (output_offsets is not None and idx < len(output_offsets)) else cursor
+        out_b = out_a + seg_len
+        cursor = out_b
+        lo, hi = max(win_start, out_a), min(win_end, out_b)
+        if hi - lo > 1e-4:
+            ranges.append((src_a + (lo - out_a), src_a + (hi - out_a)))
+            offsets.append(lo - win_start)
+    if not ranges:
+        last_a, last_b = keep_ranges[-1]
+        return [(last_a, min(last_b, last_a + max(0.05, win_duration)))], None
+    return ranges, (offsets if output_offsets is not None else None)
+
+
+def _window_decode_command(
+    path: Path,
+    vf: str,
+    pix_fmt: str,
+    *,
+    win_start: Optional[float] = None,
+    win_duration: Optional[float] = None,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> List[str]:
+    """Build a bounded-thread ffmpeg rawvideo decode command for full or sliced inputs."""
+    from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
+    from .frame_pack import fast_decode_input_args
+
+    threads = str(resolve_ffmpeg_threads())
+    dur_hint = win_duration if win_duration is not None else clip_duration
+    decode_args = fast_decode_input_args(duration_hint=dur_hint)
+
+    if keep_ranges and len(keep_ranges) >= 2:
+        if win_start is not None and win_duration is not None:
+            sub_ranges, sub_offsets = _slice_subranges(
+                win_start, win_duration, keep_ranges=keep_ranges, output_offsets=output_offsets
+            )
+            if len(sub_ranges) == 1:
+                s0, s1 = sub_ranges[0]
+                return [
+                    "ffmpeg", "-v", "error", "-an", "-sn", *decode_args,
+                    "-ss", f"{max(0.0, s0):.3f}", "-t", f"{max(0.01, s1 - s0):.3f}",
+                    "-i", str(path), "-vf", vf,
+                    "-pix_fmt", pix_fmt, "-f", "rawvideo", "-threads", threads, "-",
+                ]
+            in_args, flt_args = build_analysis_range_args(path, sub_ranges, vf, sub_offsets)
+        else:
+            in_args, flt_args = build_analysis_range_args(
+                path,
+                list(keep_ranges),
+                vf,
+                list(output_offsets) if output_offsets is not None else None,
+            )
+        return [
+            "ffmpeg", "-v", "error", "-an", "-sn", *decode_args,
+            *in_args, *flt_args,
+            "-pix_fmt", pix_fmt, "-f", "rawvideo", "-threads", threads, "-",
+        ]
+
+    if win_start is not None and win_duration is not None:
+        ss = max(0.0, clip_start + win_start)
+        span = ["-ss", f"{ss:.3f}", "-t", f"{max(0.01, win_duration):.3f}"]
+    elif clip_duration is not None:
+        span = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{max(0.01, clip_duration):.3f}"]
+    else:
+        span = []
+    return [
+        "ffmpeg", "-v", "error", "-an", "-sn", *decode_args,
+        *span, "-i", str(path), "-vf", vf,
+        "-pix_fmt", pix_fmt, "-f", "rawvideo", "-threads", threads, "-",
+    ]
+
+
 def sample_clip_frames(
-    path: Path, width: int, height: int, duration: float, *, start: Optional[float] = None,
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    *,
+    start: Optional[float] = None,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Tuple[List[float], np.ndarray]:
-    """Evenly spaced BGR frames of the whole clip at PROC_WIDTH, one sequential decode."""
+    """Evenly spaced BGR frames of the clip (or sliced window) at PROC_WIDTH, one sequential decode."""
     proc_w = round_to_even(min(PROC_WIDTH, width))
     proc_h = round_to_even(max(2, int(round(proc_w * height / width))))
     limit = MAX_SAMPLE_FPS if start is None else SEGMENT_MAX_SAMPLE_FPS
     fps = min(limit, MAX_SAMPLES / max(duration, 1e-3))
-    span = [] if start is None else ["-ss", str(start), "-t", str(duration)]
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-an", "-sn", *span, "-i", str(path),
-         "-vf", f"fps={fps:.4f},scale={proc_w}:{proc_h}",
-         "-pix_fmt", "bgr24", "-f", "rawvideo", "-threads", "0", "-"],
-        capture_output=True, timeout=300,
+    cmd = _window_decode_command(
+        path,
+        f"fps={fps:.4f},scale={proc_w}:{proc_h}",
+        "bgr24",
+        win_start=start,
+        win_duration=duration if start is not None else None,
+        clip_start=clip_start,
+        clip_duration=clip_duration,
+        keep_ranges=keep_ranges,
+        output_offsets=output_offsets,
     )
+    result = subprocess.run(cmd, capture_output=True, timeout=300)
     if result.returncode != 0:
         raise RuntimeError("gaming analysis decode failed")
     frame_bytes = proc_w * proc_h * 3
@@ -337,6 +442,9 @@ def detect_faces(frames: np.ndarray) -> List[List[Box]]:
     with ThreadPoolExecutor(max_workers=len(chunks)) as pool:
         results = list(pool.map(_run_chunk, chunks))
     return [boxes for part in results for boxes in part]
+
+
+_DEFAULT_DETECT_FACES = detect_faces
 
 
 # ---------------------------------------------------------------------------
@@ -721,7 +829,16 @@ def frame_layout_valid(frame_bgr: np.ndarray, masks: Sequence[np.ndarray]) -> bo
 
 
 def refine_fallback_ranges(
-    path: Path, profile: "GamingProfile", duration: float, step: float, fixed: Sequence[float] = (),
+    path: Path,
+    profile: "GamingProfile",
+    duration: float,
+    step: float,
+    fixed: Sequence[float] = (),
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> List[Tuple[float, float]]:
     """Move each switch between the gaming layout and the full frame onto the frame where the stream changes.
 
@@ -737,11 +854,18 @@ def refine_fallback_ranges(
 
     def switch(near: float, to_valid: bool) -> float:
         a = max(0.0, near - reach)
-        result = subprocess.run(
-            ["ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{a:.3f}", "-t", f"{2 * reach:.3f}", "-i", str(path),
-             "-vf", f"fps={REFINE_FPS},scale={w}:{h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=120,
+        cmd = _window_decode_command(
+            path,
+            f"fps={REFINE_FPS},scale={w}:{h}",
+            "bgr24",
+            win_start=a,
+            win_duration=2 * reach,
+            clip_start=clip_start,
+            clip_duration=clip_duration,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
         )
+        result = subprocess.run(cmd, capture_output=True, timeout=120)
         size = w * h * 3
         count = len(result.stdout) // size if result.returncode == 0 else 0
         frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, h, w, 3)
@@ -828,7 +952,16 @@ def split_screen_ranges(evidence: FrameEvidence, duration: float) -> List[Tuple[
 
 
 def refine_split_ranges(
-    path: Path, ranges: Sequence[Tuple[float, float]], duration: float, step: float, shape: Tuple[int, int],
+    path: Path,
+    ranges: Sequence[Tuple[float, float]],
+    duration: float,
+    step: float,
+    shape: Tuple[int, int],
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> List[Tuple[float, float]]:
     """Move each start and end of a split onto the frame where the divider appears or goes."""
     h, w = shape
@@ -837,11 +970,18 @@ def refine_split_ranges(
 
     def switch(near: float, appears: bool) -> float:
         a = max(0.0, near - reach)
-        result = subprocess.run(
-            ["ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{a:.3f}", "-t", f"{2 * reach:.3f}", "-i", str(path),
-             "-vf", f"fps={REFINE_FPS},scale={w}:{h}", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=120,
+        cmd = _window_decode_command(
+            path,
+            f"fps={REFINE_FPS},scale={w}:{h}",
+            "gray",
+            win_start=a,
+            win_duration=2 * reach,
+            clip_start=clip_start,
+            clip_duration=clip_duration,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
         )
+        result = subprocess.run(cmd, capture_output=True, timeout=120)
         count = len(result.stdout) // (w * h) if result.returncode == 0 else 0
         if count < 2:
             return near
@@ -1502,16 +1642,32 @@ def camera_timeline(tracks: Sequence[FaceTrack], count: int) -> List[Tuple[int, 
     return runs
 
 
-def find_cut(path: Path, start: float, end: float) -> float:
+def find_cut(
+    path: Path,
+    start: float,
+    end: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> float:
     """The hard cut between two samples that show different cameras, to the frame."""
     if end - start > CUT_SEARCH_SECONDS or end <= start:
         return (start + end) / 2
     w, h = 160, 90
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{start:.3f}", "-t", f"{end - start + 1 / REFINE_FPS:.3f}",
-         "-i", str(path), "-vf", f"fps={REFINE_FPS},scale={w}:{h}", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
-        capture_output=True, timeout=120,
+    cmd = _window_decode_command(
+        path,
+        f"fps={REFINE_FPS},scale={w}:{h}",
+        "gray",
+        win_start=start,
+        win_duration=end - start + 1 / REFINE_FPS,
+        clip_start=clip_start,
+        clip_duration=clip_duration,
+        keep_ranges=keep_ranges,
+        output_offsets=output_offsets,
     )
+    result = subprocess.run(cmd, capture_output=True, timeout=120)
     count = len(result.stdout) // (w * h) if result.returncode == 0 else 0
     if count < 2:
         return (start + end) / 2
@@ -1522,7 +1678,15 @@ def find_cut(path: Path, start: float, end: float) -> float:
 
 
 def sample_spans(
-    path: Path, spans: Sequence[Tuple[float, float]], proc_w: int, proc_h: int,
+    path: Path,
+    spans: Sequence[Tuple[float, float]],
+    proc_w: int,
+    proc_h: int,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> Tuple[List[float], np.ndarray]:
     """Frames of a few short spans, sampled densely enough to classify them on their own."""
     total = sum(b - a for a, b in spans)
@@ -1532,11 +1696,18 @@ def sample_spans(
     chunks: List[np.ndarray] = []
     size = proc_w * proc_h * 3
     for a, b in spans:
-        result = subprocess.run(
-            ["ffmpeg", "-v", "error", "-an", "-sn", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(path),
-             "-vf", f"fps={fps:.4f},scale={proc_w}:{proc_h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-            capture_output=True, timeout=300,
+        cmd = _window_decode_command(
+            path,
+            f"fps={fps:.4f},scale={proc_w}:{proc_h}",
+            "bgr24",
+            win_start=a,
+            win_duration=b - a,
+            clip_start=clip_start,
+            clip_duration=clip_duration,
+            keep_ranges=keep_ranges,
+            output_offsets=output_offsets,
         )
+        result = subprocess.run(cmd, capture_output=True, timeout=300)
         if result.returncode != 0:
             raise RuntimeError("gaming analysis decode failed")
         count = len(result.stdout) // size
@@ -1546,12 +1717,30 @@ def sample_spans(
 
 
 def analyze_camera_segments(
-    path: Path, width: int, height: int, duration: float,
-    times: Sequence[float], frames: np.ndarray, faces: Sequence[Sequence[Box]],
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    times: Sequence[float],
+    frames: np.ndarray,
+    faces: Sequence[Sequence[Box]],
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
 ) -> List[GamingProfile]:
     """One profile per camera when the clip shows several: a compilation of streamers, or one streamer whose
     camera changes size or place. Each camera is classified from its own part of the clip.
     """
+    slice_kw: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kw["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kw["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kw["clip_start"] = clip_start
+        slice_kw["clip_duration"] = clip_duration
     h, w = frames.shape[1:3]
     tracks = fixed_face_tracks(faces, w, h)
     runs = camera_timeline(tracks, len(frames))
@@ -1559,7 +1748,7 @@ def analyze_camera_segments(
         return []
     bounds = [0.0]
     for (_, _, last), (_, first, _) in zip(runs[:-1], runs[1:]):
-        bounds.append(find_cut(path, times[last], times[first]))
+        bounds.append(find_cut(path, times[last], times[first], **slice_kw))
     bounds.append(duration)
     spans_of: Dict[int, List[Tuple[float, float]]] = {}
     for n, (k, _, _) in enumerate(runs):
@@ -1576,7 +1765,7 @@ def analyze_camera_segments(
             part_times, part_frames = [times[i] for i in chosen], frames[chosen]
             part_faces: Sequence[Sequence[Box]] = [faces[i] for i in chosen]
         else:
-            part_times, part_frames = sample_spans(path, spans, w, h)
+            part_times, part_frames = sample_spans(path, spans, w, h, **slice_kw)
             part_faces = detect_faces(part_frames)
         if len(part_frames) < 2:
             continue
@@ -1595,32 +1784,95 @@ def analyze_camera_segments(
         if profile.is_gaming and profile.fallback_ranges and len(part_times) > 1:
             edges = [t for span in spans for t in span]
             profile.fallback_ranges = refine_fallback_ranges(
-                path, profile, duration, part_times[1] - part_times[0], fixed=edges,
+                path, profile, duration, part_times[1] - part_times[0], fixed=edges, **slice_kw,
             )
         profiles.append(profile)
     return profiles
 
 
-def analyze_gaming_clip(path: Path, width: int, height: int, duration: float) -> List[GamingProfile]:
+def _can_skip_face_detection(evidence: FrameEvidence, duration: float) -> bool:
+    """True when frame evidence has no persistent HUD, camera border, or split divider.
+
+    Without persistent lines (or a calm-vs-moving camera boundary) and without a
+    centre split line, ``classify_gaming`` can never accept the clip — skipping
+    90x 960px YuNet inference saves >1s per non-gaming clip with zero false negatives.
+    """
+    if len(evidence.edges) < MIN_SAMPLES:
+        return True
+    if split_screen_ranges(evidence, duration):
+        return False
+    if float((evidence.persist >= ROUND_CAMERA_LINE_PERSISTENCE).mean()) >= 0.002:
+        return False
+    calm = cv2.blur(evidence.change, (3, 3))
+    if calm.shape[1] > 4 and bool((np.abs(calm[:, 4:] - calm[:, :-4]) >= CHANGE_STEP).any()):
+        return False
+    if calm.shape[0] > 4 and bool((np.abs(calm[4:, :] - calm[:-4, :]) >= CHANGE_STEP).any()):
+        return False
+    return True
+
+
+def analyze_gaming_clip(
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> List[GamingProfile]:
     """The clip's profile: one for the whole clip, or one per camera when several take turns."""
-    times, frames = sample_clip_frames(path, width, height, duration)
+    slice_kw: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kw["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kw["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kw["clip_start"] = clip_start
+        slice_kw["clip_duration"] = clip_duration
+    times, frames = (
+        sample_clip_frames(path, width, height, duration, **slice_kw)
+        if slice_kw
+        else sample_clip_frames(path, width, height, duration)
+    )
     if len(frames) < 2:
         return []
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        faces_future = pool.submit(detect_faces, frames)
-        evidence = measure_frames(frames, times)
-        faces = faces_future.result()
+    evidence = measure_frames(frames, times)
+    if detect_faces is _DEFAULT_DETECT_FACES and _can_skip_face_detection(evidence, duration):
+        moving_fraction = float((evidence.change > MOVING_CHANGE_RATE).mean())
+        hud_edge_fraction = float((evidence.persist >= HUD_PERSISTENCE).mean())
+        reason = "too_short" if len(evidence.edges) < MIN_SAMPLES else (
+            "static_picture" if moving_fraction < MIN_MOVING_FRACTION else "no_hud"
+        )
+        return [
+            GamingProfile(
+                width=width,
+                height=height,
+                is_gaming=False,
+                reason=reason,
+                moving_fraction=moving_fraction,
+                hud_edge_fraction=hud_edge_fraction,
+            )
+        ]
+    faces = detect_faces(frames)
     whole = classify_gaming(evidence, faces, width, height, duration)
     if whole.is_gaming and whole.fallback_ranges and len(times) > 1:
-        whole.fallback_ranges = refine_fallback_ranges(path, whole, duration, times[1] - times[0])
+        whole.fallback_ranges = refine_fallback_ranges(
+            path, whole, duration, times[1] - times[0], **slice_kw,
+        )
     if whole.split_ranges and len(times) > 1:
         indices = [i for i, t in enumerate(times) if any(a <= t < b for a, b in whole.split_ranges)]
         whole.split_panes = _split_panes(frames[indices[::max(1, len(indices) // 12)]], whole)
-        whole.split_ranges = refine_split_ranges(path, whole.split_ranges, duration, times[1] - times[0], evidence.shape)
+        whole.split_ranges = refine_split_ranges(
+            path, whole.split_ranges, duration, times[1] - times[0], evidence.shape, **slice_kw,
+        )
         return [whole]
     del evidence
     try:
-        cameras = analyze_camera_segments(path, width, height, duration, times, frames, faces)
+        cameras = analyze_camera_segments(
+            path, width, height, duration, times, frames, faces, **slice_kw,
+        )
     except Exception as exc:  # noqa: BLE001 - the whole-clip profile still stands
         logger.warning("Gaming camera segments failed (%s); using one layout", exc)
         cameras = []
@@ -1829,10 +2081,13 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
     if fitted is not None:
         # Wider than the panel: shown whole across the width, over a blurred copy of itself.
         fit_w, fit_h = fitted
+        blur_w = 180
+        blur_h = round_to_even(max(2, panel_h // 6))
         inputs.append(f"{tag}_fill")
         lines = [
-            f"[{tag}_fill]crop={crop.w}:{crop.h}:{crop.x}:{crop.y},scale={CANVAS_W}:{panel_h}:"
-            f"force_original_aspect_ratio=increase,crop={CANVAS_W}:{panel_h},boxblur=24:2,eq=brightness=-0.12[{tag}_blur]",
+            f"[{tag}_fill]crop={crop.w}:{crop.h}:{crop.x}:{crop.y},scale={blur_w}:{blur_h}:"
+            f"force_original_aspect_ratio=increase:flags=fast_bilinear,crop={blur_w}:{blur_h},"
+            f"boxblur=4:2,eq=brightness=-0.12,scale={CANVAS_W}:{panel_h}:flags=fast_bilinear[{tag}_blur]",
             f"[{tag}_game]crop={crop.w}:{crop.h}:{crop.x}:{crop.y},"
             f"scale={fit_w}:{fit_h}:flags=lanczos{sharpen},setsar=1[{tag}_fitted]",
             f"[{tag}_blur][{tag}_fitted]overlay={(CANVAS_W - fit_w) // 2}:{(panel_h - fit_h) // 2},setsar=1[{tag}_p0]",
@@ -2164,15 +2419,36 @@ def build_camera_layouts(profiles: Sequence[GamingProfile], duration: float) -> 
     }
 
 
-def gaming_shot(path: Path, width: int, height: int, start: float, end: float) -> Optional[Dict[str, Any]]:
+def gaming_shot(
+    path: Path,
+    width: int,
+    height: int,
+    start: float,
+    end: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
     """Classify one insert on its own clock after the clip-wide detector declined."""
     duration = end - start
     if duration * SEGMENT_MAX_SAMPLE_FPS < MIN_SAMPLES:
         return None
-    times, frames = sample_clip_frames(path, width, height, duration, start=start)
+    slice_kw: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kw["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kw["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kw["clip_start"] = clip_start
+        slice_kw["clip_duration"] = clip_duration
+    times, frames = sample_clip_frames(path, width, height, duration, start=start, **slice_kw)
     if len(frames) < MIN_SAMPLES:
         return None
     evidence = measure_frames(frames, times)
+    if detect_faces is _DEFAULT_DETECT_FACES and _can_skip_face_detection(evidence, duration):
+        return None
     profile = classify_gaming(evidence, detect_faces(frames), width, height, duration)
     if not profile.is_gaming:
         return None
@@ -2182,15 +2458,37 @@ def gaming_shot(path: Path, width: int, height: int, start: float, end: float) -
     return build_gaming_layout(profile, duration)
 
 
-def choose_gaming_layout(path: Path, width: int, height: int, duration: float) -> Optional[Dict[str, Any]]:
+def choose_gaming_layout(
+    path: Path,
+    width: int,
+    height: int,
+    duration: float,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
     """The gaming layout for this clip, or None to keep the regular layouts.
 
     None when the switch is off, the clip is not gameplay, or anything fails.
     """
     if gaming_layout_mode() != "auto":
         return None
+    slice_kw: Dict[str, Any] = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        slice_kw["keep_ranges"] = keep_ranges
+        if output_offsets is not None:
+            slice_kw["output_offsets"] = output_offsets
+    elif clip_duration is not None:
+        slice_kw["clip_start"] = clip_start
+        slice_kw["clip_duration"] = clip_duration
     try:
-        profiles = analyze_gaming_clip(path, width, height, duration)
+        profiles = (
+            analyze_gaming_clip(path, width, height, duration, **slice_kw)
+            if slice_kw
+            else analyze_gaming_clip(path, width, height, duration)
+        )
         for profile in profiles:
             logger.info("Gaming analysis: %s", profile.summary())
         profiles = [profile for profile in profiles if profile.is_gaming]

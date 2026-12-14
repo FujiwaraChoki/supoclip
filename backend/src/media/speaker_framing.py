@@ -322,6 +322,98 @@ def analyze_speaker_clip(
     }
 
 
+_DEFAULT_ANALYZE_SPEAKER_CLIP = analyze_speaker_clip
+
+
+def analyze_speaker_motion(
+    input_path: Path,
+    width: int,
+    height: int,
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+    output_offsets: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fast greyscale-only 10fps motion grid decode (no face detection) when faces are already known."""
+    from .ffmpeg import build_analysis_range_args, resolve_ffmpeg_threads
+    from .frame_pack import fast_decode_input_args
+
+    if width <= 0 or height <= 0:
+        return None
+    proc_w = round_to_even(min(SPEAKER_PROC_WIDTH, width))
+    proc_h = round_to_even(max(2, int(round(proc_w * height / width))))
+    frame_bytes = proc_w * proc_h
+    scale = width / float(proc_w)
+    grid_h, grid_w = max(1, proc_h // SPEAKER_MOTION_CELL), max(1, proc_w // SPEAKER_MOTION_CELL)
+
+    vf_base = f"fps={SPEAKER_ANALYSIS_FPS:.3f},scale={proc_w}:{proc_h}:flags=fast_bilinear,format=gray"
+    decode_args = fast_decode_input_args(duration_hint=clip_duration)
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(
+            input_path,
+            list(keep_ranges),
+            vf_base,
+            list(output_offsets) if output_offsets is not None else None,
+        )
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn",
+            *decode_args,
+            *in_args,
+            *flt_args,
+            "-pix_fmt", "gray", "-f", "rawvideo",
+            "-threads", str(resolve_ffmpeg_threads()), "-",
+        ]
+    else:
+        seek_args: List[str] = []
+        if clip_duration is not None:
+            seek_args = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"]
+        command = [
+            "ffmpeg", "-v", "error", "-an", "-sn",
+            *decode_args,
+            *seek_args,
+            "-i", str(input_path),
+            "-vf", vf_base,
+            "-pix_fmt", "gray", "-f", "rawvideo",
+            "-threads", str(resolve_ffmpeg_threads()), "-",
+        ]
+    try:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except Exception as exc:
+        logger.warning("Speaker motion decode failed (%s)", exc)
+        return None
+
+    motion: List[np.ndarray] = []
+    prev_gray = None
+    try:
+        while True:
+            raw = proc.stdout.read(frame_bytes)
+            if not raw or len(raw) < frame_bytes:
+                break
+            gray = np.frombuffer(raw, dtype=np.uint8).reshape(proc_h, proc_w).astype(np.int16)
+            if prev_gray is None:
+                cells = np.zeros((grid_h, grid_w), dtype=np.float32)
+            else:
+                delta = np.abs(gray - prev_gray)[: grid_h * SPEAKER_MOTION_CELL, : grid_w * SPEAKER_MOTION_CELL]
+                cells = delta.reshape(grid_h, SPEAKER_MOTION_CELL, grid_w, SPEAKER_MOTION_CELL).mean(axis=(1, 3)).astype(np.float32)
+            motion.append(cells)
+            prev_gray = gray
+    finally:
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
+        proc.wait()
+
+    if not motion:
+        return None
+    return {
+        "motion": np.stack(motion),
+        "motion_fps": SPEAKER_ANALYSIS_FPS,
+        "motion_cell": SPEAKER_MOTION_CELL * scale,
+    }
+
+
 def split_shots(scene_cuts: Sequence[float], duration: float) -> List[Tuple[float, float]]:
     bounds = [0.0, *sorted(c for c in scene_cuts if 0.0 < c < duration), duration]
     return [(a, b) for a, b in zip(bounds, bounds[1:]) if b > a]
@@ -954,10 +1046,15 @@ def build_speaker_filter_plan(
     clip_duration: Optional[float] = None,
     keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
     output_offsets: Optional[Sequence[float]] = None,
+    face_samples: Optional[Sequence[Tuple[float, List[Tuple[float, float, float, float]]]]] = None,
+    scene_cuts: Optional[Sequence[float]] = None,
 ) -> Optional[Tuple[str, str]]:
     """Return (filter, vf/complex), or None to use the default face layout.
 
     The optional report exposes the validated time ranges for reuse in mixed clips.
+    When ``face_samples`` and ``scene_cuts`` from the primary analysis are provided,
+    non-wide clips exit immediately without decoding, and wide shots decode only
+    greyscale motion instead of rerunning YuNet.
     """
     labelled = {str(w["speaker"]) for w in words if w.get("speaker") is not None}
     if (len(turns) < 2 and len(labelled) < 2) or crop_w >= width or duration <= 0:
@@ -970,19 +1067,40 @@ def build_speaker_filter_plan(
     elif clip_duration is not None:
         analyze_kwargs["clip_start"] = clip_start
         analyze_kwargs["clip_duration"] = clip_duration
-    analysis = analyze_speaker_clip(input_path, width, height, **analyze_kwargs)
-    if not analysis:
-        return None
-    face_samples = analysis["face_samples"]
-    scene_cuts = analysis["scene_cuts"]
-    shots = split_shots(scene_cuts, duration)
+    if (
+        face_samples is not None
+        and scene_cuts is not None
+        and analyze_speaker_clip is _DEFAULT_ANALYZE_SPEAKER_CLIP
+    ):
+        shots = split_shots(scene_cuts, duration)
+        wide_shots = find_wide_shots(face_samples, shots, crop_w)
+        if not wide_shots:
+            return None
+        clusters = cluster_face_positions(face_samples, wide_shots, crop_w)
+        if len(clusters) < 2:
+            return None
+        motion_only = analyze_speaker_motion(input_path, width, height, **analyze_kwargs)
+        if not motion_only:
+            return None
+        analysis = {
+            **motion_only,
+            "face_samples": list(face_samples),
+            "scene_cuts": list(scene_cuts),
+        }
+    else:
+        analysis = analyze_speaker_clip(input_path, width, height, **analyze_kwargs)
+        if not analysis:
+            return None
+        face_samples = analysis["face_samples"]
+        scene_cuts = analysis["scene_cuts"]
+        shots = split_shots(scene_cuts, duration)
 
-    wide_shots = find_wide_shots(face_samples, shots, crop_w)
-    if not wide_shots:
-        return None
-    clusters = cluster_face_positions(face_samples, wide_shots, crop_w)
-    if len(clusters) < 2:
-        return None
+        wide_shots = find_wide_shots(face_samples, shots, crop_w)
+        if not wide_shots:
+            return None
+        clusters = cluster_face_positions(face_samples, wide_shots, crop_w)
+        if len(clusters) < 2:
+            return None
     # Clusters are pooled across wide shots; a shot from another angle (or
     # after the guests move) may not have faces where the clusters say. Only
     # shots that actually show faces at two or more cluster positions count.
@@ -1115,3 +1233,6 @@ def build_speaker_filter_plan(
             rows.append(row)
         report.update(foregrounds=rows, mapped_ranges=wide_shots + overlaps)
     return result
+
+
+_DEFAULT_BUILD_SPEAKER_FILTER_PLAN = build_speaker_filter_plan

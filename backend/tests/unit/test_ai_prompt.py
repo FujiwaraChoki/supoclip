@@ -42,7 +42,7 @@ def test_system_prompt_enforces_grounding_rules():
     )
     assert "bare agreement" in transcript_analysis_system_prompt
     assert "Return valid JSON only" in transcript_analysis_system_prompt
-    assert "Do not use \"segment\" as an output field. Use \"text\"." in (
+    assert "Do not echo verbatim transcript text" in (
         transcript_analysis_system_prompt
     )
 

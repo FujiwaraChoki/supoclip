@@ -17,7 +17,7 @@ def test_kenburns_fragment_sharpens_after_zoompan():
 
     assert fragment is not None
     assert fragment.endswith(f",{UPSCALE_SHARPEN_FILTER},setsar=1")
-    assert fragment.index("zoompan") < fragment.index(UPSCALE_SHARPEN_FILTER)
+    assert fragment.index("eval=frame") < fragment.index(UPSCALE_SHARPEN_FILTER)
 
 
 def test_static_vertical_crop_sharpens_after_upscale():

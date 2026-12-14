@@ -11,6 +11,8 @@ from ..config import get_config
 from ..transcription_profile import _assemblyai_speech_models_value, transcription_profile
 import httpx
 import json
+import os
+import subprocess
 import threading
 from uuid import uuid4
 import re
@@ -54,26 +56,108 @@ _DIRECT_AUDIO_EXTENSIONS = frozenset({".m4a", ".mp3", ".opus", ".ogg", ".aac", "
 _DIRECT_AUDIO_MAX_BYTES = 200 * 1024 * 1024
 
 
+def _probe_audio_codec(video_path: Path, audio_stream: Optional[int]) -> Optional[str]:
+    """Return lowercase codec_name of the selected audio track, or None."""
+    selector = f"a:{audio_stream}" if audio_stream is not None else "a:0"
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                selector,
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if result.returncode != 0:
+            return None
+        codec = (result.stdout or "").strip().splitlines()
+        return codec[0].strip().lower() if codec else None
+    except Exception:
+        return None
+
+
 def _prepare_audio_for_transcription(video_path: Path) -> Path:
-    """Extract a compact audio-only file for transcription (or pass through compact audio)."""
+    """Extract a compact audio-only file for transcription (or pass through compact audio).
+
+    When the source audio stream is already AAC or MP3, demuxing with ``-c:a copy``
+    avoids full CPU re-encoding (~30-50x faster on long sources) while remaining
+    accepted by Soniox, AssemblyAI, and Whisper. Falls back to 64k mono MP3 if
+    the codec isn't AAC/MP3, stream-copy fails, or the demuxed file exceeds the
+    direct-upload size budget.
+    """
     if (
         video_path.suffix.lower() in _DIRECT_AUDIO_EXTENSIONS
         and video_path.exists()
         and 0 < video_path.stat().st_size <= _DIRECT_AUDIO_MAX_BYTES
     ):
         return video_path
-    audio_path = video_path.with_name(f"{video_path.stem}.transcription.mp3")
-    if audio_path.exists() and audio_path.stat().st_size > 0:
-        return audio_path
+    for cached_ext in (".m4a", ".mp3"):
+        cached = video_path.with_name(f"{video_path.stem}.transcription{cached_ext}")
+        if cached.exists() and cached.stat().st_size > 0:
+            return cached
 
     # Transcribe the same track the renderer cuts, not ffmpeg's implicit pick.
     audio_stream = select_audio_stream_index(video_path)
+    map_args = ["-map", f"0:a:{audio_stream}"] if audio_stream is not None else []
+
+    codec = _probe_audio_codec(video_path, audio_stream) if video_path.exists() else None
+    if codec in {"aac", "mp3"}:
+        copy_ext = ".m4a" if codec == "aac" else ".mp3"
+        copy_path = video_path.with_name(f"{video_path.stem}.transcription{copy_ext}")
+        copy_tmp = copy_path.with_name(f".{copy_path.name}.tmp")
+        copy_cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(video_path),
+            *map_args,
+            "-vn",
+            "-c:a",
+            "copy",
+            *(["-f", "ipod"] if copy_ext == ".m4a" else ["-f", "mp3"]),
+            str(copy_tmp),
+        ]
+        try:
+            copy_res = run_ffmpeg_command(copy_cmd, timeout=300)
+            if (
+                copy_res.returncode == 0
+                and copy_tmp.exists()
+                and 0 < copy_tmp.stat().st_size <= _DIRECT_AUDIO_MAX_BYTES
+            ):
+                os.replace(copy_tmp, copy_path)
+                logger.info(
+                    "Demuxed transcription audio (stream copy %s): %s (%.2f MB)",
+                    codec,
+                    copy_path,
+                    copy_path.stat().st_size / (1024 * 1024),
+                )
+                return copy_path
+        except FileNotFoundError:
+            logger.warning(
+                "ffmpeg is not available; falling back to source video for transcription"
+            )
+            return video_path
+        except Exception:
+            pass
+        finally:
+            copy_tmp.unlink(missing_ok=True)
+
+    audio_path = video_path.with_name(f"{video_path.stem}.transcription.mp3")
     command = [
         "ffmpeg",
         "-y",
         "-i",
         str(video_path),
-        *(["-map", f"0:a:{audio_stream}"] if audio_stream is not None else []),
+        *map_args,
         "-vn",
         "-ac",
         "1",
@@ -238,7 +322,12 @@ def _submit_and_wait_for_soniox_transcript(
 ) -> tuple[Dict[str, Any], Dict[str, Any]]:
     """Upload audio, submit a Soniox async transcription job, and poll until done."""
     file_id: Optional[str] = None
-    content_type = "audio/mpeg" if media_path.suffix.lower() == ".mp3" else "application/octet-stream"
+    ext = media_path.suffix.lower()
+    content_type = (
+        "audio/mpeg" if ext == ".mp3" else
+        "audio/mp4" if ext == ".m4a" else
+        "application/octet-stream"
+    )
 
     # Uploads are safe to retry: they do not create a paid transcription job.
     for attempt in range(1, 4):

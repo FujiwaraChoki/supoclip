@@ -147,8 +147,8 @@ def _blur_base(splits: int, *labels: str) -> str:
     sources = "".join(labels)
     return (
         f"[0:v]split={splits}{sources};"
-        "[bgsrc]scale=540:960:force_original_aspect_ratio=increase,crop=540:960,"
-        "gblur=sigma=18:steps=2,scale=1080:1920:flags=bilinear,setsar=1[bg];"
+        "[bgsrc]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,"
+        "gblur=sigma=6:steps=2,scale=1080:1920:flags=bilinear,setsar=1[bg];"
     )
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import logging
 import time
 from collections import OrderedDict
@@ -48,17 +49,19 @@ def model_name(*, structural: bool) -> str:
     cfg = get_config()
     if structural:
         return getattr(cfg, "rerank_llm", None) or cfg.llm
-    return cfg.llm
+    return getattr(cfg, "fast_llm", None) or cfg.llm
 
 
 def build_agent(output_type: type[T], system_prompt: str, *, structural: bool) -> Agent:
     """An agent for one planner pass, cached by schema, prompt, model and keys."""
     cfg = get_config()
     name = model_name(structural=structural)
+    reasoning = None if structural else getattr(cfg, "openrouter_fast_reasoning", None)
     signature = (
         output_type.__name__,
         hashlib.sha256(system_prompt.encode("utf-8")).hexdigest(),
         name,
+        reasoning,
         cfg.openai_api_key,
         cfg.openrouter_api_key,
         cfg.openrouter_fallback_model,
@@ -76,8 +79,13 @@ def build_agent(output_type: type[T], system_prompt: str, *, structural: bool) -
     if config_error:
         raise RuntimeError(config_error)
     native = ai._uses_native_output(name)
+    model_kwargs = (
+        {"reasoning_effort": reasoning}
+        if reasoning is not None and "reasoning_effort" in inspect.signature(ai._build_transcript_model).parameters
+        else {}
+    )
     agent = Agent(
-        model=ai._build_transcript_model(cfg, name),
+        model=ai._build_transcript_model(cfg, name, **model_kwargs),
         output_type=NativeOutput(output_type, strict=True) if native else output_type,
         system_prompt=system_prompt,
         retries={"output": 2},

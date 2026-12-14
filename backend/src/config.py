@@ -32,6 +32,12 @@ class Config:
             os.getenv("TRANSCRIPTION_LANGUAGE")
         )
         self.llm = self._get_runtime_setting("LLM") or self._infer_default_llm()
+        # Optional faster model for bulk extraction / B-roll passes (None falls back to self.llm).
+        self.fast_llm = self._get_optional_env("FAST_LLM")
+        # OpenRouter reasoning effort for bulk extraction passes ("none" skips CoT overhead).
+        self.openrouter_fast_reasoning = (
+            os.getenv("OPENROUTER_FAST_REASONING", "none").strip().lower() or "none"
+        )
         # Optional separate model for the cross-window candidate rerank pass.
         self.rerank_llm = self._get_optional_env("RERANK_LLM") or self.llm
         self.assembly_ai_api_key = self._get_runtime_setting("ASSEMBLY_AI_API_KEY")

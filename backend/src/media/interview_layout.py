@@ -953,6 +953,35 @@ def _hold_pair(pieces: List[Segment], width: int, height: int = 0, gone: Any = N
     return merged
 
 
+def _pair_needs_dense_sampling(
+    segment: Segment,
+    sub: Sequence[FaceFrame],
+    width: int,
+    height: int,
+    ev: Sequence[Any],
+) -> bool:
+    """Skip expensive 10fps YuNet re-sampling on rock-steady tripod two-shots."""
+    if len(sub) < 4 or len(segment.people) != 2:
+        return True
+    # Any camera motion or sharp picture change needs dense sampling to place exits accurately.
+    if ev:
+        cam_motion = float(np.median([getattr(e, "camera_motion", 0.0) for e in ev]))
+        if cam_motion >= COVER_MIN_CAMERA_MOTION:
+            return True
+    total = len(sub)
+    for idx, track in enumerate(segment.tracks[:2]):
+        if len(track) < total * 0.85:
+            return True
+        xs = [_centre(b)[0] for b in track.values()]
+        if xs and float(np.std(xs)) > width * 0.03:
+            return True
+    # Check that faces never appear close enough to risk double-panel overlap.
+    left_cx, right_cx = sorted(_centre(b)[0] for b in segment.people[:2])
+    if right_cx - left_cx < width * 0.28:
+        return True
+    return False
+
+
 def _segments(
     duration: float,
     scene_cuts: Sequence[float],
@@ -1062,7 +1091,9 @@ def _segments(
                 if sub:
                     classified = _classify(
                         segment, sub, width, height, crop_w, evidence(sub), facing=facing, content=content)
-                    if classified.kind == "pair":
+                    if classified.kind == "pair" and _pair_needs_dense_sampling(
+                        classified, sub, width, height, evidence(sub)
+                    ):
                         fine = [
                             (t, faces) for t, faces in (dense(c, d) if dense else ())
                             if not any(abs(t - cut) < CUT_GUARD_SECONDS for cut in cuts)
@@ -1430,10 +1461,11 @@ def _readable_crop(segment: Segment, width: int, height: int):
 def _fit_chain(label: str, blur_sigma: int = 14) -> str:
     from .reframing import FIT_CHAIN
 
+    bg_sigma = max(1, int(round(blur_sigma / 3.0)))
     return (
         f"split=2[{label}g][{label}f];"
-        f"[{label}g]scale=540:960:force_original_aspect_ratio=increase,crop=540:960,"
-        f"gblur=sigma={blur_sigma}:steps=2,scale={OUT_W}:{OUT_H}:flags=bilinear,setsar=1[{label}bg];"
+        f"[{label}g]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,"
+        f"gblur=sigma={bg_sigma}:steps=2,scale={OUT_W}:{OUT_H}:flags=bilinear,setsar=1[{label}bg];"
         f"[{label}f]{FIT_CHAIN}[{label}fg];"
         f"[{label}bg][{label}fg]overlay=(W-w)/2:(H-h)/2"
     )

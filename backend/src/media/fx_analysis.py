@@ -102,7 +102,7 @@ def analysis_graph(head: str, head_label: str, width: int, height: int) -> str:
     finish = f"scale={width}:{height}:flags=bilinear,setsar=1,format=bgr24{_OUT_LABEL}"
     refs = _INPUT_REF.findall(head)
     stripped = head.lstrip()
-    if "zoompan" in head or (not refs and stripped.startswith("[")):
+    if "zoompan" in head or "eval=frame" in head or (not refs and stripped.startswith("[")):
         return f"{head};{head_label}{rate},{finish}"
     if not refs:
         # A leading unlabelled chain reads input 0: give it the sampled stream.

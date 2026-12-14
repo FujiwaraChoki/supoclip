@@ -46,13 +46,13 @@ def static_closeup(monkeypatch):
 
 def test_narrow_source_default_keeps_ken_burns_and_its_keys(narrow, tmp_path):
     described = reframing.describe_vertical_layout(tmp_path / "in.mp4", 1080, 1920)
-    assert "zoompan" in described["video_filter"]
+    assert "eval=frame" in described["video_filter"]
     assert set(described) == {"kind", "video_filter", "mode", "caption_y"}
 
 
 def test_narrow_source_without_ken_burns_reports_eligibility(narrow, tmp_path):
     described = reframing.describe_vertical_layout(tmp_path / "in.mp4", 1080, 1920, allow_kenburns=False)
-    assert "zoompan" not in described["video_filter"]
+    assert "eval=frame" not in described["video_filter"] and "zoompan" not in described["video_filter"]
     assert described["video_filter"] == f"crop=1080:1920:0:0,{VERTICAL_SCALE_CHAIN}"
     assert described["kenburns_eligible"] is True
     narrow["duration"] = KENBURNS_MIN_SECONDS - 0.5
@@ -65,8 +65,8 @@ def test_narrow_source_without_ken_burns_reports_eligibility(narrow, tmp_path):
 def test_static_closeup_without_ken_burns(static_closeup, tmp_path):
     legacy = reframing.describe_vertical_layout(tmp_path / "in.mp4", 1920, 1080)
     fx = reframing.describe_vertical_layout(tmp_path / "in.mp4", 1920, 1080, allow_kenburns=False)
-    assert "zoompan" in legacy["video_filter"] and "kenburns_eligible" not in legacy
-    assert "zoompan" not in fx["video_filter"]
+    assert "eval=frame" in legacy["video_filter"] and "kenburns_eligible" not in legacy
+    assert "eval=frame" not in fx["video_filter"] and "zoompan" not in fx["video_filter"]
     assert fx["video_filter"].startswith("crop=") and fx["video_filter"].endswith(f":0,{VERTICAL_SCALE_CHAIN}")
     assert legacy["video_filter"].split(",")[0] == fx["video_filter"].split(",")[0]
     assert fx["kenburns_eligible"] is True
@@ -82,7 +82,7 @@ def test_build_vertical_filter_plan_reports_eligibility_only_when_asked(narrow, 
         tmp_path / "in.mp4", 1080, 1920, report=report, allow_kenburns=False
     )
     assert report == {"kind": "crop", "kenburns_eligible": True}
-    assert "zoompan" not in video_filter and mode == "vf"
+    assert "eval=frame" not in video_filter and "zoompan" not in video_filter and mode == "vf"
 
 
 def test_non_ken_burns_layouts_are_not_eligible(monkeypatch, tmp_path):

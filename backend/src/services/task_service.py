@@ -1013,15 +1013,21 @@ class TaskService(ClipEditingMixin):
                     # A single encoder can now overlap the upload safely.
                     if len(pending_segments) > 1:
                         _fill_render_window()
-                    # Take the email still now: once saved, the clip may move to S3/R2.
+                    # Take the email still now (once saved, the clip may move to S3/R2),
+                    # skipping extraction when we already have MAX_CLIP_PREVIEWS higher-ranked clips.
                     if wants_previews is None:
                         async with session_lock:
                             wants_previews = await self._completion_email_wanted(task_id)
+                    clip_score = clip_info.get("virality_score") or 0
+                    need_preview = bool(wants_previews) and (
+                        len(clip_previews) < MAX_CLIP_PREVIEWS
+                        or clip_score > min(item[0] for item in clip_previews)
+                    )
                     preview = (
                         await run_in_thread(
                             clip_preview, Path(clip_info["path"]), clip_info.get("hook_title")
                         )
-                        if wants_previews
+                        if need_preview
                         else None
                     )
                     if time_map:

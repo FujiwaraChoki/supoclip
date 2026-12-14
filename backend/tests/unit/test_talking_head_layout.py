@@ -133,7 +133,7 @@ def test_one_context_cut_on_a_static_closeup_still_uses_ken_burns(tmp_path):
     with duration, analyzed:
         video_filter, mode, _caption_y = build_vertical_filter_plan(tmp_path / "clip.mp4", 1920, 1080)
     assert mode == "vf"
-    assert "zoompan" in video_filter
+    assert "eval=frame" in video_filter
 
 
 def test_more_than_four_cuts_skip_the_stack():

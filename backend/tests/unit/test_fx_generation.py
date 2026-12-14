@@ -193,7 +193,7 @@ async def test_generation_end_to_end_with_a_fake_beat_model(sources, beat_model,
     payload = json.loads(clip_source_map_path(Path(info["path"])).read_text())
     assert {"edit_style", "edit_beats", "edit_fx", "edit_fx_warp", "fx_level", "vertical_layout"} <= set(payload)
     assert payload["fx_level"] == "full" and payload["edit_style"] == {"intensity": "max"}
-    assert "zoompan" not in payload["vertical_layout"]["video_filter"]       # never Ken Burns on the FX path
+    assert "eval=frame" not in payload["vertical_layout"]["video_filter"]       # never Ken Burns on the FX path
     sidecar = load_clip_edit_fx(Path(info["path"]))
     plan = FxPlan.model_validate(sidecar["plan"])
     assert plan.seed == fx_chain_seed("task-e2e", 0)
@@ -235,7 +235,7 @@ async def test_style_only_vertical_render_gets_baseline_pushes_not_ken_burns(sou
     assert pushes and all(c.kind == "zoom" and c.mode == "push" for c in pushes)
     assert not [c for c in plan.cues if c.kind in ("sfx", "bleep")]          # marker_circle has no intrinsic SFX
     payload = json.loads(clip_source_map_path(Path(info["path"])).read_text())
-    assert "zoompan" not in payload["vertical_layout"]["video_filter"]
+    assert "eval=frame" not in payload["vertical_layout"]["video_filter"]
     assert sidecar["style"] == {}
 
 
@@ -507,8 +507,8 @@ def test_failing_safe_falls_back_to_the_legacy_render_with_ken_burns(sources, tm
     assert ok and report["fx_level"] == "none"
     legacy_render = renders[-1]
     assert "fx_request" not in legacy_render
-    assert "zoompan" in legacy_render["vertical_plan"][0]
-    assert "zoompan" in report["vertical_layout"]["video_filter"]
+    assert "eval=frame" in legacy_render["vertical_plan"][0]
+    assert "eval=frame" in report["vertical_layout"]["video_filter"]
     # The same render the legacy pipeline makes for this clip (its ASS fallback template).
     legacy_report: dict = {}
     assert video_utils.create_optimized_clip(

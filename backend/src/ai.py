@@ -252,6 +252,95 @@ class TranscriptSegment(BaseModel):
         return value
 
 
+class CompactViralityAnalysis(BaseModel):
+    """Compact Pass-1 virality breakdown (omits prose rationale to save output tokens)."""
+
+    hook_score: int = Field(default=15, description="Opening hook (0-25)", ge=0, le=25)
+    engagement_score: int = Field(default=15, description="Engagement (0-25)", ge=0, le=25)
+    value_score: int = Field(default=15, description="Value/insight (0-25)", ge=0, le=25)
+    shareability_score: int = Field(default=15, description="Shareability (0-25)", ge=0, le=25)
+    total_score: int = Field(default=60, description="Total score (0-100)", ge=0, le=100)
+    hook_type: Optional[
+        Literal["question", "statement", "statistic", "story", "contrast", "none"]
+    ] = Field(default="none", description="Hook pattern")
+
+
+def _default_compact_virality_analysis() -> CompactViralityAnalysis:
+    return CompactViralityAnalysis()
+
+
+class CompactTranscriptSegment(BaseModel):
+    """Compact Pass-1 selection: returns bounds/scores only; text is hydrated locally."""
+
+    start_time: str = Field(description="Start MM:SS")
+    end_time: str = Field(description="End MM:SS")
+    relevance_score: float = Field(default=0.75, description="Clip quality (0.0-1.0)", ge=0.0, le=1.0)
+    reasoning: str = Field(
+        default="Selected by the AI model as a clip candidate.",
+        description="Brief grounded reason this span works as a clip",
+    )
+    virality: CompactViralityAnalysis = Field(
+        default_factory=_default_compact_virality_analysis,
+        description="Virality breakdown",
+    )
+    hook_title: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("hook_title", "title", "headline"),
+        description="Grounded on-screen title (3-9 words, plain text)",
+    )
+    hook_start_time: Optional[str] = Field(
+        default=None,
+        description="Optional MM:SS start of 2-5s cold-open teaser line (else null)",
+    )
+    hook_end_time: Optional[str] = Field(
+        default=None,
+        description="Optional MM:SS end of cold-open line (null with hook_start_time)",
+    )
+
+    @field_validator("relevance_score", mode="before")
+    @classmethod
+    def _coerce_percent_relevance_score(cls, value: Any) -> Any:
+        if value is None:
+            return value
+        try:
+            numeric_value = float(value)
+        except (TypeError, ValueError):
+            return value
+        if numeric_value > 1 and numeric_value <= 100:
+            return numeric_value / 100
+        return value
+
+    def to_transcript_segment(self, text: str = "") -> "TranscriptSegment":
+        v = self.virality or _default_compact_virality_analysis()
+        return TranscriptSegment(
+            start_time=self.start_time,
+            end_time=self.end_time,
+            text=text,
+            relevance_score=self.relevance_score,
+            reasoning=self.reasoning,
+            virality=ViralityAnalysis(
+                hook_score=v.hook_score,
+                engagement_score=v.engagement_score,
+                value_score=v.value_score,
+                shareability_score=v.shareability_score,
+                total_score=v.total_score,
+                hook_type=v.hook_type,
+                virality_reasoning=self.reasoning,
+            ),
+            hook_title=self.hook_title,
+            hook_start_time=self.hook_start_time,
+            hook_end_time=self.hook_end_time,
+        )
+
+
+class CompactTranscriptAnalysis(BaseModel):
+    """Compact Pass-1 output: hydrated into TranscriptAnalysis with grounded transcript text."""
+
+    most_relevant_segments: List[CompactTranscriptSegment]
+    summary: str = Field(description="Brief grounded summary")
+    key_topics: List[str] = Field(description="Main topics")
+
+
 class TranscriptAnalysis(BaseModel):
     """Selected segments, summary, and key topics."""
 
@@ -266,13 +355,13 @@ transcript_analysis_system_prompt = """You are an expert transcript analyst for 
 OUTPUT CONTRACT:
 - Return valid JSON only (no Markdown, code fences, or prose outside JSON).
 - Top-level keys: "most_relevant_segments", "summary", "key_topics".
-- Each segment requires: "start_time", "end_time", "text", "relevance_score", "reasoning", "virality", "hook_title" (plus optional "hook_start_time"/"hook_end_time"). Do not use "segment" as an output field. Use "text".
-- "virality" requires: "hook_score", "engagement_score", "value_score", "shareability_score" (each 0-25), "total_score" (0-100), "hook_type" (question|statement|statistic|story|contrast|none), "virality_reasoning".
+- Each segment requires: "start_time", "end_time", "relevance_score", "reasoning", "virality", "hook_title" (plus optional "hook_start_time"/"hook_end_time"). Do not echo verbatim transcript text; the system hydrates it from start_time..end_time.
+- "virality" requires: "hook_score", "engagement_score", "value_score", "shareability_score" (each 0-25), "total_score" (0-100), "hook_type" (question|statement|statistic|story|contrast|none).
 - Duration must be {minimum}-{maximum} seconds (prefer {ideal_minimum}-{ideal_maximum} seconds). Use exact transcript MM:SS timestamps with start_time < end_time.
 
 GROUNDING & NEUTRALITY:
 - Use only provided lines and timestamps. Never invent facts, tone, context, or transitions.
-- Each selected segment must map to one contiguous range; never stitch distant moments; keep segment.text faithful to the chosen span.
+- Each selected segment must map to one contiguous range; never stitch distant moments.
 - Content-neutral editing tool: Do not judge, moralize, or downgrade a segment for controversial, sensitive, adult, political, or intense topics; score solely on clip quality.
 
 SELECTION & BOUNDARIES:
@@ -381,7 +470,10 @@ def _uses_native_output(model_name: str) -> bool:
 
 
 def _build_transcript_model(
-    runtime_config: Config, model_name: str | None = None
+    runtime_config: Config,
+    model_name: str | None = None,
+    *,
+    reasoning_effort: str | None = None,
 ) -> Model | str:
     model_name = model_name or runtime_config.llm
     provider, provider_model_name = _split_llm_name(model_name)
@@ -432,16 +524,22 @@ def _build_transcript_model(
         profile = OpenRouterProvider.model_profile(provider_model_name).update(
             OpenAIModelProfile(supports_json_schema_output=True)
         )
+        effort = (reasoning_effort or "low").strip().lower()
+        openrouter_settings: Dict[str, Any] = {
+            "openrouter_models": [fallback] if fallback != provider_model_name else [],
+            "openrouter_provider": {"allow_fallbacks": True, "require_parameters": True, "data_collection": "deny"},
+            "openrouter_cache_instructions": True,
+            "max_tokens": 8192,
+        }
+        if effort in {"none", "off", "disabled"}:
+            openrouter_settings["openrouter_reasoning"] = {"effort": "none", "exclude": True}
+        else:
+            openrouter_settings["openrouter_reasoning"] = {"effort": effort}
         return OpenRouterModel(
             provider_model_name,
             provider=OpenRouterProvider(api_key=runtime_config.openrouter_api_key),
             profile=profile,
-            settings={
-                "openrouter_models": [fallback] if fallback != provider_model_name else [],
-                "openrouter_provider": {"allow_fallbacks": True, "require_parameters": True, "data_collection": "deny"},
-                "openrouter_reasoning": {"effort": "low"},
-                "max_tokens": 8192,
-            },
+            settings=openrouter_settings,
         )
     if provider != "ollama":
         return model_name
@@ -461,14 +559,17 @@ def _build_transcript_model(
     )
 
 
-def get_transcript_agent(clip_length: str = "auto") -> Agent[None, TranscriptAnalysis]:
+def get_transcript_agent(clip_length: str = "auto") -> Agent[None, CompactTranscriptAnalysis]:
     """Get or create the transcript analysis agent (lazy initialization)."""
     global _transcript_agent, _transcript_agent_signature
     runtime_config = get_config()
-    provider, _ = _split_llm_name(runtime_config.llm)
+    model_name = getattr(runtime_config, "fast_llm", None) or runtime_config.llm
+    fast_reasoning = getattr(runtime_config, "openrouter_fast_reasoning", "none")
+    provider, _ = _split_llm_name(model_name)
     signature = (
         clip_length,
-        runtime_config.llm,
+        model_name,
+        fast_reasoning,
         runtime_config.openai_api_key,
         runtime_config.openrouter_api_key,
         runtime_config.openrouter_fallback_model,
@@ -479,13 +580,19 @@ def get_transcript_agent(clip_length: str = "auto") -> Agent[None, TranscriptAna
     )
     if _transcript_agent is None or _transcript_agent_signature != signature:
         apply_settings_to_process_env(runtime_config.as_runtime_settings())
-        config_error = _get_missing_llm_key_error(runtime_config.llm, runtime_config)
+        config_error = _get_missing_llm_key_error(model_name, runtime_config)
         if config_error:
             raise RuntimeError(config_error)
 
-        _transcript_agent = Agent[None, TranscriptAnalysis](
-            model=_build_transcript_model(runtime_config),
-            output_type=NativeOutput(TranscriptAnalysis, strict=True) if _uses_native_output(runtime_config.llm) else TranscriptAnalysis,
+        _transcript_agent = Agent[None, CompactTranscriptAnalysis](
+            model=_build_transcript_model(
+                runtime_config, model_name, reasoning_effort=fast_reasoning
+            ),
+            output_type=(
+                NativeOutput(CompactTranscriptAnalysis, strict=True)
+                if _uses_native_output(model_name)
+                else CompactTranscriptAnalysis
+            ),
             system_prompt=build_transcript_system_prompt(clip_length),
             # Some local Ollama/OpenAI-compatible endpoints can return formatted
             # prose before settling on schema-valid JSON. Keep retries limited
@@ -770,9 +877,11 @@ def get_broll_agent() -> Agent[None, BRollPlan]:
     """Get or create the B-roll planning agent (lazy initialization)."""
     global _broll_agent, _broll_agent_signature
     runtime_config = get_config()
-    model_name = runtime_config.llm
+    model_name = getattr(runtime_config, "fast_llm", None) or runtime_config.llm
+    fast_reasoning = getattr(runtime_config, "openrouter_fast_reasoning", "none")
     signature = (
         model_name,
+        fast_reasoning,
         runtime_config.openai_api_key,
         runtime_config.openrouter_api_key,
         runtime_config.openrouter_fallback_model,
@@ -787,7 +896,9 @@ def get_broll_agent() -> Agent[None, BRollPlan]:
         if config_error:
             raise RuntimeError(config_error)
         _broll_agent = Agent[None, BRollPlan](
-            model=_build_transcript_model(runtime_config, model_name),
+            model=_build_transcript_model(
+                runtime_config, model_name, reasoning_effort=fast_reasoning
+            ),
             output_type=NativeOutput(BRollPlan, strict=True) if _uses_native_output(model_name) else BRollPlan,
             system_prompt=broll_plan_system_prompt,
             output_retries=2,
@@ -1739,7 +1850,7 @@ def _snap_segment_bounds(
 
 
 def _validate_segments(
-    segments: List[TranscriptSegment],
+    segments: List[TranscriptSegment | CompactTranscriptSegment],
     transcript_lines: List[Dict[str, Any]],
     transcript_spans: List[Dict[str, Any]],
     clip_length: str = "auto",
@@ -1753,9 +1864,11 @@ def _validate_segments(
         first_speech, last_speech = short_speech_bounds
         minimum = min(minimum, last_speech - first_speech)
     validated_segments: List[TranscriptSegment] = []
-    for segment in segments:
-        # Validate text content
-        if not segment.text.strip() or len(segment.text.split()) < 3:
+    for raw_segment in segments:
+        is_compact = isinstance(raw_segment, CompactTranscriptSegment)
+        segment = raw_segment.to_transcript_segment("") if is_compact else raw_segment
+        # Validate text content when explicitly supplied by legacy TranscriptSegment
+        if not is_compact and (not segment.text.strip() or len(segment.text.split()) < 3):
             logger.warning(
                 f"Skipping segment with insufficient content: '{segment.text[:50]}...'"
             )
@@ -1828,7 +1941,16 @@ def _validate_segments(
                     segment.end_time,
                 )
                 continue
-            if _normalize_transcript_text(segment.text) != _normalize_transcript_text(
+            if is_compact:
+                if not grounded_text.strip() or len(grounded_text.split()) < 3:
+                    logger.warning(
+                        "Skipping compact segment with insufficient hydrated content: %s-%s",
+                        segment.start_time,
+                        segment.end_time,
+                    )
+                    continue
+                segment.text = grounded_text
+            elif _normalize_transcript_text(segment.text) != _normalize_transcript_text(
                 grounded_text
             ):
                 logger.warning(

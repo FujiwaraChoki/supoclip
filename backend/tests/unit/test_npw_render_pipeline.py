@@ -386,6 +386,7 @@ def test_optimize_render_filtergraph_rewrites_heavy_filters_and_respects_optout(
     assert "flags=lanczos" not in fc
     assert "gblur=sigma=7" not in fc
     assert "scale=135:240" in fc and "boxblur=2:1" in fc
+    assert "scale=1080:1920:flags=bicubic" in fc
     assert "scale=1080:1920:flags=fast_bilinear" in fc
 
     monkeypatch.setenv("FFMPEG_UPSCALE_SHARPEN", "1")

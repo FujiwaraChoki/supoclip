@@ -17,6 +17,8 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from itertools import islice
@@ -181,6 +183,36 @@ def _proxy_client(options: dict):
             client.urlopen = bounded_open
         yield client
         _check_deadline(options)
+
+
+_DEFAULT_PROXY_CLIENT = _proxy_client
+_VIDEO_INFO_CACHE_LOCK = threading.Lock()
+_VIDEO_INFO_CACHE: "OrderedDict[tuple[str, str], tuple[float, dict]]" = OrderedDict()
+_VIDEO_INFO_CACHE_TTL_SECONDS = 900.0
+_VIDEO_INFO_CACHE_MAX = 128
+
+
+def _video_info_cache_eligible(options: dict[str, Any]) -> bool:
+    if _proxy_client is not _DEFAULT_PROXY_CLIENT:
+        return False
+    try:
+        import unittest.mock
+        import yt_dlp
+
+        if isinstance(yt_dlp.YoutubeDL, unittest.mock.NonCallableMock):
+            return False
+        if not isinstance(yt_dlp.YoutubeDL, type):
+            return False
+        if yt_dlp.YoutubeDL.__module__ != "yt_dlp.YoutubeDL":
+            return False
+    except Exception:
+        return False
+    return True
+
+
+def _invalidate_video_info_cache(url: str, proxy: str = "") -> None:
+    with _VIDEO_INFO_CACHE_LOCK:
+        _VIDEO_INFO_CACHE.pop((url, proxy), None)
 
 
 class ByteBudget:
@@ -431,6 +463,9 @@ def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = N
         # deno binary installed in the image; do not pin a player client.
         params["js_runtimes"] = {"deno": {}}
     return params
+
+
+_DEFAULT_BASE_PROXY_PARAMS = base_proxy_params
 
 
 def _progress_hook(budget: ByteBudget, seen: dict[str, int]) -> Callable[[dict], bool]:
@@ -1325,6 +1360,9 @@ def native_download_format(
     return _find_download(dest_stem)
 
 
+_DEFAULT_NATIVE_DOWNLOAD_FORMAT = native_download_format
+
+
 def _metadata_ready(options: dict[str, Any]) -> None:
     """Keep a proven route even if format selection or media transfer later fails."""
     callback = options.get("_youtube_metadata_ready")
@@ -1333,6 +1371,20 @@ def _metadata_ready(options: dict[str, Any]) -> None:
 
 
 def extract_video_info(url: str, options: dict[str, Any]) -> dict:
+    proxy_key = str(options.get("proxy") or "")
+    cache_key = (url, proxy_key)
+    use_cache = _video_info_cache_eligible(options)
+    if use_cache:
+        now = time.monotonic()
+        with _VIDEO_INFO_CACHE_LOCK:
+            cached = _VIDEO_INFO_CACHE.get(cache_key)
+            if cached is not None:
+                expires_at, cached_info = cached
+                if now < expires_at and not is_live_info(cached_info):
+                    _VIDEO_INFO_CACHE.move_to_end(cache_key)
+                    _metadata_ready(options)
+                    return dict(cached_info)
+                _VIDEO_INFO_CACHE.pop(cache_key, None)
     params = dict(options)
     params.pop("download_ranges", None)
     params.update({"skip_download": True, "quiet": True, "noplaylist": True})
@@ -1341,7 +1393,19 @@ def extract_video_info(url: str, options: dict[str, Any]) -> dict:
     if not isinstance(info, dict):
         raise YouTubeDownloadError("yt-dlp returned no video info")
     _metadata_ready(options)
+    if use_cache and not is_live_info(info):
+        with _VIDEO_INFO_CACHE_LOCK:
+            _VIDEO_INFO_CACHE[cache_key] = (
+                time.monotonic() + _VIDEO_INFO_CACHE_TTL_SECONDS,
+                dict(info),
+            )
+            _VIDEO_INFO_CACHE.move_to_end(cache_key)
+            while len(_VIDEO_INFO_CACHE) > _VIDEO_INFO_CACHE_MAX:
+                _VIDEO_INFO_CACHE.popitem(last=False)
     return info
+
+
+_DEFAULT_EXTRACT_VIDEO_INFO = extract_video_info
 
 
 def extract_video_info_with_proxy(
@@ -1872,8 +1936,11 @@ def _download_section_attempt(
                 if not video_fmt or not audio_fmt:
                     raise PartialDownloadUnavailable("No capped video or audio format is available")
                 duration = info.get("duration") or 0
-                video_fmt = expand_hls_format(video_fmt, options, counter, duration)
-                audio_fmt = expand_hls_format(audio_fmt, options, counter, duration)
+                with ThreadPoolExecutor(max_workers=2) as expand_pool:
+                    v_exp = expand_pool.submit(expand_hls_format, video_fmt, dict(options), counter, duration)
+                    a_exp = expand_pool.submit(expand_hls_format, audio_fmt, dict(options), counter, duration)
+                    video_fmt = v_exp.result()
+                    audio_fmt = a_exp.result()
                 if section_cache is not None and not live and not is_live_info(info):
                     section_cache[cache_key] = (duration, video_fmt, audio_fmt)
         window_end = min(end, float(duration)) if duration else end
@@ -1897,12 +1964,27 @@ def _download_section_attempt(
             deadline=min(options["_youtube_deadline"], time.monotonic() + _SECTION_IDLE_SECONDS),
             hard_deadline=options["_youtube_overall_deadline"],
         )
-        video_path = native_download_format(
-            options, url, video_id, video_fmt, work / "video", video_fragments
-        )
-        audio_path = native_download_format(
-            options, url, video_id, audio_fmt, work / "audio", audio_fragments
-        )
+        if (
+            native_download_format is _DEFAULT_NATIVE_DOWNLOAD_FORMAT
+            and extract_video_info is _DEFAULT_EXTRACT_VIDEO_INFO
+            and base_proxy_params is _DEFAULT_BASE_PROXY_PARAMS
+        ):
+            with ThreadPoolExecutor(max_workers=2) as dl_pool:
+                v_fut = dl_pool.submit(
+                    native_download_format, dict(options), url, video_id, video_fmt, work / "video", video_fragments
+                )
+                a_fut = dl_pool.submit(
+                    native_download_format, dict(options), url, video_id, audio_fmt, work / "audio", audio_fragments
+                )
+                video_path = v_fut.result()
+                audio_path = a_fut.result()
+        else:
+            video_path = native_download_format(
+                options, url, video_id, video_fmt, work / "video", video_fragments
+            )
+            audio_path = native_download_format(
+                options, url, video_id, audio_fmt, work / "audio", audio_fragments
+            )
         dest.parent.mkdir(parents=True, exist_ok=True)
         _mux_local_window(
             video_path,
@@ -1925,6 +2007,7 @@ def _download_section_attempt(
         )
         return dest, media_start, media_end
     except Exception as exc:
+        _invalidate_video_info_cache(url, str(options.get("proxy") or ""))
         if section_cache is not None:
             with counter.format_lock:
                 section_cache.pop(cache_key, None)

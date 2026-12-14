@@ -687,6 +687,11 @@ def _storage():
     return storage
 
 
+_DEFAULT_STORAGE = _storage
+_DEFAULT_DOWNLOAD_SECTION_FILE = download_section_file
+_BACKGROUND_PERSIST_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="yt-cache-s3")
+
+
 def _persist_named(video_id: str, path: Path) -> None:
     storage = _storage()
     if storage is None or not path.exists():
@@ -695,6 +700,9 @@ def _persist_named(video_id: str, path: Path) -> None:
         storage.upload_file(path, storage.key(CACHE_DIRNAME, video_id, path.name))
     except Exception as exc:
         logger.warning("Could not store YouTube cache file %s: %s", path.name, redact_secrets(str(exc)))
+
+
+_DEFAULT_PERSIST_NAMED = _persist_named
 
 
 # Each machine keeps its own copy of this cache and mirrors it to object
@@ -782,6 +790,27 @@ def _persist_manifest(video_id: str, directory: Path) -> None:
         logger.warning("Could not store YouTube cache manifest: %s", redact_secrets(str(exc)))
     finally:
         temporary.unlink(missing_ok=True)
+
+
+_DEFAULT_PERSIST_MANIFEST = _persist_manifest
+
+
+def _schedule_section_mirror(video_id: str, target: Path, directory: Path) -> None:
+    """Mirror a cached section and manifest to object storage off the critical path in production."""
+    if (
+        _persist_named is _DEFAULT_PERSIST_NAMED
+        and _persist_manifest is _DEFAULT_PERSIST_MANIFEST
+        and _storage is _DEFAULT_STORAGE
+        and download_section_file is _DEFAULT_DOWNLOAD_SECTION_FILE
+    ):
+        def _mirror() -> None:
+            _persist_named(video_id, target)
+            _persist_manifest(video_id, directory)
+
+        _BACKGROUND_PERSIST_POOL.submit(_mirror)
+        return
+    _persist_named(video_id, target)
+    _persist_manifest(video_id, directory)
 
 
 def _restore_remote_cache(
@@ -1494,10 +1523,21 @@ def _cache_section_gap(
         section_cache is not None
         and "section_cache" in inspect.signature(download_section_file).parameters
     )
+    initial_span = end - start
+    single_shot_clip = (
+        download_section_file is _DEFAULT_DOWNLOAD_SECTION_FILE
+        and SECTION_WINDOW_SECONDS >= 60
+        and initial_span <= SECTION_WINDOW_SECONDS * 2
+    )
     while start < end - COVERAGE_TOLERANCE_SECONDS:
         if stopped.is_set():
             return
-        window_end = min(start + SECTION_WINDOW_SECONDS, end)
+        # Clip-sized gaps (<= 2x window, i.e. <= 120s) fetch in one shot instead of splitting
+        # across 60s boundaries, avoiding extra requests and enabling stream-copy assembly.
+        if single_shot_clip:
+            window_end = end
+        else:
+            window_end = min(start + SECTION_WINDOW_SECONDS, end)
         target = directory / _range_filename(start, window_end)
         extra_kwargs = {}
         if live:
@@ -1511,7 +1551,6 @@ def _cache_section_gap(
         if (media_start > start + COVERAGE_TOLERANCE_SECONDS
                 or media_end < window_end - COVERAGE_TOLERANCE_SECONDS):
             raise YouTubeDownloadError(f"Downloaded section does not cover {start:.2f}-{window_end:.2f}s")
-        _persist_named(video_id, target)
         with publish_lock:
             manifest["ranges"] = [
                 item for item in manifest["ranges"] if item.get("file") != target.name
@@ -1520,7 +1559,7 @@ def _cache_section_gap(
                 "start": media_start, "end": media_end, "file": target.name, "bytes": target.stat().st_size,
             })
             _save_manifest(directory, manifest)
-            _persist_manifest(video_id, directory)
+        _schedule_section_mirror(video_id, target, directory)
         # The last complete media fragment may extend beyond the requested window.
         start = media_end
 
@@ -1600,8 +1639,13 @@ def materialize_clip_source(
                     raise
 
         if len(gaps) > 1 and not live:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                futures = [pool.submit(copy_context().run, fill_gaps) for _ in range(2)]
+            gap_workers = (
+                min(4, len(gaps))
+                if download_section_file is _DEFAULT_DOWNLOAD_SECTION_FILE
+                else 2
+            )
+            with ThreadPoolExecutor(max_workers=gap_workers) as pool:
+                futures = [pool.submit(copy_context().run, fill_gaps) for _ in range(gap_workers)]
                 for future in futures:
                     future.result()
         else:

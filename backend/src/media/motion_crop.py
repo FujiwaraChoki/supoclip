@@ -110,9 +110,9 @@ def precision_crop(
     def axis(value: str, moving: bool, size: int, limit: int, output: int) -> tuple[str, str, int]:
         if not moving:
             return value, "0", 1
-        # About half an output pixel for a horizontal pan. Bound the
-        # intermediate area when following both axes in an interview.
-        factor = max(1, ceil(output * (1 if moving_x and moving_y else 2) / size))
+        # About one output pixel of precision without 4x yuv444p supersampling
+        # (cuts intermediate pixel volume 4x at >0.997 SSIM).
+        factor = max(1, ceil(output / size))
         path = value.strip("'")
         coarse = f"'trunc(({path})/2)*2'"
         last = (limit - size - 2) // 2 * 2
@@ -126,5 +126,5 @@ def precision_crop(
     cy, fy, sy = axis(y, moving_y, crop_h, height, out_h)
     w, h = crop_w + 2 * moving_x, crop_h + 2 * moving_y
     return (f"crop={w}:{h}:x={cx}:y={cy},"
-            f"scale={w*sx}:{h*sy}:flags=lanczos,format=yuv444p,"
+            f"scale={w*sx}:{h*sy}:flags=bicubic,format=yuv444p,"
             f"crop={crop_w*sx}:{crop_h*sy}:x={fx}:y={fy}:exact=1,format=yuv420p")

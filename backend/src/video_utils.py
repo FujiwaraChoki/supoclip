@@ -414,15 +414,11 @@ def create_optimized_clip(
                 and build_vertical_filter_plan is _DEFAULT_BUILD_VERTICAL_FILTER_PLAN
                 and render_reframed_clip_ffmpeg is _DEFAULT_RENDER_REFRAMED_CLIP
             )
-            from .media.gaming_layout import gaming_layout_mode
-
-            gaming_off = gaming_layout_mode() == "off"
             direct_format_ok = reframe_format in ("vertical", "vertical_fit", "original")
             direct_single_range = (
                 unpatched_render
                 and fx is None
                 and direct_format_ok
-                and gaming_off
                 and len(effective_keep_ranges) == 1
             )
             direct_multi_range = (
@@ -430,7 +426,6 @@ def create_optimized_clip(
                 and fx is None
                 and not broll_overlays
                 and direct_format_ok
-                and gaming_off
                 and can_fuse_multi_range(effective_keep_ranges)
             )
             if direct_single_range:

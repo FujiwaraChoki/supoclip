@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-15
+
+- **Improved:** Clip generation finishes substantially faster while preserving crisp picture quality: single-pass direct rendering now stays active even when automatic gaming layout detection is enabled, non-gaming and single-speaker clips skip redundant face and motion passes, slow zooms and motion pans run on faster multi-threaded filters with clean `superfast` CRF 21 + `bicubic` quality defaults, 4K and HDR uploads avoid lengthy full-file pre-transcodes by scaling and tone-mapping per clip, transcription demuxes AAC/MP3 tracks without re-encoding, YouTube downloads reuse video metadata and transfer streams in parallel, and AI clip selection returns compact grounded spans with prompt caching. ([main](https://github.com/FujiwaraChoki/supoclip/commits/main))
+
 ## 2026-12-13
 
 - **Improved:** Vertical clips follow speakers and moving subjects more smoothly through slow pans and stops. When a presenter stands beside a diagram, both can stay in view. ([#692](https://github.com/FujiwaraChoki/supoclip/pull/692))

@@ -413,9 +413,10 @@ def _is_filtered_video_encode(command: List[str]) -> bool:
 def optimize_render_filtergraph(command: List[str]) -> List[str]:
     """Optimize heavy CPU video filtergraphs at execution time for fast 9:16 renders.
 
-    Skips expensive software 3x3 ``convolution`` sharpening, switches swscale flags
-    from ``lanczos``/``bicubic`` to ``fast_bilinear``, downscales blurred ambient
-    backgrounds to 135x240 + ``boxblur``, and merges redundant even-dimension scales.
+    Skips expensive software 3x3 ``convolution`` sharpening, switches foreground
+    swscale ``lanczos`` to quality-preserving ``bicubic`` (keeping ``fast_bilinear``
+    for blurred ambient backgrounds), downscales blurred backgrounds to 135x240 +
+    ``boxblur``, and merges redundant even-dimension scales.
     Set ``FFMPEG_UPSCALE_SHARPEN=1`` to keep legacy software convolution and lanczos.
     """
     if not _is_filtered_video_encode(command):
@@ -442,16 +443,27 @@ def optimize_render_filtergraph(command: List[str]) -> List[str]:
             "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
         )
         updated = updated.replace(
+            "scale=540:960:force_original_aspect_ratio=increase,crop=540:960,gblur=sigma=18:steps=2",
+            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
+        )
+        updated = updated.replace(
+            "scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,gblur=sigma=6:steps=2",
+            "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=3:1",
+        )
+        updated = updated.replace(
+            "scale=540:640:force_original_aspect_ratio=increase,crop=540:640,gblur=sigma=18:steps=2",
+            "scale=135:160:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:160,boxblur=3:1",
+        )
+        updated = updated.replace(
             "scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,gblur=sigma=7:steps=2",
             "scale=135:240:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=135:240,boxblur=2:1",
         )
         updated = (
-            updated.replace("flags=lanczos", "flags=fast_bilinear")
-            .replace("flags=bicubic", "flags=fast_bilinear")
+            updated.replace("flags=lanczos", "flags=bicubic")
             .replace("scale=1080:1920:flags=bilinear", "scale=1080:1920:flags=fast_bilinear")
             .replace(
-                "scale=1080:1920:force_original_aspect_ratio=decrease:flags=fast_bilinear,scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear",
+                "scale=1080:1920:force_original_aspect_ratio=decrease:flags=bicubic,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic",
             )
         )
         # Clean any leading comma left if convolution was first in a chain.

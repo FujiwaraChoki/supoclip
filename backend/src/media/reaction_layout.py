@@ -215,8 +215,8 @@ def build_reaction_layout(
         f'[reactor_src]crop={rw}:{rh}:{rx}:{ry},scale=1080:{REACTOR_HEIGHT}:flags=lanczos,'
         f'{UPSCALE_SHARPEN_FILTER},setsar=1[reactor]',
         f'[source_bg]drawbox=x={int(ix)}:y=0:w={int(iw)}:h={int(ih)}:color=black:t=fill,'
-        'scale=540:640:force_original_aspect_ratio=increase,crop=540:640,'
-        f'gblur=sigma=18:steps=2,scale=1080:{SOURCE_HEIGHT},setsar=1[base0]',
+        'scale=180:214:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:214,'
+        f'gblur=sigma=6:steps=2,scale=1080:{SOURCE_HEIGHT}:flags=bilinear,setsar=1[base0]',
         '[source_src]split=' + str(len(runs)) + ''.join(f'[part{i}]' for i in range(len(runs))),
     ]
     # The space beside the inset contains a full-height, unobstructed closeup.

@@ -105,7 +105,7 @@ def compose_mixed_shots(
     elif clip_duration is not None:
         slice_kwargs["clip_start"] = clip_start
         slice_kwargs["clip_duration"] = clip_duration
-    auto_game = gaming_layout.gaming_layout_mode() == "auto" and not slice_kwargs
+    auto_game = gaming_layout.gaming_layout_mode() == "auto"
     mapped = None
     speaker_report = {}
     tried_mapping = False
@@ -145,7 +145,11 @@ def compose_mixed_shots(
         elif auto_game and shot["kind"] == "cover" and shot.get("reason") in {
                 "no_face", "no_reliable_close_subject", "peripheral_presenter", "distributed_action"}:
             try:
-                layout = gaming_layout.gaming_shot(path, width, height, start, end)
+                layout = (
+                    gaming_layout.gaming_shot(path, width, height, start, end, **slice_kwargs)
+                    if slice_kwargs
+                    else gaming_layout.gaming_shot(path, width, height, start, end)
+                )
             except Exception as exc:
                 logger.warning("Game insert analysis failed at %.2fs (%s)", start, exc)
         if layout:

@@ -234,6 +234,7 @@ def detect_rendered_caption_band(
     time_invariant_vf = (
         mode != "complex"
         and "zoompan" not in video_filter
+        and "eval=frame" not in video_filter
         and "between(" not in video_filter
         and "lt(t" not in video_filter
         and "gt(t" not in video_filter

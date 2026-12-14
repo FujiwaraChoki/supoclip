@@ -339,7 +339,8 @@ def doc_fx_from_sidecar(sidecar: dict | None, duration: float) -> dict | None:
 def layout_filter_has_zoompan(layout: dict | None) -> bool:
     """The baked layout's filter zooms (Ken Burns). The studio then adds no baseline pushes (AR-M9)."""
     plan = (layout or {}).get("vertical_plan")
-    return bool(plan) and "zoompan" in str(plan[0] if isinstance(plan, (tuple, list)) else plan)
+    text = str(plan[0] if isinstance(plan, (tuple, list)) else plan)
+    return bool(plan) and ("zoompan" in text or "eval=frame" in text)
 
 
 # Layouts that are a composed frame, not a crop the editor can rebuild.

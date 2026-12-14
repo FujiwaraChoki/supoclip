@@ -109,7 +109,13 @@ from ..config import get_config
 from ..workflows.contracts import PlanCache, PlanContext, WorkflowResult, WorkflowSpec
 from ..workflows.durations import workflow_budget
 from ..media.fallback_window import SCAN_SECONDS as FALLBACK_SCAN_SECONDS
-from ..media.source_limits import normalize_source_media, probe_media_duration
+from ..media.source_limits import (
+    exceeds_output_limits,
+    normalize_source_media,
+    probe_media_duration,
+    probe_video_geometry,
+)
+_DEFAULT_NORMALIZE_SOURCE_MEDIA = normalize_source_media
 from ..media.upload_ingest import (
     materialize_stored_upload,
     persist_local_upload,
@@ -1444,6 +1450,35 @@ class VideoService:
         return prepared if isinstance(prepared, Path) else path
 
     @staticmethod
+    async def _prepare_source_for_pipeline(path: Path) -> Path:
+        """Ensure upload durability while deferring 4K/120fps/HDR normalization to per-clip render.
+
+        Full-file transcoding of a 4K/60 or 4K/HDR upload takes minutes before a
+        single clip starts, whereas ``render_reframed_clip_ffmpeg`` already scales
+        each clip to 1080p, caps FPS at 60, and applies Hable BT.709 tone-mapping
+        in one pass. Rare anamorphic sources exceeding 1080p still normalize upfront
+        so layout geometry stays square-pixel accurate.
+        """
+        if (
+            VideoService.prepare_source is not _DEFAULT_PREPARE_SOURCE
+            or normalize_source_media is not _DEFAULT_NORMALIZE_SOURCE_MEDIA
+        ):
+            return await VideoService.prepare_source(path)
+        from ..media.upload_ingest import ensure_local_upload_durable
+
+        target = Path(path)
+        await ensure_local_upload_durable(target)
+        geometry = await run_in_thread(probe_video_geometry, target)
+        if (
+            geometry is not None
+            and geometry.anamorphic
+            and exceeds_output_limits(geometry.display_width, geometry.display_height, geometry.fps)
+        ):
+            prepared = await run_in_thread(normalize_source_media, target)
+            return prepared if isinstance(prepared, Path) else target
+        return target
+
+    @staticmethod
     async def get_video_title(url: str) -> str:
         """
         Get video title asynchronously.
@@ -2655,7 +2690,7 @@ class VideoService:
                 if progress_callback:
                     await progress_callback(15, "Preparing video...", "processing")
                     await progress_callback(30, "Generating transcript...", "processing")
-                prepare_task = asyncio.create_task(VideoService.prepare_source(source_to_prepare))
+                prepare_task = asyncio.create_task(VideoService._prepare_source_for_pipeline(source_to_prepare))
                 try:
                     transcript = await VideoService.generate_transcript(
                         video_path,
@@ -2695,7 +2730,7 @@ class VideoService:
                     await progress_callback(15, "Preparing video...", "processing")
                 prepared_source = (
                     source_to_prepare if timing_dir is not None
-                    else await VideoService.prepare_source(source_to_prepare)
+                    else await VideoService._prepare_source_for_pipeline(source_to_prepare)
                 )
                 if full_for_range:
                     range_render_source = prepared_source
@@ -2937,7 +2972,7 @@ class VideoService:
                 # section download stays at the source resolution.
                 if should_cancel and await should_cancel():
                     raise Exception("Task cancelled")
-                video_path = await VideoService.prepare_source(video_path)
+                video_path = await VideoService._prepare_source_for_pipeline(video_path)
             elif range_render_source is not None:
                 # Render from the full file, through a private link that carries
                 # the part's word timings on the source's timeline.
@@ -3006,7 +3041,7 @@ class VideoService:
                                 next_video_path = await _materialize_section_source(
                                     kept + batch, section_audio_path
                                 )
-                                next_video_path = await VideoService.prepare_source(next_video_path)
+                                next_video_path = await VideoService._prepare_source_for_pipeline(next_video_path)
                             except Exception as exc:
                                 logger.warning(
                                     "Reserve section backfill failed (%s); keeping %d validated segment(s)",
@@ -3056,7 +3091,7 @@ class VideoService:
                                     video_path = await _materialize_section_source(
                                         primary_segments, section_audio_path
                                     )
-                                    video_path = await VideoService.prepare_source(video_path)
+                                    video_path = await VideoService._prepare_source_for_pipeline(video_path)
                                 except Exception:
                                     logger.warning("Could not restore primary stream sections for static source")
                         elif primary_video_path != video_path and source_type == "youtube" and video_id:
@@ -3181,3 +3216,6 @@ class VideoService:
         finally:
             if timing_dir is not None:
                 timing_dir.cleanup()
+
+
+_DEFAULT_PREPARE_SOURCE = VideoService.prepare_source
