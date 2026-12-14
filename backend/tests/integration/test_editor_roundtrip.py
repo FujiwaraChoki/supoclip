@@ -101,6 +101,12 @@ async def test_editor_prepare_save_render_and_combine(
         {"id": "b", "start": 1.5, "end": 1.9},
     ]
     doc["muted"] = True
+    song = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:duration=1", "-f", "mp3", "-",
+    ])
+    uploaded = await client.post(endpoint + "/audio", headers=auth_headers, content=song)
+    assert uploaded.status_code == 201
+    doc["audioTrack"] = {**uploaded.json(), "name": "song.mp3", "offset": 0.1, "volume": 0.6}
     payload = {"basis": state["basis"], "revision": 0, "document": doc}
     concurrent = await asyncio.gather(
         *[client.patch(endpoint, json=payload, headers=auth_headers) for _ in range(2)]
@@ -169,6 +175,11 @@ async def test_editor_prepare_save_render_and_combine(
         )
     ).json()
     assert combined_state["status"] == "ready"
+    assert combined_state["draft"]["document"]["audioTrack"] == doc["audioTrack"]
+    track = await client.get(
+        f"/tasks/{task_id}/clips/{job['clip_id']}/editor/audio/{uploaded.json()['id']}", headers=auth_headers
+    )
+    assert track.status_code == 200 and track.content
 
 
 async def test_combine_migrates_legacy_broll_and_preserves_cutaway_continuations(

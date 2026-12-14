@@ -246,7 +246,7 @@ for (const mode of ["move", "trim"] as const) {
     await expect.poll(() => saved().document.broll![0].start).toBeCloseTo(1.15, 2);
     await page.mouse.move(x + delta * 2, y, { steps: 5 });
     await page.getByRole("tab", { name: "Audio", exact: true }).click();
-    await page.getByRole("switch", { name: "Mute export audio", exact: true }).click();
+    await page.getByRole("switch", { name: "Mute original audio", exact: true }).click();
     // Another autosave proves hovering did not change the cutaway.
     await expect.poll(() => saved().document.muted).toBe(true);
     expect(saved().document.broll![0].start).toBeCloseTo(1.15, 2);

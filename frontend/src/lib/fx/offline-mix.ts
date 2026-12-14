@@ -50,6 +50,7 @@ export interface FxAudioInput {
   words: readonly { start: number; end: number }[];
   warp: Warp;
   music: MusicBed | null;
+  upload?: MusicProgram;
   style: Pick<EditStyle, "intensity">;
   sensitivity: Sensitivity;
   seed: number;
@@ -70,6 +71,7 @@ export interface SfxEvent {
 
 export interface MusicProgram {
   asset: FxMixAsset;
+  uploaded?: boolean;
   /** Seconds into the bed at F 0. */
   offset: number;
   /** duckEnvelope breakpoints (F, dB) without the file normalisation. */
@@ -187,7 +189,7 @@ export function fxAudioProgram(input: FxAudioInput, manifest: FxAssetManifest | 
   sfx.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   tones.sort((a, b) => a[0] - b[0]);
   return {
-    outDuration, sfx, tones, mutes, music,
+    outDuration, sfx, tones, mutes, music: input.upload ?? music,
     loopCrossfade: input.loopEnding === "crossfade" ? LOOP_CROSSFADE_SECONDS : 0,
   };
 }
@@ -195,10 +197,11 @@ export function fxAudioProgram(input: FxAudioInput, manifest: FxAssetManifest | 
 /** == editor_fx_render.MAX_PLAN_CUES (FxPlan.cues max_length). */
 export const MAX_PLAN_CUES = 400;
 
-/** The program input for a studio document, or null when it has no `fx`. Cues and words are mapped to E. */
-export function documentAudioInput(doc: EditDocument): FxAudioInput | null {
+/** The URL always comes from the current editor, never from the saved draft. */
+export function documentAudioInput(doc: EditDocument, endpoint: string): FxAudioInput | null {
   const fx = doc.fx;
-  if (!fx) return null;
+  const track = doc.audioTrack;
+  if (!fx && !track) return null;
   // editor_fx_render.studio_plan: mapped cues sorted by (start, id), at most MAX_PLAN_CUES.
   const cues = [...mappedFx(doc)]
     .sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -207,11 +210,19 @@ export function documentAudioInput(doc: EditDocument): FxAudioInput | null {
     cues,
     words: mappedWords(doc),
     warp: fxWarp(doc),
-    music: fx.music,
-    style: fx.style,
-    sensitivity: fx.sensitivity,
-    seed: fx.seed,
-    loopEnding: fx.loopEnding,
+    music: track ? null : fx?.music ?? null,
+    upload: track ? {
+      uploaded: true,
+      asset: {
+        id: track.id, url: `${endpoint}/audio/${encodeURIComponent(track.id)}`,
+        duration: track.duration, gainDb: 0, custom: false,
+      },
+      offset: track.offset, points: [[0, 0]], normDb: 20 * Math.log10(track.volume),
+    } : undefined,
+    style: fx?.style ?? { intensity: "off" },
+    sensitivity: fx?.sensitivity ?? "normal",
+    seed: fx?.seed ?? 0,
+    loopEnding: fx?.loopEnding ?? "none",
   };
 }
 
@@ -349,7 +360,7 @@ function mixMusic(bus: Stereo, program: FxAudioProgram, buffers: Map<string, Aud
   if (!music) return false;
   const buffer = buffers.get(music.asset.url);
   if (!buffer || !buffer.length) return false;
-  const loopSamples = music.asset.custom ? null : Math.round((music.asset.loopSeconds ?? 0) * sr) || null;
+  const loopSamples = music.uploaded ? buffer.length : music.asset.custom ? null : Math.round((music.asset.loopSeconds ?? 0) * sr) || null;
   const loopStart = music.asset.custom ? 0 : Math.round((music.asset.loopStart ?? 0) * sr);
   const read = loopedReader(buffer, loopSamples, sr, Math.round(music.offset * sr), loopStart);
   const n = bus[0].length;

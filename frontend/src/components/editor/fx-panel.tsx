@@ -825,7 +825,9 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
             </div>
           </Group>
           <Group title={t("fx.groups.music")}>
-            <OptionSwitch id="fx-music" label={t("fx.options.music.label")} hint={t("fx.options.music.hint")} checked={style.music}
+            {doc.audioTrack ? (
+              <p className="py-2 text-xs text-muted-foreground">{t("audioPanel.override")}</p>
+            ) : <OptionSwitch id="fx-music" label={t("fx.options.music.label")} hint={t("fx.options.music.hint")} checked={style.music}
               onChange={(music) => set("music", music)} disabled={busy === "plan"}>
               {style.music && (
                 <div className="mt-3 space-y-3">
@@ -846,7 +848,7 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
                   )}
                 </div>
               )}
-            </OptionSwitch>
+            </OptionSwitch>}
           </Group>
           <Group title={t("fx.groups.motion")}>
             {(["zooms", "transitions"] as const).map(toggle)}

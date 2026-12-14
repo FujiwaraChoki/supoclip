@@ -65,6 +65,7 @@ export interface ClipSummary {
 }
 /** The draft adds sound of its own (sound effects, bleeps or music) on top of the voice. */
 export function hasEditAudio(doc: EditDocument): boolean {
+  if (doc.audioTrack) return true;
   if (!doc.fx) return false;
   return !!doc.fx.music || mappedFx(doc).some((cue) => cue.kind === "sfx" || cue.kind === "bleep");
 }
@@ -335,7 +336,9 @@ export function ExportPanel({
     : doc.muted
       ? t("export.muted")
       : t("export.volume", { volume: Math.round(doc.volume * 100) });
-  const editAudio = hasEditAudio(doc) ? t("export.editAudio") : null;
+  const editAudio = doc.audioTrack
+    ? `${t("audioPanel.track")} · ${Math.round(doc.audioTrack.volume * 100)}%`
+    : hasEditAudio(doc) ? t("export.editAudio") : null;
   const audioSummary = voice && editAudio ? `${voice} · ${editAudio}` : voice ?? editAudio ?? t("export.noAudio");
   const summary = [
     [t("export.resolution"), `${size.width} × ${size.height}`],

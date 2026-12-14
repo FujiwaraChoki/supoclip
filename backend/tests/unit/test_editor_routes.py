@@ -328,3 +328,39 @@ async def test_a_truncated_session_is_reported(client, editor_store, monkeypatch
 
     monkeypatch.setattr(clip_source_map, "load_clip_source_ranges", lambda _path: [(0.0, 2.0)])
     assert "sourceIncomplete" not in (await http.get("/tasks/task/clips/clip/editor")).json()
+
+
+async def test_audio_upload_and_preview_require_access_and_validate_media(client, tmp_path, monkeypatch):
+    import io
+    import wave
+
+    from src.media_storage import MediaStorage
+
+    http, _, doc, _ = client
+    storage = MediaStorage(SimpleNamespace(temp_dir=str(tmp_path), media_storage="local",
+                                           media_s3_bucket=None, media_s3_prefix=""))
+    monkeypatch.setattr(editor, "MediaStorage", lambda: storage)
+    endpoint = "/tasks/task/clips/clip/editor"
+    audio = endpoint + "/audio"
+    assert (await http.post(audio, content=b"invalid")).status_code == 400
+    assert (await http.post(audio, content=b"x" * (editor.MAX_AUDIO_BYTES + 1))).status_code == 413
+    source = io.BytesIO()
+    with wave.open(source, "wb") as wav:
+        wav.setparams((1, 2, 48000, 0, "NONE", "NONE"))
+        wav.writeframes(bytes(96000))
+    result = await http.post(audio, content=source.getvalue())
+    assert result.status_code == 201
+    track = result.json()
+    assert track["duration"] == pytest.approx(1, abs=0.05)
+    url = audio + "/" + track["id"]
+    preview = await http.get(url)
+    assert preview.headers["content-type"] == "audio/mpeg"
+    assert preview.content and preview.content != source.getvalue()
+    doc["audioTrack"] = {**track, "name": "sample.wav", "volume": 0.5, "offset": 0.2}
+    assert (await http.patch(endpoint, json={
+        "basis": "clip.mp4", "revision": 0, "document": doc,
+    })).status_code == 200
+    assert (await http.get(endpoint)).json()["draft"]["document"]["audioTrack"] == doc["audioTrack"]
+    monkeypatch.setattr("src.api.routes.tasks._get_user_id_from_headers", AsyncMock(return_value="outsider"))
+    assert (await http.get(url)).status_code == 403
+    assert (await http.post(audio, content=source.getvalue())).status_code == 403

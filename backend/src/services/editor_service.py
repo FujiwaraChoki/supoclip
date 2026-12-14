@@ -1174,6 +1174,15 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 logging.getLogger(__name__).warning("Source timings retained for upload retry")
 
 
+async def document_renderer(storage: MediaStorage, task_id: str, document: EditDocument):
+    if not document.audioTrack:
+        return render_document
+    from ..editor_audio import render_audio_path
+
+    audio = await run_in_thread(render_audio_path, storage, task_id, document.audioTrack.id)
+    return functools.partial(render_document, audio_path=audio)
+
+
 def fx_render_inputs(document: EditDocument, asset: dict | None, directory: Path, *, storage=None):
     """The session's face track, verified matte and reaction GIFs bound around a dynamic-edits render
     (``editor_fx_render.studio_fx_inputs``); nothing at all for any other draft."""
@@ -1456,7 +1465,7 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
             broll_files = await document_footage(document)
             async with fx_render_inputs(document, session["asset"], directory, storage=storage):
                 outcome = await run_in_thread(
-                    render_document,
+                    await document_renderer(storage, task_id, document),
                     directory,
                     job_id,
                     document,
@@ -1970,7 +1979,7 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                 # The combined source has no face track or matte of its own yet (§14.1).
                 async with fx_render_inputs(document, {}, work, storage=storage):
                     outcome = await run_in_thread(
-                        render_document,
+                        await document_renderer(storage, task_id, document),
                         work,
                         job_id,
                         document,

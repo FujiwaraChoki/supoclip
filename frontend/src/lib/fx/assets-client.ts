@@ -204,6 +204,13 @@ export function fetchFxAsset(url: string, fetcher: Fetcher = (input, init) => fe
  */
 export function decodeFxAudio(context: BaseAudioContext, url: string, fetcher?: Fetcher): Promise<AudioBuffer> {
   const target = proxiedAssetUrl(url);
+  // Private uploads can be several minutes long. Only the active preview owns their decoded buffers.
+  if (target.includes("/editor/audio/")) {
+    return (fetcher ?? fetch)(target, { credentials: "same-origin" }).then(async (response) => {
+      if (!response.ok) throw new Error("Could not load the uploaded audio.");
+      return context.decodeAudioData(await response.arrayBuffer());
+    });
+  }
   let perContext = decoded.get(context);
   if (!perContext) {
     perContext = new Map();

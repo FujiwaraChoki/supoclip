@@ -130,12 +130,24 @@
     "autoLayout": "Generiertes Layout"
   },
   "audioPanel": {
-    "title": "Audio",
-    "description": "Audioänderungen sind im Export enthalten.",
+    "title": "Originalton",
+    "description": "Mische eine Tonspur dazu oder schalte den Originalton stumm, um ihn zu ersetzen. MP3, WAV oder M4A bis 10 MB und 5 Minuten.",
     "noTrack": "Dieser Clip hat keine Audiospur.",
     "volume": "Lautstärke",
-    "mute": "Export-Audio stummschalten",
-    "boostWarning": "Leises Audio anzuheben kann laute Spitzen übersteuern. Hör es dir vor dem Export an."
+    "mute": "Originalton stummschalten",
+    "boostWarning": "Leises Audio anzuheben kann laute Spitzen übersteuern. Hör es dir vor dem Export an.",
+    "track": "Dein Audio",
+    "upload": "Audio hochladen",
+    "uploading": "Audio wird hochgeladen…",
+    "replace": "Tonspur ersetzen",
+    "remove": "Tonspur entfernen",
+    "level": "Lautstärke der Tonspur",
+    "offset": "Tonspur starten bei",
+    "loop": "Endet die Tonspur vor dem Clip, wird sie wiederholt.",
+    "override": "Entferne deine Tonspur unter Audio, um generierte Musik zu verwenden.",
+    "invalid": "Wähle eine abspielbare MP3-, WAV- oder M4A-Datei bis 10 MB und 5 Minuten.",
+    "previewError": "Tonspur konnte nicht geladen werden. Drücke zum erneuten Versuch auf Wiedergabe.",
+    "failed": "Die Tonspur konnte nicht hochgeladen werden. Versuche es erneut."
   },
   "effects": {
     "title": "Effekte",

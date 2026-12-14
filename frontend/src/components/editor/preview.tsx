@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 import {
   Pause,
   Play,
@@ -82,6 +83,7 @@ export interface PreviewFxAudio {
 export type PreviewFxAudioFactory = (
   audio: { context: AudioContext; destination: AudioNode; voice: GainNode },
   doc: EditDocument,
+  options: { endpoint: string; onTrackError: () => void },
 ) => PreviewFxAudio;
 
 /** One tick of the warped preview clock (pure; see warpPlaybackStep). */
@@ -201,6 +203,8 @@ export function Preview({
   ] as [string, BRollFootage][];
   // Dynamic edits: the person matte and reaction GIFs are hidden players synced like B-roll.
   const needsFx = documentNeedsFx(doc);
+  const needsMix = needsFx || !!doc.audioTrack;
+  const onTrackError = useCallback(() => toast.error(t("audioPanel.previewError")), [t]);
   const base: "layout" | "clean" = asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical" ? "layout" : "clean";
   const mapped = useMemo(() => (needsFx ? mappedFx(doc) : []), [doc, needsFx]);
   const matteUrl = asset.matteVersion && (!asset.faceTrack || asset.faceTrack.base === base)
@@ -294,10 +298,10 @@ export function Preview({
       pausePlayback();
       return;
     }
-    if (!audioRef.current && asset.hasAudio) {
+    if (!audioRef.current) {
       const context = new AudioContext();
       const gain = context.createGain();
-      context.createMediaElementSource(video).connect(gain);
+      if (asset.hasAudio) context.createMediaElementSource(video).connect(gain);
       gain.connect(context.destination);
       audioRef.current = { context, gain };
     }
@@ -305,18 +309,10 @@ export function Preview({
       audioRef.current.gain.gain.value = doc.muted ? 0 : doc.volume;
       await audioRef.current.context.resume();
     }
-    if (fxAudio && !fxAudioRef.current && documentNeedsFx(doc)) {
-      if (!audioRef.current) {
-        // A silent clip still gets its SFX and music.
-        const context = new AudioContext();
-        const gain = context.createGain();
-        gain.connect(context.destination);
-        audioRef.current = { context, gain };
-        await context.resume();
-      }
+    if (fxAudio && !fxAudioRef.current && needsMix) {
       fxAudioRef.current = fxAudio(
         { context: audioRef.current.context, destination: audioRef.current.context.destination, voice: audioRef.current.gain },
-        doc,
+        doc, { endpoint, onTrackError },
       );
     }
     const s = doc.segments[segmentIndex] ?? doc.segments[0];
@@ -344,7 +340,7 @@ export function Preview({
     if (video.currentTime < s.start || video.currentTime >= s.end - 0.01)
       video.currentTime = s.start;
     await playPreview(video, () => setMediaError(true));
-  }, [asset.hasAudio, doc, fxAudio, pausePlayback, segmentIndex, select, stopFxAudio, videoRef]);
+  }, [asset.hasAudio, doc, endpoint, fxAudio, needsMix, onTrackError, pausePlayback, segmentIndex, select, stopFxAudio, videoRef]);
   useEffect(() => {
     if (!needsFx) return;
     void loadEditorFxResources(doc).catch(() => {});
@@ -352,20 +348,21 @@ export function Preview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsFx, doc.captions.font]);
   useEffect(() => {
-    if (fxAudio && !fxAudioRef.current && needsFx && playing && audioRef.current) {
+    if (fxAudio && !fxAudioRef.current && needsMix && playing && audioRef.current) {
       fxAudioRef.current = fxAudio(
         { context: audioRef.current.context, destination: audioRef.current.context.destination, voice: audioRef.current.gain },
-        doc,
+        doc, { endpoint, onTrackError },
       );
     }
-    if (!needsFx) {
+    if (!needsMix) {
+      fxAudioRef.current?.setDocument(doc);
       stopFxAudio();
       return;
     }
     fxAudioRef.current?.setDocument(doc);
     // Stop active FX audio only when paused so editing while playing doesn't stutter audio.
     if (!playing) stopFxAudio();
-  }, [doc, fxAudio, needsFx, playing, stopFxAudio]);
+  }, [doc, endpoint, fxAudio, needsMix, onTrackError, playing, stopFxAudio]);
   useEffect(() => () => {
     fxAudioRef.current?.dispose();
     fxAudioRef.current = null;
@@ -542,6 +539,8 @@ export function Preview({
           for (const [id, player] of reactionPlayers.current)
             if (!mapped.some((cue) => cue.kind === "reaction" && storedCueId(cue.id) === id && editClock >= cue.start && editClock <= cue.end) && !player.paused)
               player.pause();
+        }
+        if (needsMix) {
           syncFxAudio(warped && state.playing ? state.o : toOutput(warp, time), warped ? state.playing : !video.paused);
         }
         if (context)
@@ -590,6 +589,7 @@ export function Preview({
     loop,
     mapped,
     needsFx,
+    needsMix,
     rate,
     segmentIndex,
     select,

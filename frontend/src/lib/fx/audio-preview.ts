@@ -37,6 +37,7 @@ export interface AudioPreviewOptions {
   /** Where SFX, music and tones (and the voice, through `voiceInput`) go. Default: context.destination. */
   destination?: AudioNode;
   decode?: Decode;
+  onTrackError?: () => void;
   /** Runs the look-ahead loop; tests pass a no-op and call `tick()` themselves. */
   schedule?: Schedule;
 }
@@ -99,6 +100,7 @@ export class FxAudioPreview {
   readonly voiceInput: GainNode;
   private readonly destination: AudioNode;
   private readonly decode: Decode;
+  private readonly onTrackError?: () => void;
   private readonly schedule: Schedule;
   private program: FxAudioProgram | null = null;
   private buffers = new Map<string, AudioBuffer>();
@@ -110,6 +112,7 @@ export class FxAudioPreview {
     this.context = context;
     this.destination = options.destination ?? context.destination;
     this.decode = options.decode ?? decodeFxAudio;
+    this.onTrackError = options.onTrackError;
     this.schedule = options.schedule ?? defaultSchedule;
     this.voiceInput = context.createGain();
     this.voiceInput.gain.value = 1;
@@ -119,6 +122,9 @@ export class FxAudioPreview {
   /** The program to play (null = none). Starts decoding its files; reschedules from the current position if playing. */
   setProgram(program: FxAudioProgram | null): void {
     if (this.disposed || program === this.program) return;
+    const previous = this.program?.music;
+    if (previous?.uploaded && previous.asset.url !== program?.music?.asset.url)
+      this.buffers.delete(previous.asset.url);
     this.program = program;
     if (program) for (const url of programUrls(program)) this.load(url);
     if (this.playing) this.restart(this.position());
@@ -141,6 +147,7 @@ export class FxAudioPreview {
     if (this.disposed) return;
     this.teardown();
     const r = rate > 0 && Number.isFinite(rate) ? rate : 1;
+    if (this.program?.music?.uploaded) this.load(this.program.music.asset.url);
     const c0 = this.context.currentTime;
     const cancel = this.schedule(() => this.tick(), TICK_SECONDS * 1000);
     this.playing = {
@@ -214,13 +221,15 @@ export class FxAudioPreview {
     this.decode(this.context, url).then(
       (buffer) => {
         this.loading.delete(url);
-        if (this.disposed) return;
+        if (this.disposed || !this.program || !programUrls(this.program).includes(url)) return;
         this.buffers.set(url, buffer);
         this.tick();                       // a sound still due (or sounding) starts as soon as it is decoded
       },
       (error) => {
         this.loading.delete(url);
-        console.warn("fx_preview_asset_skipped", url, error);
+        if (!this.disposed && this.program?.music?.uploaded && this.program.music.asset.url === url)
+          this.onTrackError?.();
+        else console.warn("fx_preview_asset_skipped", url, error);
       },
     );
   }
@@ -377,6 +386,7 @@ export interface PreviewFxAudioController {
 }
 
 export interface PreviewFxAudioOptions extends AudioPreviewOptions {
+  endpoint?: string;
   /** The asset manifest (default: the page's cached `/api/fx/assets`). */
   manifest?: () => Promise<FxAssetManifest>;
 }
@@ -408,7 +418,7 @@ export function createPreviewFxAudio(
   let disposed = false;
   const update = () => {
     if (disposed) return;
-    const input = documentAudioInput(current);
+    const input = documentAudioInput(current, options.endpoint ?? "");
     if (input && !manifest && !requested && (input.music !== null || input.cues.some((c) => c.kind === "sfx"))) {
       requested = true;
       (options.manifest ?? (() => loadFxManifest()))().then(

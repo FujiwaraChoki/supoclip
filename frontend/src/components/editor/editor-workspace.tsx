@@ -1050,7 +1050,7 @@ export function EditorWorkspace({
                 252 +
                 (doc.hookTitle?.trim() ? 32 : 0) +
                 (doc.fx ? FX_LANE_HEIGHT + 4 : 0) +
-                (doc.fx?.music ? MUSIC_LANE_HEIGHT + 4 : 0)
+                (doc.audioTrack || doc.fx?.music ? MUSIC_LANE_HEIGHT + 4 : 0)
               }px`,
             } as React.CSSProperties
           }

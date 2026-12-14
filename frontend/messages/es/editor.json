@@ -130,12 +130,24 @@
     "autoLayout": "Composición generada"
   },
   "audioPanel": {
-    "title": "Audio",
-    "description": "Los cambios de audio se incluyen en tu exportación.",
+    "title": "Audio original",
+    "description": "Mezcla una pista o silencia el original para sustituirlo. MP3, WAV o M4A de hasta 10 MB y 5 minutos.",
     "noTrack": "Este clip no tiene pista de audio.",
     "volume": "Volumen",
-    "mute": "Silenciar el audio exportado",
-    "boostWarning": "Subir un audio bajo puede distorsionar los picos altos. Escúchalo antes de exportar."
+    "mute": "Silenciar el audio original",
+    "boostWarning": "Subir un audio bajo puede distorsionar los picos altos. Escúchalo antes de exportar.",
+    "track": "Tu audio",
+    "upload": "Subir audio",
+    "uploading": "Subiendo audio…",
+    "replace": "Reemplazar pista",
+    "remove": "Quitar pista",
+    "level": "Volumen de la pista",
+    "offset": "Iniciar pista en",
+    "loop": "La pista se repite si termina antes que el clip.",
+    "override": "Quita tu pista en Audio para usar la música generada.",
+    "invalid": "Elige un MP3, WAV o M4A válido de hasta 10 MB y 5 minutos.",
+    "previewError": "No se pudo cargar la pista. Pulsa reproducir para volver a intentarlo.",
+    "failed": "No se pudo subir la pista. Inténtalo de nuevo."
   },
   "effects": {
     "title": "Efectos",

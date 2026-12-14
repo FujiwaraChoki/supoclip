@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-14
+
+- **New:** Upload your own MP3, WAV or M4A in the editor’s Audio tab. Pick where the track starts, adjust its volume and mix it with the original sound or mute the original. Short tracks repeat to fill the clip. ([#696](https://github.com/FujiwaraChoki/supoclip/pull/696))
+
 ## 2026-12-13
 
 - **Improved:** Vertical clips follow speakers and moving subjects more smoothly through slow pans and stops. When a presenter stands beside a diagram, both can stay in view. ([#692](https://github.com/FujiwaraChoki/supoclip/pull/692))

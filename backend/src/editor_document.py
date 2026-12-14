@@ -202,6 +202,20 @@ class DocFx(Model):                     # Model = extra="forbid", allow_inf_nan=
     hookTitleSuppressed: bool = False
 
 
+class AudioTrack(Model):
+    id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    name: str = Field(min_length=1, max_length=160)
+    duration: float = Field(ge=0.1, le=300)
+    offset: float = Field(default=0, ge=0)
+    volume: float = Field(default=0.3, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def check_offset(self):
+        if self.offset >= self.duration:
+            raise ValueError("Start within the uploaded audio")
+        return self
+
+
 class EditDocument(Model):
     version: Literal[1] = 1
     segments: list[Segment] = Field(min_length=1, max_length=100)
@@ -211,6 +225,7 @@ class EditDocument(Model):
     effects: Effects = Field(default_factory=Effects)
     volume: float = Field(default=1, ge=0, le=2)
     muted: bool = False
+    audioTrack: AudioTrack | None = None
     # AI headline burned into the top safe area for the first seconds, as generated.
     hookTitle: str = Field(default="", max_length=200)
     hookTiming: HookTiming | None = None
@@ -226,6 +241,8 @@ class EditDocument(Model):
     @model_serializer(mode="wrap")
     def _omit_unset_fx(self, handler):   # VERBATIM: keeps every non-FX document byte-identical to today (AI-H1)
         data = handler(self)
+        if data.get("audioTrack") is None:
+            data.pop("audioTrack", None)
         if data.get("fx") is None:
             data.pop("fx", None)
         if data.get("captionRows") is None:
@@ -949,6 +966,19 @@ def _fx_render_context(document: EditDocument, *, source: Path, output: Path, as
     )
 
 
+def _soundtrack_filter(track: AudioTrack, index: int, source: str | None, total: float) -> str:
+    from .media.ffmpeg import audio_edge_fades
+
+    # The music plays continuously on the final timeline, even across cuts and speed changes.
+    music = (
+        f"[{index}:a]asetpts=N/SR/TB,atrim=start={track.offset:.6f}:duration={total:.6f},"
+        f"asetpts=PTS-STARTPTS,volume={track.volume},{audio_edge_fades(total)}"
+    )
+    if source:
+        music += f"[music];[music]{source}amix=inputs=2:duration=first:normalize=0"
+    return music + "[mix]"
+
+
 def render_document(
     directory: Path,
     job_id: str,
@@ -956,6 +986,7 @@ def render_document(
     preset: str,
     broll_files: dict[str, Path] | None = None,
     *,
+    audio_path: Path | None = None,
     should_cancel=None,
     on_progress=None,
 ):
@@ -1041,18 +1072,41 @@ def render_document(
         "-movflags",
         "+faststart",
     ]
-    # editor_document.render_document, after the B-roll graph is built and before encoding:
+    track = document.audioTrack
+    if track and (audio_path is None or not audio_path.is_file()):
+        raise ValueError("The uploaded audio is missing. Upload it again.")
+    music_input = ["-stream_loop", "-1", "-i", str(audio_path)] if track else []
     if document_needs_fx(document):          # doc.fx with cues/music/globals, or an FX caption template
         from . import editor_fx_render
 
+        picture = directory / f".picture-{job_id}.mp4" if track else output
         ctx = _fx_render_context(
-            document, source=source, output=output, ass=ass, fonts=fonts, overlays=overlays, geometry=geometry,
+            document, source=source, output=picture, ass=ass, fonts=fonts, overlays=overlays, geometry=geometry,
             effect_filters=effect_filters, width=width, height=height, audio=audio, encode_args=video_encode,
             base_video=base_video, directory=directory, hooks=RenderHooks(should_cancel, on_progress),
         )
         try:
-            return editor_fx_render.render_document_fx(document, ctx)   # ctx: RenderDocumentContext (dataclass, WP15a)
+            outcome = editor_fx_render.render_document_fx(document, ctx)
+            if track:
+                # Only the finished FX render knows the actual duration after warps and fallbacks.
+                from .media.ffmpeg import ffprobe_duration, ffprobe_has_audio
+
+                duration = ffprobe_duration(picture)
+                voice = "[0:a]" if ffprobe_has_audio(picture) else None
+                run_render([
+                    "ffmpeg", "-y", "-i", str(picture), *music_input,
+                    "-filter_complex", _soundtrack_filter(track, 1, voice, duration),
+                    "-map", "0:v:0", "-map", "[mix]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart", str(temporary),
+                ], directory, job_id, duration, should_cancel=should_cancel)
+                if should_cancel is not None and should_cancel():
+                    raise InterruptedError("Export cancelled")
+                temporary.replace(output)
+            return outcome
         finally:
+            if track:
+                picture.unlink(missing_ok=True)
+                temporary.unlink(missing_ok=True)
             ass.unlink(missing_ok=True)
     filters, joins = [], []
     for index, segment in enumerate(document.segments):
@@ -1090,19 +1144,22 @@ def render_document(
             f"[audio]volume={0 if document.muted else document.volume},"
             f"{audio_edge_fades(total)}[outa]"
         )
+    if track:
+        filters.append(_soundtrack_filter(track, 1 + len(overlays), "[outa]" if audio else None, total))
     command = [
         "ffmpeg",
         "-y",
         "-i",
         str(source),
         *broll_input_args(overlays),
+        *music_input,
         "-filter_complex",
         ";".join(filters),
         "-map",
         "[finalv]",
     ]
-    if audio:
-        command += ["-map", "[outa]", "-c:a", "aac", "-b:a", "192k"]
+    if audio or track:
+        command += ["-map", "[mix]" if track else "[outa]", "-c:a", "aac", "-b:a", "192k"]
     command += [
         *video_encode,
         "-t",

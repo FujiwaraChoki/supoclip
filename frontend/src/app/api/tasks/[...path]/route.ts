@@ -18,10 +18,12 @@ async function proxyTaskRequest(
   const { path } = await params;
   const incomingUrl = new URL(request.url);
   const targetPath = `/tasks/${path.join("/")}${incomingUrl.search}`;
+  const editor = path[1] === "clips" && path[3] === "editor";
+  const upload = editor && path.length === 5 && path[4] === "audio" && request.method === "POST";
   const body =
     request.method === "GET" || request.method === "HEAD"
       ? undefined
-      : await request.text();
+      : upload ? request.body : await request.text();
 
   const upstream = await fetchBackend(targetPath, {
     method: request.method,
@@ -44,6 +46,7 @@ async function proxyTaskRequest(
       ...conditionalRequestHeaders(request),
     },
     body,
+    ...(upload ? { duplex: "half" } : {}),
     cache: "no-store",
   });
 
@@ -52,9 +55,10 @@ async function proxyTaskRequest(
   // redirect to object storage can produce a request without Origin, so the
   // bucket returns usable bytes but no CORS header. Keep editor assets on this
   // authenticated origin; ordinary clip downloads still use signed redirects.
-  const editorMedia = path.length === 6 && path[1] === "clips" &&
-    path[3] === "editor" && path[4] === "media" &&
-    EDITOR_MEDIA.includes(path[5]);
+  const editorMedia = editor && path.length === 6 && (
+    (path[4] === "media" && EDITOR_MEDIA.includes(path[5])) ||
+    (path[4] === "audio" && /^[a-f0-9]{64}$/.test(path[5]))
+  );
   if (request.method === "GET" && editorMedia && upstream.status === 307) {
     const location = upstream.headers.get("location");
     let target: URL;

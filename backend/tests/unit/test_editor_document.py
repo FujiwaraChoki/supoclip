@@ -445,3 +445,44 @@ def test_export_changes_one_caption_and_leaves_the_next_caption_unchanged(tmp_pa
     assert (after[1] + after[3] - before[1] - before[3]) / 2 == pytest.approx(-72, abs=4)
     assert (after[2] - after[0]) / (before[2] - before[0]) == pytest.approx(1.5, abs=.15)
     assert bounds(pixels("changed", 1.5)) == bounds(pixels("original", 1.5))
+
+
+@pytest.mark.parametrize("change", [{"id": "../track"}, {"volume": 1.1}, {"offset": 1}, {"duration": 301}])
+def test_uploaded_track_is_bounded(change):
+    with pytest.raises(ValueError):
+        document(audioTrack={"id": "a" * 64, "name": "track.wav", "duration": 1, **change})
+
+
+@pytest.mark.parametrize("source,muted,fx", [(False, False, False), (True, True, False),
+                                             (True, False, False), (True, True, True)])
+def test_uploaded_track_loops_across_cuts_and_respects_original_mute(tmp_path, monkeypatch, source, muted, fx):
+    import numpy as np
+    from types import SimpleNamespace
+    from src.editor_audio import store_audio, render_audio_path
+    from src.media_storage import MediaStorage
+
+    monkeypatch.setenv("FX_RUNTIME", "off")
+    storage = MediaStorage(SimpleNamespace(temp_dir=str(tmp_path), media_storage="local",
+                                           media_s3_bucket=None, media_s3_prefix=""))
+    inputs = ["-f", "lavfi", "-i", "color=size=160x90:duration=2"]
+    if source:
+        inputs += ["-f", "lavfi", "-i", "sine=frequency=440:duration=2"]
+    subprocess.run(["ffmpeg", "-v", "error", *inputs, str(tmp_path / "clean.mp4")], check=True)
+    song = tmp_path / "song.m4a"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:duration=0.6",
+                    "-af", "volume=0:enable='lt(t,0.2)'", str(song)], check=True)
+    track = store_audio(storage, "project", song.read_bytes())
+    doc = document(framing={"aspect": "original"}, muted=muted,
+                   audioTrack={**track, "name": "song.m4a", "offset": 0.25, "volume": 0.5},
+                   fx={"music": {"mood": "chill", "bed": "chill-rainy-forest"}} if fx else None)
+    audio = render_audio_path(storage, "project", track["id"])
+    render_document(tmp_path, "demo", doc, "tiktok", audio_path=audio)
+    pcm = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(tmp_path / "export-demo.mp4"),
+                                   "-ac", "1", "-ar", "48000", "-f", "f32le", "-"])
+    samples = np.frombuffer(pcm, dtype=np.float32)
+    assert len(samples) / 48000 == pytest.approx(1.5, abs=0.05)
+    for at in (0.05, 1.25):
+        start = int(at * 48000)
+        spectrum = np.abs(np.fft.rfft(samples[start:start + 4800])) / 2400
+        assert spectrum[88] > 0.02
+        assert bool(spectrum[44] > 0.02) == (source and not muted)

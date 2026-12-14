@@ -426,7 +426,8 @@ def studio_plan(document, segments: Sequence[Segment]) -> FxPlan:
         return FxPlan(style=EditStyle(), template=template, seed=0, edit_duration=edit_duration(segments))
     return FxPlan(
         style=fx.style, template=template, seed=int(fx.seed), edit_duration=edit_duration(segments),
-        sensitivity=fx.sensitivity, timing=fx.timing, mood=fx.mood, cues=tuple(cues), music=fx.music,
+        sensitivity=fx.sensitivity, timing=fx.timing, mood=fx.mood, cues=tuple(cues),
+        music=None if document.audioTrack else fx.music,
         grade=fx.grade, grain=fx.grain, progress_bar=bool(fx.progressBar), loop_ending=fx.loopEnding,
         hook_title_suppressed=bool(fx.hookTitleSuppressed),
     )

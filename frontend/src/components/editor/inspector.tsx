@@ -55,6 +55,7 @@ import { offeredFxTemplates } from "@/lib/fx/edit-style-request";
 import { cn } from "@/lib/utils";
 import { useEditStylesInfo } from "@/components/edit-intensity";
 import { editorMessage, Field, Panel, Range, Section } from "./studio-ui";
+import { AudioTrackPanel } from "./audio-track-panel";
 import { BRollPanel } from "./broll-panel";
 import { CaptionTemplatePicker } from "./caption-template-picker";
 import { FxLookControls, FxPanel, useFxEditor } from "./fx-panel";
@@ -909,41 +910,42 @@ export function Inspector({
               select={selectBroll}
             />
           </TabsContent>
-          <TabsContent value="audio" className="space-y-6 p-4">
-            <Section
-              title={t("audioPanel.title")}
-              description={t("audioPanel.description")}
-            >
-              {!asset.hasAudio && (
+          <TabsContent value="audio" forceMount className="space-y-6 p-4 data-[state=inactive]:hidden">
+            <Section title={t("audioPanel.title")}>
+              {!asset.hasAudio ? (
                 <Alert>
                   <Info />
                   <AlertDescription>
                     {t("audioPanel.noTrack")}
                   </AlertDescription>
                 </Alert>
-              )}
-              <Range
-                label={t("audioPanel.volume")}
-                value={doc.volume * 100}
-                min={0}
-                max={200}
-                unit="%"
-                onChange={(volume) =>
-                  update((d) => ({ ...d, volume: volume / 100 }), "volume")
-                }
-              />
-              <SwitchRow
-                id="mute-export"
-                label={t("audioPanel.mute")}
-                checked={doc.muted}
-                onChange={(muted) => update((d) => ({ ...d, muted }))}
-              />
-              {doc.volume > 1 && (
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t("audioPanel.boostWarning")}
-                </p>
+              ) : (
+                <>
+                  <Range
+                    label={t("audioPanel.volume")}
+                    value={doc.volume * 100}
+                    min={0}
+                    max={200}
+                    unit="%"
+                    onChange={(volume) =>
+                      update((d) => ({ ...d, volume: volume / 100 }), "volume")
+                    }
+                  />
+                  <SwitchRow
+                    id="mute-export"
+                    label={t("audioPanel.mute")}
+                    checked={doc.muted}
+                    onChange={(muted) => update((d) => ({ ...d, muted }))}
+                  />
+                  {doc.volume > 1 && (
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {t("audioPanel.boostWarning")}
+                    </p>
+                  )}
+                </>
               )}
             </Section>
+            <AudioTrackPanel key={endpoint} endpoint={endpoint} doc={doc} hasAudio={asset.hasAudio} update={update} />
           </TabsContent>
           <TabsContent value="effects" className="space-y-6 p-4">
             <Section
