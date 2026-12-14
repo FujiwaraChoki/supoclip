@@ -56,6 +56,7 @@ import {
   type EditDocument,
 } from "@/lib/editor/document";
 import { DEFAULT_EDIT_STYLE, isFxTemplate } from "@/lib/fx/core/types";
+import { closestFromEvent } from "@/lib/event-target";
 import { cn } from "@/lib/utils";
 import type { TextDraft } from "@/lib/editor/render";
 import { editorRequest, useEditor } from "./use-editor";
@@ -546,7 +547,7 @@ export function EditorWorkspace({
   };
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement;
+      const closest = (selector: string) => closestFromEvent(event, selector);
       const key = event.key.toLowerCase();
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
       const modalOpen =
@@ -556,7 +557,7 @@ export function EditorWorkspace({
         reloadOpen ||
         rebuildOpen ||
         backupsOpen ||
-        Boolean(target.closest("[role=dialog]"));
+        Boolean(closest("[role=dialog]"));
       if (modalOpen || !doc || !asset) return;
       if (event.metaKey || event.ctrlKey) {
         if (key === "s") {
@@ -565,7 +566,7 @@ export function EditorWorkspace({
           return;
         }
         // Keep native undo/redo inside text fields and menus, but allow editor undo/redo from sliders, tabs, and selects.
-        if (target.closest("input,textarea,[contenteditable=true],[role=menu],[role=menuitem]")) return;
+        if (closest("input,textarea,[contenteditable=true],[role=menu],[role=menuitem]")) return;
         if (key === "z") {
           event.preventDefault();
           if (event.shiftKey) editor.redo();
@@ -581,9 +582,9 @@ export function EditorWorkspace({
       }
       if (
         clipsOpen ||
-        target.closest("input,textarea,select,[contenteditable=true],[role=menu],[role=menuitem]") ||
+        closest("input,textarea,select,[contenteditable=true],[role=menu],[role=menuitem]") ||
         Object.entries(WIDGET_KEYS).some(
-          ([selector, keys]) => target.closest(selector) && keys.includes(key),
+          ([selector, keys]) => closest(selector) && keys.includes(key),
         )
       )
         return;

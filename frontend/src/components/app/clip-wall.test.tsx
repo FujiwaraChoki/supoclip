@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import messages from "../../../messages/en/task.json";
@@ -90,6 +90,35 @@ describe("ClipTile", () => {
 });
 
 describe("ClipFocus", () => {
+  it("navigates with the arrow keys when the key event's target is not an element", () => {
+    const onNavigate = vi.fn();
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => errors.push(event.error);
+    window.addEventListener("error", onError);
+    try {
+      render(
+        <ClipFocus
+          clip={clip()}
+          taskId="t"
+          index={1}
+          total={4}
+          busy={false}
+          editable={false}
+          onNavigate={onNavigate}
+          onClose={vi.fn()}
+          onDownload={vi.fn()}
+          hookTypeLabel={() => ""}
+        />,
+      );
+      fireEvent.keyDown(document, { key: "ArrowRight" });
+      fireEvent.keyDown(window, { key: "ArrowLeft" });
+      expect(errors).toEqual([]);
+      expect(onNavigate.mock.calls).toEqual([[1], [-1]]);
+    } finally {
+      window.removeEventListener("error", onError);
+    }
+  });
+
   it("lists the source moments of a stitched clip and what a part delivers", () => {
     render(
       <ClipFocus
