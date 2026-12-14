@@ -1280,6 +1280,7 @@ async def _create_task(
     request: Request, db: AsyncSession, attempt: SourceAttempt, *,
     auth_ctx: Optional[AuthContext] = None, live_part: Optional[LivePart] = None,
     recording_part: Optional[RecordingPart] = None,
+    channel_upload: str | None = None, channel_limit: int | None = None, channel_automatic: bool = False,
 ):
     """``auth_ctx``, ``live_part`` and ``recording_part`` are only passed internally.
 
@@ -1625,9 +1626,13 @@ async def _create_task(
                         # Make the render settings visible with the queued row, before releasing the source lock.
                         **({"source_metadata": {
                             "source_key": source_key,
+                            **({
+                                "channel_upload": channel_upload, "channel_limit": channel_limit,
+                                "channel_automatic": channel_automatic,
+                            } if channel_upload else {}),
                             "output_format": output_format,
                             "clip_length": clip_length,
-                        }} if source_key else {}),
+                        }} if source_key or channel_upload else {}),
                     )
                 except TaskIdempotencyReplay:
                     # A concurrent request with this key committed its task first

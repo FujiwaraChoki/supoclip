@@ -21,6 +21,11 @@ describe("pickCancellationOffer", () => {
       .toEqual({ kind: "upgrade", plan: creator, interval: "year" });
   });
 
+  it("lets a light Creator user review Pro without changing the billing interval", () => {
+    expect(pickCancellationOffer({ eligible: true, currentPlan: creator, nextPlan: null, interval: "year", usagePct: 1 }))
+      .toMatchObject({ kind: "smaller", plan: pro, interval: "year" });
+  });
+
   it("shows monthly Creator subscribers their yearly saving", () => {
     expect(pickCancellationOffer({ eligible: true, currentPlan: creator, nextPlan: null, interval: "month", usagePct: 95 }))
       .toMatchObject({ kind: "annual", plan: creator, savings: 49.98 });

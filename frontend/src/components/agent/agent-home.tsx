@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { AgentComposer } from "@/components/agent/agent-composer";
 import { AgentMark } from "@/components/agent/agent-mark";
 import { PostRow } from "@/components/agent/agent-cards";
+import { CreatorTools, useCreatorWorkspace } from "@/components/creator-tools";
 import { AppShell } from "@/components/app/app-shell";
 import { ClipCover } from "@/components/app/clip-cover";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -136,6 +137,7 @@ export function AgentHome({ manualHref = "/?mode=manual" }: { manualHref?: strin
   );
 
   const gate = useAgentGate("agent_home");
+  const creator = useCreatorWorkspace("home");
 
   const start = async (message: string, attachments: Attachment[]) => {
     setStarting(true);
@@ -192,6 +194,7 @@ export function AgentHome({ manualHref = "/?mode=manual" }: { manualHref?: strin
               {t("manualLink")}
             </Link>
           </p>
+          {creator && <div className="mt-4"><CreatorTools workspace={creator} /></div>}
           {gate.dialog}
         </div>
 

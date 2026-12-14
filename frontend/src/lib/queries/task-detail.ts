@@ -270,5 +270,5 @@ export function useTaskSocialPosts(taskId: string, enabled: boolean) {
   const reload = useCallback(async () => {
     await refetch();
   }, [refetch]);
-  return { posts: query.data ?? NO_POSTS, reload };
+  return { posts: query.data ?? NO_POSTS, loaded: query.isSuccess, reload };
 }

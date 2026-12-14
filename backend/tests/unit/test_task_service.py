@@ -1087,3 +1087,17 @@ def test_download_errors_keep_their_wording():
 
     assert user_facing_error(StreamSourceError("This VOD is private")) == "This VOD is private"
     assert user_facing_error(YouTubeGeoRestrictedError()) == str(YouTubeGeoRestrictedError())
+
+
+@pytest.mark.asyncio
+async def test_channel_limit_renders_the_best_moments_in_order():
+    service = build_task_service()
+    service.task_repo.load_source_metadata = AsyncMock(return_value={"channel_limit": 2})
+    service.video_service.process_video_complete.return_value["segments_to_render"] = [
+        {"start": 0, "end": 10, "virality_score": 20},
+        {"start": 10, "end": 20, "virality_score": "80"},
+        {"start": 20, "end": 30, "virality_score": 90},
+    ]
+    await service.process_task(task_id="sample", url="https://www.youtube.com/watch?v=demo", source_type="youtube")
+    calls = service.video_service.create_single_clip.await_args_list
+    assert sorted((call.args[2], call.args[1]["start"]) for call in calls) == [(0, 10), (1, 20)]

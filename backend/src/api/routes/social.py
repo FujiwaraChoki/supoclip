@@ -296,6 +296,7 @@ async def create_post(request: Request, db: AsyncSession = Depends(get_db)):
             hashtags=hashtags,
             privacy_level=body.get("privacy_level"),
             scheduled_for=body.get("scheduled_for"),
+            **({"schedule_only": True} if body.get("schedule_only") is True else {}),
             team_id=ctx.team_id,
         )
     except SocialError as exc:

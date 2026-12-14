@@ -15,6 +15,10 @@ import { getClipUrl, requestAction, EXPORT_PRESETS } from "@/lib/clip-actions";
 import { clipExportFilePath, pollClipExport, triggerFileDownload } from "@/lib/clip-export";
 import { followClipJob } from "@/lib/clip-job";
 import { downloadAllClips } from "@/lib/clip-archive";
+import { Radio, WandSparkles } from "lucide-react";
+import { ChannelDialog, styleLink, useCreatorWorkspace } from "@/components/creator-tools";
+import { DailyPlanner } from "@/components/daily-planner";
+import { recordChoice } from "@/lib/creator-tools";
 import { trackClipExport } from "@/lib/clip-export-tracking";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { taskPathFromCreate } from "@/lib/task-create";
@@ -356,6 +360,8 @@ const TaskClipTile = memo(function TaskClipTile({
 
 export default function TaskPage() {
   const t = useTranslations("task");
+  const creatorText = useTranslations("common.creator");
+  const [channelOpen, setChannelOpen] = useState(false);
   const tHome = useTranslations("home");
   const tLibrary = useTranslations("library");
   const copyText = useCopyText();
@@ -480,11 +486,14 @@ export default function TaskPage() {
   const isSeries = workflow === "series";
   const heroClip = SINGLE_OUTPUT.has(workflow) && clips.length === 1 ? clips[0] : null;
   const socialEnabled = Boolean(session?.user?.id) && task?.status === "completed";
-  const publishSurfaceVisible = focusIndex !== null || isSeries || Boolean(heroClip);
+  const [exported, setExported] = useState(false);
+  const creator = useCreatorWorkspace("project", socialEnabled && !lockedPreview && session?.user?.id === task?.user_id);
+  const showPlanner = !!creator && billingSummary?.can_schedule_posts === true && clips.length > 1;
+  const publishSurfaceVisible = focusIndex !== null || isSeries || Boolean(heroClip) || showPlanner;
   const socialContext = useSocialPublishContext(socialEnabled && publishSurfaceVisible);
   const socialConnections = socialContext.connections ?? NO_CONNECTIONS;
   const socialProviders = socialContext.providers ?? NO_PROVIDERS;
-  const { posts: socialPosts, reload: loadSocialPosts } = useTaskSocialPosts(taskId, socialEnabled);
+  const { posts: socialPosts, loaded: postsReady, reload: loadSocialPosts } = useTaskSocialPosts(taskId, socialEnabled);
   useSocialPostToasts(socialPosts);
 
   const buildSupportError = useCallback(async (response: Response, fallbackMessage: string) => {
@@ -654,6 +663,7 @@ export default function TaskPage() {
       });
 
       if (response.ok) {
+        recordChoice(taskId, "discard");
         removeTaskDrafts(String(params.id), clipId);
         updateTaskDetail<TaskDetails, Clip>(queryClient, taskId, (current) => ({ ...current, clips: current.clips.filter((clip) => clip.id !== clipId) }));
         setDeletingClipId(null);
@@ -822,6 +832,11 @@ export default function TaskPage() {
     }
   };
 
+  function noteDownload() {
+    recordChoice(taskId, "download");
+    setExported(true);
+  }
+
   const handleExportClip = async (clipId: string, fallbackFilename: string) => {
     if (!session?.user?.id || !task?.id) return;
 
@@ -845,6 +860,7 @@ export default function TaskPage() {
       `${fallbackFilename.replace(/\.mp4$/i, "")}_${exportPreset}.mp4`,
     );
     void trackClipExport({ userId: session.user.id, surface: "task", format: exportPreset });
+    noteDownload();
   };
 
   const downloadOriginal = (clip: Clip) => {
@@ -856,6 +872,7 @@ export default function TaskPage() {
     link.click();
     link.remove();
     if (session?.user?.id) void trackClipExport({ userId: session.user.id, surface: "task", format: "original" });
+    noteDownload();
   };
 
   const handleDownloadClip = (clip: Clip) => {
@@ -878,6 +895,7 @@ export default function TaskPage() {
         fallbackMessage: t("errors.downloadAll"),
       });
       if (session?.user?.id) void trackClipExport({ userId: session.user.id, surface: "task", format: "zip" });
+      noteDownload();
     } catch (downloadError) {
       toast.error(downloadError instanceof Error ? downloadError.message : t("errors.downloadAll"));
     } finally {
@@ -1086,6 +1104,10 @@ export default function TaskPage() {
   const focusedRendering = focusedClip ? renderingClip(focusedClip) : false;
   const tileTaskId = task?.id ?? String(params.id);
   const tileEditable = task?.status === "completed" && !readOnly && !lockedPreview;
+  const planner = showPlanner && tileEditable && !clipJobActive && postsReady && (
+    <DailyPlanner key={taskId} taskId={taskId} clips={sortedClips} exported={exported} accounts={socialConnections}
+      providers={socialProviders} posts={socialPosts} reload={loadSocialPosts} />
+  );
   const tileRenderingLabel = t("fx.rendering");
   const renderTile = (clip: Clip, index: number) => (
     <TaskClipTile
@@ -1249,6 +1271,14 @@ export default function TaskPage() {
                     <DropdownMenuItem onSelect={() => setSettingsSheetOpen(true)} disabled={clipJobActive}>
                       <Settings2 />{t("restyle")}
                     </DropdownMenuItem>
+                    {creator && tileEditable && <>
+                      <DropdownMenuItem asChild>
+                        <a href={styleLink(taskId)}><WandSparkles />{creatorText("reuse")}</a>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setChannelOpen(true)}>
+                        <Radio />{creatorText(creator.prefs?.channel ? "manage" : "watch")}
+                      </DropdownMenuItem>
+                    </>}
                     {task.share_enabled && (
                       <DropdownMenuItem onSelect={() => void handleRevokeShareLink()} disabled={isRevokingShare}>
                         <Link2Off />{isRevokingShare ? t("disabling") : t("disableShare")}
@@ -1271,6 +1301,7 @@ export default function TaskPage() {
         {alreadyProcessing && task && (task.status === "queued" || task.status === "processing") && (
           <p role="status" className="mb-4 text-sm text-muted-foreground">{t("alreadyProcessing")}</p>
         )}
+        {creator && tileEditable && <ChannelDialog key={taskId} workspace={creator} taskId={taskId} open={channelOpen} onOpenChange={setChannelOpen} />}
         {reconnecting && <p role="status" className="mb-4 text-sm text-muted-foreground">{readOnly ? t("reconnectingOther") : t("reconnectingOwn")}</p>}
         {clipJob && (
           clipJob.error ? (
@@ -1345,7 +1376,7 @@ export default function TaskPage() {
             locked={renderingClip}
             busyId={pendingAction}
             downloadingAll={isDownloadingAll}
-            toolbar={formatSelect}
+            toolbar={<>{planner}{formatSelect}</>}
             onOpen={(clip) => setFocusIndex(sortedClips.findIndex((item) => item.id === clip.id))}
             onDownload={handleDownloadClip}
             onDownloadAll={() => void handleDownloadAll()}
@@ -1394,7 +1425,8 @@ export default function TaskPage() {
                   ))}
                 </div>
               ) : <span />}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {planner}
                 <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
                 {formatSelect}
               </div>

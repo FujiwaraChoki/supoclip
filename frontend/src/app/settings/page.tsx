@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PaymentFailedBanner } from "@/components/payment-failed-banner";
 import { SubscriptionCancelBanner } from "@/components/subscription-cancel-banner";
 import { DeleteAccountSection } from "@/components/delete-account-section";
+import { ProjectEmails } from "@/components/creator-tools";
 import { EmailChangeSection } from "@/components/email-change-section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -445,6 +446,7 @@ export default function SettingsPage() {
                   </Label>
                   <Switch id="completion-emails" checked={completionEmails} onCheckedChange={setCompletionEmails} disabled={isLoading} />
                 </div>
+                {!isTeamWorkspace && <ProjectEmails />}
                 {socialAccess === true && (
                   <div className="flex items-center justify-between gap-4 border-t pt-4">
                     <Label htmlFor="publish-emails" className="flex-col items-start gap-0.5">

@@ -622,9 +622,8 @@ class TaskService(ClipEditingMixin):
             # Reduced-resolution plans download at their output quality and get
             # a final downscale; 1080p plans keep the renderer's output.
             download_quality, output_short_side = reduced_media_limits(billing)
-            source_range = SourceRange.from_metadata(
-                await self.task_repo.load_source_metadata(self.db, task_id)
-            )
+            stored_source = await self.task_repo.load_source_metadata(self.db, task_id) or {}
+            source_range = SourceRange.from_metadata(stored_source)
             media_key = self._build_cache_key(
                 url, source_type, processing_mode, download_quality, source_range
             )
@@ -793,6 +792,17 @@ class TaskService(ClipEditingMixin):
 
             # Render clips incrementally: render, save, notify one at a time
             segments_to_render = result.get("segments_to_render", [])
+            limit = stored_source.get("channel_limit")
+            if isinstance(limit, int) and 1 <= limit <= 10:
+                # Rank the selection, then keep those moments in timeline order.
+                def score(index: int) -> float:
+                    try:
+                        return float(segments_to_render[index].get("virality_score") or 0)
+                    except (TypeError, ValueError):
+                        return 0.0
+
+                ranked = sorted(range(len(segments_to_render)), key=score, reverse=True)
+                segments_to_render = [segments_to_render[i] for i in sorted(ranked[:limit])]
             # A free preview renders only its best clip; the others are listed, locked.
             preview_index: Optional[int] = None
             if is_locked_preview(task_row) and segments_to_render:
@@ -1195,6 +1205,8 @@ class TaskService(ClipEditingMixin):
                     "source_kind": source_kind(source_type, url),
                     **stage_timings,
                     "clip_count": len(clip_ids),
+                    **({"channel_automatic": stored_source.get("channel_automatic") is True}
+                       if stored_source.get("channel_upload") else {}),
                     "processing_seconds": elapsed_seconds(started_at),
                     "cache_hit": cache_hit,
                 },
