@@ -141,3 +141,16 @@ it("forwards If-None-Match and passes through 304 Not Modified on task detail", 
     }),
   );
 });
+
+it("forwards uploaded audio as a binary stream", async () => {
+  const audioPath = [...path.slice(0, 4), "audio"];
+  const bytes = new Uint8Array([255, 0, 192, 129, 255]);
+  vi.mocked(fetchBackend).mockResolvedValue(Response.json({}, { status: 201 }));
+  const response = await POST(new Request("https://app.example/api/tasks/" + audioPath.join("/"), {
+    method: "POST", body: bytes, headers: { "Content-Type": "application/octet-stream" },
+  }), context(audioPath));
+  expect(response.status).toBe(201);
+  const init = vi.mocked(fetchBackend).mock.calls[0][1];
+  expect(init).toMatchObject({ method: "POST", userId: "owner", duplex: "half" });
+  expect(new Uint8Array(await new Response(init?.body).arrayBuffer())).toEqual(bytes);
+});

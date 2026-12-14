@@ -130,12 +130,24 @@
     "autoLayout": "Layout gerado"
   },
   "audioPanel": {
-    "title": "Áudio",
-    "description": "As alterações de áudio entram na exportação.",
+    "title": "Áudio original",
+    "description": "Misture uma faixa ou silencie o original para substituí-lo. MP3, WAV ou M4A de até 10 MB e 5 minutos.",
     "noTrack": "Este clipe não tem faixa de áudio.",
     "volume": "Volume",
-    "mute": "Silenciar o áudio da exportação",
-    "boostWarning": "Aumentar um áudio baixo pode distorcer os picos altos. Ouça antes de exportar."
+    "mute": "Silenciar áudio original",
+    "boostWarning": "Aumentar um áudio baixo pode distorcer os picos altos. Ouça antes de exportar.",
+    "track": "Seu áudio",
+    "upload": "Enviar áudio",
+    "uploading": "Enviando áudio…",
+    "replace": "Substituir faixa",
+    "remove": "Remover faixa",
+    "level": "Volume da faixa",
+    "offset": "Iniciar faixa em",
+    "loop": "A faixa se repete se terminar antes do clipe.",
+    "override": "Remova sua faixa em Áudio para usar a música gerada.",
+    "invalid": "Escolha um MP3, WAV ou M4A válido de até 10 MB e 5 minutos.",
+    "previewError": "Não foi possível carregar a faixa. Pressione reproduzir para tentar novamente.",
+    "failed": "Não foi possível enviar a faixa. Tente novamente."
   },
   "effects": {
     "title": "Efeitos",

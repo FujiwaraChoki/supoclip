@@ -26,7 +26,14 @@ caption styling, framing, audio gain, and video effects separately from the medi
   is editable there too and shows at the top for the first few seconds.
 - Drag the preview vertically to position captions. Use **Framing** to drag the
   subject, choose fit/fill, zoom, and select vertical, square, or original format.
-- **Audio** controls exported gain/muting. Playback speed changes preview only.
+- In **Audio**, choose **Upload audio** to add one MP3, WAV or M4A file up to
+  10 MB and five minutes long. Use **Start track at** to choose the point in
+  the file that plays at the start of the clip. The track plays across cuts
+  and repeats from the beginning if it ends early.
+- Adjust the two volumes independently or turn on **Mute original audio** to
+  hear just the upload and any sound effects. An upload replaces generated music
+  until you remove it. Replacing or removing a track is undoable. Both export
+  modes include the mix. Playback speed changes preview only.
 - **Effects** affect the video independently of the caption layer.
 - Undo/redo covers draft changes. **Restore original** resets the editing baseline
   and is itself undoable. Original generated files remain on the results page.

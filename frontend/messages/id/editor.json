@@ -130,12 +130,24 @@
     "autoLayout": "Tata letak hasil pembuatan"
   },
   "audioPanel": {
-    "title": "Audio",
-    "description": "Perubahan audio ikut dalam ekspor.",
+    "title": "Audio asli",
+    "description": "Campurkan trek atau bisukan audio asli untuk menggantinya. MP3, WAV, atau M4A hingga 10 MB dan 5 menit.",
     "noTrack": "Clip ini tidak punya trek audio.",
     "volume": "Volume",
-    "mute": "Bisukan audio ekspor",
-    "boostWarning": "Menaikkan audio yang pelan bisa membuat puncak keras pecah. Dengarkan dulu sebelum mengekspor."
+    "mute": "Bisukan audio asli",
+    "boostWarning": "Menaikkan audio yang pelan bisa membuat puncak keras pecah. Dengarkan dulu sebelum mengekspor.",
+    "track": "Audio Anda",
+    "upload": "Unggah audio",
+    "uploading": "Mengunggah audio…",
+    "replace": "Ganti trek",
+    "remove": "Hapus trek",
+    "level": "Volume trek",
+    "offset": "Mulai trek pada",
+    "loop": "Trek akan diulang jika berakhir sebelum klip selesai.",
+    "override": "Hapus trek Anda di Audio untuk memakai musik yang dihasilkan.",
+    "invalid": "Pilih MP3, WAV, atau M4A yang bisa diputar hingga 10 MB dan 5 menit.",
+    "previewError": "Trek gagal dimuat. Tekan putar untuk mencoba lagi.",
+    "failed": "Gagal mengunggah trek. Coba lagi."
   },
   "effects": {
     "title": "Efek",

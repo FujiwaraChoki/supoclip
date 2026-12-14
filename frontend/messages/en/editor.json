@@ -130,12 +130,24 @@
     "autoLayout": "Generated layout"
   },
   "audioPanel": {
-    "title": "Audio",
-    "description": "Audio changes are included in your export.",
+    "title": "Original audio",
+    "description": "Mix in a track or mute the original to replace it. MP3, WAV or M4A up to 10 MB and 5 minutes.",
     "noTrack": "This clip has no audio track.",
     "volume": "Volume",
-    "mute": "Mute export audio",
-    "boostWarning": "Boosting quiet audio can clip loud peaks. Listen through before exporting."
+    "mute": "Mute original audio",
+    "boostWarning": "Boosting quiet audio can clip loud peaks. Listen through before exporting.",
+    "track": "Your audio",
+    "upload": "Upload audio",
+    "uploading": "Uploading audio…",
+    "replace": "Replace track",
+    "remove": "Remove track",
+    "level": "Track volume",
+    "offset": "Start track at",
+    "loop": "The track repeats if it ends before the clip.",
+    "override": "Remove your track in Audio to use generated music.",
+    "invalid": "Choose a playable MP3, WAV or M4A up to 10 MB and 5 minutes.",
+    "previewError": "Couldn’t load the track. Press play to retry.",
+    "failed": "Couldn’t upload the track. Try again."
   },
   "effects": {
     "title": "Effects",

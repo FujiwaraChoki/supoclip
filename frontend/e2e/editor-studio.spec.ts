@@ -899,3 +899,65 @@ test("marking and cancelling on a narrow screen leaves the draft unchanged", asy
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
   expect(documents.get("clip1")!.revision).toBe(0);
 });
+
+test("uploaded audio replaces muted source in preview, saved drafts and browser exports", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const documents = await setup(page);
+  const song = execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:duration=1", "-f", "mp3", "-",
+  ]);
+  const id = "a".repeat(64);
+  await page.route("**/editor/audio", (route) => {
+    expect(route.request().postDataBuffer()?.equals(song)).toBe(true);
+    return route.fulfill({ status: 201, json: { id, duration: 1 } });
+  });
+  await page.route(`**/editor/audio/${id}`, (route) => route.fulfill({ body: song, contentType: "audio/mpeg" }));
+  const audio = page.getByRole("tab", { name: "Audio" });
+  await audio.click();
+  const picker = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Upload audio" }).click();
+  await (await picker).setFiles({ name: "Sunrise.mp3", mimeType: "audio/mpeg", buffer: song });
+  await page.getByRole("switch", { name: "Mute original audio" }).click();
+  const volume = page.getByRole("slider", { name: "Track volume" });
+  await volume.press("End");
+  await page.getByRole("slider", { name: "Start track at" }).press("ArrowRight");
+  await expect(page.getByText("Sunrise.mp3 · 100%")).toBeInViewport();
+  const saved = () => documents.get("clip1")!.document;
+  await expect.poll(saved).toMatchObject({ muted: true, audioTrack: { id, volume: 1, offset: 0.1 } });
+  const preview = page.waitForResponse(`**/editor/audio/${id}`);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  expect((await preview).ok()).toBe(true);
+  await expect.poll(() => page.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(1);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.getByRole("button", { name: "Remove track" }).click();
+  await expect(volume).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(volume).toHaveAttribute("aria-valuenow", "100");
+  await expect.poll(() => saved().audioTrack?.id).toBe(id);
+  await page.reload();
+  await audio.click();
+  await expect(page.getByText("Sunrise.mp3", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Framing" }).click();
+  await page.getByRole("radio", { name: "Original", exact: true }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: /On this device/ }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export clip", exact: true }).click();
+  const file = info.outputPath("mix.mp4");
+  await (await download).saveAs(file);
+  // After two loops the uploaded tone should still be audible without the 440 Hz original.
+  const pcm = execFileSync("ffmpeg", [
+    "-v", "error", "-ss", "2.3", "-i", file, "-t", "0.2", "-ar", "48000", "-ac", "1", "-f", "f32le", "-",
+  ]);
+  const tone = (hz: number) => {
+    let x = 0, y = 0;
+    for (let i = 0; i < pcm.length / 4; i++) {
+      const phase = (2 * Math.PI * i * hz) / 48000;
+      x += pcm.readFloatLE(i * 4) * Math.cos(phase);
+      y += pcm.readFloatLE(i * 4) * Math.sin(phase);
+    }
+    return Math.hypot(x, y) / (pcm.length / 4);
+  };
+  expect(tone(880)).toBeGreaterThan(0.02);
+  expect(tone(440)).toBeLessThan(0.002);
+});

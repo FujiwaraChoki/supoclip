@@ -854,3 +854,18 @@ def test_a_rebuilt_session_replaces_this_machines_older_media(storage, tmp_path)
     storage.restore_editor_media(directory, version="second")
     # Sessions prepared before versions existed keep the earlier behaviour.
     storage.restore_editor_media(directory)
+
+
+def test_audio_track_survives_a_cold_worker_and_is_scoped_to_its_project(storage, tmp_path):
+    import subprocess
+    from src.editor_audio import render_audio_path, store_audio
+
+    data = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1", "-f", "mp3", "-",
+    ])
+    track = store_audio(storage, "project", data)
+    storage.config.temp_dir = str(tmp_path / "worker")
+    restored = render_audio_path(storage, "project", track["id"])
+    assert restored.read_bytes() == next(iter(storage.client.objects.values()))
+    with pytest.raises(ClientError):
+        render_audio_path(storage, "other", track["id"])

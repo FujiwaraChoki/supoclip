@@ -517,7 +517,7 @@ export function Timeline({
               </button>
             ) : undefined,
           )}
-          {doc.fx?.music && header(<Music className="size-4" />, t("fxTimeline.musicLane"), TRACK.music)}
+          {(doc.audioTrack || doc.fx?.music) && header(<Music className="size-4" />, t("fxTimeline.musicLane"), TRACK.music)}
         </div>
         <div ref={scroller} className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
           <div ref={lanes} className="relative space-y-1" style={{ width: `${zoom * 100}%` }}>
@@ -677,7 +677,7 @@ export function Timeline({
                   );
                 })}
             </div>
-            {doc.fx?.music && <MusicTrack doc={doc} {...scrubbing} />}
+            {(doc.audioTrack || doc.fx?.music) && <MusicTrack doc={doc} {...scrubbing} />}
             {range && (
               <div
                 aria-hidden

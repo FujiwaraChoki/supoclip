@@ -17,6 +17,7 @@ from sqlalchemy import text
 from ..database import AsyncSessionLocal
 from ..media_storage import MediaStorage, VIDEO_SUFFIXES, STORAGE_ERRORS, is_s3
 from botocore.exceptions import ClientError
+from ..editor_audio import audio_directory
 from ..editor_document import editor_dir
 from ..local_volume import volume_id
 from ..repositories.media_repository import source_guard, queue_delete
@@ -42,6 +43,7 @@ async def reference_index(db, storage):
     rows = await db.execute(text("SELECT id, task_id, filename, file_path FROM generated_clips"))
     rows = list(rows)
     editors = {editor_dir(storage.config.temp_dir, row.task_id, row.id, row.filename).name for row in rows}
+    editors.update(audio_directory(storage.config.temp_dir, task).name for task in {row.task_id for row in rows})
     clips = {row.file_path for row in rows}
     # A post being published may still upload a render the clip already replaced.
     rows = await db.execute(text(

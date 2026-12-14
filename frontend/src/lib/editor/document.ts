@@ -108,6 +108,14 @@ export interface BRollClip {
   fadeOut?: boolean;
   fadeDuration?: number | null;
 }
+export interface AudioTrack {
+  id: string;
+  name: string;
+  duration: number;
+  offset: number;
+  volume: number;
+}
+
 export interface EditDocument {
   version: 1;
   segments: Segment[];
@@ -117,6 +125,7 @@ export interface EditDocument {
   effects: Effects;
   volume: number;
   muted: boolean;
+  audioTrack?: AudioTrack;
   /** Headline shown at the top for the first seconds; absent on very old drafts. */
   hookTitle?: string;
   /** Hook visibility in edited/output seconds. Missing preserves the generated default. */

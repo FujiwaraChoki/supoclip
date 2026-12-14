@@ -130,12 +130,24 @@
     "autoLayout": "生成的布局"
   },
   "audioPanel": {
-    "title": "音频",
-    "description": "音频更改会包含在导出中。",
+    "title": "原声",
+    "description": "混入一条音轨，或将原声静音以替换它。支持 MP3、WAV 或 M4A，最大 10 MB，最长 5 分钟。",
     "noTrack": "此片段没有音轨。",
     "volume": "音量",
-    "mute": "导出时静音",
-    "boostWarning": "提升安静的音频可能会让响亮的峰值失真。导出前先听一遍。"
+    "mute": "将原声静音",
+    "boostWarning": "提升安静的音频可能会让响亮的峰值失真。导出前先听一遍。",
+    "track": "你的音频",
+    "upload": "上传音频",
+    "uploading": "正在上传音频…",
+    "replace": "替换音轨",
+    "remove": "移除音轨",
+    "level": "音轨音量",
+    "offset": "音轨起播位置",
+    "loop": "音轨比片段短时会循环播放。",
+    "override": "在“音频”中移除你的音轨即可使用生成的音乐。",
+    "invalid": "请选择可播放的 MP3、WAV 或 M4A 文件，最大 10 MB，最长 5 分钟。",
+    "previewError": "无法加载音轨。请按播放键重试。",
+    "failed": "无法上传音轨，请重试。"
   },
   "effects": {
     "title": "效果",

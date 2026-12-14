@@ -49,8 +49,9 @@ export function assertBrowserExportable(doc: EditDocument) {
 export async function exportAudioProgram(
   doc: EditDocument,
   manifest: () => Promise<FxAssetManifest> = () => loadFxManifest(),
+  endpoint = "",
 ): Promise<FxAudioProgram | null> {
-  const input = documentAudioInput(doc);
+  const input = documentAudioInput(doc, endpoint);
   if (!input) return null;
   let loaded: FxAssetManifest | null = null;
   const needsAssets = input.music !== null || input.cues.some((c) => c.kind === "sfx");
@@ -101,7 +102,8 @@ export async function exportDraft(
   signal.throwIfAborted();
   const size = outputSize(doc, asset.width, asset.height);
   const bitrate = preset === "reels" ? 12_000_000 : 10_000_000;
-  const fxProgram = await exportAudioProgram(doc);
+  const endpoint = url.replace(/\/media\/clean\.mp4$/, "");
+  const fxProgram = await exportAudioProgram(doc, undefined, endpoint);
   const wantsAudio = asset.hasAudio || !!fxProgram;
   const audioCodec = (await m.canEncodeAudio("aac"))
     ? "aac"
@@ -150,7 +152,6 @@ export async function exportDraft(
   // Stock footage is decoded alongside the clip and drawn under the captions.
   const pieces = mappedBroll(doc);
   const footage = new Map<string, { input: InstanceType<typeof m.Input>; sink: InstanceType<typeof m.VideoSampleSink> }>();
-  const endpoint = url.replace(/\/media\/clean\.mp4$/, "");
   try {
     for (const piece of pieces) {
       const key = footageKey(piece.clip.footage);

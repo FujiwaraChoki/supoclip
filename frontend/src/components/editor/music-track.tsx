@@ -32,6 +32,17 @@ export function musicEnvelope(doc: EditDocument): Breakpoint[] | null {
 export function MusicTrack({ doc, className, ...props }: { doc: EditDocument } & ComponentProps<"div">) {
   const t = useTranslations("editor");
   const music = doc.fx?.music;
+  if (doc.audioTrack) {
+    return (
+      <div
+        className={cn("truncate rounded-md bg-emerald-100 px-2 text-[11px] font-medium leading-5 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200", className)}
+        style={{ height: MUSIC_LANE_HEIGHT }}
+        {...props}
+      >
+        {doc.audioTrack.name} · {Math.round(doc.audioTrack.volume * 100)}%
+      </div>
+    );
+  }
   const points = musicEnvelope(doc);
   if (!music || !points) return null;
   const total = Math.max(0.01, editDuration(doc));

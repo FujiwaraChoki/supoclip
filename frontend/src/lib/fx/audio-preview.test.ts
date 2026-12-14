@@ -361,6 +361,30 @@ describe("createPreviewFxAudio (the preview's fxAudio factory)", () => {
     warn.mockRestore();
   });
 
+  it("loops uploaded audio from the chosen offset across seeks with the original muted", async () => {
+    const ctx = new FakeContext();
+    const decode = vi.fn(async () => fakeBuffer(2));
+    const controller = createPreviewFxAudio(
+      { context: ctx as unknown as AudioContext, destination: ctx.destination as unknown as AudioNode,
+        voice: new FakeGain() as unknown as GainNode },
+      { ...draft, muted: true, audioTrack: { id: "sample", name: "track.mp3", duration: 2, volume: 0.4, offset: 0.5 } },
+      { endpoint: "/editor", decode, schedule: () => () => {} },
+    );
+    await Promise.resolve();
+    expect(decode).toHaveBeenCalledWith(ctx, "/editor/audio/sample");
+    controller.start(0, 1);
+    const music = ctx.sources[0];
+    expect(music.loop).toBe(true);
+    expect(music.started?.offset).toBe(0.5);
+    expect((music.outputs[0] as FakeGain).gain.events[0].value).toBeCloseTo(0.4);
+    controller.start(1.75, 1);
+    expect(music.stopped).toBe(10);
+    expect(ctx.sources[1].started?.offset).toBeCloseTo(0.25);
+    controller.setDocument(draft);
+    expect(ctx.sources[1].stopped).toBe(10);
+    controller.dispose();
+  });
+
   it("plays nothing for a draft without dynamic edits", () => {
     const ctx = new FakeContext();
     const voice = new FakeGain();

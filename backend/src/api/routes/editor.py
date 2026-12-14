@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...analytics import capture_clip_export
 from ...database import get_db
+from ...editor_audio import MAX_AUDIO_BYTES, audio_directory, store_audio
 from ...editor_document import EditDocument, RevisionConflict, document_fx_on, turns_fx_on
 from ...feature_flags import DYNAMIC_EDITS, client_platform, is_enabled as feature_enabled
 from ...editor_state import (
@@ -157,14 +158,14 @@ async def _job(session, job_id: str) -> dict:
     return job
 
 
-async def _stored_media(storage: MediaStorage, session, name: str, download_name: str, *, attachment=False):
+async def _stored_media(storage: MediaStorage, directory: Path, name: str, download_name: str, *, attachment=False):
     """Redirect to the object storage copy, or None when the file is only on this disk."""
-    local = session.directory / name
+    local = directory / name
     # A bucket that is configured but no longer the default still holds
     # media that an earlier configuration stored there.
     if not (storage.enabled or (storage.bucket and not local.exists())):
         return None
-    reference = storage.editor_reference(session.directory, name)
+    reference = storage.editor_reference(directory, name)
     try:
         if await run_in_thread(storage.exists, reference):
             url = await run_in_thread(storage.signed_url, reference, download_name, attachment=attachment)
@@ -409,6 +410,40 @@ async def _check_fx_write(
         })
 
 
+@router.post("/{task_id}/clips/{clip_id}/editor/audio", status_code=201)
+async def upload_audio(task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    _, session = await context(request, db, task_id, clip_id)
+    _ready(await session.state())
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_AUDIO_BYTES:
+            raise HTTPException(413, "Choose an audio file up to 10 MB.")
+        data.extend(chunk)
+    try:
+        return await run_in_thread(store_audio, MediaStorage(), task_id, bytes(data))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except STORAGE_ERRORS:
+        raise HTTPException(503, "Audio storage is temporarily unavailable") from None
+
+
+@router.get("/{task_id}/clips/{clip_id}/editor/audio/{audio_id}")
+async def preview_audio(task_id: str, clip_id: str, audio_id: str, request: Request,
+                        db: AsyncSession = Depends(get_db, scope="function")):
+    await context(request, db, task_id, clip_id)
+    if not re.fullmatch(r"[a-f0-9]{64}", audio_id):
+        raise HTTPException(404, "Audio not found")
+    storage = MediaStorage()
+    directory = audio_directory(storage.config.temp_dir, task_id)
+    name = f"{audio_id}.mp3"
+    redirect = await _stored_media(storage, directory, name, "track.mp3")
+    if redirect is not None:
+        return redirect
+    if not (directory / name).is_file():
+        raise HTTPException(404, "Audio not found")
+    return FileResponse(directory / name, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/{task_id}/clips/{clip_id}/editor/media/{asset}")
 async def media(
     task_id: str,
@@ -420,7 +455,7 @@ async def media(
     _, session = await context(request, db, task_id, clip_id)
     if asset not in {"clean.mp4", "layout.mp4", "thumbnails.jpg", "matte.mp4"}:
         raise HTTPException(404, "Preview not ready")
-    redirect = await _stored_media(MediaStorage(), session, asset, asset)
+    redirect = await _stored_media(MediaStorage(), session.directory, asset, asset)
     if redirect is not None:
         return redirect
     if not (session.directory / asset).exists():
@@ -587,7 +622,7 @@ async def export_file(
         raise HTTPException(409, "Export is not ready")
     output = session.directory / f"export-{job_id}.mp4"
     filename = f"supoclip-{clip_id[:8]}-{job_id[:6]}.mp4"
-    redirect = await _stored_media(MediaStorage(), session, output.name, filename, attachment=True)
+    redirect = await _stored_media(MediaStorage(), session.directory, output.name, filename, attachment=True)
     if redirect is not None:
         capture_clip_export(request, task, surface="editor", format="editor")
         return redirect
