@@ -27,6 +27,7 @@ type RevenueCatEvent = {
   transferred_from?: unknown;
   transferred_to?: unknown;
   cancel_reason?: string | null;
+  expiration_reason?: string | null;
   event_timestamp_ms?: number | string | null;
 };
 
@@ -41,6 +42,11 @@ const GRANT_EVENTS = new Set([
   "INITIAL_PURCHASE",
   "RENEWAL",
   "UNCANCELLATION",
+]);
+// Refund and developer revocations end Apple access immediately instead of at the original period end.
+const IMMEDIATE_REVOKE_REASONS = new Set([
+  "CUSTOMER_SUPPORT",
+  "DEVELOPER_INITIATED",
 ]);
 const ANONYMOUS_PREFIX = "$RCAnonymousID:";
 
@@ -233,18 +239,29 @@ async function grantAppleSubscription(userId: string, event: RevenueCatEvent) {
 /** "creator_pro" when an approved creator went back to their free Pro. */
 async function downgradeAppleSubscription(
   userId: string,
-  eventExpiration?: Date | null,
+  options: {
+    eventExpiration?: Date | null;
+    refundedPeriodStart?: Date | null;
+  } = {},
 ): Promise<"unchanged" | "downgraded" | "creator_pro"> {
-  // A retried/out-of-order EXPIRATION must not revoke access that a later
-  // RENEWAL already extended past the event's own expiration date.
-  const stalenessFilter = eventExpiration
+  // Normal EXPIRATION: a retried/out-of-order event must not revoke a newer RENEWAL.
+  // Refund/revocation: Apple moves expiration_at_ms backwards to the refund time, so
+  // compare billing_period_start against the refunded period's purchased_at_ms instead.
+  const stalenessFilter = options.refundedPeriodStart
     ? {
         OR: [
-          { billing_period_end: null },
-          { billing_period_end: { lte: eventExpiration } },
+          { billing_period_start: null },
+          { billing_period_start: { lte: options.refundedPeriodStart } },
         ],
       }
-    : {};
+    : options.eventExpiration
+      ? {
+          OR: [
+            { billing_period_end: null },
+            { billing_period_end: { lte: options.eventExpiration } },
+          ],
+        }
+      : {};
   const result = await getPrismaClient().user.updateMany({
     where: {
       id: userId,
@@ -368,17 +385,41 @@ async function handleRevenueCatEvent(event: RevenueCatEvent, analytics: WebhookA
   }
 
   if (event.type === "CANCELLATION") {
-    // Auto-renew turned off (or a refund): access lasts until EXPIRATION.
+    const reason = cancelReason(event.cancel_reason);
+    if (reason && IMMEDIATE_REVOKE_REASONS.has(reason)) {
+      const outcome = await downgradeAppleSubscription(userId, {
+        refundedPeriodStart: toDate(event.purchased_at_ms),
+      });
+      if (outcome !== "unchanged") {
+        analytics.add({
+          event: "subscription_canceled",
+          distinctId: userId,
+          properties: { plan, interval, provider: "apple", kept_creator_pro: outcome === "creator_pro" },
+          set: outcome === "creator_pro"
+            ? { plan: "pro", subscription_status: "active" }
+            : { plan: "free", subscription_status: "inactive" },
+        });
+      }
+      return;
+    }
+    // Auto-renew turned off: access lasts until EXPIRATION.
     analytics.add({
       event: "subscription_cancel_scheduled",
       distinctId: userId,
-      properties: { plan, interval, provider: "apple", reason: cancelReason(event.cancel_reason) },
+      properties: { plan, interval, provider: "apple", reason },
     });
     return;
   }
 
   if (event.type === "EXPIRATION") {
-    const outcome = await downgradeAppleSubscription(userId, toDate(event.expiration_at_ms));
+    const reason = cancelReason(event.expiration_reason) ?? cancelReason(event.cancel_reason);
+    const isImmediateRevoke = Boolean(reason && IMMEDIATE_REVOKE_REASONS.has(reason));
+    const outcome = await downgradeAppleSubscription(
+      userId,
+      isImmediateRevoke
+        ? { refundedPeriodStart: toDate(event.purchased_at_ms) }
+        : { eventExpiration: toDate(event.expiration_at_ms) },
+    );
     if (outcome !== "unchanged") {
       analytics.add({
         event: "subscription_canceled",
