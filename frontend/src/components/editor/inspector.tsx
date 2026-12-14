@@ -56,6 +56,7 @@ import { cn } from "@/lib/utils";
 import { useEditStylesInfo } from "@/components/edit-intensity";
 import { editorMessage, Field, Panel, Range, Section } from "./studio-ui";
 import { BRollPanel } from "./broll-panel";
+import { MotionGraphics } from "./motion-graphics";
 import { CaptionTemplatePicker } from "./caption-template-picker";
 import { FxLookControls, FxPanel, useFxEditor } from "./fx-panel";
 export type InspectorTab = "captions" | "framing" | "broll" | "audio" | "effects" | "edits";
@@ -946,6 +947,16 @@ export function Inspector({
             </Section>
           </TabsContent>
           <TabsContent value="effects" className="space-y-6 p-4">
+            <MotionGraphics
+              key={endpoint}
+              doc={doc}
+              endpoint={endpoint}
+              basis={asset.basis}
+              duration={asset.duration}
+              time={time}
+              seek={seek}
+              update={update}
+            />
             <Section
               title={t("effects.title")}
               description={t("effects.description")}

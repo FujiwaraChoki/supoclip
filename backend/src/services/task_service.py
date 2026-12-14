@@ -914,6 +914,9 @@ class TaskService(ClipEditingMixin):
                 # A partial download is a concatenated timeline. Render against
                 # local timestamps, then store the clip against the source.
                 render_segment = localize_segment(seg, time_map) if time_map else seg
+                if task_row.get("motion_graphics") is True:
+                    # This is a per-task render choice, never part of cached analysis.
+                    render_segment = {**render_segment, "motion_graphics": True}
                 # A planned output carries its own cap (a 90s recap is not cut at 60s).
                 max_clip_seconds = (
                     float(seg["max_seconds"])

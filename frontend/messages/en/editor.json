@@ -137,6 +137,27 @@
     "mute": "Mute export audio",
     "boostWarning": "Boosting quiet audio can clip loud peaks. Listen through before exporting."
   },
+  "motion": {
+    "title": "Motion graphics",
+    "description": "Animate numbers, lists and key phrases in sync with the transcript. Select a graphic to preview it and edit its source timing.",
+    "noWords": "Add words to the transcript to generate motion graphics.",
+    "generate": "Auto-generate",
+    "regenerate": "Regenerate all",
+    "generating": "Generating…",
+    "clear": "Remove all",
+    "remove": "Remove graphic {n}",
+    "trimmed": "Outside the current cut",
+    "empty": "No suitable moments found in this transcript.",
+    "changed": "The draft changed. Generate again to use your latest edits.",
+    "failed": "Couldn’t generate motion graphics. Try again.",
+    "counter": "Counter",
+    "trend": "Chart label",
+    "list": "List marker",
+    "callout": "Callout",
+    "zoom": "Punch-in zoom",
+    "start": "Start (s)",
+    "end": "End (s)"
+  },
   "effects": {
     "title": "Effects",
     "description": "Effects apply to the video. Captions stay crisp.",

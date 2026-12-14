@@ -1,0 +1,114 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { draft } from "@/lib/editor/document.test-fixture";
+import type { EditDocument, MotionGraphic } from "@/lib/editor/document";
+import { MotionGraphics } from "./motion-graphics";
+import { editorRequest } from "./use-editor";
+
+vi.mock("./use-editor", () => ({ editorRequest: vi.fn() }));
+const request = vi.mocked(editorRequest);
+const graphics: MotionGraphic[] = [
+  { kind: "counter", id: "count", start: 0.1, end: 1.5, text: "3,000" },
+  { kind: "zoom", id: "zoom", start: 2, end: 2.5, text: "" },
+];
+
+beforeEach(() => request.mockReset());
+
+function setup(initial: EditDocument = draft) {
+  let current = initial;
+  const update = vi.fn((change: (doc: EditDocument) => EditDocument) => { current = change(current); });
+  const seek = vi.fn();
+  const panel = () => (
+    <MotionGraphics doc={current} endpoint="/editor" basis="clip.mp4" duration={3} time={0} seek={seek} update={update} />
+  );
+  const view = render(panel());
+  return {
+    ...view, seek, update, refresh: () => view.rerender(panel()), current: () => current,
+    generate: () => fireEvent.click(screen.getByRole("button", { name: /Auto-generate|Regenerate all/ })),
+  };
+}
+
+it("generates an undoable set from the current draft and previews the first graphic", async () => {
+  request.mockResolvedValueOnce({ motionGraphics: graphics });
+  const view = setup();
+  await act(async () => { view.generate(); });
+  expect(request).toHaveBeenCalledWith(
+    "/editor/motion-graphics", "POST", { basis: "clip.mp4", document: draft }, expect.any(AbortSignal),
+  );
+  expect(view.update).toHaveBeenCalledTimes(1);
+  expect(view.current()).toEqual({ ...draft, motionGraphics: graphics });
+  expect(view.seek).toHaveBeenCalledWith(0.8);
+});
+
+it("preserves other edits and ignores suggestions if the draft changed during generation", async () => {
+  let resolve!: (value: unknown) => void;
+  request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const view = setup();
+  view.generate();
+  view.update(current => ({ ...current, volume: 0.5 }));
+  await act(async () => resolve({ motionGraphics: graphics }));
+  expect(view.current()).toEqual({ ...draft, volume: 0.5 });
+  expect(screen.getByRole("status")).toHaveTextContent(/draft changed/);
+  expect(view.seek).not.toHaveBeenCalled();
+});
+
+it("cancels an outstanding suggestion on unmount", async () => {
+  let resolve!: (value: unknown) => void;
+  request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const view = setup();
+  view.generate();
+  view.unmount();
+  await act(async () => resolve({ motionGraphics: graphics }));
+  expect(request.mock.calls[0][3]?.aborted).toBe(true);
+  expect(view.update).not.toHaveBeenCalled();
+});
+
+it("keeps manual edits if generation fails or has no suggestions", async () => {
+  const view = setup({ ...draft, motionGraphics: graphics });
+  request.mockResolvedValueOnce({ motionGraphics: [] }).mockRejectedValueOnce(new Error());
+  await act(async () => { view.generate(); });
+  expect(screen.getByRole("status")).toHaveTextContent(/No suitable moments/);
+  await act(async () => { view.generate(); });
+  expect(screen.getByRole("status")).toHaveTextContent(/Couldn’t generate/);
+  expect(view.update).not.toHaveBeenCalled();
+});
+
+it("bounds source timing to neighboring graphics, minimum duration and source length", () => {
+  const view = setup({ ...draft, motionGraphics: graphics });
+  fireEvent.click(screen.getByRole("button", { name: /Punch-in zoom/ }));
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  function changeTime(edge: string, value: string) {
+    const input = screen.getByLabelText(edge);
+    fireEvent.change(input, { target: { value } });
+    fireEvent.blur(input);
+    view.refresh();
+    return view.current().motionGraphics![1];
+  }
+  expect(changeTime("Start (s)", "0").start).toBe(1.5);
+  expect(changeTime("End (s)", "0").end).toBeCloseTo(1.7);
+  expect(changeTime("End (s)", "8").end).toBe(3);
+  expect(changeTime("End (s)", "").end).toBe(3);
+  expect(view.current().motionGraphics![0]).toEqual(graphics[0]);
+});
+
+it("keeps hidden graphics editable and previews only footage surviving the cut", () => {
+  const view = setup({ ...draft, motionGraphics: graphics, segments: [{ id: "kept", start: 1, end: 2.1 }] });
+  fireEvent.click(screen.getByRole("button", { name: /Punch-in zoom.*Outside/ }));
+  expect(view.seek).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /3,000/ }));
+  expect(view.seek).toHaveBeenCalledWith(1.25);
+  fireEvent.change(screen.getByLabelText("Counter"), { target: { value: "" } });
+  expect(view.current().motionGraphics![0].text).toBe("3,000");
+  fireEvent.change(screen.getByLabelText("Counter"), { target: { value: "5,000" } });
+  expect(view.current().motionGraphics![0].text).toBe("5,000");
+  fireEvent.click(screen.getByRole("button", { name: "Remove graphic 2" }));
+  expect(view.current().motionGraphics).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
+  expect(view.current().motionGraphics).toEqual([]);
+});
+
+it("explains why silent footage cannot generate graphics", () => {
+  setup({ ...draft, words: [] });
+  expect(screen.getByRole("button", { name: "Auto-generate" })).toBeDisabled();
+  expect(screen.getByText(/Add words/)).toBeVisible();
+});

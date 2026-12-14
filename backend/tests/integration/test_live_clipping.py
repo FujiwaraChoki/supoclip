@@ -181,7 +181,11 @@ async def test_continuous_session_adds_parts_and_a_final_one(client, db_session,
     _resolve(monkeypatch, _stream(5400.0))
     started = await client.post(
         "/tasks/",
-        json={"source": {"url": CHANNEL, "live": {"window_seconds": 1800, "follow": True}}, "clip_length": "auto"},
+        json={
+            "source": {"url": CHANNEL, "live": {"window_seconds": 1800, "follow": True}},
+            "clip_length": "auto",
+            "motion_graphics": True,
+        },
         headers=headers_for(live_user["id"]),
     )
     assert started.status_code == 200, started.text
@@ -217,6 +221,7 @@ async def test_continuous_session_adds_parts_and_a_final_one(client, db_session,
     assert metadata["source_range"]["start_seconds"] == 5300  # 5390 - 90 s overlap
     assert metadata["source_range"]["fresh_after_seconds"] == 5390.0
     assert metadata["live"]["part_number"] == 2
+    assert metadata["motion_graphics"] is True
     billed = (await db_session.execute(
         text("SELECT source_duration_seconds, title FROM tasks t LEFT JOIN sources s ON s.id = t.source_id WHERE t.id = :id"),
         {"id": second},
@@ -237,6 +242,7 @@ async def test_continuous_session_adds_parts_and_a_final_one(client, db_session,
 
     page = (await client.get(f"/tasks/{first_task}", headers=headers_for(live_user["id"]))).json()
     assert page["live_session"]["id"] == session_id and page["live_session"]["part_number"] == 1
+    assert page["motion_graphics"] is True
 
 
 @pytest.mark.asyncio

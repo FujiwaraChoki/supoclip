@@ -1337,6 +1337,7 @@ async def _create_task(
     font_color = _normalize_font_color(font_options.get("font_color"))
     caption_template = data.get("caption_template", "default")
     include_broll = data.get("include_broll") is True
+    motion_graphics = data.get("motion_graphics") is True
     runtime_config = get_config()
     processing_mode = data.get(
         "processing_mode", runtime_config.default_processing_mode
@@ -1428,6 +1429,9 @@ async def _create_task(
         "clip_length": clip_length,
         "cleanup_settings": cleanup_settings,
     }
+    # Preserve the idempotency hash of existing requests with graphics off.
+    if motion_graphics:
+        upload_options["motion_graphics"] = True
     if not workflow_spec.legacy:
         # Plain highlights keep their existing key. The key is a hash, so topic
         # and instructions never leave the process.
@@ -1467,7 +1471,7 @@ async def _create_task(
         if source_key:
             existing = await TaskRepository.find_active_source_task(
                 db, user_id, source_key, team_id=team_id,
-                output_format=output_format, **edit_identity,
+                output_format=output_format, motion_graphics=motion_graphics, **edit_identity,
             )
             if existing is not None:
                 return await _bind_existing_task(
@@ -1596,7 +1600,7 @@ async def _create_task(
                 if source_key:
                     existing = await TaskRepository.find_active_source_task(
                         db, user_id, source_key, team_id=team_id,
-                        output_format=output_format, **edit_identity,
+                        output_format=output_format, motion_graphics=motion_graphics, **edit_identity,
                     )
                     if existing is not None:
                         return await _bind_existing_task(
@@ -1627,6 +1631,7 @@ async def _create_task(
                             "source_key": source_key,
                             "output_format": output_format,
                             "clip_length": clip_length,
+                            "motion_graphics": motion_graphics,
                         }} if source_key else {}),
                     )
                 except TaskIdempotencyReplay:
@@ -1650,6 +1655,7 @@ async def _create_task(
                         {
                             "processing_job_id": processing_job_id,
                             "clip_length": clip_length,
+                            "motion_graphics": motion_graphics,
                             "enqueued_at": datetime.now(timezone.utc).isoformat(),
                             **({"source_key": source_key} if source_key else {}),
                             **_stream_resolution_metadata(stream_metadata),
@@ -2902,6 +2908,7 @@ async def apply_task_settings(
             include_broll,
             apply_to_existing,
             cleanup_settings,
+            **({"motion_graphics": payload["motion_graphics"] is True} if "motion_graphics" in payload else {}),
             **({"edit_style": target_style.to_json()} if requested_style is not None else {}),
             **({"fx_job": fx_job} if fx_job is not None else {}),
         )
@@ -2912,6 +2919,9 @@ async def apply_task_settings(
         # Settings edits must not write the job ID captured before a lengthy
         # regeneration: a concurrent resume may have reserved a newer attempt.
         metadata.pop("processing_job_id", None)
+        # Motion graphics were written under the clip edit lock. Do not
+        # restore an older value read before regeneration.
+        metadata.pop("motion_graphics", None)
         await _save_task_source_metadata(
             task_id,
             _merge_task_source_metadata(

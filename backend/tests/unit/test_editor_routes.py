@@ -328,3 +328,31 @@ async def test_a_truncated_session_is_reported(client, editor_store, monkeypatch
 
     monkeypatch.setattr(clip_source_map, "load_clip_source_ranges", lambda _path: [(0.0, 2.0)])
     assert "sourceIncomplete" not in (await http.get("/tasks/task/clips/clip/editor")).json()
+
+
+async def test_suggest_motion_graphics_rebases_the_current_cut_and_does_not_save(client, monkeypatch):
+    from src import motion_planner
+
+    http, _, doc, _ = client
+    url = "/tasks/task/clips/clip/editor/motion-graphics"
+    clip = {**doc, "segments": [{"id": "kept", "start": .5, "end": 2}],
+            "words": [{"id": "a", "text": "10%", "start": 1, "end": 1.5, "highlight": False}]}
+    planner = AsyncMock(return_value=[{"id": "a", "kind": "counter", "start": 0.5, "end": 2, "text": "10%"}])
+    monkeypatch.setattr(motion_planner, "plan_motion_graphics", planner)
+    monkeypatch.setattr(editor.JobQueue, "get_pool", AsyncMock(return_value=SimpleNamespace(set=AsyncMock(return_value=True))))
+    monkeypatch.setenv("AI_EDIT_MODEL", "ollama:example")
+    assert (await http.post(url, json={"basis": "old", "document": clip})).status_code == 409
+    assert (await http.post(url, json={"basis": "clip.mp4", "document": {}})).status_code == 400
+    assert (await http.post(url, json={"basis": "clip.mp4", "document": doc})).json() == {"motionGraphics": []}
+    planner.assert_not_awaited()
+    response = await http.post(url, json={"basis": "clip.mp4", "document": clip})
+    assert response.json()["motionGraphics"] == [
+        {"id": "a", "kind": "counter", "start": 1, "end": 2, "text": "10%"},
+    ]
+    assert planner.call_args.args[0][0]["start"] == 0.5
+    assert planner.call_args.kwargs["local_only"] is True
+    delayed = {**clip, "hookTitle": "Delayed title", "hookTiming": {"start": 1.2, "end": 1.4}}
+    response = await http.post(url, json={"basis": "clip.mp4", "document": delayed})
+    assert response.json()["motionGraphics"] == []
+    assert planner.call_args.kwargs["hook_end"] == 0
+    assert (await http.get(url.removesuffix("/motion-graphics"))).json()["draft"]["document"].get("motionGraphics", []) == []

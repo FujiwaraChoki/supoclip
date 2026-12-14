@@ -95,6 +95,7 @@ from ..clip_source_map import (
     save_clip_vertical_layout,
     normalize_source_ranges,
     save_clip_broll,
+    save_clip_motion_graphics,
     save_clip_source_ranges,
 )
 from ..ai import (
@@ -129,6 +130,7 @@ from ..media.ffmpeg import (
     rendered_ranges_duration,
 )
 from ..media.render_ranges import (
+    RenderRanges,
     burned_hook_title,
     point_labels_for,
     expand_ranges_with_groups,
@@ -1513,6 +1515,40 @@ class VideoService:
         return relevant_parts
 
     @staticmethod
+    async def plan_graphics(video_path: Path, segment: dict, resolved: RenderRanges) -> list[dict]:
+        """Anchor graphics to the same edit timeline as B-roll, before any FX warp."""
+        if not segment.get("motion_graphics") or not resolved.keep_ranges:
+            return []
+
+        from ..media.motion_graphics import usable_motion_graphics
+        from ..motion_planner import plan_motion_graphics
+
+        duration = (
+            rendered_duration(resolved.keep_ranges, resolved.output_offsets)
+            if resolved.output_offsets is not None
+            else rendered_ranges_duration(resolved.keep_ranges)
+        )
+        if segment.get("motion_cues") is not None:
+            return usable_motion_graphics(segment["motion_cues"], duration)
+
+        def clip_words():
+            transcript = load_cached_transcript_data(video_path)
+            return get_words_for_keep_ranges(transcript, resolved.keep_ranges, resolved.output_offsets)
+
+        try:
+            words = await run_in_thread(clip_words)
+            return await plan_motion_graphics(
+                words, duration, hook_end=hook_title_window(duration) if burned_hook_title(segment) else 0,
+            )
+        except Exception as exc:
+            from ..workflows.llm import is_cancellation
+
+            if is_cancellation(exc):
+                raise
+            logger.warning("Skipping motion graphics after a planning error (%s)", type(exc).__name__)
+            return []
+
+    @staticmethod
     async def plan_broll(
         video_path: Path,
         keep_ranges: List[tuple],
@@ -1652,9 +1688,9 @@ class VideoService:
         else:
             segments = [{**segment, "broll": [], "broll_overlays": []} for segment in segments]
 
-        if fx_jobs:
+        if fx_jobs or any(segment.get("motion_graphics") or "motion_cues" in segment for segment in segments):
             segments = await VideoService._plan_segments_fx(
-                video_path, segments, fx_jobs, caption_template, cleanup_settings, max_clip_seconds, fx_scratch,
+                video_path, segments, fx_jobs or {}, caption_template, cleanup_settings, max_clip_seconds, fx_scratch,
             )
 
         extra_batch_kwargs: Dict[str, Any] = {}
@@ -1712,6 +1748,7 @@ class VideoService:
         clip's sidecar) and writes the ready plan to ``edit_fx``, the beats to ``edit_beats``, the words to
         ``fx_words``, downloaded reactions to ``fx_reaction_files``, and ``edit_style`` (the current style). A
         segment whose job is missing or not FX-active renders legacy (rule 1) with its FX keys removed.
+        Motion graphics may run independently of FX, using the same resolved edit timeline.
         """
         # Plan independent clips concurrently so LLM beat generation, face tracking
         # and reaction fetches overlap across the batch while keeping output order.
@@ -1726,9 +1763,12 @@ class VideoService:
             segment.pop("edit_fx_warp", None)
             for key in ("fx_words", "fx_reaction_files", "edit_style"):
                 segment.pop(key, None)
-            if job is None or not fx_active(job.style, caption_template):
-                # Rule 1: off + legacy template is checked first, so FX → legacy never resolves.
-                return segment
+            if job is not None and not fx_active(job.style, caption_template):
+                job = None
+            if not segment.get("motion_graphics"):
+                segment.pop("motion_cues", None)
+                if job is None:
+                    return segment
             async with gate:
                 try:
                     resolved = await run_in_thread(
@@ -1738,6 +1778,11 @@ class VideoService:
                         cleanup_settings,
                         float(segment.get("max_seconds") or max_clip_seconds),
                     )
+                    if segment.get("motion_graphics"):
+                        segment["motion_cues"] = await VideoService.plan_graphics(video_path, segment, resolved)
+                    # Rule 1: graphics can run alone. FX → legacy never calls the beat resolver.
+                    if job is None:
+                        return segment
                     planned, _ = await plan_clip_fx(
                         video_path=video_path,
                         keep_ranges=resolved.keep_ranges,
@@ -1918,6 +1963,7 @@ class VideoService:
             broll_overlays = await broll_overlays_for(broll_placements)
             render_report: Dict[str, Any] = {}
             point_labels = point_labels_for(segment.get("workflow_meta"), resolved.group_output_starts)
+            graphics = await VideoService.plan_graphics(video_path, segment, resolved)
 
             try:
                 success = await run_in_thread(
@@ -1937,6 +1983,7 @@ class VideoService:
                     extend_to_sentence=False,
                     layout_report=render_report,
                     broll_overlays=broll_overlays,
+                    **({"motion_graphics": graphics} if graphics else {}),
                     **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                     **({"point_labels": point_labels} if point_labels else {}),
                     **({"fx": FxRenderInput(
@@ -1975,6 +2022,8 @@ class VideoService:
                 clip_path, keep_ranges, output_offsets or output_offsets_for_ranges(keep_ranges)
             )
             save_clip_broll(clip_path, broll_placements)
+            if segment.get("motion_graphics"):
+                save_clip_motion_graphics(clip_path, graphics)
             if render_report.get("caption_y") is not None:
                 from ..clip_source_map import save_clip_caption_settings
                 save_clip_caption_settings(clip_path, {"position_y": render_report["caption_y"], "position_is_center": True})

@@ -1011,7 +1011,10 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             source_settings = await service._load_task_source_settings(task_id)
             caption_path = await run_in_thread(storage.local_path, clip["file_path"], metadata_only=True)
             caption_settings = load_clip_caption_settings(caption_path) or {}
-            from ..clip_source_map import load_clip_broll, load_clip_edit_fx
+            from ..clip_source_map import load_clip_broll, load_clip_edit_fx, stored_motion_graphics
+            from ..media.motion_graphics import usable_motion_graphics
+
+            graphics = stored_motion_graphics(caption_path)
 
             broll_placements = load_clip_broll(caption_path)
             # Dynamic edits the clip was generated with: they seed the draft (§14.1).
@@ -1130,6 +1133,7 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                         "captions": initial_captions,
                         "hookTitle": (burned_hook_title(clip) or "")[:200],
                         "broll": editor_broll_from_placements(broll_placements, duration),
+                        **({"motionGraphics": usable_motion_graphics(graphics, duration)} if graphics is not None else {}),
                         "words": [
                             {
                                 "id": f"word-{i}",
@@ -1215,6 +1219,7 @@ async def apply_rendered_export_to_clip(
     from ..clip_source_map import (
         load_clip_output_offsets,
         save_clip_broll,
+        save_clip_motion_graphics,
         save_clip_edit_fx,
         save_clip_source_ranges,
         slice_source_ranges,
@@ -1222,7 +1227,7 @@ async def apply_rendered_export_to_clip(
     )
     from ..config import get_config
     from ..database import AsyncSessionLocal
-    from ..editor_document import document_needs_fx, edit_duration, mapped_broll, mapped_words
+    from ..editor_document import document_needs_fx, edit_duration, mapped_broll, mapped_motion_graphics, mapped_words
     from ..media.ffmpeg import ffprobe_duration
     from ..media_storage import STORAGE_ERRORS
     from ..repositories.edit_transaction import task_edit_transaction
@@ -1317,6 +1322,10 @@ async def apply_rendered_export_to_clip(
         ]
         if broll_pieces:
             await run_in_thread(save_clip_broll, clip_path, broll_pieces)
+        if "motionGraphics" in document.model_fields_set:
+            # Repeated footage creates separate editable occurrences in the saved clip.
+            graphics = [{**cue, "id": uuid.uuid4().hex} for cue in mapped_motion_graphics(document)]
+            await run_in_thread(save_clip_motion_graphics, clip_path, graphics)
         if fx_sidecar is not None:
             await run_in_thread(save_clip_edit_fx, clip_path, **fx_sidecar)
 
@@ -1784,8 +1793,10 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
     from ..database import AsyncSessionLocal
     from ..repositories.edit_transaction import task_edit_transaction
     from ..broll import editor_piece_to_placement
-    from ..clip_source_map import save_clip_broll, save_clip_edit_fx, save_clip_source_ranges, slice_source_timeline
-    from ..editor_document import document_needs_fx, mapped_broll, mapped_words, run_render
+    from ..clip_source_map import (
+        save_clip_broll, save_clip_edit_fx, save_clip_motion_graphics, save_clip_source_ranges, slice_source_timeline,
+    )
+    from ..editor_document import document_needs_fx, mapped_broll, mapped_motion_graphics, mapped_words, run_render
     from .task_service import TaskService
 
     job = await claim_job(task_id, clip_id, filename, job_id)
@@ -1819,6 +1830,7 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                 raise InterruptedError()
         commands, filters, joins, all_words, ranges = ["ffmpeg", "-y"], [], [], [], []
         all_broll = []
+        all_graphics = []
         all_caption_rows: list[dict] = []
         drafts: list[EditDocument] = []
         fx_parts: list[dict] = []
@@ -1857,6 +1869,8 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
             commands += ["-i", str(source_dir / ("layout.mp4" if all_use_layout else "clean.mp4"))]
             # Each draft's B-roll stays editable in the combined clip.
             all_broll += rebased_broll(document, cursor)
+            for cue in mapped_motion_graphics(document, cursor):
+                all_graphics.append({**cue, "id": uuid.uuid4().hex})
             # And its interview caption rows, where they place its captions.
             all_caption_rows += rebased_caption_rows(document, cursor)
             # So do its dynamic edits, on the combined timeline.
@@ -1918,6 +1932,7 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
             "segments": [{"id": "combined", "start": 0, "end": cursor}],
             "words": all_words,
             "broll": all_broll,
+            **({"motionGraphics": all_graphics} if all_graphics or job["request"].get("motion_graphics") else {}),
             "captionTransforms": all_caption_transforms,
             # The first clip's headline doesn't describe the combination.
             "hookTitle": "",
@@ -1993,6 +2008,10 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                 clip_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(work / f"export-{job_id}.mp4", clip_path)
                 save_clip_source_ranges(clip_path, ranges, combined_offsets)
+                # Preserve an intentional empty plan, but let a later opt-in
+                # analyze a combination made before graphics were enabled.
+                if all_graphics or job["request"].get("motion_graphics"):
+                    save_clip_motion_graphics(clip_path, all_graphics)
                 save_clip_broll(clip_path, [
                     editor_piece_to_placement(piece)
                     for piece in mapped_broll(document)

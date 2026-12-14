@@ -92,6 +92,7 @@ async def test_retry_preserves_source_options_when_redis_metadata_is_unavailable
         json={
             "source": {"url": "upload://source.mp4"},
             "output_format": "original", "add_subtitles": False,
+            "motion_graphics": True,
             "clip_length": "long",
             "cut_long_pauses": True, "pause_threshold_ms": 1200,
             "remove_filler_words": True, "filtered_words": ["basically"],
@@ -104,6 +105,7 @@ async def test_retry_preserves_source_options_when_redis_metadata_is_unavailable
     task = result.one()
     assert task.source_metadata["output_format"] == "original"
     assert task.source_metadata["add_subtitles"] is False
+    assert task.source_metadata["motion_graphics"] is True
     settings = await TaskService(db_session, app.state.config)._load_task_source_settings(task.id)
     assert settings["output_format"] == "original"
     assert settings["add_subtitles"] is False
@@ -120,6 +122,7 @@ async def test_retry_preserves_source_options_when_redis_metadata_is_unavailable
     saved = await tasks.TaskRepository.load_source_metadata(db_session, task.id)
     assert saved["output_format"] == "original"
     assert saved["add_subtitles"] is False
+    assert saved["motion_graphics"] is True
     assert saved["clip_length"] == "long"
     assert saved["pause_threshold_ms"] == 1200
     assert saved["filtered_words"] == ["basically"]
@@ -138,6 +141,16 @@ async def test_retry_preserves_source_options_when_redis_metadata_is_unavailable
     retried = await tasks.TaskRepository.load_source_metadata(db_session, task.id)
     assert retried["processing_job_id"] == enqueue.await_args.kwargs["_job_id"]
     assert retried["processing_job_id"] != task.source_metadata["processing_job_id"]
+    assert retried["motion_graphics"] is True
+
+    await db_session.execute(text("UPDATE tasks SET status='completed' WHERE id=:id"), {"id": task.id})
+    await db_session.commit()
+    turned_off = await client.post(
+        f"/tasks/{task.id}/settings", headers=auth_headers, json={"motion_graphics": False}
+    )
+    assert turned_off.status_code == 200, turned_off.text
+    assert turned_off.json()["task"]["motion_graphics"] is False
+    assert (await tasks.TaskRepository.load_source_metadata(db_session, task.id))["motion_graphics"] is False
 
 
 @pytest.mark.asyncio

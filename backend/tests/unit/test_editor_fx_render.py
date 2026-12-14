@@ -605,3 +605,26 @@ def test_behind_text_cutout_follows_the_right_moment_after_a_studio_cut(tmp_path
     # E 3.0 plays S 1.0: the person is the left half, so the text shows on the right only.
     left, right = text_pixels(frames[90])
     assert right > 200 and left < right / 10, (left, right)
+
+
+@requires_media
+def test_motion_graphic_follows_a_freeze_in_the_rendered_clip(tmp_path):
+    directory = session(tmp_path, duration=3)
+    document = doc(
+        [("main", 0, 3)],
+        [cue("freeze", "hold", 0.75, hold=0.5)],
+        motionGraphics=[
+            {"kind": "zoom", "id": "punch", "start": 0, "end": 0.5, "text": ""},
+            {"kind": "counter", "id": "amount", "start": 1.5, "end": 2.5, "text": "$100,000"},
+        ],
+    )
+    outcome = render_document(directory, "motion", document, "tiktok")
+    assert outcome["level"] == "full" and outcome["applied_warp"]
+    frames = rgb_frames(directory / "export-motion.mp4")
+    # The half-second freeze moves the green counter from 1.5–2.5 to 2–3 seconds.
+    def green_pixels(t):
+        return np.count_nonzero(frames[round(t * FPS), 340:430, :, 1] > 170)
+
+    assert green_pixels(1.85) < 10
+    assert green_pixels(2.65) > 100
+    assert green_pixels(3.15) < 10

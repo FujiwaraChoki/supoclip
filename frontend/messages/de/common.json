@@ -17,6 +17,15 @@
     "selfHost": "Selbst gehostet",
     "team": "Team"
   },
+  "motionGraphics": {
+    "title": "Animierte Grafiken",
+    "hint": "Hebe Zahlen, Listen und wichtige Aussagen mit Animationen und kurzen Zooms hervor. Im Editor kannst du sie anpassen.",
+    "preview": "Beispiele ansehen",
+    "counter": "Zum Start verdienten wir 100.000 Dollar.",
+    "trend": "Der Umsatz stieg um 240 %.",
+    "list": "Schritt 1 ist ein klares Ziel.",
+    "step": "Schritt 1"
+  },
   "duration": {
     "hours": "{count, plural, one {# Stunde} other {# Stunden}}",
     "minutes": "{count, plural, one {# Minute} other {# Minuten}}"

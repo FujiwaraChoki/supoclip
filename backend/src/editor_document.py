@@ -22,6 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_valid
 from .edit_fx.contracts import (Beat, EditStyle, FxCue, FxKind, GradeId, Mood, MusicBed, Sensitivity, Timing)
 from .edit_fx.contracts import EDIT_FX_VERSION, is_fx_template
 
+from .media.motion_graphics import MAX_MOTION_CUES, MOTION_MIN_SECONDS, MotionGraphic, motion_zoom_filter
+
 BROLL_MIN_SECONDS = 0.2
 BROLL_CONTINUATION_MIN_SECONDS = 0.04
 BROLL_FADE_SECONDS = 0.25
@@ -217,6 +219,7 @@ class EditDocument(Model):
     textTransforms: dict[Literal["hook", "captions"], TextTransform] = Field(default_factory=dict)
     captionTransforms: dict[Annotated[str, Field(max_length=300)], CaptionTransform] = Field(default_factory=dict, max_length=5000)
     broll: list[BRollClip] = Field(default_factory=list, max_length=60)
+    motionGraphics: list[MotionGraphic] = Field(default_factory=list, max_length=MAX_MOTION_CUES)
     # Dynamic edits (§5.1). None <=> the key is absent: it is never serialised as null, so every
     # document without dynamic edits stays byte-identical to what older releases wrote and read.
     fx: Optional[DocFx] = None           # None ⇔ key absent. NEVER serialised as null (see rules)
@@ -228,11 +231,20 @@ class EditDocument(Model):
         data = handler(self)
         if data.get("fx") is None:
             data.pop("fx", None)
+        if "motionGraphics" not in self.model_fields_set:
+            data.pop("motionGraphics", None)
         if data.get("captionRows") is None:
             data.pop("captionRows", None)
         return data
 
     def validate_duration(self, duration: float):
+        graphics = sorted(self.motionGraphics, key=lambda cue: cue.start)
+        if len({cue.id for cue in graphics}) != len(graphics):
+            raise ValueError("Motion graphic IDs must be unique")
+        if any(cue.end > duration + TIME_EPSILON for cue in graphics):
+            raise ValueError("A motion graphic extends past the original clip")
+        if any(b.start < a.end - TIME_EPSILON for a, b in zip(graphics, graphics[1:])):
+            raise ValueError("Motion graphics can't overlap")
         if any(s.end > duration + 0.05 for s in self.segments):
             raise ValueError("An edit extends past the original clip")
         if any(w.end > duration + 0.05 for w in self.words):
@@ -298,7 +310,7 @@ def output_size(document: EditDocument, width: int, height: int):
     return max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2)
 
 
-def mapped_words(document: EditDocument):
+def mapped_words(document: EditDocument, *, limit: int | None = None):
     result = []
     cursor = 0.0
     previous_end = None
@@ -308,6 +320,8 @@ def mapped_words(document: EditDocument):
         continuous = previous_end is not None and abs(segment.start - previous_end) < 1e-6
         current_words = {}
         for word in ordered_words:
+            if word.start >= segment.end:
+                break
             start, end = max(segment.start, word.start), min(segment.end, word.end)
             if end > start and word.text.strip():
                 piece = {
@@ -321,6 +335,8 @@ def mapped_words(document: EditDocument):
                     current_words[word.id] = previous
                 else:
                     result.append(piece)
+                    if limit is not None and len(result) >= limit:
+                        return result
                     current_words[word.id] = piece
         cursor += segment.end - segment.start
         previous_end = segment.end
@@ -346,6 +362,23 @@ def caption_key(document: EditDocument, words: list[dict]) -> str:
         if words[0]["start"] < cursor - TIME_EPSILON:
             break
     return json.dumps([segment.id, words[0]["id"]], separators=(",", ":"), ensure_ascii=False)
+
+
+def mapped_motion_graphics(document: EditDocument, cursor: float = 0) -> list[dict]:
+    """Time graphics on the edited output, preserving splits and repeated footage."""
+    cues = []
+    for segment in continuous_segments(document.segments):
+        for cue in document.motionGraphics:
+            start = max(cue.start, segment.start)
+            end = min(cue.end, segment.end)
+            if end - start >= MOTION_MIN_SECONDS - TIME_EPSILON:
+                cues.append({
+                    **cue.model_dump(),
+                    "start": cursor + start - segment.start,
+                    "end": cursor + end - segment.start,
+                })
+        cursor += segment.end - segment.start
+    return cues
 
 
 def mapped_broll(document: EditDocument) -> list[dict]:
@@ -754,6 +787,7 @@ def write_ass(
             else (hook_title.strip() or None) if isinstance(hook_title, str) else None
         ),
         caption_placements=placements,
+        **({"motion_graphics": mapped_motion_graphics(document)} if document.motionGraphics else {}),
         **({"hook_heavy": True} if hook_heavy else {}),
         **({"time_map": time_map} if time_map is not None else {}),
         **({"censor_spans": list(censor_spans)} if censor_spans else {}),
@@ -1072,6 +1106,9 @@ def render_document(
     )
     write_ass(ass, document, width, height)
     subtitles = f"ass={_escape_filter_path(ass)}:fontsdir={_escape_filter_path(fonts or Path('fonts'))}"
+    zoom = motion_zoom_filter(mapped_motion_graphics(document), width, height)
+    if zoom:
+        subtitles = f"{zoom},{subtitles}"
     if overlays:
         # Footage fills the output frame over the framed, graded picture and
         # under the captions, as in the preview.

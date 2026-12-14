@@ -143,6 +143,20 @@ afterEach(() => {
 });
 
 describe("task page workflows", () => {
+  it("loads the generation's motion graphics setting and can remove them on restyle", async () => {
+    serve(task({ motion_graphics: true, clips_count: 1 }), [clip(1)]);
+    renderPage();
+    const actions = await screen.findByRole("button", { name: "More actions" });
+    fireEvent.keyDown(actions, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Restyle" }));
+    const toggle = await screen.findByRole("checkbox", { name: /Motion graphics/ });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Apply to All Clips" }));
+    const settings = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/settings"));
+    expect(JSON.parse(String(settings?.[1]?.body))).toMatchObject({ motion_graphics: false, apply_to_existing: true });
+  });
+
   it("shows a series as numbered parts without sorting or a top pick", async () => {
     const parts = [3, 1, 2].map((n) => clip(n, {
       workflow_role: "part",

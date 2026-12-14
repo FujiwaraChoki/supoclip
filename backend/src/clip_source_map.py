@@ -167,6 +167,26 @@ def load_clip_broll(clip_path: Path) -> list[dict]:
     return [p for p in placements if isinstance(p, dict) and {"start", "duration"} <= p.keys()]
 
 
+def save_clip_motion_graphics(clip_path: Path, cues: list[dict]) -> None:
+    """Keep timed graphics alongside the clip in the shared media store."""
+    path = clip_source_map_path(clip_path)
+    payload = _read_payload(path) or {"version": SOURCE_MAP_VERSION}
+    payload["motion_graphics"] = cues
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def stored_motion_graphics(clip_path: Path) -> list[dict] | None:
+    """An empty plan is intentional. Only a missing plan needs analysis on restyle."""
+    from .media.motion_graphics import usable_motion_graphics
+
+    cues = _read_payload(clip_source_map_path(clip_path)).get("motion_graphics")
+    return usable_motion_graphics(cues, float("inf")) if isinstance(cues, list) else None
+
+
+def load_clip_motion_graphics(clip_path: Path) -> list[dict]:
+    return stored_motion_graphics(clip_path) or []
+
+
 def load_clip_output_offsets(clip_path: Path, ranges: Iterable[SourceRange]) -> List[float]:
     """Actual source contributions on the rendered timeline, including crossfade overlaps."""
     import math

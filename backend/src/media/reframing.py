@@ -2606,6 +2606,7 @@ def render_reframed_clip_ffmpeg(
     input_audio_stream: Optional[int] = None,
     input_ranges: Optional[List[Tuple[float, float]]] = None,
     input_output_offsets: Optional[List[float]] = None,
+    motion_graphics: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[bool, int, int]:
     """Render the final framed clip and (optionally) burn subtitles in one pass.
 
@@ -2654,6 +2655,8 @@ def render_reframed_clip_ffmpeg(
         if subtitle_ass_path and fx_request is None
         else None
     )
+    from .motion_graphics import motion_zoom_filter
+
     clip_dur_for_broll = (
         float(input_duration)
         if direct_slice
@@ -2786,6 +2789,9 @@ def render_reframed_clip_ffmpeg(
         needs_scale = (capped_width, capped_height) != (display_width, display_height)
         needs_fps = source_fps is not None and source_fps > MAX_OUTPUT_FPS + FPS_EPSILON
         out_w, out_h = round_to_even(capped_width), round_to_even(capped_height)
+        zoom = motion_zoom_filter(motion_graphics or [], out_w, out_h)
+        if zoom:
+            subs = ",".join(filter(None, [zoom, subs]))
         if overlays or fx_request is not None:
             # Always scale to the display size: on a non-square-pixel source
             # the coded frame is not the size the overlay is built for.
@@ -2850,6 +2856,10 @@ def render_reframed_clip_ffmpeg(
         ]
         return run_ffmpeg_command(command).returncode == 0, out_w, out_h
 
+    # Zoom picture and cutaways together, below the text and before any plan size cap.
+    zoom = motion_zoom_filter(motion_graphics or [], 1080, 1920)
+    if zoom:
+        subs = ",".join(filter(None, [zoom, subs]))
     # A caller that already built the split or pan plan (the editor) skips a
     # second face pass and renders that exact layout.
     if speaker_plan is not None:
@@ -2936,7 +2946,7 @@ def render_reframed_clip_ffmpeg(
         final_w, final_h = _short_side_target_dims(1080, 1920, max_short_side)
         native_complex = (
             _try_native_complex_cap(video_filter, final_w, final_h)
-            if cap_scale is not None
+            if cap_scale is not None and not zoom
             else None
         )
         effective_complex = native_complex if native_complex is not None else video_filter
@@ -2969,7 +2979,7 @@ def render_reframed_clip_ffmpeg(
     direct_capped = (
         cap_scale is not None
         and "scale=1080:1920:flags=lanczos" in video_filter
-        and "zoompan" not in video_filter
+        and "zoompan" not in video_filter and not zoom
     )
     if direct_capped:
         video_filter = video_filter.replace(

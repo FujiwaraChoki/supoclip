@@ -17,6 +17,15 @@
     "selfHost": "Host sendiri",
     "team": "Tim"
   },
+  "motionGraphics": {
+    "title": "Grafik animasi",
+    "hint": "Tonjolkan angka, daftar, dan frasa penting dengan animasi dan zoom singkat. Sesuaikan efeknya di editor.",
+    "preview": "Pratinjau contoh",
+    "counter": "Peluncuran perdana menghasilkan 100.000 dolar.",
+    "trend": "Pendapatan naik 240%.",
+    "list": "Langkah 1, tentukan tujuanmu.",
+    "step": "Langkah 1"
+  },
   "duration": {
     "hours": "{count, plural, one {# jam} other {# jam}}",
     "minutes": "{count, plural, one {# menit} other {# menit}}"

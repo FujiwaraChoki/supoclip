@@ -762,6 +762,7 @@ def build_assemblyai_ass_subtitles(
     drop_screen_words: bool = False,
     caption_rows: Optional[Sequence[Tuple[float, float, int]]] = None,
     caption_rows_after_hook: bool = False,
+    motion_graphics: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
     """Generate animated word-synced ASS subtitles from cached AssemblyAI words.
 
@@ -838,7 +839,14 @@ def build_assemblyai_ass_subtitles(
         hard_breaks = sorted({*passage_breaks, *_pause_breaks(relevant_words)})
         passage_breaks = sorted({*hard_breaks, *_sentence_breaks(relevant_words)})
         natural_lines = True
-    if not relevant_words and not hook_title and not point_labels:
+    graphics = [cue for cue in motion_graphics or [] if cue["kind"] != "zoom"]
+    if censor_spans:
+        graphics = censored_words(graphics, censor_spans)
+    if time_map:
+        graphics = [
+            {**cue, "start": time_map(cue["start"]), "end": time_map(cue["end"])} for cue in graphics
+        ]
+    if not relevant_words and not hook_title and not point_labels and not graphics:
         logger.warning("No words or hook title available for ASS subtitles")
         return False
     if censor_spans:
@@ -848,6 +856,7 @@ def build_assemblyai_ass_subtitles(
         effective_font_family,
         template,
         [hook_title or ""]
+        + [cue["text"] for cue in graphics]
         + [str(label.get("text", "")) for label in point_labels or []]
         + [str(word.get("text", "")) for word in relevant_words],
     )
@@ -956,6 +965,18 @@ def build_assemblyai_ass_subtitles(
         )
         hook_style_block += f"{point_style_line}\n"
         hook_events = hook_events + point_events
+
+    if graphics:
+        from .motion_graphics import graphic_events
+
+        hook_style_block += (
+            f"Style: Motion,{font_name},100,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,"
+            "0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n"
+        )
+        hook_events.extend(graphic_events(
+            graphics, video_width, video_height, effective_font_family,
+            y_pos / video_height if include_captions else 0.8,
+        ))
 
     # Contextual emoji + emphasis annotations over the whole clip word list.
     emoji_by_idx, emphasis_idx = annotate_caption_words(

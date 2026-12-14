@@ -137,6 +137,27 @@
     "mute": "Silenciar el audio exportado",
     "boostWarning": "Subir un audio bajo puede distorsionar los picos altos. Escúchalo antes de exportar."
   },
+  "motion": {
+    "title": "Gráficos animados",
+    "description": "Anima cifras, listas y frases clave al ritmo de la transcripción. Elige un gráfico para previsualizarlo y ajustar los tiempos en el clip original.",
+    "noWords": "Añade palabras a la transcripción para generar gráficos animados.",
+    "generate": "Generar automáticamente",
+    "regenerate": "Regenerar todo",
+    "generating": "Generando…",
+    "clear": "Quitar todo",
+    "remove": "Quitar gráfico {n}",
+    "trimmed": "Fuera del corte actual",
+    "empty": "No se encontraron momentos adecuados en la transcripción.",
+    "changed": "El borrador cambió. Vuelve a generar los gráficos con los últimos cambios.",
+    "failed": "No se pudieron generar los gráficos animados. Inténtalo de nuevo.",
+    "counter": "Contador",
+    "trend": "Etiqueta de la gráfica",
+    "list": "Marcador de lista",
+    "callout": "Texto destacado",
+    "zoom": "Acercamiento",
+    "start": "Inicio (s)",
+    "end": "Fin (s)"
+  },
   "effects": {
     "title": "Efectos",
     "description": "Los efectos se aplican al video. Los subtítulos se mantienen nítidos.",

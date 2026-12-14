@@ -27,6 +27,52 @@ const workflowsInfo = {
   instructions_max_chars: 500,
 };
 
+for (const width of [390, 1280]) {
+  test(`motion graphics preview and generation at ${width}px`, async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: width === 390 ? "reduce" : "no-preference" });
+    await page.route("**/api/tasks/billing-summary", route => route.fulfill({ json: { monetization_enabled: false } }));
+    await page.route(/\/api\/tasks\/?(\?.*)?$/, route => route.fulfill({ json: { tasks: [] } }));
+    await page.route("**/api/announcements**", route => route.fulfill({ json: { announcements: [] } }));
+    await page.route("**/api/preferences", route => route.fulfill({ json: {} }));
+    await page.route("**/api/fonts/Poppins-ExtraBold", route => route.fulfill({ path: "../backend/fonts/Poppins-ExtraBold.ttf" }));
+    await page.route("**/api/service-status/video-downloads", route => route.fulfill({ json: { component: { status: "operational" } } }));
+    await page.route("**/api/broll/status", route => route.fulfill({ json: { configured: false } }));
+    await page.route("**/api/tasks/edit-styles", route => route.fulfill({ json: { enabled: false } }));
+    let submitted: Record<string, unknown> | undefined;
+    await page.route("**/api/tasks/create", async route => {
+      submitted = route.request().postDataJSON();
+      await route.fulfill({ json: { task_id: "one" } });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: /^Settings:/ }).click();
+    const tab = page.getByRole("tab", { name: /Motion graphics/ });
+    await tab.scrollIntoViewIfNeeded();
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    const toggle = page.getByRole("switch", { name: "Motion graphics" });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await page.getByRole("button", { name: "+240%" }).click();
+    const canvas = page.getByRole("img", { name: "+240%" });
+    await expect.poll(() => canvas.evaluate(async (el: HTMLCanvasElement) => {
+      const pixel = el.getContext("2d")!.getImageData(el.width / 2, el.height / 2, 1, 1);
+      if (!pixel.data[3]) return false;
+      const frame = el.toDataURL();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return el.toDataURL() === frame;
+    })).toBe(true);
+    await page.getByRole("dialog").screenshot({ path: testInfo.outputPath("motion-preview.png") });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=abcdefghijk");
+    await page.getByRole("button", { name: "Generate clips", exact: true }).click();
+    await expect.poll(() => submitted?.motion_graphics).toBe(true);
+  });
+}
+
 test("full-frame framing can be selected and submitted on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route("**/api/tasks/billing-summary", route => route.fulfill({ json: { monetization_enabled: false } }));

@@ -210,8 +210,9 @@ async def test_same_upload_bytes_reuse_the_in_progress_task(client, app, db_sess
     {"output_format": "vertical_split"},
     {"output_format": "vertical_fit"},
     {"output_format": "original"},
+    {"motion_graphics": True},
 ])
-async def test_same_source_with_different_layout_creates_a_task(
+async def test_same_source_with_different_render_settings_creates_a_task(
     client, db_session, monkeypatch, change,
 ):
     monkeypatch.setattr(tasks, "async_get_youtube_video_info", AsyncMock(return_value={"duration": 600}))
@@ -280,6 +281,9 @@ async def test_output_format_matches_legacy_source_url_and_default_settings(db_s
             db_session, owner, key, output_format=fmt, edit_identity=edit_identity,
         )
         assert task is not None and task.id == task_id
+    assert await TaskRepository.find_active_source_task(
+        db_session, owner, key, motion_graphics=True, edit_identity=edit_identity,
+    ) is None
     assert await TaskRepository.find_active_source_task(
         db_session, owner, key, output_format="vertical_split",
         edit_identity=edit_identity,

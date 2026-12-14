@@ -91,6 +91,25 @@ describe("drawEditorFrame with dynamic edits", () => {
     expect(Math.abs(r - b)).toBeLessThan(6);
   });
 
+  it("punches in on picture and B-roll under dynamic edits without zooming the whole canvas", () => {
+    const doc = withFx({ grade: "noir" }, {
+      motionGraphics: [{ id: "push", kind: "zoom", text: "", start: 1, end: 2 }],
+    });
+    const { ctx } = canvas(1080, 1920);
+    const scales: number[] = [];
+    const frame = (at: number) => drawEditorFrame(ctx, doc, 1080, 1920, at, (_, target) => {
+      scales.push(target.getTransform().a);
+    }, undefined, {
+      width: 1080, height: 1920, alpha: 1,
+      draw: (_x, _y, _w, _h, target) => { scales.push(target!.getTransform().a); },
+    }, "none");
+    frame(0.5);
+    frame(1.5);
+    expect(scales[2] / scales[0]).toBeCloseTo(1.09);
+    expect(scales[3] / scales[1]).toBeCloseTo(1.09);
+    expect(ctx.getTransform().a).toBe(1);
+  });
+
   it("leaves a draft without dynamic edits on the legacy path", () => {
     const { ctx } = canvas();
     const filters: string[] = [];
@@ -109,6 +128,23 @@ describe("text layers with dynamic edits", () => {
     }) as typeof ctx.fillText;
     return texts;
   };
+
+  it("keeps motion counters animating during a freeze and finishes at the warped time", () => {
+    const doc = withFx({
+      cues: [{ ...base, id: "hold", kind: "freeze", start: 1, end: 1, hold: 1, label: "" }],
+    }, {
+      motionGraphics: [{ id: "count", kind: "counter", text: "$100", start: 1, end: 2 }],
+    });
+    const { ctx } = canvas();
+    const texts = recordText(ctx);
+    drawEditorFrame(ctx, doc, 1080, 1920, 1, picture(), undefined, null, "none", { o: 1.24 });
+    expect(texts).toContain("$88");
+    drawEditorFrame(ctx, doc, 1080, 1920, 1, picture(), undefined, null, "none", { o: 1.6 });
+    expect(texts).toContain("$100");
+    texts.length = 0;
+    drawEditorFrame(ctx, doc, 1080, 1920, 2, picture(), undefined, null, "all", { o: 3 });
+    expect(texts).not.toContain("$100");
+  });
 
   it("censors legacy captions under a bleep, like the server's ASS", () => {
     const doc = withFx({ cues: [bleep(1, 1.5)] });

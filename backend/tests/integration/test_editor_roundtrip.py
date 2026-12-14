@@ -7,7 +7,7 @@ import subprocess
 from unittest.mock import AsyncMock
 
 from src.config import get_config
-from src.clip_source_map import save_clip_broll
+from src.clip_source_map import load_clip_motion_graphics, save_clip_broll, save_clip_motion_graphics
 from src.editor_document import EditDocument, atomic_json, editor_dir
 from src.repositories.clip_repository import ClipRepository
 from src.services.editor_service import prepare_editor, export_editor, combine_editor
@@ -45,6 +45,8 @@ async def test_editor_prepare_save_render_and_combine(
         capture_output=True,
         check=True,
     )
+    cue = {"id": "amount", "kind": "counter", "text": "250", "start": 0.5, "end": 1.2}
+    save_clip_motion_graphics(source_path, [cue])
     user = await create_user(db_session, user_id="user-1")
     source = await create_source(
         db_session, source_type="video_url", url="upload://source.mp4"
@@ -100,6 +102,8 @@ async def test_editor_prepare_save_render_and_combine(
         {"id": "a", "start": 0.25, "end": 1.25},
         {"id": "b", "start": 1.5, "end": 1.9},
     ]
+    assert doc["motionGraphics"] == [cue]
+    doc["motionGraphics"][0]["text"] = "350"
     doc["muted"] = True
     payload = {"basis": state["basis"], "revision": 0, "document": doc}
     concurrent = await asyncio.gather(
@@ -169,6 +173,11 @@ async def test_editor_prepare_save_render_and_combine(
         )
     ).json()
     assert combined_state["status"] == "ready"
+    graphics = combined_state["draft"]["document"]["motionGraphics"]
+    assert [g["text"] for g in graphics] == ["350", "250"]
+    assert [round(g["start"], 2) for g in graphics] == [0.25, 1.9]
+    assert graphics[0]["id"] != graphics[1]["id"]
+    assert load_clip_motion_graphics(tmp_path / "clips" / saved[2]["filename"]) == graphics
 
 
 async def test_combine_migrates_legacy_broll_and_preserves_cutaway_continuations(

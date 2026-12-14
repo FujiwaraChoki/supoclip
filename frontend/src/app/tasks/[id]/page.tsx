@@ -221,6 +221,7 @@ interface TaskDetails extends WorkflowTaskFields {
   remove_filler_words?: boolean;
   filtered_words?: string[];
   include_broll?: boolean;
+  motion_graphics?: boolean;
   share_enabled?: boolean;
   processing_mode?: string | null;
   output_format?: string | null;
@@ -356,6 +357,7 @@ const TaskClipTile = memo(function TaskClipTile({
 
 export default function TaskPage() {
   const t = useTranslations("task");
+  const tMotion = useTranslations("common.motionGraphics");
   const tHome = useTranslations("home");
   const tLibrary = useTranslations("library");
   const copyText = useCopyText();
@@ -409,6 +411,7 @@ export default function TaskPage() {
   const [projectPauseThresholdMs, setProjectPauseThresholdMs] = useState("1200");
   const [projectRemoveFillerWords, setProjectRemoveFillerWords] = useState(false);
   const [projectIncludeBroll, setProjectIncludeBroll] = useState(false);
+  const [projectMotionGraphics, setProjectMotionGraphics] = useState(false);
   // Dynamic edits: what the task has stored, and the sheet's working copy.
   const [storedEditStyle, setStoredEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
   const [projectEditStyle, setProjectEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
@@ -502,6 +505,7 @@ export default function TaskPage() {
     setProjectPauseThresholdMs(String(taskData.pause_threshold_ms || 1200));
     setProjectRemoveFillerWords(Boolean(taskData.remove_filler_words));
     setProjectIncludeBroll(Boolean(taskData.include_broll));
+    setProjectMotionGraphics(taskData.motion_graphics === true);
     setProjectFilteredWords((taskData.filtered_words || []).join(", "));
     setStoredEditStyle(readEditStyle(taskData.edit_style));
     setProjectEditStyle(readEditStyle(taskData.edit_style));
@@ -693,6 +697,7 @@ export default function TaskPage() {
       remove_filler_words: projectRemoveFillerWords,
       // Omitted when B-roll isn't offered, so the task keeps its setting.
       ...(brollAvailable ? { include_broll: projectIncludeBroll } : {}),
+      motion_graphics: projectMotionGraphics,
       filtered_words: normalizedFilteredWords,
       ...(styleChanged ? { edit_style: nextStyle } : {}),
       apply_to_existing: true,
@@ -1568,6 +1573,22 @@ export default function TaskPage() {
                   )}
                 </div>
               )}
+
+              <div className="rounded-lg border bg-muted p-3">
+                <label className="flex items-start gap-2 text-sm text-foreground/80">
+                  <input
+                    type="checkbox"
+                    checked={projectMotionGraphics}
+                    onChange={(e) => setProjectMotionGraphics(e.target.checked)}
+                    disabled={isApplyingSettings}
+                    className="mt-0.5 rounded"
+                  />
+                  <span>
+                    <span className="block font-medium text-foreground">{tMotion("title")}</span>
+                    <span className="block text-xs text-muted-foreground">{tMotion("hint")}</span>
+                  </span>
+                </label>
+              </div>
 
               {brollAvailable && (
                 <div className="rounded-lg border bg-muted p-3 space-y-2">
