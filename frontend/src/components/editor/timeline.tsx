@@ -21,7 +21,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
@@ -109,12 +109,352 @@ function rulerStep(visibleSeconds: number, width: number) {
   return steps.find((step) => visibleSeconds / step <= labels) ?? Math.ceil(visibleSeconds / labels / 60) * 60;
 }
 
+/** Build a single SVG path for all waveform bars in a segment (1 DOM node instead of hundreds of <rect>s). */
+function buildWaveformPath(waveform: number[], from: number, to: number): string {
+  const parts: string[] = [];
+  for (let i = from; i < to; i++) {
+    const v = waveform[i];
+    const h = Math.max(2, v * 36);
+    const y = 20 - h / 2;
+    const x = i - from + 0.15;
+    parts.push(`M${x.toFixed(2)} ${y.toFixed(2)}h0.7v${h.toFixed(2)}h-0.7Z`);
+  }
+  return parts.join("");
+}
+
+type ScrubHandlers = {
+  onPointerDown: (e: React.PointerEvent) => void;
+  onPointerMove: (e: React.PointerEvent) => void;
+  onPointerUp: () => void;
+  onPointerCancel: () => void;
+  onLostPointerCapture: () => void;
+};
+
+const RulerLane = memo(function RulerLane({
+  total,
+  zoom,
+  rulerWidth,
+  scrubbing,
+}: {
+  total: number;
+  zoom: number;
+  rulerWidth: number;
+  scrubbing: ScrubHandlers;
+}) {
+  const step = rulerStep(total / zoom, rulerWidth);
+  const pct = (seconds: number) => `${(seconds / total) * 100}%`;
+  const ticks = useMemo(
+    () =>
+      Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step).filter(
+        (tick) => tick === 0 || total - tick > step * 0.35,
+      ),
+    [total, step],
+  );
+  const minor = useMemo(
+    () =>
+      Array.from({ length: Math.ceil(total / (step / 4)) }, (_, i) => (i * step) / 4).filter(
+        (time) => Math.abs(time / step - Math.round(time / step)) > 1e-6,
+      ),
+    [total, step],
+  );
+  return (
+    <div className="relative h-7 cursor-ew-resize touch-none select-none" {...scrubbing}>
+      {ticks.map((tick) => (
+        <span
+          key={tick}
+          className="pointer-events-none absolute top-1 -translate-x-1/2 font-mono text-[10px] text-muted-foreground tabular-nums first:translate-x-0"
+          style={{ left: pct(tick) }}
+        >
+          {rulerLabel(tick, step)}
+        </span>
+      ))}
+      {minor.map((time) => (
+        <span
+          key={time}
+          aria-hidden
+          className="pointer-events-none absolute top-[11px] size-[3px] -translate-x-1/2 rounded-full bg-stone-300 dark:bg-stone-700"
+          style={{ left: pct(time) }}
+        />
+      ))}
+    </div>
+  );
+});
+
+const VideoLane = memo(function VideoLane({
+  items,
+  total,
+  index,
+  hasRange,
+  thumbnailUrl,
+  duration,
+  scrubbing,
+  pause,
+  seekOut,
+  at,
+  select,
+  seek,
+  beginTrim,
+  moveTrim,
+  endTrim,
+}: {
+  items: ReturnType<typeof sequence>;
+  total: number;
+  index: number;
+  hasRange: boolean;
+  thumbnailUrl: string;
+  duration: number;
+  scrubbing: ScrubHandlers;
+  pause: () => void;
+  seekOut: (time: number) => void;
+  at: (clientX: number) => number;
+  select: (index: number) => void;
+  seek: (time: number) => void;
+  beginTrim: (e: React.PointerEvent, segmentIndex: number, edge: "start" | "end") => void;
+  moveTrim: (e: React.PointerEvent) => void;
+  endTrim: () => void;
+}) {
+  const t = useTranslations("editor");
+  const pct = (seconds: number) => `${(seconds / total) * 100}%`;
+  return (
+    <div className={cn("relative", TRACK.video)} {...scrubbing}>
+      {items.map((item) => {
+        const length = item.end - item.start;
+        const selected = item.index === index;
+        return (
+          <div
+            key={item.segment.id}
+            role="button"
+            tabIndex={0}
+            aria-pressed={selected}
+            aria-label={`${t("timeline.segment", { n: item.index + 1 })}, ${timecode(item.segment.start)} – ${timecode(item.segment.end)}`}
+            className={cn(
+              "absolute inset-y-0 overflow-hidden rounded-lg bg-stone-300 outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-stone-700",
+              selected && "ring-2 ring-foreground",
+            )}
+            style={{
+              left: pct(item.start),
+              width: pct(length),
+            }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              pause();
+              seekOut(at(e.clientX));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                select(item.index);
+                seek(item.segment.start);
+              }
+            }}
+          >
+            <Filmstrip url={thumbnailUrl} start={item.segment.start} end={item.segment.end} duration={duration} />
+            <span className="pointer-events-none absolute bottom-1 left-2.5 max-w-[calc(100%-1.25rem)] truncate rounded bg-black/55 px-1.5 py-px text-[10px] font-medium text-white backdrop-blur-sm">
+              {t("timeline.segment", { n: item.index + 1 })}
+            </span>
+            {!hasRange && (["start", "end"] as const).map((edge) => (
+              <span
+                key={edge}
+                aria-hidden
+                className={cn(
+                  "group/handle absolute inset-y-0 z-10 flex w-2.5 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity hover:opacity-100",
+                  edge === "start" ? "left-0 rounded-l-lg" : "right-0 rounded-r-lg",
+                  "bg-foreground",
+                  selected && "opacity-100",
+                )}
+                onPointerDown={(e) => beginTrim(e, item.index, edge)}
+                onPointerMove={moveTrim}
+                onPointerUp={endTrim}
+                onPointerCancel={endTrim}
+                onLostPointerCapture={endTrim}
+              >
+                <span className="h-4 w-0.5 rounded-full bg-background/80" />
+              </span>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+const CaptionGroupPill = memo(function CaptionGroupPill({
+  label,
+  left,
+  width,
+  start,
+  wordIdsKey,
+  trackLabel,
+  onBeginGroup,
+  onDraftGroup,
+  onCommitGroup,
+}: {
+  label: string;
+  left: string;
+  width: string;
+  start: number;
+  wordIdsKey: string;
+  trackLabel: string;
+  onBeginGroup: (start: number) => void;
+  onDraftGroup: (start: number, text: string | null) => void;
+  onCommitGroup: (wordIdsKey: string, text: string) => void;
+}) {
+  const style = useMemo(() => ({ left, width }), [left, width]);
+  const handleBegin = useCallback(() => onBeginGroup(start), [onBeginGroup, start]);
+  const handleDraft = useCallback((text: string | null) => onDraftGroup(start, text), [onDraftGroup, start]);
+  const handleCommit = useCallback((text: string) => onCommitGroup(wordIdsKey, text), [onCommitGroup, wordIdsKey]);
+  return (
+    <InlineText
+      value={label}
+      label={trackLabel}
+      maxLength={960}
+      className="absolute inset-y-0 overflow-hidden rounded-md bg-stone-100 px-1.5 text-left text-[11px] leading-7 text-stone-600 transition-colors hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300"
+      style={style}
+      title={label}
+      onBegin={handleBegin}
+      onDraft={handleDraft}
+      onCommit={handleCommit}
+    >
+      <span className="block truncate">{label}</span>
+    </InlineText>
+  );
+});
+
+const CaptionLane = memo(function CaptionLane({
+  doc,
+  total,
+  duration,
+  scrubbing,
+  pause,
+  seekOut,
+  onTextDraft,
+  update,
+}: {
+  doc: EditDocument;
+  total: number;
+  duration: number;
+  scrubbing: ScrubHandlers;
+  pause: () => void;
+  seekOut: (time: number) => void;
+  onTextDraft: (draft: TextDraft | undefined) => void;
+  update: Props["update"];
+}) {
+  const t = useTranslations("editor");
+  const trackLabel = t("timeline.tracks.captions");
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
+  const groups = captionGroups(mappedWords(doc), doc.captions.wordsPerLine);
+  const pct = (seconds: number) => `${(seconds / total) * 100}%`;
+
+  const handleBeginGroup = useCallback((start: number) => {
+    pause();
+    seekOut(start + 0.001);
+  }, [pause, seekOut]);
+  const handleDraftGroup = useCallback((start: number, text: string | null) => {
+    onTextDraft(text === null ? undefined : prepareTextDraft(docRef.current, start, "captions", text));
+  }, [onTextDraft]);
+  const handleCommitGroup = useCallback((wordIdsKey: string, text: string) => {
+    const ids = wordIdsKey.split("\u0000");
+    update((current) => replaceCaptionGroup(current, ids, text, durationRef.current));
+  }, [update]);
+
+  return (
+    <div className={cn("relative", TRACK.captions, !doc.captions.enabled && "opacity-40")} {...scrubbing}>
+      {groups.map((group) => {
+        const label = group.map((w) => w.text).join(" ");
+        const wordIdsKey = group.map((w) => w.id).join("\u0000");
+        return (
+          <CaptionGroupPill
+            key={`${group[0].id}-${group[0].start}`}
+            label={label}
+            left={pct(group[0].start)}
+            width={pct(Math.max(0.05, group[group.length - 1].end - group[0].start))}
+            start={group[0].start}
+            wordIdsKey={wordIdsKey}
+            trackLabel={trackLabel}
+            onBeginGroup={handleBeginGroup}
+            onDraftGroup={handleDraftGroup}
+            onCommitGroup={handleCommitGroup}
+          />
+        );
+      })}
+    </div>
+  );
+}, (prev, next) =>
+  prev.doc.segments === next.doc.segments &&
+  prev.doc.words === next.doc.words &&
+  prev.doc.captions.wordsPerLine === next.doc.captions.wordsPerLine &&
+  prev.doc.captions.enabled === next.doc.captions.enabled &&
+  prev.total === next.total &&
+  prev.duration === next.duration &&
+  prev.scrubbing === next.scrubbing &&
+  prev.pause === next.pause &&
+  prev.seekOut === next.seekOut &&
+  prev.onTextDraft === next.onTextDraft &&
+  prev.update === next.update,
+);
+
+const WaveformLane = memo(function WaveformLane({
+  items,
+  total,
+  hasAudio,
+  waveform,
+  duration,
+  muted,
+  scrubbing,
+}: {
+  items: ReturnType<typeof sequence>;
+  total: number;
+  hasAudio: boolean;
+  waveform: number[];
+  duration: number;
+  muted: boolean;
+  scrubbing: ScrubHandlers;
+}) {
+  const pct = (seconds: number) => `${(seconds / total) * 100}%`;
+  const paths = useMemo(() => {
+    if (!hasAudio || !waveform.length) return [];
+    const n = waveform.length;
+    return items.map((item) => {
+      const from = Math.floor((item.segment.start / duration) * n);
+      const to = Math.max(from + 1, Math.min(n, Math.ceil((item.segment.end / duration) * n)));
+      return {
+        id: item.segment.id,
+        left: pct(item.start),
+        width: pct(item.end - item.start),
+        count: Math.max(1, to - from),
+        d: buildWaveformPath(waveform, from, to),
+      };
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasAudio, waveform, items, duration, total]);
+
+  return (
+    <div className={cn("relative", TRACK.audio, muted && "opacity-40")} {...scrubbing}>
+      {paths.map((bar) => (
+        <svg
+          key={bar.id}
+          aria-hidden
+          className="pointer-events-none absolute top-0 h-8 text-stone-300 dark:text-stone-600"
+          style={{ left: bar.left, width: bar.width }}
+          viewBox={`0 0 ${bar.count} 40`}
+          preserveAspectRatio="none"
+        >
+          <path d={bar.d} fill="currentColor" />
+        </svg>
+      ))}
+    </div>
+  );
+});
+
 /**
  * Classic sequence timeline: the edit as clips laid end to end on V1, with
  * B-roll, caption and audio tracks underneath and one playhead through all of
  * them. Times here are edit (output) seconds; the document stores source seconds.
  */
-export function Timeline({
+export const Timeline = memo(function Timeline({
   doc,
   asset,
   endpoint,
@@ -149,22 +489,32 @@ export function Timeline({
   const canAddSound = showFx && !doc.fx?.disabled.includes("sfx");
   const hook = doc.hookTitle?.trim() ? hookRange(doc) : null;
   const active = doc.segments[index] ?? doc.segments[0];
+  const clampedSource = clamp(currentTime, active.start, active.end);
   const playhead = clamp(
-    outputTime(doc, Math.min(index, doc.segments.length - 1), clamp(currentTime, active.start, active.end)),
+    outputTime(doc, Math.min(index, doc.segments.length - 1), clampedSource),
     0,
     total,
   );
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const totalRef = useRef(total);
+  totalRef.current = total;
+  const clampedSourceRef = useRef(clampedSource);
+  clampedSourceRef.current = clampedSource;
+  const assetDurationRef = useRef(asset.duration);
+  assetDurationRef.current = asset.duration;
   const pct = (seconds: number) => `${(seconds / total) * 100}%`;
-  const at = (clientX: number) => {
+  const at = useCallback((clientX: number) => {
     const box = lanes.current?.getBoundingClientRect();
-    return box ? clamp((clientX - box.left) / box.width, 0, 1) * total : 0;
-  };
-  const seekOut = (time: number) => {
-    const target = locate(doc, time);
+    return box ? clamp((clientX - box.left) / box.width, 0, 1) * totalRef.current : 0;
+  }, []);
+  const seekOut = useCallback((time: number) => {
+    const target = locate(docRef.current, time);
     select(target.index);
     seek(target.source);
-  };
-  const secondsPerPixel = () => total / (lanes.current?.getBoundingClientRect().width || 1);
+  }, [select, seek]);
+  const secondsPerPixel = useCallback(() => totalRef.current / (lanes.current?.getBoundingClientRect().width || 1), []);
+  const getPlayheadSource = useCallback(() => clampedSourceRef.current, []);
 
   // Keep the playhead in view while zoomed in.
   useEffect(() => {
@@ -206,39 +556,36 @@ export function Timeline({
   };
 
   // Scrub: press on the ruler or empty track space and drag.
-  const scrub = useRef(false);
-  const startScrub = (e: React.PointerEvent) => {
-    if (e.target !== e.currentTarget || e.button !== 0) return;
-    pause();
-    scrub.current = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    seekOut(at(e.clientX));
-  };
-  const moveScrub = (e: React.PointerEvent) => {
-    if (!scrub.current) return;
-    if (!(e.buttons & 1)) {
-      scrub.current = false;
-      return;
-    }
-    seekOut(at(e.clientX));
-  };
-  const endScrub = () => {
-    scrub.current = false;
-  };
-  const scrubbing = {
-    onPointerDown: startScrub,
-    onPointerMove: moveScrub,
-    onPointerUp: endScrub,
-    onPointerCancel: endScrub,
-    onLostPointerCapture: endScrub,
-  };
+  const scrub = useRef<{ left: number; width: number } | null>(null);
+  const scrubbing = useMemo<ScrubHandlers>(() => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.target !== e.currentTarget || e.button !== 0) return;
+      pause();
+      const box = lanes.current?.getBoundingClientRect();
+      scrub.current = box && box.width > 0 ? { left: box.left, width: box.width } : { left: 0, width: 1 };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      seekOut(clamp((e.clientX - scrub.current.left) / scrub.current.width, 0, 1) * totalRef.current);
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const box = scrub.current;
+      if (!box) return;
+      if (!(e.buttons & 1)) {
+        scrub.current = null;
+        return;
+      }
+      seekOut(clamp((e.clientX - box.left) / box.width, 0, 1) * totalRef.current);
+    },
+    onPointerUp: () => { scrub.current = null; },
+    onPointerCancel: () => { scrub.current = null; },
+    onLostPointerCapture: () => { scrub.current = null; },
+  }), [pause, seekOut]);
 
   // Trim a clip by dragging its edge; the clips after it ripple.
   const trim = useRef<{ id: string; edge: "start" | "end"; x: number; start: number; end: number; scale: number; group: string } | null>(null);
-  const beginTrim = (e: React.PointerEvent, segmentIndex: number, edge: "start" | "end") => {
+  const beginTrim = useCallback((e: React.PointerEvent, segmentIndex: number, edge: "start" | "end") => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    const segment = doc.segments[segmentIndex];
+    const segment = docRef.current.segments[segmentIndex];
     pause();
     select(segmentIndex);
     trim.current = {
@@ -251,8 +598,8 @@ export function Timeline({
       group: `gesture:${uid()}`,
     };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  };
-  const moveTrim = (e: React.PointerEvent) => {
+  }, [pause, secondsPerPixel, select]);
+  const moveTrim = useCallback((e: React.PointerEvent) => {
     const d = trim.current;
     if (!d) return;
     if (!(e.buttons & 1)) {
@@ -260,10 +607,22 @@ export function Timeline({
       return;
     }
     const delta = (e.clientX - d.x) * d.scale;
-    update(current => trimSegment(current, d.id, d.edge, d[d.edge] + delta, asset.duration), d.group);
-  };
+    update(current => trimSegment(current, d.id, d.edge, d[d.edge] + delta, assetDurationRef.current), d.group);
+  }, [update]);
+  const endTrim = useCallback(() => {
+    trim.current = null;
+  }, []);
 
-  const groups = captionGroups(mappedWords(doc), doc.captions.wordsPerLine);
+  const handleSelectFx = useCallback((id: string | null) => {
+    selectFxCue?.(id);
+    if (id) selectBroll(null);
+  }, [selectBroll, selectFxCue]);
+  const handleOpenFx = useCallback((id: string) => {
+    selectFxCue?.(id);
+    selectBroll(null);
+    openFxCue?.(id);
+  }, [openFxCue, selectBroll, selectFxCue]);
+
   const pieces = mappedBroll(doc);
   const [rulerWidth, setRulerWidth] = useState(640);
   useEffect(() => {
@@ -272,11 +631,6 @@ export function Timeline({
     observer.observe(scroller.current);
     return () => observer.disconnect();
   }, []);
-  const step = rulerStep(total / zoom, rulerWidth);
-  // Labels too close to the end would be clipped by the card edge.
-  const ticks = Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step).filter(
-    (tick) => tick === 0 || total - tick > step * 0.35,
-  );
 
   // Track headers are icons; the name is in the tooltip and accessible label.
   const header = (icon: React.ReactNode, label: string, height: string, control?: React.ReactNode) => (
@@ -288,9 +642,7 @@ export function Timeline({
       )}
     </div>
   );
-  const minor = Array.from({ length: Math.ceil(total / (step / 4)) }, (_, i) => (i * step) / 4).filter(
-    (time) => Math.abs(time / step - Math.round(time / step)) > 1e-6,
-  );
+  const thumbnailUrl = `${endpoint}/media/thumbnails.jpg${asset.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""}`;
 
   return (
     <Panel aria-label={t("timeline.region")} className="flex min-h-0 flex-col lg:h-full">
@@ -521,84 +873,24 @@ export function Timeline({
         </div>
         <div ref={scroller} className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
           <div ref={lanes} className="relative space-y-1" style={{ width: `${zoom * 100}%` }}>
-            <div className="relative h-7 cursor-ew-resize touch-none select-none" {...scrubbing}>
-              {ticks.map((tick) => (
-                <span
-                  key={tick}
-                  className="pointer-events-none absolute top-1 -translate-x-1/2 font-mono text-[10px] text-muted-foreground tabular-nums first:translate-x-0"
-                  style={{ left: pct(tick) }}
-                >
-                  {rulerLabel(tick, step)}
-                </span>
-              ))}
-              {minor.map((time) => (
-                <span
-                  key={time}
-                  aria-hidden
-                  className="pointer-events-none absolute top-[11px] size-[3px] -translate-x-1/2 rounded-full bg-stone-300 dark:bg-stone-700"
-                  style={{ left: pct(time) }}
-                />
-              ))}
-            </div>
-            <div className={cn("relative", TRACK.video)} {...scrubbing}>
-              {items.map((item) => {
-                const length = item.end - item.start;
-                const selected = item.index === index;
-                return (
-                  <div
-                    key={item.segment.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={selected}
-                    aria-label={`${t("timeline.segment", { n: item.index + 1 })}, ${timecode(item.segment.start)} – ${timecode(item.segment.end)}`}
-                    className={cn(
-                      "absolute inset-y-0 overflow-hidden rounded-lg bg-stone-300 outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-stone-700",
-                      selected && "ring-2 ring-foreground",
-                    )}
-                    style={{
-                      left: pct(item.start),
-                      width: pct(length),
-                    }}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      pause();
-                      seekOut(at(e.clientX));
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        select(item.index);
-                        seek(item.segment.start);
-                      }
-                    }}
-                  >
-                    <Filmstrip url={`${endpoint}/media/thumbnails.jpg${asset.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""}`} start={item.segment.start} end={item.segment.end} duration={asset.duration} />
-                    <span className="pointer-events-none absolute bottom-1 left-2.5 max-w-[calc(100%-1.25rem)] truncate rounded bg-black/55 px-1.5 py-px text-[10px] font-medium text-white backdrop-blur-sm">
-                      {t("timeline.segment", { n: item.index + 1 })}
-                    </span>
-                    {!range && (["start", "end"] as const).map((edge) => (
-                      <span
-                        key={edge}
-                        aria-hidden
-                        className={cn(
-                          "group/handle absolute inset-y-0 z-10 flex w-2.5 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity hover:opacity-100",
-                          edge === "start" ? "left-0 rounded-l-lg" : "right-0 rounded-r-lg",
-                          "bg-foreground",
-                          selected && "opacity-100",
-                        )}
-                        onPointerDown={(e) => beginTrim(e, item.index, edge)}
-                        onPointerMove={moveTrim}
-                        onPointerUp={() => (trim.current = null)}
-                        onPointerCancel={() => (trim.current = null)}
-                        onLostPointerCapture={() => (trim.current = null)}
-                      >
-                        <span className="h-4 w-0.5 rounded-full bg-background/80" />
-                      </span>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
+            <RulerLane total={total} zoom={zoom} rulerWidth={rulerWidth} scrubbing={scrubbing} />
+            <VideoLane
+              items={items}
+              total={total}
+              index={index}
+              hasRange={Boolean(range)}
+              thumbnailUrl={thumbnailUrl}
+              duration={asset.duration}
+              scrubbing={scrubbing}
+              pause={pause}
+              seekOut={seekOut}
+              at={at}
+              select={select}
+              seek={seek}
+              beginTrim={beginTrim}
+              moveTrim={moveTrim}
+              endTrim={endTrim}
+            />
             <BRollTrack
               doc={doc}
               total={total}
@@ -616,67 +908,38 @@ export function Timeline({
               <FxTrack
                 doc={doc}
                 selected={fxCueId}
-                select={(id) => {
-                  selectFxCue?.(id);
-                  if (id) selectBroll(null);
-                }}
-                open={(id) => {
-                  selectFxCue?.(id);
-                  selectBroll(null);
-                  openFxCue?.(id);
-                }}
+                select={handleSelectFx}
+                open={handleOpenFx}
                 seekOut={seekOut}
                 update={update}
                 at={at}
                 secondsPerPixel={secondsPerPixel}
                 duration={asset.duration}
-                playheadSource={clamp(currentTime, active.start, active.end)}
+                getPlayheadSource={getPlayheadSource}
                 pickerOpen={soundPicker && canAddSound}
                 setPickerOpen={setSoundPicker}
               />
             )}
             {hook && <HookTrack doc={doc} pause={pause} seek={seekOut} update={update} onDraft={onTextDraft} secondsPerPixel={secondsPerPixel} />}
-            <div className={cn("relative", TRACK.captions, !doc.captions.enabled && "opacity-40")} {...scrubbing}>
-              {groups.map((group) => (
-                <InlineText
-                  key={`${group[0].id}-${group[0].start}`}
-                  value={group.map(w => w.text).join(" ")}
-                  label={t("timeline.tracks.captions")}
-                  maxLength={960}
-                  className="absolute inset-y-0 overflow-hidden rounded-md bg-stone-100 px-1.5 text-left text-[11px] leading-7 text-stone-600 transition-colors hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300"
-                  style={{ left: pct(group[0].start), width: pct(Math.max(0.05, group[group.length - 1].end - group[0].start)) }}
-                  title={group.map((w) => w.text).join(" ")}
-                  onBegin={() => { pause(); seekOut(group[0].start + 0.001); }}
-                  onDraft={text => onTextDraft(text === null ? undefined : prepareTextDraft(doc, group[0].start, "captions", text))}
-                  onCommit={text => update(current => replaceCaptionGroup(current, group.map(word => word.id), text, asset.duration))}
-                >
-                  <span className="block truncate">{group.map((w) => w.text).join(" ")}</span>
-                </InlineText>
-              ))}
-            </div>
-            <div className={cn("relative", TRACK.audio, doc.muted && "opacity-40")} {...scrubbing}>
-              {asset.hasAudio &&
-                items.map((item) => {
-                  const n = asset.waveform.length;
-                  const from = Math.floor((item.segment.start / asset.duration) * n);
-                  const to = Math.max(from + 1, Math.ceil((item.segment.end / asset.duration) * n));
-                  const slice = asset.waveform.slice(from, to);
-                  return (
-                    <svg
-                      key={item.segment.id}
-                      aria-hidden
-                      className="pointer-events-none absolute top-0 h-8 text-stone-300 dark:text-stone-600"
-                      style={{ left: pct(item.start), width: pct(item.end - item.start) }}
-                      viewBox={`0 0 ${slice.length} 40`}
-                      preserveAspectRatio="none"
-                    >
-                      {slice.map((v, i) => (
-                        <rect key={i} x={i + 0.15} y={20 - Math.max(1, v * 18)} width="0.7" height={Math.max(2, v * 36)} fill="currentColor" />
-                      ))}
-                    </svg>
-                  );
-                })}
-            </div>
+            <CaptionLane
+              doc={doc}
+              total={total}
+              duration={asset.duration}
+              scrubbing={scrubbing}
+              pause={pause}
+              seekOut={seekOut}
+              onTextDraft={onTextDraft}
+              update={update}
+            />
+            <WaveformLane
+              items={items}
+              total={total}
+              hasAudio={asset.hasAudio}
+              waveform={asset.waveform}
+              duration={asset.duration}
+              muted={doc.muted}
+              scrubbing={scrubbing}
+            />
             {doc.fx?.music && <MusicTrack doc={doc} {...scrubbing} />}
             {range && (
               <div
@@ -707,7 +970,7 @@ export function Timeline({
     </Panel>
 
   );
-}
+});
 
 /** Wait until commit so an empty or partially typed number never changes the cut. */
 function TrimInput({ seconds, commit, ...props }: React.ComponentProps<typeof Input> & {
@@ -732,7 +995,7 @@ function TrimInput({ seconds, commit, ...props }: React.ComponentProps<typeof In
   );
 }
 
-function BRollTrack({
+const BRollTrack = memo(function BRollTrack({
   doc,
   total,
   pieces,
@@ -871,4 +1134,17 @@ function BRollTrack({
       )}
     </div>
   );
-}
+}, (prev, next) =>
+  prev.doc.segments === next.doc.segments &&
+  prev.doc.broll === next.doc.broll &&
+  prev.total === next.total &&
+  prev.pieces === next.pieces &&
+  prev.selected === next.selected &&
+  prev.select === next.select &&
+  prev.seekOut === next.seekOut &&
+  prev.update === next.update &&
+  prev.add === next.add &&
+  prev.at === next.at &&
+  prev.secondsPerPixel === next.secondsPerPixel &&
+  prev.duration === next.duration,
+);

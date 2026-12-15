@@ -11,12 +11,14 @@ import { coverClipUrl, coverThumbnailUrl, timeAgoLabel, type GenerationSummary }
 import { cn } from "@/lib/utils";
 import { SCORED, taskWorkflow } from "@/lib/workflows";
 
-export const GenerationCard = memo(function GenerationCard({ generation, selected, onToggle, selectionDisabled, showStatus, className }: {
+export const GenerationCard = memo(function GenerationCard({ generation, selected, onToggle, onToggleId, selectionDisabled, showStatus, className }: {
   generation: GenerationSummary;
   /** Always show the status badge (management views); otherwise only non-completed states. */
   showStatus?: boolean;
   selected?: boolean;
   onToggle?: () => void;
+  /** Stable id-based toggle callback so memoized grids avoid re-rendering every card on selection change. */
+  onToggleId?: (id: string) => void;
   selectionDisabled?: boolean;
   className?: string;
 }) {
@@ -24,7 +26,11 @@ export const GenerationCard = memo(function GenerationCard({ generation, selecte
   const locale = useLocale();
   const active = ACTIVE_TASK_STATUSES.includes(generation.status);
   const failed = generation.status === "error";
-  const selectable = Boolean(onToggle);
+  const selectable = Boolean(onToggle || onToggleId);
+  const handleToggle = () => {
+    if (onToggleId) onToggleId(generation.id);
+    else onToggle?.();
+  };
   const source = videoSourceKind(generation.source_type);
   const workflow = taskWorkflow(generation);
   const outputs = workflow === "highlights"
@@ -32,7 +38,7 @@ export const GenerationCard = memo(function GenerationCard({ generation, selecte
     : t(`card.workflow.${workflow}`, { count: generation.part_count ?? generation.clips_count });
 
   return (
-    <div className={cn("group relative", className)}>
+    <div className={cn("group relative [content-visibility:auto] [contain-intrinsic-size:auto_240px_320px]", className)}>
       <Link href={`/tasks/${generation.id}`} className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
         <ClipCover
           src={coverClipUrl(generation)}
@@ -81,7 +87,7 @@ export const GenerationCard = memo(function GenerationCard({ generation, selecte
           aria-checked={Boolean(selected)}
           aria-label={selected ? t("card.deselect", { title: generation.source_title }) : t("card.select", { title: generation.source_title })}
           disabled={selectionDisabled}
-          onClick={onToggle}
+          onClick={handleToggle}
           className={cn(
             "absolute left-1 top-1 z-10 flex size-10 items-center justify-center rounded-lg transition-opacity",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black/40",

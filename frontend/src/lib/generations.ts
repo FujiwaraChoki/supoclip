@@ -80,9 +80,19 @@ const JUST_NOW: Record<string, string> = {
   id: "baru saja",
 };
 
+const relativeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+function getRelativeTimeFormat(intlLocale: string): Intl.RelativeTimeFormat {
+  let formatter = relativeFormatters.get(intlLocale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(intlLocale, { numeric: "auto" });
+    relativeFormatters.set(intlLocale, formatter);
+  }
+  return formatter;
+}
+
 export function timeAgo(value: string, locale = "en") {
   const intlLocale = locale === "zh" ? "zh-Hans" : locale === "pt" ? "pt-BR" : locale;
-  const relative = new Intl.RelativeTimeFormat(intlLocale, { numeric: "auto" });
+  const relative = getRelativeTimeFormat(intlLocale);
   const seconds = (new Date(value).getTime() - Date.now()) / 1000;
   for (const [unit, size] of UNITS) {
     if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);

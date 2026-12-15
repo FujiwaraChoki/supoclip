@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  activeWordIdAt,
   activeWordIndex,
+  captionAt,
   captionGroups,
   editDuration,
   frameRect,
+  locate,
   mappedWords,
   outputSize,
+  outputTime,
   replaceWords,
   replaceCaptionGroup,
   captionKey,
@@ -142,5 +146,38 @@ describe("non-destructive edits", () => {
     expect(activeWordIndex(group, 0.9)).toBe(0);
     expect(activeWordIndex(group, 1)).toBe(1);
     expect(activeWordIndex(group, 2.4)).toBe(2);
+  });
+  it("finds active words, captions, and segment locations accurately across sorted and overlapping timings", () => {
+    const manyWords = Array.from({ length: 120 }, (_, i) => ({
+      id: `w${i}`,
+      start: i * 0.5,
+      end: i * 0.5 + 0.4,
+      text: `word${i}`,
+      highlight: false,
+    }));
+    const longDoc = {
+      ...draft,
+      segments: [
+        { id: "s1", start: 0, end: 25 },
+        { id: "s2", start: 30, end: 60 },
+      ],
+      words: manyWords,
+    };
+    expect(activeWordIdAt(longDoc, 0.1)).toBe("w0");
+    expect(activeWordIdAt(longDoc, 0.45)).toBeNull();
+    expect(activeWordIdAt(longDoc, 30.2)).toBe("w60");
+    expect(captionAt(longDoc, 25.1)?.map((w) => w.id)).toContain("w60");
+    expect(locate(longDoc, 25.2)).toEqual({ index: 1, source: 30.2 });
+    expect(outputTime(longDoc, 1, 30.2)).toBeCloseTo(25.2, 5);
+
+    const overlapping = {
+      ...draft,
+      words: [
+        { id: "a", start: 0, end: 2.0, text: "long", highlight: false },
+        { id: "b", start: 0.5, end: 1.0, text: "inner", highlight: false },
+      ],
+    };
+    expect(activeWordIdAt(overlapping, 0.7)).toBe("a");
+    expect(captionAt(overlapping, 0.7)?.[0].id).toBe("a");
   });
 });

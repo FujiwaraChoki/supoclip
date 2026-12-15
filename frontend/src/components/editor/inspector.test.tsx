@@ -91,3 +91,30 @@ it("resolves when an animated caption template is picked; classic picks are plai
   const change = view.update.mock.calls[1][0] as (doc: EditDocument) => EditDocument;
   expect(change(draft).captions.template).toBe("neon");
 });
+
+it("virtualizes long transcripts with accurate ARIA set metadata and updates visible rows on scroll", () => {
+  const words = Array.from({ length: 120 }, (_, i) => ({
+    id: `w${i + 1}`,
+    start: i * 0.4,
+    end: i * 0.4 + 0.35,
+    text: `token${i + 1}`,
+    highlight: false,
+  }));
+  const longDoc: EditDocument = {
+    ...draft,
+    segments: [{ id: "s1", start: 0, end: 50 }],
+    words,
+  };
+  setup({ doc: longDoc });
+  const initialInputs = screen.getAllByRole("textbox", { name: /^Word \d+$/ });
+  expect(initialInputs.length).toBeLessThan(30);
+  expect(screen.getByLabelText("Word 1")).toHaveValue("token1");
+  const firstItem = screen.getByLabelText("Word 1").closest("li");
+  expect(firstItem).toHaveAttribute("aria-setsize", "120");
+  expect(firstItem).toHaveAttribute("aria-posinset", "1");
+
+  const scroller = firstItem!.closest("ol")!.parentElement!;
+  fireEvent.scroll(scroller, { target: { scrollTop: 3000 } });
+  expect(screen.getByLabelText("Word 55")).toHaveValue("token55");
+  expect(screen.getByLabelText("Word 55").closest("li")).toHaveAttribute("aria-posinset", "55");
+});

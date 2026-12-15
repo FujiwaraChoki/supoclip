@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -139,7 +139,9 @@ interface Props {
   /** Source duration (clean.mp4). */
   duration: number;
   /** Source time under the playhead, where a picked sound goes. */
-  playheadSource: number;
+  playheadSource?: number;
+  /** Lazy getter for the source time under the playhead (avoids re-rendering the FX lane on every tick). */
+  getPlayheadSource?: () => number;
   /** Controlled sound picker (the lane header opens it too). */
   pickerOpen: boolean;
   setPickerOpen: (open: boolean) => void;
@@ -150,8 +152,8 @@ interface Props {
  * diamonds, spans are bars; a freeze carries its hold, a speed ramp is hatched. Click selects and seeks, drag moves
  * (the cue becomes the user's), double-click opens it in the inspector, double-click on empty space adds a sound.
  */
-export function FxTrack({
-  doc, selected, select, open, seekOut, update, at, secondsPerPixel, duration, playheadSource, pickerOpen, setPickerOpen,
+export const FxTrack = memo(function FxTrack({
+  doc, selected, select, open, seekOut, update, at, secondsPerPixel, duration, playheadSource = 0, getPlayheadSource, pickerOpen, setPickerOpen,
 }: Props) {
   const t = useTranslations("editor");
   const total = Math.max(0.01, editDuration(doc));
@@ -332,7 +334,8 @@ export function FxTrack({
               type="button"
               className="rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
               onClick={() => {
-                update((current) => addUserSound(current, playheadSource, sound));
+                const sourceTime = getPlayheadSource ? getPlayheadSource() : playheadSource;
+                update((current) => addUserSound(current, sourceTime, sound));
                 select(nextUserCueId(doc.fx?.cues ?? []));
                 setPickerOpen(false);
               }}
@@ -344,4 +347,19 @@ export function FxTrack({
       </PopoverContent>
     </Popover>
   );
-}
+}, (prev, next) =>
+  prev.doc.segments === next.doc.segments &&
+  prev.doc.fx === next.doc.fx &&
+  prev.selected === next.selected &&
+  prev.pickerOpen === next.pickerOpen &&
+  prev.duration === next.duration &&
+  prev.playheadSource === next.playheadSource &&
+  prev.getPlayheadSource === next.getPlayheadSource &&
+  prev.select === next.select &&
+  prev.open === next.open &&
+  prev.seekOut === next.seekOut &&
+  prev.update === next.update &&
+  prev.at === next.at &&
+  prev.secondsPerPixel === next.secondsPerPixel &&
+  prev.setPickerOpen === next.setPickerOpen,
+);

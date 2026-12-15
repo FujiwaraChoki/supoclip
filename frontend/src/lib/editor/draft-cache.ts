@@ -109,17 +109,29 @@ export function readDraft(key: string): CachedDraft | null {
   }
 }
 
+function stringifyDoc(doc: EditDocument, cache?: WeakMap<EditDocument, string>): string {
+  if (!cache) return JSON.stringify(doc);
+  let text = cache.get(doc);
+  if (text === undefined) {
+    text = JSON.stringify(doc);
+    cache.set(doc, text);
+  }
+  return text;
+}
+
 /** The smallest form of the draft within the budget: fewer undo steps first. */
 export function serializeDraft(
   basis: string, revision: number, history: CachedHistory,
-  { unsaved = true, at = Date.now(), steps = CACHED_HISTORY_STEPS }: { unsaved?: boolean; at?: number; steps?: number } = {},
+  { unsaved = true, at = Date.now(), steps = CACHED_HISTORY_STEPS, docCache }: { unsaved?: boolean; at?: number; steps?: number; docCache?: WeakMap<EditDocument, string> } = {},
 ): string {
+  const header = `{"v":2,"basis":${JSON.stringify(basis)},"revision":${revision},"unsaved":${unsaved},"at":${at},"history":{"past":[`;
+  const presentJson = stringifyDoc(history.present, docCache);
   for (let keep = steps; ; keep = Math.floor(keep / 2)) {
-    const payload: StoredV2 = {
-      v: 2, basis, revision, unsaved, at,
-      history: { past: keep ? history.past.slice(-keep) : [], present: history.present, future: history.future.slice(0, keep) },
-    };
-    const text = JSON.stringify(payload);
+    const pastSlice = keep ? history.past.slice(-keep) : [];
+    const futureSlice = history.future.slice(0, keep);
+    const pastJson = pastSlice.map((doc) => stringifyDoc(doc, docCache)).join(",");
+    const futureJson = futureSlice.map((doc) => stringifyDoc(doc, docCache)).join(",");
+    const text = `${header}${pastJson}],"present":${presentJson},"future":[${futureJson}]}}`;
     if (text.length <= CACHED_ENTRY_BUDGET || keep === 0) return text;
   }
 }
@@ -138,7 +150,14 @@ export function removeDraft(key: string) {
  * server already has (never another clip's unsaved changes), then retries
  * without undo history.
  */
-export function writeDraft(key: string, basis: string, revision: number, history: CachedHistory, unsaved = true): boolean {
+export function writeDraft(
+  key: string,
+  basis: string,
+  revision: number,
+  history: CachedHistory,
+  unsaved = true,
+  docCache?: WeakMap<EditDocument, string>,
+): boolean {
   const store = storage();
   if (!store) return false;
   const attempt = (text: string) => {
@@ -155,11 +174,11 @@ export function writeDraft(key: string, basis: string, revision: number, history
   } catch {
     /* Treat as new. */
   }
-  let stored = attempt(serializeDraft(basis, revision, history, { unsaved }));
+  let stored = attempt(serializeDraft(basis, revision, history, { unsaved, docCache }));
   if (!stored) {
     compactDrafts({ keep: key });
-    stored = attempt(serializeDraft(basis, revision, history, { unsaved }))
-      || attempt(serializeDraft(basis, revision, history, { unsaved, steps: 0 }));
+    stored = attempt(serializeDraft(basis, revision, history, { unsaved, docCache }))
+      || attempt(serializeDraft(basis, revision, history, { unsaved, steps: 0, docCache }));
   }
   // A clip's first copy may push an older saved one out; later writes only replace it.
   if (stored && !existed) pruneDrafts({ keep: key });

@@ -8,6 +8,7 @@
 import {
   clamp,
   continuousSegments,
+  fxWarp,
   hookRange,
   locate,
   mappedBroll,
@@ -16,6 +17,7 @@ import {
   type CaptionLook,
   type EditDocument,
   type Framing,
+  type Segment,
   type SessionFaceTrack,
 } from "@/lib/editor/document";
 import { censoredWords } from "./core/censor";
@@ -36,7 +38,7 @@ import {
   type MatteWindow,
   type ReactionCue,
 } from "./core/types";
-import { buildWarp, isNontrivial, warpToJson } from "./core/warp";
+import { isNontrivial, warpToJson } from "./core/warp";
 
 export interface StudioSceneOptions {
   /** Output size. Default: outputSize(doc, sourceWidth, sourceHeight). */
@@ -220,17 +222,49 @@ export function captionPlacements(doc: EditDocument,
   });
 }
 
+const studioWordsCache = new WeakMap<
+  EditDocument["words"],
+  { segments: Segment[]; cues: readonly FxCue[]; timing: string | undefined; result: FxWord[] }
+>();
+
 /**
  * Caption words on E (== editor_fx_render.studio_words, then build_scene's word pass): cut by the continuous
  * segments, `run` = the continuous segment they play in (the run of caption keys), censored under bleeps when the
  * timing is per word, blank words dropped.
  */
 export function studioWords(doc: EditDocument, cues: readonly FxCue[]): FxWord[] {
-  const ordered = [...doc.words].sort((a, b) => a.start - b.start);
+  const timing = doc.fx?.timing;
+  const cached = studioWordsCache.get(doc.words);
+  if (cached && cached.segments === doc.segments && cached.cues === cues && cached.timing === timing) {
+    return cached.result;
+  }
+  let isSorted = true;
+  for (let i = 1; i < doc.words.length; i++) {
+    if (doc.words[i].start < doc.words[i - 1].start) {
+      isSorted = false;
+      break;
+    }
+  }
+  const ordered = isSorted ? doc.words : [...doc.words].sort((a, b) => a.start - b.start);
+  let maxDuration = 0;
+  for (let i = 0; i < ordered.length; i++) {
+    const dur = ordered[i].end - ordered[i].start;
+    if (dur > maxDuration) maxDuration = dur;
+  }
   let words: FxWord[] = [];
   let cursor = 0;
+  const n = ordered.length;
   for (const segment of continuousSegments(doc.segments)) {
-    for (const word of ordered) {
+    const minStart = segment.start - maxDuration;
+    let lo = 0, hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ordered[mid].start < minStart) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < n; i++) {
+      const word = ordered[i];
+      if (word.start >= segment.end) break;
       const start = Math.max(segment.start, word.start), end = Math.min(segment.end, word.end);
       if (end > start && word.text.trim())
         words.push({ id: word.id, start: cursor + start - segment.start, end: cursor + end - segment.start,
@@ -238,7 +272,7 @@ export function studioWords(doc: EditDocument, cues: readonly FxCue[]): FxWord[]
     }
     cursor += segment.end - segment.start;
   }
-  const spans = doc.fx?.timing === "word"
+  const spans = timing === "word"
     ? cues.filter((c) => c.kind === "bleep" && c.end > c.start).map((c) => [c.start, c.end] as [number, number])
     : [];
   if (spans.length) words = censoredWords(words, spans);
@@ -252,6 +286,7 @@ export function studioWords(doc: EditDocument, cues: readonly FxCue[]): FxWord[]
       highlight: !!word.highlight, run: String(word.run || "clip").slice(0, 40),
     });
   }
+  studioWordsCache.set(doc.words, { segments: doc.segments, cues, timing, result: out });
   return out;
 }
 
@@ -406,10 +441,8 @@ export function studioScene(doc: EditDocument, looks: Record<string, CaptionLook
   const fx = doc.fx ?? null;
   const out = outputSize(doc, opts.sourceWidth, opts.sourceHeight);
   const W = Math.round(opts.width ?? out.width), H = Math.round(opts.height ?? out.height);
-  const segments = continuousSegments(doc.segments);
-  const editDuration = segments.reduce((sum, s) => sum + s.end - s.start, 0);
   const planCues = mappedFx(doc).slice(0, MAX_PLAN_CUES);
-  const warp = buildWarp(planCues, Math.max(1 / 30, editDuration));
+  const warp = fxWarp(doc);
   const warped = isNontrivial(warp);
   const available = opts.reactions ? new Set(opts.reactions) : null;
   const hasReaction = (cue: ReactionCue) => available

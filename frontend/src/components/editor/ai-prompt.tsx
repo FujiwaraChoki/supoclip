@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { Loader2, X } from "lucide-react";
@@ -28,7 +28,9 @@ interface Props {
   initialUsage?: AIEditUsage;
   doc: EditDocument;
   /** Playhead on the source timeline, so "here" means something. */
-  playhead: number;
+  playhead?: number;
+  /** Optional ref to read the current playhead without re-rendering on every playhead tick. */
+  playheadRef?: React.RefObject<number>;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   undo: () => void;
 }
@@ -37,7 +39,7 @@ const POLL_MS = 900;
 const GIVE_UP_MS = 180_000;
 
 /** Command field for AI edits, docked under the viewer. Edits arrive as one undoable change. */
-export function AIPrompt({ endpoint, basis, initialUsage, doc, playhead, update, undo }: Props) {
+export const AIPrompt = memo(function AIPrompt({ endpoint, basis, initialUsage, doc, playhead = 0, playheadRef, update, undo }: Props) {
   const t = useTranslations("editor");
   const [usage, setUsage] = useState(initialUsage);
   const [text, setText] = useState("");
@@ -141,7 +143,7 @@ export function AIPrompt({ endpoint, basis, initialUsage, doc, playhead, update,
         basis,
         document: docRef.current,
         instruction,
-        playhead,
+        playhead: playheadRef?.current ?? playhead,
       }, controller.signal);
       controller.signal.throwIfAborted();
       trackEvent("ai_edit_submitted", { outcome: "accepted" });
@@ -274,7 +276,7 @@ export function AIPrompt({ endpoint, basis, initialUsage, doc, playhead, update,
       )}
     </div>
   );
-}
+});
 
 /** What is left this month, and where to go when nothing is. */
 function AIUsageLine({ usage, limit }: { usage: AIEditUsage; limit: number }) {

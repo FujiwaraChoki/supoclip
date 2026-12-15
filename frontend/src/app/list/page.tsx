@@ -1,7 +1,7 @@
 "use client";
 
 import { removeTaskDrafts } from "@/lib/editor/draft-cache";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { ACTIVE_TASK_STATUSES, RETRYABLE_TASK_STATUSES } from "@/components/app/status-badge";
 import { PageLoading } from "@/components/app/page-state";
@@ -80,8 +80,13 @@ export default function ListPage() {
     ? generations.error.message || t("loadError")
     : null;
   const [selectedIds, setSelectedTaskIds] = useState<string[]>([]);
+  const taskIdSet = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
   // Tasks that disappeared (deleted elsewhere) drop out of the selection.
-  const selectedTaskIds = selectedIds.filter((id) => tasks.some((task) => task.id === id));
+  const selectedTaskIds = useMemo(
+    () => selectedIds.filter((id) => taskIdSet.has(id)),
+    [selectedIds, taskIdSet],
+  );
+  const selectedSet = useMemo(() => new Set(selectedTaskIds), [selectedTaskIds]);
   const [batchNotice, setBatchNotice] = useState<{
     tone: "success" | "error";
     message: string;
@@ -91,6 +96,10 @@ export default function ListPage() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "ready" | "active" | "attention">("all");
   const [sort, setSort] = useState<LibrarySort>("newest");
+  const INITIAL_RENDER_BATCH = 25;
+  const RENDER_BATCH_STEP = 25;
+  const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_BATCH);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -109,21 +118,35 @@ export default function ListPage() {
     await generations.refetch({ throwOnError: true });
   };
 
-  const selectedTasks = tasks.filter((task) => selectedTaskIds.includes(task.id));
+  const { completedCount, activeCount, attentionCount } = useMemo(() => {
+    let completed = 0;
+    let active = 0;
+    let attention = 0;
+    for (const task of tasks) {
+      if (task.status === "completed") completed += 1;
+      if (ACTIVE_TASK_STATUSES.includes(task.status)) active += 1;
+      if (RETRYABLE_TASK_STATUSES.includes(task.status)) attention += 1;
+    }
+    return { completedCount: completed, activeCount: active, attentionCount: attention };
+  }, [tasks]);
+  const { selectedTasks, cancelableCount, retryableCount } = useMemo(() => {
+    if (selectedSet.size === 0) return { selectedTasks: [] as Task[], cancelableCount: 0, retryableCount: 0 };
+    const selected: Task[] = [];
+    let cancelable = 0;
+    let retryable = 0;
+    for (const task of tasks) {
+      if (!selectedSet.has(task.id)) continue;
+      selected.push(task);
+      if (ACTIVE_TASK_STATUSES.includes(task.status)) cancelable += 1;
+      if (RETRYABLE_TASK_STATUSES.includes(task.status)) retryable += 1;
+    }
+    return { selectedTasks: selected, cancelableCount: cancelable, retryableCount: retryable };
+  }, [tasks, selectedSet]);
   const selectedCount = selectedTasks.length;
-  const completedCount = tasks.filter((task) => task.status === "completed").length;
-  const activeCount = tasks.filter((task) => ACTIVE_TASK_STATUSES.includes(task.status)).length;
-  const attentionCount = tasks.filter((task) => RETRYABLE_TASK_STATUSES.includes(task.status)).length;
-  const cancelableCount = selectedTasks.filter((task) =>
-    ACTIVE_TASK_STATUSES.includes(task.status),
-  ).length;
-  const retryableCount = selectedTasks.filter((task) =>
-    RETRYABLE_TASK_STATUSES.includes(task.status),
-  ).length;
-  const allVisibleSelected = tasks.length > 0 && tasks.every((task) => selectedTaskIds.includes(task.id));
+  const allVisibleSelected = tasks.length > 0 && selectedCount === tasks.length;
   const someSelected = selectedCount > 0 && !allVisibleSelected;
 
-  const handleToggleTask = (taskId: string) => {
+  const handleToggleTask = useCallback((taskId: string) => {
     setBatchNotice(null);
     setSelectedTaskIds((current) => {
       if (current.includes(taskId)) {
@@ -131,16 +154,16 @@ export default function ListPage() {
       }
       return [...current, taskId];
     });
-  };
+  }, []);
 
-  const handleToggleAllVisible = () => {
+  const handleToggleAllVisible = useCallback(() => {
     setBatchNotice(null);
     if (allVisibleSelected) {
       setSelectedTaskIds([]);
       return;
     }
     setSelectedTaskIds(tasks.map((task) => task.id));
-  };
+  }, [allVisibleSelected, tasks]);
 
   const runBatchAction = async (
     action: Exclude<BatchAction, null>,
@@ -270,6 +293,68 @@ export default function ListPage() {
     setShowDeleteDialog(false);
   };
 
+  const query = search.trim().toLowerCase();
+  const searchableTasks = useMemo(
+    () => tasks.map((task) => ({ task, titleLower: task.source_title.toLowerCase() })),
+    [tasks],
+  );
+  const visibleTasks = useMemo(() => {
+    const out: Task[] = [];
+    for (const { task, titleLower } of searchableTasks) {
+      if (query && !titleLower.includes(query)) continue;
+      if (filter === "ready" && task.status !== "completed") continue;
+      if (filter === "active" && !ACTIVE_TASK_STATUSES.includes(task.status)) continue;
+      if (filter === "attention" && !RETRYABLE_TASK_STATUSES.includes(task.status)) continue;
+      out.push(task);
+    }
+    return out;
+  }, [searchableTasks, query, filter]);
+  const videoGroups = useMemo(
+    () => (sort === "video" ? groupByOriginalVideo(visibleTasks) : null),
+    [sort, visibleTasks],
+  );
+  // Reset progressive render window when query/filter/sort changes so large libraries stay instant on tab switches.
+  useEffect(() => {
+    setRenderLimit(INITIAL_RENDER_BATCH);
+  }, [query, filter, sort]);
+  const hasMoreRendered = visibleTasks.length > renderLimit;
+  useEffect(() => {
+    if (!hasMoreRendered || typeof IntersectionObserver === "undefined") return;
+    const node = loadMoreRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setRenderLimit((current) => Math.min(visibleTasks.length, current + RENDER_BATCH_STEP));
+        }
+      },
+      { rootMargin: "600px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreRendered, visibleTasks.length]);
+  const displayedTasks = useMemo(
+    () => (hasMoreRendered ? visibleTasks.slice(0, renderLimit) : visibleTasks),
+    [hasMoreRendered, renderLimit, visibleTasks],
+  );
+  const displayedVideoGroups = useMemo(() => {
+    if (!videoGroups) return null;
+    if (!hasMoreRendered) return videoGroups;
+    const limited: typeof videoGroups = [];
+    let remaining = renderLimit;
+    for (const group of videoGroups) {
+      if (remaining <= 0) break;
+      if (group.tasks.length <= remaining) {
+        limited.push(group);
+        remaining -= group.tasks.length;
+      } else {
+        limited.push({ ...group, tasks: group.tasks.slice(0, remaining) });
+        remaining = 0;
+      }
+    }
+    return limited;
+  }, [hasMoreRendered, renderLimit, videoGroups]);
+
   /* ── Loading / Auth gates ─────────────────────────────────── */
 
   if (isPending) return <PageLoading />;
@@ -292,14 +377,6 @@ export default function ListPage() {
 
   /* ── Main render ──────────────────────────────────────────── */
 
-  const query = search.trim().toLowerCase();
-  const visibleTasks = tasks.filter((task) => {
-    if (query && !task.source_title.toLowerCase().includes(query)) return false;
-    if (filter === "ready") return task.status === "completed";
-    if (filter === "active") return ACTIVE_TASK_STATUSES.includes(task.status);
-    if (filter === "attention") return RETRYABLE_TASK_STATUSES.includes(task.status);
-    return true;
-  });
   const filters: { id: typeof filter; label: string; count: number }[] = [
     { id: "all", label: t("filters.all"), count: tasks.length },
     { id: "ready", label: t("filters.ready"), count: completedCount },
@@ -307,6 +384,7 @@ export default function ListPage() {
     { id: "attention", label: t("filters.attention"), count: attentionCount },
   ];
 
+  const selectionDisabled = activeBatchAction !== null;
   const renderGenerationGrid = (items: Task[]) => (
     <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
       {items.map((task) => (
@@ -314,9 +392,9 @@ export default function ListPage() {
           key={task.id}
           generation={task}
           showStatus
-          selected={selectedTaskIds.includes(task.id)}
-          onToggle={() => handleToggleTask(task.id)}
-          selectionDisabled={activeBatchAction !== null}
+          selected={selectedSet.has(task.id)}
+          onToggleId={handleToggleTask}
+          selectionDisabled={selectionDisabled}
         />
       ))}
     </div>
@@ -430,9 +508,9 @@ export default function ListPage() {
           <p className="rounded-2xl border border-dashed px-6 py-16 text-center text-sm text-muted-foreground">
             {query ? t("noQuery", { query: search.trim() }) : t("noFilter")}
           </p>
-        ) : sort === "video" ? (
+        ) : displayedVideoGroups ? (
           <div className="space-y-8">
-            {groupByOriginalVideo(visibleTasks).map((group) => (
+            {displayedVideoGroups.map((group) => (
               <section key={group.key}>
                 <h2 className="mb-3 truncate font-display text-lg font-semibold tracking-tight">{group.title}</h2>
                 {renderGenerationGrid(group.tasks)}
@@ -440,8 +518,9 @@ export default function ListPage() {
             ))}
           </div>
         ) : (
-          renderGenerationGrid(visibleTasks)
+          renderGenerationGrid(displayedTasks)
         )}
+        {hasMoreRendered && <div ref={loadMoreRef} aria-hidden className="h-4" />}
       </div>
 
       {!isLoading && !error && paged && (

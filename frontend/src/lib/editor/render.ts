@@ -43,6 +43,10 @@ const lookCache = new WeakMap<
   { looks?: Record<string, CaptionLook>; look: ReturnType<typeof resolveLook> }
 >();
 const loaded = new Map<string, Promise<void>>();
+const loadedFontNames = new Set<string>();
+export function isEditorFontLoaded(name: string): boolean {
+  return loadedFontNames.has(name);
+}
 export function loadEditorFont(name: string) {
   if (!loaded.has(name))
     loaded.set(
@@ -54,6 +58,7 @@ export function loadEditorFont(name: string) {
         );
         await font.load();
         document.fonts.add(font);
+        loadedFontNames.add(name);
       })().catch((error) => {
         loaded.delete(name);
         throw error;
@@ -634,9 +639,24 @@ function drawCaptions(
     groups = captionGroups(censoredMappedWords(doc), doc.captions.wordsPerLine);
     groupCache.set(doc, groups);
   }
-  const original = groups.find(
-    (group) => time >= group[0].start && time < group[group.length - 1].end,
-  );
+  let original: CaptionWord[] | undefined;
+  let lo = 0, hi = groups.length - 1, idx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (groups[mid][0].start <= time) {
+      idx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (idx >= 0 && time < groups[idx][groups[idx].length - 1].end) {
+    original = groups[idx];
+  } else {
+    original = groups.find(
+      (group) => time >= group[0].start && time < group[group.length - 1].end,
+    );
+  }
   if (!original) return;
   const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
   const group = draftMatches ? draft.captionWords : original;

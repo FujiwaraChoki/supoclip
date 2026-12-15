@@ -1,16 +1,55 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { captionGroups, captionKey, hookRange, hookTitleSuppressed, mappedWords, outputSize, outputTime, replaceCaptionGroup, type EditDocument, type EditorState, type TextLayer } from "@/lib/editor/document";
-import { drawEditorTextLayer, formatHookEditorText, fxCaptionRowShift, loadEditorFont, onEditorFxResources, prepareTextDraft, textEditorLayout, textLayerBounds, type EditorFxSession, type HookFx, type TextBounds, type TextDraft, type TextEditorLayout } from "@/lib/editor/render";
+import { captionAt, captionKey, hookRange, hookTitleSuppressed, outputSize, outputTime, replaceCaptionGroup, type EditDocument, type EditorState, type TextLayer } from "@/lib/editor/document";
+import { drawEditorTextLayer, formatHookEditorText, fxCaptionRowShift, isEditorFontLoaded, loadEditorFont, onEditorFxResources, prepareTextDraft, textEditorLayout, textLayerBounds, type EditorFxSession, type HookFx, type TextBounds, type TextDraft, type TextEditorLayout } from "@/lib/editor/render";
+import { isFxTemplate } from "@/lib/fx/core/types";
 import { TransformableText } from "./transformable-text";
 
+function sameBounds(a?: TextBounds, b?: TextBounds): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function sameBoundsMap(
+  prev: Partial<Record<TextLayer, TextBounds>>,
+  next: Partial<Record<TextLayer, TextBounds>>,
+): boolean {
+  return sameBounds(prev.hook, next.hook) && sameBounds(prev.captions, next.captions);
+}
+
+function sameLayout(a?: TextEditorLayout, b?: TextEditorLayout): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.fontSize !== b.fontSize ||
+    a.wrapWidth !== b.wrapWidth ||
+    a.lineHeight !== b.lineHeight ||
+    a.fontFamily !== b.fontFamily ||
+    a.caretColor !== b.caretColor ||
+    a.lines.length !== b.lines.length
+  ) return false;
+  for (let i = 0; i < a.lines.length; i++) {
+    if (a.lines[i] !== b.lines[i]) return false;
+  }
+  return true;
+}
+
+function sameLayoutsMap(
+  prev: Partial<Record<TextLayer, TextEditorLayout>>,
+  next: Partial<Record<TextLayer, TextEditorLayout>>,
+): boolean {
+  return sameLayout(prev.hook, next.hook) && sameLayout(prev.captions, next.captions);
+}
+
 /** Titles and subtitles remain independent of the decoded picture in the editor. */
-export function TextLayers({ doc, asset, time, index, videoRef, update, resolution, timelineDraft, fxSession, pause, onPreviewDraft }: {
+export const TextLayers = memo(function TextLayers({ doc, asset, time, index, playing = false, videoRef, update, resolution, timelineDraft, fxSession, pause, onPreviewDraft }: {
   doc: EditDocument;
   asset: EditorState;
   time: number;
   index: number;
+  playing?: boolean;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   resolution: { width: number; height: number };
@@ -30,60 +69,161 @@ export function TextLayers({ doc, asset, time, index, videoRef, update, resoluti
   const [layouts, setLayouts] = useState<Partial<Record<TextLayer, TextEditorLayout>>>({});
   // FX-template captions are laid out by fx-core with its own fonts: measure again once they load.
   const [fxResources, setFxResources] = useState(0);
+  const [fontTick, setFontTick] = useState(0);
   useEffect(() => onEditorFxResources(() => setFxResources((value) => value + 1)), []);
   const size = outputSize(doc, asset.width, asset.height);
   const at = outputTime(doc, Math.min(index, Math.max(0, doc.segments.length - 1)), time);
   const range = hookRange(doc);
-  const group = captionGroups(mappedWords(doc), doc.captions.wordsPerLine)
-    .find(words => at >= words[0].start && at < words[words.length - 1].end);
+  const group = captionAt(doc, at);
+  const activeCaptionKey = group ? captionKey(doc, group) : null;
+  const hookVisible = Boolean(doc.hookTitle?.trim() && !hookTitleSuppressed(doc) && at >= range.start && at < range.end);
+  const isFxCaptions = doc.captions.enabled && isFxTemplate(doc.captions.template);
+  // For classic captions, bounds/layout only change when the active caption group changes (not on every sub-frame).
+  const captionMeasureTime = isFxCaptions ? at : (group ? group[0].start : -1);
   // When layout.mp4 (9:16) is active, use its actual video dimensions instead of landscape clean.mp4's
   // asset.width/height so face-avoidance places the FX hook title accurately.
   const sourceWidth = videoRef.current?.videoWidth || (fxSession?.base === "layout" ? size.width : asset.width);
   const sourceHeight = videoRef.current?.videoHeight || (fxSession?.base === "layout" ? size.height : asset.height);
   const hookFx = useMemo<HookFx>(() => ({ session: fxSession, sourceWidth, sourceHeight, looks: asset.captionLooks }),
     [fxSession, sourceWidth, sourceHeight, asset.captionLooks]);
-  const measure = (document: EditDocument, layer: TextLayer) => {
+  const measure = useCallback((document: EditDocument, layer: TextLayer) => {
     const ctx = hookCanvas.current?.getContext("2d");
     return ctx ? textLayerBounds(ctx, document, size.width, size.height, at, layer, asset.captionLooks, undefined, hookFx) : null;
-  };
-  const editDraft = (layer: TextLayer, text: string | null) => {
+  }, [size.width, size.height, at, asset.captionLooks, hookFx]);
+  const editDraft = useCallback((layer: TextLayer, text: string | null) => {
     const ctx = hookCanvas.current?.getContext("2d");
     const next = text === null || !ctx ? undefined : prepareTextDraft(doc, at, layer, text);
     setPreviewDraft(next);
     onPreviewDraft?.(next);
-  };
+  }, [doc, at, onPreviewDraft]);
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const drawLayer = useCallback((layer: "hook" | "captions") => {
+    const canvas = layer === "hook" ? hookCanvas.current : captionCanvas.current;
+    const ctx = canvas?.getContext("2d");
+    if (!ctx) return;
+    const currentDoc = docRef.current;
+    const video = videoRef.current;
+    const playAt = outputTime(currentDoc, Math.min(index, Math.max(0, currentDoc.segments.length - 1)), video?.currentTime ?? time);
+    const sw = video?.videoWidth || (fxSession?.base === "layout" ? size.width : asset.width);
+    const sh = video?.videoHeight || (fxSession?.base === "layout" ? size.height : asset.height);
+    drawEditorTextLayer(ctx, currentDoc, sw, sh, playAt, asset.captionLooks, layer, true, draft, fxSession);
+  }, [asset.captionLooks, asset.height, asset.width, draft, fxSession, index, size.height, size.width, time, videoRef]);
+  const drawLayersNow = useCallback(() => {
+    drawLayer("hook");
+    drawLayer("captions");
+  }, [drawLayer]);
   useEffect(() => {
     let cancelled = false;
     const refresh = () => {
       const ctx = hookCanvas.current?.getContext("2d");
       if (!ctx || cancelled) return;
-      const hook = textLayerBounds(ctx, doc, size.width, size.height, at, "hook", asset.captionLooks, draft, hookFx);
-      const captions = textLayerBounds(ctx, doc, size.width, size.height, at, "captions", asset.captionLooks, draft)
-        ?? textLayerBounds(ctx, doc, size.width, size.height, at, "captions", asset.captionLooks);
-      setBounds({ ...(hook ? { hook } : {}), ...(captions ? { captions } : {}) });
-      setLayouts({ hook: textEditorLayout(ctx, doc, size.width, size.height, at, "hook", draft, hookFx), captions: textEditorLayout(ctx, doc, size.width, size.height, at, "captions", draft) });
+      const hook = hookVisible
+        ? textLayerBounds(ctx, doc, size.width, size.height, range.start, "hook", asset.captionLooks, draft, hookFx)
+        : null;
+      const captions = activeCaptionKey && captionMeasureTime >= 0
+        ? (textLayerBounds(ctx, doc, size.width, size.height, captionMeasureTime, "captions", asset.captionLooks, draft)
+          ?? textLayerBounds(ctx, doc, size.width, size.height, captionMeasureTime, "captions", asset.captionLooks))
+        : null;
+      const nextBounds: Partial<Record<TextLayer, TextBounds>> = { ...(hook ? { hook } : {}), ...(captions ? { captions } : {}) };
+      setBounds((prev) => (sameBoundsMap(prev, nextBounds) ? prev : nextBounds));
+      const nextLayouts: Partial<Record<TextLayer, TextEditorLayout>> = {
+        ...(hook ? { hook: textEditorLayout(ctx, doc, size.width, size.height, range.start, "hook", draft, hookFx) } : {}),
+        ...(captions ? { captions: textEditorLayout(ctx, doc, size.width, size.height, captionMeasureTime, "captions", draft) } : {}),
+      };
+      setLayouts((prev) => (sameLayoutsMap(prev, nextLayouts) ? prev : nextLayouts));
     };
     refresh();
-    void loadEditorFont(doc.captions.font).then(refresh).catch(() => {});
+    if (!isEditorFontLoaded(doc.captions.font)) {
+      void loadEditorFont(doc.captions.font).then(() => {
+        if (!cancelled) {
+          refresh();
+          setFontTick((v) => v + 1);
+        }
+      }).catch(() => {});
+    }
     return () => { cancelled = true; };
-  }, [doc, at, size.width, size.height, asset.captionLooks, draft, fxResources, hookFx]);
+  }, [doc, hookVisible, range.start, activeCaptionKey, captionMeasureTime, size.width, size.height, asset.captionLooks, draft, fxResources, hookFx]);
   useEffect(() => {
-    let frame: number;
-    const draw = () => {
-      const video = videoRef.current;
-      const at = outputTime(doc, Math.min(index, Math.max(0, doc.segments.length - 1)), video?.currentTime ?? time);
-      const sw = video?.videoWidth || (fxSession?.base === "layout" ? size.width : asset.width);
-      const sh = video?.videoHeight || (fxSession?.base === "layout" ? size.height : asset.height);
-      for (const [canvas, layer] of [[hookCanvas.current, "hook"], [captionCanvas.current, "captions"]] as const) {
-        const ctx = canvas?.getContext("2d");
-        if (ctx) drawEditorTextLayer(ctx, doc, sw, sh, at, asset.captionLooks, layer, true, draft, fxSession);
-      }
-      frame = requestAnimationFrame(draw);
+    if (!playing) return;
+    let frame = 0;
+    const loop = () => {
+      drawLayersNow();
+      frame = requestAnimationFrame(loop);
     };
-    frame = requestAnimationFrame(draw);
+    frame = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(frame);
-  }, [doc, asset, index, time, videoRef, draft, fxSession, size.width, size.height]);
-  const shared = { doc, asset, width: size.width, height: size.height, frame: frameRef, pause: pause ?? (() => videoRef.current?.pause()), update };
+  }, [playing, drawLayersNow, doc]);
+  // While paused, redraw hook and caption canvases independently only when their own inputs change.
+  useEffect(() => {
+    if (playing) return;
+    let frame = requestAnimationFrame(() => drawLayer("hook"));
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => drawLayer("hook"));
+    };
+    const video = videoRef.current;
+    video?.addEventListener("seeked", schedule);
+    video?.addEventListener("loadeddata", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      video?.removeEventListener("seeked", schedule);
+      video?.removeEventListener("loadeddata", schedule);
+    };
+  }, [
+    playing,
+    drawLayer,
+    doc.hookTitle,
+    doc.hookTiming,
+    doc.textTransforms?.hook,
+    doc.captions.font,
+    doc.captions.size,
+    doc.captions.color,
+    doc.captions.accent,
+    doc.captions.uppercase,
+    doc.captions.template,
+    doc.fx,
+    doc.segments,
+    doc.framing,
+    resolution.width,
+    resolution.height,
+    fxResources,
+    fontTick,
+    videoRef,
+  ]);
+  useEffect(() => {
+    if (playing) return;
+    let frame = requestAnimationFrame(() => drawLayer("captions"));
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => drawLayer("captions"));
+    };
+    const video = videoRef.current;
+    video?.addEventListener("seeked", schedule);
+    video?.addEventListener("loadeddata", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      video?.removeEventListener("seeked", schedule);
+      video?.removeEventListener("loadeddata", schedule);
+    };
+  }, [
+    playing,
+    drawLayer,
+    doc.words,
+    doc.segments,
+    doc.captions,
+    doc.captionTransforms,
+    doc.textTransforms?.captions,
+    doc.fx?.disabled,
+    doc.fx?.timing,
+    resolution.width,
+    resolution.height,
+    fxResources,
+    fontTick,
+    videoRef,
+  ]);
+  const defaultPause = useCallback(() => videoRef.current?.pause(), [videoRef]);
+  const shared = { doc, asset, width: size.width, height: size.height, frame: frameRef, pause: pause ?? defaultPause, update };
   return <div ref={frameRef} className="pointer-events-none absolute inset-0">
     <canvas ref={hookCanvas} aria-label={t("captions.hookTitle")} width={resolution.width} height={resolution.height} className="absolute inset-0 h-full w-full" />
     <canvas ref={captionCanvas} aria-label={t("timeline.tracks.captions")} width={resolution.width} height={resolution.height} className="absolute inset-0 h-full w-full" />
@@ -96,8 +236,8 @@ export function TextLayers({ doc, asset, time, index, videoRef, update, resoluti
       onDraft={text => editDraft("hook", text)}
       onCommit={hookTitle => update(current => ({ ...current, hookTitle }))}
     />}
-    {doc.captions.enabled && group && bounds.captions && <TransformableText
-      {...shared} key={captionKey(doc, group)} captionId={captionKey(doc, group)} layer="captions" label={t("timeline.tracks.captions")}
+    {doc.captions.enabled && group && activeCaptionKey && bounds.captions && <TransformableText
+      {...shared} key={activeCaptionKey} captionId={activeCaptionKey} layer="captions" label={t("timeline.tracks.captions")}
       rowShift={fxCaptionRowShift(doc, size.width, size.height, at, asset.captionLooks)}
       value={group.map(word => word.text).join(" ")} bounds={bounds.captions}
       buttonLabel={`${t("preview.region")}: ${group.map(word => word.text).join(" ")}`}
@@ -107,4 +247,4 @@ export function TextLayers({ doc, asset, time, index, videoRef, update, resoluti
       onCommit={text => update(current => replaceCaptionGroup(current, group.map(word => word.id), text, asset.duration))}
     />}
   </div>;
-}
+});
