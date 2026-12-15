@@ -313,5 +313,17 @@ describe("interview caption rows in the studio", () => {
     const first = studioScene(doc, looks, opts);
     const second = studioScene(doc, looks, opts);
     expect(second.words).toBe(first.words);
+
+    // Also reuses cached plan cues and studioWords when mapped cues exceed the 400-cue cap.
+    const oversized = cutDoc({
+      segments: [{ id: "s1", start: 0, end: 3 }],
+      fx: fxOf({
+        cues: Array.from({ length: 405 }, (_, i) => cue.zoom(`z${i}`, i * 0.005, i * 0.005 + 0.1)),
+      }),
+    });
+    const over1 = studioScene(oversized, looks, opts);
+    const over2 = studioScene(oversized, looks, opts);
+    expect(over1.cues).toHaveLength(400);
+    expect(over2.words).toBe(over1.words);
   });
 });

@@ -315,4 +315,101 @@ describe("Preview animation loop & paused redraws", () => {
     expect(drawFrame.mock.calls.length).toBeGreaterThan(afterMount);
     expect(drawFrame.mock.calls.at(-1)?.[1].hookTitle).toBe("Updated hook title");
   });
+
+  it("updates FX audio controller when transcript word timings change during playback with active music", async () => {
+    setupRafQueue();
+    mockCanvasContext();
+    vi.spyOn(renderMod, "drawEditorFrame").mockImplementation(() => {});
+    vi.spyOn(renderMod, "drawEditorTextLayer").mockImplementation(() => {});
+    vi.spyOn(renderMod, "isEditorFontLoaded").mockReturnValue(true);
+    vi.spyOn(renderMod, "loadEditorFont").mockResolvedValue();
+    vi.spyOn(renderMod, "loadEditorFxResources").mockResolvedValue();
+
+    const setDocument = vi.fn();
+    const fxAudioController = {
+      setDocument,
+      start: vi.fn(),
+      stop: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const fxAudio = vi.fn(() => fxAudioController);
+
+    // Stub AudioContext so Preview initializes audioRef and fxAudio on play.
+    class MockAudioContext {
+      state = "running";
+      destination = {};
+      createMediaElementSource() {
+        return { connect: vi.fn() };
+      }
+      createGain() {
+        return { gain: { value: 1 }, connect: vi.fn() };
+      }
+      resume() {
+        return Promise.resolve();
+      }
+      close() {
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal("AudioContext", MockAudioContext);
+
+    const musicDoc: EditDocument = {
+      ...draft,
+      fx: {
+        ...DEFAULT_DOC_FX,
+        style: { ...DEFAULT_DOC_FX.style, intensity: "bold" },
+        music: { mood: "chill", bed: "lofi", gain_db: -18, duck_db: -8, attack: 0.1, release: 0.3, offset: 0, fade_in: 0.5, fade_out: 0.5 },
+      },
+    };
+    const videoRef = { current: null as HTMLVideoElement | null };
+    const props = {
+      asset: baseAsset,
+      endpoint: "/api/tasks/t/clips/c/editor",
+      videoRef,
+      segmentIndex: 0,
+      time: 0.2,
+      seekRequest: { time: 0.2, nonce: 0 },
+      select: vi.fn(),
+      onTime: vi.fn(),
+      navigate: vi.fn(),
+      update: vi.fn(),
+      tab: "captions" as const,
+      fxAudio,
+    };
+
+    const view = render(
+      <TooltipProvider>
+        <Preview {...props} doc={musicDoc} />
+      </TooltipProvider>,
+    );
+    const video = view.container.querySelector("video")!;
+    let isPaused = true;
+    Object.defineProperty(video, "readyState", { configurable: true, value: 4 });
+    Object.defineProperty(video, "paused", { configurable: true, get: () => isPaused });
+    video.play = vi.fn(async () => {
+      isPaused = false;
+      fireEvent.play(video);
+    });
+    video.pause = vi.fn(() => {
+      isPaused = true;
+    });
+    const playBtn = view.getByRole("button", { name: "Play" });
+    await act(async () => {
+      fireEvent.click(playBtn);
+    });
+    expect(fxAudio).toHaveBeenCalledTimes(1);
+    setDocument.mockClear();
+
+    const editedWordsDoc: EditDocument = {
+      ...musicDoc,
+      words: musicDoc.words.map((w, i) => (i === 0 ? { ...w, start: 0.1, end: 0.8 } : w)),
+    };
+    view.rerender(
+      <TooltipProvider>
+        <Preview {...props} doc={editedWordsDoc} />
+      </TooltipProvider>,
+    );
+    expect(setDocument).toHaveBeenCalledWith(editedWordsDoc);
+    vi.unstubAllGlobals();
+  });
 });

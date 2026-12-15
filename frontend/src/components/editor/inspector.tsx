@@ -277,6 +277,17 @@ const TranscriptWordList = memo(function TranscriptWordList({
   const [focusedWordId, setFocusedWordId] = useState<string | null>(null);
   const virtualized = words.length > VIRTUALIZE_WORDS_THRESHOLD;
 
+  // Keep React scrollTop in sync with the stable scroll container across virtualization/length transitions.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const nextTop = virtualized
+      ? Math.min(el.scrollTop, Math.max(0, words.length * WORD_ROW_STRIDE - 288))
+      : el.scrollTop;
+    if (el.scrollTop !== nextTop) el.scrollTop = nextTop;
+    setScrollTop(nextTop);
+  }, [virtualized, words.length]);
+
   const handleChangeText = useCallback((wordId: string, text: string) => {
     update(
       (d) => ({
@@ -353,7 +364,9 @@ const TranscriptWordList = memo(function TranscriptWordList({
   const indices: number[] = [];
   if (virtualized) {
     // Container is capped at max-h-72 (288px); render visible rows + overscan + focused row.
-    const start = Math.max(0, Math.floor(scrollTop / WORD_ROW_STRIDE) - WORD_OVERSCAN);
+    const maxScroll = Math.max(0, words.length * WORD_ROW_STRIDE - 288);
+    const effectiveScrollTop = Math.min(scrollTop, maxScroll);
+    const start = Math.max(0, Math.floor(effectiveScrollTop / WORD_ROW_STRIDE) - WORD_OVERSCAN);
     const visibleCount = Math.ceil(288 / WORD_ROW_STRIDE) + WORD_OVERSCAN * 2;
     const end = Math.min(words.length - 1, start + visibleCount);
     const focusedIndex = focusedWordId ? words.findIndex((w) => w.id === focusedWordId) : -1;
@@ -390,14 +403,6 @@ const TranscriptWordList = memo(function TranscriptWordList({
     );
   });
 
-  if (!virtualized) {
-    return (
-      <ol className="max-h-72 space-y-1 overflow-y-auto rounded-lg border p-1">
-        {rows}
-      </ol>
-    );
-  }
-
   return (
     <div
       ref={scrollRef}
@@ -405,8 +410,8 @@ const TranscriptWordList = memo(function TranscriptWordList({
       className="max-h-72 overflow-y-auto rounded-lg border p-1"
     >
       <ol
-        className="relative"
-        style={{ height: Math.max(0, words.length * WORD_ROW_STRIDE - 4) }}
+        className={virtualized ? "relative" : "space-y-1"}
+        style={virtualized ? { height: Math.max(0, words.length * WORD_ROW_STRIDE - 4) } : undefined}
       >
         {rows}
       </ol>
@@ -468,11 +473,27 @@ function areInspectorPropsEqual(prev: Props, next: Props): boolean {
     return false;
   }
   if (next.tab === "broll") return prev.time === next.time;
-  if (next.tab === "captions") {
-    return (
-      activeWordIdAt(next.doc, prev.time) === activeWordIdAt(next.doc, next.time) &&
-      activeCaptionKeyAt(next.doc, prev.editTime) === activeCaptionKeyAt(next.doc, next.editTime)
-    );
+  // "edits" falls back to showing "captions" when dynamic edits are unavailable on a plain draft.
+  const showsCaptions =
+    next.tab === "captions" ||
+    (next.tab === "edits" && !next.doc.fx && !isFxTemplate(next.doc.captions.template));
+  if (showsCaptions) {
+    if (
+      activeWordIdAt(next.doc, prev.time) !== activeWordIdAt(next.doc, next.time) ||
+      activeCaptionKeyAt(next.doc, prev.editTime) !== activeCaptionKeyAt(next.doc, next.editTime)
+    ) {
+      return false;
+    }
+    if (next.doc.captionRows && isFxTemplate(next.doc.captions.template)) {
+      const out = outputSize(next.doc, next.asset.width, next.asset.height);
+      if (
+        fxCaptionRowShift(next.doc, out.width, out.height, prev.editTime, next.asset.captionLooks) !==
+        fxCaptionRowShift(next.doc, out.width, out.height, next.editTime, next.asset.captionLooks)
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
   return true;
 }

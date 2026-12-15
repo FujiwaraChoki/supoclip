@@ -12,8 +12,8 @@ import {
   hookRange,
   locate,
   mappedBroll,
-  mappedFx,
   outputSize,
+  planCues as docPlanCues,
   type CaptionLook,
   type EditDocument,
   type Framing,
@@ -66,8 +66,6 @@ export interface StudioSceneOptions {
 export const STUDIO_FACE_FPS = 6;
 /** == editor_fx_render.LOCATE_EPSILON: the last instant of a timeline belongs to its last segment. */
 const LOCATE_EPSILON = 0.001;
-/** == editor_fx_render.MAX_PLAN_CUES (FxPlan.cues max_length). */
-const MAX_PLAN_CUES = 400;
 
 /** Python's round(): half to even. Sizes must match the server's exactly. */
 export function pyRound(value: number): number {
@@ -441,8 +439,7 @@ export function studioScene(doc: EditDocument, looks: Record<string, CaptionLook
   const fx = doc.fx ?? null;
   const out = outputSize(doc, opts.sourceWidth, opts.sourceHeight);
   const W = Math.round(opts.width ?? out.width), H = Math.round(opts.height ?? out.height);
-  const mapped = mappedFx(doc);
-  const planCues = mapped.length <= MAX_PLAN_CUES ? mapped : mapped.slice(0, MAX_PLAN_CUES);
+  const planCues = docPlanCues(doc);
   const warp = fxWarp(doc);
   const warped = isNontrivial(warp);
   const available = opts.reactions ? new Set(opts.reactions) : null;

@@ -556,13 +556,16 @@ export const Timeline = memo(function Timeline({
   };
 
   // Scrub: press on the ruler or empty track space and drag.
-  const scrub = useRef<{ left: number; width: number } | null>(null);
+  const scrub = useRef<{ left: number; width: number; startScrollLeft: number } | null>(null);
   const scrubbing = useMemo<ScrubHandlers>(() => ({
     onPointerDown: (e: React.PointerEvent) => {
       if (e.target !== e.currentTarget || e.button !== 0) return;
       pause();
       const box = lanes.current?.getBoundingClientRect();
-      scrub.current = box && box.width > 0 ? { left: box.left, width: box.width } : { left: 0, width: 1 };
+      const startScrollLeft = scroller.current?.scrollLeft ?? 0;
+      scrub.current = box && box.width > 0
+        ? { left: box.left, width: box.width, startScrollLeft }
+        : { left: 0, width: 1, startScrollLeft };
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       seekOut(clamp((e.clientX - scrub.current.left) / scrub.current.width, 0, 1) * totalRef.current);
     },
@@ -573,7 +576,9 @@ export const Timeline = memo(function Timeline({
         scrub.current = null;
         return;
       }
-      seekOut(clamp((e.clientX - box.left) / box.width, 0, 1) * totalRef.current);
+      const currentScrollLeft = scroller.current?.scrollLeft ?? box.startScrollLeft;
+      const effectiveLeft = box.left - (currentScrollLeft - box.startScrollLeft);
+      seekOut(clamp((e.clientX - effectiveLeft) / box.width, 0, 1) * totalRef.current);
     },
     onPointerUp: () => { scrub.current = null; },
     onPointerCancel: () => { scrub.current = null; },

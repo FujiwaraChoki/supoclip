@@ -363,6 +363,8 @@ export const Preview = memo(function Preview({
   // When dynamic edits are active, FX picture overlays (stickers, animated captions, progress bars, mattes)
   // read hook timing, words, caption style, and live drafts via studioScene, so track the full renderDoc.
   const fxPictureDoc = needsFx ? renderDoc : null;
+  // Music ducking derives its speech envelope from mapped transcript words, so update FX audio on word edits when music is active.
+  const fxAudioWords = doc.fx?.music ? doc.words : null;
 
   useEffect(() => {
     const currentDoc = docRef.current;
@@ -379,7 +381,7 @@ export const Preview = memo(function Preview({
     fxAudioRef.current?.setDocument(currentDoc);
     // Stop active FX audio only when paused so editing while playing doesn't stutter audio.
     if (!playing) stopFxAudio();
-  }, [doc.segments, doc.fx, doc.volume, doc.muted, fxAudio, needsFx, playing, stopFxAudio]);
+  }, [doc.segments, doc.fx, doc.volume, doc.muted, fxAudioWords, fxAudio, needsFx, playing, stopFxAudio]);
   useEffect(() => () => {
     fxAudioRef.current?.dispose();
     fxAudioRef.current = null;

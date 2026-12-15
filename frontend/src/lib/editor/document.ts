@@ -1044,7 +1044,7 @@ export function documentNeedsFx(doc: EditDocument): boolean {
 const MAX_PLAN_CUES = 400;
 const planCueCache = new WeakMap<FxCue[], FxCue[]>();
 /** The cues a render draws: `mappedFx`, capped like the server's plan (== editor_fx_render.studio_plan). Memoised. */
-function planCues(doc: EditDocument): FxCue[] {
+export function planCues(doc: EditDocument): FxCue[] {
   const mapped = mappedFx(doc);
   if (mapped.length <= MAX_PLAN_CUES) return mapped;
   let cues = planCueCache.get(mapped);

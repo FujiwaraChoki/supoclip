@@ -1,6 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_DOC_FX, type EditDocument, type EditorState } from "@/lib/editor/document";
+import { DEFAULT_DOC_FX, captionKey, type EditDocument, type EditorState } from "@/lib/editor/document";
 import { draft } from "@/lib/editor/document.test-fixture";
 import * as renderMod from "@/lib/editor/render";
 import { TextLayers } from "./text-layers";
@@ -194,5 +194,54 @@ describe("TextLayers paused redraws", () => {
 
     expect(records.get(hookCanvas)?.texts).toContain("Headline");
     expect(records.get(hookCanvas)?.fillRects).toBe(0);
+  });
+
+  it("measures selection geometry for the active overlapping caption group rather than an earlier group at group[0].start", () => {
+    const { flush } = setupRafQueue();
+    makeCanvasMock();
+    vi.spyOn(renderMod, "isEditorFontLoaded").mockReturnValue(true);
+    vi.spyOn(renderMod, "loadEditorFont").mockResolvedValue();
+
+    const baseOverlapDoc: EditDocument = {
+      ...draft,
+      segments: [{ id: "s1", start: 0, end: 3 }],
+      captions: { ...draft.captions, wordsPerLine: 1, y: 0.5 },
+      words: [
+        { id: "a", start: 0, end: 1.0, text: "First", highlight: false },
+        { id: "b", start: 0.5, end: 2.0, text: "Second", highlight: false },
+      ],
+    };
+    const keyB = captionKey(baseOverlapDoc, [baseOverlapDoc.words[1]]);
+    const overlapDoc: EditDocument = {
+      ...baseOverlapDoc,
+      captionTransforms: {
+        [keyB]: { x: 0, y: 0.3, scale: 1 },
+      },
+    };
+    const videoRef = { current: null as HTMLVideoElement | null };
+
+    const view = render(
+      <TextLayers
+        doc={overlapDoc}
+        asset={asset}
+        time={1.5}
+        index={0}
+        playing={false}
+        videoRef={videoRef}
+        update={vi.fn()}
+        resolution={{ width: 540, height: 960 }}
+      />,
+    );
+    act(() => flush());
+
+    const region = view.container.querySelector('button[aria-label*="Second"]') as HTMLElement | null;
+    expect(region).not.toBeNull();
+    const box = region!.closest("div[style]") as HTMLElement | null;
+    expect(box).not.toBeNull();
+    // Group B is centered at y = 0.5 + 0.3 = 80%, not group A's 50%.
+    const topPct = Number.parseFloat(box!.style.top);
+    const heightPct = Number.parseFloat(box!.style.height);
+    const centerPct = topPct + heightPct / 2;
+    expect(centerPct).toBeCloseTo(80, 0);
   });
 });

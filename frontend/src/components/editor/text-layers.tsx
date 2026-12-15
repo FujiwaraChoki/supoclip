@@ -78,8 +78,9 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
   const activeCaptionKey = group ? captionKey(doc, group) : null;
   const hookVisible = Boolean(doc.hookTitle?.trim() && !hookTitleSuppressed(doc) && at >= range.start && at < range.end);
   const isFxCaptions = doc.captions.enabled && isFxTemplate(doc.captions.template);
-  // For classic captions, bounds/layout only change when the active caption group changes (not on every sub-frame).
-  const captionMeasureTime = isFxCaptions ? at : (group ? group[0].start : -1);
+  // For classic captions, measure the already-resolved group directly (avoiding overlap mismatches at group[0].start)
+  // while keeping captionMeasureTime constant across sub-frame ticks inside the same group.
+  const captionMeasureTime = isFxCaptions ? at : 0;
   // When layout.mp4 (9:16) is active, use its actual video dimensions instead of landscape clean.mp4's
   // asset.width/height so face-avoidance places the FX hook title accurately.
   const sourceWidth = videoRef.current?.videoWidth || (fxSession?.base === "layout" ? size.width : asset.width);
@@ -121,15 +122,15 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
       const hook = hookVisible
         ? textLayerBounds(ctx, doc, size.width, size.height, range.start, "hook", asset.captionLooks, draft, hookFx)
         : null;
-      const captions = activeCaptionKey && captionMeasureTime >= 0
-        ? (textLayerBounds(ctx, doc, size.width, size.height, captionMeasureTime, "captions", asset.captionLooks, draft)
-          ?? textLayerBounds(ctx, doc, size.width, size.height, captionMeasureTime, "captions", asset.captionLooks))
+      const captions = activeCaptionKey && group
+        ? (textLayerBounds(ctx, doc, size.width, size.height, captionMeasureTime, "captions", asset.captionLooks, draft, undefined, group)
+          ?? textLayerBounds(ctx, doc, size.width, size.height, captionMeasureTime, "captions", asset.captionLooks, undefined, undefined, group))
         : null;
       const nextBounds: Partial<Record<TextLayer, TextBounds>> = { ...(hook ? { hook } : {}), ...(captions ? { captions } : {}) };
       setBounds((prev) => (sameBoundsMap(prev, nextBounds) ? prev : nextBounds));
       const nextLayouts: Partial<Record<TextLayer, TextEditorLayout>> = {
         ...(hook ? { hook: textEditorLayout(ctx, doc, size.width, size.height, range.start, "hook", draft, hookFx) } : {}),
-        ...(captions ? { captions: textEditorLayout(ctx, doc, size.width, size.height, captionMeasureTime, "captions", draft) } : {}),
+        ...(captions && group ? { captions: textEditorLayout(ctx, doc, size.width, size.height, captionMeasureTime, "captions", draft, undefined, group) } : {}),
       };
       setLayouts((prev) => (sameLayoutsMap(prev, nextLayouts) ? prev : nextLayouts));
     };
@@ -143,7 +144,7 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
       }).catch(() => {});
     }
     return () => { cancelled = true; };
-  }, [doc, hookVisible, range.start, activeCaptionKey, captionMeasureTime, size.width, size.height, asset.captionLooks, draft, fxResources, hookFx]);
+  }, [doc, hookVisible, range.start, activeCaptionKey, group, captionMeasureTime, size.width, size.height, asset.captionLooks, draft, fxResources, hookFx]);
   const fxHookDoc = documentNeedsFx(doc) ? doc : null;
   useEffect(() => {
     if (!playing) return;

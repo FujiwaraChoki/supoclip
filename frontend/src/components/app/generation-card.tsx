@@ -73,7 +73,7 @@ export const GenerationCard = memo(function GenerationCard({ generation, selecte
           </div>
         </ClipCover>
         <div className="mt-2.5 space-y-1 px-0.5">
-          <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{generation.source_title}</h3>
+          <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{generation.source_title ?? ""}</h3>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span>{timeAgoLabel(generation.created_at, locale)}</span>
             {(showStatus || generation.status !== "completed") && <StatusBadge status={generation.status} />}
@@ -85,7 +85,7 @@ export const GenerationCard = memo(function GenerationCard({ generation, selecte
           type="button"
           role="checkbox"
           aria-checked={Boolean(selected)}
-          aria-label={selected ? t("card.deselect", { title: generation.source_title }) : t("card.select", { title: generation.source_title })}
+          aria-label={selected ? t("card.deselect", { title: generation.source_title ?? "" }) : t("card.select", { title: generation.source_title ?? "" })}
           disabled={selectionDisabled}
           onClick={handleToggle}
           className={cn(

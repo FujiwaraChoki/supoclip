@@ -295,7 +295,7 @@ export default function ListPage() {
 
   const query = search.trim().toLowerCase();
   const searchableTasks = useMemo(
-    () => tasks.map((task) => ({ task, titleLower: task.source_title.toLowerCase() })),
+    () => tasks.map((task) => ({ task, titleLower: (task.source_title ?? "").toLowerCase() })),
     [tasks],
   );
   const visibleTasks = useMemo(() => {
@@ -317,7 +317,8 @@ export default function ListPage() {
   useEffect(() => {
     setRenderLimit(INITIAL_RENDER_BATCH);
   }, [query, filter, sort]);
-  const hasMoreRendered = visibleTasks.length > renderLimit;
+  const supportsObserver = typeof IntersectionObserver !== "undefined";
+  const hasMoreRendered = supportsObserver && visibleTasks.length > renderLimit;
   useEffect(() => {
     if (!hasMoreRendered || typeof IntersectionObserver === "undefined") return;
     const node = loadMoreRef.current;
@@ -332,7 +333,7 @@ export default function ListPage() {
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMoreRendered, visibleTasks.length]);
+  }, [hasMoreRendered, renderLimit, visibleTasks.length]);
   const displayedTasks = useMemo(
     () => (hasMoreRendered ? visibleTasks.slice(0, renderLimit) : visibleTasks),
     [hasMoreRendered, renderLimit, visibleTasks],
