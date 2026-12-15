@@ -307,4 +307,23 @@ describe("interview caption rows in the studio", () => {
     expect(studioCaptionRows(interview({ captionRows: null }))).toEqual([]);   // sessions prepared before rows
     expect(studioCaptionStyle(interview({ captionRows: undefined }), looks, 1080)!.rows).toEqual([]);
   });
+
+  it("reuses cached studioWords across repeated studioScene calls for an unchanged document", () => {
+    const doc = cutDoc({ fx: fxOf({ cues: [cue.zoom("z", 0, 1)] }) });
+    const first = studioScene(doc, looks, opts);
+    const second = studioScene(doc, looks, opts);
+    expect(second.words).toBe(first.words);
+
+    // Also reuses cached plan cues and studioWords when mapped cues exceed the 400-cue cap.
+    const oversized = cutDoc({
+      segments: [{ id: "s1", start: 0, end: 3 }],
+      fx: fxOf({
+        cues: Array.from({ length: 405 }, (_, i) => cue.zoom(`z${i}`, i * 0.005, i * 0.005 + 0.1)),
+      }),
+    });
+    const over1 = studioScene(oversized, looks, opts);
+    const over2 = studioScene(oversized, looks, opts);
+    expect(over1.cues).toHaveLength(400);
+    expect(over2.words).toBe(over1.words);
+  });
 });

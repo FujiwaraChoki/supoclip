@@ -91,3 +91,77 @@ it("resolves when an animated caption template is picked; classic picks are plai
   const change = view.update.mock.calls[1][0] as (doc: EditDocument) => EditDocument;
   expect(change(draft).captions.template).toBe("neon");
 });
+
+it("virtualizes long transcripts with accurate ARIA set metadata and updates visible rows on scroll", () => {
+  const words = Array.from({ length: 120 }, (_, i) => ({
+    id: `w${i + 1}`,
+    start: i * 0.4,
+    end: i * 0.4 + 0.35,
+    text: `token${i + 1}`,
+    highlight: false,
+  }));
+  const longDoc: EditDocument = {
+    ...draft,
+    segments: [{ id: "s1", start: 0, end: 50 }],
+    words,
+  };
+  setup({ doc: longDoc });
+  const initialInputs = screen.getAllByRole("textbox", { name: /^Word \d+$/ });
+  expect(initialInputs.length).toBeLessThan(30);
+  expect(screen.getByLabelText("Word 1")).toHaveValue("token1");
+  const firstItem = screen.getByLabelText("Word 1").closest("li");
+  expect(firstItem).toHaveAttribute("aria-setsize", "120");
+  expect(firstItem).toHaveAttribute("aria-posinset", "1");
+
+  const scroller = firstItem!.closest("ol")!.parentElement!;
+  fireEvent.scroll(scroller, { target: { scrollTop: 3000 } });
+  expect(screen.getByLabelText("Word 55")).toHaveValue("token55");
+  expect(screen.getByLabelText("Word 55").closest("li")).toHaveAttribute("aria-posinset", "55");
+});
+
+it("keeps transcript rows synchronized when crossing the 40-word virtualization threshold", () => {
+  const makeWords = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `w${i + 1}`,
+      start: i * 0.4,
+      end: i * 0.4 + 0.35,
+      text: `token${i + 1}`,
+      highlight: false,
+    }));
+  const doc41: EditDocument = {
+    ...draft,
+    segments: [{ id: "s1", start: 0, end: 20 }],
+    words: makeWords(41),
+  };
+  const doc40: EditDocument = {
+    ...doc41,
+    words: doc41.words.slice(0, 40),
+  };
+
+  const view = setup({ doc: doc41 });
+  const scroller = screen.getByLabelText("Word 1").closest("ol")!.parentElement!;
+  fireEvent.scroll(scroller, { target: { scrollTop: 2100 } });
+  expect(screen.getByLabelText("Word 41")).toBeInTheDocument();
+
+  // Drop to 40 words (non-virtualized); simulate scroll resetting to top, then undo back to 41 words.
+  view.rerender({ doc: doc40 });
+  scroller.scrollTop = 0;
+  view.rerender({ doc: doc41 });
+
+  // Virtual window must synchronize with the container's actual scrollTop (0) rather than staying blank at 2100.
+  expect(screen.getByLabelText("Word 1")).toBeInTheDocument();
+});
+
+it("updates active word highlight on playhead ticks when Edits tab falls back to Captions", () => {
+  editStyles = EDIT_STYLES_UNAVAILABLE;
+  const view = setup({ doc: draft, tab: "edits" });
+
+  // Initial time=0 highlights Word 1 ("Hello").
+  expect(screen.getByLabelText("Word 1").closest("li")).toHaveClass("bg-accent");
+  expect(screen.getByLabelText("Word 2").closest("li")).not.toHaveClass("bg-accent");
+
+  // Advancing playhead to Word 2 ("world", 1.0..1.5s) must re-render even though requested tab is "edits".
+  view.rerender({ time: 1.2, editTime: 1.2 });
+  expect(screen.getByLabelText("Word 2").closest("li")).toHaveClass("bg-accent");
+  expect(screen.getByLabelText("Word 1").closest("li")).not.toHaveClass("bg-accent");
+});

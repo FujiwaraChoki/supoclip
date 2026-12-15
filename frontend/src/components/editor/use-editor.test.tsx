@@ -352,3 +352,82 @@ it("refreshes the session's face track and matte without touching the draft or i
   expect(refreshed).toBe(false);
   expect(result.current.asset?.matteVersion).toBe("m2");
 });
+
+it("coalesces localStorage writes during continuous grouped edits and flushes on pagehide/save", async () => {
+  const storage = new Map<string, string>();
+  const setItem = vi.fn((key: string, value: string) => storage.set(key, value));
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem,
+    removeItem: (key: string) => storage.delete(key),
+  });
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    if (init.method === "GET") return new Response(JSON.stringify({
+      status: "ready", basis: "clip.mp4", original: draft, duration: 10,
+      draft: { revision: 0, document: draft },
+    }));
+    return new Response(JSON.stringify({ revision: 1 }));
+  }));
+  const { result } = renderHook(() => useEditor("/test/editor"));
+  await waitFor(() => expect(result.current.document).not.toBeNull());
+  setItem.mockClear();
+
+  // First grouped edit caches immediately; rapid follow-ups in the same gesture coalesce.
+  act(() => result.current.update((d) => ({ ...d, volume: 0.9 }), "gesture:vol"));
+  expect(setItem).toHaveBeenCalledTimes(1);
+  for (let i = 1; i <= 10; i++) {
+    act(() => result.current.update((d) => ({ ...d, volume: 0.9 - i * 0.05 }), "gesture:vol"));
+  }
+  expect(setItem).toHaveBeenCalledTimes(1);
+
+  // Pagehide flushes the latest coalesced draft synchronously so no edit is lost.
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(setItem).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(storage.get("supoclip-editor:/test/editor")!).history.present.volume).toBeCloseTo(0.4, 5);
+});
+
+it("preserves the latest coalesced edit in localStorage when reload or rebuild fails", async () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  let failReload = false;
+  let failRebuild = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith("/rebuild")) {
+      if (failRebuild) return new Response(JSON.stringify({ detail: "Rebuild unavailable" }), { status: 503 });
+      return new Response(JSON.stringify({ status: "ok" }));
+    }
+    if (init.method === "GET") {
+      if (failReload) return new Response(JSON.stringify({ detail: "Reload unavailable" }), { status: 503 });
+      return new Response(JSON.stringify({
+        status: "ready", basis: "clip.mp4", original: draft, duration: 10,
+        draft: { revision: 0, document: draft },
+      }));
+    }
+    return new Response(JSON.stringify({ revision: 1 }));
+  }));
+
+  const { result, unmount } = renderHook(() => useEditor("/test/editor"));
+  await waitFor(() => expect(result.current.document).not.toBeNull());
+
+  // Make a coalesced grouped edit (0.9 caches immediately; 0.7 is pending in the debounce timer).
+  act(() => result.current.update((d) => ({ ...d, volume: 0.9 }), "gesture:vol"));
+  act(() => result.current.update((d) => ({ ...d, volume: 0.7 }), "gesture:vol"));
+  expect(JSON.parse(storage.get("supoclip-editor:/test/editor")!).history.present.volume).toBeCloseTo(0.9, 5);
+
+  // Failed reload must flush and preserve 0.7 rather than discarding the pending cache write.
+  failReload = true;
+  await expect(act(async () => { await result.current.reload(); })).rejects.toThrow();
+  expect(JSON.parse(storage.get("supoclip-editor:/test/editor")!).history.present.volume).toBeCloseTo(0.7, 5);
+
+  // Make another coalesced edit (0.7 -> 0.5) and fail rebuild; 0.5 must survive pagehide & unmount.
+  act(() => result.current.update((d) => ({ ...d, volume: 0.5 }), "gesture:vol"));
+  failRebuild = true;
+  await expect(act(async () => { await result.current.rebuild(); })).rejects.toThrow();
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  unmount();
+  expect(JSON.parse(storage.get("supoclip-editor:/test/editor")!).history.present.volume).toBeCloseTo(0.5, 5);
+});

@@ -1,12 +1,12 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 // make_assets pads each of its twelve thumbnails to 160 × 90 before tiling.
 const FRAME_COUNT = 12;
 const FRAME_ASPECT = 160 / 90;
 
 /** Repeat correctly proportioned frames, sampling the segment's source range. */
-export function Filmstrip({ url, start, end, duration }: {
+export const Filmstrip = memo(function Filmstrip({ url, start, end, duration }: {
   url: string;
   start: number;
   end: number;
@@ -39,4 +39,4 @@ export function Filmstrip({ url, start, end, duration }: {
       })}
     </div>
   );
-}
+});

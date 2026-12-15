@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   AlertCircle,
@@ -127,7 +127,7 @@ export async function readyEditor(
   }
   return state;
 }
-export function ExportPanel({
+export const ExportPanel = memo(function ExportPanel({
   open,
   setOpen,
   taskId,
@@ -160,10 +160,10 @@ export function ExportPanel({
   const endpoint = `/api/tasks/${taskId}/clips/${clip.id}/editor`;
   const size = outputSize(doc, asset.width, asset.height),
     // Speed ramps and freeze frames change the length: show the finished clip's.
-    duration = finalDuration(doc);
-  const wantsAudio = asset.hasAudio || hasEditAudio(doc);
+    duration = open || busy ? finalDuration(doc) : 0;
+  const wantsAudio = open || busy ? asset.hasAudio || hasEditAudio(doc) : asset.hasAudio;
   // Dynamic edits only the server renders (speed ramps, freezes, reactions, text behind the speaker).
-  const refusal = browserExportRefusal(doc);
+  const refusal = open || busy ? browserExportRefusal(doc) : null;
   const refusalText = (reason: BrowserExportRefusal) => t(`export.refusal.${reason}`);
   // A draft that only the server can render never stays on browser export.
   useEffect(() => {
@@ -681,4 +681,10 @@ export function ExportPanel({
       </DialogContent>
     </Dialog>
   );
-}
+}, (prev, next) =>
+  !prev.open &&
+  !next.open &&
+  prev.taskId === next.taskId &&
+  prev.clip.id === next.clip.id &&
+  prev.setOpen === next.setOpen,
+);

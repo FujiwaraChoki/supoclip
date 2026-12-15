@@ -1,6 +1,6 @@
 import {
   activeWordIndex,
-  captionGroups,
+  captionGroupAt,
   captionAt,
   captionKey,
   captionTransform,
@@ -34,15 +34,15 @@ import { isFxTemplate, isListedFxTemplate, type ReactionCue } from "@/lib/fx/cor
 import { toOutput } from "@/lib/fx/core/warp";
 import { studioScene } from "@/lib/fx/studio-scene";
 
-const groupCache = new WeakMap<
-  EditDocument,
-  ReturnType<typeof captionGroups>
->();
 const lookCache = new WeakMap<
   EditDocument,
   { looks?: Record<string, CaptionLook>; look: ReturnType<typeof resolveLook> }
 >();
 const loaded = new Map<string, Promise<void>>();
+const loadedFontNames = new Set<string>();
+export function isEditorFontLoaded(name: string): boolean {
+  return loadedFontNames.has(name);
+}
 export function loadEditorFont(name: string) {
   if (!loaded.has(name))
     loaded.set(
@@ -54,6 +54,7 @@ export function loadEditorFont(name: string) {
         );
         await font.load();
         document.fonts.add(font);
+        loadedFontNames.add(name);
       })().catch((error) => {
         loaded.delete(name);
         throw error;
@@ -119,7 +120,7 @@ function wrapCaptionWords(ctx: CanvasRenderingContext2D, words: CaptionWord[], u
 }
 
 /** The native field supplies caret/selection; these are the same font metrics as the canvas. */
-export function textEditorLayout(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number, time: number, layer: TextLayer, draft?: TextDraft, fx?: HookFx): TextEditorLayout {
+export function textEditorLayout(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number, time: number, layer: TextLayer, draft?: TextDraft, fx?: HookFx, captionGroup?: CaptionWord[]): TextEditorLayout {
   if (layer === "hook" && documentNeedsFx(doc)) {
     // The title fx-core draws: its own font and metrics, the caret in the type's colour.
     const prepared = hookScene(doc, undefined, width, height, fx);
@@ -132,7 +133,7 @@ export function textEditorLayout(ctx: CanvasRenderingContext2D, doc: EditDocumen
       caretColor: variant.style === "stack" ? variant.ink : variant.fill,
     };
   }
-  const group = captionAt(doc, time) ?? [];
+  const group = captionGroup ?? captionAt(doc, time) ?? [];
   const transform: CaptionTransform = group.length ? captionTransform(doc, group) : textTransform(doc, "captions");
   const hook = hookTitleLayout(draft?.hookText === undefined ? doc : { ...doc, hookTitle: draft.hookText }, width, height);
   const size = layer === "hook" ? hook.px : Math.max(1, Math.round((transform.size ?? doc.captions.size) * width * transform.scale / 1080));
@@ -628,15 +629,9 @@ function drawCaptions(
   look: ReturnType<typeof resolveLook>,
   draft?: TextDraft,
 ) {
-  let groups = groupCache.get(doc);
-  if (!groups) {
-    // Bleeped words are censored like the server's captions ("f***"), so preview and export agree.
-    groups = captionGroups(censoredMappedWords(doc), doc.captions.wordsPerLine);
-    groupCache.set(doc, groups);
-  }
-  const original = groups.find(
-    (group) => time >= group[0].start && time < group[group.length - 1].end,
-  );
+  // Bleeped words are censored like the server's captions ("f***"), so preview and export agree.
+  // Share overlap-aware group lookup with captionAt() so editor, preview, and export pick the same group.
+  const original = captionGroupAt(censoredMappedWords(doc), doc.captions.wordsPerLine, time);
   if (!original) return;
   const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
   const group = draftMatches ? draft.captionWords : original;
@@ -845,7 +840,7 @@ function drawHookTitle(
 export interface TextBounds { x: number; y: number; width: number; height: number }
 
 /** Selection geometry in output pixels, measured with the renderer's font. */
-export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number, time: number, layer: TextLayer, looks?: Record<string, CaptionLook>, draft?: TextDraft, fx?: HookFx): TextBounds | null {
+export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument, width: number, height: number, time: number, layer: TextLayer, looks?: Record<string, CaptionLook>, draft?: TextDraft, fx?: HookFx, captionGroup?: CaptionWord[]): TextBounds | null {
   const look = cachedLook(doc, looks);
   if (layer === "hook") {
     if (!doc.hookTitle?.trim() || hookTitleSuppressed(doc)) return null;
@@ -861,7 +856,7 @@ export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument
   }
   if (isFxTemplate(doc.captions.template))
     return doc.captions.enabled ? fxCaptionBounds(applyCaptionDraftToDoc(doc, draft), width, height, time, looks) : null;
-  const original = captionAt(doc, time);
+  const original = captionGroup ?? captionAt(doc, time);
   if (!original || !doc.captions.enabled) return null;
   const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
   const group = draftMatches ? draft.captionWords : original;
