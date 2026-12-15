@@ -153,3 +153,19 @@ async def test_resume_preserves_original_clip_length(resume_context):
     tasks._load_task_source_metadata.return_value = {"clip_length": "long"}
     await tasks.resume_task("task-1", SimpleNamespace(), db=None)
     assert queue.await_args.args[-1] == "long"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_code", ["no_audio", "no_usable_audio"])
+async def test_a_file_without_usable_audio_is_not_resumed_or_charged_again(resume_context, error_code):
+    task, repo, billing_guard, queue, redis = resume_context
+    task["error_code"] = error_code
+    with pytest.raises(HTTPException) as error:
+        await tasks.resume_task("task-1", SimpleNamespace(), db=None)
+    assert error.value.status_code == 422
+    assert error.value.detail["code"] == "VIDEO_NO_AUDIO"
+    assert error.value.detail["message"] == tasks.UNRETRYABLE_AUDIO_ERRORS[error_code]
+    billing_guard.assert_not_awaited()
+    repo.update_task_status.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+    queue.assert_not_awaited()

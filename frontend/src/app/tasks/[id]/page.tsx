@@ -384,11 +384,19 @@ export default function TaskPage() {
     : null;
   const failureCode = task?.status === "error" && isWorkflowErrorCode(task.error_code) ? task.error_code : null;
   // Source failures a retry can't fix get their own explanation.
-  const failedBody = task?.error_code === "youtube_age_restricted"
-    ? t("failedBodyAgeRestricted")
-    : task?.error_code === "youtube_geo_restricted"
-      ? t("failedBodyGeoRestricted")
-      : t("failedBody");
+  // A file without usable sound fails the same way every time, so it gets no retry.
+  const noUsableAudio = task?.error_code === "no_usable_audio";
+  const noAudio = noUsableAudio || task?.error_code === "no_audio"
+    || Boolean(task?.progress_message?.startsWith("This video has no audio track."));
+  const failedBody = noUsableAudio
+    ? t("noUsableAudio")
+    : noAudio
+      ? t("noAudio")
+      : task?.error_code === "youtube_age_restricted"
+        ? t("failedBodyAgeRestricted")
+        : task?.error_code === "youtube_geo_restricted"
+          ? t("failedBodyGeoRestricted")
+          : t("failedBody");
   // Next steps on the failure screen stay inside what this user may make.
   const workflowsInfo = useWorkflowsInfo(Boolean(failureCode));
   const [isEditing, setIsEditing] = useState(false);
@@ -1213,7 +1221,7 @@ export default function TaskPage() {
               </Button>
             )}
             {/* Workflow failures and an unfinished series offer their own next step in the body. */}
-            {((task.status === "cancelled" && !seriesIncomplete) || (task.status === "error" && !failureCode)) && (
+            {((task.status === "cancelled" && !seriesIncomplete) || (task.status === "error" && !failureCode && !noAudio)) && (
               <Button size="sm" disabled={pendingAction !== null} onClick={handleResume}>
                 <RotateCcw className="size-4" />{t("retryGeneration")}
               </Button>

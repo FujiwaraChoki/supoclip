@@ -1160,6 +1160,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
       if (!startResponse.ok) {
         const info = await parseApiError(startResponse, t("errors.api", { status: startResponse.status }));
+        if (info.code === "VIDEO_NO_AUDIO") {
+          throw new Error(formatSupportMessage({ ...info, message: t("errors.noAudio") }));
+        }
         if (freePreview && (info.code === "VIDEO_TOO_LONG" || info.code === "PREVIEW_UNAVAILABLE")) {
           // Agent explains (in the dock) and offers the plans; the form shows the same line.
           emitPebble("pebble:preview-error", { code: info.code ?? null, message: info.message });

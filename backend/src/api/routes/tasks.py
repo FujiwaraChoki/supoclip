@@ -39,6 +39,11 @@ from ...repositories.task_idempotency_repository import (
 from ...database import get_db
 from ...database import AsyncSessionLocal
 from ...services.task_service import TaskService
+from ...errors import (
+    NO_AUDIO_MESSAGE,
+    UNRETRYABLE_AUDIO_ERRORS,
+    VIDEO_NO_AUDIO,
+)
 from ...services.fx_clip_jobs import stale_job_error
 from ...services.video_service import VideoService
 from ...media.upload_ingest import foreign_upload
@@ -579,7 +584,52 @@ async def _preflight_upload_source(url: str, user_id: str, duration_limit: Optio
 
     if duration_limit is not None and duration_limit > 0 and duration > duration_limit:
         raise HTTPException(status_code=422, detail=video_too_long_detail(duration, duration_limit, upload=True))
+
+    # Same headers as the duration probe, still before the task is created
+    # or any minutes are recorded. Only a definite "no audio stream" refuses
+    # the upload. A probe that keeps erroring says nothing about the file, so
+    # the upload goes ahead: the worker probes it again before transcription,
+    # and a file without usable audio fails there with its minutes refunded.
+    has_audio = await _probe_upload_audio(url, user_id, reference)
+    if has_audio is False:
+        raise HTTPException(status_code=422, detail=_no_audio_detail())
+    if has_audio is None:
+        logger.warning("Audio probe for %s kept failing; the worker will check the file", url)
     return duration
+
+
+UPLOAD_AUDIO_PROBE_ATTEMPTS = 2
+UPLOAD_AUDIO_PROBE_BACKOFF_SECONDS = 1.0
+
+
+async def _probe_upload_audio(url: str, user_id: str, reference: Optional[str]) -> Optional[bool]:
+    """``True``/``False`` from the first probe that reads the file; ``None`` if none does.
+
+    The duration probe has just read the same headers, so a failure here is
+    usually a blip: wait a moment and ask again. Each attempt is short (see
+    ``probe_upload_has_audio``), keeping the request well inside the proxy's
+    timeout.
+    """
+    for attempt in range(UPLOAD_AUDIO_PROBE_ATTEMPTS):
+        if attempt:
+            await asyncio.sleep(UPLOAD_AUDIO_PROBE_BACKOFF_SECONDS * attempt)
+        try:
+            if reference:
+                has_audio = await run_in_thread(
+                    VideoService.probe_upload_has_audio, url, user_id, reference
+                )
+            else:
+                has_audio = await run_in_thread(VideoService.probe_upload_has_audio, url, user_id)
+        except Exception:
+            logger.warning("Could not probe upload audio for %s", url, exc_info=True)
+            has_audio = None
+        if has_audio is not None:
+            return has_audio
+    return None
+
+
+def _no_audio_detail() -> Dict[str, str]:
+    return {"code": VIDEO_NO_AUDIO, "message": NO_AUDIO_MESSAGE}
 
 
 def _normalize_font_size(value: Any, default: int = 24) -> Optional[int]:
@@ -3239,6 +3289,12 @@ async def _run_task_again(task_id: str, request: Optional[Request], db: AsyncSes
                     status_code=400,
                     detail="Only cancelled/error/queued tasks can be retried",
                 )
+            if task.get("error_code") in UNRETRYABLE_AUDIO_ERRORS:
+                # Resuming would re-charge minutes for a file that cannot work.
+                raise HTTPException(status_code=422, detail={
+                    "code": VIDEO_NO_AUDIO,
+                    "message": UNRETRYABLE_AUDIO_ERRORS[task["error_code"]],
+                })
             # The rollout gate holds for resumes too: switching it off (or
             # leaving the allowlist) stops a workflow task from running again.
             spec = workflow_spec_from_task(task, "auto")  # the length never decides the gate

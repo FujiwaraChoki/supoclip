@@ -58,6 +58,8 @@
   "failedBody": "处理失败。请重试生成。已完成的片段将保留。",
   "failedBodyAgeRestricted": "此 YouTube 视频有年龄限制，我们无法下载。请自行下载视频后上传文件。未消耗任何分钟数。",
   "failedBodyGeoRestricted": "此 YouTube 视频在我们所在地区不可用，我们无法下载。请自行下载视频后上传文件。未消耗任何分钟数。",
+  "noAudio": "这个视频没有音轨。SupoClip 需要语音才能找到片段。请上传带声音的文件，或改为粘贴 YouTube 链接。没有消耗分钟数。",
+  "noUsableAudio": "我们无法使用这个视频中的音频，因此没有可用来查找片段的语音。请用标准音轨（例如 AAC）重新导出，然后上传新文件。这个视频的分钟数已退还。",
   "backHome": "返回首页",
   "noClipsTitle": "没有生成片段",
   "noClipsBody": "生成已完成，但没有产出片段。这段视频可能没有适合剪辑的内容。",
