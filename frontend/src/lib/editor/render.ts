@@ -1,6 +1,6 @@
 import {
   activeWordIndex,
-  captionGroups,
+  captionGroupAt,
   captionAt,
   captionKey,
   captionTransform,
@@ -34,10 +34,6 @@ import { isFxTemplate, isListedFxTemplate, type ReactionCue } from "@/lib/fx/cor
 import { toOutput } from "@/lib/fx/core/warp";
 import { studioScene } from "@/lib/fx/studio-scene";
 
-const groupCache = new WeakMap<
-  EditDocument,
-  ReturnType<typeof captionGroups>
->();
 const lookCache = new WeakMap<
   EditDocument,
   { looks?: Record<string, CaptionLook>; look: ReturnType<typeof resolveLook> }
@@ -633,30 +629,9 @@ function drawCaptions(
   look: ReturnType<typeof resolveLook>,
   draft?: TextDraft,
 ) {
-  let groups = groupCache.get(doc);
-  if (!groups) {
-    // Bleeped words are censored like the server's captions ("f***"), so preview and export agree.
-    groups = captionGroups(censoredMappedWords(doc), doc.captions.wordsPerLine);
-    groupCache.set(doc, groups);
-  }
-  let original: CaptionWord[] | undefined;
-  let lo = 0, hi = groups.length - 1, idx = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    if (groups[mid][0].start <= time) {
-      idx = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  if (idx >= 0 && time < groups[idx][groups[idx].length - 1].end) {
-    original = groups[idx];
-  } else {
-    original = groups.find(
-      (group) => time >= group[0].start && time < group[group.length - 1].end,
-    );
-  }
+  // Bleeped words are censored like the server's captions ("f***"), so preview and export agree.
+  // Share overlap-aware group lookup with captionAt() so editor, preview, and export pick the same group.
+  const original = captionGroupAt(censoredMappedWords(doc), doc.captions.wordsPerLine, time);
   if (!original) return;
   const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
   const group = draftMatches ? draft.captionWords : original;

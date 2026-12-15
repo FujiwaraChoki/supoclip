@@ -1,7 +1,7 @@
 "use client";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { captionAt, captionKey, hookRange, hookTitleSuppressed, outputSize, outputTime, replaceCaptionGroup, type EditDocument, type EditorState, type TextLayer } from "@/lib/editor/document";
+import { captionAt, captionKey, documentNeedsFx, hookRange, hookTitleSuppressed, outputSize, outputTime, replaceCaptionGroup, type EditDocument, type EditorState, type TextLayer } from "@/lib/editor/document";
 import { drawEditorTextLayer, formatHookEditorText, fxCaptionRowShift, isEditorFontLoaded, loadEditorFont, onEditorFxResources, prepareTextDraft, textEditorLayout, textLayerBounds, type EditorFxSession, type HookFx, type TextBounds, type TextDraft, type TextEditorLayout } from "@/lib/editor/render";
 import { isFxTemplate } from "@/lib/fx/core/types";
 import { TransformableText } from "./transformable-text";
@@ -144,28 +144,41 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
     }
     return () => { cancelled = true; };
   }, [doc, hookVisible, range.start, activeCaptionKey, captionMeasureTime, size.width, size.height, asset.captionLooks, draft, fxResources, hookFx]);
+  const fxHookDoc = documentNeedsFx(doc) ? doc : null;
   useEffect(() => {
     if (!playing) return;
     let frame = 0;
+    let cancelled = false;
     const loop = () => {
+      if (cancelled) return;
       drawLayersNow();
-      frame = requestAnimationFrame(loop);
+      if (!cancelled) frame = requestAnimationFrame(loop);
     };
     frame = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
   }, [playing, drawLayersNow, doc]);
   // While paused, redraw hook and caption canvases independently only when their own inputs change.
   useEffect(() => {
     if (playing) return;
-    let frame = requestAnimationFrame(() => drawLayer("hook"));
+    let cancelled = false;
+    let frame = requestAnimationFrame(() => {
+      if (!cancelled) drawLayer("hook");
+    });
     const schedule = () => {
+      if (cancelled) return;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => drawLayer("hook"));
+      frame = requestAnimationFrame(() => {
+        if (!cancelled) drawLayer("hook");
+      });
     };
     const video = videoRef.current;
     video?.addEventListener("seeked", schedule);
     video?.addEventListener("loadeddata", schedule);
     return () => {
+      cancelled = true;
       cancelAnimationFrame(frame);
       video?.removeEventListener("seeked", schedule);
       video?.removeEventListener("loadeddata", schedule);
@@ -176,15 +189,11 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
     doc.hookTitle,
     doc.hookTiming,
     doc.textTransforms?.hook,
-    doc.captions.font,
-    doc.captions.size,
-    doc.captions.color,
-    doc.captions.accent,
-    doc.captions.uppercase,
-    doc.captions.template,
+    doc.captions,
     doc.fx,
     doc.segments,
     doc.framing,
+    fxHookDoc,
     resolution.width,
     resolution.height,
     fxResources,
@@ -193,15 +202,22 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
   ]);
   useEffect(() => {
     if (playing) return;
-    let frame = requestAnimationFrame(() => drawLayer("captions"));
+    let cancelled = false;
+    let frame = requestAnimationFrame(() => {
+      if (!cancelled) drawLayer("captions");
+    });
     const schedule = () => {
+      if (cancelled) return;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => drawLayer("captions"));
+      frame = requestAnimationFrame(() => {
+        if (!cancelled) drawLayer("captions");
+      });
     };
     const video = videoRef.current;
     video?.addEventListener("seeked", schedule);
     video?.addEventListener("loadeddata", schedule);
     return () => {
+      cancelled = true;
       cancelAnimationFrame(frame);
       video?.removeEventListener("seeked", schedule);
       video?.removeEventListener("loadeddata", schedule);
@@ -214,8 +230,8 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
     doc.captions,
     doc.captionTransforms,
     doc.textTransforms?.captions,
-    doc.fx?.disabled,
-    doc.fx?.timing,
+    doc.framing,
+    doc.fx,
     resolution.width,
     resolution.height,
     fxResources,

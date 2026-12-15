@@ -1,8 +1,24 @@
-import { describe, expect, it } from "vitest";
-import { DEFAULT_DOC_FX, fxWarp, type EditDocument } from "@/lib/editor/document";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_DOC_FX, fxWarp, type EditDocument, type EditorState } from "@/lib/editor/document";
 import { draft } from "@/lib/editor/document.test-fixture";
+import * as renderMod from "@/lib/editor/render";
 import type { FxCue } from "@/lib/fx/core/types";
-import { editTimeAt, warpPlaybackStep } from "./preview";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Preview, editTimeAt, warpPlaybackStep } from "./preview";
+
+beforeEach(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const base = { seed: 1, beat: "", origin: "auto" as const };
 const freeze = (at: number, hold: number): FxCue => ({ ...base, id: `f${at}`, kind: "freeze", start: at, end: at, hold, label: "" });
@@ -79,4 +95,224 @@ it("finds the edit time of a source time, preferring the playing segment", () =>
   expect(editTimeAt(repeated, 0, 0.5)).toBeCloseTo(0.5);
   const cut = { ...draft, segments: [{ id: "a", start: 0, end: 1 }, { id: "b", start: 3, end: 4 }] };
   expect(editTimeAt(cut, 0, 3.5)).toBeCloseTo(1.5);
+});
+
+describe("Preview animation loop & paused redraws", () => {
+  function setupRafQueue() {
+    let nextId = 1;
+    const pending = new Map<number, FrameRequestCallback>();
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextId++;
+      pending.set(id, cb);
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      pending.delete(id);
+    });
+    const flushOneWave = () => {
+      const batch = [...pending.entries()];
+      pending.clear();
+      for (const [, cb] of batch) cb(performance.now());
+    };
+    return { pending, flushOneWave };
+  }
+
+  function mockCanvasContext() {
+    const ctx = {
+      canvas: { width: 540, height: 960 },
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      fillText: vi.fn(),
+      strokeText: vi.fn(),
+      measureText: vi.fn(() => ({ width: 20, fontBoundingBoxAscent: 10, fontBoundingBoxDescent: 2 })),
+      getTransform: vi.fn(() => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 })),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      filter: "none",
+      font: "16px sans-serif",
+      fillStyle: "#000",
+      strokeStyle: "#000",
+      globalAlpha: 1,
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx);
+    return ctx;
+  }
+
+  const baseAsset = {
+    status: "ready",
+    basis: "clip.mp4",
+    duration: 4,
+    width: 1080,
+    height: 1920,
+    fps: 24,
+    hasAudio: true,
+    hasLayout: false,
+    waveform: [0.5, 0.5],
+    draft: { revision: 0, document: draft },
+    original: draft,
+  } as unknown as EditorState;
+
+  it("keeps exactly one animation loop across segment boundaries and cancels cleanly on pause and unmount", () => {
+    const { pending, flushOneWave } = setupRafQueue();
+    mockCanvasContext();
+    vi.spyOn(renderMod, "drawEditorFrame").mockImplementation(() => {});
+    vi.spyOn(renderMod, "drawEditorTextLayer").mockImplementation(() => {});
+    vi.spyOn(renderMod, "isEditorFontLoaded").mockReturnValue(true);
+    vi.spyOn(renderMod, "loadEditorFont").mockResolvedValue();
+
+    const cutDoc: EditDocument = {
+      ...draft,
+      segments: [
+        { id: "s1", start: 0, end: 1 },
+        { id: "s2", start: 2, end: 3 },
+      ],
+    };
+    const videoRef = { current: null as HTMLVideoElement | null };
+    const select = vi.fn();
+    const onTime = vi.fn();
+    const update = vi.fn();
+
+    const view = render(
+      <TooltipProvider>
+        <Preview
+          doc={cutDoc}
+          asset={baseAsset}
+          endpoint="/api/tasks/t/clips/c/editor"
+          videoRef={videoRef}
+          segmentIndex={0}
+          time={0.995}
+          seekRequest={{ time: 0.995, nonce: 0 }}
+          select={select}
+          onTime={onTime}
+          navigate={vi.fn()}
+          update={update}
+          tab="captions"
+        />
+      </TooltipProvider>,
+    );
+
+    const video = view.container.querySelector("video")!;
+    let isPaused = true;
+    Object.defineProperty(video, "readyState", { configurable: true, value: 4 });
+    Object.defineProperty(video, "paused", { configurable: true, get: () => isPaused });
+    Object.defineProperty(video, "ended", { configurable: true, value: false });
+    Object.defineProperty(video, "videoWidth", { configurable: true, value: 1080 });
+    Object.defineProperty(video, "videoHeight", { configurable: true, value: 1920 });
+    video.play = vi.fn(async () => {
+      isPaused = false;
+    });
+    video.pause = vi.fn(() => {
+      isPaused = true;
+    });
+
+    // Clear initial paused draw callbacks before starting playback.
+    act(() => flushOneWave());
+    expect(pending.size).toBe(0);
+
+    // Start playback; Preview + TextLayers each own at most one rAF callback (2 total).
+    isPaused = false;
+    video.currentTime = 0.995;
+    act(() => {
+      fireEvent.play(video);
+    });
+    const playingBaseline = pending.size;
+    expect(playingBaseline).toBeLessThanOrEqual(2);
+
+    // Cross the cut boundary repeatedly; pending rAF count must never multiply.
+    for (let i = 0; i < 6; i++) {
+      video.currentTime = 0.995;
+      act(() => flushOneWave());
+      expect(pending.size).toBe(playingBaseline);
+    }
+    expect(select).toHaveBeenCalledWith(1);
+
+    // Pause stops the playback loop cleanly (after paused single draw runs).
+    isPaused = true;
+    act(() => {
+      fireEvent.pause(video);
+    });
+    act(() => flushOneWave());
+    expect(pending.size).toBe(0);
+
+    // Restart and unmount directly while playing: zero callbacks may survive unmount.
+    isPaused = false;
+    act(() => {
+      fireEvent.play(video);
+    });
+    expect(pending.size).toBeGreaterThan(0);
+    view.unmount();
+    expect(pending.size).toBe(0);
+  });
+
+  it("redraws paused preview frames when FX hook title or timing changes under a classic caption template", () => {
+    const { flushOneWave } = setupRafQueue();
+    mockCanvasContext();
+    const drawFrame = vi.spyOn(renderMod, "drawEditorFrame").mockImplementation(() => {});
+    vi.spyOn(renderMod, "drawEditorTextLayer").mockImplementation(() => {});
+    vi.spyOn(renderMod, "isEditorFontLoaded").mockReturnValue(true);
+    vi.spyOn(renderMod, "loadEditorFont").mockResolvedValue();
+    vi.spyOn(renderMod, "loadEditorFxResources").mockResolvedValue();
+
+    const fxDoc: EditDocument = {
+      ...draft,
+      hookTitle: "Initial hook",
+      hookTiming: { start: 0, end: 2 },
+      captions: { ...draft.captions, template: "default" },
+      fx: {
+        ...DEFAULT_DOC_FX,
+        style: { ...DEFAULT_DOC_FX.style, intensity: "bold" },
+        cues: [{ ...base, id: "st1", kind: "sticker", start: 0.2, end: 1.5, sticker: "text", text: "WAIT" }],
+      },
+    };
+    const videoRef = { current: null as HTMLVideoElement | null };
+    const props = {
+      asset: baseAsset,
+      endpoint: "/api/tasks/t/clips/c/editor",
+      videoRef,
+      segmentIndex: 0,
+      time: 0.5,
+      seekRequest: { time: 0.5, nonce: 0 },
+      select: vi.fn(),
+      onTime: vi.fn(),
+      navigate: vi.fn(),
+      update: vi.fn(),
+      tab: "captions" as const,
+    };
+
+    const view = render(
+      <TooltipProvider>
+        <Preview {...props} doc={fxDoc} />
+      </TooltipProvider>,
+    );
+    const video = view.container.querySelector("video")!;
+    Object.defineProperty(video, "readyState", { configurable: true, value: 4 });
+    Object.defineProperty(video, "paused", { configurable: true, value: true });
+
+    act(() => flushOneWave());
+    const afterMount = drawFrame.mock.calls.length;
+    expect(afterMount).toBeGreaterThan(0);
+
+    // Changing hookTitle / hookTiming while paused must trigger a redraw when FX is active.
+    const updatedFxDoc: EditDocument = {
+      ...fxDoc,
+      hookTitle: "Updated hook title",
+      hookTiming: { start: 0, end: 3 },
+    };
+    view.rerender(
+      <TooltipProvider>
+        <Preview {...props} doc={updatedFxDoc} />
+      </TooltipProvider>,
+    );
+    act(() => flushOneWave());
+    expect(drawFrame.mock.calls.length).toBeGreaterThan(afterMount);
+    expect(drawFrame.mock.calls.at(-1)?.[1].hookTitle).toBe("Updated hook title");
+  });
 });

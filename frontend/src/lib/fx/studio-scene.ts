@@ -441,7 +441,8 @@ export function studioScene(doc: EditDocument, looks: Record<string, CaptionLook
   const fx = doc.fx ?? null;
   const out = outputSize(doc, opts.sourceWidth, opts.sourceHeight);
   const W = Math.round(opts.width ?? out.width), H = Math.round(opts.height ?? out.height);
-  const planCues = mappedFx(doc).slice(0, MAX_PLAN_CUES);
+  const mapped = mappedFx(doc);
+  const planCues = mapped.length <= MAX_PLAN_CUES ? mapped : mapped.slice(0, MAX_PLAN_CUES);
   const warp = fxWarp(doc);
   const warped = isNontrivial(warp);
   const available = opts.reactions ? new Set(opts.reactions) : null;

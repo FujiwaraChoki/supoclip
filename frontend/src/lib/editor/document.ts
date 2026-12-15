@@ -357,7 +357,7 @@ function sortedWordsInfo(words: CaptionWord[]) {
   for (let i = 0; i < ordered.length; i++) {
     const dur = ordered[i].end - ordered[i].start;
     if (dur > maxDuration) maxDuration = dur;
-    if (i > 0 && ordered[i - 1].end > ordered[i].start + 1e-9) nonOverlapping = false;
+    if (i > 0 && ordered[i - 1].end > ordered[i].start) nonOverlapping = false;
   }
   const info = { words: ordered, maxDuration, nonOverlapping };
   sortedWordsCache.set(words, info);
@@ -448,11 +448,15 @@ function captionGroupsIndexed(words: CaptionWord[], count: number) {
   if (cached && cached.size === size) return cached;
   const groups: CaptionWord[][] = [];
   let nonOverlapping = true;
+  let prevStart = -Infinity;
   let prevEnd = -Infinity;
   for (let i = 0; i < words.length; i += size) {
     const group = words.slice(i, i + size);
-    if (group[0].start < prevEnd - 1e-9) nonOverlapping = false;
-    prevEnd = group[group.length - 1].end;
+    const start = group[0].start;
+    const end = group[group.length - 1].end;
+    if (start < prevStart || start < prevEnd) nonOverlapping = false;
+    prevStart = start;
+    if (end > prevEnd) prevEnd = end;
     groups.push(group);
   }
   const entry = { size, groups, nonOverlapping };
@@ -500,8 +504,9 @@ export function captionKey(doc: EditDocument, group: CaptionWord[]): string {
 export function captionTransform(doc: EditDocument, group: CaptionWord[]): CaptionTransform {
   return doc.captionTransforms?.[captionKey(doc, group)] ?? textTransform(doc, "captions");
 }
-export function captionAt(doc: EditDocument, time: number) {
-  const { groups, nonOverlapping } = captionGroupsIndexed(mappedWords(doc), doc.captions.wordsPerLine);
+/** Find the active caption group at `time` (`start <= time < end`), preserving first-match semantics on overlaps. */
+export function captionGroupAt(words: CaptionWord[], count: number, time: number): CaptionWord[] | undefined {
+  const { groups, nonOverlapping } = captionGroupsIndexed(words, count);
   const n = groups.length;
   if (!n) return undefined;
   if (nonOverlapping) {
@@ -521,7 +526,10 @@ export function captionAt(doc: EditDocument, time: number) {
     }
     return undefined;
   }
-  return groups.find(words => time >= words[0].start && time < words[words.length - 1].end);
+  return groups.find((group) => time >= group[0].start && time < group[group.length - 1].end);
+}
+export function captionAt(doc: EditDocument, time: number) {
+  return captionGroupAt(mappedWords(doc), doc.captions.wordsPerLine, time);
 }
 
 /** Keep local placement with the same spoken phrase when its text/IDs change. */

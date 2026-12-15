@@ -307,4 +307,11 @@ describe("interview caption rows in the studio", () => {
     expect(studioCaptionRows(interview({ captionRows: null }))).toEqual([]);   // sessions prepared before rows
     expect(studioCaptionStyle(interview({ captionRows: undefined }), looks, 1080)!.rows).toEqual([]);
   });
+
+  it("reuses cached studioWords across repeated studioScene calls for an unchanged document", () => {
+    const doc = cutDoc({ fx: fxOf({ cues: [cue.zoom("z", 0, 1)] }) });
+    const first = studioScene(doc, looks, opts);
+    const second = studioScene(doc, looks, opts);
+    expect(second.words).toBe(first.words);
+  });
 });

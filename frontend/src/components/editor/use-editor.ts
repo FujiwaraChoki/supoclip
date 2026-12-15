@@ -430,7 +430,7 @@ export function useEditor(endpoint: string) {
     };
   }, [docKey, flushCache]);
   const reload = async () => {
-    clearPendingCache();
+    flushCache();
     if (inFlight.current) await inFlight.current.catch(() => {});
     const state = await editorRequest<EditorState>(endpoint);
     if (state.status !== "ready") throw new Error("Preview is not ready");
@@ -501,11 +501,12 @@ export function useEditor(endpoint: string) {
    * caller explains that before calling this.
    */
   const rebuild = async () => {
-    clearPendingCache();
+    flushCache();
     rebuildingRef.current = true;
     try {
       if (inFlight.current) await inFlight.current.catch(() => {});
       await editorRequest(`${endpoint}/rebuild`, "POST", { revision: revision.current });
+      clearPendingCache();
       conflictRef.current = false;
       removeDraft(cacheKey);
       historyRef.current = null;

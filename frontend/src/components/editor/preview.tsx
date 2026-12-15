@@ -57,7 +57,7 @@ import {
   type TextDraft,
 } from "@/lib/editor/render";
 import { playPreview } from "@/lib/editor/playback";
-import { FRAME, isFxTemplate, type ReactionCue } from "@/lib/fx/core/types";
+import { FRAME, type ReactionCue } from "@/lib/fx/core/types";
 import { isNontrivial, pieceLength, toEdit, toOutput, type Warp } from "@/lib/fx/core/warp";
 import { storedCueId } from "@/lib/fx/studio-scene";
 import type { InspectorTab } from "./inspector";
@@ -360,9 +360,9 @@ export const Preview = memo(function Preview({
   docRef.current = doc;
   const renderDocRef = useRef(renderDoc);
   renderDocRef.current = renderDoc;
-  const fxCaptionsOnPicture = isFxTemplate(renderDoc.captions.template);
-  const fxPictureDoc = fxCaptionsOnPicture ? renderDoc : null;
-  const fxCaptionAnchorY = needsFx ? doc.captions.y : 0;
+  // When dynamic edits are active, FX picture overlays (stickers, animated captions, progress bars, mattes)
+  // read hook timing, words, caption style, and live drafts via studioScene, so track the full renderDoc.
+  const fxPictureDoc = needsFx ? renderDoc : null;
 
   useEffect(() => {
     const currentDoc = docRef.current;
@@ -449,6 +449,7 @@ export const Preview = memo(function Preview({
   );
   useEffect(() => {
     let frame = 0;
+    let cancelled = false;
     const currentDoc = docRef.current;
     const currentRenderDoc = renderDocRef.current;
     const warp = fxWarp(currentDoc);
@@ -535,7 +536,6 @@ export const Preview = memo(function Preview({
           o = state.o;
         } else if (segment && !video.paused && video.currentTime >= segment.end - 0.012) {
           advance(video);
-          if (playing) frame = requestAnimationFrame(tick);
           return;
         }
         const context = canvas.getContext("2d");
@@ -594,17 +594,24 @@ export const Preview = memo(function Preview({
       }
     };
     const tick = () => {
+      if (cancelled) return;
       draw();
-      frame = requestAnimationFrame(tick);
+      if (!cancelled) frame = requestAnimationFrame(tick);
     };
     if (playing) {
       frame = requestAnimationFrame(tick);
-      return () => cancelAnimationFrame(frame);
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(frame);
+      };
     }
     // While paused, draw once now and repaint on media decode/seek instead of spinning a 60fps idle loop.
     const schedule = () => {
+      if (cancelled) return;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(draw);
+      frame = requestAnimationFrame(() => {
+        if (!cancelled) draw();
+      });
     };
     schedule();
     const mediaElements: HTMLVideoElement[] = [];
@@ -618,6 +625,7 @@ export const Preview = memo(function Preview({
       el.addEventListener("canplay", schedule);
     }
     return () => {
+      cancelled = true;
       cancelAnimationFrame(frame);
       for (const el of mediaElements) {
         el.removeEventListener("seeked", schedule);
@@ -635,7 +643,6 @@ export const Preview = memo(function Preview({
     doc.broll,
     doc.fx,
     doc.captions.template,
-    fxCaptionAnchorY,
     fxPictureDoc,
     advance,
     loop,
