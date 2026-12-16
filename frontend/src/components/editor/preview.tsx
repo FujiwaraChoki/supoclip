@@ -56,6 +56,7 @@ import {
   type EditorMediaFrame,
   type TextDraft,
 } from "@/lib/editor/render";
+import { motionCaptionY } from "@/lib/editor/motion-graphics";
 import { playPreview } from "@/lib/editor/playback";
 import { FRAME, type ReactionCue } from "@/lib/fx/core/types";
 import { isNontrivial, pieceLength, toEdit, toOutput, type Warp } from "@/lib/fx/core/warp";
@@ -240,7 +241,15 @@ export function Preview({
     [guides, setGuides] = useState(false),
     [rate, setRate] = useState(1),
     [mediaError, setMediaError] = useState(false),
-    [fontError, setFontError] = useState(false);
+    [fontResult, setFontResult] = useState<{ name: string; ready: boolean }>();
+  const font = fontResult?.name === doc.captions.font ? fontResult : null;
+  const fontError = font?.ready === false;
+
+  // Motion graphics are painted on the picture canvas. A paused frame needs
+  // repainting when a graphic changes, its font arrives or captions move.
+  const graphics = renderDoc.motionGraphics;
+  const graphicFont = graphics?.length ? font : null;
+  const graphicCaptionY = graphics?.length ? motionCaptionY(renderDoc) : null;
 
   const stopFxAudio = useCallback(() => {
     fxAudioRef.current?.stop();
@@ -371,9 +380,13 @@ export function Preview({
     fxAudioRef.current = null;
   }, []);
   useEffect(() => {
-    void loadEditorFont(doc.captions.font)
-      .then(() => setFontError(false))
-      .catch(() => setFontError(true));
+    let active = true;
+    const name = doc.captions.font;
+    const finish = (ready: boolean) => {
+      if (active) setFontResult({ name, ready });
+    };
+    void loadEditorFont(name).then(() => finish(true), () => finish(false));
+    return () => { active = false; };
   }, [doc.captions.font]);
   useEffect(() => {
     const video = videoRef.current;
@@ -593,6 +606,9 @@ export function Preview({
     rate,
     segmentIndex,
     select,
+    graphics,
+    graphicFont,
+    graphicCaptionY,
     session,
     stopFxAudio,
     videoRef,
