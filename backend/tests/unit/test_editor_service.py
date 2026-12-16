@@ -43,7 +43,7 @@ async def test_combine_worker_keeps_inputs_and_creates_editable_draft(
                 "-f",
                 "lavfi",
                 "-i",
-                "color=blue:size=320x180:rate=30:duration=1",
+                "color=blue:size=320x180:rate=30:duration=1,drawbox=x=160:y=0:w=160:h=180:color=red:t=fill",
                 "-c:v",
                 "libx264",
                 str(directory / "clean.mp4"),
@@ -53,7 +53,10 @@ async def test_combine_worker_keeps_inputs_and_creates_editable_draft(
         )
         doc = EditDocument.model_validate(
             {
-                "segments": [{"id": "a", "start": 0.1, "end": 0.9}],
+                "segments": [
+                    {"id": "a", "start": 0.1, "end": 0.5, "crop": {"fit": "cover", "x": 0, "zoom": 2}},
+                    {"id": "b", "start": 0.5, "end": 0.9, "crop": {"fit": "cover", "x": 1, "zoom": 2}},
+                ],
                 "words": [{"id": "w", "start": 0.2, "end": 0.8, "text": clip["id"]}],
                 "framing": {"aspect": "original"},
             }
@@ -106,6 +109,16 @@ async def test_combine_worker_keeps_inputs_and_creates_editable_draft(
     filename = created[0][1]
     combined = await stored_state("task", state["clip_id"], filename)
     assert combined["status"] == "ready"
+    assert combined["expectedDuration"] == pytest.approx(1.6)
+    assert combined["appliedHash"] == combined["draftHash"]
+    picture = editor_dir(config.temp_dir, "task", state["clip_id"], filename) / "clean.mp4"
+    def sample(at):
+        return subprocess.check_output([
+            "ffmpeg", "-loglevel", "error", "-ss", str(at), "-i", str(picture), "-frames:v", "1",
+            "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+        ])
+    assert sample(0.2)[2] > 220
+    assert sample(0.6)[0] > 220
     assert [w["text"] for w in combined["draft"]["document"]["words"]] == [
         "clip1",
         "clip2",

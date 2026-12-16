@@ -938,6 +938,9 @@ def render_document_fx(document, ctx) -> dict:
             len(request.plan.cues) if request is not None else 0,
             bool(applied_warp), round((time.monotonic() - started) * 1000), json.dumps(attempts)[:1000],
         )
-        return {"level": level, "applied_warp": applied_warp}
+        outcome = {"level": level, "applied_warp": applied_warp}
+        if broll_inputs and not head_inputs:
+            outcome["broll_dropped"] = True
+        return outcome
     finally:
         shutil.rmtree(work, ignore_errors=True)

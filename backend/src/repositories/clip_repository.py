@@ -83,6 +83,7 @@ _EDITOR_STATUS = """(
     SELECT CASE
         WHEN latest.status IN ('queued', 'rendering') THEN 'saving'
         WHEN s.draft_revision > COALESCE((s.asset->>'appliedRevision')::integer, 0)
+            AND ((s.asset->>'appliedRevision')::int > 0 OR s.draft IS DISTINCT FROM s.original)
             AND (s.asset->>'draftHash' = s.asset->>'appliedHash') IS NOT TRUE
             THEN CASE WHEN latest.status = 'failed' THEN 'failed' ELSE 'draft' END
         WHEN (s.asset->>'appliedRevision')::integer > 0 THEN 'edited'

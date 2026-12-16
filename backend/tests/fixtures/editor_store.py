@@ -130,6 +130,7 @@ class MemoryEditorStore:
         new_filename,
         *,
         applied_revision=None,
+        applied_document=None,
         previous_basis=None,
         source_ranges=None,
         source_offsets=None,
@@ -143,6 +144,10 @@ class MemoryEditorStore:
         cloned["filename"] = new_filename
         if applied_revision is not None:
             cloned["asset"]["appliedRevision"] = int(applied_revision)
+        if applied_document is not None:
+            from src.editor_state import document_hash
+            cloned["asset"]["appliedHash"] = document_hash(applied_document)
+            cloned["asset"]["draftHash"] = document_hash(row["draft"])
         if previous_basis:
             prev = [b for b in (cloned["asset"].get("previousBases") or []) if isinstance(b, str) and b != previous_basis]
             prev.append(previous_basis)

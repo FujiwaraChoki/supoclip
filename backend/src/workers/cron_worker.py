@@ -27,6 +27,7 @@ from arq import cron  # noqa: E402
 from ..config import Config  # noqa: E402
 from ..observability import configure_logging  # noqa: E402
 from ..cancellation_reviews.runner import process_cancellation_reviews  # noqa: E402
+from ..editor_state import reap_background_saves  # noqa: E402
 from ..feedback.delivery import deliver_feedback_webhooks  # noqa: E402
 from .media_cleanup import cleanup_media, copy_pending_uploads, sweep_orphaned_media  # noqa: E402
 from .redis_settings import arq_redis_settings, on_arq_startup  # noqa: E402
@@ -61,6 +62,7 @@ class CronWorkerSettings:
     job_timeout = 3600
     health_check_interval = 30
     cron_jobs = [
+        scheduled(reap_background_saves, second=15, timeout=55),
         scheduled(check_media_storage, second=20, run_at_startup=True, timeout=120),
         scheduled(replicate_pending_media, second=40, run_at_startup=True, timeout=1800),
         scheduled(
