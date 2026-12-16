@@ -45,20 +45,20 @@
     "mod": "Ctrl/⌘"
   },
   "tabs": {
-    "captions": "字幕",
+    "captions": "文字",
     "framing": "构图",
     "broll": "B-roll",
     "audio": "音频",
     "effects": "效果",
     "edits": "剪辑",
-    "cut": "剪辑"
+    "style": "样式"
   },
   "inspector": {
     "tools": "编辑工具"
   },
   "captions": {
     "styleTitle": "字幕样式",
-    "styleDescription": "先选一个样式，再在下面微调。",
+    "styleDescription": "选择样式。在预览中拖动某条字幕，只会移动该组字幕。",
     "show": "显示字幕",
     "sampleLead": "你的",
     "sampleAccent": "故事",
@@ -80,17 +80,13 @@
     "uppercase": "全大写",
     "wordsPerCaption": "每条字幕的词数",
     "saved": "字幕样式已保存",
-    "saveFailed": "无法在此设备上保存样式",
     "saveStyle": "保存样式",
-    "saveFirst": "请先保存一个样式",
-    "loadFailed": "无法加载已保存的样式",
-    "loadStyle": "加载样式",
     "hookTitle": "开场标题",
     "hookDescription": "拖动时间轴上标题的边缘，设置显示时间。留空即可移除。",
     "hookPlaceholder": "无开场标题",
     "transcript": "文字稿",
     "wordCount": "{count} 个词",
-    "transcriptDescription": "在此修改字幕。如需删除语音和画面，请打开「剪辑」。",
+    "transcriptDescription": "修改文字，保留原有的音频和画面。",
     "editScript": "编辑文稿",
     "closeScript": "完成",
     "scriptAria": "字幕文本",
@@ -103,7 +99,14 @@
     "wordStart": "第 {n} 个词的开始",
     "wordEnd": "第 {n} 个词的结束",
     "newWord": "新词",
-    "addWord": "在播放头处添加词"
+    "addWord": "在播放头处添加词",
+    "correct": "修正文字",
+    "cutVideo": "剪切视频",
+    "scope": "大小和位置",
+    "one": "当前组",
+    "all": "所有组",
+    "resetOne": "重置当前组",
+    "dragHint": "单独移动过的字幕组会保留自己的位置。要单独调整某组，请在它出现时暂停视频。"
   },
   "framing": {
     "title": "构图",
@@ -122,12 +125,13 @@
     "zoom": "缩放",
     "horizontal": "水平位置",
     "vertical": "垂直位置",
-    "center": "将主体居中",
+    "center": "画面居中",
     "landscapeHint": "此片段包含横向细节。横屏版本可完整保留内容，方便阅读。",
     "useLandscape": "使用横屏版本",
     "autoLayout": "生成的布局",
     "segmentHint": "拖动画面以调整第 {n} 段的取景。宽高比应用于整个片段。",
-    "applyToAll": "将此取景应用于所有片段"
+    "applyToAll": "将此取景应用于所有片段",
+    "reset": "重置裁剪"
   },
   "audioPanel": {
     "title": "音频",
@@ -754,6 +758,45 @@
     "extend": "延长片段",
     "extraHint": "添加编辑器中已有的相邻画面。",
     "earlier": "提前 {seconds} 秒开始",
-    "later": "延后 {seconds} 秒结束"
+    "later": "延后 {seconds} 秒结束",
+    "previousSentence": "上一句",
+    "nextSentence": "下一句"
+  },
+  "versions": {
+    "title": "版本历史",
+    "hint": "将已保存的版本恢复为私人草稿。此操作可以撤销。选择“保存视频”即可更新下载文件和分享链接中的视频。",
+    "restore": "用作草稿",
+    "restored": "已将版本恢复为草稿。",
+    "failed": "无法加载此版本，请重新打开 Studio。",
+    "retry": "重试",
+    "current": "已保存的视频",
+    "revision": "版本 {number}",
+    "original": "初始剪辑",
+    "draft": "草稿",
+    "saved": "已保存的视频",
+    "player": "已保存的 MP4",
+    "actual": "其他人将看到这个 MP4 文件。",
+    "back": "返回草稿",
+    "words": "每条字幕 {count} 个词",
+    "noCaptions": "字幕已关闭"
+  },
+  "library": {
+    "title": "查找和替换",
+    "find": "查找",
+    "replacement": "替换为",
+    "replaceAll": "全部替换",
+    "hint": "匹配完整的词或短语，忽略大小写。",
+    "matches": "{count, plural, =0 {没有更改} other {找到 # 处}}",
+    "changed": "{count, plural, other {已替换 # 处}}",
+    "remember": "记住",
+    "rememberHint": "记住的写法将用于新视频的字幕。选择“全部替换”即可修改当前草稿。",
+    "remembered": "已保存此写法，今后生成字幕时会自动使用。",
+    "corrections": "已保存的写法（{count}）",
+    "apply": "全部应用（{count}）",
+    "tooLong": "字数过多，请缩短替换文字。",
+    "styles": "我的样式（{count}）",
+    "styleHint": "保存整体样式和位置。单独移动过的字幕组会保留各自的位置。",
+    "name": "样式名称",
+    "device": "使用此设备上的样式"
   }
 }

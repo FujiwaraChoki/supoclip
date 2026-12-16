@@ -45,20 +45,20 @@
     "mod": "Ctrl/⌘"
   },
   "tabs": {
-    "captions": "Untertitel",
+    "captions": "Wörter",
     "framing": "Ausschnitt",
     "broll": "B-Roll",
     "audio": "Audio",
     "effects": "Effekte",
     "edits": "Edits",
-    "cut": "Schnitt"
+    "style": "Stil"
   },
   "inspector": {
     "tools": "Editor-Werkzeuge"
   },
   "captions": {
     "styleTitle": "Untertitelstil",
-    "styleDescription": "Wähle einen Look und feinjustiere ihn unten.",
+    "styleDescription": "Wähle einen Stil. Ziehe einen Untertitel in der Vorschau, um nur diese Gruppe zu verschieben.",
     "show": "Untertitel anzeigen",
     "sampleLead": "Deine",
     "sampleAccent": "Geschichte",
@@ -80,17 +80,13 @@
     "uppercase": "Großbuchstaben",
     "wordsPerCaption": "Wörter pro Untertitel",
     "saved": "Untertitelstil gespeichert",
-    "saveFailed": "Stil konnte auf diesem Gerät nicht gespeichert werden",
     "saveStyle": "Stil speichern",
-    "saveFirst": "Speichere zuerst einen Stil",
-    "loadFailed": "Gespeicherter Stil konnte nicht geladen werden",
-    "loadStyle": "Stil laden",
     "hookTitle": "Hook-Titel",
     "hookDescription": "Ziehe die Kanten des Titels in der Zeitleiste, um die Anzeigedauer festzulegen. Leer lassen, um ihn zu entfernen.",
     "hookPlaceholder": "Kein Hook-Titel",
     "transcript": "Transkript",
     "wordCount": "{count} Wörter",
-    "transcriptDescription": "Korrigiere hier die Untertitel. Unter Schnitt entfernst du Bild und Ton.",
+    "transcriptDescription": "Ändere den Text, ohne Ton oder Video zu verändern.",
     "editScript": "Skript bearbeiten",
     "closeScript": "Fertig",
     "scriptAria": "Untertiteltext",
@@ -103,7 +99,14 @@
     "wordStart": "Start von Wort {n}",
     "wordEnd": "Ende von Wort {n}",
     "newWord": "Neu",
-    "addWord": "Wort an der Abspielposition hinzufügen"
+    "addWord": "Wort an der Abspielposition hinzufügen",
+    "correct": "Text korrigieren",
+    "cutVideo": "Video schneiden",
+    "scope": "Größe und Position",
+    "one": "Diese Gruppe",
+    "all": "Alle Gruppen",
+    "resetOne": "Gruppe zurücksetzen",
+    "dragHint": "Verschobene Gruppen behalten ihre Position. Pausiere bei einem Untertitel, um ihn einzeln anzupassen."
   },
   "framing": {
     "title": "Bildausschnitt",
@@ -122,12 +125,13 @@
     "zoom": "Zoom",
     "horizontal": "Horizontale Position",
     "vertical": "Vertikale Position",
-    "center": "Person zentrieren",
+    "center": "Bild zentrieren",
     "landscapeHint": "Dieser Clip enthält breite Bilddetails. Eine Querformatversion zeigt sie gut lesbar, ohne Inhalte abzuschneiden.",
     "useLandscape": "Querformat verwenden",
     "autoLayout": "Generiertes Layout",
     "segmentHint": "Ziehe das Video, um Segment {n} zu verschieben. Das Seitenverhältnis gilt für den ganzen Clip.",
-    "applyToAll": "Ausschnitt für alle Segmente übernehmen"
+    "applyToAll": "Ausschnitt für alle Segmente übernehmen",
+    "reset": "Ausschnitt zurücksetzen"
   },
   "audioPanel": {
     "title": "Audio",
@@ -754,6 +758,45 @@
     "extend": "Clip verlängern",
     "extraHint": "Füge angrenzendes Material hinzu, das bereits im Editor verfügbar ist.",
     "earlier": "{seconds} s früher starten",
-    "later": "{seconds} s später enden"
+    "later": "{seconds} s später enden",
+    "previousSentence": "Vorheriger Satz",
+    "nextSentence": "Nächster Satz"
+  },
+  "versions": {
+    "title": "Versionsverlauf",
+    "hint": "Stelle eine gespeicherte Version als privaten Entwurf wieder her. Du kannst den Schritt rückgängig machen. Mit „Video speichern“ aktualisierst du Downloads und Freigabelinks.",
+    "restore": "Als Entwurf verwenden",
+    "restored": "Die Version wurde als Entwurf wiederhergestellt.",
+    "failed": "Die Version konnte nicht geladen werden. Öffne Studio erneut.",
+    "retry": "Erneut versuchen",
+    "current": "Gespeichertes Video",
+    "revision": "Version {number}",
+    "original": "Ursprünglicher Schnitt",
+    "draft": "Entwurf",
+    "saved": "Gespeichertes Video",
+    "player": "Gespeicherte MP4",
+    "actual": "Diese MP4-Datei sehen andere.",
+    "back": "Zurück zum Entwurf",
+    "words": "{count, plural, one {# Wort pro Untertitel} other {# Wörter pro Untertitel}}",
+    "noCaptions": "Untertitel aus"
+  },
+  "library": {
+    "title": "Suchen und ersetzen",
+    "find": "Suchen",
+    "replacement": "Ersetzen durch",
+    "replaceAll": "Alle ersetzen",
+    "hint": "Sucht ganze Wörter oder Wortfolgen unabhängig von der Großschreibung.",
+    "matches": "{count, plural, =0 {Keine Änderungen} one {Ein Treffer} other {# Treffer}}",
+    "changed": "{count, plural, one {Ein Treffer ersetzt} other {# Treffer ersetzt}}",
+    "remember": "Merken",
+    "rememberHint": "Gemerkte Schreibweisen gelten für die Untertitel künftiger Videos. Mit „Alle ersetzen“ änderst du diesen Entwurf.",
+    "remembered": "Schreibweise für künftige Videos gespeichert.",
+    "corrections": "Gespeicherte Schreibweisen ({count})",
+    "apply": "Alle anwenden ({count})",
+    "tooLong": "Zu viele Wörter. Kürze den Ersatztext.",
+    "styles": "Meine Stile ({count})",
+    "styleHint": "Speichere Stil und Position für alle Untertitel. Einzeln verschobene Gruppen behalten ihre Position.",
+    "name": "Stilname",
+    "device": "Stil von diesem Gerät verwenden"
   }
 }

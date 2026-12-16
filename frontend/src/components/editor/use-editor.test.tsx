@@ -495,3 +495,18 @@ it("recognizes a newer draft that undoes the last change to the saved video", as
   await act(async () => result.current.save());
   expect(result.current.videoChanged).toBe(false);
 });
+
+it("counts real changes and ignores draft hydration, no-op edits and reloads", async () => {
+  const journey = { opened: vi.fn(), ready: vi.fn(), change: vi.fn() };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    status: "ready", basis: "initial", draft: { document: draft, revision: 1 }, original: draft,
+  })));
+  const { result } = renderHook(() => useEditor("/journey", journey));
+  await waitFor(() => expect(result.current.document).toBeTruthy());
+  expect(journey.ready).toHaveBeenCalledWith(true);
+  act(() => result.current.update(doc => ({ ...doc })));
+  await act(async () => result.current.reload());
+  expect(journey.change).not.toHaveBeenCalled();
+  act(() => result.current.update(doc => ({ ...doc, muted: true })));
+  expect(journey.change).toHaveBeenCalledWith(draft, { ...draft, muted: true }, false);
+});

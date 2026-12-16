@@ -1,20 +1,20 @@
 "use client";
 
 import { removeTaskDrafts } from "@/lib/editor/draft-cache";
-import { CaptionSizeControl } from "@/components/caption-size-control";
+import { RestyleSheet } from "@/components/app/restyle-sheet";
 
 import { memo, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { trackEvent } from "@/lib/analytics";
 import { useTaskProgress } from "@/hooks/use-task-progress";
 import { StatusBadge, ACTIVE_TASK_STATUSES } from "@/components/app/status-badge";
 import { getClipUrl, requestAction, EXPORT_PRESETS } from "@/lib/clip-actions";
 import { clipExportFilePath, pollClipExport, triggerFileDownload } from "@/lib/clip-export";
 import { followClipJob } from "@/lib/clip-job";
 import { downloadAllClips } from "@/lib/clip-archive";
+import { trackEvent } from "@/lib/analytics";
 import { trackClipExport } from "@/lib/clip-export-tracking";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { taskPathFromCreate } from "@/lib/task-create";
@@ -32,14 +32,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-  SheetFooter,
-} from "@/components/ui/sheet";
 import { useSession } from "@/lib/auth-client";
 import { Switch } from "@/components/ui/switch";
 import { useEditStylesInfo } from "@/components/edit-intensity";
@@ -49,12 +41,13 @@ import { ApiRequestError, formatSupportMessage, parseApiError } from "@/lib/api-
 import { useCopyText } from "@/lib/copy-text";
 import { useBillingSummary } from "@/hooks/use-billing-summary";
 import { UpgradeDialog, upgradeReasonForError, type UpgradeReason } from "@/components/billing/upgrade-prompt";
-import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE } from "@/lib/font-options";
 import {
   AlertCircle,
   ArrowLeft,
   Check,
   Clapperboard,
+  ListVideo,
+  Search,
   Clock,
   Edit2,
   ExternalLink,
@@ -72,12 +65,25 @@ import {
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import Link from "next/link";
-import { ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
+import { type WallClip, ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
 import type { LiveSessionInfo, LiveTaskInfo } from "@/components/app/live-session-panel";
 import { orderedParts, seriesPartTotal, SeriesView, unfinishedSeries } from "@/components/app/series-view";
 import { LockedMomentTile, PreviewBanner, usePreviewUnlock } from "@/components/app/preview-locked";
 import { isLockedPreview, previewOf, requestUnlockWhenPaid } from "@/lib/onboarding";
 import { hasPaidAccess } from "@/lib/subscription-status";
+import { CaptionSizeControl } from "@/components/caption-size-control";
+import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE } from "@/lib/font-options";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+  SheetFooter,
+} from "@/components/ui/sheet";
+import { MomentPicker } from "@/components/app/moment-picker";
+import { parseClock, type MomentJob } from "@/lib/source-moments";
+import { ReviewBar, useClipReview } from "@/components/app/clip-review";
 import { DownloadAllButton } from "@/components/app/download-all-button";
 import { buildRecreateBody, createActionId, isWorkflowErrorCode, WorkflowFailure } from "@/components/app/workflow-failure";
 
@@ -116,33 +122,12 @@ import {
   type WorkflowNote,
   type WorkflowPlan,
   type WorkflowTaskFields,
-  type WorkflowClipFields,
 } from "@/lib/workflows";
 
-interface Clip extends WorkflowClipFields {
-  media_version?: string;
-  editor_status?: "draft" | "saving" | "edited" | "failed" | null;
-  id: string;
-  filename: string;
+interface Clip extends WallClip {
   file_path: string;
-  start_time: string;
-  end_time: string;
-  duration: number;
-  text: string;
-  relevance_score: number;
   reasoning: string;
-  clip_order: number;
   created_at: string;
-  video_url: string;
-  thumbnail_url?: string | null;
-  // Virality scores
-  virality_score: number;
-  hook_score: number;
-  engagement_score: number;
-  value_score: number;
-  shareability_score: number;
-  hook_type: string | null;
-  hook_title: string | null;
   /** Dynamic edits on this clip (only present when it has them): render level, caption timing, intensity, template. */
   fx_meta?: ClipFxMeta | null;
   /** True when the clip has editor draft changes that haven't been saved back to the clip yet. */
@@ -161,7 +146,7 @@ type ClipJob = {
   /** What "Try again" does: follow the job again (its status could not be read) or send `request` again. */
   retry?: "resume" | "resend";
 };
-/** The edit toggles the restyle sheet offers (the create screen has the full set). */
+/** The edit toggles the rebuild sheet offers (the create screen has the full set). */
 const SHEET_FX_TOGGLES = ["sfx", "music", "zooms", "transitions", "progress_bar"] as const satisfies readonly (keyof EditStyle)[];
 const clipJobStorageKey = (taskId: string) => `supoclip.clipJob.${taskId}`;
 
@@ -218,12 +203,16 @@ interface TaskDetails extends WorkflowTaskFields {
   font_size?: number | null;
   font_color?: string | null;
   caption_template?: string;
+  caption_position?: number;
   cut_long_pauses?: boolean;
   pause_threshold_ms?: number;
   remove_filler_words?: boolean;
   filtered_words?: string[];
   include_broll?: boolean;
   share_enabled?: boolean;
+  share_all?: boolean;
+  active_moment?: MomentJob | null;
+  rebuild_protected?: boolean;
   processing_mode?: string | null;
   output_format?: string | null;
   clip_length?: string | null;
@@ -298,6 +287,8 @@ const TaskClipTile = memo(function TaskClipTile({
   editable,
   partTotal,
   onOpenIndex,
+  onKeep,
+  reviewing,
   onDownloadClip,
   onRequestDelete,
 }: {
@@ -313,6 +304,8 @@ const TaskClipTile = memo(function TaskClipTile({
   editable: boolean;
   partTotal?: number;
   onOpenIndex: (index: number) => void;
+  onKeep?: (clip: Clip) => void;
+  reviewing: boolean;
   onDownloadClip: (clip: Clip) => void;
   onRequestDelete?: (clipId: string) => void;
 }) {
@@ -334,6 +327,8 @@ const TaskClipTile = memo(function TaskClipTile({
           single={single}
           partTotal={partTotal}
           onOpen={handleOpen}
+      onKeep={onKeep ? () => onKeep(clip) : undefined}
+      reviewing={reviewing}
           onDownload={handleDownload}
           editable={false}
         />
@@ -363,13 +358,26 @@ const TaskClipTile = memo(function TaskClipTile({
   );
 });
 
+function bySourceTime(a: Clip, b: Clip) {
+  const start = (clip: Clip) => {
+    const value = parseClock(clip.start_time ?? "");
+    return Number.isFinite(value) ? value : Infinity;
+  };
+  return start(a) - start(b) || a.clip_order - b.clip_order;
+}
+
 export default function TaskPage() {
+  const params = useParams<{ id: string }>();
+  // A project owns its review round, selected clip and pending actions.
+  return <TaskResults key={params.id} params={params} />;
+}
+
+function TaskResults({ params }: { params: { id: string } }) {
   const t = useTranslations("task");
   const tHome = useTranslations("home");
   const tLibrary = useTranslations("library");
   const copyText = useCopyText();
   const locale = useLocale();
-  const params = useParams();
   const searchParams = useSearchParams();
   const alreadyProcessing = searchParams.get("already") === "1";
   const router = useRouter();
@@ -408,6 +416,11 @@ export default function TaskPage() {
   const [exportPreset, setExportPreset] = useState("original");
   const [shareState, setShareState] = useState<"idle" | "copying" | "copied">("idle");
   const [isRevokingShare, setIsRevokingShare] = useState(false);
+  useEffect(() => {
+    if (shareState !== "copied") return;
+    const timer = window.setTimeout(() => setShareState("idle"), 2500);
+    return () => clearTimeout(timer);
+  }, [shareState]);
 
   // null means "use the caption template's own value" — mirrors the create form's contract.
   const [projectFontFamily, setProjectFontFamily] = useState<string | null>(null);
@@ -424,14 +437,13 @@ export default function TaskPage() {
   const [clipJob, setClipJob] = useState<ClipJob | null>(null);
   const [projectFilteredWords, setProjectFilteredWords] = useState("");
   const [isApplyingSettings, setIsApplyingSettings] = useState(false);
+  const [restyleOpen, setRestyleOpen] = useState(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
-  const [restyleConfirmed, setRestyleConfirmed] = useState(false);
   const savingVideo = clips.some(clip => clip.editor_status === "saving");
-  const hasEdits = clips.some(clip => clip.editor_status);
   const failedSave = clips.find(clip => clip.editor_status === "failed");
   const pendingClip = clips.find(clip => clip.editor_status === "draft")
     ?? clips.find(clip => clip.editor_status === "saving");
-  // Restyle-sheet metadata loads only when the user actually opens the sheet.
+  // Rebuild metadata loads only when the user actually opens the sheet.
   const brollAvailable = useBrollAvailable(settingsSheetOpen);
   const availableFonts = useTaskFonts(settingsSheetOpen).data ?? NO_FONTS;
   const [deletingFontName, setDeletingFontName] = useState<string | null>(null);
@@ -458,7 +470,7 @@ export default function TaskPage() {
   const [sortBy, setSortBy] = useState<"score" | "timeline">("score");
   // The first load picks the workflow's default order; after that the user's choice stays.
   const sortChosen = useRef(false);
-  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+  const [momentSeed, setMomentSeed] = useState<Pick<Partial<Clip>, "start_time" | "end_time"> | null>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
 
   const taskApiUrl = "/api/tasks";
@@ -493,6 +505,22 @@ export default function TaskPage() {
     });
   }
   const isSeries = workflow === "series";
+  const plan = task?.workflow_plan ?? null;
+  // Series keep story order and recaps/trailers are one video, so only highlights and topic clips sort.
+  const sortable = clips.length > 1 && !isSeries && !SINGLE_OUTPUT.has(workflow);
+  const sortedClips = useMemo(
+    () =>
+      isSeries
+        ? orderedParts(clips)
+        : sortable && sortBy === "score"
+          ? [...clips].sort((a, b) => (b.virality_score ?? 0) - (a.virality_score ?? 0) || a.clip_order - b.clip_order)
+          : [...clips].sort(bySourceTime),
+    [isSeries, sortable, sortBy, clips],
+  );
+  const review = useClipReview(taskId, sortedClips);
+  const rebuildProtected = task?.rebuild_protected || task?.active_moment || review.saving ||
+    review.reviewed.some(clip => clip.editor_status || clip.review_status);
+  const focusIndex = review.clip ? review.index : null;
   const heroClip = SINGLE_OUTPUT.has(workflow) && clips.length === 1 ? clips[0] : null;
   const socialEnabled = Boolean(session?.user?.id) && task?.status === "completed";
   const publishSurfaceVisible = focusIndex !== null || isSeries || Boolean(heroClip);
@@ -507,7 +535,7 @@ export default function TaskPage() {
     return formatSupportMessage(parsed);
   }, []);
 
-  /** Fill the restyle sheet from the task as stored; the first load also picks the default sort. */
+  /** Fill the rebuild sheet from the task as stored; the first load also picks the default sort. */
   const syncSettingsFromTask = useCallback((taskData: TaskDetails) => {
     setProjectFontFamily(taskData.font_family ?? null);
     setProjectFontSize(typeof taskData.font_size === "number" ? taskData.font_size : null);
@@ -895,7 +923,7 @@ export default function TaskPage() {
     void runAction(clip.id, () => handleExportClip(clip.id, clip.filename));
   };
 
-  const handleDownloadAll = async () => {
+  const handleDownloadAll = async (clipIds?: string[]) => {
     if (!task?.id || isDownloadingAll) return;
 
     setIsDownloadingAll(true);
@@ -903,6 +931,7 @@ export default function TaskPage() {
       await downloadAllClips({
         taskApiUrl,
         taskId: task.id,
+        clipIds,
         readError: (response) => buildSupportError(response, t("errors.downloadAll")),
         fallbackMessage: t("errors.downloadAll"),
       });
@@ -961,13 +990,14 @@ export default function TaskPage() {
     });
   };
 
-  const handleCopyShareLink = async () => {
-    if (!task?.id || shareState === "copying") return;
+  const handleCopyShareLink = async (clipIds?: string[]) => {
+    if (!task?.id || shareState === "copying" || isRevokingShare) return;
 
     setShareState("copying");
     try {
-      const response = await fetch(`${taskApiUrl}/${task.id}/share`, {
+      const response = await fetch(`${taskApiUrl}/${task.id}/share${clipIds ? "/selection" : ""}`, {
         method: "POST",
+        ...(clipIds && { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clip_ids: clipIds }) }),
       });
       if (!response.ok) {
         throw new Error(await buildSupportError(response, t("errors.share")));
@@ -975,14 +1005,20 @@ export default function TaskPage() {
 
       const data = (await response.json()) as { share_path: string };
       const shareUrl = new URL(data.share_path, window.location.origin).toString();
-      updateTaskDetail<TaskDetails, Clip>(queryClient, taskId, (current) => ({ ...current, task: { ...current.task, share_enabled: true } }));
+      updateTaskDetail<TaskDetails, Clip>(queryClient, taskId, (current) => ({ ...current, task: { ...current.task, share_enabled: true, share_all: current.task.share_all || !clipIds } }));
       const outcome = await copyText(shareUrl);
       if (outcome !== "copied") {
         setShareState("idle");
         return;
       }
+      trackEvent("clip_shared", { scope: clipIds ? "selection" : "all", clip_count: clipIds?.length ?? clips.length });
+      if (clipIds) {
+        toast.success(t("review.copied", { count: clipIds.length }));
+        setShareState("idle");
+        return;
+      }
+      if (clips.some(clip => clip.review_status === "kept") || review.kept.length) toast.success(t("linkCopied"));
       setShareState("copied");
-      window.setTimeout(() => setShareState("idle"), 2500);
     } catch (shareError) {
       setShareState("idle");
       toast.error(shareError instanceof Error ? shareError.message : t("errors.share"));
@@ -990,7 +1026,7 @@ export default function TaskPage() {
   };
 
   const handleRevokeShareLink = async () => {
-    if (!task?.id || isRevokingShare) return;
+    if (!task?.id || isRevokingShare || shareState === "copying") return;
 
     setIsRevokingShare(true);
     try {
@@ -1000,7 +1036,8 @@ export default function TaskPage() {
       if (!response.ok) {
         throw new Error(await buildSupportError(response, t("errors.disableShare")));
       }
-      updateTaskDetail<TaskDetails, Clip>(queryClient, taskId, (current) => ({ ...current, task: { ...current.task, share_enabled: false } }));
+      setShareState("idle");
+      updateTaskDetail<TaskDetails, Clip>(queryClient, taskId, (current) => ({ ...current, task: { ...current.task, share_enabled: false, share_all: false } }));
     } catch (revokeError) {
       toast.error(revokeError instanceof Error ? revokeError.message : t("errors.disableShare"));
     } finally {
@@ -1013,25 +1050,19 @@ export default function TaskPage() {
   const stableDownloadClip = useCallback((clip: Clip) => {
     handleDownloadClipRef.current(clip);
   }, []);
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
   const handleOpenClipIndex = useCallback((index: number) => {
-    setFocusIndex(index);
+    const current = reviewRef.current;
+    current.setFocus(current.visible[index]?.id ?? null);
+  }, []);
+  const handleKeep = useCallback((clip: Clip) => {
+    void reviewRef.current.toggle(clip);
   }, []);
   const handleRequestDeleteClip = useCallback((clipId: string) => {
     setDeletingClipId(clipId);
   }, []);
 
-  const plan = task?.workflow_plan ?? null;
-  // Series keep story order and recaps/trailers are one video, so only highlights and topic clips sort.
-  const sortable = !isSeries && !SINGLE_OUTPUT.has(workflow);
-  const sortedClips = useMemo(
-    () =>
-      isSeries
-        ? orderedParts(clips)
-        : sortable && sortBy === "score"
-          ? [...clips].sort((a, b) => (b.virality_score ?? 0) - (a.virality_score ?? 0) || a.clip_order - b.clip_order)
-          : clips,
-    [isSeries, sortable, sortBy, clips],
-  );
   const bestScore = useMemo(
     () => (SCORED.has(workflow) ? clips.reduce((best, clip) => Math.max(best, clip.virality_score || 0), 0) : 0),
     [workflow, clips],
@@ -1049,7 +1080,8 @@ export default function TaskPage() {
   const hasClips = task?.status === "completed" && clips.length > 0;
   const single = hasClips && clips.length === 1 && !heroClip && !isSeries && !lockedPreview;
   const isActive = task?.status === "processing" || task?.status === "queued";
-  const focusedClip = focusIndex !== null ? (sortedClips[focusIndex] ?? null) : null;
+  const canReview = hasClips && !readOnly && clips.length > 1 && !lockedPreview && !clipJobActive;
+  const focusedClip = review.clip;
   const partTotal = isSeries ? seriesPartTotal(plan, clips) : undefined;
   const seriesIncomplete = isSeries && unfinishedSeries(task?.status, plan, clips) !== null;
   const topicName = plan?.topic?.query || task?.workflow_options?.topic || plan?.title || "";
@@ -1070,7 +1102,7 @@ export default function TaskPage() {
     return values ? [{ code: note.code, text: t(`workflowNotes.${note.code}`, values) }] : [];
   });
 
-  // Dynamic edits in the restyle sheet: offered while the flag is on, and always to a task that already has them
+  // Dynamic edits in the rebuild sheet: offered while the flag is on, and always to a task that already has them
   // (turning them off or keeping them is never gated).
   const editsOffered = fxEnabled || storedEditStyle.intensity !== "off";
   const sheetIntensities = fxEnabled ? INTENSITIES : INTENSITIES.filter((level) => level === "off" || level === storedEditStyle.intensity);
@@ -1132,6 +1164,8 @@ export default function TaskPage() {
       partTotal={partTotal}
       editable={tileEditable}
       onOpenIndex={handleOpenClipIndex}
+      onKeep={canReview ? handleKeep : undefined}
+      reviewing={review.saving}
       onDownloadClip={stableDownloadClip}
       onRequestDelete={readOnly ? undefined : handleRequestDeleteClip}
     />
@@ -1233,7 +1267,10 @@ export default function TaskPage() {
           </div>
 
           {!readOnly && (
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {task.status === "completed" && !lockedPreview && (
+              <Button size="sm" variant="outline" disabled={clipJobActive} onClick={() => setMomentSeed({})}><Search />{t("moment.title")}</Button>
+            )}
             {isActive && (
               <Button size="sm" variant="outline" disabled={pendingAction !== null}
                 onClick={() => void runAction("cancel", async () => {
@@ -1250,22 +1287,23 @@ export default function TaskPage() {
                 <RotateCcw className="size-4" />{t("retryGeneration")}
               </Button>
             )}
-            {hasClips && (
+            {hasClips && !lockedPreview && (
               <>
-                <Button size="sm" variant="outline" onClick={handleCopyShareLink} disabled={shareState === "copying"} aria-live="polite">
+                {!review.kept.length && <Button size="sm" variant="outline" onClick={() => void handleCopyShareLink()} disabled={shareState === "copying" || isRevokingShare} aria-live="polite">
                   {shareState === "copied" ? <Check className="size-4" /> : <Share2 className="size-4" />}
                   <span className="max-sm:sr-only">{shareState === "copying" ? t("creatingLink") : shareState === "copied" ? t("linkCopied") : t("copyShare")}</span>
-                </Button>
-                {!lockedPreview && clips.length > 1 && !failedSave && (
-                  clipJobActive ? (
-                    <Button size="sm" disabled>
-                      <Clapperboard className="size-4" />{t("openEditor")}
-                    </Button>
-                  ) : (
-                    <Button size="sm" asChild>
-                      <Link href={`/tasks/${task.id}/edit${pendingClip ? "?clip=" + pendingClip.id : ""}`}><Clapperboard className="size-4" />{pendingClip?.editor_status === "draft" ? t("editorState.resume") : t("openEditor")}</Link>
-                    </Button>
-                  )
+                </Button>}
+                {canReview && (
+                  <Button size="sm" onClick={review.start} variant={pendingClip ? "outline" : "default"}>
+                    <ListVideo />{review.left && review.left < clips.length ? t("review.resume", { count: review.left }) : t("review.start")}
+                  </Button>
+                )}
+                {canReview && pendingClip?.editor_status === "draft" && !failedSave && (
+                  <Button size="sm" asChild>
+                    <Link href={`/tasks/${task.id}/edit?clip=${pendingClip.id}`}>
+                      <Clapperboard className="size-4" />{t("editorState.resume")}
+                    </Link>
+                  </Button>
                 )}
               </>
             )}
@@ -1276,14 +1314,24 @@ export default function TaskPage() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {hasClips && (
+                {hasClips && !lockedPreview && (
                   <>
-                    <DropdownMenuItem disabled={savingVideo || clipJobActive} onSelect={() => { setRestyleConfirmed(false); setSettingsSheetOpen(true); }}>
+                    <DropdownMenuItem disabled={clipJobActive} onSelect={() => setRestyleOpen(true)}>
                       <Settings2 />{t("restyle")}
                     </DropdownMenuItem>
+                    {!rebuildProtected && (
+                      <DropdownMenuItem disabled={clipJobActive} onSelect={() => setSettingsSheetOpen(true)}>
+                        <Clapperboard />{t("rebuildClips")}
+                      </DropdownMenuItem>
+                    )}
+                    {review.kept.length > 0 && (
+                      <DropdownMenuItem disabled={shareState === "copying" || isRevokingShare} onSelect={() => void handleCopyShareLink()}>
+                        <Share2 />{t("review.shareAll")}
+                      </DropdownMenuItem>
+                    )}
                     {task.share_enabled && (
-                      <DropdownMenuItem onSelect={() => void handleRevokeShareLink()} disabled={isRevokingShare}>
-                        <Link2Off />{isRevokingShare ? t("disabling") : t("disableShare")}
+                      <DropdownMenuItem onSelect={() => void handleRevokeShareLink()} disabled={isRevokingShare || shareState === "copying"}>
+                        <Link2Off />{isRevokingShare ? t("disabling") : t("review.revoke")}
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />
@@ -1317,6 +1365,9 @@ export default function TaskPage() {
             {savingVideo ? t("editorState.inProgress") : t("editorState.draftHint")}
           </p>
         )}
+        {!readOnly && clips.some(clip => clip.editor_status === "restyle_failed") && (
+          <p role="status" className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm">{t("batch.failed")}</p>
+        )}
         {reconnecting && <p role="status" className="mb-4 text-sm text-muted-foreground">{readOnly ? t("reconnectingOther") : t("reconnectingOwn")}</p>}
         {clipJob && (
           clipJob.error ? (
@@ -1344,6 +1395,15 @@ export default function TaskPage() {
           <LiveSessionPanel taskId={task.id} session={task.live_session} readOnly={readOnly} />
         )}
 
+        {task?.status === "completed" && !readOnly && !lockedPreview && (
+          <MomentPicker taskId={task.id} key={task.id} seed={momentSeed} initialJob={task.active_moment} shared={!!task.share_all}
+            close={() => setMomentSeed(null)} created={() => {
+              review.setFilter(false);
+              void refreshTaskInBackground();
+            }} />
+        )}
+        {canReview && <ReviewBar review={review} downloading={isDownloadingAll} sharing={shareState === "copying" || isRevokingShare}
+          onShare={handleCopyShareLink} onDownload={handleDownloadAll} />}
         {isActive && task ? (
           <div className="space-y-8">
             <ProcessingPanel status={task.status} progress={progress} message={progressMessage} workflow={workflow}
@@ -1352,7 +1412,7 @@ export default function TaskPage() {
             <ProcessingSlots status={task.status} progress={progress} message={progressMessage}
               className={SINGLE_OUTPUT.has(workflow) ? "mx-auto max-w-[16rem] grid-cols-1 sm:grid-cols-1 lg:grid-cols-1 xl:grid-cols-1" : undefined}
               total={preview && !preview.unlocked_at ? 1 : clipProgressFromMessage(progressMessage)?.total ?? Math.max(clips.length, expectedTotal)}>
-              {sortedClips.map(renderTile)}
+              {review.visible.map(renderTile)}
             </ProcessingSlots>
           </div>
         ) : !task ? (
@@ -1383,7 +1443,7 @@ export default function TaskPage() {
           </EmptyState>
         ) : isSeries ? (
           <SeriesView
-            clips={sortedClips}
+            clips={review.visible}
             plan={plan}
             taskId={task.id}
             status={task.status}
@@ -1392,9 +1452,9 @@ export default function TaskPage() {
             busyId={pendingAction}
             downloadingAll={isDownloadingAll}
             toolbar={formatSelect}
-            onOpen={(clip) => setFocusIndex(sortedClips.findIndex((item) => item.id === clip.id))}
+            onOpen={(clip) => review.setFocus(clip.id)}
             onDownload={handleDownloadClip}
-            onDownloadAll={() => void handleDownloadAll()}
+            onDownloadAll={review.keptOnly ? undefined : () => void handleDownloadAll()}
             onResume={readOnly ? undefined : handleResume}
             resumeDisabled={pendingAction !== null}
             renderActions={publishButton}
@@ -1443,7 +1503,7 @@ export default function TaskPage() {
                     </div>
                   ) : <span />}
                   <div className="flex items-center gap-2">
-                    <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
+                    {!review.keptOnly && <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />}
                     {formatSelect}
                   </div>
                 </div>
@@ -1451,7 +1511,7 @@ export default function TaskPage() {
                   <PreviewBanner preview={preview} onUnlock={askToUnlock} unlocking={previewUnlock.unlocking} />
                 )}
                 <div data-tour="task-clips" className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                  {sortedClips.map((clip, index) => lockedPreview && index === 0 ? <div key={clip.id} data-tour="preview-clip">{renderTile(clip, index)}</div> : renderTile(clip, index))}
+                  {review.visible.map((clip, index) => lockedPreview && index === 0 ? <div key={clip.id} data-tour="preview-clip">{renderTile(clip, index)}</div> : renderTile(clip, index))}
                   {lockedPreview && (preview?.locked ?? []).map((moment, index) => (
                     <LockedMomentTile
                       key={moment.position}
@@ -1474,14 +1534,16 @@ export default function TaskPage() {
         <ClipFocus
           clip={focusedClip}
           taskId={task?.id ?? String(params.id)}
-          index={focusIndex ?? 0}
-          total={sortedClips.length}
+          index={review.index}
+          total={review.visible.length}
+          onReview={canReview ? review.advance : undefined}
+          reviewing={review.saving}
           busy={pendingAction === focusedClip.id || focusedRendering}
           editable={task?.status === "completed" && !readOnly && !focusedRendering && !lockedPreview}
-          onNavigate={(delta) => setFocusIndex((i) => (i === null ? i : (i + delta + sortedClips.length) % sortedClips.length))}
-          onClose={() => setFocusIndex(null)}
+          onNavigate={review.navigate}
+          onClose={() => review.setFocus(null)}
           onDownload={() => handleDownloadClip(focusedClip)}
-          onDelete={readOnly || focusedRendering ? undefined : () => { setDeletingClipId(focusedClip.id); setFocusIndex(null); }}
+          onDelete={readOnly || focusedRendering ? undefined : () => { setDeletingClipId(focusedClip.id); review.setFocus(null); }}
           hookTypeLabel={getHookTypeLabel}
           actions={publishButton(focusedClip)}
         >
@@ -1490,6 +1552,12 @@ export default function TaskPage() {
               {clipFxNotes(focusedClip.fx_meta).map((note) => <li key={note}>{t(`fx.${note}`)}</li>)}
             </ul>
           )}
+        {!lockedPreview && !readOnly && task?.status === "completed" && (
+          <Button size="sm" variant="outline" className="max-w-full" onClick={() => {
+            review.setFocus(null);
+            setMomentSeed({ start_time: focusedClip.start_time, end_time: focusedClip.end_time });
+          }}><Search />{t("moment.expand")}</Button>
+        )}
           <ClipPostList
             posts={socialPosts.filter((post) => post.clip_id === focusedClip.id)}
             onChanged={loadSocialPosts}
@@ -1500,8 +1568,8 @@ export default function TaskPage() {
       <Sheet open={settingsSheetOpen} onOpenChange={setSettingsSheetOpen}>
         <SheetContent side="right" className="overflow-y-auto sm:max-w-md">
           <SheetHeader>
-            <SheetTitle className="flex items-center gap-2"><Settings2 className="size-4" />{t("settingsTitle")}</SheetTitle>
-            <SheetDescription>{t("settingsBody")}</SheetDescription>
+            <SheetTitle className="flex items-center gap-2"><Settings2 className="size-4" />{t("rebuildClips")}</SheetTitle>
+            <SheetDescription>{t("rebuildDescription")}</SheetDescription>
           </SheetHeader>
             <div className="space-y-5 px-4">
               <div className="space-y-1.5">
@@ -1687,17 +1755,11 @@ export default function TaskPage() {
             </div>
 
             <SheetFooter>
-              {hasEdits && (
-                <label className="flex items-start gap-2 rounded-lg bg-amber-500/10 p-3 text-sm">
-                  <input type="checkbox" className="mt-1" checked={restyleConfirmed}
-                    onChange={event => setRestyleConfirmed(event.target.checked)} />
-                  {t("editorState.restyleWarning")}
-                </label>
-              )}
+              {rebuildProtected && <p role="alert" className="text-sm">{t("batch.protected")}</p>}
               <Button
                 className="w-full"
                 onClick={handleApplyProjectSettings}
-                disabled={isApplyingSettings || clipJobActive || savingVideo || (hasEdits && !restyleConfirmed)}
+                disabled={isApplyingSettings || clipJobActive || !!rebuildProtected}
               >
                 {isApplyingSettings ? t("applying") : t("apply")}
               </Button>
@@ -1714,6 +1776,10 @@ export default function TaskPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {restyleOpen && task && !lockedPreview && !readOnly && (
+        <RestyleSheet task={task} clips={review.reviewed} close={() => setRestyleOpen(false)}
+          refresh={() => { void refreshTaskInBackground(); }} />
+      )}
       {/* Delete generation confirmation */}
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>

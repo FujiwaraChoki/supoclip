@@ -106,6 +106,7 @@ let created: Record<string, unknown>[];
 let preferenceSaves: unknown[];
 let settingsSaves: Array<{ createSettings: Record<string, unknown>; fontFamily?: string }>;
 let savedCreateSettings: unknown;
+let savedStudioSettings: unknown;
 let savedFontFamily: string;
 let storage: Map<string, string>;
 let summaryResponse: Record<string, unknown>;
@@ -130,6 +131,7 @@ beforeEach(() => {
   preferenceSaves = [];
   settingsSaves = [];
   savedCreateSettings = undefined;
+  savedStudioSettings = undefined;
   savedFontFamily = "TikTokSans-Regular";
   storage = new Map();
   vi.stubGlobal("localStorage", {
@@ -152,7 +154,7 @@ beforeEach(() => {
         const body = JSON.parse(String(init.body));
         (body.createSettings ? settingsSaves : preferenceSaves).push(body);
       }
-      return Response.json({ clipLength: savedClipLength, createSettings: savedCreateSettings, fontFamily: savedFontFamily });
+      return Response.json({ clipLength: savedClipLength, createSettings: savedCreateSettings, fontFamily: savedFontFamily, studioSettings: savedStudioSettings });
     }
     if (url.includes("/api/tasks")) return Response.json({ tasks: [] });
     if (url.includes("/api/fonts")) return Response.json({ fonts: [] });
@@ -207,6 +209,7 @@ function openSettings() {
 
 function openSection(name: RegExp) {
   openSettings();
+  if (!screen.queryByRole("tab", { name })) fireEvent.click(screen.getByRole("button", { name: /More tools/ }));
   fireEvent.click(screen.getByRole("tab", { name }));
 }
 
@@ -367,6 +370,7 @@ describe("when only some workflows are open to everyone", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Trailer/ }));
     expect(await screen.findByRole("button", { name: "Instructions" })).toBeInTheDocument();
     openSettings();
+    fireEvent.click(screen.getByRole("button", { name: /More tools/ }));
     expect(screen.getByRole("tab", { name: /Advanced/ })).toBeInTheDocument();
   });
 });
@@ -695,6 +699,20 @@ describe("when workflows are enabled", () => {
     expect(settingsChip()).toHaveTextContent("Auto (about 30s)");
   });
 
+  it("keeps a requested workflow even when the starred preset loads later", async () => {
+    navigation.params = new URLSearchParams("workflow=highlights");
+    savedStudioSettings = {
+      revision: 1, defaultPreset: "Series",
+      presets: [{ name: "Series", fontFamily: null, fontSize: null, fontColor: null, clipLength: "short",
+        settings: { workflow: "series", outputFormat: "original" } }],
+    };
+    await renderHome();
+    await waitFor(() => expect(settingsChip()).toHaveTextContent("Short"));
+    expect(screen.getByRole("radio", { name: /Highlights/ })).toHaveAttribute("aria-checked", "true");
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    expect(await submit("Generate clips")).toMatchObject({ output_format: "original", clip_length: "short" });
+  });
+
   it("remembers the last workflow", async () => {
     storage.set("supoclip.workflow", "recap");
     await renderHome();
@@ -811,6 +829,26 @@ describe("remembering settings between videos", () => {
     const body = await submit("Make recap");
     expect(body).toMatchObject({ workflow: "recap", caption_template: "minimal", output_format: "vertical_fit", cut_long_pauses: false, filtered_words: ["um", "like"], clip_length: "short" });
     expect(settingsSaves).toEqual([]);
+  });
+
+  it("starts with the pinned preset including position while individual changes take priority", async () => {
+    savedCreateSettings = { outputFormat: "vertical_split", captionPosition: .78 };
+    savedStudioSettings = {
+      revision: 2, defaultPreset: "Demo",
+      presets: [{ name: "Demo", fontFamily: "Inter", fontSize: 28, fontColor: "#AAEEFF", clipLength: "short",
+        settings: { workflow: "highlights", outputFormat: "original", captionPosition: .23, cutLongPauses: false } }],
+    };
+    await renderHome();
+    await waitFor(() => expect(settingsChip()).toHaveTextContent("Short"));
+    openSection(/Captions/);
+    expect(screen.getByRole("button", { name: "Top" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Middle" }));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    expect(await submit("Generate clips")).toMatchObject({
+      output_format: "original", caption_position: .5, clip_length: "short", cut_long_pauses: false,
+      font_options: { font_family: "Inter", font_color: "#AAEEFF", font_size: 28 },
+    });
   });
 
   it("ignores saved values it can't use", async () => {

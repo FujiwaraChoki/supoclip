@@ -1,12 +1,15 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { LOCALE_COOKIE, locales } from "../src/i18n/config";
 
 const generation = { id: "one", user_id: "user", source_title: "A conversation worth sharing", source_type: "youtube", status: "completed", clips_count: 1, created_at: "2026-09-16T10:00:00Z", updated_at: "2026-09-16T10:00:00Z" };
 const clip = { id: "clip", filename: "clip.mp4", clip_order: 1, duration: 12, start_time: "00:10", end_time: "00:22", text: "A clear idea deserves a clear explanation.", video_url: "/tasks/one/clips/clip/file", relevance_score: 0.8, virality_score: 75 };
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/auth/get-session**", (route) => route.fulfill({ json: { session: { id: "session", userId: "user", expiresAt: "2099-01-01T00:00:00Z" }, user: { id: "user", name: "Alex", email: "alex@example.com", emailVerified: true } } }));
+  await page.route("**/api/fonts/TikTokSans-Regular", route => route.fulfill({ path: "../backend/fonts/TikTokSans-Regular.ttf", contentType: "font/ttf" }));
   await page.route("**/api/fonts", (route) => route.fulfill({ json: { fonts: [] } }));
-  await page.route("**/api/caption-templates", (route) => route.fulfill({ json: { templates: [{ id: "default", name: "Default", description: "Word captions" }] } }));
+  await page.route("**/api/caption-templates**", (route) => route.fulfill({ json: { templates: [{ id: "default", name: "Default", description: "Word captions" }] } }));
   await page.route("**/api/tasks/one", (route) => route.fulfill({ json: generation }));
   await page.route("**/api/tasks/one/clips", (route) => route.fulfill({ json: { clips: [clip] } }));
   await page.route("**/api/tasks/one/clips/clip/file**", (route) => route.fulfill({ status: 404 }));
@@ -324,6 +327,7 @@ for (const clipLength of ["auto", "long"]) {
     await page.route("**/api/broll/status", route => route.fulfill({ json: { configured: true, provider: "pexels" } }));
     await page.goto("/");
     await page.getByRole("button", { name: /^Settings:/ }).click();
+    await page.getByRole("button", { name: /More tools/ }).click();
     await page.getByRole("tab", { name: /B-roll/ }).click();
     await page.getByRole("switch", { name: "B-roll" }).click();
     await page.keyboard.press("Escape");
@@ -404,6 +408,7 @@ for (const width of [390, 1280]) {
     const picker = page.getByRole("radiogroup", { name: "What do you want to make?" });
     await expect(picker).toBeVisible();
     await page.getByRole("button", { name: /^Settings:/ }).click();
+    await page.getByRole("button", { name: /More tools/ }).click();
     await page.getByRole("tab", { name: /B-roll/ }).click();
     await page.getByRole("switch", { name: "B-roll" }).click();
     await page.keyboard.press("Escape");
@@ -476,18 +481,43 @@ test("a request pasted with the link becomes instructions and suggests the match
   expect(submitted?.instructions).toBe("make a short recap of the money advice");
 });
 
-test("results resume the right draft and guard edits from a bulk restyle", async ({ page }) => {
+test("results resume the right draft and guard edits from a bulk restyle", async ({ page }, info) => {
   const pending = { ...clip, id: "two", clip_order: 2, editor_status: "draft" };
-  await page.route("**/api/tasks/one", route => route.fulfill({ json: { ...generation, clips: [clip, pending] } }));
+  const saved = { ...clip, id: "three", clip_order: 3, editor_status: "edited" };
+  const other = { ...clip, id: "four", clip_order: 4, review_status: "kept" };
+  let submitted: unknown;
+  await page.route("**/api/preferences/studio", route => route.fulfill({ json: {} }));
+  await page.route("**/api/tasks/one/restyle", route => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ json: { queued: ["four"], skipped: [] } });
+  });
+  await page.route("**/api/tasks/one", route => route.fulfill({ json: { ...generation, clips: [clip, pending, saved, other] } }));
   await page.goto("/tasks/one");
   await expect(page.getByRole("link", { name: "Resume draft" })).toHaveAttribute("href", "/tasks/one/edit?clip=two");
   await expect(page.getByText(/Downloads and shared links use the last saved video/)).toBeVisible();
   await page.getByRole("button", { name: "More actions", exact: true }).click();
   await page.getByRole("menuitem", { name: /Restyle/i }).click();
-  const apply = page.getByRole("button", { name: "Apply to All Clips" });
-  await expect(apply).toBeDisabled();
-  await page.getByRole("checkbox", { name: /replace my Studio edits/ }).check();
-  await expect(apply).toBeEnabled();
+  const panel = page.getByRole("dialog", { name: "Restyle captions" });
+  await expect(panel.getByRole("checkbox", { name: "Clip 2" })).toBeDisabled();
+  await expect(panel.getByRole("checkbox", { name: "Clip 3" })).toBeDisabled();
+  await expect(panel.getByRole("checkbox", { name: "Clip 4" })).toBeChecked();
+  await panel.getByRole("button", { name: "Select all" }).click();
+  await expect(panel.getByRole("button", { name: "Apply to 2 clips" })).toBeEnabled();
+  await panel.getByRole("button", { name: "Kept only" }).click();
+  await panel.getByRole("button", { name: "Top", exact: true }).click();
+  await expect(panel.getByLabel("Caption preview")).toBeVisible();
+  await expect.poll(() => panel.getByLabel("Caption preview").evaluate(canvas => {
+    const node = canvas as HTMLCanvasElement;
+    return node.getContext("2d")!.getImageData(0, 0, node.width, node.height).data.some(v => v !== 0);
+  })).toBe(true);
+  await page.screenshot({ path: info.outputPath("restyle.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Top", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: info.outputPath("restyle-mobile.png") });
+  await panel.getByRole("button", { name: "Apply to 1 clip" }).click();
+  await expect.poll(() => submitted).toMatchObject({ clip_ids: ["four"], caption_position: .23 });
+  await expect(panel).not.toBeVisible();
 });
 
 test("results refresh the saved rendition after a background save", async ({ page }) => {
@@ -541,4 +571,307 @@ test("a single failed video has one visible retry link beside Download on a phon
   await expect(retry).toHaveAttribute("href", "/tasks/one/edit?clip=clip");
   await expect(page.locator('a[href*="/tasks/one/edit"]')).toHaveCount(1);
   await expect(page.getByRole("article").getByRole("button", { name: /^Download / }).first()).toBeInViewport();
+});
+
+test("searching an older transcript highlights text without guessing the clock", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.route("**/api/tasks/one/moments", route => route.fulfill({ json: {
+    words: [], transcript: "A clear idea. Another clear\nidea.", available: [[2, 48]],
+    min_seconds: 1, max_seconds: 180, duration: 90,
+  } }));
+  await page.goto("/tasks/one");
+  await page.getByRole("button", { name: "Find a moment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Start", { exact: true }).fill("0:08.5");
+  await dialog.getByRole("searchbox").fill("clear idea");
+  await expect(dialog.locator("mark")).toHaveText("clear idea");
+  await dialog.getByRole("button", { name: "Next match" }).click();
+  await expect(dialog.getByText("2 / 2")).toBeVisible();
+  await expect(dialog.getByLabel("Start", { exact: true })).toHaveValue("0:08.5");
+  await expect(dialog.getByRole("button", { name: /Select match/ })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Create clip" })).toBeEnabled();
+});
+
+test("retrying a failed moment keeps the search and precise selection without reloading the source", async ({ page }) => {
+  let reads = 0;
+  const attempts: { start: number; end: number; request_id: string }[] = [];
+  await page.route("**/api/tasks/one/moments", route => {
+    if (route.request().method() === "GET") {
+      reads++;
+      return route.fulfill({ json: {
+        words: [], transcript: "A clear idea.", available: [[0, 48]],
+        min_seconds: 1, max_seconds: 180, duration: 48,
+      } });
+    }
+    attempts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: {
+      id: "attempt", status: "queued", progress: 0, start: 8.25, end: 11.9,
+    } });
+  });
+  await page.route("**/api/tasks/one/moments/attempt", route => route.fulfill({ json: attempts.length === 1
+    ? { id: "attempt", status: "failed", start: 8.25, end: 11.9 }
+    : { id: "attempt", status: "completed", clip_id: "chosen", progress: 100 } }));
+  await page.goto("/tasks/one");
+  await page.getByRole("button", { name: "Find a moment" }).click();
+  const dialog = page.getByRole("dialog");
+  const search = dialog.getByRole("searchbox");
+  const start = dialog.getByLabel("Start", { exact: true });
+  const end = dialog.getByLabel("End", { exact: true });
+  const create = dialog.getByRole("button", { name: "Create clip" });
+  await search.fill("idea");
+  await start.fill("0:08.25");
+  await end.fill("0:11.9");
+  await create.click();
+  await expect(dialog.getByRole("alert")).toContainText("Your existing clips are safe");
+  await expect(search).toHaveValue("idea");
+  await expect(start).toHaveValue("0:08.25");
+  await expect(end).toHaveValue("0:11.9");
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: "Edit new clip" })).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toMatchObject({ start: 8.25, end: 11.9 });
+  expect(attempts[0].request_id).not.toBe(attempts[1].request_id);
+  expect(reads).toBe(1);
+});
+
+test("refreshing expired footage keeps the selected time visible for adjustment", async ({ page }) => {
+  let reads = 0;
+  await page.route("**/api/tasks/one/moments", route => {
+    if (route.request().method() === "POST") return route.fulfill({ status: 409 });
+    return route.fulfill({ json: {
+      words: [], transcript: "A clear idea.", available: [[++reads === 1 ? 0 : 10, 48]],
+      min_seconds: 1, max_seconds: 180, duration: 48,
+    } });
+  });
+  await page.goto("/tasks/one");
+  await page.getByRole("button", { name: "Find a moment" }).click();
+  const dialog = page.getByRole("dialog");
+  const start = dialog.getByLabel("Start", { exact: true });
+  const create = dialog.getByRole("button", { name: "Create clip" });
+  await start.fill("0:08.25");
+  await create.click();
+  await expect(dialog.getByRole("alert")).toContainText("no longer available");
+  await expect(create).toBeDisabled();
+  await dialog.getByRole("button", { name: "Reload" }).click();
+  await expect(dialog.getByText(/within one available passage/)).toBeVisible();
+  await expect(start).toHaveValue("0:08.25");
+  await expect(create).toBeDisabled();
+  await dialog.getByRole("button", { name: "Use 0:10 – 0:30" }).click();
+  await expect(start).toHaveValue("0:10");
+  await expect(dialog.getByLabel("End", { exact: true })).toHaveValue("0:30");
+  await expect(create).toBeEnabled();
+  expect(reads).toBe(2);
+});
+
+test("returning to results follows the running clip without opening the source", async ({ page }) => {
+  let finished = false;
+  let catalog = 0;
+  const job = { id: "progress", status: "rendering", progress: 36, start: 2, end: 12 };
+  const added = { ...clip, id: "custom", hook_title: "Another moment", clip_order: 2 };
+  await page.route("**/api/tasks/one", route => route.fulfill({ json: {
+    ...generation, clips: finished ? [clip, added] : [clip], active_moment: finished ? null : job,
+  } }));
+  await page.route("**/api/tasks/one/moments", route => { catalog++; return route.abort(); });
+  await page.route("**/api/tasks/one/moments/progress", route => route.fulfill({ json: finished
+    ? { ...job, status: "completed", progress: 100, clip_id: added.id } : job }));
+  await page.goto("/tasks/one");
+  await expect(page.getByText("Creating your clip · 36%")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Creating your clip · 36%")).toBeVisible();
+  finished = true;
+  await expect(page.getByRole("link", { name: "Edit new clip" })).toHaveAttribute("href", "/tasks/one/edit?clip=custom");
+  await expect(page.getByRole("heading", { name: "Another moment" })).toBeVisible();
+  expect(catalog).toBe(0);
+});
+
+for (const width of [390, 1280]) {
+  test(`review picks and create a source moment at ${width}px`, async ({ page }, info) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width, height: 844 });
+    const requests: string[] = [];
+    const clips = [
+      { ...clip, id: "first", hook_title: "A clear idea", reasoning: "A short tip with an example." },
+      { ...clip, id: "second", hook_title: "The follow-up", clip_order: 2, virality_score: 68 },
+    ];
+    const decisions: string[] = [];
+    const words = "One quick example. Try this simple change. Then listen again.".split(" ")
+      .map((text, i) => ({ start: i, end: i + 0.8, text }));
+    let created: { start: number; end: number } | undefined;
+    await page.route("**/api/tasks/one", route => route.fulfill({ json: { ...generation, clips } }));
+    await page.route("**/api/tasks/one/clips/*/review", route => {
+      decisions.push(route.request().postDataJSON().status);
+      return route.fulfill({ json: {} });
+    });
+    await page.route("**/api/tasks/one/moments", route => {
+      if (route.request().method() === "GET") return route.fulfill({ json: {
+        words, transcript: "", duration: 90, available: [[0, 15], [30, 46]], min_seconds: 1, max_seconds: 180,
+      } });
+      created = route.request().postDataJSON();
+      return route.fulfill({ status: 202, json: { id: "new", status: "queued", progress: 0 } });
+    });
+    await page.route("**/api/tasks/one/moments/new", route =>
+      route.fulfill({ json: { id: "new", status: "completed", progress: 100, clip_id: "chosen" } }));
+    page.on("request", request => requests.push(request.url()));
+    await page.goto("/tasks/one");
+    await page.getByRole("button", { name: "Review clips" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", "/tasks/one/edit?clip=first");
+    await expect(dialog.getByRole("button", { name: "Keep" })).toBeInViewport();
+    await dialog.getByRole("button", { name: "Keep" }).click();
+    await expect(dialog.getByRole("heading", { name: "The follow-up" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Skip" }).click();
+    await expect(page.getByRole("button", { name: "Kept (1)" })).toHaveAttribute("aria-pressed", "true");
+    expect(decisions).toEqual(["kept", "skipped"]);
+    await page.getByRole("button", { name: "Find a moment" }).click();
+    // Select forwards by clicking and backwards with one mouse gesture.
+    await dialog.locator('[data-word="1"]').click();
+    await dialog.locator('[data-word="3"]').click();
+    await expect(dialog.getByLabel("Start", { exact: true })).toHaveValue("0:01");
+    await expect(dialog.getByLabel("End", { exact: true })).toHaveValue("0:03.8");
+    const from = await dialog.locator('[data-word="7"]').boundingBox();
+    const to = await dialog.locator('[data-word="2"]').boundingBox();
+    await page.mouse.move(from!.x + 5, from!.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(to!.x + 5, to!.y + 8, { steps: 14 });
+    await page.mouse.up();
+    await expect(dialog.getByLabel("Start", { exact: true })).toHaveValue("0:02");
+    await expect(dialog.getByLabel("End", { exact: true })).toHaveValue("0:07.8");
+    await dialog.getByRole("searchbox").fill("simple change");
+    await dialog.getByRole("button", { name: /Select match/ }).click();
+    await expect(dialog.getByLabel("Start", { exact: true })).toHaveValue("0:05");
+    await dialog.getByRole("button", { name: "Add sentence after" }).click();
+    await expect(dialog.getByLabel("End", { exact: true })).toHaveValue("0:09.8");
+    await dialog.getByLabel("End", { exact: true }).fill("0:36");
+    const create = dialog.getByRole("button", { name: "Create clip" });
+    await expect(create).toBeDisabled();
+    await expect(dialog.getByText(/within one available passage/)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Use 0:30 – 0:36" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Use 0:05 – 0:15" }).click();
+    await expect(dialog.getByLabel("Start", { exact: true })).toHaveValue("0:05");
+    await expect(dialog.getByLabel("End", { exact: true })).toHaveValue("0:15");
+    await expect(create).toBeEnabled();
+    expect(created).toBeUndefined();
+    await dialog.getByLabel("End", { exact: true }).fill("0:09.8");
+    await expect(create).toBeInViewport();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await page.screenshot({ path: info.outputPath("moment.png") });
+    await create.click();
+    await expect(page.getByRole("link", { name: "Edit new clip" })).toHaveAttribute("href", "/tasks/one/edit?clip=chosen");
+    expect(created).toMatchObject({ start: 5, end: 9.8 });
+    expect(requests.filter(url => url.includes("/prepare"))).toEqual([]);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`creator presets survive reloading, remember caption position and allow one-off changes at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    let studio = { revision: 0, presets: [], defaultPreset: null };
+    let submitted: Record<string, unknown> | undefined;
+    await page.route("**/api/tasks/billing-summary", r => r.fulfill({ json: { monetization_enabled: false } }));
+    await page.route(/\/api\/tasks\/?(\?.*)?$/, r => r.fulfill({ json: { tasks: [] } }));
+    await page.route("**/api/announcements**", r => r.fulfill({ json: { announcements: [] } }));
+    await page.route("**/api/preferences", r => r.fulfill({ json: { studioSettings: studio, clipLength: "medium" } }));
+    await page.route("**/api/preferences/studio", r => {
+      if (r.request().method() === "PATCH") {
+        const { revision, change } = r.request().postDataJSON();
+        if (revision !== studio.revision) return r.fulfill({ status: 409 });
+        studio = { ...studio, ...change, revision: revision + 1 };
+      }
+      return r.fulfill({ json: studio });
+    });
+    await page.route("**/api/tasks/create", r => {
+      submitted = r.request().postDataJSON();
+      return r.fulfill({ json: { task_id: "one" } });
+    });
+    await page.route("**/api/broll/status", r => r.fulfill({ json: { configured: true } }));
+    await page.route("**/api/service-status/video-downloads", r => r.fulfill({ json: { component: { status: "operational" } } }));
+    await page.goto("/");
+    await page.getByRole("button", { name: /^Settings:/ }).click();
+    await expect(page.getByRole("tab", { name: /B-roll/ })).toHaveCount(0);
+    await page.getByRole("radio", { name: /Short/ }).click();
+    await page.getByRole("tab", { name: /Captions/ }).click();
+    await page.getByRole("button", { name: "Customize", exact: true }).click();
+    await page.getByRole("button", { name: "Top", exact: true }).click();
+    await page.getByRole("tab", { name: /Presets/ }).click();
+    await page.getByLabel("Preset name").fill("Demo");
+    await page.getByRole("button", { name: "Save preset" }).click();
+    await page.getByRole("button", { name: "Make Demo the default" }).click();
+    await expect(page.getByRole("button", { name: "Stop using Demo by default" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole("dialog").screenshot({ path: info.outputPath(`preset-${width}.png`) });
+    await page.reload();
+    const chip = page.getByRole("button", { name: /^Settings:/ });
+    await expect(chip).toContainText("Demo");
+    await chip.click();
+    await page.getByRole("tab", { name: /Captions/ }).click();
+    await expect(page.getByRole("button", { name: "Top", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Middle", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(chip).not.toContainText("Demo");
+    await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=abcdefghijk");
+    await page.getByRole("button", { name: "Generate clips", exact: true }).click();
+    await expect.poll(() => submitted).toMatchObject({ caption_position: .5, clip_length: "short" });
+    expect(studio.presets).toMatchObject([{ settings: { captionPosition: .23 } }]);
+  });
+}
+
+test("creator controls are reachable on small screens in every language", async ({ page, context, baseURL }, info) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 320, height: 740 });
+  const studio = { revision: 0, presets: [], defaultPreset: null, corrections: [], styles: [] };
+  await page.route("**/api/tasks/billing-summary", r => r.fulfill({ json: { monetization_enabled: false } }));
+  await page.route(/\/api\/tasks\/?(\?.*)?$/, r => r.fulfill({ json: { tasks: [] } }));
+  await page.route("**/api/announcements**", r => r.fulfill({ json: { announcements: [] } }));
+  await page.route("**/api/preferences", r => r.fulfill({ json: { studioSettings: studio } }));
+  await page.route("**/api/preferences/studio", r => r.fulfill({ json: studio }));
+  await page.route("**/api/broll/status", r => r.fulfill({ json: { configured: true } }));
+  await page.route("**/api/service-status/video-downloads", r => r.fulfill({ json: { component: { status: "operational" } } }));
+  const clips = [{ ...clip, review_status: "kept" }, { ...clip, id: "second", clip_order: 2, review_status: "skipped" }];
+  await page.route("**/api/tasks/one", r => r.fulfill({ json: { ...generation, clips, clips_count: 2 } }));
+  await page.route("**/api/tasks/one/moments", r => r.fulfill({ json: {
+    words: [{ text: "Demo", start: 0, end: 4 }], transcript: "", duration: 50,
+    available: [[0, 30]], min_seconds: 1, max_seconds: 180,
+  } }));
+  const dialog = page.getByRole("dialog");
+  for (const locale of locales) {
+    const task = JSON.parse(readFileSync(`messages/${locale}/task.json`, "utf-8"));
+    const home = JSON.parse(readFileSync(`messages/${locale}/home.json`, "utf-8"));
+    await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: baseURL! }]);
+    await page.goto("/");
+    await page.locator('[data-tour="composer-settings"]').click();
+    await page.locator("#composer-settings-tab-presets").click();
+    await expect(page.getByLabel(home.presets.name)).toBeInViewport();
+    await dialog.getByRole("button", { name: home.presets.more }).click();
+    await expect(page.locator("#composer-settings-tab-broll")).toBeInViewport();
+    await expect.soft(page.locator("#composer-settings-panel"), locale).toBeInViewport();
+    await page.screenshot({ path: info.outputPath(`presets-${locale}.png`) });
+    expect.soft(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale + " presets").toBe(true);
+    await page.goto("/tasks/one");
+    await expect(page.getByRole("button", { name: task.review.share, exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`review-${locale}.png`), fullPage: true });
+    const overflowing = await page.locator("article").evaluateAll(items =>
+      items.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent));
+    expect.soft(overflowing, locale + " clip actions").toEqual([]);
+    const tile = page.locator("article").first();
+    await expect(tile.getByRole("link", { name: task.edit, exact: true })).toBeVisible();
+    await expect(tile.getByRole("button", { name: task.deleteClip, exact: true })).toHaveCount(0);
+    expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), locale + " review").toBe(true);
+    await page.getByRole("button", { name: task.review.start, exact: true }).click();
+    await expect(dialog.getByRole("button", { name: task.review.keep, exact: true })).toBeInViewport();
+    await expect(dialog.getByRole("button", { name: task.delete, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: task.moment.title, exact: true }).click();
+    const create = dialog.getByRole("button", { name: task.moment.create, exact: true });
+    await expect(create).toBeEnabled();
+    await create.scrollIntoViewIfNeeded();
+    await expect(create).toBeInViewport();
+    await page.screenshot({ path: info.outputPath(`moment-${locale}.png`) });
+    expect.soft(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale + " moment").toBe(true);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: task.moreActions }).click();
+    await page.getByRole("menuitem", { name: task.restyle }).click();
+    await expect(dialog.getByText(task.settingsTitle)).toBeVisible();
+    await dialog.screenshot({ path: info.outputPath(`restyle-${locale}.png`) });
+    expect.soft(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale + " restyle").toBe(true);
+  }
 });

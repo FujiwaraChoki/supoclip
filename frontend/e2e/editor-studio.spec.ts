@@ -49,6 +49,15 @@ test.beforeAll(() => {
   ]);
 });
 async function setup(page: Page, failSave = false, filmstrip?: string, initial: EditDocument = draft, layout = false, trimRoom?: { before: number; after: number }) {
+  let library = { revision: 0, styles: [], presets: [], corrections: [], defaultPreset: null };
+  await page.route("**/api/preferences/studio", async route => {
+    if (route.request().method() === "PATCH") {
+      const { revision, change } = route.request().postDataJSON();
+      if (revision !== library.revision) return route.fulfill({ status: 409 });
+      library = { ...library, ...change, revision: revision + 1 };
+    }
+    return route.fulfill({ json: library });
+  });
   const documents = new Map(
     clips.map((c) => [c.id, { revision: 0, document: structuredClone(initial) }]),
   );
@@ -617,6 +626,11 @@ for (const width of [1440, 390]) test(`timeline typing updates the video before 
     await timeline.getByRole("button", { name: buttonName, exact: true }).click();
     await input.press("ControlOrMeta+a");
     await input.pressSequentially(after);
+    await expect(input).toHaveValue(after);
+    // Paused overlays redraw on the next frame. A changed hash alone can
+    // still be the penultimate character when typing outpaces the canvas.
+    await page.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect.poll(async () => (await pixels(label)).hash).not.toBe(normal.hash);
     const typed = await pixels(label);
     await input.press("Enter");
@@ -745,7 +759,7 @@ test("preview, caption dragging and responsive layout", async ({
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.6);
   await page.mouse.up();
-  await page.getByRole("radio", { name: "Caption style" }).click();
+  await page.getByRole("tab", { name: "Style", exact: true }).click();
   await expect(
     page.getByRole("slider", { name: "Subtitle vertical position" }),
   ).not.toHaveAttribute("aria-valuenow", "78");
@@ -982,8 +996,8 @@ test("Back offers to save the video and only navigates after success", async ({ 
 
 test("Cut by words removes footage, leaves caption timings editable and undoes in one step", async ({ page }) => {
   const docs = await setup(page);
-  await page.getByRole("tab", { name: "Cut", exact: true }).click();
-  const panel = page.getByRole("tabpanel", { name: "Cut", exact: true });
+  await page.getByRole("radio", { name: "Cut video", exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: "Words", exact: true });
   await panel.getByRole("button", { name: "world", exact: true }).click();
   await panel.getByRole("button", { name: "Cut out" }).click();
   await expect(panel.getByRole("button", { name: "world", exact: true })).toHaveCount(0);
@@ -1017,7 +1031,7 @@ test("Extend adds nearby footage with its captions and restores both edges", asy
   await expect(page.getByLabel("Subtitle text")).toHaveValue("world");
   await page.getByLabel("Subtitle text").fill("there");
   await page.getByRole("button", { name: "Done", exact: true }).click();
-  await page.getByRole("tab", { name: "Cut", exact: true }).click();
+  await page.getByRole("radio", { name: "Cut video", exact: true }).click();
   await page.getByRole("button", { name: "Start 1s earlier" }).click();
   await expect(page.getByLabel("In point seconds")).toHaveValue("-1");
   await page.getByRole("button", { name: "End 1s later" }).click();
@@ -1069,4 +1083,130 @@ test("on mobile you can save from the timeline and leave an accepted render runn
   await page.getByRole("button", { name: "Back to generation" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Continue in background" }).click();
   await expect(page).toHaveURL(/\/tasks\/one$/);
+});
+
+test("compare with the last MP4 and try an earlier save as one undoable draft change", async ({ page }, info) => {
+  let reads = 0;
+  const posts: string[] = [];
+  page.on("request", req => { if (req.method() === "POST" && req.url().includes("/api/tasks/")) posts.push(req.url()); });
+  await page.route("**/clips/clip1/file?*", route => {
+    reads++;
+    const bytes = readFileSync(mediaPath);
+    const range = route.request().headers()["range"]?.match(/bytes=(\d+)-(\d*)/);
+    const start = Number(range?.[1] || 0), end = Number(range?.[2] || bytes.length - 1);
+    return route.fulfill({ status: range ? 206 : 200, body: bytes.subarray(start, end + 1), contentType: "video/mp4",
+      headers: { "Accept-Ranges": "bytes", "Content-Length": String(end - start + 1),
+        ...(range ? { "Content-Range": `bytes ${start}-${end}/${bytes.length}` } : {}) } });
+  });
+  await page.route("**/editor/versions", route => route.fulfill({ json: { basis: "clip1.mp4", versions: [
+    { revision: 2, current: true, title: "Final take", savedAt: "2026-10-31T12:00:00Z" },
+    { revision: 1, current: false, title: "First take", savedAt: "2026-10-30T10:00:00Z",
+      summary: { duration: 2.5, opening: "An earlier opening " + "word".repeat(20), aspect: "square", wordsPerLine: 2 } },
+  ] } }));
+  await page.route("**/editor/versions/1", route => route.fulfill({
+    json: { basis: "clip1.mp4", document: { ...draft, words: draft.words.map(w => ({ ...w, text: "Earlier" })) } },
+  }));
+  await setup(page);
+  const word = page.getByLabel("Word 1", { exact: true });
+  await word.fill("Current");
+  expect(reads).toBe(0);
+  await page.getByRole("button", { name: "Saved video", exact: true }).click();
+  const player = page.getByLabel("Saved MP4", { exact: true });
+  await expect(player).toBeVisible();
+  await expect.poll(() => player.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2);
+  // The existing MP4 is landscape even though the draft is now vertical.
+  await expect.poll(() => player.evaluate(v => v.clientWidth / v.clientHeight)).toBeCloseTo(16 / 9, 1);
+  await player.evaluate((v: HTMLVideoElement) => { v.currentTime = 1.5; });
+  await expect.poll(() => player.evaluate((v: HTMLVideoElement) => !v.seeking && v.currentTime)).toBe(1.5);
+  await page.getByRole("button", { name: "Back to draft" }).click();
+  await expect(player).not.toBeVisible();
+  await expect.poll(() => page.locator("main video").first().evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(1.5, 1);
+  await expect(word).toHaveValue("Current");
+  const comparisonReads = reads;
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Version history" }).click();
+  const previous = page.getByRole("listitem").filter({ hasText: "First take" });
+  await expect(previous).toBeVisible();
+  await expect(previous).toContainText("0:02.50");
+  await expect(previous).toContainText("An earlier opening");
+  await expect(previous).toContainText("Square · 2 words per caption");
+  await expect(page.getByText("Final take")).toBeVisible();
+  expect(reads).toBe(comparisonReads);
+  const history = page.getByRole("dialog");
+  const assertFits = async () => {
+    await expect.poll(() => history.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  };
+  await assertFits();
+  await page.screenshot({ path: info.outputPath("history.png") });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await assertFits();
+  await previous.getByRole("button", { name: "Use as draft" }).scrollIntoViewIfNeeded();
+  await expect(previous.getByRole("button", { name: "Use as draft" })).toBeInViewport({ ratio: 1 });
+  await previous.getByRole("button", { name: "Use as draft" }).click();
+  await expect(word).toHaveValue("Earlier");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(word).toHaveValue("Current");
+  expect(posts).toEqual([]);
+});
+
+test("corrections persist independently, changing text is undoable, and multiple styles can be reused", async ({ page }, info) => {
+  const docs = await setup(page);
+  await page.getByRole("button", { name: "Find and replace" }).click();
+  await page.getByLabel("Find", { exact: true }).fill("HELLO world");
+  await page.getByLabel("Replace with").fill("Welcome");
+  await page.getByRole("button", { name: "Remember", exact: true }).click();
+  await expect(page.getByText("Saved spellings (1)")).toBeVisible();
+  await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("Hello");
+  await page.getByRole("button", { name: "Replace all", exact: true }).click();
+  await expect.poll(() => docs.get("clip1")?.document.words.map(w => w.text)).toEqual(["Welcome", "today"]);
+  expect(docs.get("clip1")?.document.segments).toEqual(draft.segments);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("Hello");
+  await page.getByRole("tab", { name: "Style", exact: true }).click();
+  await page.getByText("My styles (0)").click();
+  await page.getByLabel("Style name").fill("Bright");
+  await page.getByRole("button", { name: "Save style" }).click();
+  await expect(page.getByText("My styles (1)")).toBeVisible();
+  await page.getByLabel("Words per caption").click();
+  await page.getByRole("option", { name: "2", exact: true }).click();
+  await page.getByLabel("Style name").fill("Short lines");
+  await page.getByRole("button", { name: "Save style" }).click();
+  await expect(page.getByText("My styles (2)")).toBeVisible();
+  await page.getByRole("button", { name: "Aa Bright" }).click();
+  await expect(page.getByLabel("Words per caption")).toHaveText("4");
+  await page.getByRole("button", { name: "Remove Bright" }).click();
+  await expect(page.getByText("My styles (1)")).toBeVisible();
+  await page.getByRole("tab", { name: "Words", exact: true }).click();
+  await page.getByRole("button", { name: "Find and replace" }).click();
+  await page.getByText("Saved spellings (1)").click();
+  await page.getByRole("button", { name: "Apply all (1)" }).click();
+  await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("Welcome");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("spellings.png"), fullPage: true });
+});
+
+test("center frame keeps zoom and reset crop restores the default", async ({ page }) => {
+  const initial = structuredClone(draft);
+  initial.framing = { ...initial.framing, x: .2, y: .3, zoom: 1.8 };
+  const docs = await setup(page, false, undefined, initial, true);
+  await page.getByRole("tab", { name: "Framing", exact: true }).click();
+  await page.getByRole("button", { name: "Center frame", exact: true }).click();
+  await expect.poll(() => docs.get("clip1")?.document.framing).toEqual({ ...initial.framing, x: .5, y: .5 });
+  await page.getByRole("button", { name: "Reset crop" }).click();
+  await expect.poll(() => docs.get("clip1")?.document.framing).toEqual({ ...draft.framing, fit: "auto" });
+});
+
+test("a one-group size edit and its reset leave every other caption alone", async ({ page }) => {
+  const initial = structuredClone(draft);
+  initial.captions.wordsPerLine = 1;
+  const docs = await setup(page, false, undefined, initial);
+  await page.getByLabel("Seek to word 2", { exact: true }).click();
+  await page.getByRole("tab", { name: "Style", exact: true }).click();
+  await page.getByRole("radio", { name: "This group" }).click();
+  await page.getByRole("slider", { name: "Subtitle size", exact: true }).press("Home");
+  await expect.poll(() => docs.get("clip1")?.document.captionTransforms).toMatchObject({ '["s","b"]': { size: 20 } });
+  expect(docs.get("clip1")?.document.captions.size).toBe(54);
+  await page.getByRole("button", { name: "Reset this group" }).click();
+  await expect.poll(() => docs.get("clip1")?.document.captionTransforms).toEqual({});
 });

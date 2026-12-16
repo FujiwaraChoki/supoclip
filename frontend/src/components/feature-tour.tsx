@@ -264,6 +264,7 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
   const [index, setIndex] = useState(0);
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const started = useRef(false);
+  const interacted = useRef(false);
   const showMe = useRef<HTMLButtonElement>(null);
   /** Which way the user is going, so a step with nothing to show is passed in that direction. */
   const direction = useRef<1 | -1>(1);
@@ -335,6 +336,11 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
   useEffect(() => {
     if (!enabled || !canStart) return;
     let cancelled = false;
+    // A slow account lookup or the opening delay can race the first click.
+    // Leave an unshown invitation available for a future visit.
+    const markActive = () => { interacted.current = true; };
+    const events = ["pointerdown", "keydown", "input"] as const;
+    for (const event of events) document.addEventListener(event, markActive, { capture: true, once: true });
     void fetch("/api/feature-tours", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => { if (!cancelled && data) setAccount({ createdAt: data.createdAt, seen: Array.isArray(data.seen) ? data.seen : [] }); })
@@ -350,7 +356,10 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
         setFlags(known);
       })
       .catch(() => { if (!cancelled) setFlags({}); });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      for (const event of events) document.removeEventListener(event, markActive, true);
+    };
   }, [enabled, canStart]);
 
   useEffect(() => {
@@ -359,7 +368,7 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
       if (started.current) return;
       const preview = requestedTour();
       const recent = Date.now() - Number(readLocal(LAST_SHOWN_KEY) ?? 0) < TOUR_COOLDOWN_MS;
-      if (!preview && recent) return;
+      if (!preview && (recent || interacted.current)) return;
       const candidates = preview
         ? [preview]
         // A gated feature's tour waits until the feature is on for this account.

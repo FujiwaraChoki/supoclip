@@ -33,29 +33,34 @@ Available creation options on this screen include:
 - Source type
   - YouTube, Twitch, or Kick link
   - Upload
-- Clip length: Auto (15–60s), Short (15–30s), Medium (30–60s), or Long (1–2 min). The choice is saved to your account as the default for new videos. These are target lengths before removing pauses and filler words.
+- Clip length can be Auto (15–60s), Short (15–30s), Medium (30–60s), or Long (1–2 min). These are target lengths before removing pauses and filler words.
 - Font family
 - Font size
 - Font color
-- Caption template, including the animated styles when dynamic edits are on
+- Caption template and placement, including the animated styles when dynamic edits are on
 - Edit intensity: Off, Subtle, Bold or Max, with switches for sound effects, music,
   zooms, shake, transitions, speed ramps and freezes, swearing, and retention
   overlays (when dynamic edits are on; see [Dynamic edits](#dynamic-edits))
-- Include B-roll
+- B-roll under **More tools** or **Edits**, depending on the available tools
 - Output format
   - `vertical`
   - `original`
 - Subtitle toggle
 
-Additional behavior:
+### Creator presets
 
-- Loads available fonts from the backend
-- Loads caption templates from the backend
-- Checks whether B-roll is configured
-- Loads the latest task for the signed-in user
-- Loads billing summary when monetization is enabled
+Open **Settings** on the creation screen. Set the clip length, captions, framing
+and cleanup. In **Captions → Customize**, choose **Auto**, **Top**, **Middle**
+or **Bottom** to place your captions. Look for B-roll in **Edits** or **More tools**.
+Available tools depend on the selected workflow and configured providers.
 
-If landing-only mode is enabled, the homepage can act more like a marketing shell than the full product workspace.
+In **Presets**, name your settings and choose **Save preset**. Select the name
+to apply them to this video. Star a preset to start every new video with it.
+You can still make changes for one video. To update the preset, enter its name
+again and choose **Update**. Unstar it to return to the last settings you used.
+
+The preset leaves out your source, topic, instructions and number of parts.
+Your saved presets follow your account across devices.
 
 ### Task List: `/list`
 
@@ -88,24 +93,68 @@ When a task is still running:
 - Progress updates appear in real time
 - The page refreshes when processing completes
 
-When a task is completed:
+### Review and share
 
-- Generated clips are displayed
-- Users can preview videos
-- Virality scores and reasoning are visible
-- Users can edit, split, merge, regenerate, and export clips
+On a completed project, choose **Review clips** to play the first undecided
+clip. **Keep** and **Skip** move to the next clip. Skipping leaves the clip
+in **All clips**. The heart on each thumbnail lets you change your selection.
+Open a preview to see why a moment was chosen or inspect the score breakdown
+when available. Choose **Timeline** to see the clips in the order they appear
+in the source, including moments you created later.
 
-Editing actions exposed in the UI map to backend operations:
+- Choose **Edit** on a specific clip or **Resume draft** to continue editing.
+  On narrow cards, open the preview to find **Delete**.
+- **Download kept** makes a ZIP of your selection. **Download all** includes
+  the entire project.
+- **Share kept** creates a link to the clips selected at that moment. Changing
+  the hearts later leaves the link's selection intact. The selection leaves out
+  scores and explanations of why a clip was chosen. Saving an edit to one
+  of those clips updates the video that viewers see.
+- A full-project link includes future clips too. When you have a selection,
+  find **Copy link to all clips** under **More actions**. **Disable all share
+  links** revokes both full-project and selection links.
 
-- Rename or update task metadata
-- Delete a clip
-- Trim a clip
-- Split a clip at a chosen timestamp
-- Merge selected clips
-- Update captions
-- Regenerate a clip
-- Apply project-wide style settings to a task
-- Export with a platform preset such as TikTok
+### Find a moment
+
+Choose **Find a moment** in results. Search the transcript for a phrase and
+step through matches. Select a match, drag across words or tap the first and
+last word. Use **Add sentence before** or **Add sentence after** to include
+context. For exact boundaries, type seconds or a time like `1:23.450`.
+
+Choose **Create clip** to add a new 1–180 second clip. You can return to results
+while it renders. Reopening the project shows the current progress. **Edit
+new clip** opens the new clip in Studio. Existing clips stay intact. Anyone
+with a full-project link can see the new clip.
+
+If rendering fails with the picker open, **Try again** keeps your search
+and times. If footage has expired, choose **Reload** to see what is still
+available and adjust the selection.
+
+**View available footage** lists saved passages. The start and end of a clip
+must fit in one passage. When your selection crosses a boundary, choose one
+of the suggested shorter cuts to keep the available part of your selection.
+You can adjust the times again before choosing **Create clip**.
+You can search a transcript even when word timings are missing. In that
+case enter start and end times directly. If the footage is gone, upload the
+original as a new project. The new clip uses the project’s framing mode.
+You can still recover the full picture and reframe it in Studio.
+
+### Restyle captions
+
+In **More actions → Restyle**, select the clips you want to update. The sheet
+starts with eligible kept clips, or the only clip in a single-clip project.
+Choose a named style or customize the template, font, color, size and
+placement. Check the lettering sample, then apply the changes.
+
+Clips with Studio edits, drafts or active saves are protected. Open them in
+Studio to change their style. Restyling uses available footage and updates
+each saved clip only after its render succeeds. Failed clips keep the
+previous video. The sample previews lettering on an example background.
+Use **Saved video** in Studio to check the finished MP4.
+
+**More actions → Rebuild all clips** also changes cleanup and effects across
+the project. This option disappears once you start editing or reviewing clips,
+share a selection or start rendering a new moment.
 
 ### Clip Studio: `/tasks/[id]/edit`
 
@@ -185,24 +234,14 @@ The frontend sends the request through its authenticated API routes, and the bac
 
 ### 3. Review clips
 
-Once completed, the task page shows:
-
-- Clip duration
-- Transcript excerpt
-- AI reasoning
-- Virality scoring
-- Video preview and download access
+[Keep or skip clips](#review-and-share), share your selection or
+[create a clip from the transcript](#find-a-moment).
 
 ### 4. Edit clips
 
-Users can refine clips after generation:
-
-- Trim start or end offsets
-- Split long clips into smaller ones
-- Merge multiple clips
-- Rewrite captions
-- Reapply task-wide subtitle styling
-- Export platform-specific versions
+Open **Edit** on the clip, correct its words or timing, check the preview and
+choose **Save video**. To change the look of several unedited clips, use
+[Restyle](#restyle-captions).
 
 ### 5. Manage billing
 
@@ -299,14 +338,16 @@ or over the 2 GB cache limit, and downloads missing footage as needed.
 
 ### Clip studio
 
-Open **Edit** on a clip to correct subtitles in **Captions**, trim the video by
-selecting words in **Cut**, or drag the picture to reframe a shot. Use the
+Open **Edit** on a clip to correct subtitles in **Words → Correct text**,
+trim in **Words → Cut video**, or drag the picture to reframe a shot. Use the
 timeline for precise cuts. Undo works across these changes.
 
 Studio autosaves a private draft. **Save video** updates the clip in results,
 downloads, and existing share links once rendering succeeds. To finish later,
 choose **Keep as draft** and use **Resume draft** on the results page.
-**More → Restore original** brings the initial edit back into the draft.
+Switch between **Draft** and **Saved video** to compare them. **More → Version
+history** lets you try a previous save in your draft. **More → Restore original**
+brings back the initial edit.
 **More → Export a copy** creates an extra MP4. See the [Studio guide](editor.md).
 
 - **B-roll** has its own track in the timeline (drag to move, drag an edge to resize) and a tab with AI auto-fill and

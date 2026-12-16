@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { uid, type EditDocument, type CaptionWord } from "@/lib/editor/document";
+import { FindReplace } from "./find-replace";
 import { TimeInput } from "./time-input";
 import { addedWord, replaceScript, retimeWord, transcriptWords } from "@/lib/editor/script";
 import { cn } from "@/lib/utils";
@@ -25,6 +26,7 @@ interface Props {
 export function CaptionText({ doc, activeWordId, playhead, seek, update }: Props) {
   const t = useTranslations("editor");
   const visibleWords = useMemo(() => transcriptWords(doc), [doc]);
+  const [finding, setFinding] = useState(false);
   const [editing, setScript] = useState<{
     original: EditDocument;
     words: EditDocument["words"];
@@ -41,21 +43,6 @@ export function CaptionText({ doc, activeWordId, playhead, seek, update }: Props
           onCheckedChange={enabled => update(d => ({ ...d, captions: { ...d.captions, enabled } }))} />
       </label>
       <Section
-        title={t("captions.hookTitle")}
-        description={t("captions.hookDescription")}
-      >
-        <Input
-          aria-label={t("captions.hookTitle")}
-          maxLength={200}
-          placeholder={t("captions.hookPlaceholder")}
-          value={doc.hookTitle ?? ""}
-          onChange={(e) => {
-            const hookTitle = e.target.value;
-            update((d) => ({ ...d, hookTitle }), "hook-title");
-          }}
-        />
-      </Section>
-      <Section
         title={
           <>
             {t("captions.transcript")}{" "}
@@ -65,21 +52,26 @@ export function CaptionText({ doc, activeWordId, playhead, seek, update }: Props
           </>
         }
         description={t("captions.transcriptDescription")}
-        action={
+      >
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" aria-expanded={finding}
+            onClick={() => { setFinding(!finding); setScript(null); }}>
+            {t("library.title")}
+          </Button>
           <Button
             size="sm"
             variant="outline"
             className="h-7 px-2 text-xs"
-            onClick={() => setScript(script ? null : {
+            onClick={() => { setFinding(false); setScript(script ? null : {
               original: doc,
               words: doc.words,
               text: visibleWords.map(w => w.text).join(" "),
-            })}
+            }); }}
           >
             {!script ? t("captions.editScript") : t("captions.closeScript")}
           </Button>
-        }
-      >
+        </div>
+        {finding && <FindReplace doc={doc} seek={seek} update={update} />}
         {script ? (
           <div className="space-y-2 rounded-lg border bg-muted/40 p-3">
             <Textarea
@@ -127,6 +119,21 @@ export function CaptionText({ doc, activeWordId, playhead, seek, update }: Props
             </Button>
           </>
         )}
+      </Section>
+      <Section
+        title={t("captions.hookTitle")}
+        description={t("captions.hookDescription")}
+      >
+        <Input
+          aria-label={t("captions.hookTitle")}
+          maxLength={200}
+          placeholder={t("captions.hookPlaceholder")}
+          value={doc.hookTitle ?? ""}
+          onChange={(e) => {
+            const hookTitle = e.target.value;
+            update((d) => ({ ...d, hookTitle }), "hook-title");
+          }}
+        />
       </Section>
     </>
   );

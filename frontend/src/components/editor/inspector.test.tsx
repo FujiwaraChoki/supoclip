@@ -80,8 +80,7 @@ it("opens the Edits tab when a cue is selected on the timeline", () => {
 it("resolves when an animated caption template is picked; classic picks are plain edits", async () => {
   editStyles = enabled;
   request.mockImplementation(async (_url, _method, body) => ({ document: (body as { document: EditDocument }).document }));
-  const view = setup();
-  fireEvent.click(screen.getByRole("radio", { name: "Caption style" }));
+  const view = setup({ tab: "style" });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "tile slam" })));
   expect(request).toHaveBeenCalledTimes(1);
   expect(request.mock.calls[0][0]).toBe("/editor/fx/resolve");

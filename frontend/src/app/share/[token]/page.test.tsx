@@ -54,6 +54,16 @@ describe("shared generation", () => {
     expect(screen.queryByRole("link", { name: /open in editor/i })).not.toBeInTheDocument();
   });
 
+  it("accepts a selection without internal scores or production notes", async () => {
+    serve({ clips: [clip(1, {
+      virality_score: undefined, reasoning: undefined, relevance_score: undefined, hook_title: "Selected clip",
+    })] });
+    render(<SharedGenerationPage />);
+    expect(await screen.findByRole("heading", { name: "Selected clip" })).toBeVisible();
+    expect(screen.queryByText(/top virality score/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Top pick")).not.toBeInTheDocument();
+  });
+
   it("keeps highlights as before", async () => {
     serve({ clips: [clip(1, { virality_score: 50 }), clip(2, { virality_score: 80, hook_title: "Best" })] });
     render(<SharedGenerationPage />);

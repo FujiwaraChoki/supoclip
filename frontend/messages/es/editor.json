@@ -45,20 +45,20 @@
     "mod": "Ctrl/⌘"
   },
   "tabs": {
-    "captions": "Subtítulos",
+    "captions": "Palabras",
     "framing": "Encuadre",
     "broll": "B-roll",
     "audio": "Audio",
     "effects": "Efectos",
     "edits": "Ediciones",
-    "cut": "Cortar"
+    "style": "Estilo"
   },
   "inspector": {
     "tools": "Herramientas del editor"
   },
   "captions": {
     "styleTitle": "Estilo de subtítulos",
-    "styleDescription": "Elige un look y ajústalo abajo.",
+    "styleDescription": "Elige un estilo. Arrastra un subtítulo en la vista previa para mover solo ese grupo.",
     "show": "Mostrar subtítulos",
     "sampleLead": "Tu",
     "sampleAccent": "historia",
@@ -80,17 +80,13 @@
     "uppercase": "Mayúsculas",
     "wordsPerCaption": "Palabras por subtítulo",
     "saved": "Estilo de subtítulos guardado",
-    "saveFailed": "No se pudo guardar el estilo en este dispositivo",
     "saveStyle": "Guardar estilo",
-    "saveFirst": "Primero guarda un estilo",
-    "loadFailed": "No se pudo cargar el estilo guardado",
-    "loadStyle": "Cargar estilo",
     "hookTitle": "Título gancho",
     "hookDescription": "Arrastra los bordes del título en la línea de tiempo para ajustar cuándo aparece. Déjalo vacío para eliminarlo.",
     "hookPlaceholder": "Sin título gancho",
     "transcript": "Transcripción",
     "wordCount": "{count} palabras",
-    "transcriptDescription": "Corrige los subtítulos aquí. Usa Cortar para quitar voz y vídeo.",
+    "transcriptDescription": "Corrige las palabras sin cambiar el audio ni el vídeo.",
     "editScript": "Editar guion",
     "closeScript": "Listo",
     "scriptAria": "Texto de los subtítulos",
@@ -103,7 +99,14 @@
     "wordStart": "Inicio de la palabra {n}",
     "wordEnd": "Fin de la palabra {n}",
     "newWord": "Nueva",
-    "addWord": "Agregar palabra en el cursor"
+    "addWord": "Agregar palabra en el cursor",
+    "correct": "Corregir texto",
+    "cutVideo": "Cortar vídeo",
+    "scope": "Tamaño y posición",
+    "one": "Este grupo",
+    "all": "Todos los grupos",
+    "resetOne": "Restablecer este grupo",
+    "dragHint": "Los grupos que moviste conservan su posición. Pausa el vídeo en un subtítulo para ajustarlo por separado."
   },
   "framing": {
     "title": "Encuadre",
@@ -122,12 +125,13 @@
     "zoom": "Zoom",
     "horizontal": "Posición horizontal",
     "vertical": "Posición vertical",
-    "center": "Centrar sujeto",
+    "center": "Centrar imagen",
     "landscapeHint": "Este clip contiene detalles a lo ancho. La versión horizontal los mantiene legibles sin recortar contenido.",
     "useLandscape": "Usar versión horizontal",
     "autoLayout": "Composición generada",
     "segmentHint": "Arrastra el vídeo para reencuadrar el segmento {n}. La proporción se aplica al clip completo.",
-    "applyToAll": "Usar este encuadre en todos los segmentos"
+    "applyToAll": "Usar este encuadre en todos los segmentos",
+    "reset": "Restablecer encuadre"
   },
   "audioPanel": {
     "title": "Audio",
@@ -754,6 +758,45 @@
     "extend": "Ampliar el clip",
     "extraHint": "Añade material adyacente ya disponible en el editor.",
     "earlier": "Empezar {seconds} s antes",
-    "later": "Terminar {seconds} s después"
+    "later": "Terminar {seconds} s después",
+    "previousSentence": "Frase anterior",
+    "nextSentence": "Siguiente frase"
+  },
+  "versions": {
+    "title": "Historial de versiones",
+    "hint": "Recupera una versión guardada como borrador privado. Puedes deshacer este paso. Pulsa «Guardar vídeo» para actualizar las descargas y los enlaces compartidos.",
+    "restore": "Usar como borrador",
+    "restored": "Versión recuperada como borrador.",
+    "failed": "No se pudo cargar esta versión. Vuelve a abrir Studio.",
+    "retry": "Reintentar",
+    "current": "Vídeo guardado",
+    "revision": "Versión {number}",
+    "original": "Edición original",
+    "draft": "Borrador",
+    "saved": "Vídeo guardado",
+    "player": "MP4 guardado",
+    "actual": "Este es el MP4 que verán los demás.",
+    "back": "Volver al borrador",
+    "words": "{count, plural, one {# palabra por subtítulo} other {# palabras por subtítulo}}",
+    "noCaptions": "Sin subtítulos"
+  },
+  "library": {
+    "title": "Buscar y reemplazar",
+    "find": "Buscar",
+    "replacement": "Reemplazar por",
+    "replaceAll": "Reemplazar todo",
+    "hint": "Busca palabras o frases completas sin distinguir mayúsculas de minúsculas.",
+    "matches": "{count, plural, =0 {Sin cambios} one {Una coincidencia} other {# coincidencias}}",
+    "changed": "{count, plural, one {Se reemplazó una coincidencia} other {Se reemplazaron # coincidencias}}",
+    "remember": "Recordar",
+    "rememberHint": "La corrección se aplicará a los subtítulos de futuros vídeos. Usa «Reemplazar todo» para modificar este borrador.",
+    "remembered": "Corrección guardada para futuros vídeos.",
+    "corrections": "Correcciones guardadas ({count})",
+    "apply": "Aplicar todas ({count})",
+    "tooLong": "Hay demasiadas palabras. Prueba un texto más corto.",
+    "styles": "Mis estilos ({count})",
+    "styleHint": "Guarda el estilo y la posición generales. Los grupos que moviste conservan su propia posición.",
+    "name": "Nombre del estilo",
+    "device": "Usar el estilo de este dispositivo"
   }
 }

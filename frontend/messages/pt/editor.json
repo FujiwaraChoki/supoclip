@@ -45,20 +45,20 @@
     "mod": "Ctrl/⌘"
   },
   "tabs": {
-    "captions": "Legendas",
+    "captions": "Palavras",
     "framing": "Quadro",
     "broll": "B-roll",
     "audio": "Áudio",
     "effects": "Efeitos",
     "edits": "Edições",
-    "cut": "Cortar"
+    "style": "Estilo"
   },
   "inspector": {
     "tools": "Ferramentas do editor"
   },
   "captions": {
     "styleTitle": "Estilo das legendas",
-    "styleDescription": "Escolha um visual e ajuste abaixo.",
+    "styleDescription": "Escolha um estilo. Arraste uma legenda na prévia para mover apenas esse grupo.",
     "show": "Mostrar legendas",
     "sampleLead": "Sua",
     "sampleAccent": "história",
@@ -80,17 +80,13 @@
     "uppercase": "Maiúsculas",
     "wordsPerCaption": "Palavras por legenda",
     "saved": "Estilo das legendas salvo",
-    "saveFailed": "Não foi possível salvar o estilo neste dispositivo",
     "saveStyle": "Salvar estilo",
-    "saveFirst": "Salve um estilo primeiro",
-    "loadFailed": "Não foi possível carregar o estilo salvo",
-    "loadStyle": "Carregar estilo",
     "hookTitle": "Título de gancho",
     "hookDescription": "Arraste as bordas do título na linha do tempo para definir quando ele aparece. Deixe vazio para removê-lo.",
     "hookPlaceholder": "Sem título de gancho",
     "transcript": "Transcrição",
     "wordCount": "{count} palavras",
-    "transcriptDescription": "Corrija as legendas aqui. Use Cortar para remover fala e vídeo.",
+    "transcriptDescription": "Corrija as palavras sem alterar o áudio ou o vídeo.",
     "editScript": "Editar roteiro",
     "closeScript": "Pronto",
     "scriptAria": "Texto das legendas",
@@ -103,7 +99,14 @@
     "wordStart": "Início da palavra {n}",
     "wordEnd": "Fim da palavra {n}",
     "newWord": "Nova",
-    "addWord": "Adicionar palavra no cursor"
+    "addWord": "Adicionar palavra no cursor",
+    "correct": "Corrigir texto",
+    "cutVideo": "Cortar vídeo",
+    "scope": "Tamanho e posição",
+    "one": "Este grupo",
+    "all": "Todos os grupos",
+    "resetOne": "Redefinir este grupo",
+    "dragHint": "Os grupos que você moveu mantêm a posição. Pause em uma legenda para ajustá-la separadamente."
   },
   "framing": {
     "title": "Enquadramento",
@@ -122,12 +125,13 @@
     "zoom": "Zoom",
     "horizontal": "Posição horizontal",
     "vertical": "Posição vertical",
-    "center": "Centralizar assunto",
+    "center": "Centralizar imagem",
     "landscapeHint": "Este clipe contém detalhes em toda a largura. A versão horizontal mantém a leitura sem cortar conteúdo.",
     "useLandscape": "Usar versão horizontal",
     "autoLayout": "Layout gerado",
     "segmentHint": "Arraste o vídeo para reenquadrar o segmento {n}. A proporção vale para o clipe inteiro.",
-    "applyToAll": "Aplicar enquadramento a todos os segmentos"
+    "applyToAll": "Aplicar enquadramento a todos os segmentos",
+    "reset": "Redefinir recorte"
   },
   "audioPanel": {
     "title": "Áudio",
@@ -754,6 +758,45 @@
     "extend": "Estender clipe",
     "extraHint": "Adicione trechos próximos já disponíveis no editor.",
     "earlier": "Iniciar {seconds} s antes",
-    "later": "Terminar {seconds} s depois"
+    "later": "Terminar {seconds} s depois",
+    "previousSentence": "Frase anterior",
+    "nextSentence": "Próxima frase"
+  },
+  "versions": {
+    "title": "Histórico de versões",
+    "hint": "Restaure uma edição salva como rascunho privado. Você pode desfazer a ação. Selecione Salvar vídeo para atualizar os downloads e links compartilhados.",
+    "restore": "Usar como rascunho",
+    "restored": "Versão restaurada como rascunho.",
+    "failed": "Não foi possível carregar essa versão. Abra o Studio novamente.",
+    "retry": "Tentar de novo",
+    "current": "Vídeo salvo",
+    "revision": "Edição {number}",
+    "original": "Edição original",
+    "draft": "Rascunho",
+    "saved": "Vídeo salvo",
+    "player": "MP4 salvo",
+    "actual": "Este é o MP4 que as pessoas vão ver.",
+    "back": "Voltar ao rascunho",
+    "words": "{count, plural, one {# palavra por legenda} other {# palavras por legenda}}",
+    "noCaptions": "Sem legendas"
+  },
+  "library": {
+    "title": "Localizar e substituir",
+    "find": "Localizar",
+    "replacement": "Substituir por",
+    "replaceAll": "Substituir tudo",
+    "hint": "Busca palavras ou frases inteiras sem diferenciar maiúsculas e minúsculas.",
+    "matches": "{count, plural, =0 {Sem alterações} one {Uma ocorrência} other {# ocorrências}}",
+    "changed": "{count, plural, one {Uma ocorrência alterada} other {# ocorrências alteradas}}",
+    "remember": "Lembrar",
+    "rememberHint": "As grafias salvas valem para as legendas dos próximos vídeos. Use Substituir tudo para alterar este rascunho.",
+    "remembered": "Grafia salva para os próximos vídeos.",
+    "corrections": "Grafias salvas ({count})",
+    "apply": "Aplicar todas ({count})",
+    "tooLong": "Palavras demais. Tente um texto mais curto.",
+    "styles": "Meus estilos ({count})",
+    "styleHint": "Salve o estilo e a posição gerais. Os grupos movidos separadamente mantêm suas posições.",
+    "name": "Nome do estilo",
+    "device": "Usar estilo deste dispositivo"
   }
 }

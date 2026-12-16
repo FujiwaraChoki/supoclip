@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { Crop, Scissors, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { canSplitSegment, editDuration, mappedWords, timecode, type EditDocument } from "@/lib/editor/document";
+import { sentenceEdge } from "@/lib/source-moments";
 import { cn } from "@/lib/utils";
 import { Section } from "./studio-ui";
 
@@ -19,7 +20,7 @@ interface Props {
   cut: (range: { start: number; end: number }, mode: "keep" | "remove") => void;
   split: () => void;
   duration: number;
-  extend: (edge: "start" | "end") => void;
+  extend: (edge: "start" | "end", at?: number) => void;
 }
 
 export function CutPanel({ doc, index, time, editTime, jump, cut, split, duration, extend }: Props) {
@@ -36,6 +37,9 @@ export function CutPanel({ doc, index, time, editTime, jump, cut, split, duratio
   const total = editDuration(doc);
   const lead = doc.segments[0].start;
   const tail = duration - doc.segments.at(-1)!.end;
+  const ordered = [...doc.words].sort((a, b) => a.start - b.start);
+  const previous = sentenceEdge(ordered, "start", lead);
+  const next = sentenceEdge(ordered, "end", duration - tail);
   const start = words[first]?.start ?? 0;
   const end = Math.min(total, words[last]?.end ?? 0);
   const selected = end > start && !!words[first];
@@ -98,6 +102,18 @@ export function CutPanel({ doc, index, time, editTime, jump, cut, split, duratio
             {tail >= .01 && (
               <Button size="sm" className="flex-1" variant="outline" onClick={() => extend("end")}>
                 {t("cut.later", { seconds: Number(Math.min(1, tail).toFixed(2)) })}
+              </Button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {lead >= .01 && previous !== null && previous >= 0 && (
+              <Button size="sm" variant="outline" className="flex-1" onClick={() => extend("start", previous)}>
+                {t("cut.previousSentence")}
+              </Button>
+            )}
+            {tail >= .01 && next !== null && next <= duration && (
+              <Button size="sm" variant="outline" className="flex-1" onClick={() => extend("end", next)}>
+                {t("cut.nextSentence")}
               </Button>
             )}
           </div>

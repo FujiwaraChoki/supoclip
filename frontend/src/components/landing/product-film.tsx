@@ -4,9 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useLocale, useTranslations } from "next-intl";
 import { AnimatePresence, motion, useInView, useMotionValue, type MotionValue } from "motion/react";
 import {
-  ArrowLeft, ArrowUp, Bot, Captions, ChartColumn, CheckCircle2, ChevronDown, Clapperboard, Clock, Download,
+  ArrowLeft, ArrowUp, Bot, Captions, ChartColumn, CheckCircle2, ChevronDown, Clock, Download, Heart, ListVideo,
   ExternalLink, Film, Flame, Link2, Loader2, LogOut, MessageSquare, Paintbrush, Paperclip, Pause, Play, Plus, RefreshCw,
-  Scissors, Search, Send, Settings, Settings2, Share2, Sparkles, Star, Trash2, TrendingUp, Wand2, X,
+  Scissors, Search, Send, Settings, Share2, SkipForward, Sparkles, Star, Trash2, TrendingUp, Wand2, X,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -259,7 +259,6 @@ function CreateScene({ frame }: { frame: Frame }) {
 function FilmTile({ index, onTarget }: { index: number; onTarget?: boolean }) {
   const t = useTranslations("task");
   const clip = DEMO_CLIPS[index];
-  const scores = SCORES[index];
   return (
     <motion.article initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}>
       <div data-film={onTarget ? "tile" : undefined} className="rounded-xl">
@@ -270,8 +269,8 @@ function FilmTile({ index, onTarget }: { index: number; onTarget?: boolean }) {
               <Flame className="size-3" />{t("topPick")}
             </span>
           )}
-          <span className="absolute right-2 top-2 rounded-full bg-black/55 text-white backdrop-blur">
-            <ScoreRing score={scores.score} size={36} />
+          <span className="absolute right-2 top-2 flex size-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur">
+            <Heart className="size-4" />
           </span>
           <span className="absolute bottom-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white">{clip.duration}</span>
         </ClipCover>
@@ -324,9 +323,9 @@ function TaskScene({ frame }: { frame: Frame }) {
           <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><ExternalLink className="size-4" />{t("originalVideo")}</span>
           {frame.complete ? (
             <>
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Settings2 className="size-4" />{t("restyle")}</span>
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Search className="size-4" />{t("moment.title")}</span>
               <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Share2 className="size-4" />{t("copyShare")}</span>
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"><Clapperboard className="size-4" />{t("openEditor")}</span>
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"><ListVideo className="size-4" />{t("review.start")}</span>
             </>
           ) : (
             <span className="inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium shadow-xs">{t("cancel")}</span>
@@ -398,6 +397,11 @@ function FocusDialog() {
           <video src={clip.src} poster={clip.poster} autoPlay muted loop playsInline className="aspect-[9/16] h-[600px] rounded-lg object-cover" />
         </div>
         <div className="flex min-h-0 flex-col">
+          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 pr-12 text-sm font-medium">
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-primary-foreground"><Heart className="size-4" />{t("review.keep")}</span>
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3"><SkipForward className="size-4" />{t("review.skip")}</span>
+            <span className="inline-flex h-8 items-center gap-1.5 px-3"><Scissors className="size-4" />{t("edit")}</span>
+          </div>
           <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
             <span className="tabular-nums">{t("position", { current: 1, total: 2 })}</span>
             <X className="absolute right-4 top-4 size-4 opacity-70" />
@@ -432,7 +436,6 @@ function FocusDialog() {
           </div>
           <div className="mt-auto flex items-center gap-2 border-t bg-muted/30 px-5 py-3">
             <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"><Download className="size-4" />{t("download")}</span>
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Scissors className="size-4" />{t("openInEditor")}</span>
             <span data-film="publish" className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Send className="size-4" />{tSocial("publish")}</span>
             <span className="ml-auto inline-flex h-8 items-center gap-1.5 px-3 text-sm font-medium text-muted-foreground"><Trash2 className="size-4" />{t("delete")}</span>
           </div>

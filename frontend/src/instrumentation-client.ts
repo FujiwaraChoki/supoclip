@@ -1,6 +1,7 @@
 import posthog from "posthog-js";
 
 import { installDomTranslationGuard, reportSkippedDomOperations } from "@/lib/dom-translation-guard";
+import { limitEditorEvent } from "@/lib/editor/event-privacy";
 import { POSTHOG_KEY, isPostHogEnabled, posthogUiHost } from "@/lib/posthog-config";
 import { installTraceFetch } from "@/lib/trace-fetch";
 
@@ -22,6 +23,7 @@ if (isPostHogEnabled) {
     // custom events, exceptions and session replay's network timing stay on.
     autocapture: false,
     capture_performance: { web_vitals: false },
+    before_send: limitEditorEvent,
     session_recording: {
       maskAllInputs: true,
     },

@@ -26,10 +26,10 @@ interface SharedClip extends WorkflowClipFields {
   end_time: string;
   duration: number;
   text: string;
-  relevance_score: number;
-  reasoning: string;
+  relevance_score?: number;
+  reasoning?: string;
   clip_order: number;
-  virality_score: number;
+  virality_score?: number;
   hook_title: string | null;
   thumbnail_url?: string | null;
 }
@@ -148,6 +148,8 @@ export default function SharedGenerationPage() {
       ...clip,
       video_url: clipFileUrl(clip.id),
       thumbnail_url: clipThumbnailUrl(clip),
+      relevance_score: clip.relevance_score ?? 0,
+      virality_score: clip.virality_score ?? 0,
       hook_score: 0,
       engagement_score: 0,
       value_score: 0,
