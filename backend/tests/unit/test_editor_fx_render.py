@@ -441,7 +441,7 @@ def test_p1_failure_with_broll_retries_full_without_broll_then_safe_then_legacy(
     spy = ChainSpy(["p1: exit 1: bad b-roll", "p2: exit 1", "p3: exit 1"])
     monkeypatch.setattr(fx_chain, "run_fx_chain", spy)
     outcome = render_document(directory, "job", document, "tiktok", {document.broll[0].footage.key: footage})
-    assert outcome == {"level": "none", "applied_warp": []}
+    assert outcome == {"level": "none", "applied_warp": [], "broll_dropped": True}
     assert [c["mode"] for c in spy.calls] == ["full", "full", "safe"]
     first, second, safe = spy.calls
     assert first["broll_inputs"] and first["request"].broll_windows
@@ -488,7 +488,7 @@ def test_legacy_level_drops_unreadable_broll_instead_of_failing_the_export(tmp_p
     spy = ChainSpy(["p1: exit 1: bad b-roll"])
     monkeypatch.setattr(fx_chain, "run_fx_chain", spy)
     outcome = render_document(directory, "job", document, "tiktok", {document.broll[0].footage.key: footage})
-    assert outcome == {"level": "none", "applied_warp": []}
+    assert outcome == {"level": "none", "applied_warp": [], "broll_dropped": True}
     assert [c["mode"] for c in spy.calls] == ["safe"]
     frames = rgb_frames(directory / "export-job.mp4")
     assert len(frames) == pytest.approx(2 * FPS, abs=1)
