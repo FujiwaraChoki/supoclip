@@ -96,4 +96,75 @@ describe("authenticated cancellation", () => {
     });
     expect(syncSubscriptionUpdate).toHaveBeenCalledWith(result);
   });
+  it.each([
+    ["string", "sched_managed"],
+    ["object", { id: "sched_managed" }],
+  ] as const)("releases a %s subscription schedule before cancelling", async (_kind, schedule) => {
+    vi.mocked(billingAccountRoute).mockImplementation(
+      async (_id, _action, callback) => callback(),
+    );
+    vi.mocked(getPrismaClient).mockReturnValue({
+      user: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          subscription_provider: "stripe", stripe_customer_id: "owner",
+          stripe_subscription_id: "sub_owned",
+        })),
+      },
+    } as never);
+    const calls: string[] = [];
+    const result = { id: "sub_owned", status: "active", cancel_at_period_end: true };
+    const release = vi.fn(async () => { calls.push("release"); return {}; });
+    const update = vi.fn(async () => { calls.push("update"); return result; });
+    vi.mocked(getServerStripeClient).mockReturnValue({
+      subscriptions: {
+        retrieve: vi.fn(async () => ({
+          id: "sub_owned", status: "active", customer: "owner",
+          cancel_at_period_end: false, cancel_at: null, schedule,
+        })),
+        update,
+      },
+      subscriptionSchedules: { release, retrieve: vi.fn() },
+    } as never);
+    expect((await POST(request())).status).toBe(200);
+    expect(release).toHaveBeenCalledWith("sched_managed");
+    expect(calls).toEqual(["release", "update"]);
+    expect(syncSubscriptionUpdate).toHaveBeenCalledWith(result);
+  });
+  it.each([
+    ["released", 200],
+    ["active", 500],
+  ] as const)("handles a release failure when the schedule is %s", async (status, code) => {
+    vi.mocked(billingAccountRoute).mockImplementation(
+      async (_id, _action, callback) => callback(),
+    );
+    vi.mocked(getPrismaClient).mockReturnValue({
+      user: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          subscription_provider: "stripe", stripe_customer_id: "owner",
+          stripe_subscription_id: "sub_owned",
+        })),
+      },
+    } as never);
+    const update = vi.fn(async () => ({ id: "sub_owned", status: "active" }));
+    vi.mocked(getServerStripeClient).mockReturnValue({
+      subscriptions: {
+        retrieve: vi.fn(async () => ({
+          id: "sub_owned", status: "active", customer: "owner",
+          cancel_at_period_end: false, cancel_at: null, schedule: "sched_managed",
+        })),
+        update,
+      },
+      subscriptionSchedules: {
+        release: vi.fn(async () => { throw new Error("schedule is not active"); }),
+        retrieve: vi.fn(async () => ({ id: "sched_managed", status })),
+      },
+    } as never);
+    if (code === 200) {
+      expect((await POST(request())).status).toBe(200);
+      expect(update).toHaveBeenCalled();
+    } else {
+      await expect(POST(request())).rejects.toThrow("schedule is not active");
+      expect(update).not.toHaveBeenCalled();
+    }
+  });
 });

@@ -6,6 +6,7 @@ import { monetizationEnabled } from "@/lib/monetization";
 import { getPrismaClient } from "@/server/prisma";
 import { getServerStripeClient } from "@/server/stripe";
 import { syncSubscriptionUpdate } from "@/server/stripe-subscription-sync";
+import { releaseSubscriptionSchedule } from "@/server/stripe-subscription-schedule";
 
 // Undo a scheduled cancellation so the subscription renews as normal.
 export async function POST() {
@@ -46,6 +47,9 @@ export async function POST() {
         );
       }
 
+      if (subscription.cancel_at_period_end || subscription.cancel_at) {
+        await releaseSubscriptionSchedule(stripe, subscription);
+      }
       if (subscription.cancel_at_period_end) {
         subscription = await stripe.subscriptions.update(subscription.id, {
           cancel_at_period_end: false,

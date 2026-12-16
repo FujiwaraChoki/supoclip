@@ -90,6 +90,56 @@ describe("/api/billing/resume", () => {
     expect(update).toHaveBeenCalledWith("sub_123", { cancel_at: "" });
   });
 
+  it("releases a subscription schedule before clearing the cancellation", async () => {
+    mockUser({ stripe_subscription_id: "sub_123", subscription_provider: "stripe" });
+    const calls: string[] = [];
+    const resumed = { id: "sub_123", status: "active", cancel_at_period_end: false };
+    const release = vi.fn(async () => { calls.push("release"); return {}; });
+    const update = vi.fn(async () => { calls.push("update"); return resumed; });
+    vi.mocked(getServerStripeClient).mockReturnValue({
+      subscriptions: {
+        retrieve: vi.fn().mockResolvedValue({
+          id: "sub_123",
+          status: "active",
+          cancel_at_period_end: true,
+          schedule: { id: "sched_managed" },
+        }),
+        update,
+      },
+      subscriptionSchedules: { release, retrieve: vi.fn() },
+    } as never);
+
+    const response = await POST();
+
+    expect(response.status).toBe(200);
+    expect(release).toHaveBeenCalledWith("sched_managed");
+    expect(calls).toEqual(["release", "update"]);
+    expect(syncSubscriptionUpdate).toHaveBeenCalledWith(resumed);
+  });
+
+  it("leaves a schedule alone when nothing is cancelled", async () => {
+    mockUser({ stripe_subscription_id: "sub_123", subscription_provider: "stripe" });
+    const release = vi.fn();
+    const update = vi.fn();
+    vi.mocked(getServerStripeClient).mockReturnValue({
+      subscriptions: {
+        retrieve: vi.fn().mockResolvedValue({
+          id: "sub_123",
+          status: "active",
+          cancel_at_period_end: false,
+          cancel_at: null,
+          schedule: "sched_managed",
+        }),
+        update,
+      },
+      subscriptionSchedules: { release, retrieve: vi.fn() },
+    } as never);
+
+    expect((await POST()).status).toBe(200);
+    expect(release).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("refuses subscriptions that have already ended", async () => {
     mockUser({ stripe_subscription_id: "sub_123", subscription_provider: "stripe" });
     const update = vi.fn();

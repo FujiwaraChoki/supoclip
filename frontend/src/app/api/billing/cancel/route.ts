@@ -7,6 +7,7 @@ import { billingAccountRoute } from "@/server/stripe-account-routing";
 import { getPrismaClient } from "@/server/prisma";
 import { getServerStripeClient } from "@/server/stripe";
 import { syncSubscriptionUpdate } from "@/server/stripe-subscription-sync";
+import { releaseSubscriptionSchedule } from "@/server/stripe-subscription-schedule";
 
 /** Explicit cancellation remains available while a staged import holds plan changes. */
 export async function POST(request: Request): Promise<Response> {
@@ -38,9 +39,11 @@ export async function POST(request: Request): Promise<Response> {
       return NextResponse.json({ error: "Subscription unavailable" }, { status: 409 });
     if (current.status !== "canceled") {
       // A retry after a local sync failure must preserve the original feedback.
-      const updated = current.cancel_at_period_end || current.cancel_at
-        ? current
-        : await stripe.subscriptions.update(current.id, cancellationUpdate(reason));
+      let updated = current;
+      if (!current.cancel_at_period_end && !current.cancel_at) {
+        await releaseSubscriptionSchedule(stripe, current);
+        updated = await stripe.subscriptions.update(current.id, cancellationUpdate(reason));
+      }
       await syncSubscriptionUpdate(updated);
     }
     return NextResponse.json({ ok: true });
