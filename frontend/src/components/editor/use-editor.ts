@@ -357,12 +357,16 @@ export function useEditor(endpoint: string, journey?: EditorJourney) {
       await save();
       if (!mounted.current || !assetRef.current || revision.current === appliedRevision) return;
       lastEdit.current.group = "";
+      const submitted = revision.current;
       const job = await editorRequest<VideoSave>(`${endpoint}/save`, "POST", {
         basis: assetRef.current.basis, revision: revision.current,
       });
       if (!mounted.current) return;
       setVideoSave(job);
-      if (job.status === "completed") setAppliedRevision(job.saveRevision);
+      if (job.status === "completed") {
+        setAppliedRevision(job.saveRevision);
+        if (revision.current === submitted) setMatchesRevision(job.saveRevision);
+      }
     } catch (error) {
       if (mounted.current) {
         const code = error instanceof ApiRequestError ? error.code : null;
@@ -386,6 +390,7 @@ export function useEditor(endpoint: string, journey?: EditorJourney) {
         setVideoSave(job);
         if (job.status === "completed") {
           setAppliedRevision(job.saveRevision);
+          if (job.matchingDraftRevision === revision.current) setMatchesRevision(job.saveRevision);
           return;
         }
         if (job.status === "failed" || job.status === "cancelled") {

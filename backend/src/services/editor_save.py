@@ -123,7 +123,8 @@ def write_metadata(path: Path, document: EditDocument, timeline: dict, clip: dic
     ranges, offsets = saved_timeline(document, timeline)
     save_clip_source_ranges(path, ranges, offsets)
     save_clip_caption_settings(path, {
-        "font_size": document.captions.size,
+        "font_size": round(document.captions.size * 560 / 1080),
+        "studio_size": document.captions.size,
         "position_y": document.captions.y,
         "position_is_center": True,
         "highlight_words": [w.text for w in document.words if w.highlight],

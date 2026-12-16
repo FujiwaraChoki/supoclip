@@ -456,6 +456,33 @@ it("resumes a background save without marking a later draft as applied", async (
   expect(result.current.videoChanged).toBe(false);
 });
 
+it.each([true, false])("recognizes an undo during rendering (matched on poll: %s)", async (matchedOnPoll) => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  const job = { id: "render", status: "rendering", progress: 40, saveRevision: 1 };
+  let revision = 1;
+  let complete!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { complete = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith("/exports/render")) return pending;
+    if (init.method === "PATCH") return Response.json({ revision: ++revision });
+    if (init.method === "POST") return Response.json({ ...job, status: "completed", progress: 100 });
+    return Response.json({
+      status: "ready", basis: "clip.mp4", draft: { revision, document: draft }, videoSave: job, original: draft,
+    });
+  }));
+  const { result } = renderHook(() => useEditor("/test/editor"));
+  await waitFor(() => expect(result.current.videoProgress).toBe(40));
+  act(() => result.current.update(d => ({ ...d, volume: 0.3 })));
+  await act(async () => result.current.save());
+  act(() => result.current.undo());
+  await act(async () => result.current.save());
+  expect(revision).toBe(3);
+  complete(Response.json({ ...job, status: "completed", matchingDraftRevision: matchedOnPoll ? 3 : undefined }));
+  await waitFor(() => expect(result.current.appliedRevision).toBe(1));
+  if (!matchedOnPoll) await act(async () => result.current.saveVideo());
+  expect(result.current.videoChanged).toBe(false);
+});
+
 it("uses the confirmed server document on reopen and retains undo without autosaving a phantom edit", async () => {
   const stored = { ...draft, segments: [{ ...draft.segments[0], crop: { x: 0.3, y: 0.4, zoom: 1, fit: "cover" } }] };
   const server = { ...draft, segments: [{ ...draft.segments[0], crop: { fit: "cover" as const, zoom: 1, x: 0.3, y: 0.4 } }] };

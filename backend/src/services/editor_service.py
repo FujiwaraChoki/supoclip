@@ -210,7 +210,7 @@ def initial_caption_style(
         "enabled": enabled,
         "font": font,
         # The editor sizes text in 1080-wide units.
-        "size": max(20, min(132, round(font_px * 1080 / width))),
+        "size": max(20, min(132, caption_settings.get("studio_size") or round(font_px * 1080 / width))),
         "color": color if re.fullmatch(r"#[0-9a-fA-F]{6}", color or "") else "#FFFFFF",
         "accent": accent if re.fullmatch(r"#[0-9a-fA-F]{6}", accent) else "#FACC15",
         "y": max(0.1, min(0.9, center_px / height)),
@@ -1401,6 +1401,7 @@ async def apply_rendered_export_to_clip(
             clip_id,
             new_filename,
             applied_revision=applied_revision,
+            applied_document=document.model_dump(),
             previous_basis=filename,
             source_ranges=[[round(a, 6), round(b, 6)] for a, b in old_ranges] if old_ranges else None,
             source_offsets=[round(float(v), 6) for v in old_offsets] if old_offsets else None,
@@ -1584,6 +1585,13 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                 )
             if document_needs_fx(document):
                 fx_level, applied_warp = fx_render_outcome(outcome)
+                if save_video:
+                    from ..edit_fx.env import fx_runtime
+                    if (outcome or {}).get("broll_dropped"):
+                        raise ValueError("The renderer could not include all cutaways")
+                    required = {"deno": "full", "off": "safe", "legacy": "none"}[fx_runtime()]
+                    if fx_level != required:
+                        raise ValueError("The renderer could not include all effects")
                 job_result["fx_outcome"] = {"level": fx_level, "applied_warp": applied_warp}
             await cap_export_for_plan(task_id, output)
             if save_video:
@@ -1950,35 +1958,31 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
         all_caption_transforms = {}
         cursor = 0.0
         first_doc = EditDocument.model_validate(entries[0]["document"])
-        first_dir = editor_dir(get_config().temp_dir, task_id, entries[0]["id"], entries[0]["filename"])
+        from ..clip_editor import _ffprobe_size
+        from ..editor_document import _geometry, output_size
 
-        def _entry_has_layout(entry: dict) -> bool:
-            entry_doc = EditDocument.model_validate(entry["document"])
-            entry_dir = editor_dir(get_config().temp_dir, task_id, entry["id"], entry["filename"])
-            return (
-                bool((entry.get("state") or {}).get("hasLayout"))
-                and entry_doc.framing.fit == "auto"
-                and entry_doc.framing.aspect == "vertical"
-                and (entry_dir / "layout.mp4").exists()
-            )
+        width, height = output_size(first_doc, entries[0]["state"]["width"], entries[0]["state"]["height"])
+        sources: dict[Path, int] = {}
+        dimensions = {}
 
-        # Only use layout.mp4 when every combined clip has one; mixing a 9:16 layout with a
-        # 16:9 clean source would letterbox the landscape entry and drop its crop.
-        all_use_layout = all(_entry_has_layout(entry) for entry in entries)
-        if all_use_layout:
-            from ..clip_editor import _ffprobe_size
-            width, height = await run_in_thread(_ffprobe_size, first_dir / "layout.mp4")
-        else:
-            width, height = entries[0]["state"]["width"], entries[0]["state"]["height"]
-        scale = min(1, 1920 / max(width, height))
-        width, height = int(width * scale) // 2 * 2, int(height * scale) // 2 * 2
+        async def picture_input(path: Path) -> int:
+            if path not in sources:
+                sources[path] = len(sources)
+                commands.extend(["-i", str(path)])
+                dimensions[path] = await run_in_thread(_ffprobe_size, path)
+            return sources[path]
+
         combined_words_per_line = first_doc.captions.wordsPerLine
         for i, entry in enumerate(entries):
             source_dir = editor_dir(
                 get_config().temp_dir, task_id, entry["id"], entry["filename"]
             )
             document = EditDocument.model_validate(entry["document"])
-            commands += ["-i", str(source_dir / ("layout.mp4" if all_use_layout else "clean.mp4"))]
+            clean = source_dir / "clean.mp4"
+            layout = source_dir / "layout.mp4"
+            has_layout = entry["state"].get("hasLayout") and document.framing.aspect == "vertical" and layout.exists()
+            audio_index = await picture_input(clean) if entry["state"]["hasAudio"] else None
+            frame_width, frame_height = output_size(document, entry["state"]["width"], entry["state"]["height"])
             # Each draft's B-roll stays editable in the combined clip.
             all_broll += rebased_broll(document, cursor)
             # And its interview caption rows, where they place its captions.
@@ -2006,12 +2010,19 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
             all_words += entry_words
             for j, segment in enumerate(document.segments):
                 key = f"{i}_{j}"
+                framing = segment.crop or document.framing
+                picture = layout if has_layout and framing.fit == "auto" else clean
+                index = await picture_input(picture)
+                geometry = _geometry(framing, *dimensions[picture], frame_width, frame_height)
+                if (frame_width, frame_height) != (width, height):
+                    geometry += (f",scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                                 f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
                 filters.append(
-                    f"[{i}:v]trim=start={segment.start}:end={segment.end},setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30[v{key}]"
+                    f"[{index}:v]trim=start={segment.start}:end={segment.end},setpts=PTS-STARTPTS,{geometry},fps=30[v{key}]"
                 )
                 if entry["state"]["hasAudio"]:
                     filters.append(
-                        f"[{i}:a]atrim=start={segment.start}:end={segment.end},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[a{key}]"
+                        f"[{audio_index}:a]atrim=start={segment.start}:end={segment.end},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[a{key}]"
                     )
                 else:
                     filters.append(
@@ -2031,11 +2042,8 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
         filters.append("".join(joins) + f"concat=n={len(joins)}:v=1:a=1[v][a]")
         all_words = all_words[:5000]
         all_broll = all_broll[:60]
-        combined_framing = dict(entries[0]["document"].get("framing") or {})
-        # Combined clips have no separate layout.mp4; using "cover" prevents
-        # unintended letterboxing when the first draft had fit="auto".
-        if combined_framing.get("fit") == "auto":
-            combined_framing["fit"] = "cover"
+        # Per-shot framing is already baked into the combined editing copy.
+        combined_framing = {"aspect": first_doc.framing.aspect, "fit": "cover"}
         initial = {
             **entries[0]["document"],
             "framing": combined_framing,
@@ -2124,7 +2132,10 @@ async def combine_editor(ctx, task_id: str, clip_id: str, filename: str, job_id:
                 ])
                 if fx_sidecar is not None:
                     save_clip_edit_fx(clip_path, **fx_sidecar)
+                from ..editor_state import document_hash
                 metadata = await run_in_thread(make_assets, work)
+                metadata["expectedDuration"] = cursor
+                metadata["appliedHash"] = metadata["draftHash"] = document_hash(document.model_dump())
                 # Finish durable export delivery before committing the new clip.
                 # Cleanup may reclaim clip_path immediately after that commit.
                 shutil.copy2(work / f"export-{job_id}.mp4", directory / f"export-{job_id}.mp4")
