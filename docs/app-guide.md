@@ -119,7 +119,9 @@ in the source, including moments you created later.
 Choose **Find a moment** in results. Search the transcript for a phrase and
 step through matches. Select a match, drag across words or tap the first and
 last word. Use **Add sentence before** or **Add sentence after** to include
-context. For exact boundaries, type seconds or a time like `1:23.450`.
+context. For exact boundaries, type seconds or a time like `1:23.450`. If you
+processed only a selected part, use the timestamps from the original video.
+The clip and any extra footage for trimming stay within that part.
 
 Choose **Create clip** to add a new 1–180 second clip. You can return to results
 while it renders. Reopening the project shows the current progress. **Edit

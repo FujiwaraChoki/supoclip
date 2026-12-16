@@ -21,6 +21,7 @@ from ..media.upload_ingest import local_upload_path, read_upload_reference
 from ..media_storage import MediaStorage, STORAGE_ERRORS, is_s3, owner_key
 from ..repositories.task_checkpoint_repository import TaskCheckpointRepository
 from ..repositories.upload_repository import get_stored_upload
+from ..source_range import SourceRange, media_duration, original_transcript
 from ..utils.async_helpers import run_in_thread
 from ..youtube_utils import get_youtube_video_id
 
@@ -80,6 +81,11 @@ class Source:
     transcript: str
     pieces: list[Footage]
     prepared: list[Footage]
+    part: SourceRange | None = None
+
+    @property
+    def limits(self) -> tuple[float, float]:
+        return (self.part.start, self.part.end) if self.part else (0, self.duration)
 
     def available(self) -> list[list[float]]:
         # Prepared edits may use different frame rates and resolutions. Do
@@ -87,9 +93,10 @@ class Source:
         spans = _ranges(self.pieces)
         spans.extend([item.start, item.end] for item in self.prepared)
         # Round inward to the precision accepted by the time inputs.
+        first, last = self.limits
         intervals = [
-            (math.ceil(round(max(0, start) * 1000, 6)),
-             math.floor(round(min(end, self.duration) * 1000, 6)))
+            (math.ceil(round(max(first, start) * 1000, 6)),
+             math.floor(round(min(end, last) * 1000, 6)))
             for start, end in spans
         ]
         # List each usable passage once regardless of session order. Keep
@@ -110,7 +117,7 @@ class Source:
 
     def cut(self, storage: MediaStorage, start: float, end: float, output: Path) -> tuple[float, float]:
         """Get only objects needed for the selection. Extra handles are optional."""
-        self.window(start, end)
+        earliest, latest = self.window(start, end)
         # The raw file and each prepared timeline can have different clocks.
         # Prefer one small object. Never fetch another one just for trim room.
         choices = sorted(
@@ -121,7 +128,7 @@ class Source:
         for item in choices:
             try:
                 source = item.local_path(storage)
-                left, right = max(item.start, start - 5), min(item.end, self.duration, end + 5)
+                left, right = max(item.start, earliest), min(item.end, latest)
                 offset = item.offset - item.start
                 if source.is_file() and render_source_ranges_ffmpeg(
                     source, [(left + offset, right + offset)], output,
@@ -138,6 +145,9 @@ class Source:
         """Cover the requested interval without gaps, even if the manifest is stale."""
         if missing is None:
             missing = set()
+        first, last = self.limits
+        if not first <= start < end <= last:
+            raise MissingFootage()
         cursor, slices = start, []
         while cursor < end:
             options = [
@@ -155,8 +165,8 @@ class Source:
             except STORAGE_ERRORS:
                 missing.add(item.reference)
                 continue
-            left = max(item.start, start - 5) if not slices else cursor
-            stop = min(item.end, self.duration, end + 5)
+            left = max(item.start, first, start - 5) if not slices else cursor
+            stop = min(item.end, last, end + 5)
             if stop <= cursor:
                 raise MissingFootage()
             piece = youtube_source.CachedPiece(item.start, item.end, path)
@@ -249,7 +259,7 @@ def _read_timings(storage, refs: list[str]) -> dict:
     return {}
 
 
-def _lookup(task, storage, reference, data, fallback, rows):
+def _lookup(task, storage, reference, data, fallback, rows, part: SourceRange | None = None):
     url = task.get("source_url") or ""
     duration = float(task.get("source_duration_seconds") or 0)
     pieces, sidecars = [], []
@@ -296,17 +306,32 @@ def _lookup(task, storage, reference, data, fallback, rows):
                     pieces.append(Footage(a, b, cached(entry["file"])))
             except (TypeError, KeyError, ValueError):
                 continue
-    if not data.get("words") and sidecars:
-        data = _read_timings(storage, sidecars) or data
+    # Checkpoints for a selected part use local time. A shared sidecar
+    # already uses the original clock and may cover an entirely different part.
+    if part and data.get("words"):
+        data = original_transcript(data, part)
+    elif not data.get("words") and not data.get("transcription_profile") and sidecars:
+        shared = _read_timings(storage, sidecars)
+        if shared:
+            data = {**data, "words": shared["words"]}
     words = timed_words(data)
+    if part:
+        words = [word for word in words if part.start <= word["start"] < word["end"] <= part.end]
     if not duration:
         duration = max([0, *(item.end for item in pieces + prepared), *(word["end"] for word in words)])
-    return Source(duration, words, "" if words else str(data.get("text") or fallback), pieces, prepared)
+    return Source(duration, words, "" if words else str(data.get("text") or fallback), pieces, prepared, part)
 
 
 async def source_for(db, task: dict, storage: MediaStorage) -> Source:
     """Close the request connection before reading any storage objects."""
-    data, fallback = await TaskCheckpointRepository.transcript(db, task["id"])
+    data, fallback, raw_part = await TaskCheckpointRepository.transcript(db, task["id"])
+    metadata = {"source_range": raw_part}
+    part = SourceRange.from_metadata(metadata)
+    if part:
+        # The task's billed duration can be shorter than its first timestamp.
+        # The end of a live capture can also exceed its initial duration estimate.
+        duration = max(part.end, media_duration(task, metadata) or 0)
+        task = {**task, "source_duration_seconds": duration}
     upload = await get_stored_upload(db, task.get("source_url"))
     if upload and upload.user_id != task["user_id"]:
         raise MissingFootage()
@@ -319,4 +344,4 @@ async def source_for(db, task: dict, storage: MediaStorage) -> Source:
           AND s.asset ? 'sourceTimeline'
     """), {"task": task["id"]})).all()
     await db.close()
-    return await run_in_thread(_lookup, task, storage, upload and upload.storage_reference, data, fallback, rows)
+    return await run_in_thread(_lookup, task, storage, upload and upload.storage_reference, data, fallback, rows, part)

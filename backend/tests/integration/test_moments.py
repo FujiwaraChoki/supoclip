@@ -11,6 +11,7 @@ from src.config import get_config
 from src.media.timeline import parse_timestamp_to_seconds, source_timestamp
 from src.repositories.clip_repository import ClipRepository
 from src.repositories.task_checkpoint_repository import TaskCheckpointRepository
+from src.repositories.task_repository import TaskRepository
 from src.services.moment_service import render_moment
 from src.services.moment_source import Footage, MissingFootage, Source
 from tests.fixtures.factories import create_source, create_task, create_user
@@ -61,6 +62,40 @@ async def moment_task(client, db_session, tmp_path, monkeypatch):
 
     yield create, queue
     denied.assert_not_called()
+
+
+async def test_selected_part_uses_original_times_and_limits_handles_to_the_part(
+    moment_task, tmp_path, client, auth_headers, db_session,
+):
+    create, _ = moment_task
+    video_id = "abcdefghijk"
+    task = await create("youtube", f"https://www.youtube.com/watch?v={video_id}", 5)
+    await TaskRepository.save_source_metadata(db_session, task, {
+        "source_range": {"start_seconds": 3600, "end_seconds": 3605, "source_duration_seconds": 7200},
+    })
+    directory = youtube_source.cache_dir_for(video_id)
+    make_video(directory / "part.mp4")
+    youtube_source._save_manifest(directory, {
+        **youtube_source._empty_manifest(video_id),
+        "ranges": [{"start": 3599, "end": 3607, "file": "part.mp4"}],
+    })
+    base = f"/tasks/{task}/moments"
+    catalog = (await client.get(base, headers=auth_headers)).json()
+    assert catalog["duration"] == 7200
+    assert catalog["available"] == [[3600, 3605]]
+    assert catalog["words"][3] == {"text": "Another", "start": 3603, "end": 3603.75}
+    assert catalog["words"][-1]["text"] == "one."
+    body = {"start": 3603, "end": 3604.75, "request_id": "selected-part"}
+    assert (await client.post(base, headers=auth_headers, json={**body, "end": 3606})).status_code == 409
+    job = (await client.post(base, headers=auth_headers, json=body)).json()
+    await render_moment({}, job["id"])
+    done = (await client.get(base + "/" + job["id"], headers=auth_headers)).json()
+    assert done["status"] == "completed", done
+    clip, = await ClipRepository.get_clips_by_task(db_session, task)
+    assert (clip["text"], clip["start_time"], clip["end_time"]) == ("Another one.", "60:03", "60:04.75")
+    state = (await client.get(f"/tasks/{task}/clips/{clip['id']}/editor", headers=auth_headers)).json()
+    assert state["trimRoom"]["before"] == 3
+    assert state["trimRoom"]["after"] == pytest.approx(.25, abs=.08)
 
 
 async def test_creates_one_editable_clip_from_original_times(moment_task, tmp_path, client, auth_headers, db_session, monkeypatch):

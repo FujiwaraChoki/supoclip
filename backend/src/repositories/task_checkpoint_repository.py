@@ -33,15 +33,17 @@ def checkpoint_input_key(url: str, source_type: str, processing_mode: str,
 
 class TaskCheckpointRepository:
     @staticmethod
-    async def transcript(db: AsyncSession, task_id: str) -> tuple[dict, str]:
-        """Use this completed task's original clock even after provider settings change."""
+    async def transcript(db: AsyncSession, task_id: str) -> tuple[dict, str, dict | None]:
+        """Keep the selected part even when the task has no transcript checkpoint."""
         row = (await db.execute(text("""
-            SELECT payload->'transcript_data' AS timings, payload->>'transcript' AS transcript
-            FROM task_processing_checkpoints WHERE task_id = :task
+            SELECT c.payload->'transcript_data' AS timings, c.payload->>'transcript' AS transcript,
+                   t.source_metadata->'source_range' AS part
+            FROM tasks t LEFT JOIN task_processing_checkpoints c ON c.task_id = t.id
+            WHERE t.id = :task
         """), {"task": task_id})).first()
         if row is None:
-            return {}, ""
-        return row.timings if isinstance(row.timings, dict) else {}, row.transcript or ""
+            return {}, "", None
+        return row.timings if isinstance(row.timings, dict) else {}, row.transcript or "", row.part
 
     @staticmethod
     async def get(db: AsyncSession, task_id: str, input_key: str) -> dict[str, Any]:
