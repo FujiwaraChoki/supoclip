@@ -6,10 +6,10 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-16
 
-- **Improved:** Save video in Studio updates the clip in your results, downloads and existing share links. Drafts autosave separately. Resume a draft from results, restore the original edit or use More to export a copy. ([editor guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/editor.md#save-your-video))
-- **Improved:** Single-clip results put Edit and Download next to the title. Previews show the full frame, including square and landscape edits. ([app guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/app-guide.md))
-- **New:** Cut out a spoken phrase by selecting its words, extend either end when nearby footage is available and drag the picture to reframe individual shots. ([editor guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/editor.md#editing))
-- **Fixed:** Captions and B-roll follow the edited timeline. The preview uses the same font measurements as the saved MP4. ([editor guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/editor.md#editing))
+- **Improved:** Save video in Studio updates the clip in your results, downloads and existing share links. Drafts autosave separately. Resume a draft from results, restore the original edit or use More to export a copy. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))
+- **Improved:** Single-clip results put Edit and Download next to the title. Previews show the full frame, including square and landscape edits. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))
+- **New:** Cut out a spoken phrase by selecting its words, extend either end when nearby footage is available and drag the picture to reframe individual shots. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))
+- **Fixed:** Captions and B-roll follow the edited timeline. The preview uses the same font measurements as the saved MP4. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))
 
 ## 2026-12-15
 
