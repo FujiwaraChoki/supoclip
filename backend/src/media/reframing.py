@@ -2588,6 +2588,22 @@ def _speaker_pan_chain(plan: dict) -> str:
     return f"{crop},{VERTICAL_SCALE_CHAIN}"
 
 
+def _tonemap_source_reads(graph: str, tonemap: str) -> str:
+    """Tone-map the source once, ahead of every ``[0:v]`` read of a filter_complex graph.
+
+    Stacks and overlays drop the colour tags, so a tone map after composition
+    cannot tell zscale what the input was (code 3074: no path between colorspaces).
+    """
+    reads = graph.count("[0:v]")
+    if not reads:
+        return graph
+    if reads == 1:
+        return f"[0:v]{tonemap}[sdr_src];" + graph.replace("[0:v]", "[sdr_src]")
+    labels = iter(f"[sdr_src{i}]" for i in range(reads))
+    split = "".join(f"[sdr_src{i}]" for i in range(reads))
+    return f"[0:v]{tonemap},split={reads}{split};" + re.sub(r"\[0:v\]", lambda _m: next(labels), graph)
+
+
 def render_reframed_clip_ffmpeg(
     input_path: Path,
     output_path: Path,
@@ -2628,6 +2644,13 @@ def render_reframed_clip_ffmpeg(
         "zscale=t=linear:npl=100,format=gbrpf32le,"
         "zscale=p=bt709,tonemap=tonemap=hable:desat=0,"
         "zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+        if is_hdr
+        else None
+    )
+    # Stacks and overlays leave frames untagged, and ffmpeg 7+ writes the
+    # frames' tags over -color_trc/-color_primaries: tag the composed picture.
+    hdr_sdr_tags = (
+        "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
         if is_hdr
         else None
     )
@@ -2766,6 +2789,9 @@ def render_reframed_clip_ffmpeg(
             return run_ffmpeg_command(command, timeout=1800).returncode == 0, out_w, out_h
 
     def composited(head: str, head_label: str, out_w: int, out_h: int, tail: str = "", **encode) -> bool:
+        if hdr_tonemap:
+            # Before the head: B-roll and effects are composed in SDR.
+            head = _tonemap_source_reads(head, hdr_tonemap)
         if fx_request is not None:
             # P3 burns the ASS above the effects, so the head carries no subtitles
             # (otherwise the hook title would also be burned under P2's zoom).
@@ -2777,7 +2803,7 @@ def render_reframed_clip_ffmpeg(
             )
         graph, label = broll_overlay_graph(head_label, overlays, out_w, out_h)
         cap_scale = short_side_scale_filter(out_w, out_h, max_short_side)
-        post = ",".join(part for part in (hdr_tonemap, subs, tail, cap_scale) if part)
+        post = ",".join(part for part in (subs, tail, cap_scale, hdr_sdr_tags) if part)
         if post:
             graph = f"{graph};{label}{post}[v]"
             label = "[v]"
@@ -2898,12 +2924,16 @@ def render_reframed_clip_ffmpeg(
         )
         if overlays or fx_request is not None:
             return composited(f"{stacked}[base]", "[base]", 1080, 1920), 1080, 1920
-        video_filter = f"{stacked}{vstack_tail}{_cap_suffix(1080, 1920)}[v]"
+        hdr_tail = f",{hdr_sdr_tags}" if hdr_sdr_tags else ""
+        video_filter = f"{stacked}{vstack_tail}{_cap_suffix(1080, 1920)}{hdr_tail}[v]"
+        if hdr_tonemap:
+            video_filter = _tonemap_source_reads(video_filter, hdr_tonemap)
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
             "-filter_complex", video_filter,
             "-map", "[v]", "-map", "0:a?",
             *build_final_video_encode_args(),
+            *hdr_color_args,
             *audio_args,
             "-movflags", "+faststart",
             str(output_path),
@@ -2915,6 +2945,8 @@ def render_reframed_clip_ffmpeg(
         encode = {} if fx_request is not None else _pan_encode_settings(input_path, video_filter)
         if overlays or fx_request is not None:
             return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920, **encode), 1080, 1920
+        if hdr_tonemap:
+            video_filter = f"{video_filter},{hdr_tonemap}"
         if subs:
             video_filter = f"{video_filter},{subs}"
         video_filter = f"{video_filter}{_cap_suffix(1080, 1920)}"
@@ -2922,6 +2954,7 @@ def render_reframed_clip_ffmpeg(
             "ffmpeg", "-y", "-i", str(input_path),
             "-vf", video_filter,
             *build_final_video_encode_args(**encode),
+            *hdr_color_args,
             *audio_args,
             "-movflags", "+faststart",
             str(output_path),
@@ -2963,8 +2996,10 @@ def render_reframed_clip_ffmpeg(
             else None
         )
         effective_complex = native_complex if native_complex is not None else video_filter
+        if hdr_tonemap:
+            effective_complex = _tonemap_source_reads(effective_complex, hdr_tonemap)
         post_cap = None if native_complex is not None else cap_scale
-        post = ",".join(part for part in (hdr_tonemap, subs, post_cap) if part)
+        post = ",".join(part for part in (subs, post_cap, hdr_sdr_tags) if part)
         if post:
             graph = f"{effective_complex};[vout]{post}[v]"
             map_label = "[v]"
