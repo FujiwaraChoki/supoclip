@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-16
 
-- **Fixed:** Opening Feedback inbox from the admin dashboard shows a loading screen while messages arrive. ([feedback guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/feedback.md))
+- **Fixed:** Opening Feedback inbox from the admin dashboard shows a loading screen while messages arrive. ([#703](https://github.com/FujiwaraChoki/supoclip/pull/703))
 
 ## 2026-12-15
 
