@@ -12,6 +12,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **New:** Save creator presets and star one to use its length, framing, captions and cleanup settings on new videos. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Choose Correct text or Cut video in Words. Replace repeated mistakes, remember spellings, save caption styles and move a single group. Center frame keeps your zoom. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Restyle previews your captions and updates only the clips you select. Studio edits, drafts and videos being saved are protected. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Fixed:** Rebuild all clips keeps your caption position and applies your saved spellings. Caption size choices fit on small screens. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Fixed:** The welcome tour waits if you’ve started working. A starred preset respects the workflow you picked. Applying a preset restores its effects, including when effects are off. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Fixed:** When you process only part of a recording, Find a moment matches the transcript to the original video times and keeps new clips inside your selected part. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Fixed:** Leaving the sign-up page during the success message cancels the pending redirect. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))

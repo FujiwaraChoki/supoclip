@@ -432,5 +432,5 @@
     "retry": "Recarregar estilos salvos"
   },
   "rebuildClips": "Gerar todos os clipes novamente",
-  "rebuildDescription": "Gere todos os clipes com estas configurações de legenda, limpeza e efeitos. Para mudar as legendas de alguns clipes, use a opção de alterar o estilo."
+  "rebuildDescription": "Essas configurações se aplicam a todos os clipes. As legendas usam as correções salvas. Para ajustar só alguns clipes, escolha Reestilizar."
 }

@@ -1782,6 +1782,20 @@ def save_fx_render(
     }
 
 
+def save_generated_captions(clip_path: Path, report: dict, clip_text: str) -> str:
+    """Keep Studio timing and the displayed transcript in sync with the rendered captions."""
+    settings = {}
+    if report.get("caption_y") is not None:
+        settings.update(position_y=report["caption_y"], position_is_center=True)
+    if corrected := report.get("corrected_words"):
+        from .media.transcription import _join_transcript_tokens
+        settings["corrected_words"] = corrected
+        clip_text = _join_transcript_tokens([word["text"] for word in corrected])
+    if settings:
+        save_clip_caption_settings(clip_path, settings)
+    return clip_text
+
+
 _DEFAULT_CREATE_OPTIMIZED_CLIP = create_optimized_clip
 
 
@@ -1799,6 +1813,7 @@ def create_clips_from_segments(
     max_clip_seconds: float = 60.0,
     fx_enabled: bool = False,
     max_short_side: Optional[int] = None,
+    caption_preferences: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Create optimized video clips from segments with template support.
 
@@ -1874,6 +1889,7 @@ def create_clips_from_segments(
                 **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                 **({"point_labels": point_labels} if point_labels else {}),
                 **({"fx": fx_input} if fx_input is not None else {}),
+                **({"caption_preferences": caption_preferences} if caption_preferences else {}),
                 **({"max_short_side": max_short_side} if max_short_side else {}),
             )
 
@@ -1890,10 +1906,7 @@ def create_clips_from_segments(
                 segment.get("broll") if layout_report.get("broll_applied") else [],
             )
             save_clip_vertical_layout(clip_path, layout_report.get("vertical_layout"))
-            if layout_report.get("caption_y") is not None:
-                save_clip_caption_settings(
-                    clip_path, {"position_y": layout_report["caption_y"], "position_is_center": True}
-                )
+            clip_text = save_generated_captions(clip_path, layout_report, clip_text)
             fx_meta = None
             if fx_input is not None:
                 fx_meta = save_fx_render(
@@ -2078,6 +2091,7 @@ def create_clips_with_transitions(
     max_clip_seconds: float = 60.0,
     fx_enabled: bool = False,
     max_short_side: Optional[int] = None,
+    caption_preferences: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Create standalone video clips without inter-clip transitions.
 
@@ -2102,6 +2116,7 @@ def create_clips_with_transitions(
         cleanup_settings,
         max_clip_seconds=max_clip_seconds,
         **({"fx_enabled": True} if fx_enabled else {}),
+        **({"caption_preferences": caption_preferences} if caption_preferences else {}),
         **({"max_short_side": max_short_side} if max_short_side else {}),
     )
 

@@ -432,5 +432,5 @@
     "retry": "Muat ulang gaya tersimpan"
   },
   "rebuildClips": "Buat ulang semua klip",
-  "rebuildDescription": "Buat ulang semua klip dengan pengaturan takarir, pembersihan, dan efek ini. Untuk mengubah takarir klip tertentu, gunakan pengaturan gaya."
+  "rebuildDescription": "Pengaturan ini berlaku untuk semua klip. Takarir menggunakan ejaan yang kamu simpan. Untuk klip tertentu, pilih Ganti gaya."
 }

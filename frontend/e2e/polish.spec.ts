@@ -875,3 +875,29 @@ test("creator controls are reachable on small screens in every language", async 
     expect.soft(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale + " restyle").toBe(true);
   }
 });
+
+test("rebuild keeps caption sizes readable on small screens in every language", async ({ page, context, baseURL }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.route("**/api/tasks/one", route => route.fulfill({ json: { ...generation, clips: [clip] } }));
+  for (const locale of locales) {
+    const task = JSON.parse(readFileSync(`messages/${locale}/task.json`, "utf-8"));
+    const home = JSON.parse(readFileSync(`messages/${locale}/home.json`, "utf-8"));
+    await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: baseURL! }]);
+    await page.goto("/tasks/one");
+    await page.getByRole("button", { name: task.moreActions, exact: true }).click();
+    await page.getByRole("menuitem", { name: task.rebuildClips }).click();
+    const panel = page.getByRole("dialog", { name: task.rebuildClips });
+    await expect(panel.getByText(task.rebuildDescription)).toBeVisible();
+    const sizes = panel.getByRole("group", { name: home.captionSize.size });
+    await expect(sizes.getByRole("button")).toHaveCount(4);
+    await page.evaluate(() => document.fonts.ready);
+    expect.soft(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale).toBe(true);
+    const clipped = await sizes.getByRole("button").evaluateAll(buttons =>
+      buttons.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent));
+    expect.soft(clipped, locale).toEqual([]);
+    const large = sizes.getByRole("button", { name: home.captionSize.large });
+    await large.click();
+    await expect(large).toHaveAttribute("aria-pressed", "true");
+  }
+});

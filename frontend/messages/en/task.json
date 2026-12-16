@@ -432,5 +432,5 @@
     "retry": "Reload saved styles"
   },
   "rebuildClips": "Rebuild all clips",
-  "rebuildDescription": "Regenerate every clip with these caption, cleanup and effect settings. To change captions on selected clips, use Restyle."
+  "rebuildDescription": "These settings apply to every clip. Captions use your saved spellings. For selected clips, use Restyle."
 }

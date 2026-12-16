@@ -432,5 +432,5 @@
     "retry": "Gespeicherte Stile neu laden"
   },
   "rebuildClips": "Alle Clips neu erstellen",
-  "rebuildDescription": "Alle Clips mit diesen Untertiteln, Bereinigungen und Effekten neu erstellen. Für Untertitel in einzelnen Clips „Stil ändern“ wählen."
+  "rebuildDescription": "Diese Einstellungen gelten für alle Clips. Die Untertitel verwenden deine gespeicherten Schreibweisen. Für einzelne Clips wähle „Neu stylen“."
 }

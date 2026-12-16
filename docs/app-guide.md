@@ -155,8 +155,9 @@ previous video. The sample previews lettering on an example background.
 Use **Saved video** in Studio to check the finished MP4.
 
 **More actions → Rebuild all clips** also changes cleanup and effects across
-the project. This option disappears once you start editing or reviewing clips,
-share a selection or start rendering a new moment.
+the project. It keeps the project’s caption position and uses your current
+saved spellings. This option disappears once you start editing or reviewing
+clips, share a selection or start rendering a new moment.
 
 ### Clip Studio: `/tasks/[id]/edit`
 

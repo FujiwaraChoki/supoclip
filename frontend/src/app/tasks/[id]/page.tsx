@@ -1566,21 +1566,21 @@ function TaskResults({ params }: { params: { id: string } }) {
       )}
 
       <Sheet open={settingsSheetOpen} onOpenChange={setSettingsSheetOpen}>
-        <SheetContent side="right" className="overflow-y-auto sm:max-w-md">
+        <SheetContent side="right" className="w-full max-w-md overflow-y-auto sm:max-w-md">
           <SheetHeader>
             <SheetTitle className="flex items-center gap-2"><Settings2 className="size-4" />{t("rebuildClips")}</SheetTitle>
             <SheetDescription>{t("rebuildDescription")}</SheetDescription>
           </SheetHeader>
             <div className="space-y-5 px-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">{t("font")}</label>
+                <label htmlFor="project-caption-font" className="text-xs font-medium text-muted-foreground">{t("font")}</label>
                 <Select
                   value={projectFontFamily ?? FONT_TEMPLATE_DEFAULT_VALUE}
                   onValueChange={(value) =>
                     setProjectFontFamily(value === FONT_TEMPLATE_DEFAULT_VALUE ? null : value)
                   }
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="project-caption-font" className="w-full">
                     <SelectValue placeholder={t("templateDefault")} />
                   </SelectTrigger>
                   <SelectContent>
@@ -1600,8 +1600,8 @@ function TaskResults({ params }: { params: { id: string } }) {
               <CaptionSizeControl value={projectFontSize} onChange={setProjectFontSize} disabled={isApplyingSettings} />
 
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-muted-foreground">{t("color")}</label>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <label htmlFor="project-caption-color" className="text-xs font-medium text-muted-foreground">{t("color")}</label>
                   <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
                     <input
                       type="checkbox"
@@ -1614,6 +1614,7 @@ function TaskResults({ params }: { params: { id: string } }) {
                 </div>
                 <div className="flex items-center gap-2">
                   <input
+                    id="project-caption-color"
                     type="color"
                     value={projectFontColor ?? "#FFFFFF"}
                     onChange={(e) => setProjectFontColor(e.target.value)}
@@ -1621,6 +1622,7 @@ function TaskResults({ params }: { params: { id: string } }) {
                     className="h-9 w-9 rounded border border-input cursor-pointer disabled:cursor-not-allowed"
                   />
                   <Input
+                    aria-label={t("color")}
                     value={projectFontColor ?? ""}
                     onChange={(e) => setProjectFontColor(e.target.value)}
                     disabled={projectFontColor === null}
@@ -1630,9 +1632,9 @@ function TaskResults({ params }: { params: { id: string } }) {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">{t("captionTemplate")}</label>
+                <label htmlFor="project-caption-template" className="text-xs font-medium text-muted-foreground">{t("captionTemplate")}</label>
                 <Select value={projectCaptionTemplate} onValueChange={setProjectCaptionTemplate}>
-                  <SelectTrigger>
+                  <SelectTrigger id="project-caption-template" className="w-full">
                     <SelectValue>
                       {templateName(projectCaptionTemplate) || t("selectStyle")}
                     </SelectValue>

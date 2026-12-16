@@ -1048,6 +1048,12 @@ class ClipEditingMixin:
         if not clips:
             return
 
+        # Match first-time generation. Keep private spellings out of the job
+        # payload and shared transcript, and read them only once per rebuild.
+        caption_preferences = (
+            await self.task_repo.render_caption_preferences(self.db, task_id)
+            if add_subtitles and task.get("user_id") else {}
+        )
         download_quality, output_short_side = await self._media_limits(task.get("user_id"))
         include_broll = bool(task.get("include_broll"))
         segments = []
@@ -1193,6 +1199,7 @@ class ClipEditingMixin:
                     MAX_RENDERED_CLIP_SECONDS,
                 ),
                 include_broll=include_broll,
+                **({"caption_preferences": caption_preferences} if caption_preferences else {}),
                 **fx_kwargs,
             )
             if time_map:

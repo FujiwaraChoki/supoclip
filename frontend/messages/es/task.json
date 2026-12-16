@@ -432,5 +432,5 @@
     "retry": "Recargar estilos guardados"
   },
   "rebuildClips": "Volver a generar todos los clips",
-  "rebuildDescription": "Regenera todos los clips con estos subtítulos, ajustes de limpieza y efectos. Para modificar solo algunos, usa la opción de cambiar el estilo."
+  "rebuildDescription": "Estos ajustes se aplican a todos los clips. Los subtítulos usan tus correcciones guardadas. Para cambiar solo algunos clips, elige «Restilizar»."
 }
