@@ -678,13 +678,13 @@ describe("task page cache and review fixes", () => {
 
   it("never overwrites an open sheet or a chosen sort with the fresh load", async () => {
     let release: (() => void) | null = null;
-    serve(task({ filtered_words: ["fresh"] }), [clip(1)]);
+    serve(task({ filtered_words: ["fresh"] }), [clip(1), clip(2)]);
     const served = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       if (String(input) === "/api/tasks/task-1") await new Promise<void>((resolve) => { release = resolve; });
       return served(input, init);
     });
-    renderWithClient(cachedClient(task({ filtered_words: ["cached"] }), [clip(1)]));
+    renderWithClient(cachedClient(task({ filtered_words: ["cached"] }), [clip(1), clip(2)]));
 
     fireEvent.click(await screen.findByRole("tab", { name: "Timeline" }));
     const sheet = await openRestyle();

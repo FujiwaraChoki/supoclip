@@ -131,7 +131,7 @@ test("a full browser storage explains itself and frees only saved copies", async
     return r.fallback();
   });
   await page.getByLabel("Word 1", { exact: true }).fill("Changed");
-  await expect(page.getByText("This browser's storage for SupoClip is full")).toBeVisible();
+  await expect(page.getByText("Your browser is out of space for backups")).toBeVisible();
   await capture(page, "3-storage-full.png");
 
   // Before warning, the studio already freed the copy the server has, and
@@ -149,9 +149,9 @@ test("a full browser storage explains itself and frees only saved copies", async
   await capture(page, "4-browser-backups.png");
   release();
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "All changes saved" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Draft autosaved" })).toBeVisible();
   // Saved to the account: no backup is needed, so the warning goes away.
-  await expect(page.getByText("This browser's storage for SupoClip is full")).toHaveCount(0);
+  await expect(page.getByText("Your browser is out of space for backups")).toHaveCount(0);
 });
 
 test("browser backups can be reviewed and saved copies removed from the menu", async ({ page }) => {

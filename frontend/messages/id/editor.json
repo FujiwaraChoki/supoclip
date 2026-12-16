@@ -9,9 +9,9 @@
   },
   "status": {
     "preparing": "Menyiapkan pratinjau…",
-    "saved": "Semua perubahan tersimpan",
+    "saved": "Draf tersimpan",
     "unsaved": "Perubahan belum disimpan",
-    "saving": "Menyimpan…",
+    "saving": "Menyimpan draf…",
     "saveFailed": "Gagal menyimpan · draf tetap di perangkat",
     "recovered": "Draf lokal dipulihkan"
   },
@@ -50,7 +50,8 @@
     "broll": "B-roll",
     "audio": "Audio",
     "effects": "Efek",
-    "edits": "Edit"
+    "edits": "Edit",
+    "cut": "Potong"
   },
   "inspector": {
     "tools": "Alat editor"
@@ -84,19 +85,16 @@
     "saveFirst": "Simpan gaya dulu",
     "loadFailed": "Gaya tersimpan tidak bisa dimuat",
     "loadStyle": "Muat gaya",
-    "applying": "Menerapkan…",
-    "applyAll": "Terapkan ke semua clip",
     "hookTitle": "Judul hook",
     "hookDescription": "Tarik tepi judul di linimasa untuk mengatur kapan judul muncul. Kosongkan untuk menghapusnya.",
     "hookPlaceholder": "Tanpa judul hook",
     "transcript": "Transkrip",
     "wordCount": "{count} kata",
-    "transcriptDescription": "Perbaiki satu kata tanpa menggeser waktunya. Ketuk putar untuk mendengarnya dalam konteks.",
+    "transcriptDescription": "Perbaiki teks di sini. Buka Potong untuk menghapus ucapan dan video.",
     "editScript": "Edit naskah",
-    "closeScript": "Tutup naskah",
+    "closeScript": "Selesai",
     "scriptAria": "Teks subtitle",
     "scriptHint": "Kata yang sudah ada mempertahankan waktunya. Periksa waktu kata yang disisipkan.",
-    "applyScript": "Terapkan naskah",
     "seekWord": "Loncat ke kata {n}",
     "seekWordTitle": "Loncat ke kata",
     "word": "Kata {n}",
@@ -109,7 +107,7 @@
   },
   "framing": {
     "title": "Framing",
-    "description": "Seret video di pratinjau agar subjek tetap fokus.",
+    "description": "Seret gambar untuk mengatur bingkai. Jika tidak ada ruang, gambar sedikit diperbesar.",
     "aspect": "Rasio aspek",
     "sourceRatio": "Sumber",
     "aspects": {
@@ -127,15 +125,17 @@
     "center": "Pusatkan subjek",
     "landscapeHint": "Klip ini berisi detail yang melebar. Versi lanskap menjaga detail tetap terbaca tanpa memotong konten.",
     "useLandscape": "Gunakan versi lanskap",
-    "autoLayout": "Tata letak hasil pembuatan"
+    "autoLayout": "Tata letak hasil pembuatan",
+    "segmentHint": "Seret video untuk membingkai ulang segmen {n}. Rasio aspek berlaku pada seluruh klip.",
+    "applyToAll": "Terapkan bingkai ini ke semua segmen"
   },
   "audioPanel": {
     "title": "Audio",
-    "description": "Perubahan audio ikut dalam ekspor.",
+    "description": "Volume dan mode bisu berlaku untuk seluruh video.",
     "noTrack": "Clip ini tidak punya trek audio.",
     "volume": "Volume",
-    "mute": "Bisukan audio ekspor",
-    "boostWarning": "Menaikkan audio yang pelan bisa membuat puncak keras pecah. Dengarkan dulu sebelum mengekspor."
+    "mute": "Bisukan video",
+    "boostWarning": "Volume tinggi bisa membuat suara keras terdistorsi. Dengarkan sebelum menyimpan."
   },
   "effects": {
     "title": "Efek",
@@ -148,9 +148,9 @@
     "hue": "Hue"
   },
   "preview": {
-    "fontError": "Font caption tidak bisa dimuat. Periksa koneksimu sebelum mengekspor.",
+    "fontError": "Font takarir gagal dimuat. Tampilan video yang disimpan mungkin berbeda.",
     "framingHint": "Seret video untuk mengatur framing · caption tetap di tempatnya",
-    "captionHint": "Seret teks untuk memindahkan · seret sudut untuk mengubah ukuran · klik untuk mengedit",
+    "captionHint": "Seret video untuk membingkai ulang · klik teks untuk mengedit",
     "region": "Pratinjau video",
     "title": "Pratinjau",
     "size": "{width} × {height} · {fps} fps",
@@ -222,8 +222,6 @@
   },
   "export": {
     "exported": "Video diekspor",
-    "preparingClip": "Menyiapkan clip {order}…",
-    "queuedAll": "Clip ditambahkan ke antrean ekspor",
     "backgroundStarted": "Ekspor latar belakang dimulai",
     "cancelled": "Ekspor dibatalkan",
     "resolution": "Resolusi",
@@ -243,8 +241,8 @@
       "mp4": "MP4 · biarkan editor ini terbuka",
       "opus": "MP4 · audio Opus"
     },
-    "title": "Siap untuk feed",
-    "description": "Ekspor edit saat ini. Ekspor latar belakang tetap berjalan saat kamu pergi.",
+    "title": "Ekspor salinan",
+    "description": "Ekspor MP4 terpisah. Pilih Simpan video untuk memperbarui klip di hasil Anda.",
     "platform": "Platform",
     "preset": "Preset ekspor",
     "renderOn": "Render di",
@@ -253,7 +251,6 @@
     "savingDraft": "Menyimpan draf…",
     "cancel": "Batal",
     "browserProgress": "Progres ekspor browser",
-    "exportAll": "Ekspor semua {count} clip",
     "exportClip": "Ekspor clip",
     "queue": "Antrean ekspor",
     "jobStatus": {
@@ -281,7 +278,6 @@
   },
   "workspace": {
     "keepLocal": "Drafmu disimpan secara lokal. Simpan sebelum beralih clip.",
-    "styleApplied": "Gaya caption diterapkan ke semua clip",
     "combined": "Draf gabungan dibuat. Clip asli tidak berubah.",
     "generation": "Generasi",
     "undo": "Urungkan",
@@ -292,7 +288,7 @@
     "backup": "Cadangkan draf",
     "reloadSaved": "Muat ulang versi tersimpan",
     "retryPreparation": "Coba siapkan lagi",
-    "storageFull": "Penyimpanan browser ini untuk SupoClip penuh, jadi tidak bisa menyimpan salinan cadangan perubahan terakhirmu. Editanmu tetap tersimpan ke akunmu: tunggu sampai muncul “Semua perubahan tersimpan” sebelum menutup tab ini.",
+    "storageFull": "Penyimpanan browser penuh. Tunggu sampai draf disinkronkan ke akun Anda sebelum keluar.",
     "yourClips": "Clip-mu",
     "clips": "Clip",
     "editClip": "Edit clip {order}",
@@ -305,7 +301,7 @@
     "combineOneMore": "Pilih satu clip lagi untuk digabung.",
     "combineEmpty": "Centang dua clip atau lebih untuk menggabungkannya jadi satu draf.",
     "restore": "Pulihkan asli",
-    "draftNote": "Clip yang dihasilkan tidak pernah ditimpa. Setiap perubahan di sini adalah draf yang bisa diedit.",
+    "draftNote": "Simpan video memperbarui klip di hasil, unduhan, dan tautan yang dibagikan. Draf hanya terlihat di editor.",
     "previewBack": "Ayo pulihkan pratinjaumu",
     "preparingCanvas": "Menyiapkan kanvas editmu",
     "previewBackDetail": "Clip aslimu aman. Coba siapkan lagi untuk lanjut.",
@@ -342,7 +338,7 @@
     "removeSelection": "Hapus B-roll atau edit terpilih",
     "undo": "Urungkan",
     "redo": "Ulangi",
-    "save": "Simpan draf",
+    "save": "Simpan video",
     "aiPrompt": "Edit dengan AI"
   },
   "broll": {
@@ -386,7 +382,8 @@
     "suggested": "{count} klip B-roll ditambahkan.",
     "nothingSuggested": "Tidak ada yang baru: tidak ada momen lain yang menyebut sesuatu yang bisa difilmkan.",
     "suggestFailed": "Gagal menyarankan B-roll.",
-    "unavailable": "Stok video belum diatur di server ini, jadi B-roll tidak bisa ditambahkan."
+    "unavailable": "Stok video belum diatur di server ini, jadi B-roll tidak bisa ditambahkan.",
+    "trimmed": "Di luar potongan saat ini"
   },
   "ai": {
     "label": "Minta AI mengedit klip ini",
@@ -432,7 +429,7 @@
     "backupsClearNote": "Menghapus salinan yang sudah tersimpan hanya menghapus riwayat urungkan setelah memuat ulang. Drafmu tetap ada di akunmu.",
     "backupsCleared": "{size} dibebaskan. Perubahan yang belum tersimpan tetap disimpan.",
     "backupsNothing": "Tidak ada yang bisa dihapus. Perubahan yang belum tersimpan tetap ada sampai masuk ke akunmu.",
-    "backupsBrowserNote": "Menghapus data situs SupoClip di browser ini juga menghapus salinan ini dan membuatmu keluar. Lakukan hanya jika semua klip yang terbuka menampilkan “Semua perubahan tersimpan”.",
+    "backupsBrowserNote": "Menghapus data situs akan menghapus salinan lokal dan mengeluarkanmu dari akun. Tunggu hingga semua draf tersinkron.",
     "done": "Selesai"
   },
   "captionTemplates": {
@@ -731,5 +728,32 @@
       "overlay": "Overlay",
       "time": "Waktu"
     }
+  },
+  "video": {
+    "save": "Simpan video",
+    "saving": "Menyimpan video…",
+    "saved": "Video tersimpan",
+    "leave": "Simpan perubahan ke video?",
+    "keepDraft": "Simpan sebagai draf",
+    "progress": "Memperbarui video… {progress}%",
+    "failed": "Penyimpanan video belum terkonfirmasi. Draf Anda aman. Coba simpan lagi.",
+    "download": "Unduh video tersimpan",
+    "conflict": "Tab lain mengubah draf ini. Muat ulang draf sebelum menyimpan video.",
+    "busy": "Video sedang diproses. Tunggu hingga selesai, lalu coba lagi.",
+    "background": "Lanjutkan di latar belakang"
+  },
+  "cut": {
+    "title": "Potong lewat kata",
+    "hint": "Pilih satu kata lalu kata terakhir dalam frasa. Potongan mengubah video dan audio.",
+    "remove": "Hapus",
+    "keep": "Simpan bagian",
+    "atPlayhead": "Potong di penunjuk",
+    "playheadHint": "Jeda pada bingkai untuk mengubah awal atau akhir video. Anda bisa mengurungkan potongan.",
+    "start": "Mulai di sini",
+    "end": "Akhiri di sini",
+    "extend": "Perpanjang klip",
+    "extraHint": "Tambahkan rekaman di sekitar klip yang sudah tersedia di editor.",
+    "earlier": "Mulai {seconds} dtk lebih awal",
+    "later": "Akhiri {seconds} dtk lebih lambat"
   }
 }

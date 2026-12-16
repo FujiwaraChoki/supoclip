@@ -7,20 +7,16 @@ import {
   Captions,
   Clapperboard,
   Crop,
-  Highlighter,
   Info,
   Palette,
-  Play,
-  Plus,
   RotateCcw,
   Sparkles,
-  Trash2,
+  Scissors,
   Volume2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -31,40 +27,44 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   DEFAULT_EFFECTS,
   activeWordIdAt,
   captionAt,
+  editDuration,
+  outputTime,
   captionKey,
   captionTransform,
   clamp,
-  outputSize,
-  replaceWords,
+  trimSegment,
   setCaptionVisualSize,
+  segmentFraming,
+  movableFrame,
+  outputSize,
+  setCrop,
   textTransform,
-  uid,
-  type CaptionWord,
   type EditDocument,
   type CaptionStyle,
   type CaptionTransform,
   type EditorState,
-  type Segment,
 } from "@/lib/editor/document";
 import { fxCaptionRowShift } from "@/lib/editor/render";
 import { isFxTemplate } from "@/lib/fx/core/types";
 import { offeredFxTemplates } from "@/lib/fx/edit-style-request";
 import { cn } from "@/lib/utils";
 import { useEditStylesInfo } from "@/components/edit-intensity";
-import { editorMessage, Field, Panel, Range, Section } from "./studio-ui";
+import { Field, Panel, Range, Section } from "./studio-ui";
+import { CaptionText } from "./caption-text";
+import { CutPanel } from "./cut-panel";
 import { BRollPanel } from "./broll-panel";
 import { CaptionTemplatePicker } from "./caption-template-picker";
 import { FxLookControls, FxPanel, useFxEditor } from "./fx-panel";
-export type InspectorTab = "captions" | "framing" | "broll" | "audio" | "effects" | "edits";
+export type InspectorTab = "cut" | "captions" | "framing" | "broll" | "audio" | "effects" | "edits";
 
 const TABS = [
   ["captions", Captions],
+  ["cut", Scissors],
   ["framing", Crop],
   ["broll", Clapperboard],
   ["audio", Volume2],
@@ -122,303 +122,6 @@ function SwitchRow({
   );
 }
 
-const VIRTUALIZE_WORDS_THRESHOLD = 40;
-const WORD_ROW_STRIDE = 60;
-const WORD_OVERSCAN = 3;
-
-const TranscriptWordRow = memo(function TranscriptWordRow({
-  word,
-  index,
-  totalWords,
-  isCurrent,
-  playable,
-  duration,
-  virtualized,
-  onSeek,
-  onChangeText,
-  onToggleHighlight,
-  onDelete,
-  onChangeStart,
-  onSortWords,
-  onChangeEnd,
-  onFocusWord,
-  onBlurWord,
-}: {
-  word: CaptionWord;
-  index: number;
-  totalWords: number;
-  isCurrent: boolean;
-  playable: boolean;
-  duration: number;
-  virtualized: boolean;
-  onSeek: (start: number, end: number) => void;
-  onChangeText: (wordId: string, text: string) => void;
-  onToggleHighlight: (wordId: string) => void;
-  onDelete: (wordId: string) => void;
-  onChangeStart: (wordId: string, value: number) => void;
-  onSortWords: (wordId: string) => void;
-  onChangeEnd: (wordId: string, value: number) => void;
-  onFocusWord: (wordId: string) => void;
-  onBlurWord: () => void;
-}) {
-  const t = useTranslations("editor");
-  return (
-    <li
-      aria-setsize={totalWords}
-      aria-posinset={index + 1}
-      onFocus={() => onFocusWord(word.id)}
-      onBlur={onBlurWord}
-      style={virtualized ? { position: "absolute", top: index * WORD_ROW_STRIDE, left: 0, right: 0, height: 56 } : undefined}
-      className={cn(
-        "group grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-1 rounded-md py-1 pr-1 transition-colors hover:bg-accent/60",
-        virtualized && "box-border",
-        isCurrent && "bg-accent",
-      )}
-    >
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={t("captions.seekWord", { n: index + 1 })}
-        title={t("captions.seekWordTitle")}
-        disabled={!playable}
-        onClick={() => onSeek(word.start, word.end)}
-        className="size-7 text-muted-foreground"
-      >
-        <Play className="size-3" />
-      </Button>
-      <input
-        className="h-7 min-w-0 rounded-sm bg-transparent px-1.5 text-sm outline-none focus:bg-background focus:ring-2 focus:ring-ring/50"
-        aria-label={t("captions.word", { n: index + 1 })}
-        maxLength={120}
-        value={word.text}
-        onChange={(e) => onChangeText(word.id, e.target.value)}
-      />
-      <span className="flex items-center">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={t("captions.highlightWord", { n: index + 1 })}
-          aria-pressed={word.highlight}
-          className={cn(
-            "size-7",
-            word.highlight
-              ? "bg-yellow-100 text-yellow-800 hover:bg-yellow-200"
-              : "text-muted-foreground",
-          )}
-          onClick={() => onToggleHighlight(word.id)}
-        >
-          <Highlighter className="size-3.5" />
-        </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={t("captions.deleteWord", { n: index + 1 })}
-          className="size-7 text-muted-foreground hover:text-destructive"
-          onClick={() => onDelete(word.id)}
-        >
-          <Trash2 className="size-3.5" />
-        </Button>
-      </span>
-      <div className="col-start-2 col-span-2 flex items-center gap-1.5 px-1.5 text-[11px] text-muted-foreground tabular-nums">
-        <input
-          aria-label={t("captions.wordStart", { n: index + 1 })}
-          className="w-14 [appearance:textfield] rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          type="number"
-          min={0}
-          max={Math.max(0, word.end - 0.01)}
-          step="0.01"
-          value={Number(word.start.toFixed(2))}
-          onChange={(e) => {
-            if (e.target.value === "") return;
-            const value = Number(e.target.value);
-            if (!Number.isFinite(value)) return;
-            onChangeStart(word.id, value);
-          }}
-          onBlur={() => onSortWords(word.id)}
-        />
-        <span aria-hidden>→</span>
-        <input
-          aria-label={t("captions.wordEnd", { n: index + 1 })}
-          className="w-14 [appearance:textfield] rounded-sm bg-transparent px-1 outline-none hover:bg-background focus:bg-background focus:ring-2 focus:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          type="number"
-          min={word.start + 0.01}
-          max={duration}
-          step="0.01"
-          value={Number(word.end.toFixed(2))}
-          onChange={(e) => {
-            if (e.target.value === "") return;
-            const value = Number(e.target.value);
-            if (!Number.isFinite(value)) return;
-            onChangeEnd(word.id, value);
-          }}
-        />
-      </div>
-    </li>
-  );
-});
-
-const TranscriptWordList = memo(function TranscriptWordList({
-  words,
-  segments,
-  activeWordId,
-  duration,
-  seek,
-  update,
-}: {
-  words: CaptionWord[];
-  segments: Segment[];
-  activeWordId: string | null;
-  duration: number;
-  seek: (value: number, end?: number) => void;
-  update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
-}) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [focusedWordId, setFocusedWordId] = useState<string | null>(null);
-  const virtualized = words.length > VIRTUALIZE_WORDS_THRESHOLD;
-
-  // Keep React scrollTop in sync with the stable scroll container across virtualization/length transitions.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const nextTop = virtualized
-      ? Math.min(el.scrollTop, Math.max(0, words.length * WORD_ROW_STRIDE - 288))
-      : el.scrollTop;
-    if (el.scrollTop !== nextTop) el.scrollTop = nextTop;
-    setScrollTop(nextTop);
-  }, [virtualized, words.length]);
-
-  const handleChangeText = useCallback((wordId: string, text: string) => {
-    update(
-      (d) => ({
-        ...d,
-        words: d.words.map((w) => (w.id === wordId ? { ...w, text } : w)),
-      }),
-      `word-${wordId}`,
-    );
-  }, [update]);
-
-  const handleToggleHighlight = useCallback((wordId: string) => {
-    update((d) => ({
-      ...d,
-      words: d.words.map((w) => (w.id === wordId ? { ...w, highlight: !w.highlight } : w)),
-    }));
-  }, [update]);
-
-  const handleDelete = useCallback((wordId: string) => {
-    update((d) => ({
-      ...d,
-      words: d.words.filter((w) => w.id !== wordId),
-    }));
-  }, [update]);
-
-  const handleChangeStart = useCallback((wordId: string, value: number) => {
-    update(
-      (d) => ({
-        ...d,
-        words: d.words.map((w) =>
-          w.id === wordId
-            ? { ...w, start: clamp(value, 0, Math.max(0, w.end - 0.01)) }
-            : w,
-        ),
-      }),
-      `timing-${wordId}`,
-    );
-  }, [update]);
-
-  const handleSortWords = useCallback((wordId: string) => {
-    update(
-      (d) => {
-        const sorted = [...d.words].sort((a, b) => a.start - b.start);
-        const changed = sorted.some((w, idx) => w.id !== d.words[idx]?.id);
-        return changed ? { ...d, words: sorted } : d;
-      },
-      `timing-${wordId}`,
-    );
-  }, [update]);
-
-  const handleChangeEnd = useCallback((wordId: string, value: number) => {
-    update(
-      (d) => ({
-        ...d,
-        words: d.words.map((w) =>
-          w.id === wordId
-            ? { ...w, end: clamp(value, Math.min(duration, w.start + 0.01), duration) }
-            : w,
-        ),
-      }),
-      `timing-${wordId}`,
-    );
-  }, [duration, update]);
-
-  const handleFocusWord = useCallback((wordId: string) => setFocusedWordId(wordId), []);
-  const handleBlurWord = useCallback(() => {
-    setFocusedWordId((current) => {
-      if (!current) return null;
-      const container = scrollRef.current;
-      if (container && container.contains(document.activeElement)) return current;
-      return null;
-    });
-  }, []);
-
-  const indices: number[] = [];
-  if (virtualized) {
-    // Container is capped at max-h-72 (288px); render visible rows + overscan + focused row.
-    const maxScroll = Math.max(0, words.length * WORD_ROW_STRIDE - 288);
-    const effectiveScrollTop = Math.min(scrollTop, maxScroll);
-    const start = Math.max(0, Math.floor(effectiveScrollTop / WORD_ROW_STRIDE) - WORD_OVERSCAN);
-    const visibleCount = Math.ceil(288 / WORD_ROW_STRIDE) + WORD_OVERSCAN * 2;
-    const end = Math.min(words.length - 1, start + visibleCount);
-    const focusedIndex = focusedWordId ? words.findIndex((w) => w.id === focusedWordId) : -1;
-    if (focusedIndex >= 0 && focusedIndex < start) indices.push(focusedIndex);
-    for (let i = start; i <= end; i++) indices.push(i);
-    if (focusedIndex > end) indices.push(focusedIndex);
-  } else {
-    for (let i = 0; i < words.length; i++) indices.push(i);
-  }
-
-  const rows = indices.map((i) => {
-    const word = words[i];
-    const playable = segments.some((s) => s.start < word.end && word.start < s.end);
-    return (
-      <TranscriptWordRow
-        key={word.id}
-        word={word}
-        index={i}
-        totalWords={words.length}
-        isCurrent={word.id === activeWordId}
-        playable={playable}
-        duration={duration}
-        virtualized={virtualized}
-        onSeek={seek}
-        onChangeText={handleChangeText}
-        onToggleHighlight={handleToggleHighlight}
-        onDelete={handleDelete}
-        onChangeStart={handleChangeStart}
-        onSortWords={handleSortWords}
-        onChangeEnd={handleChangeEnd}
-        onFocusWord={handleFocusWord}
-        onBlurWord={handleBlurWord}
-      />
-    );
-  });
-
-  return (
-    <div
-      ref={scrollRef}
-      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-      className="max-h-72 overflow-y-auto rounded-lg border p-1"
-    >
-      <ol
-        className={virtualized ? "relative" : "space-y-1"}
-        style={virtualized ? { height: Math.max(0, words.length * WORD_ROW_STRIDE - 4) } : undefined}
-      >
-        {rows}
-      </ol>
-    </div>
-  );
-});
-
 interface Props {
   doc: EditDocument;
   asset: EditorState;
@@ -438,9 +141,12 @@ interface Props {
   editTime: number;
   /** Optional ref for reading the latest source time on click when Inspector skips playhead re-renders. */
   timeRef?: React.RefObject<number>;
+  index: number;
+  jump: (at: number, draft?: EditDocument) => void;
+  cut: (range: { start: number; end: number }, mode: "keep" | "remove") => void;
+  split: () => void;
   seek: (value: number, end?: number) => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
-  applyAll: (style: CaptionStyle) => Promise<void>;
   endpoint: string;
   brollId: string | null;
   selectBroll: (id: string | null) => void;
@@ -467,11 +173,15 @@ function areInspectorPropsEqual(prev: Props, next: Props): boolean {
     prev.save !== next.save ||
     prev.seek !== next.seek ||
     prev.update !== next.update ||
-    prev.applyAll !== next.applyAll ||
+    prev.index !== next.index ||
+    prev.jump !== next.jump ||
+    prev.cut !== next.cut ||
+    prev.split !== next.split ||
     prev.timeRef !== next.timeRef
   ) {
     return false;
   }
+  if (next.tab === "cut") return prev.editTime === next.editTime;
   if (next.tab === "broll") return prev.time === next.time;
   // "edits" falls back to showing "captions" when dynamic edits are unavailable on a plain draft.
   const showsCaptions =
@@ -511,9 +221,12 @@ export const Inspector = memo(function Inspector({
   time,
   editTime,
   timeRef,
+  index,
+  jump,
+  cut,
+  split,
   seek,
   update,
-  applyAll,
   endpoint,
   brollId,
   selectBroll,
@@ -545,6 +258,12 @@ export const Inspector = memo(function Inspector({
       void fxEditorRef.current.apply(fxEditorRef.current.style, change, { keepChangeOnNeedsPlan: true });
     else update(change);
   }, [update]);
+  const frame = segmentFraming(doc, doc.segments[index]);
+  const adjust = (changes: Parameters<typeof setCrop>[2], group?: string) => {
+    const horizontal = changes.x !== undefined ? true : changes.y !== undefined ? false : undefined;
+    const manual = changes.fit ? {} : movableFrame(frame, asset, outputSize(doc, asset.width, asset.height), horizontal);
+    update(d => setCrop(d, index, { ...manual, ...changes }), group ? `${group}-${index}` : "");
+  };
   const activeCaption = shownTab === "captions" ? captionAt(doc, editTime) : undefined;
   const captionId = activeCaption ? captionKey(doc, activeCaption) : undefined;
   const placement: CaptionTransform = activeCaption ? captionTransform(doc, activeCaption) : textTransform(doc, "captions");
@@ -555,9 +274,7 @@ export const Inspector = memo(function Inspector({
     ? fxCaptionRowShift(doc, outSize.width, outSize.height, editTime, asset.captionLooks) : 0;
   const activeWordId = shownTab === "captions" ? activeWordIdAt(doc, time) : null;
   const offeredTemplates = useMemo(() => offeredFxTemplates(editStyles), [editStyles]);
-  const scriptWords = useRef(doc.words);
-  const [script, setScript] = useState<string | null>(null),
-    [applying, setApplying] = useState(false);
+  const [showStyle, setShowStyle] = useState(false);
   const caption = (change: Partial<CaptionStyle>, group = "caption-style") =>
     update((d) => ({ ...d, captions: { ...d.captions, ...change } }), group);
   return (
@@ -571,12 +288,12 @@ export const Inspector = memo(function Inspector({
         className="gap-0 lg:min-h-0 lg:flex-1"
       >
         <div className="p-2">
-          <TabsList className={cn("grid w-full rounded-xl bg-stone-100 p-1 group-data-[orientation=horizontal]/tabs:h-auto dark:bg-stone-900", tabs.length === 6 ? "grid-cols-6" : "grid-cols-5")}>
+          <TabsList className="flex w-full flex-wrap rounded-xl bg-stone-100 p-1 group-data-[orientation=horizontal]/tabs:h-auto dark:bg-stone-900">
             {tabs.map(([id, Icon]) => {
               const trigger = {
                 value: id,
-                className: "h-auto min-w-0 flex-col gap-1 rounded-lg px-0.5 py-1.5 text-[11px] text-muted-foreground data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_2px_rgb(0_0_0/0.08)]",
-                children: <><Icon />{t(`tabs.${id}`)}</>,
+                className: "h-auto min-w-fit flex-auto flex-col gap-1 rounded-lg px-0 py-1.5 text-[11px] text-muted-foreground data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_2px_rgb(0_0_0/0.08)]",
+                children: <><Icon /><span className="max-w-full truncate">{t(`tabs.${id}`)}</span></>,
               };
               // The studio tour opens the Edits tab and points at its trigger.
               return id === "edits"
@@ -585,403 +302,277 @@ export const Inspector = memo(function Inspector({
             })}
           </TabsList>
         </div>
-        <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-          <TabsContent value="captions" className="space-y-6 p-4">
-            {fxAvailable && (
-              <Section
-                title={t("captionTemplates.title")}
-                description={t("captionTemplates.description")}
-              >
-                <CaptionTemplatePicker
-                  value={doc.captions.template}
-                  looks={asset.captionLooks}
-                  offered={offeredTemplates}
-                  onChange={changeTemplate}
-                  disabled={fxEditor.busy === "plan"}
-                />
-                {fxEditor.error && shownTab === "captions" && (
-                  <p className="text-xs text-destructive" role="alert">{fxEditor.error}</p>
+        {shownTab === "captions" && (
+          <ToggleGroup type="single" value={showStyle ? "style" : "text"}
+            onValueChange={value => { if (value) setShowStyle(value === "style"); }}
+            className="mx-4 mt-1 w-auto shrink-0 rounded-lg border p-0.5">
+            <ToggleGroupItem value="text" className="h-7 flex-1 rounded-md text-xs">{t("captions.text")}</ToggleGroupItem>
+            <ToggleGroupItem value="style" className="h-7 flex-1 rounded-md text-xs">{t("captions.styleTitle")}</ToggleGroupItem>
+          </ToggleGroup>
+        )}
+        <div key={shownTab} className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+          <TabsContent value="cut" className="p-4">
+            <CutPanel doc={doc} time={time} editTime={editTime} index={index} jump={jump} cut={cut} split={split}
+              duration={asset.duration}
+              extend={edge => {
+                const segment = edge === "start" ? doc.segments[0] : doc.segments.at(-1)!;
+                const next = trimSegment(doc, segment.id, edge, segment[edge] + (edge === "start" ? -1 : 1), asset.duration);
+                update(() => next);
+                jump(edge === "start" ? 0 : editDuration(doc), next);
+              }} />
+          </TabsContent>
+          <TabsContent value="captions" className="space-y-6 p-4" key={String(showStyle)}>
+            {showStyle ? (
+              <>
+                {fxAvailable && (
+                  <Section
+                    title={t("captionTemplates.title")}
+                    description={t("captionTemplates.description")}
+                  >
+                    <CaptionTemplatePicker
+                      value={doc.captions.template}
+                      looks={asset.captionLooks}
+                      offered={offeredTemplates}
+                      onChange={changeTemplate}
+                      disabled={fxEditor.busy === "plan"}
+                    />
+                    {fxEditor.error && shownTab === "captions" && (
+                      <p className="text-xs text-destructive" role="alert">{fxEditor.error}</p>
+                    )}
+                  </Section>
                 )}
-              </Section>
-            )}
-            <Section
-              title={t("captions.styleTitle")}
-              description={t("captions.styleDescription")}
-              action={
-                <Switch
-                  aria-label={t("captions.show")}
-                  checked={doc.captions.enabled}
-                  onCheckedChange={(enabled) => caption({ enabled })}
-                />
-              }
-            >
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    ["clean", false, "#FFFFFF"],
-                    ["highlight", true, "#FACC15"],
-                    ["pop", true, "#A3E635"],
-                  ] as const
-                ).map(([name, background, accent]) => {
-                  const active =
-                    doc.captions.background === background &&
-                    doc.captions.accent.toUpperCase() === accent;
-                  return (
-                    <button
-                      key={name}
-                      aria-pressed={active}
-                      className={cn(
-                        "rounded-lg border p-1.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                        active && "border-primary ring-1 ring-primary",
-                      )}
-                      onClick={() => caption({ background, accent })}
-                    >
-                      <span className="flex h-10 items-center justify-center rounded-md bg-stone-900 text-xs font-bold text-white">
-                        <span
-                          className={cn(
-                            "px-1",
-                            background && "rounded-sm bg-black/60",
-                          )}
-                        >
-                          {t("captions.sampleLead")}{" "}
-                          <span style={{ color: accent }}>{t("captions.sampleAccent")}</span>
-                        </span>
-                      </span>
-                      <span className="block px-0.5 pt-1.5 text-xs font-medium">
-                        {t(`captions.styles.${name}`)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <Field label={t("captions.font")}>
-                <Select
-                  value={doc.captions.font}
-                  onValueChange={(font) =>
-                    caption({ font: font as CaptionStyle["font"] })
+                <Section
+                  title={t("captions.styleTitle")}
+                  description={t("captions.styleDescription")}
+                  action={
+                    <Switch
+                      aria-label={t("captions.show")}
+                      checked={doc.captions.enabled}
+                      onCheckedChange={(enabled) => caption({ enabled })}
+                    />
                   }
                 >
-                  <SelectTrigger aria-label={t("captions.fontAria")} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="TikTokSans-Regular">TikTok Sans</SelectItem>
-                    <SelectItem value="TikTokSans-Bold">TikTok Sans Bold</SelectItem>
-                    <SelectItem value="Poppins-ExtraBold">
-                      Poppins Extra Bold
-                    </SelectItem>
-                    <SelectItem value="THEBOLDFONT">The Bold Font</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Range
-                label={t("captions.size")}
-                value={Math.round(captionSize)}
-                min={Math.min(20, Math.round(captionSize))}
-                max={Math.max(132, Math.round(captionSize))}
-                onChange={(size) => update(current => setCaptionVisualSize(current, size, captionId), `caption-size:${captionId ?? "all"}`)}
-              />
-              <Range
-                label={t("captions.position")}
-                value={(doc.captions.y + placement.y + rowShift) * 100}
-                min={0}
-                max={100}
-                unit="%"
-                onChange={(y) => update(current => {
-                  const transform = { ...(captionId ? current.captionTransforms?.[captionId] : undefined) ?? textTransform(current, "captions"), y: y / 100 - current.captions.y };
-                  return captionId ? { ...current, captionTransforms: { ...current.captionTransforms, [captionId]: transform } } : { ...current, textTransforms: { ...current.textTransforms, captions: transform } };
-                }, `caption-position:${captionId ?? "all"}`)}
-              />
-              <div className="grid grid-cols-2 gap-3">
-                <ColorField
-                  label={t("captions.text")}
-                  inputLabel={t("captions.textColor")}
-                  value={doc.captions.color}
-                  onChange={(color) => caption({ color })}
-                />
-                <ColorField
-                  label={t("captions.highlight")}
-                  inputLabel={t("captions.highlightColor")}
-                  value={doc.captions.accent}
-                  onChange={(accent) => caption({ accent })}
-                />
-              </div>
-              <SwitchRow
-                id="caption-background"
-                label={t("captions.background")}
-                checked={doc.captions.background}
-                onChange={(background) => caption({ background })}
-              />
-              <SwitchRow
-                id="caption-karaoke"
-                label={t("captions.karaoke")}
-                checked={!!doc.captions.karaoke}
-                onChange={(karaoke) => caption({ karaoke })}
-              />
-              <SwitchRow
-                id="caption-uppercase"
-                label={t("captions.uppercase")}
-                checked={!!doc.captions.uppercase}
-                onChange={(uppercase) => caption({ uppercase })}
-              />
-              <div className="flex items-center justify-between gap-3">
-                <Label className="text-sm font-normal">{t("captions.wordsPerCaption")}</Label>
-                <Select
-                  value={String(doc.captions.wordsPerLine)}
-                  onValueChange={(n) => caption({ wordsPerLine: Number(n) })}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label={t("captions.wordsPerCaption")}
-                    className="w-16 tabular-nums"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                      <SelectItem key={n} value={String(n)}>
-                        {n}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    const effectiveStyle: CaptionStyle = {
-                      ...doc.captions,
-                      size: clamp(Math.round(captionSize), 20, 132),
-                      y: clamp(Number((doc.captions.y + placement.y + rowShift).toFixed(4)), 0.1, 0.9),
-                    };
-                    try {
-                      localStorage.setItem(
-                        "supoclip-caption-style",
-                        JSON.stringify(effectiveStyle),
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ["clean", false, "#FFFFFF"],
+                        ["highlight", true, "#FACC15"],
+                        ["pop", true, "#A3E635"],
+                      ] as const
+                    ).map(([name, background, accent]) => {
+                      const active =
+                        doc.captions.background === background &&
+                        doc.captions.accent.toUpperCase() === accent;
+                      return (
+                        <button
+                          key={name}
+                          aria-pressed={active}
+                          className={cn(
+                            "rounded-lg border p-1.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                            active && "border-primary ring-1 ring-primary",
+                          )}
+                          onClick={() => caption({ background, accent })}
+                        >
+                          <span className="flex h-10 items-center justify-center rounded-md bg-stone-900 text-xs font-bold text-white">
+                            <span
+                              className={cn(
+                                "px-1",
+                                background && "rounded-sm bg-black/60",
+                              )}
+                            >
+                              {t("captions.sampleLead")}{" "}
+                              <span style={{ color: accent }}>{t("captions.sampleAccent")}</span>
+                            </span>
+                          </span>
+                          <span className="block px-0.5 pt-1.5 text-xs font-medium">
+                            {t(`captions.styles.${name}`)}
+                          </span>
+                        </button>
                       );
-                      toast.success(t("captions.saved"));
-                    } catch {
-                      toast.error(t("captions.saveFailed"));
-                    }
-                  }}
-                >
-                  <Bookmark />
-                  {t("captions.saveStyle")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    try {
-                      const raw = JSON.parse(
-                        localStorage.getItem("supoclip-caption-style") ||
-                          "null",
-                      );
-                      if (!raw?.font || !raw?.size) {
-                        toast.info(t("captions.saveFirst"));
-                        return;
+                    })}
+                  </div>
+                  <Field label={t("captions.font")}>
+                    <Select
+                      value={doc.captions.font}
+                      onValueChange={(font) =>
+                        caption({ font: font as CaptionStyle["font"] })
                       }
-                      const nextStyle: CaptionStyle = {
-                        ...doc.captions,
-                        ...raw,
-                        template:
-                          isFxTemplate(raw.template) && !fxAvailable
-                            ? doc.captions.template
-                            : (raw.template ?? doc.captions.template),
-                      };
-                      const applyStyle = (d: EditDocument): EditDocument => {
-                        const nextTextTransforms = d.textTransforms ? { ...d.textTransforms } : undefined;
-                        if (nextTextTransforms) delete nextTextTransforms.captions;
-                        return {
-                          ...d,
-                          captions: nextStyle,
-                          ...(nextTextTransforms ? { textTransforms: nextTextTransforms } : {}),
-                          ...(d.captionTransforms ? { captionTransforms: {} } : {}),
-                        };
-                      };
-                      if (isFxTemplate(nextStyle.template) || isFxTemplate(doc.captions.template) || doc.fx) {
-                        void fxEditor.apply(fxEditor.style, applyStyle, { keepChangeOnNeedsPlan: true });
-                      } else {
-                        update(applyStyle, "caption-style");
-                      }
-                    } catch {
-                      toast.error(t("captions.loadFailed"));
-                    }
-                  }}
-                >
-                  {t("captions.loadStyle")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="col-span-2"
-                  disabled={applying}
-                  onClick={async () => {
-                    setApplying(true);
-                    const effectiveStyle: CaptionStyle = {
-                      ...doc.captions,
-                      size: clamp(Math.round(captionSize), 20, 132),
-                      y: clamp(Number((doc.captions.y + placement.y + rowShift).toFixed(4)), 0.1, 0.9),
-                    };
-                    try {
-                      await applyAll(effectiveStyle);
-                    } finally {
-                      setApplying(false);
-                    }
-                  }}
-                >
-                  {applying ? t("captions.applying") : t("captions.applyAll")}
-                </Button>
-              </div>
-            </Section>
-            <Section
-              title={t("captions.hookTitle")}
-              description={t("captions.hookDescription")}
-            >
-              <Input
-                aria-label={t("captions.hookTitle")}
-                maxLength={200}
-                placeholder={t("captions.hookPlaceholder")}
-                value={doc.hookTitle ?? ""}
-                onChange={(e) => {
-                  const hookTitle = e.target.value;
-                  update((d) => ({ ...d, hookTitle }), "hook-title");
-                }}
-              />
-            </Section>
-            <Section
-              title={
-                <>
-                  {t("captions.transcript")}{" "}
-                  <span className="font-normal text-muted-foreground">
-                    · {t("captions.wordCount", { count: doc.words.length })}
-                  </span>
-                </>
-              }
-              description={t("captions.transcriptDescription")}
-              action={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => {
-                    scriptWords.current = doc.words;
-                    setScript(
-                      script === null
-                        ? doc.words.map((w) => w.text).join(" ")
-                        : null,
-                    );
-                  }}
-                >
-                  {script === null ? t("captions.editScript") : t("captions.closeScript")}
-                </Button>
-              }
-            >
-              {script !== null && (
-                <div className="space-y-2 rounded-lg border bg-muted/40 p-3">
-                  <Textarea
-                    className="min-h-24 bg-background text-sm"
-                    aria-label={t("captions.scriptAria")}
-                    value={script}
-                      onChange={(e) => {
-                        const text = e.target.value;
-                        setScript(text);
-                        try {
-                          update(
-                            (d) => {
-                              // Re-anchor against current words when external edits changed them
-                              // (e.g., highlight toggles, timing tweaks, or word deletions).
-                              const baseWords = d.words.length === scriptWords.current.length &&
-                                d.words.every((w, i) => w.id === scriptWords.current[i].id)
-                                ? d.words.map((w, i) => ({ ...scriptWords.current[i], highlight: w.highlight, start: w.start, end: w.end }))
-                                : d.words;
-                              return {
-                                ...d,
-                                words: replaceWords(baseWords, text, asset.duration),
-                              };
-                            },
-                            "script",
-                          );
-                        } catch (error) {
-                          toast.error(editorMessage(t, (error as Error).message));
-                        }
-                      }}
+                    >
+                      <SelectTrigger aria-label={t("captions.fontAria")} className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="TikTokSans-Regular">TikTok Sans</SelectItem>
+                        <SelectItem value="TikTokSans-Bold">TikTok Sans Bold</SelectItem>
+                        <SelectItem value="Poppins-ExtraBold">
+                          Poppins Extra Bold
+                        </SelectItem>
+                        <SelectItem value="THEBOLDFONT">The Bold Font</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <Range
+                    label={t("captions.size")}
+                    value={Math.round(captionSize)}
+                    min={Math.min(20, Math.round(captionSize))}
+                    max={Math.max(132, Math.round(captionSize))}
+                    onChange={(size) => update(current => setCaptionVisualSize(current, size, captionId), `caption-size:${captionId ?? "all"}`)}
+                  />
+                  <Range
+                    label={t("captions.position")}
+                    value={(doc.captions.y + placement.y + rowShift) * 100}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(y) => update(current => {
+                      const transform = { ...(captionId ? current.captionTransforms?.[captionId] : undefined) ?? textTransform(current, "captions"), y: y / 100 - current.captions.y };
+                      return captionId ? { ...current, captionTransforms: { ...current.captionTransforms, [captionId]: transform } } : { ...current, textTransforms: { ...current.textTransforms, captions: transform } };
+                    }, `caption-position:${captionId ?? "all"}`)}
+                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <ColorField
+                      label={t("captions.text")}
+                      inputLabel={t("captions.textColor")}
+                      value={doc.captions.color}
+                      onChange={(color) => caption({ color })}
+                    />
+                    <ColorField
+                      label={t("captions.highlight")}
+                      inputLabel={t("captions.highlightColor")}
+                      value={doc.captions.accent}
+                      onChange={(accent) => caption({ accent })}
+                    />
+                  </div>
+                  <SwitchRow
+                    id="caption-background"
+                    label={t("captions.background")}
+                    checked={doc.captions.background}
+                    onChange={(background) => caption({ background })}
+                  />
+                  <SwitchRow
+                    id="caption-karaoke"
+                    label={t("captions.karaoke")}
+                    checked={!!doc.captions.karaoke}
+                    onChange={(karaoke) => caption({ karaoke })}
+                  />
+                  <SwitchRow
+                    id="caption-uppercase"
+                    label={t("captions.uppercase")}
+                    checked={!!doc.captions.uppercase}
+                    onChange={(uppercase) => caption({ uppercase })}
                   />
                   <div className="flex items-center justify-between gap-3">
-                    <p className="text-xs text-muted-foreground">
-                      {t("captions.scriptHint")}
-                    </p>
+                    <Label className="text-sm font-normal">{t("captions.wordsPerCaption")}</Label>
+                    <Select
+                      value={String(doc.captions.wordsPerLine)}
+                      onValueChange={(n) => caption({ wordsPerLine: Number(n) })}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        aria-label={t("captions.wordsPerCaption")}
+                        className="w-16 tabular-nums"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                          <SelectItem key={n} value={String(n)}>
+                            {n}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
                     <Button
                       size="sm"
+                      variant="outline"
                       onClick={() => {
+                        const effectiveStyle: CaptionStyle = {
+                          ...doc.captions,
+                          size: clamp(Math.round(captionSize), 20, 132),
+                          y: clamp(Number((doc.captions.y + placement.y + rowShift).toFixed(4)), 0.1, 0.9),
+                        };
                         try {
-                          const currentText = doc.words.map((w) => w.text).join(" ").trim().replace(/\s+/g, " ");
-                          const targetText = script.trim().replace(/\s+/g, " ");
-                          if (currentText !== targetText) {
-                            update((d) => ({
-                              ...d,
-                              words: replaceWords(
-                                d.words,
-                                script,
-                                asset.duration,
-                              ),
-                            }));
-                          }
-                          setScript(null);
-                        } catch (e) {
-                          toast.error(editorMessage(t, (e as Error).message));
+                          localStorage.setItem(
+                            "supoclip-caption-style",
+                            JSON.stringify(effectiveStyle),
+                          );
+                          toast.success(t("captions.saved"));
+                        } catch {
+                          toast.error(t("captions.saveFailed"));
                         }
                       }}
                     >
-                      {t("captions.applyScript")}
+                      <Bookmark />
+                      {t("captions.saveStyle")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        try {
+                          const raw = JSON.parse(
+                            localStorage.getItem("supoclip-caption-style") ||
+                              "null",
+                          );
+                          if (!raw?.font || !raw?.size) {
+                            toast.info(t("captions.saveFirst"));
+                            return;
+                          }
+                          const nextStyle: CaptionStyle = {
+                            ...doc.captions,
+                            ...raw,
+                            template:
+                              isFxTemplate(raw.template) && !fxAvailable
+                                ? doc.captions.template
+                                : (raw.template ?? doc.captions.template),
+                          };
+                          const applyStyle = (d: EditDocument): EditDocument => {
+                            const nextTextTransforms = d.textTransforms ? { ...d.textTransforms } : undefined;
+                            if (nextTextTransforms) delete nextTextTransforms.captions;
+                            return {
+                              ...d,
+                              captions: nextStyle,
+                              ...(nextTextTransforms ? { textTransforms: nextTextTransforms } : {}),
+                              ...(d.captionTransforms ? { captionTransforms: {} } : {}),
+                            };
+                          };
+                          if (isFxTemplate(nextStyle.template) || isFxTemplate(doc.captions.template) || doc.fx) {
+                            void fxEditor.apply(fxEditor.style, applyStyle, { keepChangeOnNeedsPlan: true });
+                          } else {
+                            update(applyStyle, "caption-style");
+                          }
+                        } catch {
+                          toast.error(t("captions.loadFailed"));
+                        }
+                      }}
+                    >
+                      {t("captions.loadStyle")}
                     </Button>
                   </div>
-                </div>
-              )}
-              <TranscriptWordList
-                words={doc.words}
-                segments={doc.segments}
-                activeWordId={activeWordId}
-                duration={asset.duration}
-                seek={seek}
-                update={update}
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                className="w-full"
-                onClick={() => {
-                  const at = timeRef?.current ?? time;
-                  update((d) => ({
-                    ...d,
-                    words: [
-                      ...d.words,
-                      {
-                        id: uid(),
-                        text: t("captions.newWord"),
-                        start: Math.min(at, asset.duration - 0.1),
-                        end: Math.min(asset.duration, at + 0.5),
-                        highlight: false,
-                      },
-                    ].sort((a, b) => a.start - b.start),
-                  }));
-                }}
-              >
-                <Plus />
-                {t("captions.addWord")}
-              </Button>
-            </Section>
+                </Section>
+              </>
+            ) : (
+              <CaptionText doc={doc} activeWordId={activeWordId} update={update} seek={jump}
+                playhead={() => timeRef ? outputTime(doc, index, timeRef.current) : editTime} />
+            )}
           </TabsContent>
           <TabsContent value="framing" className="space-y-6 p-4">
             <Section
               title={t("framing.title")}
-              description={t("framing.description")}
+              description={doc.segments.length > 1 ? t("framing.segmentHint", { n: index + 1 }) : t("framing.description")}
             >
+              {doc.segments.length > 1 && (
+                <Button variant="outline" size="sm" className="w-full"
+                  disabled={!doc.segments.some(s => s.crop)}
+                  onClick={() => update(current => setCrop(current, index, {}, true))}>
+                  {t("framing.applyToAll")}
+                </Button>
+              )}
               {asset.landscapeRecommended && doc.framing.aspect !== "original" && <Alert><Info /><AlertDescription>
                 {t("framing.landscapeHint")}
-                <Button variant="outline" size="sm" className="mt-2 w-full" onClick={() => update(current => ({ ...current, framing: { ...current.framing, aspect: "original", fit: "contain", zoom: 1, x: .5, y: .5 } }))}>{t("framing.useLandscape")}</Button>
+                <Button variant="outline" size="sm" className="mt-2 w-full" onClick={() => update(current => setCrop({ ...current, framing: { ...current.framing, aspect: "original" } }, index, { fit: "contain", zoom: 1, x: .5, y: .5 }, true))}>{t("framing.useLandscape")}</Button>
               </AlertDescription></Alert>}
               <Field label={t("framing.aspect")}>
                 <ToggleGroup
@@ -1028,23 +619,16 @@ export const Inspector = memo(function Inspector({
                   variant="outline"
                   aria-label={t("framing.fit")}
                   className="w-full"
-                  value={doc.framing.fit}
-                  onValueChange={(fit) =>
-                    fit &&
-                    update((d) => ({
-                      ...d,
-                      framing: {
-                        ...d.framing,
-                        fit: fit as EditDocument["framing"]["fit"],
-                      },
-                    }))
-                  }
+                  value={frame.fit === "auto" && frame.aspect !== "vertical" ? "contain" : frame.fit}
+                  onValueChange={(fit) => fit && adjust({
+                    fit: fit as typeof frame.fit, x: .5, y: .5, zoom: 1,
+                  })}
                 >
-                  {asset.hasLayout && <ToggleGroupItem value="auto" className="flex-1 text-xs">{t("framing.autoLayout")}</ToggleGroupItem>}
-                  <ToggleGroupItem value="cover" className="flex-1 text-xs">
+                  {asset.hasLayout && frame.aspect === "vertical" && <ToggleGroupItem value="auto" className="min-w-0 flex-1 px-1 text-xs whitespace-normal">{t("framing.autoLayout")}</ToggleGroupItem>}
+                  <ToggleGroupItem value="cover" className="min-w-0 flex-1 px-1 text-xs whitespace-normal">
                     {t("framing.fill")}
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="contain" className="flex-1 text-xs">
+                  <ToggleGroupItem value="contain" className="min-w-0 flex-1 px-1 text-xs whitespace-normal">
                     {t("framing.contain")}
                   </ToggleGroupItem>
                 </ToggleGroup>
@@ -1056,51 +640,31 @@ export const Inspector = memo(function Inspector({
                 min={1}
                 max={3}
                 step={0.01}
-                value={doc.framing.zoom}
+                value={frame.zoom}
                 unit="×"
-                onChange={(zoom) =>
-                  update(
-                    (d) => ({ ...d, framing: { ...d.framing, zoom } }),
-                    "zoom",
-                  )
-                }
+                onChange={(zoom) => adjust({ zoom }, "zoom")}
               />
               <Range
                 label={t("framing.horizontal")}
                 min={0}
                 max={100}
-                value={doc.framing.x * 100}
+                value={frame.x * 100}
                 unit="%"
-                onChange={(x) =>
-                  update(
-                    (d) => ({ ...d, framing: { ...d.framing, x: x / 100 } }),
-                    "position",
-                  )
-                }
+                onChange={(x) => adjust({ x: x / 100 }, "position")}
               />
               <Range
                 label={t("framing.vertical")}
                 min={0}
                 max={100}
-                value={doc.framing.y * 100}
+                value={frame.y * 100}
                 unit="%"
-                onChange={(y) =>
-                  update(
-                    (d) => ({ ...d, framing: { ...d.framing, y: y / 100 } }),
-                    "position",
-                  )
-                }
+                onChange={(y) => adjust({ y: y / 100 }, "position")}
               />
               <Button
                 size="sm"
                 variant="outline"
                 className="w-full"
-                onClick={() =>
-                  update((d) => ({
-                    ...d,
-                    framing: { ...d.framing, x: 0.5, y: 0.5, zoom: 1 },
-                  }))
-                }
+                onClick={() => adjust({ x: 0.5, y: 0.5, zoom: 1, fit: frame.fit })}
               >
                 <AlignCenter />
                 {t("framing.center")}
@@ -1109,6 +673,7 @@ export const Inspector = memo(function Inspector({
           </TabsContent>
           <TabsContent value="broll" className="p-4">
             <BRollPanel
+              editTime={editTime}
               doc={doc}
               asset={asset}
               endpoint={endpoint}

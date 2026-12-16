@@ -843,6 +843,7 @@ PUBLIC_TASK_FIELDS = {
     "updated_at",
 }
 PUBLIC_CLIP_FIELDS = {
+    "media_version",
     "id",
     "filename",
     "start_time",
@@ -920,7 +921,7 @@ def _build_public_task(task: Dict[str, Any], share_token: str) -> Dict[str, Any]
         public_clip["thumbnail_url"] = clip_thumbnail_url(
             str(task.get("id") or ""),
             str(clip["id"]),
-            clip.get("filename"),
+            clip.get("media_version") or clip.get("filename"),
             share_token=share_token,
         )
         public_task["clips"].append(public_clip)
@@ -2399,7 +2400,7 @@ async def _serve_clip_thumbnail(
     public: bool,
 ) -> Response:
     bucket_width = normalize_thumbnail_width(width)
-    etag = thumbnail_etag(str(clip["id"]), clip.get("filename"), bucket_width)
+    etag = thumbnail_etag(str(clip["id"]), clip.get("file_path") or clip.get("filename"), bucket_width)
     versioned = bool(request.query_params.get("v"))
     visibility = "public" if public else "private"
     cache_control = (

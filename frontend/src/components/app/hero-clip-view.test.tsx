@@ -107,6 +107,11 @@ describe("heroMoments", () => {
     ]);
   });
 
+  it("does not bring back removed chapters from the original plan", () => {
+    const plan: WorkflowPlan = { version: "wf-v1", workflow: "recap", points: [{ label: "Deleted", output_start: 0 }] };
+    expect(heroMoments("recap", clip({ workflow_meta: { points: [] } }), plan)).toEqual([]);
+  });
+
   it("shows a point with a setup once", () => {
     const meta = { ranges: [[34, 39], [52, 72], [188, 216]] as [number, number][], points: [
       { label: "Certainty", kind: "point" as const, range_index: 0, output_start: 0 },

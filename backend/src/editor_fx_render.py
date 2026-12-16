@@ -737,7 +737,7 @@ def _legacy_render(document, ctx, *, head: str, head_label: str, broll_inputs: l
         # The fragment reads the source as P3's input 1; here it is input 0.
         filters.append(_VOICE_INPUT.sub("[0:a", voice))
         filters.append(f"[fxa_voice0]volume={0 if document.muted else document.volume}[fxs_a]")
-    command = ["ffmpeg", "-y", "-i", str(ctx.input_path), *broll_inputs,
+    command = ["ffmpeg", "-y", "-i", str(ctx.input_path), *getattr(ctx, "picture_inputs", ()), *broll_inputs,
                "-filter_complex", ";".join(filters), "-map", "[fxs_out]"]
     if voice:
         command += ["-map", "[fxs_a]", "-c:a", "aac", "-b:a", AUDIO_BITRATE]
@@ -817,11 +817,19 @@ def render_document_fx(document, ctx) -> dict:
     inputs = bound_inputs()
     has_audio = bool(getattr(ctx, "voice_fragment", None))
     broll_inputs = list(getattr(ctx, "broll_inputs", None) or [])
+    picture_inputs = list(getattr(ctx, "picture_inputs", None) or [])
+    picture_head = getattr(ctx, "picture_head", None)
     fonts_dir = getattr(ctx, "fonts_dir", None)
     encode_args = list(getattr(ctx, "encode_args", None) or []) or None
     level = "none"
     applied_warp: list[dict] = []
     attempts: list[str] = []
+
+    def without_broll():
+        if picture_head:
+            return picture_head, "[fxh_framed]"
+        return _head_without_broll(document, segments, out_w=out_w, out_h=out_h,
+                                   source_w=source_w, source_h=source_h)
 
     def check_cancel() -> None:
         if _cancelled(should_cancel):
@@ -851,7 +859,7 @@ def render_document_fx(document, ctx) -> dict:
             temporary.unlink(missing_ok=True)
             analysis_head = head
             analysis_head_label = head_label
-            if inputs_args:
+            if picture_inputs or inputs_args:
                 # Inline face/matte analysis runs on input 0 alone; strip B-roll inputs
                 # so ffmpeg never fails with "Invalid file index 1 in filtergraph".
                 analysis_head, analysis_head_label = _head_without_broll(
@@ -859,7 +867,7 @@ def render_document_fx(document, ctx) -> dict:
                 )
             return run_fx_chain(
                 input_path=Path(ctx.input_path), output_path=temporary, head=head, head_label=head_label,
-                out_w=out_w, out_h=out_h, broll_overlays=[], broll_inputs=inputs_args, subtitle_ass_path=ass,
+                out_w=out_w, out_h=out_h, broll_overlays=[], broll_inputs=picture_inputs + inputs_args, subtitle_ass_path=ass,
                 fonts_dir=fonts_dir, request=req, mode=mode, voice_fragment=getattr(ctx, "voice_fragment", None),
                 scratch_dir=work, encode_args=encode_args, has_audio=has_audio,
                 should_cancel=should_cancel, on_progress=progress,
@@ -875,8 +883,7 @@ def render_document_fx(document, ctx) -> dict:
                 level, applied_warp = "full", list(result.applied_warp)
             elif result is not None and (result.error or "").startswith("p1") and head_inputs:
                 # B-roll is the usual P1 breaker (AR-M11): the same plan without cutaways.
-                head, head_label = _head_without_broll(document, segments, out_w=out_w, out_h=out_h,
-                                                       source_w=source_w, source_h=source_h)
+                head, head_label = without_broll()
                 head_inputs = []
                 request = replace(request, broll_windows=())
                 result = _full_level(document, ctx, request, chain, head=head, head_label=head_label,
@@ -916,8 +923,7 @@ def render_document_fx(document, ctx) -> dict:
                 failed("none", str(exc))
                 check_cancel()
                 temporary.unlink(missing_ok=True)
-                head, head_label = _head_without_broll(document, segments, out_w=out_w, out_h=out_h,
-                                                       source_w=source_w, source_h=source_h)
+                head, head_label = without_broll()
                 head_inputs = []
                 _legacy_render(document, ctx, head=head, head_label=head_label, broll_inputs=[], ass=ass_none,
                                total=total, should_cancel=should_cancel, on_progress=on_progress,
@@ -932,6 +938,9 @@ def render_document_fx(document, ctx) -> dict:
             len(request.plan.cues) if request is not None else 0,
             bool(applied_warp), round((time.monotonic() - started) * 1000), json.dumps(attempts)[:1000],
         )
-        return {"level": level, "applied_warp": applied_warp}
+        outcome = {"level": level, "applied_warp": applied_warp}
+        if broll_inputs and not head_inputs:
+            outcome["broll_dropped"] = True
+        return outcome
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -452,12 +452,15 @@ async def test_prepare_keeps_split_and_stacked_layouts_in_preview_and_export(
     assert state["status"] == "ready", state
     assert calls and calls[0]["output_format"] == "original"
     framing = state["draft"]["document"]["framing"]
-    assert framing["aspect"] == "vertical" and framing["zoom"] == 1 and framing["fit"] == "cover"
-    preview, size = _pixel(directory / "clean.mp4", 540, 400)
-    bottom, _ = _pixel(directory / "clean.mp4", 540, 1500)
+    assert framing["aspect"] == "vertical" and framing["zoom"] == 1 and framing["fit"] == "auto"
+    assert state["hasLayout"] is True
+    preview, size = _pixel(directory / "layout.mp4", 540, 400)
+    bottom, _ = _pixel(directory / "layout.mp4", 540, 1500)
     assert size == (1080, 1920)
     assert _is_red(preview) and _is_blue(bottom)
-    assert state["width"] == 1080 and state["height"] == 1920
+    assert state["width"] == 640 and state["height"] == 360
+    wide, size = _pixel(directory / "clean.mp4", 580, 180)
+    assert size == (640, 360) and _is_blue(wide)
 
     document = EditDocument.model_validate(state["draft"]["document"])
     render_document(directory, "exportjob", document, "tiktok")
@@ -606,3 +609,32 @@ def test_the_vertical_plan_round_trips_through_the_source_map(tmp_path):
         assert load_clip_vertical_layout(clip) is None
     save_clip_vertical_layout(clip, None)
     assert load_clip_vertical_layout(clip) is None
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
+def test_per_segment_crops_switch_between_layout_and_camera_across_continuous_splits(tmp_path):
+    _landscape(tmp_path / "clean.mp4")
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+        "color=c=lime:size=180x320:rate=30:duration=1", "-c:v", "libx264", str(tmp_path / "layout.mp4"),
+    ], check=True)
+    document = EditDocument.model_validate({
+        "framing": {"aspect": "vertical", "fit": "auto"},
+        "segments": [
+            {"id": "left", "start": 0, "end": .3, "crop": {"fit": "cover", "x": 0}},
+            {"id": "generated", "start": .3, "end": .6},
+            {"id": "right", "start": .6, "end": 1, "crop": {"fit": "cover", "x": 1}},
+        ],
+        "captions": {"enabled": False},
+    })
+    render_document(tmp_path, "crops", document, "tiktok")
+    output = tmp_path / "export-crops.mp4"
+    pixels = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(output), "-vf", "scale=1:1",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+    ])
+    frames = np.frombuffer(pixels, dtype=np.uint8).reshape(-1, 3)
+    assert 29 <= len(frames) <= 31
+    assert _is_red(frames[3])
+    assert frames[12][1] > 175 and frames[12][0] < 85
+    assert _is_blue(frames[24])

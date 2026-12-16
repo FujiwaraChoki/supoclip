@@ -27,18 +27,24 @@ import {
 import {
   brollAlpha,
   brollAt,
+  mappedBroll,
   clamp,
   documentNeedsFx,
   editDuration,
   finalDuration,
   footageKey,
   footageUrl,
-  frameRect,
   fxWarp,
   locate,
   mappedFx,
+  dragCrop,
   outputSize,
   outputTime,
+  segmentFraming,
+  setCrop,
+  usesLayout,
+  uid,
+  type Framing,
   timecode,
   type BRollFootage,
   type EditDocument,
@@ -161,6 +167,7 @@ interface Props {
   navigate: (offset: number) => void;
   textDraft?: TextDraft;
   tab: InspectorTab;
+  showFraming?: () => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** Shown under the transport, inside the viewer card (the AI edit field). */
@@ -182,6 +189,7 @@ export const Preview = memo(function Preview({
   navigate,
   textDraft,
   tab,
+  showFraming,
   update,
   videoRef,
   footer,
@@ -196,19 +204,20 @@ export const Preview = memo(function Preview({
     audioRef = useRef<{ context: AudioContext; gain: GainNode } | null>(null);
   // One hidden, muted player per stock video, kept in step with the clip.
   const brollPlayers = useRef(new Map<string, HTMLVideoElement>());
-  const footage = useMemo(
-    () => [
-      ...new Map((doc.broll ?? []).map((b) => [footageKey(b.footage), b.footage])).entries(),
-    ] as [string, BRollFootage][],
-    [doc.broll],
-  );
+  const footage = useMemo(() => {
+    const visible = new Map<string, BRollFootage>();
+    for (const { clip } of mappedBroll(doc)) visible.set(footageKey(clip.footage), clip.footage);
+    return [...visible];
+  }, [doc]);
   const [fxResources, setFxResources] = useState(0);
   useEffect(() => onEditorFxResources(() => setFxResources((v) => v + 1)), []);
   // Dynamic edits: the person matte and reaction GIFs are hidden players synced like B-roll.
   const needsFx = documentNeedsFx(doc);
-  const base: "layout" | "clean" = asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical" ? "layout" : "clean";
+  const onlyLayout = doc.segments.every(s => usesLayout(doc, s, asset));
+  const mixed = !onlyLayout && doc.segments.some(s => usesLayout(doc, s, asset));
+  const base: "layout" | "clean" = onlyLayout ? "layout" : "clean";
   const mapped = useMemo(() => (needsFx ? mappedFx(doc) : []), [doc.segments, doc.fx, needsFx]); // eslint-disable-line react-hooks/exhaustive-deps
-  const matteUrl = asset.matteVersion && (!asset.faceTrack || asset.faceTrack.base === base)
+  const matteUrl = !mixed && asset.matteVersion && (!asset.faceTrack || asset.faceTrack.base === base)
     && mapped.some((cue) => cue.kind === "accent" && cue.variant === "behind")
     ? `${endpoint}/media/matte.mp4?v=${encodeURIComponent(asset.matteVersion)}` : null;
   const reactionIds = useMemo(() => [...new Set(mapped
@@ -222,10 +231,10 @@ export const Preview = memo(function Preview({
   const readyKey = readyReactions.join("\u0000");
   const session = useMemo<EditorFxSession>(() => ({
     base,
-    faceTrack: asset.faceTrack ?? null,
+    faceTrack: mixed ? null : asset.faceTrack ?? null,
     matte: !!matteUrl && matteReady,
     reactions: readyKey ? readyKey.split("\u0000") : [],
-  }), [base, asset.faceTrack, matteUrl, matteReady, readyKey]);
+  }), [base, mixed, asset.faceTrack, matteUrl, matteReady, readyKey]);
   useEffect(() => setMatteReady(false), [matteUrl]);
   useEffect(() => setReadyReactions((ready) => ready.filter((id) => reactionKey.split("\u0000").includes(id))), [reactionKey]);
   // The warped clock (final time F) and the dynamic-edit audio controller.
@@ -271,9 +280,12 @@ export const Preview = memo(function Preview({
   const drag = useRef<{
     x: number;
     y: number;
-    startX: number;
-    startY: number;
+    group: string;
+    frame: Framing;
+    initial: Pick<EditDocument, "framing" | "segments">;
+    moved: boolean;
   } | null>(null);
+  const layoutRef = useRef<HTMLVideoElement>(null);
   const size = outputSize(doc, asset.width, asset.height);
   const resolution = usePreviewResolution(pictureRef, size);
   useEffect(() => {
@@ -579,19 +591,32 @@ export const Preview = memo(function Preview({
               player.pause();
           syncFxAudio(warped && state.playing ? state.o : toOutput(warp, editTime), warped ? state.playing : !video.paused);
         }
-        if (context)
+        // Keep a single audio clock even when one shot uses the generated
+        // composition and its neighbor uses the full camera image.
+        const layout = layoutRef.current;
+        if (layout && layout.readyState >= 1) {
+          if (Math.abs(layout.currentTime - sourceTime) > (video.paused ? 0.012 : 0.08))
+            layout.currentTime = sourceTime;
+          layout.playbackRate = video.playbackRate;
+          if (video.paused && !layout.paused) layout.pause();
+          if (!video.paused && layout.paused) void layout.play().catch(() => {});
+        }
+        const shot = currentDoc.segments[index] ?? segment;
+        const picture = layout && usesLayout(currentDoc, shot, asset) ? layout : video;
+        if (context && picture.readyState >= 2)
           drawEditorFrame(
             context,
             currentRenderDoc,
-            video.videoWidth || asset.width,
-            video.videoHeight || asset.height,
+            picture.videoWidth || asset.width,
+            picture.videoHeight || asset.height,
             editClock,
             (rect, target) =>
-              target.drawImage(video, rect.x, rect.y, rect.width, rect.height),
+              target.drawImage(picture, rect.x, rect.y, rect.width, rect.height),
             asset.captionLooks,
             layer,
             "none",
             fxFrame,
+            segmentFraming(currentDoc, shot),
           );
       }
     };
@@ -618,6 +643,7 @@ export const Preview = memo(function Preview({
     schedule();
     const mediaElements: HTMLVideoElement[] = [];
     if (videoRef.current) mediaElements.push(videoRef.current);
+    if (layoutRef.current) mediaElements.push(layoutRef.current);
     if (matteRef.current) mediaElements.push(matteRef.current);
     for (const player of brollPlayers.current.values()) mediaElements.push(player);
     for (const player of reactionPlayers.current.values()) mediaElements.push(player);
@@ -636,9 +662,7 @@ export const Preview = memo(function Preview({
       }
     };
   }, [
-    asset.captionLooks,
-    asset.height,
-    asset.width,
+    asset,
     doc.segments,
     doc.framing,
     doc.effects,
@@ -753,6 +777,8 @@ export const Preview = memo(function Preview({
             }}
             onError={() => setMediaError(true)}
           />
+          {mixed && <video ref={layoutRef} src={`${endpoint}/media/layout.mp4${asset.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""}`}
+            className="hidden" crossOrigin="anonymous" muted playsInline preload="auto" onError={() => setMediaError(true)} />}
           {footage.map(([key, item]) => (
             <video
               key={key}
@@ -804,55 +830,41 @@ export const Preview = memo(function Preview({
             width={resolution.width}
             height={resolution.height}
             aria-label={t("preview.canvas")}
-            className={`block h-full w-full touch-none ${tab === "framing" ? "cursor-move" : "cursor-default"}`}
+            className={cn("block h-full w-full cursor-grab active:cursor-grabbing", tab === "framing" ? "touch-none" : "touch-pan-y")}
             onPointerDown={(e) => {
-              if (tab !== "framing") return;
+              if (!e.isPrimary || e.button !== 0) return;
               drag.current = {
                 x: e.clientX,
                 y: e.clientY,
-                startX: doc.framing.x,
-                startY: doc.framing.y,
+                group: `gesture:${uid()}`,
+                frame: segmentFraming(doc, doc.segments[segmentIndex]),
+                initial: { framing: doc.framing, segments: doc.segments },
+                moved: false,
               };
               e.currentTarget.setPointerCapture(e.pointerId);
             }}
             onPointerMove={(e) => {
-              if (!drag.current) return;
-              const box = e.currentTarget.getBoundingClientRect(),
-                deltaX = e.clientX - drag.current.x,
-                deltaY = e.clientY - drag.current.y;
-                const video = videoRef.current;
-                const rect = frameRect(
-                  doc.framing,
-                  video?.videoWidth || (base === "layout" ? size.width : asset.width),
-                  video?.videoHeight || (base === "layout" ? size.height : asset.height),
-                  box.width,
-                  box.height,
-                );
-                const x = clamp(
-                    drag.current.startX +
-                      (Math.abs(box.width - rect.width) > 1
-                        ? deltaX / (box.width - rect.width)
-                        : 0),
-                    0,
-                    1,
-                  ),
-                  y = clamp(
-                    drag.current.startY +
-                      (Math.abs(box.height - rect.height) > 1
-                        ? deltaY / (box.height - rect.height)
-                        : 0),
-                    0,
-                    1,
-                  );
-                update(
-                  (d) => ({ ...d, framing: { ...d.framing, x, y } }),
-                  "drag-frame",
-                );
+              const gesture = drag.current;
+              if (!gesture || !e.isPrimary) return;
+              const box = e.currentTarget.getBoundingClientRect();
+              const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+              if (Math.hypot(dx, dy) < 3) {
+                if (gesture.moved) update(d => ({ ...d, ...gesture.initial }), gesture.group);
+                return;
+              }
+              gesture.moved = true;
+              pausePlayback();
+              if (tab !== "framing") showFraming?.();
+              const crop = dragCrop(gesture.frame, asset, box, dx, dy);
+              update(d => setCrop(d, segmentIndex, crop), gesture.group);
             }}
+            onLostPointerCapture={() => { drag.current = null; }}
             onPointerUp={() => {
               drag.current = null;
             }}
             onPointerCancel={() => {
+              const gesture = drag.current;
+              if (gesture?.moved) update(d => ({ ...d, ...gesture.initial }), gesture.group);
               drag.current = null;
             }}
           />
@@ -891,8 +903,8 @@ export const Preview = memo(function Preview({
           </p>
         )}
       </div>
-      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 pb-2 sm:px-4">
-        <div className="flex items-center gap-1">
+      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 pb-2 max-[380px]:gap-1 max-[380px]:px-1 sm:px-4">
+        <div className="flex items-center gap-1 max-[380px]:gap-0">
           <Tooltip>
             <TooltipTrigger asChild>
               <Toggle
@@ -913,7 +925,7 @@ export const Preview = memo(function Preview({
             <SelectTrigger
               size="sm"
               aria-label={t("preview.speed")}
-              className="h-8 w-[4.5rem] rounded-full border-transparent shadow-none hover:bg-accent tabular-nums"
+              className="h-8 w-[4.5rem] gap-1 rounded-full border-transparent px-1.5 tabular-nums shadow-none hover:bg-accent max-[380px]:w-16 max-[380px]:px-1"
             >
               <SelectValue />
             </SelectTrigger>
@@ -926,7 +938,7 @@ export const Preview = memo(function Preview({
             </SelectContent>
           </Select>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 max-[380px]:gap-0">
           <ToolButton
             label={t("preview.previousFrame")}
             shortcut="←"
@@ -950,14 +962,14 @@ export const Preview = memo(function Preview({
             <SkipForward />
           </ToolButton>
         </div>
-        <div className="flex items-center justify-end gap-2 text-xs tabular-nums">
+        <div className="flex items-center justify-end gap-2 text-xs tabular-nums max-[380px]:gap-1">
           {doc.muted && (
             <VolumeX
               aria-label={t("preview.muted")}
               className="size-3.5 text-muted-foreground"
             />
           )}
-          <span className="whitespace-nowrap font-mono text-[13px] font-medium">
+          <span className="whitespace-nowrap font-mono text-[13px] font-medium max-[380px]:text-xs">
             {timecode(
               clamp(
                 warpDisplayTime ?? toOutput(fxWarp(doc), outputTime(

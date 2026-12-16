@@ -63,11 +63,13 @@ test.describe.serial("real local processing and editing", () => {
     await page.getByRole("button", { name: "Edit script", exact: true }).click();
     await page.getByLabel("Subtitle text").fill("These elephants have really long trunks. That is pretty cool.");
     await page.getByRole("button", { name: "Apply script", exact: true }).click();
+    await page.getByRole("radio", { name: "Caption style" }).click();
     await page.getByRole("slider", { name: "Subtitle size", exact: true }).press("Home");
     await page.getByRole("slider", { name: "Subtitle size", exact: true }).press("ArrowRight");
-    await expect(page.getByRole("status").filter({ hasText: "All changes saved" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Draft autosaved" })).toBeVisible();
     await page.reload();
     await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("These");
+    await page.getByRole("radio", { name: "Caption style" }).click();
     await expect(page.getByRole("slider", { name: "Subtitle size", exact: true })).toHaveAttribute("aria-valuenow", "21");
     const video = page.locator("video");
     await expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);
@@ -76,7 +78,8 @@ test.describe.serial("real local processing and editing", () => {
     const volume = page.getByRole("slider", { name: "Volume", exact: true });
     await volume.press("Home");
     for (let step = 0; step < 50; step++) await volume.press("ArrowRight");
-    await page.getByRole("button", { name: "Export", exact: true }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Export a copy", exact: true }).click();
     await page.getByRole("button", { name: /On this device/ }).click();
     const download = page.waitForEvent("download", { timeout: 120_000 });
     await page.getByRole("button", { name: "Export clip", exact: true }).click();
@@ -108,7 +111,7 @@ test.describe.serial("real local processing and editing", () => {
     await page.getByLabel("Seek to word 2", { exact: true }).click();
     await page.getByRole("button", { name: "Split at playhead" }).click();
     await expect(page.getByText("Segment 2", { exact: true })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "All changes saved" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Draft autosaved" })).toBeVisible();
     const draft = await ok(await page.request.get(`/api/tasks/${taskId}/clips/${clipId}/editor`));
     expect(draft.draft.document.segments).toHaveLength(2);
     const unchanged = await ok(await page.request.get(`/api/tasks/${taskId}`));

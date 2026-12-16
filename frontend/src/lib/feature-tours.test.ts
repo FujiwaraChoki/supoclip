@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { locales } from "@/i18n/config";
 import { dueTours, FEATURE_TOURS, MAX_ONBOARDING_STEPS, MAX_TOUR_STEPS, maxSteps } from "./feature-tours";
 
 const BEFORE = "2026-01-01T00:00:00Z";
@@ -34,7 +35,7 @@ describe("feature tours", () => {
 
   it("has the words for every step in every language", () => {
     const root = join(process.cwd(), "messages");
-    for (const locale of readdirSync(root)) {
+    for (const locale of locales) {
       const messages = JSON.parse(readFileSync(join(root, locale, "tours.json"), "utf8"));
       for (const tour of FEATURE_TOURS) for (const step of tour.steps) {
         expect(messages[tour.id][step.message].title, `${locale} ${tour.id}`).toBeTruthy();

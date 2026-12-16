@@ -83,8 +83,9 @@ describe("FeatureTourHost", () => {
     expect(posted).toEqual(["welcome"]);
     fireEvent.click(screen.getByText("Show me 👀"));
     // No workflow picker, Social, Analytics or plan here: those are passed over, the last three without a visit.
-    for (const title of ["Start with a video", "Set the look once", "Library", "Your clips, ranked", "Clip from your AI assistant", "Your caption style"]) {
+    for (const title of ["Start with a video", "Set the look once", "Library", "Edit and save a clip", "Clip from your AI assistant", "Your caption style"]) {
       expect(await screen.findByText(title, undefined, { timeout: 2500 })).toBeTruthy();
+      if (title === "Edit and save a clip") expect(screen.getByText(/private until you choose Save video/)).toBeTruthy();
       fireEvent.click(screen.getByText("Next"));
     }
     expect(await screen.findByText("You’re ready", undefined, { timeout: 2500 })).toBeTruthy();

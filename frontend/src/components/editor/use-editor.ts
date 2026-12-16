@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiRequestError, parseApiError } from "@/lib/api-error";
-import { remapCaptionTransforms, type EditDocument, type EditorState } from "@/lib/editor/document";
+import { remapCaptionTransforms, type EditDocument, type EditorState, type VideoSave } from "@/lib/editor/document";
 import { draftCacheKey, readDraft, removeDraft, writeDraft } from "@/lib/editor/draft-cache";
 
 export async function editorRequest<T>(
@@ -142,7 +142,22 @@ export function useEditor(endpoint: string) {
   const [status, setStatus] = useState("Preparing preview…");
   const [error, setError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState(false);
-  const [savedRevision, setSavedRevision] = useState(0);
+  const [draftRevision, setDraftRevision] = useState(0);
+  const [appliedRevision, setAppliedRevision] = useState(0);
+  // Undo can produce the saved video at a newer draft revision. A later
+  // render invalidates that match even when a PATCH arrives out of order.
+  const [matchesRevision, setMatchesRevision] = useState<number | null>(null);
+  const [videoSave, setVideoSave] = useState<VideoSave | null>(null);
+  const [startingSave, setStartingSave] = useState(false);
+  const [videoError, setVideoError] = useState<"failed" | "conflict" | "busy" | null>(null);
+  const requesting = useRef(false);
+  const syncVideo = useCallback((state: EditorState) => {
+    setDraftRevision(state.draft.revision);
+    setAppliedRevision(state.appliedRevision ?? 0);
+    setMatchesRevision(state.matchesVideo ? state.appliedRevision ?? 0 : null);
+    setVideoSave(state.videoSave ?? null);
+    setVideoError(!state.matchesVideo && state.videoSave?.status === "failed" && state.videoSave.saveRevision > (state.appliedRevision ?? 0) ? "failed" : null);
+  }, []);
   const historyRef = useRef<History | null>(null);
   const assetRef = useRef<EditorState | null>(null);
   const revision = useRef(0),
@@ -275,7 +290,7 @@ export function useEditor(endpoint: string) {
       if (mounted.current) setStatus("Saving…");
       const operation = (async () => {
         try {
-          const result = await editorRequest<{ revision: number; basis?: string }>(
+          const result = await editorRequest<Pick<EditorState, "appliedRevision" | "matchesVideo"> & { revision: number; basis?: string }>(
             endpoint,
             "PATCH",
             { basis: a.basis, revision: revision.current, document },
@@ -290,7 +305,9 @@ export function useEditor(endpoint: string) {
           // Persist the updated revision locally even if the user navigated away while the save was in flight.
           if (historyRef.current) cache(historyRef.current);
           if (mounted.current) {
-            setSavedRevision(result.revision);
+            setDraftRevision(result.revision);
+            setMatchesRevision(result.matchesVideo ? result.appliedRevision ?? 0 : null);
+            if (result.matchesVideo) setVideoError(null);
             setError(null);
             setStatus(
               historyRef.current && docKey(historyRef.current.present) === saved.current
@@ -318,6 +335,75 @@ export function useEditor(endpoint: string) {
       }
     }
   }, [cache, docKey, endpoint, flushCache]);
+  const activeJob = videoSave?.status === "queued" || videoSave?.status === "rendering" ? videoSave.id : null;
+  // Only explicit saves render video. A newly typed change can autosave
+  // during a render without being reported as part of that video.
+  const saveVideo = useCallback(async () => {
+    if (requesting.current || activeJob || !assetRef.current) return;
+    requesting.current = true;
+    setStartingSave(true);
+    setVideoError(null);
+    try {
+      await save();
+      if (!mounted.current || !assetRef.current || revision.current === appliedRevision) return;
+      lastEdit.current.group = "";
+      const submitted = revision.current;
+      const job = await editorRequest<VideoSave>(`${endpoint}/save`, "POST", {
+        basis: assetRef.current.basis, revision: revision.current,
+      });
+      if (!mounted.current) return;
+      setVideoSave(job);
+      if (job.status === "completed") {
+        setAppliedRevision(job.saveRevision);
+        if (revision.current === submitted) setMatchesRevision(job.saveRevision);
+      }
+    } catch (error) {
+      if (mounted.current) {
+        const code = error instanceof ApiRequestError ? error.code : null;
+        setVideoError(code === "EDITOR_DRAFT_CONFLICT" ? "conflict" : code === "EDITOR_RENDER_BUSY" ? "busy" : "failed");
+      }
+    } finally {
+      requesting.current = false;
+      if (mounted.current) setStartingSave(false);
+    }
+  }, [activeJob, appliedRevision, endpoint, save]);
+  useEffect(() => {
+    if (!activeJob) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    const poll = async () => {
+      try {
+        const job = await editorRequest<VideoSave>(`${endpoint}/exports/${activeJob}`, "GET", undefined, signal);
+        if (signal.aborted) return;
+        setVideoSave(job);
+        if (job.status === "completed") {
+          setAppliedRevision(job.saveRevision);
+          if (job.matchingDraftRevision === revision.current) setMatchesRevision(job.saveRevision);
+          return;
+        }
+        if (job.status === "failed" || job.status === "cancelled") {
+          setVideoError("failed");
+          return;
+        }
+        failures = 0;
+      } catch {
+        if (signal.aborted) return;
+        if (++failures === 3) {
+          setVideoSave(null);
+          setVideoError("failed");
+          return;
+        }
+      }
+      timer = setTimeout(poll, 1200);
+    };
+    timer = setTimeout(poll, 500);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [activeJob, endpoint]);
   useEffect(() => {
     mounted.current = true;
     rebuildingRef.current = false;
@@ -342,8 +428,8 @@ export function useEditor(endpoint: string) {
           return;
         }
         assetRef.current = state;
+        syncVideo(state);
         revision.current = state.draft.revision;
-        setSavedRevision(state.draft.revision);
         saved.current = docKey(state.draft.document);
         originalKey.current = docKey(state.original);
         let h: History = {
@@ -359,12 +445,14 @@ export function useEditor(endpoint: string) {
             local.history.present?.version === 1
           ) {
             const restored = upgradeCachedHistory(local.history, state.draft.document);
-            if (
-              local.revision === state.draft.revision ||
-              docKey(restored.present) === saved.current
-            )
+            if (local.revision === state.draft.revision) {
+              // A confirmed copy may differ in JSON key order or omitted
+              // defaults after a database round trip. Reuse its undo history,
+              // but only restore local content if it was actually unsynced.
+              h = local.unsaved ? restored : { ...restored, present: state.draft.document };
+            } else if (docKey(restored.present) === saved.current) {
               h = restored;
-            else if (local.unsaved) {
+            } else if (local.unsaved) {
               h = restored;
               conflict = true;
               revision.current = local.revision;
@@ -402,7 +490,7 @@ export function useEditor(endpoint: string) {
       clearTimeout(timer);
       flushCache();
     };
-  }, [cacheKey, docKey, endpoint, flushCache, generation]);
+  }, [cacheKey, docKey, endpoint, flushCache, generation, syncVideo]);
   useEffect(() => {
     if (!history || error || conflictRef.current || rebuildingRef.current) return;
     const timer = setTimeout(() => void save().catch(() => {}), 700);
@@ -444,7 +532,7 @@ export function useEditor(endpoint: string) {
     historyRef.current = h;
     cache(h, saved.current);
     if (mounted.current) {
-      setSavedRevision(state.draft.revision);
+      syncVideo(state);
       setAsset(state);
       setHistory(h);
       setError(null);
@@ -488,6 +576,8 @@ export function useEditor(endpoint: string) {
       assetRef.current = next;
       if (mounted.current) {
         setAsset(next);
+        setAppliedRevision(next.appliedRevision ?? 0);
+        setMatchesRevision(null);
         // Clear any transient basis-mismatch error that raced with the clip filename flip.
         if (!conflictRef.current) setError(null);
       }
@@ -516,6 +606,8 @@ export function useEditor(endpoint: string) {
       if (mounted.current) {
         setHistory(null);
         setAsset(null);
+        setVideoSave(null);
+        setVideoError(null);
         setError(null);
         setStorageError(false);
         setStatus("Preparing preview…");
@@ -531,9 +623,9 @@ export function useEditor(endpoint: string) {
   const hasUnappliedEdits =
     !!asset &&
     !!history &&
-    (asset.appliedRevision != null
-      ? !isDraftSaved || savedRevision !== asset.appliedRevision
-      : !isDraftSaved || presentKey !== originalKey.current);
+    (!isDraftSaved || (appliedRevision > 0
+      ? draftRevision !== appliedRevision && matchesRevision !== appliedRevision
+      : draftRevision > 0 && presentKey !== originalKey.current));
   return {
     asset,
     document: history?.present ?? null,
@@ -543,6 +635,13 @@ export function useEditor(endpoint: string) {
     canUndo: !!history?.past.length,
     canRedo: !!history?.future.length,
     save,
+    saveVideo,
+    videoError,
+    savingVideo: startingSave || !!activeJob,
+    renderingVideo: !!activeJob,
+    videoProgress: activeJob ? videoSave?.progress ?? 0 : 0,
+    videoChanged: hasUnappliedEdits,
+    appliedRevision,
     reload,
     refreshAsset,
     recache,
@@ -551,7 +650,7 @@ export function useEditor(endpoint: string) {
     status,
     error,
     storageError,
-    savedRevision,
+    savedRevision: draftRevision,
     hasUnappliedEdits,
   };
 }

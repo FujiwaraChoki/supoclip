@@ -109,12 +109,12 @@ Editing actions exposed in the UI map to backend operations:
 
 ### Clip Studio: `/tasks/[id]/edit`
 
-The clip studio provides a live canvas preview, thumbnail/audio timeline, reversible
-segment editing, timed caption corrections, crop and aspect controls, audio gain,
-and video effects. Drafts autosave without replacing generated originals.
-Background and browser exports are available, along with batch export and combining
-drafts into a new clip. See [Clip studio](./editor.md) for shortcuts, persistence,
-export compatibility, and deployment details.
+Choose **Edit** to correct captions, cut spoken words or drag the picture to
+reframe a shot. **Save video** replaces the clip used for playback, downloads
+and share links. Autosaved drafts stay private. Use **More → Export a copy** to
+make another version, or **Download all** in results to get the saved clips in a
+ZIP. See [Clip studio](./editor.md) for shortcuts, combining clips and restoring
+the original edit.
 
 ### Settings: `/settings`
 
@@ -286,14 +286,28 @@ With B-roll on, each rendered clip gets its own plan (`backend/src/broll.py`):
 2. Each cue is snapped to the spoken word, then sourced from Pexels (portrait for vertical clips) at the smallest rendition that covers the clip's resolution, without reusing footage within a task.
 3. The renderer dissolves the footage over the framed picture in the same ffmpeg pass that burns captions, so captions and the hook title stay on top (`media/broll_overlay.py`).
 
-Placements are stored on the clip's `.source_map.json` sidecar (`broll`, in clip seconds). Caption edits and "apply settings" regenerations re-use them; trims, splits and merges shift them. Recomputed pause/filler cleanup re-plans. Clips exported from the clip studio are rebuilt from the source and do not include B-roll yet; the generated clip keeps it. Footage is cached under `{TEMP_DIR}/broll_cache` (unused for 24 hours or over 2 GB is pruned, and is re-downloaded on demand). If planning, Pexels or a download fails, the clip renders without B-roll.
+When generating a new clip, SupoClip can finish without B-roll if planning,
+Pexels or a download fails. When you choose **Save video** in Studio, the
+worker needs every cutaway visible in your edit. If a cutaway is unavailable,
+the previous video stays in place and you can retry from the draft.
+
+The clip's `.source_map.json` sidecar stores placements under `broll` in clip
+seconds. Caption edits and restyles reuse them. Trims, splits and merges shift
+them. Recomputing pause or filler removal creates a new plan. The worker
+caches footage in `{TEMP_DIR}/broll_cache`, prunes files unused for 24 hours
+or over the 2 GB cache limit, and downloads missing footage as needed.
 
 ### Clip studio
 
-The clip studio (`/tasks/{id}/edit`) is a full-screen editor laid out like a classic NLE: a clip picker (and clip combining) in the header, the
-preview in the middle, the Captions / Framing / B-roll / Audio / Effects tools on the right, and a full-width timeline
-underneath with Video, B-roll, Captions and Audio tracks. Drag a clip's edges on the Video track to trim it. Every change is a draft;
-generated clips are never overwritten.
+Open **Edit** on a clip to correct subtitles in **Captions**, trim the video by
+selecting words in **Cut**, or drag the picture to reframe a shot. Use the
+timeline for precise cuts. Undo works across these changes.
+
+Studio autosaves a private draft. **Save video** updates the clip in results,
+downloads, and existing share links once rendering succeeds. To finish later,
+choose **Keep as draft** and use **Resume draft** on the results page.
+**More → Restore original** brings the initial edit back into the draft.
+**More → Export a copy** creates an extra MP4. See the [Studio guide](editor.md).
 
 - **B-roll** has its own track in the timeline (drag to move, drag an edge to resize) and a tab with AI auto-fill and
   Pexels search. It follows cuts like captions and is included in both browser and server exports.

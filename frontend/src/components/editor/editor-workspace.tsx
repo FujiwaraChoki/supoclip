@@ -42,20 +42,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { downloadBlob } from "@/lib/clip-actions";
+import { downloadBlob, getClipUrl } from "@/lib/clip-actions";
+import { trackClipExport } from "@/lib/clip-export-tracking";
+import { useSession } from "@/lib/auth-client";
 import {
   clamp,
   editDuration,
   locate,
   outputTime,
-  remapCaptionTransforms,
   trimSegment,
   splitSegment,
   timecode,
-  type CaptionStyle,
-  type EditDocument,
 } from "@/lib/editor/document";
-import { DEFAULT_EDIT_STYLE, isFxTemplate } from "@/lib/fx/core/types";
+import { editRange } from "@/lib/editor/range";
 import { cn } from "@/lib/utils";
 import type { TextDraft } from "@/lib/editor/render";
 import { editorRequest, useEditor } from "./use-editor";
@@ -71,7 +70,7 @@ import {
   SourceIncompleteAlert,
   downloadPreviousDraft,
 } from "./editor-recovery";
-import { draftCacheKey, pruneDrafts, removeDraft } from "@/lib/editor/draft-cache";
+import { draftCacheKey, pruneDrafts } from "@/lib/editor/draft-cache";
 import { createPreviewFxAudio } from "@/lib/fx/audio-preview";
 import { usePathname, useRouter } from "next/navigation";
 import { taskDetailKeys } from "@/lib/queries/task-detail";
@@ -80,7 +79,7 @@ import { FX_LANE_HEIGHT, removeFxCue } from "./fx-track";
 import { MUSIC_LANE_HEIGHT } from "./music-track";
 import { editorMessage, editorStatus, Keys, Panel, ToolButton } from "./studio-ui";
 
-const INSPECTOR_TABS: readonly InspectorTab[] = ["captions", "framing", "broll", "audio", "effects", "edits"];
+const INSPECTOR_TABS: readonly InspectorTab[] = ["captions", "cut", "framing", "broll", "audio", "effects", "edits"];
 const isInspectorTab = (id: string): id is InspectorTab => (INSPECTOR_TABS as readonly string[]).includes(id);
 
 export const SHORTCUTS: [string[], string][] = [
@@ -150,10 +149,11 @@ export function EditorWorkspace({
 }: Props) {
   // The studio hosts its own tour: it never leaves this page, so there is nowhere to navigate to.
   const tourPathname = usePathname() ?? "";
-  const router = useRouter();
   const queryClient = useContext(QueryClientContext);
   const tourNavigate = useCallback(() => {}, []);
   const t = useTranslations("editor");
+  const router = useRouter();
+  const userId = useSession().data?.user?.id;
   const endpoint = `/api/tasks/${taskId}/clips/${clip.id}/editor`;
   const editor = useEditor(endpoint),
     doc = editor.document,
@@ -172,11 +172,7 @@ export function EditorWorkspace({
     [reloadOpen, setReloadOpen] = useState(false),
     [rebuildOpen, setRebuildOpen] = useState(false),
     [backupsOpen, setBackupsOpen] = useState(false);
-  const [savingClip, setSavingClip] = useState<{ progress: number } | null>(null);
-  const backWarnedRef = useRef(false);
-  const saveClipControlRef = useRef<AbortController | null>(null);
   const combineControlRef = useRef<AbortController | null>(null);
-  const applyAllControlRef = useRef<AbortController | null>(null);
   const pauseRef = useRef<(() => void) | null>(null);
   const initializedTimeRef = useRef<string | null>(null);
   // Older releases kept every opened clip's full undo history in this
@@ -185,9 +181,7 @@ export function EditorWorkspace({
     pruneDrafts({ keep: draftCacheKey(endpoint) });
   }, [endpoint]);
   useEffect(() => () => {
-    saveClipControlRef.current?.abort();
     combineControlRef.current?.abort();
-    applyAllControlRef.current?.abort();
   }, []);
   const [selected, setSelected] = useState<string[]>([]),
     [combining, setCombining] = useState(false);
@@ -199,7 +193,7 @@ export function EditorWorkspace({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const index = doc ? Math.min(segmentIndex, Math.max(0, doc.segments.length - 1)) : 0;
   // "Analyse face" finished: pick up the new face track and matte so the preview draws them (the draft is kept).
-  const { refreshAsset, adoptBasis } = editor;
+  const { refreshAsset } = editor;
   const refreshFxAnalysis = useCallback(() => {
     void refreshAsset().catch(() => {});
   }, [refreshAsset]);
@@ -233,10 +227,6 @@ export function EditorWorkspace({
       setSeekRequest({ time: first.start, nonce: ++seekNonceRef.current });
     }
   }, [doc, endpoint]);
-  // Reset back-button warning whenever the draft becomes saved or changes.
-  useEffect(() => {
-    backWarnedRef.current = false;
-  }, [doc, editor.status]);
   const navigate = useCallback((command: number | "home" | "end" | "arrowup" | "arrowdown") => {
     const currentDoc = docRef.current;
     const currentIndex = indexRef.current;
@@ -291,6 +281,28 @@ export function EditorWorkspace({
     [seek],
   );
   const { update: updateEditor, save: saveEditor, undo: undoEditor, redo: redoEditor } = editor;
+  const jump = useCallback((at: number, draft = docRef.current) => {
+    if (!draft) return;
+    pausePreview();
+    const target = locate(draft, at);
+    setSegmentIndex(target.index);
+    seek(target.source);
+  }, [pausePreview, seek]);
+  const cut = useCallback((range: { start: number; end: number }, mode: "keep" | "remove") => {
+    const current = docRef.current;
+    if (!current) return;
+    const next = editRange(current, range, mode);
+    if (typeof next === "string") {
+      toast.error(t(`timeline.${next}`));
+      return;
+    }
+    if (next === current) return;
+    updateEditor(() => next);
+    jump(mode === "keep" ? 0 : range.start, next);
+    setBrollId(null);
+    setSelectedCue(null);
+  }, [jump, t, updateEditor]);
+  const showFraming = useCallback(() => setTab("framing"), []);
   const split = useCallback(() => {
     const currentDoc = docRef.current;
     const currentIndex = indexRef.current;
@@ -321,199 +333,38 @@ export function EditorWorkspace({
   const openInspectorTab = useCallback((id: string) => {
     if (isInspectorTab(id)) setTab(id);
   }, []);
-  const handleClipApplied = useCallback(
-    async (appliedClipId: string, filename: string, appliedRevision?: number | null) => {
-      if (appliedClipId === clip.id) {
-        adoptBasis(filename, appliedRevision);
-      }
-      void queryClient?.invalidateQueries({ queryKey: taskDetailKeys.detail(taskId) });
-      try {
-        await refreshClips();
-      } catch {
-        /* Task clip list refreshes next time the page loads too. */
-      }
-    },
-    [adoptBasis, clip.id, queryClient, refreshClips, taskId],
-  );
-  const handleBack = async () => {
-    try {
-      await editor.save();
-    } catch {
-      if (!backWarnedRef.current) {
-        backWarnedRef.current = true;
-        toast.error(t("workspace.saveBeforeLeave"));
-        return;
-      }
-    }
+  const [leaveTarget, setLeaveTarget] = useState<string | null>(null);
+  const [returnAfterSave, setReturnAfterSave] = useState(false);
+  const leave = useCallback((target: string) => {
     void queryClient?.invalidateQueries({ queryKey: taskDetailKeys.detail(taskId) });
-    router.push(`/tasks/${taskId}`);
+    if (target === "results") router.push(`/tasks/${taskId}`);
+    else onSelect(target);
+  }, [onSelect, queryClient, router, taskId]);
+  const switchClip = (target: string) => {
+    setClipsOpen(false);
+    if (target === clip.id) return;
+    if (editor.videoChanged || editor.savingVideo) {
+      pausePreview();
+      setReturnAfterSave(editor.savingVideo);
+      setLeaveTarget(target);
+    } else leave(target);
   };
-  const saveToClip = async () => {
-    if (!doc || !asset || savingClip) return;
-    saveClipControlRef.current?.abort();
-    const control = new AbortController();
-    saveClipControlRef.current = control;
-    setSavingClip({ progress: 0 });
-    try {
-      await editor.save();
-      control.signal.throwIfAborted();
-      const startedJob = await editorRequest<{ id: string }>(
-        `${endpoint}/exports`,
-        "POST",
-        {
-          basis: asset.basis,
-          preset: "tiktok",
-          document: doc,
-          apply_to_clip: true,
-        },
-        control.signal,
-      );
-      const startedAt = Date.now();
-      for (;;) {
-        control.signal.throwIfAborted();
-        const job = await editorRequest<{
-          status: string;
-          progress?: number;
-          filename?: string;
-          applied?: boolean;
-          applied_revision?: number | null;
-          error?: string;
-        }>(
-          `${endpoint}/exports/${startedJob.id}`,
-          "GET",
-          undefined,
-          control.signal,
-        );
-        if (job.status === "failed" || job.status === "cancelled") {
-          throw new Error(job.error || "Export failed");
-        }
-        if (job.status === "completed") {
-          if (job.filename) {
-            await handleClipApplied(clip.id, job.filename, job.applied_revision ?? null);
-          } else {
-            // Fallback: queue apply if the worker completed before applying.
-            const applyResp = await editorRequest<{
-              id?: string;
-              applied?: boolean;
-              filename?: string;
-              applied_revision?: number | null;
-            }>(
-              `${endpoint}/exports/${startedJob.id}/apply`,
-              "POST",
-              undefined,
-              control.signal,
-            );
-            let appliedFilename = applyResp.filename;
-            let appliedRevision = applyResp.applied_revision ?? null;
-            if (!applyResp.applied && applyResp.id) {
-              for (;;) {
-                control.signal.throwIfAborted();
-                const status = await editorRequest<{
-                  status: string;
-                  filename?: string;
-                  applied_revision?: number | null;
-                  error?: string;
-                }>(`${endpoint}/exports/${applyResp.id}`, "GET", undefined, control.signal);
-                if (status.status === "failed" || status.status === "cancelled") {
-                  throw new Error(status.error || "Export failed");
-                }
-                if (status.status === "completed") {
-                  appliedFilename = status.filename;
-                  appliedRevision = status.applied_revision ?? null;
-                  break;
-                }
-                await abortableDelay(1500, control.signal);
-              }
-            }
-            if (appliedFilename) {
-              await handleClipApplied(clip.id, appliedFilename, appliedRevision);
-            }
-          }
-          toast.success(t("workspace.clipSaved"));
-          break;
-        }
-        if (typeof job.progress === "number") {
-          setSavingClip({ progress: job.progress });
-        }
-        if (Date.now() - startedAt > 600_000) {
-          throw new Error("Export failed");
-        }
-        await abortableDelay(1500, control.signal);
-      }
-    } catch (e) {
-      if (!control.signal.aborted) {
-        toast.error(editorMessage(t, (e as Error).message));
-      }
-    } finally {
-      if (saveClipControlRef.current === control) {
-        saveClipControlRef.current = null;
-        setSavingClip(null);
-      }
+  useEffect(() => {
+    if (!returnAfterSave || !leaveTarget || editor.savingVideo) return;
+    setReturnAfterSave(false);
+    if (!editor.videoChanged && !editor.videoError) leave(leaveTarget);
+  }, [returnAfterSave, leaveTarget, editor.savingVideo, editor.videoChanged, editor.videoError, leave]);
+  const saveVideo = editor.saveVideo;
+  const canSave = !!doc && !asset?.sourceIncomplete && editor.videoChanged && !editor.savingVideo;
+  const videoSaved = editor.appliedRevision > 0 && !editor.videoChanged && !editor.savingVideo;
+  const wasSaving = useRef(false);
+  useEffect(() => {
+    if (wasSaving.current && videoSaved) {
+      if (!leaveTarget) toast.success(t("video.saved"));
+      void queryClient?.invalidateQueries({ queryKey: taskDetailKeys.detail(taskId) });
     }
-  };
-  const switchClip = async (id: string) => {
-    if (id === clip.id || combining) return;
-    try {
-      await editor.save();
-    } catch {
-      toast.error(t("workspace.keepLocal"));
-      return;
-    }
-    onSelect(id);
-  };
-  const applyAll = useCallback(async (style: CaptionStyle) => {
-    applyAllControlRef.current?.abort();
-    const control = new AbortController();
-    applyAllControlRef.current = control;
-    try {
-      await saveEditor();
-      control.signal.throwIfAborted();
-      for (const c of clips) {
-        if (c.id === clip.id) continue;
-        control.signal.throwIfAborted();
-        const url = `/api/tasks/${taskId}/clips/${c.id}/editor`;
-        const state = await readyEditor(url, control.signal);
-        control.signal.throwIfAborted();
-        const baseDoc = state.draft.document;
-        let nextDoc: EditDocument = remapCaptionTransforms(baseDoc, {
-          ...baseDoc,
-          captions: style,
-        });
-        // Resolve FX caption templates on the server when applying an animated template to another clip.
-        if (isFxTemplate(style.template) || nextDoc.fx) {
-          try {
-            const resolved = await editorRequest<{ document: EditDocument }>(
-              `${url}/fx/resolve`,
-              "POST",
-              { document: nextDoc, style: nextDoc.fx?.style ?? DEFAULT_EDIT_STYLE },
-              control.signal,
-            );
-            nextDoc = resolved.document;
-          } catch {
-            if (control.signal.aborted) throw control.signal.reason;
-            /* Fall back to saving the caption style directly when FX isn't planned or enabled on that clip. */
-          }
-        }
-        await editorRequest(
-          url,
-          "PATCH",
-          {
-            basis: state.basis,
-            revision: state.draft.revision,
-            document: nextDoc,
-          },
-          control.signal,
-        );
-        // Drop any stale browser cache for the updated clip so opening it loads the applied style.
-        removeDraft(draftCacheKey(url));
-      }
-      if (!control.signal.aborted) toast.success(t("workspace.styleApplied"));
-    } catch (e) {
-      if (!control.signal.aborted) toast.error(editorMessage(t, (e as Error).message));
-    } finally {
-      if (applyAllControlRef.current === control) applyAllControlRef.current = null;
-    }
-  }, [clip.id, clips, saveEditor, t, taskId]);
+    wasSaving.current = editor.savingVideo;
+  }, [editor.savingVideo, videoSaved, leaveTarget, queryClient, t, taskId]);
   const combine = async () => {
     combineControlRef.current?.abort();
     const control = new AbortController();
@@ -574,6 +425,7 @@ export function EditorWorkspace({
     reloadOpen,
     rebuildOpen,
     backupsOpen,
+    leaveTarget,
     t,
   });
   shortcutStateRef.current = {
@@ -587,6 +439,7 @@ export function EditorWorkspace({
     reloadOpen,
     rebuildOpen,
     backupsOpen,
+    leaveTarget,
     t,
   };
   useEffect(() => {
@@ -598,6 +451,7 @@ export function EditorWorkspace({
       const currentDoc = docRef.current;
       const currentAsset = s.asset;
       const modalOpen =
+        s.leaveTarget ||
         s.helpOpen ||
         s.exportOpen ||
         s.restoreOpen ||
@@ -609,7 +463,9 @@ export function EditorWorkspace({
       if (event.metaKey || event.ctrlKey) {
         if (key === "s") {
           event.preventDefault();
-          void saveEditor().catch(() => {});
+          if (event.repeat) return;
+          target.blur();
+          if (!currentAsset.sourceIncomplete) void saveVideo();
           return;
         }
         // Keep native undo/redo inside text fields and menus, but allow editor undo/redo from sliders, tabs, and selects.
@@ -685,7 +541,7 @@ export function EditorWorkspace({
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [navigate, redoEditor, saveEditor, split, toggleMark, undoEditor, updateEditor]);
+  }, [navigate, redoEditor, saveVideo, split, toggleMark, undoEditor, updateEditor]);
   const previewFooter = useMemo(
     () =>
       doc && asset?.aiEditing ? (
@@ -707,127 +563,115 @@ export function EditorWorkspace({
     key === "space" ? t("keys.space") : key === "shift" ? t("keys.shift") : key === "mod" ? t("keys.mod") : key;
   return (
     // data-editor-studio hides the app's floating feedback button, which would cover the timeline.
-    <div data-editor-studio="" className="flex min-h-dvh flex-col bg-stone-100 lg:h-dvh lg:overflow-hidden dark:bg-stone-950">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 lg:h-14 lg:flex-nowrap lg:py-0">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="rounded-full"
-          aria-label={t("editPage.back")}
-          onClick={() => void handleBack()}
-        >
+    <div data-editor-studio="" className="flex h-dvh flex-col overflow-hidden bg-stone-100 dark:bg-stone-950">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 py-2 sm:gap-x-2 sm:px-3 lg:h-14 lg:flex-nowrap lg:py-0">
+        <Button variant="ghost" size="icon" className="rounded-full" aria-label={t("editPage.back")}
+          onClick={() => switchClip("results")}>
           <ArrowLeft />
         </Button>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 max-lg:basis-[calc(100%-3rem)]">
           <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
-          <span aria-hidden className="text-muted-foreground">/</span>
-          <Popover open={clipsOpen} onOpenChange={setClipsOpen}>
-            <PopoverTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1.5 rounded-full bg-background px-3 shadow-[0_1px_2px_rgb(0_0_0/0.05)] ring-1 ring-black/[0.06] hover:bg-background/80 dark:ring-white/10" aria-label={t("workspace.switchClip")}>
-                <span
-                  aria-hidden
-                  className="h-5 w-3 shrink-0 rounded-[2px] bg-muted"
-                  style={{
-                    backgroundImage: `url(${endpoint}/media/thumbnails.jpg${asset?.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""})`,
-                    backgroundSize: "auto 100%",
-                  }}
-                />
-                <span className="max-w-48 truncate">{clipPickerLabel(t, clip)}</span>
-                <span className="text-muted-foreground tabular-nums">
-                  {t("workspace.clipOf", { count: clips.length })}
-                </span>
-                <ChevronDown className="opacity-60" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="w-80 p-0">
-              <div className="border-b px-3 py-2 text-xs font-semibold">
-                {t("workspace.clips")} <span className="font-normal text-muted-foreground">{clips.length}</span>
-              </div>
-              <ul aria-label={t("workspace.yourClips")} className="max-h-80 overflow-y-auto p-1">
-                {clips.map((c) => {
-                  const current = c.id === clip.id,
-                    order = selected.indexOf(c.id);
-                  return (
-                    <li
-                      key={c.id}
-                      className={cn(
-                        "group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-accent",
-                        current && "bg-accent",
-                      )}
-                    >
-                      <span
-                        aria-hidden
-                        className="h-10 w-6 shrink-0 rounded-[3px] bg-muted"
-                        style={{
-                          backgroundImage: `url(/api/tasks/${taskId}/clips/${c.id}/editor/media/thumbnails.jpg)`,
-                          backgroundSize: "auto 100%",
-                        }}
-                      />
-                      <button
-                        disabled={combining}
-                        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
-                        onClick={() => {
-                          setClipsOpen(false);
-                          void switchClip(c.id);
-                        }}
-                        aria-pressed={current}
-                        aria-label={t("workspace.editClip", { order: c.clip_order })}
-                      >
-                        <span className="flex items-center justify-between gap-2 text-xs">
-                          <span className="min-w-0 truncate font-medium">{clipPickerLabel(t, c)}</span>
-                          <span className="text-muted-foreground tabular-nums">{timecode(c.duration)}</span>
-                        </span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {c.text || t("workspace.storyFallback")}
-                        </span>
-                      </button>
-                      <Checkbox
-                        aria-label={t("workspace.selectClip", { order: c.clip_order })}
-                        title={t("workspace.selectToCombine")}
-                        checked={order >= 0}
-                        onCheckedChange={(checked) =>
-                          setSelected((ids) => (checked ? [...ids, c.id] : ids.filter((id) => id !== c.id)))
-                        }
-                        className="relative z-10 bg-background"
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
-              <div className="space-y-2 border-t p-3">
-                {selected.length >= 2 ? (
-                  <Button size="sm" className="w-full" disabled={combining} onClick={() => void combine()}>
-                    {combining ? <Loader2 className="animate-spin" /> : <Layers />}
-                    {combining ? t("workspace.combining") : t("workspace.combine", { count: selected.length })}
+          {clips.length > 1 && (
+            <>
+              <span aria-hidden className="text-muted-foreground">/</span>
+              <Popover open={clipsOpen} onOpenChange={setClipsOpen}>
+                <PopoverTrigger asChild>
+                  <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1.5 rounded-full bg-background px-3 shadow-[0_1px_2px_rgb(0_0_0/0.05)] ring-1 ring-black/[0.06] hover:bg-background/80 dark:ring-white/10" aria-label={t("workspace.switchClip")}>
+                    <Film className="size-3.5 text-muted-foreground" />
+                    <span>{t("clipLabel", { order: clips.findIndex(c => c.id === clip.id) + 1 })}</span>
+                    <span className="text-muted-foreground tabular-nums">
+                      {t("workspace.clipOf", { count: clips.length })}
+                    </span>
+                    <ChevronDown className="opacity-60" />
                   </Button>
-                ) : null}
-                <p className="text-xs text-muted-foreground">
-                  {selected.length >= 2
-                    ? t("workspace.combineHint")
-                    : selected.length === 1
-                      ? t("workspace.combineOneMore")
-                      : t("workspace.combineEmpty")}
-                </p>
-              </div>
-            </PopoverContent>
-          </Popover>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-80 p-0">
+                  <div className="border-b px-3 py-2 text-xs font-semibold">
+                    {t("workspace.clips")} <span className="font-normal text-muted-foreground">{clips.length}</span>
+                  </div>
+                  <ul aria-label={t("workspace.yourClips")} className="max-h-80 overflow-y-auto p-1">
+                    {clips.map((c) => {
+                      const current = c.id === clip.id,
+                        order = selected.indexOf(c.id);
+                      return (
+                        <li
+                          key={c.id}
+                          className={cn(
+                            "group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-accent",
+                            current && "bg-accent",
+                          )}
+                        >
+                          <span aria-hidden className="grid h-8 w-6 shrink-0 place-items-center rounded-md bg-muted text-xs tabular-nums">
+                            {c.clip_order}
+                          </span>
+                          <button
+                            className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50"
+                            onClick={() => {
+                              setClipsOpen(false);
+                              void switchClip(c.id);
+                            }}
+                            aria-pressed={current}
+                            aria-label={t("workspace.editClip", { order: c.clip_order })}
+                          >
+                            <span className="flex items-center justify-between gap-2 text-xs">
+                              <span className="min-w-0 truncate font-medium">{current && doc ? doc.hookTitle?.trim() || t("clipLabel", { order: c.clip_order }) : clipPickerLabel(t, c)}</span>
+                              <span className="text-muted-foreground tabular-nums">{timecode(current && doc ? editDuration(doc) : c.duration)}</span>
+                            </span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {c.text || t("workspace.storyFallback")}
+                            </span>
+                          </button>
+                          <Checkbox
+                            aria-label={t("workspace.selectClip", { order: c.clip_order })}
+                            title={t("workspace.selectToCombine")}
+                            checked={order >= 0}
+                            onCheckedChange={(checked) =>
+                              setSelected((ids) => (checked ? [...ids, c.id] : ids.filter((id) => id !== c.id)))
+                            }
+                            className="relative z-10 bg-background"
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="space-y-2 border-t p-3">
+                    {selected.length >= 2 ? (
+                      <Button size="sm" className="w-full" disabled={combining} onClick={() => void combine()}>
+                        {combining ? <Loader2 className="animate-spin" /> : <Layers />}
+                        {combining ? t("workspace.combining") : t("workspace.combine", { count: selected.length })}
+                      </Button>
+                    ) : null}
+                    <p className="text-xs text-muted-foreground">
+                      {selected.length >= 2
+                        ? t("workspace.combineHint")
+                        : selected.length === 1
+                          ? t("workspace.combineOneMore")
+                          : t("workspace.combineEmpty")}
+                    </p>
+                  </div>
+                </PopoverContent>
+              </Popover>
+            </>
+          )}
         </div>
         <span
           role="status"
           aria-live="polite"
           className={cn(
-            "flex items-center gap-1.5 text-xs text-muted-foreground",
+            "flex items-center gap-1.5 text-xs text-muted-foreground max-lg:mr-auto max-sm:sr-only",
             editor.error && "text-destructive",
           )}
         >
-          {saved ? (
+          {saved && (editor.appliedRevision > 0 || editor.videoChanged) && !editor.savingVideo && !editor.videoError ? (
             <Check className="size-3.5" />
           ) : saving ? (
             <Loader2 className="size-3.5 animate-spin" />
           ) : editor.error ? (
             <CloudOff className="size-3.5" />
           ) : null}
-          <span className="max-sm:sr-only">{editorStatus(t, editor.status)}</span>
+          <span>{editor.savingVideo ? t("video.saving") : saved && !editor.videoChanged
+            ? (editor.appliedRevision ? t("video.saved") : null)
+            : editorStatus(t, editor.status)}</span>
         </span>
         <div className="flex items-center">
           <ToolButton
@@ -860,12 +704,16 @@ export function EditorWorkspace({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuItem disabled={!doc} onSelect={() => setExportOpen(true)}>
+                <Download />
+                {t("export.title")}
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={!doc} onSelect={() => setRestoreOpen(true)}>
                 <RotateCcw />
                 {t("workspace.restore")}
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={asset?.status !== "ready"}
+                disabled={asset?.status !== "ready" || editor.savingVideo}
                 onSelect={() => setRebuildOpen(true)}
               >
                 <RefreshCw />
@@ -892,39 +740,62 @@ export function EditorWorkspace({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            className="rounded-full px-4"
-            variant={editor.hasUnappliedEdits ? "default" : "outline"}
-            disabled={!doc || Boolean(savingClip) || Boolean(editor.error)}
-            onClick={() => void saveToClip()}
-          >
-            {savingClip ? (
-              <Loader2 className="animate-spin" />
-            ) : !editor.hasUnappliedEdits ? (
-              <Check />
-            ) : (
-              <Save />
-            )}
-            {savingClip
-              ? savingClip.progress > 0
-                ? t("workspace.savingClipProgress", { progress: savingClip.progress })
-                : t("workspace.savingClip")
-              : editor.hasUnappliedEdits
-                ? t("workspace.saveClip")
-                : t("workspace.clipUpToDate")}
+        {videoSaved ? (
+          <Button className="rounded-full px-3 max-sm:ml-auto sm:px-4" asChild>
+            <a href={`${getClipUrl(clip.video_url, `${clip.filename}-edit-${editor.appliedRevision}`)}&download=true`}
+              download={clip.filename} aria-label={t("video.download")}
+              onClick={() => { if (userId) void trackClipExport({ userId, surface: "editor", format: "original" }); }}>
+              <Download />{t("export.download")}
+            </a>
           </Button>
-          <Button
-            className="rounded-full px-4"
-            variant={editor.hasUnappliedEdits ? "outline" : "default"}
-            disabled={!doc || Boolean(savingClip)}
-            onClick={() => setExportOpen(true)}
-          >
-            <Download />
-            {t("workspace.export")}
+        ) : (
+          <Button className="rounded-full px-3 max-sm:ml-auto sm:px-4" disabled={!canSave} onClick={() => void saveVideo()}
+            title={t("workspace.draftNote")}>
+            {editor.savingVideo ? <Loader2 className="animate-spin" /> : <Save />}
+            {editor.savingVideo ? `${editor.videoProgress}%` : t("video.save")}
           </Button>
-        </div>
+        )}
       </header>
+      {editor.videoError && !editor.error && (
+        <Alert variant="destructive" className="shrink-0 rounded-none border-x-0 py-2">
+          <AlertCircle />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            {t(`video.${editor.videoError}`)}
+            {editor.videoError === "conflict" && (
+              <Button size="sm" variant="outline" onClick={() => setReloadOpen(true)}>{t("workspace.reloadSaved")}</Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      <Dialog open={!!leaveTarget} onOpenChange={open => {
+        if (!open) { setLeaveTarget(null); setReturnAfterSave(false); }
+      }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{editor.savingVideo ? t("video.saving") : t("video.leave")}</DialogTitle>
+            <DialogDescription>{editor.savingVideo ? t("video.progress", { progress: editor.videoProgress }) : t("workspace.draftNote")}</DialogDescription>
+          </DialogHeader>
+          {(editor.error || editor.videoError) && (
+            <p role="alert" className="text-sm text-destructive">
+              {editor.error ? editorMessage(t, editor.error) : t(`video.${editor.videoError ?? "failed"}`)}
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" disabled={editor.savingVideo && !editor.renderingVideo} onClick={async () => {
+              setReturnAfterSave(false);
+              try {
+                await editor.save();
+                if (leaveTarget) leave(leaveTarget);
+              } catch { toast.error(t("workspace.keepLocal")); }
+            }}>{editor.savingVideo ? t("video.background") : t("video.keepDraft")}</Button>
+            {!editor.savingVideo && (
+              <Button disabled={!canSave} onClick={() => { setReturnAfterSave(true); void saveVideo(); }}>
+                {t("video.save")}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {(editor.error || editor.storageError || asset?.sourceIncomplete) && (
         <div className="shrink-0 space-y-2 border-b px-3 py-2 sm:px-4">
           {asset?.sourceIncomplete && !editor.error && (
@@ -1005,125 +876,130 @@ export function EditorWorkspace({
           )}
         </div>
       )}
-      <div className="flex flex-1 flex-col gap-2 px-2 lg:min-h-0 lg:flex-row">
-        {doc && asset?.status === "ready" ? (
-          <>
-            <main className="flex min-w-0 flex-col lg:min-h-0 lg:flex-1">
-              <Preview
-                doc={doc}
-                asset={asset}
-                endpoint={endpoint}
-                segmentIndex={index}
-                select={setSegmentIndex}
-                time={time}
-                onTime={setTime}
-                seekRequest={seekRequest}
-                navigate={navigate}
-                textDraft={timelineTextDraft}
-                tab={tab}
-                update={editor.update}
-                videoRef={videoRef}
-                pauseRef={pauseRef}
-                fxAudio={createPreviewFxAudio}
-                footer={previewFooter}
-              />
-            </main>
-            <div className="shrink-0 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
-              <Inspector
-                doc={doc}
-                asset={asset}
-                tab={tab}
-                onTabChange={setTab}
-                fxCueId={fxCueId}
-                selectFxCue={selectFxCue}
-                time={time}
-                editTime={playhead}
-                timeRef={timeRef}
-                seek={seekSource}
-                update={updateEditor}
-                applyAll={applyAll}
-                endpoint={endpoint}
-                brollId={brollId}
-                selectBroll={selectBroll}
-                onFxAnalysisReady={refreshFxAnalysis}
-                save={saveEditor}
-              />
-            </div>
-          </>
-        ) : (
-          <Panel className="flex min-h-[420px] flex-1 flex-col items-center justify-center p-8 text-center">
-            <div className="mb-5 flex size-14 items-center justify-center rounded-full bg-muted">
-              {editor.error ? (
-                <AlertCircle className="size-6 text-destructive" />
-              ) : (
-                <Film className="size-6 text-muted-foreground" />
+      <div className="min-h-0 flex-1 overflow-y-auto lg:contents">
+        <div className="flex flex-1 flex-col gap-2 px-2 lg:min-h-0 lg:flex-row">
+          {doc && asset?.status === "ready" ? (
+            <>
+              <main className="flex min-w-0 flex-col lg:min-h-0 lg:flex-1">
+                <Preview
+                  doc={doc}
+                  asset={asset}
+                  endpoint={endpoint}
+                  segmentIndex={index}
+                  select={setSegmentIndex}
+                  time={time}
+                  onTime={setTime}
+                  seekRequest={seekRequest}
+                  navigate={navigate}
+                  textDraft={timelineTextDraft}
+                  tab={tab}
+                  showFraming={showFraming}
+                  update={editor.update}
+                  videoRef={videoRef}
+                  pauseRef={pauseRef}
+                  fxAudio={createPreviewFxAudio}
+                  footer={previewFooter}
+                />
+              </main>
+              <div className="shrink-0 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
+                <Inspector
+                  doc={doc}
+                  asset={asset}
+                  tab={tab}
+                  onTabChange={setTab}
+                  fxCueId={fxCueId}
+                  selectFxCue={selectFxCue}
+                  time={time}
+                  editTime={playhead}
+                  timeRef={timeRef}
+                  index={index}
+                  jump={jump}
+                  cut={cut}
+                  split={split}
+                  seek={seekSource}
+                  update={updateEditor}
+                    endpoint={endpoint}
+                  brollId={brollId}
+                  selectBroll={selectBroll}
+                  onFxAnalysisReady={refreshFxAnalysis}
+                  save={saveEditor}
+                />
+              </div>
+            </>
+          ) : (
+            <Panel className="flex min-h-[420px] flex-1 flex-col items-center justify-center p-8 text-center">
+              <div className="mb-5 flex size-14 items-center justify-center rounded-full bg-muted">
+                {editor.error ? (
+                  <AlertCircle className="size-6 text-destructive" />
+                ) : (
+                  <Film className="size-6 text-muted-foreground" />
+                )}
+              </div>
+              <h2 className="font-display text-xl font-bold">
+                {editor.error
+                  ? t("workspace.previewBack")
+                  : t("workspace.preparingCanvas")}
+              </h2>
+              <p className="mt-2 max-w-sm text-sm text-muted-foreground">
+                {editor.error
+                  ? t("workspace.previewBackDetail")
+                  : t("workspace.preparingDetail")}
+              </p>
+              {!editor.error && (
+                <Loader2 className="mt-5 size-5 animate-spin text-muted-foreground" />
               )}
-            </div>
-            <h2 className="font-display text-xl font-bold">
-              {editor.error
-                ? t("workspace.previewBack")
-                : t("workspace.preparingCanvas")}
-            </h2>
-            <p className="mt-2 max-w-sm text-sm text-muted-foreground">
-              {editor.error
-                ? t("workspace.previewBackDetail")
-                : t("workspace.preparingDetail")}
-            </p>
-            {!editor.error && (
-              <Loader2 className="mt-5 size-5 animate-spin text-muted-foreground" />
-            )}
-          </Panel>
+            </Panel>
+          )}
+        </div>
+        {doc && asset?.status === "ready" && (
+          // Grows by the FX and music lanes (plus their 4 px gaps) when the draft has them.
+          <div
+            className="shrink-0 p-2 lg:h-[var(--studio-timeline-height)]"
+            style={
+              {
+                "--studio-timeline-height": `${
+                  252 +
+                  (doc.hookTitle?.trim() ? 32 : 0) +
+                  (doc.fx ? FX_LANE_HEIGHT + 4 : 0) +
+                  (doc.fx?.music ? MUSIC_LANE_HEIGHT + 4 : 0)
+                }px`,
+              } as React.CSSProperties
+            }
+          >
+            <Timeline
+              pause={pausePreview}
+              doc={doc}
+              asset={asset}
+              endpoint={endpoint}
+              currentTime={time}
+              onTextDraft={setTimelineTextDraft}
+              index={index}
+              select={setSegmentIndex}
+              seek={seek}
+              update={editor.update}
+              brollId={brollId}
+              selectBroll={selectBroll}
+              split={split}
+              cut={cut}
+              mark={mark}
+              toggleMark={toggleMark}
+              addBroll={addBrollTab}
+              fxCueId={fxCueId}
+              selectFxCue={selectFxCue}
+              openFxCue={openFxCue}
+            />
+          </div>
         )}
       </div>
-      {doc && asset?.status === "ready" && (
-        // Grows by the FX and music lanes (plus their 4 px gaps) when the draft has them.
-        <div
-          className="shrink-0 p-2 lg:h-[var(--studio-timeline-height)]"
-          style={
-            {
-              "--studio-timeline-height": `${
-                252 +
-                (doc.hookTitle?.trim() ? 32 : 0) +
-                (doc.fx ? FX_LANE_HEIGHT + 4 : 0) +
-                (doc.fx?.music ? MUSIC_LANE_HEIGHT + 4 : 0)
-              }px`,
-            } as React.CSSProperties
-          }
-        >
-          <Timeline
-            pause={pausePreview}
-            doc={doc}
-            asset={asset}
-            endpoint={endpoint}
-            currentTime={time}
-            onTextDraft={setTimelineTextDraft}
-            index={index}
-            select={setSegmentIndex}
-            seek={seek}
-            update={editor.update}
-            brollId={brollId}
-            selectBroll={selectBroll}
-            split={split}
-            mark={mark}
-            toggleMark={toggleMark}
-            addBroll={addBrollTab}
-            fxCueId={fxCueId}
-            selectFxCue={selectFxCue}
-            openFxCue={openFxCue}
-          />
-        </div>
-      )}
       {doc && asset && (
         <ExportPanel
           open={exportOpen}
           setOpen={setExportOpen}
           taskId={taskId}
           clip={clip}
-          clips={clips}
           doc={doc}
           asset={asset}
           save={editor.save}
-          onClipApplied={handleClipApplied}
         />
       )}
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
@@ -1173,6 +1049,7 @@ export function EditorWorkspace({
           reloadOpen ||
           rebuildOpen ||
           backupsOpen ||
+          !!leaveTarget ||
           combining
         }
         onInspectorTab={openInspectorTab}

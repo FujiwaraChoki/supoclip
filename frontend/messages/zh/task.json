@@ -70,9 +70,9 @@
   "downloadAs": "下载为",
   "downloadFormat": "下载格式",
   "downloadAll": "全部下载",
-  "downloadAllHint": "将所有片段的原始文件打包为 ZIP 下载",
+  "downloadAllHint": "将每个片段最新保存的版本下载到一个 ZIP 文件",
   "preparingDownload": "正在准备…",
-  "original": "原始",
+  "original": "已保存的版本",
   "settingsTitle": "生成设置",
   "settingsBody": "为这次生成的片段设置字体、字幕和清理选项。",
   "font": "字体",
@@ -161,7 +161,7 @@
   "copyCaption": "复制文案",
   "captionCopied": "文案已复制",
   "downloadAllParts": "下载全部分集",
-  "downloadAllPartsHint": "将所有分集的原始文件按顺序编号打包为 ZIP 下载",
+  "downloadAllPartsHint": "下载包含所有分集最新保存版本的 ZIP 文件，文件按顺序编号",
   "incompleteSeries": "已停在第 {done} 集(共 {total} 集)。重试即可完成这个系列。",
   "coversPoints": "{count, plural, one {涵盖 # 个要点} other {涵盖 # 个要点}}",
   "pointKinds": {
@@ -349,5 +349,17 @@
         "disabled": "已暂停"
       }
     }
+  },
+  "editorState": {
+    "edited": "已编辑",
+    "saving": "保存中…",
+    "draft": "草稿",
+    "resume": "继续编辑草稿",
+    "draftHint": "下载和分享链接使用上次保存的视频。打开草稿并选择“保存视频”即可应用更改。",
+    "inProgress": "正在保存视频… 完成后，下载和分享链接会自动更新。",
+    "restyleWarning": "我了解重新生成所有片段可能会覆盖我的 Studio 编辑和草稿。",
+    "failed": "保存失败",
+    "failedHint": "视频保存失败。草稿已保留，下载和分享链接仍使用之前的视频。",
+    "retry": "打开草稿并重试"
   }
 }

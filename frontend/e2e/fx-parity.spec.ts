@@ -187,7 +187,7 @@ test.describe("fx-core parity: Chromium canvas vs deno/napi host", () => {
       await page.route(`${ORIGIN}/**`, async (route) => {
         const url = new URL(route.request().url());
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: "<!doctype html><html><body></body></html>" });
-        if (url.pathname === "/bundle.js") return route.fulfill({ contentType: "text/javascript", body: bundle });
+        if (url.pathname === "/bundle.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: bundle });
         if (url.pathname === "/atlas.png") return route.fulfill({ contentType: "image/png", body: readFileSync(path.join(ATLAS, "atlas.png")) });
         if (url.pathname === "/atlas.json") return route.fulfill({ contentType: "application/json", body: readFileSync(path.join(ATLAS, "atlas.json")) });
         if (url.pathname.startsWith("/fonts/")) {

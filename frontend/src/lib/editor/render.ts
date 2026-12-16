@@ -43,16 +43,44 @@ const loadedFontNames = new Set<string>();
 export function isEditorFontLoaded(name: string): boolean {
   return loadedFontNames.has(name);
 }
+const fontScales = new Map<string, number>();
+
+/** libass uses the Windows ascent and descent for OpenType fonts. Browser
+ * line metrics can use a different pair, enough to change the line breaks. */
+export function assFontScale(data: ArrayBuffer): number | undefined {
+  const view = new DataView(data);
+  if (data.byteLength < 12) return;
+  const tables = view.getUint16(4);
+  if (12 + tables * 16 > data.byteLength) return;
+  let em = 0, height = 0;
+  for (let i = 0; i < tables; i++) {
+    const entry = 12 + i * 16;
+    const tag = view.getUint32(entry);
+    const offset = view.getUint32(entry + 8);
+    const length = view.getUint32(entry + 12);
+    if (offset + length > data.byteLength) continue;
+    if (tag === 0x68656164 && length >= 20) { // head.unitsPerEm
+      em = view.getUint16(offset + 18);
+    }
+    if (tag === 0x4f532f32 && length >= 78) { // OS/2.usWinAscent + usWinDescent
+      height = view.getUint16(offset + 74) + view.getUint16(offset + 76);
+    }
+  }
+  if (em && height) return em / height;
+}
+
 export function loadEditorFont(name: string) {
   if (!loaded.has(name))
     loaded.set(
       name,
       (async () => {
-        const font = new FontFace(
-          `Editor-${name}`,
-          `url(/api/fonts/${encodeURIComponent(name)})`,
-        );
+        const response = await fetch(`/api/fonts/${encodeURIComponent(name)}`);
+        if (!response.ok) throw new Error("Could not load the editor font");
+        const data = await response.arrayBuffer();
+        const scale = assFontScale(data);
+        const font = new FontFace(`Editor-${name}`, data);
         await font.load();
+        if (scale) fontScales.set(name, scale);
         document.fonts.add(font);
         loadedFontNames.add(name);
       })().catch((error) => {
@@ -81,10 +109,17 @@ const HOOK_SIDE_MARGIN = 0.07, HOOK_TOP_MARGIN = 0.12;
 
 /** libass sizes fonts by ascender + descender, not the em box CSS uses. */
 function setAssFont(ctx: CanvasRenderingContext2D, font: string, size: number) {
-  ctx.font = `${size}px "Editor-${font}", sans-serif`;
-  const metrics = ctx.measureText("A"),
-    height = metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent;
-  const pixels = height > 0 ? size * size / height : size;
+  // Keep fractional advances when scaling captions. Hinted glyph widths can
+  // otherwise change line breaks or the relative size of two caption groups.
+  ctx.textRendering = "geometricPrecision";
+  let scale = fontScales.get(font);
+  if (!scale) {
+    ctx.font = `${size}px "Editor-${font}", sans-serif`;
+    const metrics = ctx.measureText("A"),
+      height = metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent;
+    scale = height > 0 ? size / height : 1;
+  }
+  const pixels = size * scale;
   ctx.font = `${pixels}px "Editor-${font}", sans-serif`;
   return pixels;
 }
@@ -277,10 +312,11 @@ export function drawEditorFrame(
   looks?: Record<string, CaptionLook>,
   broll?: BRollLayer | null,
   textLayers: "all" | "none" = "all",
-  fx?: EditorFxFrame,
+  fx: EditorFxFrame | undefined = undefined,
+  framing = doc.framing,
 ) {
   if (documentNeedsFx(doc)) {
-    drawFxFrame(ctx, doc, sourceWidth, sourceHeight, time, draw, looks, broll ?? null, fx ?? {});
+    drawFxFrame(ctx, doc, sourceWidth, sourceHeight, time, draw, looks, broll ?? null, fx ?? {}, framing);
     if (textLayers === "all") drawEditorTextLayer(ctx, doc, sourceWidth, sourceHeight, time, looks, "all", false, undefined, fx?.session);
     return;
   }
@@ -290,7 +326,7 @@ export function drawEditorFrame(
   ctx.fillRect(0, 0, width, height);
   ctx.save();
   ctx.filter = effectsFilter(doc, width);
-  draw(frameRect(doc.framing, sourceWidth, sourceHeight, width, height), ctx);
+  draw(frameRect(framing, sourceWidth, sourceHeight, width, height), ctx);
   ctx.restore();
   if (broll && broll.alpha > 0 && broll.width > 0 && broll.height > 0) {
     // Fill the frame (cover), centred, as the export's scale+crop does.
@@ -518,7 +554,7 @@ export function editorFxClock(prepared: PreparedScene, time: number, o?: number)
 
 function drawFxFrame(ctx: CanvasRenderingContext2D, doc: EditDocument, sourceWidth: number, sourceHeight: number,
   time: number, draw: DrawPicture, looks: Record<string, CaptionLook> | undefined, broll: BRollLayer | null,
-  fx: EditorFxFrame) {
+  fx: EditorFxFrame, framing: EditDocument["framing"]) {
   const { width, height } = ctx.canvas;
   const out = outputSize(doc, sourceWidth, sourceHeight);
   const prepared = editorFxScene(doc, looks, out.width, out.height, sourceWidth, sourceHeight, fx.session);
@@ -537,7 +573,7 @@ function drawFxFrame(ctx: CanvasRenderingContext2D, doc: EditDocument, sourceWid
   entry.current = {
     // renderFrame applies a canvas/out scale CTM before setting ctx.filter, so pass out.width
     // here to avoid double-scaling effects.blur in the preview.
-    doc, sourceWidth, sourceHeight, out, draw, broll, effects: effectsFilter(doc, out.width), reactions,
+    doc: framing === doc.framing ? doc : { ...doc, framing }, sourceWidth, sourceHeight, out, draw, broll, effects: effectsFilter(doc, out.width), reactions,
     matte: fx.session?.matte ? fx.matte ?? null : null,
   };
   ctx.save();
@@ -649,7 +685,8 @@ function drawCaptions(
           Math.round((size * look.strokeWidth) / 26),
         )
       : 0,
-    shadow = look.shadow ? Math.max(2, Math.floor(size / 20)) : 0,
+    // Canvas shadow offsets and filter radii ignore the current transform.
+    shadow = look.shadow ? Math.max(2, Math.floor(size / 20)) * ctx.canvas.width / width : 0,
     boxPadding = Math.max(outline + 2, Math.floor(size / 5)),
     linePadding = Math.max(outline, Math.floor(size / 6)),
     centre = Math.round(height * (style.y + transform.y));
@@ -712,7 +749,7 @@ function drawCaptions(
           ctx.shadowColor = look.backColor;
           ctx.shadowOffsetX = ctx.shadowOffsetY = shadow;
         }
-        if (look.glow) ctx.filter = "blur(4px)";
+        if (look.glow) ctx.filter = `blur(${4 * ctx.canvas.width / width}px)`;
         ctx.strokeStyle = look.outlineColor;
         ctx.lineWidth = outline * 2;
         if (outline) ctx.strokeText(text, x, y);
@@ -787,7 +824,7 @@ function drawHookTitle(
       : hasOutline
         ? Math.max(look.strokeWidth, Math.round((px * look.strokeWidth) / 26))
         : Math.max(2, Math.floor(px / 16)),
-    shadow = look.shadow ? Math.max(2, Math.floor(px / 20)) : 0;
+    shadow = look.shadow ? Math.max(2, Math.floor(px / 20)) * ctx.canvas.width / width : 0;
   const t = time - start;
   ctx.save();
   const fadeIn = Math.min(.16, (end - start) / 3), fadeOut = Math.min(.24, (end - start) / 3);

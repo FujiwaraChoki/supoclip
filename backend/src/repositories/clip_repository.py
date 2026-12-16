@@ -76,9 +76,31 @@ _SCORE_COLUMNS = """virality_score, hook_score, engagement_score, value_score, s
        hook_title"""
 _WORKFLOW_COLUMNS = "workflow_role, part_number, workflow_meta"
 _FX_COLUMNS = "fx_meta"
+# Read the latest explicit save in the same snapshot as the file path.
+# Only report state for the current rendition's session. A restyle replaces
+# the filename and can leave an older session around pending cleanup.
+_EDITOR_STATUS = """(
+    SELECT CASE
+        WHEN latest.status IN ('queued', 'rendering') THEN 'saving'
+        WHEN s.draft_revision > COALESCE((s.asset->>'appliedRevision')::integer, 0)
+            AND ((s.asset->>'appliedRevision')::int > 0 OR s.draft IS DISTINCT FROM s.original)
+            AND (s.asset->>'draftHash' = s.asset->>'appliedHash') IS NOT TRUE
+            THEN CASE WHEN latest.status = 'failed' THEN 'failed' ELSE 'draft' END
+        WHEN (s.asset->>'appliedRevision')::integer > 0 THEN 'edited'
+    END
+    FROM editor_sessions s
+    LEFT JOIN LATERAL (
+        SELECT j.status FROM editor_jobs j
+        WHERE j.session_id = s.id AND j.request ? 'saveRevision'
+        ORDER BY j.created_at DESC LIMIT 1
+    ) latest ON TRUE
+    WHERE s.clip_id = generated_clips.id AND s.task_id = generated_clips.task_id
+      AND s.filename = generated_clips.filename AND s.asset->>'status' = 'ready'
+    LIMIT 1
+) AS editor_status"""
 
 
-def _clip_select(where: str, *, scores: bool, workflow: bool, fx: bool = False) -> str:
+def _clip_select(where: str, *, scores: bool, workflow: bool, fx: bool = False, editor: bool = False) -> str:
     columns = [_CLIP_COLUMNS]
     if scores:
         columns.append(_SCORE_COLUMNS)
@@ -86,14 +108,16 @@ def _clip_select(where: str, *, scores: bool, workflow: bool, fx: bool = False) 
         columns.append(_WORKFLOW_COLUMNS)
     if fx:
         columns.append(_FX_COLUMNS)
+    if editor:
+        columns.append(_EDITOR_STATUS)
     return f"SELECT {', '.join(columns)} FROM generated_clips WHERE {where}"
 
 
-def _clip_selects(where: str) -> List[str]:
-    """Newest schema first: dynamic-edits metadata, workflow columns, then scores, then the base columns."""
+def _clip_selects(where: str, *, editor: bool = False) -> List[str]:
+    """Newest schema first: dynamic edits, workflow columns, then scores, then the base columns."""
     return [
-        _clip_select(where, scores=True, workflow=True, fx=True),
-        _clip_select(where, scores=True, workflow=True),
+        _clip_select(where, scores=True, workflow=True, fx=True, editor=editor),
+        _clip_select(where, scores=True, workflow=True, editor=editor),
         _clip_select(where, scores=True, workflow=False),
         _clip_select(where, scores=False, workflow=False),
     ]
@@ -281,7 +305,7 @@ class ClipRepository:
         params = {"task_id": task_id}
         result = await _execute_newest_supported(db, [
             (f"{statement} ORDER BY clip_order ASC", params)
-            for statement in _clip_selects("task_id = :task_id")
+            for statement in _clip_selects("task_id = :task_id", editor=True)
         ])
 
         clips = []
@@ -300,7 +324,7 @@ class ClipRepository:
                     "clip_order": row.clip_order,
                     "created_at": row.created_at.isoformat(),
                     "video_url": f"/tasks/{task_id}/clips/{row.id}/file",
-                    "thumbnail_url": clip_thumbnail_url(task_id, row.id, row.filename),
+                    "thumbnail_url": clip_thumbnail_url(task_id, row.id, row.file_path or row.filename),
                     "virality_score": getattr(row, "virality_score", 0) or 0,
                     "hook_score": getattr(row, "hook_score", 0) or 0,
                     "engagement_score": getattr(row, "engagement_score", 0) or 0,
@@ -312,6 +336,7 @@ class ClipRepository:
                     "part_number": getattr(row, "part_number", None),
                     "workflow_meta": _workflow_meta(getattr(row, "workflow_meta", None)),
                     **_fx_meta(row),
+                    "editor_status": getattr(row, "editor_status", None),
                 }
             )
 
@@ -402,7 +427,7 @@ class ClipRepository:
             "workflow_meta": _workflow_meta(getattr(row, "workflow_meta", None)),
             "created_at": row.created_at.isoformat(),
             "video_url": f"/tasks/{row.task_id}/clips/{row.id}/file",
-            "thumbnail_url": clip_thumbnail_url(row.task_id, row.id, row.filename),
+            "thumbnail_url": clip_thumbnail_url(row.task_id, row.id, row.file_path or row.filename),
             **_fx_meta(row),
         }
 

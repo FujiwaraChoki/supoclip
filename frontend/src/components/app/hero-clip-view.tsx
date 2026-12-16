@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Download, Loader2, Scissors } from "lucide-react";
-import { sourceTimestamp, type WallClip } from "@/components/app/clip-wall";
+import { EditStatus, draftAction, sourceTimestamp, type WallClip } from "@/components/app/clip-wall";
 import { Button } from "@/components/ui/button";
 import { getClipUrl } from "@/lib/clip-actions";
 import { formatClipDuration } from "@/lib/generations";
@@ -37,7 +37,7 @@ export function heroMoments(workflow: "recap" | "trailer", clip: WallClip, plan?
   const ranges = meta.ranges ?? [];
   const sourceOf = (rangeIndex: number) => finite(ranges[rangeIndex]?.[0]);
   if (workflow === "recap") {
-    if (meta.points?.length) {
+    if (meta.points) {
       // One entry per range: a point with a setup has two, but it is one point.
       return meta.points
         .map((point, i) => ({
@@ -51,7 +51,7 @@ export function heroMoments(workflow: "recap" | "trailer", clip: WallClip, plan?
       outputStart: finite(point.output_start), sourceStart: finite(point.ranges?.[0]?.[0]),
     }));
   }
-  if (meta.beats?.length) {
+  if (meta.beats) {
     return meta.beats.map((beat, i) => ({
       key: `b${i}`, label: beat.role, role: beat.role,
       outputStart: finite(beat.output_start), sourceStart: sourceOf(beat.range_index),
@@ -95,7 +95,7 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
   const moments = heroMoments(workflow, clip, plan);
   const playing = activeMoment(moments, time);
   const title = clip.hook_title || plan?.title || t(`workflowBadge.${workflow}`);
-  const src = getClipUrl(clip.video_url, clip.filename);
+  const src = getClipUrl(clip.video_url, clip.media_version ?? clip.filename);
   const poster = clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : undefined;
   useEffect(() => {
     setFailed(false);
@@ -130,7 +130,7 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
           onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
           onError={() => setFailed(true)}
           onLoadedData={() => setFailed(false)}
-          className="aspect-[9/16] max-h-[78dvh] w-full object-contain"
+          className="aspect-[auto_9/16] max-h-[78dvh] w-full object-contain"
           aria-label={title}
         />
         {failed && (
@@ -143,6 +143,7 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
 
       <div className="min-w-0">
         <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t(`workflowBadge.${workflow}`)} · <span className="tabular-nums">{formatClipDuration(clip.duration)}</span></p>
+        {editable && <EditStatus clip={clip} />}
         <h2 className="mt-1.5 font-display text-2xl font-bold leading-tight tracking-tight">{title}</h2>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -151,7 +152,7 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
           </Button>
           {editable && (
             <Button size="sm" variant="outline" asChild>
-              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
+              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t(draftAction(clip) ?? "openInEditor")}</Link>
             </Button>
           )}
           {actions}
