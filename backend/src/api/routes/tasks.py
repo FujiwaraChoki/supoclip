@@ -14,7 +14,8 @@ from pathlib import Path
 from contextlib import aclosing
 import json
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Literal
+from pydantic import BaseModel, Field
 import inspect
 import re
 import secrets
@@ -29,6 +30,7 @@ from ... import clip_archive
 
 from ...repositories.generation_allowance_guard import generation_allowance_guard, GenerationAllowanceBusy
 from ...repositories.task_run_guard import task_run_guard, TaskRunBusy
+from ...repositories.edit_transaction import TaskEditInProgress, hold_off_task_edits
 from ...repositories.task_repository import TaskRepository
 from ...repositories.task_idempotency_repository import (
     TaskIdempotencyConflict,
@@ -842,7 +844,9 @@ PUBLIC_TASK_FIELDS = {
     "created_at",
     "updated_at",
 }
-PUBLIC_CLIP_FIELDS = {
+# A selection may go straight to a client. Scoring notes can discuss
+# other moments, so only the full-project share includes the assessment.
+SELECTION_CLIP_FIELDS = {
     "media_version",
     "id",
     "filename",
@@ -850,19 +854,21 @@ PUBLIC_CLIP_FIELDS = {
     "end_time",
     "duration",
     "text",
-    "relevance_score",
-    "reasoning",
     "clip_order",
     "created_at",
+    "hook_title",
+    "part_number",
+    "workflow_role",
+}
+PUBLIC_CLIP_FIELDS = SELECTION_CLIP_FIELDS | {
+    "relevance_score",
+    "reasoning",
     "virality_score",
     "hook_score",
     "engagement_score",
     "value_score",
     "shareability_score",
     "hook_type",
-    "hook_title",
-    "part_number",
-    "workflow_role",
 }
 
 
@@ -907,13 +913,14 @@ def _public_workflow_meta(meta: Any) -> Dict[str, Any]:
     return public
 
 
-def _build_public_task(task: Dict[str, Any], share_token: str) -> Dict[str, Any]:
+def _build_public_task(task: Dict[str, Any], share_token: str, *, selection: bool = False) -> Dict[str, Any]:
     """Return only fields intended for anyone holding the share URL."""
     public_task = {key: task.get(key) for key in PUBLIC_TASK_FIELDS}
     public_task["workflow_plan"] = _public_workflow_plan(task.get("workflow_plan"))
     public_task["clips"] = []
+    fields = SELECTION_CLIP_FIELDS if selection else PUBLIC_CLIP_FIELDS
     for clip in task.get("clips", []):
-        public_clip = {key: clip.get(key) for key in PUBLIC_CLIP_FIELDS}
+        public_clip = {key: clip.get(key) for key in fields}
         public_clip["workflow_meta"] = _public_workflow_meta(clip.get("workflow_meta"))
         public_clip["video_url"] = (
             f"/tasks/shared/{share_token}/clips/{clip['id']}/file"
@@ -1337,6 +1344,11 @@ async def _create_task(
     font_size = _normalize_font_size(font_options.get("font_size"))
     font_color = _normalize_font_color(font_options.get("font_color"))
     caption_template = data.get("caption_template", "default")
+    caption_position = data.get("caption_position")
+    if caption_position is not None and (
+        not isinstance(caption_position, (float, int)) or not .1 <= caption_position <= .9
+    ):
+        raise HTTPException(status_code=400, detail="caption_position must be between 0.1 and 0.9")
     include_broll = data.get("include_broll") is True
     runtime_config = get_config()
     processing_mode = data.get(
@@ -1429,6 +1441,8 @@ async def _create_task(
         "clip_length": clip_length,
         "cleanup_settings": cleanup_settings,
     }
+    if caption_position is not None:
+        upload_options["caption_position"] = caption_position
     if not workflow_spec.legacy:
         # Plain highlights keep their existing key. The key is a hash, so topic
         # and instructions never leave the process.
@@ -1651,6 +1665,7 @@ async def _create_task(
                         {
                             "processing_job_id": processing_job_id,
                             "clip_length": clip_length,
+                            **({"caption_position": caption_position} if caption_position is not None else {}),
                             "enqueued_at": datetime.now(timezone.utc).isoformat(),
                             **({"source_key": source_key} if source_key else {}),
                             **_stream_resolution_metadata(stream_metadata),
@@ -1939,18 +1954,25 @@ async def get_shared_task(
 ):
     """Get the read-only generation result associated with an opaque share token."""
     task_service = TaskService(db)
-    task_id = await task_service.task_repo.get_shared_task_id(db, share_token)
-    if not task_id:
+    access = await task_service.task_repo.get_shared_access(db, share_token)
+    if not access:
         raise HTTPException(status_code=404, detail="Shared result not found")
 
+    task_id, allowed = access
     task = await task_service.get_task_with_clips(task_id)
     if not task or task.get("status") != "completed":
         raise HTTPException(status_code=404, detail="Shared result not found")
 
+    if allowed is not None:
+        # A plan may include titles, topics and labels of unshared clips.
+        selected = [clip for clip in task["clips"] if clip["id"] in allowed]
+        if not selected:
+            raise HTTPException(status_code=404, detail="Shared result not found")
+        task = {**task, "clips": selected, "clips_count": len(selected), "workflow_plan": None}
     return json_response_with_etag(
         request,
-        _build_public_task(task, share_token),
-        cache_control="public, max-age=60, stale-while-revalidate=300",
+        _build_public_task(task, share_token, selection=allowed is not None),
+        cache_control="private, no-cache",
     )
 
 
@@ -1963,10 +1985,13 @@ async def get_shared_clip_file(
 ):
     """Serve one shared clip only when the bearer share token is enabled."""
     task_service = TaskService(db)
-    task_id = await task_service.task_repo.get_shared_task_id(db, share_token)
-    if not task_id:
+    access = await task_service.task_repo.get_shared_access(db, share_token)
+    if not access:
         raise HTTPException(status_code=404, detail="Shared result not found")
 
+    task_id, allowed = access
+    if allowed is not None and clip_id not in allowed:
+        raise HTTPException(status_code=404, detail="Clip not found")
     clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
     if not clip or clip.get("task_id") != task_id:
         raise HTTPException(status_code=404, detail="Clip not found")
@@ -2118,6 +2143,55 @@ async def get_task_clips(
     except Exception as e:
         logger.error(f"Error retrieving clips: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving clips: {str(e)}")
+
+
+async def _lock_review(db: AsyncSession, task_id: str) -> None:
+    """Never attach a review to a clip being replaced by a project rebuild."""
+    try:
+        await hold_off_task_edits(db, task_id)
+    except TaskEditInProgress as exc:
+        raise HTTPException(409, detail=str(exc), headers={"Retry-After": "5"}) from None
+
+
+class ClipReview(BaseModel):
+    status: Literal["kept", "skipped"] | None
+
+
+@router.patch("/{task_id}/clips/{clip_id}/review")
+async def review_clip(
+    task_id: str, clip_id: str, body: ClipReview, request: Request, db: AsyncSession = Depends(get_db),
+):
+    service = TaskService(db)
+    task = await _require_task_owner(request, service, db, task_id)
+    if task["status"] != "completed":
+        raise HTTPException(status_code=409, detail="Wait for your clips to finish.")
+    await _lock_review(db, task_id)
+    if not await service.clip_repo.review_clip(db, task_id, clip_id, body.status):
+        raise HTTPException(status_code=404, detail="Clip not found")
+    return {"review_status": body.status}
+
+
+class ClipSelection(BaseModel):
+    clip_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+@router.post("/{task_id}/share/selection")
+async def share_selected_clips(
+    task_id: str, body: ClipSelection, request: Request, db: AsyncSession = Depends(get_db),
+):
+    service = TaskService(db)
+    task = await _require_task_owner(request, service, db, task_id)
+    if task["status"] != "completed":
+        raise HTTPException(status_code=409, detail="Wait for your clips to finish.")
+    if any(not item or len(item) > 36 for item in body.clip_ids):
+        raise HTTPException(status_code=422, detail="Invalid clip selection")
+    await _lock_review(db, task_id)
+    token = await service.task_repo.share_selection(
+        db, task_id, body.clip_ids, "picks_" + secrets.token_urlsafe(32)
+    )
+    if not token:
+        raise HTTPException(status_code=404, detail="One or more clips are no longer available.")
+    return {"share_token": token, "share_path": f"/share/{token}"}
 
 
 @router.post("/{task_id}/share")
@@ -2435,9 +2509,12 @@ async def get_shared_clip_thumbnail(
 ):
     """Serve a compact cached WebP poster thumbnail for a shared clip."""
     task_service = TaskService(db)
-    task_id = await task_service.task_repo.get_shared_task_id(db, share_token)
-    if not task_id:
+    access = await task_service.task_repo.get_shared_access(db, share_token)
+    if not access:
         raise HTTPException(status_code=404, detail="Shared result not found")
+    task_id, allowed = access
+    if allowed is not None and clip_id not in allowed:
+        raise HTTPException(status_code=404, detail="Clip not found")
 
     clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
     if not clip or clip.get("task_id") != task_id:
@@ -2479,6 +2556,12 @@ async def _prepare_clip_archive(request: Request, db: AsyncSession, task_id: str
     task_service = TaskService(db)
     user_id, task = await _authorize_task_reader(request, task_service, db, task_id)
     clips = await task_service.clip_repo.get_clips_by_task(db, task_id)
+    selection = request.query_params.get("selection")
+    if selection is not None:
+        ids = set(selection.split(","))
+        clips = [clip for clip in clips if clip["id"] in ids]
+        if not clips or len(clips) != len(ids):
+            raise HTTPException(status_code=404, detail="One or more clips are no longer available.")
     # Release the DB connection before storage lookups and the long stream;
     # see get_clip_file.
     await db.close()
@@ -2492,6 +2575,8 @@ async def _prepare_clip_archive(request: Request, db: AsyncSession, task_id: str
             status_code=503,
             detail="Clip storage is unavailable right now. Please try again shortly.",
         ) from None
+    if selection is not None and len(entries) != len(clips):
+        raise HTTPException(status_code=404, detail="One or more clip files are missing.")
     if not entries:
         raise HTTPException(
             status_code=404,

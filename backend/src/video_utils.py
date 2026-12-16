@@ -298,6 +298,7 @@ def create_optimized_clip(
     fx: Optional["FxRenderInput"] = None,
     caption_override: Optional[Dict[str, Any]] = None,
     max_short_side: Optional[int] = None,
+    caption_preferences: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """Create clip with optional subtitles. output_format: 'vertical' (9:16) or 'original' (keep source size).
 
@@ -322,6 +323,9 @@ def create_optimized_clip(
     """
     try:
         labels_kwargs = {"point_labels": point_labels} if point_labels else {}
+        preferences = caption_preferences or {}
+        if preferences.get("corrections"):
+            labels_kwargs["corrections"] = preferences["corrections"]
         if keep_ranges:
             effective_keep_ranges = normalize_source_ranges(keep_ranges)
         else:
@@ -713,7 +717,11 @@ def create_optimized_clip(
                 if isinstance(layout_report.get("vertical_layout"), dict) and plan_report.get("interview_segments"):
                     layout_report["vertical_layout"]["caption_band"] = list(source_caption_band)
 
-            override = caption_override or {}
+            override = dict(caption_override or {})
+            if preferences.get("position") is not None:
+                if override.get("position_y") is None:
+                    override["position_y"] = preferences["position"]
+                    labels_kwargs["center_y_override"] = round(target_height * preferences["position"])
             ass_font_size = override.get("font_size") or font_size
             position_y = override["position_y"] if override.get("position_y") is not None else caption_y
             override_kwargs: Dict[str, Any] = {}
@@ -773,6 +781,19 @@ def create_optimized_clip(
                 return ass_path if built else None
 
             if fx is not None:
+                fx_words = override.get("words")
+                if fx_words is None and add_subtitles and preferences.get("corrections"):
+                    from .media.spelling import correct_render_words
+                    from .media.ffmpeg import output_offsets_for_ranges
+
+                    offsets = output_offsets or output_offsets_for_ranges(effective_keep_ranges)
+                    fixed = correct_render_words(fx.words, preferences["corrections"], offsets)
+                    if fixed != fx.words:
+                        fx_words = fixed
+                        if layout_report is not None:
+                            layout_report["corrected_words"] = [
+                                {k: word[k] for k in ("text", "start", "end")} for word in fixed
+                            ]
                 framed_ok = _render_fx_ladder(
                     fx,
                     source_clip_path=source_clip_path,
@@ -792,7 +813,7 @@ def create_optimized_clip(
                     caption_y=position_y,
                     caption_y_pinned=override.get("position_y") is not None,
                     source_caption_band=source_caption_band,
-                    caption_words=override.get("words"),
+                    caption_words=fx_words,
                     highlight_words=override.get("highlight_words"),
                     speaker_turns=speaker_turns,
                     speaker_words=speaker_words,

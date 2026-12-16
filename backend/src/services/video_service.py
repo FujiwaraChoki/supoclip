@@ -1831,6 +1831,7 @@ class VideoService:
         include_broll: bool = False,
         broll_session: Optional[BRollSession] = None,
         fx: Optional[FxJob] = None,
+        caption_preferences: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Render a single clip in the thread pool and return clip_info dict, or None on failure.
 
@@ -1848,12 +1849,12 @@ class VideoService:
                 return await VideoService._create_single_clip(
                     video_path, segment, clip_index, output_dir, font_family, font_size, font_color,
                     caption_template, output_format, add_subtitles, cleanup_settings, max_short_side,
-                    max_clip_seconds, include_broll, broll_session, fx, Path(fx_scratch),
+                    max_clip_seconds, include_broll, broll_session, fx, Path(fx_scratch), caption_preferences,
                 )
         return await VideoService._create_single_clip(
             video_path, segment, clip_index, output_dir, font_family, font_size, font_color,
             caption_template, output_format, add_subtitles, cleanup_settings, max_short_side,
-            max_clip_seconds, include_broll, broll_session, None, None,
+            max_clip_seconds, include_broll, broll_session, None, None, caption_preferences,
         )
 
     @staticmethod
@@ -1875,6 +1876,7 @@ class VideoService:
         broll_session: Optional[BRollSession],
         fx: Optional[FxJob],
         fx_scratch: Optional[Path],
+        caption_preferences: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         try:
             start_seconds, end_seconds = segment_bounds(segment)
@@ -1972,6 +1974,7 @@ class VideoService:
                     extend_to_sentence=False,
                     layout_report=render_report,
                     broll_overlays=broll_overlays,
+                    **({"caption_preferences": caption_preferences} if caption_preferences else {}),
                     **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                     **({"point_labels": point_labels} if point_labels else {}),
                     **({"fx": FxRenderInput(
@@ -2010,9 +2013,16 @@ class VideoService:
                 clip_path, keep_ranges, output_offsets or output_offsets_for_ranges(keep_ranges)
             )
             save_clip_broll(clip_path, broll_placements)
-            if render_report.get("caption_y") is not None:
+            if render_report.get("caption_y") is not None or render_report.get("corrected_words"):
                 from ..clip_source_map import save_clip_caption_settings
-                save_clip_caption_settings(clip_path, {"position_y": render_report["caption_y"], "position_is_center": True})
+                settings = {}
+                if render_report.get("caption_y") is not None:
+                    settings.update(position_y=render_report["caption_y"], position_is_center=True)
+                if corrected := render_report.get("corrected_words"):
+                    from ..media.transcription import _join_transcript_tokens
+                    settings["corrected_words"] = corrected
+                    clip_text = _join_transcript_tokens([word["text"] for word in corrected])
+                save_clip_caption_settings(clip_path, settings)
             fx_meta = None
             if planned_fx is not None:
                 # After the 720p cap (§0.4.3): the sidecar records the render, not the resolution.

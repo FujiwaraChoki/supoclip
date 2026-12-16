@@ -140,3 +140,14 @@ def test_clip_export_is_sent_for_the_owner_only(posthog):
         "clip_count": 4,
         "client": "web",
     }
+
+
+def test_studio_save_omits_worker_trace_and_task_fields(posthog):
+    observability.set_trace_id("task-demo")
+    try:
+        analytics.capture_event("editor_save_succeeded", "user-1")
+    finally:
+        observability.clear_trace_id()
+    [(event, kwargs)] = posthog.calls
+    assert event == "editor_save_succeeded"
+    assert kwargs["properties"] == {}

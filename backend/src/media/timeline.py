@@ -874,14 +874,10 @@ def parse_timestamp_to_seconds(timestamp_str: str) -> float:
 
         if ":" in timestamp_str:
             parts = timestamp_str.split(":")
-            if len(parts) == 2:
-                minutes, seconds = map(int, parts)
-                result = minutes * 60 + seconds
-                logger.debug("Parsed '%s' -> %ss", timestamp_str, result)
-                return result
-            elif len(parts) == 3:  # HH:MM:SS format
-                hours, minutes, seconds = map(int, parts)
-                result = hours * 3600 + minutes * 60 + seconds
+            if len(parts) in (2, 3) and re.fullmatch(r"\d+(?:\.\d{1,3})?", parts[-1]):
+                hours = int(parts[0]) if len(parts) == 3 else 0
+                seconds = float(parts[-1]) if "." in parts[-1] else int(parts[-1])
+                result = hours * 3600 + int(parts[-2]) * 60 + seconds
                 logger.debug("Parsed '%s' -> %ss", timestamp_str, result)
                 return result
 
@@ -893,6 +889,14 @@ def parse_timestamp_to_seconds(timestamp_str: str) -> float:
     except (ValueError, IndexError) as e:
         logger.error(f"Failed to parse timestamp '{timestamp_str}': {e}")
         return 0.0
+
+
+def source_timestamp(seconds: float) -> str:
+    """Keep the exact source selection when reopening a clip, down to milliseconds."""
+    minutes, ms = divmod(max(0, round(seconds * 1000)), 60000)
+    whole, fraction = divmod(ms, 1000)
+    suffix = f".{fraction:03d}".rstrip("0") if fraction else ""
+    return f"{minutes:02d}:{whole:02d}{suffix}"
 
 
 def seconds_to_mmss(seconds: float) -> str:

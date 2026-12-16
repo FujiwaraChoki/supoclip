@@ -83,6 +83,13 @@ def test_non_composed_formats_do_not_plan_a_layout(monkeypatch, tmp_path, output
     assert editor_preserved_layout(tmp_path / "clean.mp4", output_format) is None
 
 
+def test_speaker_pan_is_preserved_when_manual_reframing_keeps_the_original(monkeypatch, tmp_path):
+    plan = {"mode": "pan", "x_expression": "0"}
+    monkeypatch.setattr("src.media.reframing.detect_speaker_reframe_plan", lambda *_args: plan)
+    layout = editor_preserved_layout(tmp_path / "clean.mp4", "vertical_pan", include_content=True)
+    assert layout == {"kind": "pan", "output_format": "vertical_pan", "speaker_plan": plan}
+
+
 def test_split_screen_plan_is_kept_and_other_speaker_plans_are_not(monkeypatch, tmp_path):
     clip = tmp_path / "clean.mp4"
     clip.write_bytes(b"")

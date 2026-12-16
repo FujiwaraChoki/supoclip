@@ -370,12 +370,14 @@ async def get_caption_templates(request: Request, include: str | None = None):
     """Get available caption templates.
 
     Returns a stable default list if optional template module is unavailable.
+    The studio include adds preview styles for clients drawing caption samples.
     The default response lists the legacy templates only, so older clients
     never see an id they can't render. ``?include=fx`` appends the animated
     dynamic-edits templates (``fx: true`` and what they ``require``); clients ask
     for them only when ``GET /tasks/edit-styles`` says dynamic edits are enabled.
     """
-    include_fx = "fx" in {part.strip().lower() for part in (include or "").split(",")}
+    included = {part.strip().lower() for part in (include or "").split(",")}
+    include_fx = "fx" in included
     default_templates = [
         {
             "id": "default",
@@ -392,6 +394,14 @@ async def get_caption_templates(request: Request, include: str | None = None):
         from ...caption_templates import get_template_info
 
         templates = get_template_info(include_fx=True) if include_fx else get_template_info()
+        if "studio" in included:
+            from ...services.editor_service import caption_looks, initial_caption_style
+
+            looks = caption_looks(include_fx=include_fx)
+            for template in templates:
+                name = template["id"]
+                template["studio_style"] = initial_caption_style({"caption_template": name}, {}, True, 1080, 1920)
+                template["studio_look"] = looks.get(name)
         payload = {"templates": templates or default_templates}
     except Exception:
         payload = {"templates": default_templates}

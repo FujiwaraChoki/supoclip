@@ -11,13 +11,13 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from ...media_storage import MediaStorage, STORAGE_ERRORS, media_work
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...analytics import capture_clip_export
 from ...database import get_db
 from ...editor_document import (
-    EditDocument, RevisionConflict, Segment, continuous_segments, document_fx_on, mapped_words, turns_fx_on,
+    CaptionStyle, EditDocument, RevisionConflict, Segment, TextTransform, continuous_segments, document_fx_on, mapped_words, turns_fx_on,
 )
 from ...feature_flags import DYNAMIC_EDITS, client_platform, is_enabled as feature_enabled
 from ...editor_state import (
@@ -28,7 +28,8 @@ from ...editor_state import (
     reap_jobs,
     render_job_id,
 )
-from ...services.editor_service import caption_looks, upgrade_document
+from ...services.editor_service import caption_looks, editor_font_available, upgrade_document
+from ...services.moment_source import MAX_SECONDS, MIN_SECONDS, MissingFootage, source_for
 from ...services.task_service import TaskService
 from ...services.ai_edit_allowance_service import (
     AIEditAllowanceService, AIEditLimitExceeded, refund_ai_edit_usage,
@@ -45,6 +46,152 @@ from .tasks import _require_task_access, _require_task_owner, _read_json_object
 # overlapping requests each hold one connection while waiting for another and
 # starve the pool.
 router = APIRouter(prefix="/tasks", tags=["editor"], route_class=PoolTimeoutRoute)
+
+
+def _check_font(name: str, task: dict):
+    if not editor_font_available(name, task.get("user_id")):
+        raise HTTPException(400, "Selected font is not available")
+
+
+class RestyleRequest(BaseModel):
+    clip_ids: list[str] = Field(min_length=1, max_length=100)
+    caption_template: str = Field(default="default", min_length=1, max_length=50)
+    font_family: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,180}$")
+    font_size: int | None = Field(default=None, ge=12, le=72)
+    font_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    caption_position: float | None = Field(default=None, ge=.1, le=.9)
+    captions: CaptionStyle | None = None
+    placement: TextTransform | None = None
+
+
+@router.post("/{task_id}/restyle", status_code=202)
+async def restyle(task_id: str, body: RestyleRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Restyle only the selected generated copies. Never reset a Studio draft."""
+    from ...caption_templates import get_template_names
+
+    service = TaskService(db)
+    task = await _require_task_owner(request, service, db, task_id)
+    if task["status"] != "completed":
+        raise HTTPException(409, "Wait for the generation to finish.")
+    if len(set(body.clip_ids)) != len(body.clip_ids):
+        raise HTTPException(400, "Select each clip once.")
+    template = body.captions.template if body.captions else body.caption_template
+    if template not in get_template_names():
+        raise HTTPException(400, "Unknown caption template.")
+    font = body.captions.font if body.captions else body.font_family
+    if font:
+        _check_font(font, task)
+    clips = {c["id"]: c for c in await service.clip_repo.get_clips_by_task(db, task_id)}
+    if not set(body.clip_ids) <= clips.keys():
+        raise HTTPException(404, "Clip not found.")
+    await db.close()
+
+    store = get_store()
+    style = body.model_dump(exclude={"clip_ids"}, exclude_none=True)
+    queued, skipped = [], []
+    for clip_id in body.clip_ids:
+        clip = {**clips[clip_id], "task_id": task_id}
+        if clip.get("editor_status") in {"edited", "draft", "failed", "saving"}:
+            skipped.append(clip_id)
+            continue
+        session = await open_session(service.config.temp_dir, task_id, clip)
+        await session.state()  # Import legacy drafts and recover stale preparation.
+        await reap_jobs(session.key)
+        job_id = new_job_id()
+        if not await store.request_restyle(session.key, clip, job_id, style):
+            skipped.append(clip_id)
+            continue
+        try:
+            await JobQueue.enqueue_job(
+                "export_editor", task_id, clip_id, clip["filename"], job_id,
+                save_video=True, _job_id=render_job_id(job_id),
+            )
+            queued.append(clip_id)
+        except Exception:
+            await store.fail_job(job_id, "The rendering worker is unavailable.", expected="queued")
+            await store.fail_prepare(session.key, task_id, clip_id, clip["filename"], "The rendering worker is unavailable.")
+            skipped.append(clip_id)
+    return {"queued": queued, "skipped": skipped}
+
+
+class MomentRequest(BaseModel):
+    start: float = Field(ge=0, allow_inf_nan=False)
+    end: float = Field(gt=0, allow_inf_nan=False)
+    request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{8,80}$")
+
+
+async def _moment_task(request, db, task_id):
+    task = await _require_task_owner(request, TaskService(db), db, task_id)
+    if task["status"] != "completed":
+        raise HTTPException(409, "Wait for the generation to finish.")
+    return task
+
+
+async def _moment_source(db, task):
+    try:
+        return await source_for(db, task, MediaStorage())
+    except MissingFootage:
+        raise HTTPException(409, "Source unavailable.") from None
+    except STORAGE_ERRORS:
+        raise HTTPException(503, "Source storage is temporarily unavailable.") from None
+
+
+@router.get("/{task_id}/moments")
+async def source_moments(task_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    task = await _moment_task(request, db, task_id)
+    source = await _moment_source(db, task)
+    active = await get_store().moment(task_id)
+    return {
+        "duration": source.duration, "words": source.words, "transcript": source.transcript,
+        "available": source.available(), "min_seconds": MIN_SECONDS, "max_seconds": MAX_SECONDS,
+        "active": active if active and active["status"] in ("queued", "rendering") else None,
+    }
+
+
+@router.post("/{task_id}/moments", status_code=202)
+async def create_moment(task_id: str, body: MomentRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    start, end = round(body.start, 3), round(body.end, 3)
+    task = await _moment_task(request, db, task_id)
+    # A retried response can be recovered even if the footage has expired.
+    # Release the request connection before the independent job lookup.
+    await db.close()
+    job_id = uuid.uuid5(uuid.NAMESPACE_URL, f"moment:{task_id}:{body.request_id}").hex
+    store = get_store()
+    existing = await store.moment(task_id, job_id)
+    if existing:
+        if (existing["start"], existing["end"]) != (start, end):
+            raise HTTPException(409, "This request already selected another moment.")
+        return existing
+    source = await _moment_source(db, task)
+    try:
+        source.window(start, end)
+    except MissingFootage:
+        raise HTTPException(409, "Select a passage with available footage.") from None
+    except ValueError:
+        raise HTTPException(422, "Invalid start or end time.") from None
+    # Reap an abandoned request before claiming this task's single render slot.
+    await store.moment(task_id)
+    if not await store.create_moment(task_id, job_id, start, end):
+        current = await store.moment(task_id, job_id)
+        if current and (current["start"], current["end"]) == (start, end):
+            return current
+        raise HTTPException(429, "Another clip is being created. Wait for it to finish.")
+    try:
+        await JobQueue.enqueue_job("render_moment", job_id, _job_id=render_job_id(job_id))
+    except Exception:
+        await store.fail_job(job_id, "The rendering worker is unavailable.", expected="queued")
+        raise HTTPException(503, "The rendering worker is unavailable.") from None
+    return {"id": job_id, "status": "queued", "progress": 0, "start": start, "end": end}
+
+
+@router.get("/{task_id}/moments/{job_id}")
+async def moment_status(task_id: str, job_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    await _require_task_owner(request, TaskService(db), db, task_id)
+    await db.close()
+    job = await get_store().moment(task_id, job_id)
+    if not job:
+        raise HTTPException(404, "Clip request not found.")
+    return job
 
 
 def _ai_edit_payer(actor, task) -> str:
@@ -306,6 +453,25 @@ async def rebuild(
     return {"status": "preparing"}
 
 
+@router.get("/{task_id}/clips/{clip_id}/editor/versions")
+async def list_saved_versions(task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    clip, session = await context(request, db, task_id, clip_id)
+    return {"basis": clip["filename"], "versions": await get_store().saved_versions(session.key)}
+
+
+@router.get("/{task_id}/clips/{clip_id}/editor/versions/{revision}")
+async def get_saved_version(
+    task_id: str, clip_id: str, revision: int, request: Request, db: AsyncSession = Depends(get_db),
+):
+    clip, session = await context(request, db, task_id, clip_id)
+    if not 0 <= revision < 2**31:
+        raise HTTPException(404, "Version not found")
+    matches = await get_store().saved_versions(session.key, revision)
+    if not matches:
+        raise HTTPException(404, "Version not found")
+    return {"basis": clip["filename"], **matches[0]}
+
+
 @router.get("/{task_id}/clips/{clip_id}/editor/backup")
 async def draft_backup(
     task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
@@ -386,6 +552,7 @@ async def save(
         document.validate_duration(state["duration"])
         if document_fx_on(document):
             await _check_fx_write(db, request, actor.user_id, task, clip, state, document)
+        _check_font(document.captions.font, task)
         saved = await get_store().save_draft(session.key, document.model_dump(), revision)
         if saved is None:
             raise RevisionConflict(
@@ -526,6 +693,7 @@ async def start_export(
         # The job renders this document, not the saved draft: check both the flag and freeze-frame budget.
         await _check_fx_write(db, request, actor.user_id, task, clip, state, document)
     store = get_store()
+    _check_font(document.captions.font, task)
     # A render whose worker died must not count against the limit.
     await reap_jobs(session.key)
     job_id = new_job_id()

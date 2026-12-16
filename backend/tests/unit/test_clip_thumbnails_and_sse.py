@@ -94,8 +94,8 @@ def test_clip_thumbnail_lazy_extraction_sidecar_and_304(tmp_path, monkeypatch):
         AsyncMock(return_value={"id": "task-1", "user_id": "user-1", "status": "completed"}),
     )
     monkeypatch.setattr(
-        "src.repositories.task_repository.TaskRepository.get_shared_task_id",
-        AsyncMock(return_value="task-1"),
+        "src.repositories.task_repository.TaskRepository.get_shared_access",
+        AsyncMock(return_value=("task-1", None)),
     )
     monkeypatch.setattr(
         "src.repositories.clip_repository.ClipRepository.get_clip_by_id",

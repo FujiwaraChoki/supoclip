@@ -565,6 +565,7 @@ async def test_rerender_task_settings_records_cleanup_under_the_lock(isolated_cl
     from src.services.task_service import TaskService
 
     service = TaskService(db="db")
+    service.clip_repo.guard_full_regeneration = AsyncMock()
     service.regenerate_all_clips_for_task = AsyncMock()
     service.task_repo.get_task_by_id = AsyncMock(return_value={
         "source_url": "upload://x", "source_type": "video_url", "output_format": "vertical", "add_subtitles": True,
@@ -575,8 +576,9 @@ async def test_rerender_task_settings_records_cleanup_under_the_lock(isolated_cl
 
     written = await service.rerender_task_settings("task-1", None, 30, "#FFF", "default", cleanup)
 
+    service.clip_repo.guard_full_regeneration.assert_awaited_once_with("db", "task-1")
     service.regenerate_all_clips_for_task.assert_awaited_once_with(
-        "task-1", None, 30, "#FFF", "default", cleanup_settings=cleanup,
+        "task-1", None, 30, "#FFF", "default", cleanup_settings=cleanup, protect_edits=True,
     )
     assert written == {"clip_length": "auto", "url": "upload://x", "source_type": "video_url",
                        "output_format": "vertical", "add_subtitles": True, "cut_long_pauses": True}

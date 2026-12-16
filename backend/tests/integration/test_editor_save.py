@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path
 import subprocess
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -61,8 +61,10 @@ async def prepared_video(client, db_session, auth_headers, tmp_path, monkeypatch
 
 
 async def test_save_replaces_every_download_and_keeps_editable_source(
-    prepared_video, client, auth_headers, db_session,
+    prepared_video, client, auth_headers, db_session, monkeypatch,
 ):
+    capture = Mock()
+    monkeypatch.setattr("src.services.editor_save.capture_event", capture)
     endpoint, task, clip_id, queue = prepared_video
     payload = {"basis": "clip.mp4", "revision": 1}
     video = endpoint.removesuffix("/editor") + "/file"
@@ -99,6 +101,7 @@ async def test_save_replaces_every_download_and_keeps_editable_source(
     assert (await client.get(video, headers=auth_headers)).content == path.read_bytes()
     assert (await client.post(endpoint + "/save", headers=auth_headers, json=payload)).json()["status"] == "completed"
     queue.assert_awaited_once()
+    capture.assert_called_once_with("editor_save_succeeded", "user-1")
     await db_session.rollback()
 
     # Restore the original from the same editing session. The sidecar on
@@ -113,6 +116,24 @@ async def test_save_replaces_every_download_and_keeps_editable_source(
     assert restored["text"] == "one two three"
     assert load_clip_source_ranges(Path(restored["file_path"])) == [(10, 11), (20, 22)]
     assert queue.await_count == 2
+    listing = (await client.get(endpoint + "/versions", headers=auth_headers)).json()
+    assert [(v["revision"], v["current"]) for v in listing["versions"]] == [(2, True), (1, False)]
+    assert "document" not in listing["versions"][0]
+    assert listing["versions"][0]["summary"]["opening"] == "one two three"
+    assert listing["versions"][1]["summary"] == {
+        "duration": pytest.approx(1, abs=0.06), "opening": "two", "aspect": "original", "wordsPerLine": 0,
+    }
+    version = (await client.get(endpoint + "/versions/1", headers=auth_headers)).json()
+    assert version["basis"] == payload["basis"]
+    assert version["document"]["hookTitle"] == "New title"
+    assert (await client.get(endpoint + "/versions/999", headers=auth_headers)).status_code == 404
+    # Trying an old edit is private until another explicit save.
+    draft = await client.patch(endpoint, headers=auth_headers, json={
+        **payload, "revision": 2, "document": version["document"],
+    })
+    assert draft.json()["revision"] == 3
+    assert (await client.get(video, headers=auth_headers)).content == Path(restored["file_path"]).read_bytes()
+    assert queue.await_count == 2
 
 
 @pytest.mark.parametrize("failure", ["cancel", "cancel_after_render", "storage", "changed", "enqueue"])
@@ -120,6 +141,8 @@ async def test_failed_or_stale_save_keeps_previous_video(
     prepared_video, client, db_session, auth_headers, monkeypatch, failure,
 ):
     endpoint, task, clip_id, queue = prepared_video
+    capture = Mock()
+    monkeypatch.setattr("src.services.editor_save.capture_event", capture)
     if failure == "enqueue":
         queue.side_effect = RuntimeError("unavailable")
     response = await client.post(endpoint + "/save", headers=auth_headers, json={"basis": "clip.mp4", "revision": 1})
@@ -147,6 +170,7 @@ async def test_failed_or_stale_save_keeps_previous_video(
             await db_session.execute(text("UPDATE generated_clips SET filename = 'new.mp4' WHERE id = :id"), {"id": clip_id})
             await db_session.commit()
         await export_editor({}, task, clip_id, "clip.mp4", job_id, save_video=True)
+    capture.assert_not_called()
     current = await ClipRepository.get_clip_by_id(db_session, clip_id)
     assert Path(current["file_path"]).read_bytes() == b"previous video"
     assert current["duration"] == 3

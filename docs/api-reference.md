@@ -146,6 +146,10 @@ before a task is created or minutes are charged. Example body:
 {"source": {"url": "https://www.youtube.com/watch?v=VIDEO_ID"}, "clip_length": "long"}
 ```
 
+The optional `caption_position` is the vertical center of a caption as a
+fraction of frame height, from `0.1` to `0.9`. Set it to `0.5` to center
+captions. Omit it for the template's placement.
+
 The preset controls AI selection and the render cap, and is kept for resume and
 styling regeneration. Pause and filler removal may shorten the result; a source
 shorter than the requested duration can only produce a shorter clip. Existing
@@ -510,6 +514,10 @@ Clip studio routes for effects are listed in [editor.md](editor.md#api).
 
 - `GET /{task_id}/clips`
   - List generated clips
+- `PATCH /{task_id}/clips/{clip_id}/review`
+  - Send `{"status":"kept"}`, `{"status":"skipped"}` or `{"status":null}` to clear the choice. Only the owner can review completed clips. The private `review_status` persists across edits.
+- `GET /{task_id}/clips/zip/preflight` and `GET /{task_id}/clips/zip`
+  - Check file availability and then stream the ZIP. Pass the same comma-separated `selection` of clip IDs to both requests to download a subset. An unavailable selection fails instead of downloading the full project.
 - `DELETE /{task_id}/clips/{clip_id}`
   - Delete a clip
 - `PATCH /{task_id}/clips/{clip_id}`
@@ -535,6 +543,27 @@ Clip studio routes for effects are listed in [editor.md](editor.md#api).
 
 The queued export routes need the `clip_exports` table (created when the API process runs its startup migrations) and a worker restarted afterwards so it registers `export_clip_preset`. Ship the worker with the API, then the frontend. The synchronous GET route does not need the new table.
 
+### Create a clip from a passage
+
+These owner-only routes use the original recording's clock and retained footage.
+They never request new footage from a video provider or send audio for transcription.
+
+1. `GET /{task_id}/moments` returns `duration`, timed `words` or a plain
+   `transcript`, `available` intervals in seconds, length limits and any
+   `active` job. Each cut must fit inside one interval. Intervals may
+   overlap when they come from separate editing copies. An empty list means
+   no retained passage meets the minimum clip length.
+2. `POST /{task_id}/moments` accepts `start` and `end` in seconds, plus a
+   `request_id` of 8–80 letters, digits, underscores or hyphens. Choose 1–180
+   seconds inside one available interval. Reuse the same ID and times when
+   retrying. A different selection with the same ID or unavailable footage
+   returns 409. Only one creation can be in progress per task (429).
+3. Poll `GET /{task_id}/moments/{job_id}` for `status` and `progress`. A
+   completed job includes the new `clip_id`. Its Studio session is ready.
+   The task detail endpoint returns `active_moment` while a job is running,
+   so you can resume polling without downloading the transcript.
+   Source times on the clip preserve fractional seconds when needed.
+
 ### Studio saves
 
 These routes require the clip owner. The [Studio guide](./editor.md) describes
@@ -553,10 +582,33 @@ the difference between a private draft, a saved video and an exported copy.
    serves the saved video. Refresh the clip list for the new `media_version`.
    A failed or cancelled save keeps the previous video available.
 
+Use `GET /{task_id}/clips/{clip_id}/editor/versions` to list up to 50 recent
+successful saves for the current editing copy. For newer saves the optional
+`summary` includes `duration` in seconds, `opening` from the edited transcript,
+`aspect` and `wordsPerLine` (zero for hidden captions). Fetch a snapshot with
+`GET /{task_id}/clips/{clip_id}/editor/versions/{revision}`. Check the
+`basis` and `mediaVersion` against the current editor state before applying its
+`document` to a new draft. Use the current draft revision for the update.
+Loading history alone leaves the published video unchanged.
+
+### Restyle captions
+
+`POST /{task_id}/restyle` accepts 1–100 unique `clip_ids` and either
+`caption_template` with optional `font_family`, `font_size`, `font_color` and
+`caption_position`, or Studio `captions` with optional `placement`. The 202
+response separates
+`queued` and `skipped` clip IDs. Refresh the clip list for `editor_status`.
+Studio edits and drafts are protected, including edits made while rendering.
+A failed render keeps the previous video.
+
 ### Sharing
 
-- `POST /{task_id}/share` / `DELETE /{task_id}/share`
-  - Create (or re-enable) and revoke the read-only share link of a completed task
+- `POST /{task_id}/share`
+  - Create or reuse the read-only link for a completed project, including future clips.
+- `POST /{task_id}/share/selection`
+  - Send `clip_ids` for a fixed selection without scoring notes or a workflow plan. Both share routes return `share_path` and `share_token`. New clips and changes to review choices leave the selection unchanged. Both links follow the latest successful save for each included clip.
+- `DELETE /{task_id}/share`
+  - Revoke all project and selection links.
 - `GET /shared/{share_token}`
   - Public task and clip subset (see [Workflows](#workflows) for the workflow fields)
 - `GET /shared/{share_token}/clips/{clip_id}/file`
@@ -591,6 +643,7 @@ Source file:
 - `GET /transitions`
   - List available transitions
 - `GET /caption-templates`
+  - Use `?include=studio` to include `studio_style` and `studio_look` for caption previews. Both options can be combined with `?include=fx,studio`.
   - List available subtitle template definitions. `?include=fx` appends the animated styles, each with `fx: true` and `requires` (`["face"]`, `["matte"]` or `[]`); clients ask for them only when `GET /tasks/edit-styles` says `enabled`
 - `GET /broll/status`
   - Whether B-roll integration is configured

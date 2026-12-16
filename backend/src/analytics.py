@@ -24,6 +24,7 @@ EventName = Literal[
     "task_completed",
     "task_failed",
     "clip_exported",
+    "editor_save_succeeded",
     "social_post_published",
     # The account got Agent's guided onboarding, once, from the app it first opened (docs/onboarding.md).
     "onboarding_assigned",
@@ -51,7 +52,9 @@ def capture_event(
         if client is None:
             return
         payload = {key: value for key, value in (properties or {}).items() if value is not None}
-        trace_id = get_trace_id()
+        # Worker trace IDs can include the task. Keep the Studio funnel
+        # independent of task, clip and render identifiers.
+        trace_id = None if event == "editor_save_succeeded" else get_trace_id()
         if trace_id and trace_id != "-":
             payload.setdefault("trace_id", trace_id)
         if set_properties:
