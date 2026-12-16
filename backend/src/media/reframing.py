@@ -2647,6 +2647,13 @@ def render_reframed_clip_ffmpeg(
         if is_hdr
         else None
     )
+    # Stacks and overlays leave frames untagged, and ffmpeg 7+ writes the
+    # frames' tags over -color_trc/-color_primaries: tag the composed picture.
+    hdr_sdr_tags = (
+        "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+        if is_hdr
+        else None
+    )
     hdr_color_args = (
         ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
         if is_hdr
@@ -2796,7 +2803,7 @@ def render_reframed_clip_ffmpeg(
             )
         graph, label = broll_overlay_graph(head_label, overlays, out_w, out_h)
         cap_scale = short_side_scale_filter(out_w, out_h, max_short_side)
-        post = ",".join(part for part in (subs, tail, cap_scale) if part)
+        post = ",".join(part for part in (subs, tail, cap_scale, hdr_sdr_tags) if part)
         if post:
             graph = f"{graph};{label}{post}[v]"
             label = "[v]"
@@ -2917,7 +2924,8 @@ def render_reframed_clip_ffmpeg(
         )
         if overlays or fx_request is not None:
             return composited(f"{stacked}[base]", "[base]", 1080, 1920), 1080, 1920
-        video_filter = f"{stacked}{vstack_tail}{_cap_suffix(1080, 1920)}[v]"
+        hdr_tail = f",{hdr_sdr_tags}" if hdr_sdr_tags else ""
+        video_filter = f"{stacked}{vstack_tail}{_cap_suffix(1080, 1920)}{hdr_tail}[v]"
         if hdr_tonemap:
             video_filter = _tonemap_source_reads(video_filter, hdr_tonemap)
         command = [
@@ -2991,7 +2999,7 @@ def render_reframed_clip_ffmpeg(
         if hdr_tonemap:
             effective_complex = _tonemap_source_reads(effective_complex, hdr_tonemap)
         post_cap = None if native_complex is not None else cap_scale
-        post = ",".join(part for part in (subs, post_cap) if part)
+        post = ",".join(part for part in (subs, post_cap, hdr_sdr_tags) if part)
         if post:
             graph = f"{effective_complex};[vout]{post}[v]"
             map_label = "[v]"
