@@ -4,6 +4,13 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-16
+
+- **Improved:** Save video in Studio updates the clip in your results, downloads and existing share links. Drafts autosave separately. Resume a draft from results, restore the original edit or use More to export a copy. ([editor guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/editor.md#save-your-video))
+- **Improved:** Single-clip results put Edit and Download next to the title. Previews show the full frame, including square and landscape edits. ([app guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/app-guide.md))
+- **New:** Cut out a spoken phrase by selecting its words, extend either end when nearby footage is available and drag the picture to reframe individual shots. ([editor guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/editor.md#editing))
+- **Fixed:** Captions and B-roll follow the edited timeline. The preview uses the same font measurements as the saved MP4. ([editor guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/editor.md#editing))
+
 ## 2026-12-15
 
 - **Improved:** Clip Studio and the project library feel dramatically snappier during editing and browsing: long transcripts virtualize off-screen word rows, the timeline draws audio waveforms as compact SVG paths and isolates playhead movement from static tracks, paused previews stop spinning idle 60 fps canvas loops and skip redundant video redraws on caption/text edits, rapid slider drags and typing coalesce local draft caching, and large project libraries use O(1) selection lookups with progressive viewport rendering. ([#698](https://github.com/FujiwaraChoki/supoclip/pull/698))

@@ -27,7 +27,7 @@ const sfx: FxCue = { ...base, id: "s1", kind: "sfx", sound: "whoosh", variant: 0
 const withCues = (cues: FxCue[]): EditDocument => ({ ...draft, fx: { ...DEFAULT_DOC_FX, cues } });
 
 async function open(doc: EditDocument) {
-  render(<ExportPanel open setOpen={vi.fn()} taskId="t" clip={clip} clips={[clip]} doc={doc} asset={asset} save={vi.fn(async () => {})} />);
+  render(<ExportPanel open setOpen={vi.fn()} taskId="t" clip={clip} doc={doc} asset={asset} save={vi.fn(async () => {})} />);
   await act(async () => {});
 }
 
@@ -68,7 +68,7 @@ it("mentions the sound the edits add", async () => {
 
 function panel(open: boolean) {
   return (
-    <ExportPanel open={open} setOpen={() => {}} taskId="task" clip={clip} clips={[clip]}
+    <ExportPanel open={open} setOpen={() => {}} taskId="task" clip={clip}
       doc={draft} asset={readyAsset} save={async () => {}} />
   );
 }

@@ -29,8 +29,8 @@
       "body": "Cada video que recortas llega aquí, el más reciente primero, y puedes buscarlos. Puedes salir mientras uno se procesa; sigue adelante y aparece aquí cuando termina."
     },
     "libraryClips": {
-      "title": "Tus clips, por puntuación",
-      "body": "Abre un video para ver sus clips, la mejor puntuación primero. Descarga uno o todos, o abre un clip en el estudio para recortarlo, corregir un subtítulo o reencuadrarlo."
+      "title": "Edita y guarda un clip",
+      "body": "Abre un vídeo y elige Editar. Corrige un subtítulo, corta una frase o arrastra la imagen para ajustar el encuadre. Tus cambios son privados hasta que elijas Guardar vídeo."
     },
     "social": {
       "title": "Conecta tus cuentas",

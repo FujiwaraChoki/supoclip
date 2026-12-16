@@ -70,9 +70,9 @@
   "downloadAs": "Unduh sebagai",
   "downloadFormat": "Format unduhan",
   "downloadAll": "Unduh semua",
-  "downloadAllHint": "Unduh semua klip sebagai ZIP berisi file asli",
+  "downloadAllHint": "Unduh versi tersimpan terbaru setiap klip dalam satu ZIP",
   "preparingDownload": "Menyiapkan…",
-  "original": "Asli",
+  "original": "Sesuai simpanan",
   "settingsTitle": "Pengaturan generasi",
   "settingsBody": "Atur font, caption, dan pembersihan untuk clip generasi ini.",
   "font": "Font",
@@ -161,7 +161,7 @@
   "copyCaption": "Salin caption",
   "captionCopied": "Caption disalin",
   "downloadAllParts": "Unduh semua bagian",
-  "downloadAllPartsHint": "Unduh semua bagian sebagai ZIP berisi file asli, bernomor sesuai urutan",
+  "downloadAllPartsHint": "Unduh versi terakhir setiap bagian dalam arsip ZIP dengan berkas bernomor",
   "incompleteSeries": "Berhenti di bagian {done} dari {total}. Coba lagi untuk menyelesaikan serinya.",
   "coversPoints": "{count, plural, one {Mencakup # poin} other {Mencakup # poin}}",
   "pointKinds": {
@@ -349,5 +349,17 @@
         "disabled": "dijeda"
       }
     }
+  },
+  "editorState": {
+    "edited": "Diedit",
+    "saving": "Menyimpan…",
+    "draft": "Draf",
+    "resume": "Lanjutkan draf",
+    "draftHint": "Unduhan dan tautan bersama menggunakan video terakhir yang disimpan. Buka draf dan pilih Simpan video untuk menyertakan perubahan.",
+    "inProgress": "Menyimpan video… Unduhan dan tautan bersama akan diperbarui setelah video siap.",
+    "restyleWarning": "Saya memahami bahwa membuat ulang semua klip dapat mengganti hasil edit dan draf Studio saya.",
+    "failed": "Gagal menyimpan",
+    "failedHint": "Video gagal disimpan. Drafmu aman. Unduhan dan tautan yang dibagikan masih menggunakan video sebelumnya.",
+    "retry": "Buka draf untuk mencoba lagi"
   }
 }

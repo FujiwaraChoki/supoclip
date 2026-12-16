@@ -128,7 +128,7 @@
           "type": "string"
         },
         "ranges": {
-          "description": "Ranges to keep, in play order. Replaces every current cut: use it to trim, shorten, pick the best part or reorder.",
+          "description": "Ranges of visible footage to keep, in play order. Use to trim, shorten, pick the best part or reorder.",
           "items": {
             "$ref": "#/$defs/TimeRange"
           },

@@ -113,13 +113,15 @@ import {
   SINGLE_OUTPUT,
   taskWorkflow,
   type Workflow,
-  type WorkflowClipFields,
   type WorkflowNote,
   type WorkflowPlan,
   type WorkflowTaskFields,
+  type WorkflowClipFields,
 } from "@/lib/workflows";
 
 interface Clip extends WorkflowClipFields {
+  media_version?: string;
+  editor_status?: "draft" | "saving" | "edited" | "failed" | null;
   id: string;
   filename: string;
   file_path: string;
@@ -290,6 +292,8 @@ const TaskClipTile = memo(function TaskClipTile({
   busy,
   rendering,
   renderingLabel,
+  single,
+  toolbar,
   best,
   editable,
   partTotal,
@@ -303,6 +307,8 @@ const TaskClipTile = memo(function TaskClipTile({
   busy: boolean;
   rendering: boolean;
   renderingLabel: string;
+  single?: boolean;
+  toolbar?: React.ReactNode;
   best: boolean;
   editable: boolean;
   partTotal?: number;
@@ -325,6 +331,7 @@ const TaskClipTile = memo(function TaskClipTile({
           taskId={taskId}
           busy
           best={best}
+          single={single}
           partTotal={partTotal}
           onOpen={handleOpen}
           onDownload={handleDownload}
@@ -345,6 +352,8 @@ const TaskClipTile = memo(function TaskClipTile({
       taskId={taskId}
       busy={busy}
       best={best}
+      single={single}
+      toolbar={toolbar}
       partTotal={partTotal}
       onOpen={handleOpen}
       onDownload={handleDownload}
@@ -416,6 +425,12 @@ export default function TaskPage() {
   const [projectFilteredWords, setProjectFilteredWords] = useState("");
   const [isApplyingSettings, setIsApplyingSettings] = useState(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
+  const [restyleConfirmed, setRestyleConfirmed] = useState(false);
+  const savingVideo = clips.some(clip => clip.editor_status === "saving");
+  const hasEdits = clips.some(clip => clip.editor_status);
+  const failedSave = clips.find(clip => clip.editor_status === "failed");
+  const pendingClip = clips.find(clip => clip.editor_status === "draft")
+    ?? clips.find(clip => clip.editor_status === "saving");
   // Restyle-sheet metadata loads only when the user actually opens the sheet.
   const brollAvailable = useBrollAvailable(settingsSheetOpen);
   const availableFonts = useTaskFonts(settingsSheetOpen).data ?? NO_FONTS;
@@ -467,7 +482,7 @@ export default function TaskPage() {
     if (!(target instanceof HTMLVideoElement)) return;
     // Hover previews seek with a media fragment. Keep the version query.
     const src = target.getAttribute("src")?.split("#", 1)[0];
-    if (!clips.some((clip) => getClipUrl(clip.video_url, clip.filename) === src)) return;
+    if (!clips.some((clip) => getClipUrl(clip.video_url, clip.media_version ?? clip.filename) === src)) return;
     const elapsed = Date.now() - Date.parse(task.created_at);
     if (!Number.isFinite(elapsed) || elapsed < 0) return;
     visit.sent = true;
@@ -539,6 +554,20 @@ export default function TaskPage() {
   const refreshTaskInBackground = useCallback(async () => {
     await refetchTask({ cancelRefetch: false });
   }, [refetchTask]);
+
+  // Refresh only while a user-initiated save is still rendering.
+  useEffect(() => {
+    if (!savingVideo) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = Date.now() + 10 * 60_000;
+    const refresh = async () => {
+      if (!document.hidden) await refreshTaskInBackground();
+      if (!stopped && Date.now() < deadline) timer = setTimeout(refresh, 3000);
+    };
+    timer = setTimeout(refresh, 2000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [savingVideo, refreshTaskInBackground, taskId]);
 
   // Dynamic edits are offered (and animated templates asked for) only when the server says they're on for this user.
   const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
@@ -849,7 +878,7 @@ export default function TaskPage() {
 
   const downloadOriginal = (clip: Clip) => {
     const link = document.createElement("a");
-    const url = getClipUrl(clip.video_url, clip.filename);
+    const url = getClipUrl(clip.video_url, clip.media_version ?? clip.filename);
     link.href = `${url}${url.includes("?") ? "&" : "?"}download=true`;
     link.download = clip.filename;
     document.body.appendChild(link);
@@ -1018,6 +1047,7 @@ export default function TaskPage() {
   const readOnly = Boolean(session?.user?.id && task?.user_id && session.user.id !== task.user_id);
   const sourceVideoUrl = task ? originalVideoUrl(task) : null;
   const hasClips = task?.status === "completed" && clips.length > 0;
+  const single = hasClips && clips.length === 1 && !heroClip && !isSeries && !lockedPreview;
   const isActive = task?.status === "processing" || task?.status === "queued";
   const focusedClip = focusIndex !== null ? (sortedClips[focusIndex] ?? null) : null;
   const partTotal = isSeries ? seriesPartTotal(plan, clips) : undefined;
@@ -1058,7 +1088,7 @@ export default function TaskPage() {
 
   const formatSelect = (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span className="hidden sm:inline">{t("downloadAs")}</span>
+      <span className={single ? undefined : "hidden sm:inline"}>{t("downloadFormat")}</span>
       <Select value={exportPreset} onValueChange={setExportPreset}>
         <SelectTrigger size="sm" aria-label={t("downloadFormat")} className="h-8 min-w-[112px] bg-background"><SelectValue /></SelectTrigger>
         <SelectContent align="end">
@@ -1096,6 +1126,8 @@ export default function TaskPage() {
       busy={pendingAction === clip.id}
       rendering={renderingClip(clip)}
       renderingLabel={tileRenderingLabel}
+      single={single}
+      toolbar={single && <>{formatSelect}{!readOnly && publishButton(clip)}</>}
       best={bestScore > 0 && clip.virality_score === bestScore}
       partTotal={partTotal}
       editable={tileEditable}
@@ -1224,14 +1256,14 @@ export default function TaskPage() {
                   {shareState === "copied" ? <Check className="size-4" /> : <Share2 className="size-4" />}
                   <span className="max-sm:sr-only">{shareState === "copying" ? t("creatingLink") : shareState === "copied" ? t("linkCopied") : t("copyShare")}</span>
                 </Button>
-                {!lockedPreview && (
+                {!lockedPreview && clips.length > 1 && !failedSave && (
                   clipJobActive ? (
                     <Button size="sm" disabled>
                       <Clapperboard className="size-4" />{t("openEditor")}
                     </Button>
                   ) : (
                     <Button size="sm" asChild>
-                      <Link href={`/tasks/${task.id}/edit`}><Clapperboard className="size-4" />{t("openEditor")}</Link>
+                      <Link href={`/tasks/${task.id}/edit${pendingClip ? "?clip=" + pendingClip.id : ""}`}><Clapperboard className="size-4" />{pendingClip?.editor_status === "draft" ? t("editorState.resume") : t("openEditor")}</Link>
                     </Button>
                   )
                 )}
@@ -1246,7 +1278,7 @@ export default function TaskPage() {
               <DropdownMenuContent align="end">
                 {hasClips && (
                   <>
-                    <DropdownMenuItem onSelect={() => setSettingsSheetOpen(true)} disabled={clipJobActive}>
+                    <DropdownMenuItem disabled={savingVideo || clipJobActive} onSelect={() => { setRestyleConfirmed(false); setSettingsSheetOpen(true); }}>
                       <Settings2 />{t("restyle")}
                     </DropdownMenuItem>
                     {task.share_enabled && (
@@ -1270,6 +1302,20 @@ export default function TaskPage() {
       <div className="mt-8">
         {alreadyProcessing && task && (task.status === "queued" || task.status === "processing") && (
           <p role="status" className="mb-4 text-sm text-muted-foreground">{t("alreadyProcessing")}</p>
+        )}
+        {failedSave && !readOnly ? (
+          <div role="alert" className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-destructive/40 px-3 py-2 text-sm">
+            <p className="flex-1 basis-60">{t("editorState.failedHint")}</p>
+            {!single && !heroClip && (
+              <Button asChild size="sm" variant="outline">
+                <Link href={`/tasks/${params.id}/edit?clip=${failedSave.id}`}>{t("editorState.retry")}</Link>
+              </Button>
+            )}
+          </div>
+        ) : pendingClip && !readOnly && (
+          <p role="status" className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+            {savingVideo ? t("editorState.inProgress") : t("editorState.draftHint")}
+          </p>
         )}
         {reconnecting && <p role="status" className="mb-4 text-sm text-muted-foreground">{readOnly ? t("reconnectingOther") : t("reconnectingOwn")}</p>}
         {clipJob && (
@@ -1375,7 +1421,7 @@ export default function TaskPage() {
                 <p className="mt-1 text-sm text-muted-foreground">{failedBody}</p>
               </div>
             )}
-                        {workflow === "topic" && topicName && (
+            {workflow === "topic" && topicName && (
               <div className="mb-5">
                 <h2 className="text-base font-semibold">{t("topicHeader", { topic: topicName, count: clips.length })}</h2>
                 {plan?.topic?.coverage === "thin" && (
@@ -1383,39 +1429,43 @@ export default function TaskPage() {
                 )}
               </div>
             )}
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              {sortable ? (
-                <div className="inline-flex rounded-lg border bg-background p-0.5" role="tablist" aria-label={t("sortLabel")}>
-                  {(["score", "timeline"] as const).map((value) => (
-                    <button key={value} type="button" role="tab" aria-selected={sortBy === value} onClick={() => { sortChosen.current = true; setSortBy(value); }}
-                      className={cn("h-7 rounded-md px-3 text-xs font-medium transition-colors", sortBy === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>
-                      {t(`sort.${value}`)}
-                    </button>
+            {single ? <div data-tour="task-clips">{renderTile(clips[0], 0)}</div> : (
+              <>
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                  {sortable ? (
+                    <div className="inline-flex rounded-lg border bg-background p-0.5" role="tablist" aria-label={t("sortLabel")}>
+                      {(["score", "timeline"] as const).map((value) => (
+                        <button key={value} type="button" role="tab" aria-selected={sortBy === value} onClick={() => { sortChosen.current = true; setSortBy(value); }}
+                          className={cn("h-7 rounded-md px-3 text-xs font-medium transition-colors", sortBy === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>
+                          {t(`sort.${value}`)}
+                        </button>
+                      ))}
+                    </div>
+                  ) : <span />}
+                  <div className="flex items-center gap-2">
+                    <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
+                    {formatSelect}
+                  </div>
+                </div>
+                {lockedPreview && preview && (
+                  <PreviewBanner preview={preview} onUnlock={askToUnlock} unlocking={previewUnlock.unlocking} />
+                )}
+                <div data-tour="task-clips" className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                  {sortedClips.map((clip, index) => lockedPreview && index === 0 ? <div key={clip.id} data-tour="preview-clip">{renderTile(clip, index)}</div> : renderTile(clip, index))}
+                  {lockedPreview && (preview?.locked ?? []).map((moment, index) => (
+                    <LockedMomentTile
+                      key={moment.position}
+                      moment={moment}
+                      sourceUrl={task?.source_url}
+                      backdropVideo={sortedClips[0] ? getClipUrl(sortedClips[0].video_url, sortedClips[0].filename) : null}
+                      backdropPoster={sortedClips[0]?.thumbnail_url ? getClipUrl(sortedClips[0].thumbnail_url) : null}
+                      index={index}
+                      onUnlock={askToUnlock}
+                    />
                   ))}
                 </div>
-              ) : <span />}
-              <div className="flex items-center gap-2">
-                <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
-                {formatSelect}
-              </div>
-            </div>
-            {lockedPreview && preview && (
-              <PreviewBanner preview={preview} onUnlock={askToUnlock} unlocking={previewUnlock.unlocking} />
+              </>
             )}
-            <div data-tour="task-clips" className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {sortedClips.map((clip, index) => lockedPreview && index === 0 ? <div key={clip.id} data-tour="preview-clip">{renderTile(clip, index)}</div> : renderTile(clip, index))}
-              {lockedPreview && (preview?.locked ?? []).map((moment, index) => (
-                <LockedMomentTile
-                  key={moment.position}
-                  moment={moment}
-                  sourceUrl={task?.source_url}
-                  backdropVideo={sortedClips[0] ? getClipUrl(sortedClips[0].video_url, sortedClips[0].filename) : null}
-                  backdropPoster={sortedClips[0]?.thumbnail_url ? getClipUrl(sortedClips[0].thumbnail_url) : null}
-                  index={index}
-                  onUnlock={askToUnlock}
-                />
-              ))}
-            </div>
           </>
         )}
       </div>
@@ -1637,10 +1687,17 @@ export default function TaskPage() {
             </div>
 
             <SheetFooter>
+              {hasEdits && (
+                <label className="flex items-start gap-2 rounded-lg bg-amber-500/10 p-3 text-sm">
+                  <input type="checkbox" className="mt-1" checked={restyleConfirmed}
+                    onChange={event => setRestyleConfirmed(event.target.checked)} />
+                  {t("editorState.restyleWarning")}
+                </label>
+              )}
               <Button
                 className="w-full"
                 onClick={handleApplyProjectSettings}
-                disabled={isApplyingSettings || clipJobActive}
+                disabled={isApplyingSettings || clipJobActive || savingVideo || (hasEdits && !restyleConfirmed)}
               >
                 {isApplyingSettings ? t("applying") : t("apply")}
               </Button>

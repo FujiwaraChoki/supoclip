@@ -71,14 +71,20 @@ test("results send editing to the selected clip and expose one status badge", as
   await expect(page.getByText("Completed", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", "/tasks/one/edit?clip=clip");
   await expect(page.getByPlaceholder("Start trim (sec)")).toHaveCount(0);
+  await expect(page.getByRole("tablist")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Download all" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open Editor" })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Download format" })).toBeVisible();
   await page.screenshot({ path: "test-results/results-polish.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("link", { name: "Edit", exact: true })).toBeInViewport();
+  await expect(page.getByRole("button", { name: /^Download / })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test("generation list refreshes active jobs without losing selection", async ({ page }) => {
   let reads = 0;
-  await page.route(/\/api\/tasks\/?$/, (route) => route.fulfill({ json: { tasks: [{ ...generation, status: ++reads === 1 ? "processing" : "completed" }] } }));
+  await page.route(/\/api\/tasks\/?(\?.*)?$/, (route) => route.fulfill({ json: { tasks: [{ ...generation, status: ++reads === 1 ? "processing" : "completed" }] } }));
   await page.goto("/list");
   await expect(page.getByText("Processing", { exact: true })).toBeVisible();
   await page.getByRole("checkbox").last().check();
@@ -206,6 +212,7 @@ for (const path of ["/", "/tasks/one"]) {
     if (path === "/") {
       await page.getByRole("button", { name: /^Settings:/ }).click();
       await page.getByRole("tab", { name: /Captions/ }).click();
+      await page.getByRole("button", { name: "Customize", exact: true }).click();
     } else {
       await page.getByRole("button", { name: "More actions", exact: true }).click();
       await page.getByRole("menuitem", { name: "Restyle", exact: true }).click();
@@ -249,7 +256,7 @@ test("API keys require verification while existing keys remain manageable", asyn
   });
   await page.route("**/api/auth/send-verification-email", route => route.fulfill({ json: { status: true } }));
   await page.goto("/settings/api-keys");
-  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Create key", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Revoke", exact: true })).toBeEnabled();
   await page.screenshot({ path: "test-results/api-keys-verification-desktop.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -261,8 +268,11 @@ test("API keys require verification while existing keys remain manageable", asyn
   expect(created).toBe(false);
   verified = true;
   await page.getByRole("button", { name: "I have verified my email" }).click();
-  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Create key", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Create key", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create an API key" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Example integration");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByText("sk_once-only", { exact: true })).toBeVisible();
   expect(created).toBe(true);
 });
@@ -464,4 +474,71 @@ test("a request pasted with the link becomes instructions and suggests the match
   expect(submitted?.workflow).toBe("recap");
   expect(submitted?.workflow_options).toBeUndefined();
   expect(submitted?.instructions).toBe("make a short recap of the money advice");
+});
+
+test("results resume the right draft and guard edits from a bulk restyle", async ({ page }) => {
+  const pending = { ...clip, id: "two", clip_order: 2, editor_status: "draft" };
+  await page.route("**/api/tasks/one", route => route.fulfill({ json: { ...generation, clips: [clip, pending] } }));
+  await page.goto("/tasks/one");
+  await expect(page.getByRole("link", { name: "Resume draft" })).toHaveAttribute("href", "/tasks/one/edit?clip=two");
+  await expect(page.getByText(/Downloads and shared links use the last saved video/)).toBeVisible();
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Restyle/i }).click();
+  const apply = page.getByRole("button", { name: "Apply to All Clips" });
+  await expect(apply).toBeDisabled();
+  await page.getByRole("checkbox", { name: /replace my Studio edits/ }).check();
+  await expect(apply).toBeEnabled();
+});
+
+test("results refresh the saved rendition after a background save", async ({ page }) => {
+  let ready = false;
+  await page.route("**/api/tasks/one", route => route.fulfill({ json: {
+    ...generation,
+    clips: [{ ...clip, media_version: ready ? "second" : "first", editor_status: ready ? "edited" : "saving" }],
+  } }));
+  await page.route("**/api/tasks/one/clips/clip/file**", route => route.abort());
+  const updated = page.waitForRequest(/clip\/file\?v=second/);
+  await page.goto("/tasks/one");
+  await expect(page.getByText(/Saving video… Downloads/)).toBeVisible();
+  ready = true;
+  await expect(page.getByText("Edited", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Preview Clip 1" }).click();
+  await updated;
+  await page.keyboard.press("Escape");
+  await expect(page.getByText(/Saving video… Downloads/)).toHaveCount(0);
+});
+
+test("a background save failure sends the owner to the right draft without swapping the video", async ({ page }) => {
+  let failed = false;
+  const data = { ...clip, id: "two", video_url: "/tasks/one/clips/two/file", clip_order: 2, media_version: "previous" };
+  await page.route("**/api/tasks/one", route => route.fulfill({ json: {
+    ...generation, clips: [clip, { ...data, editor_status: failed ? "failed" : "saving" }],
+  } }));
+  const versions = new Set<string | null>();
+  await page.route("**/api/tasks/one/clips/two/file**", route => {
+    versions.add(new URL(route.request().url()).searchParams.get("v"));
+    return route.abort();
+  });
+  await page.goto("/tasks/one");
+  await expect(page.getByText(/Saving video… Downloads/)).toBeVisible();
+  failed = true;
+  await expect(page.getByText(/The video couldn’t be saved. Your draft is safe/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("link", { name: "Open draft to retry" })).toHaveAttribute("href", "/tasks/one/edit?clip=two");
+  await expect(page.getByRole("link", { name: "Resume draft" })).toHaveCount(0);
+  await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Preview Clip 2" }).click();
+  await expect.poll(() => [...versions]).toEqual(["previous"]);
+});
+
+test("a single failed video has one visible retry link beside Download on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/tasks/one", route => route.fulfill({ json: {
+    ...generation, clips: [{ ...clip, editor_status: "failed" }],
+  } }));
+  await page.goto("/tasks/one");
+  const retry = page.getByRole("link", { name: "Open draft to retry" });
+  await expect(retry).toBeInViewport();
+  await expect(retry).toHaveAttribute("href", "/tasks/one/edit?clip=clip");
+  await expect(page.locator('a[href*="/tasks/one/edit"]')).toHaveCount(1);
+  await expect(page.getByRole("article").getByRole("button", { name: /^Download / }).first()).toBeInViewport();
 });

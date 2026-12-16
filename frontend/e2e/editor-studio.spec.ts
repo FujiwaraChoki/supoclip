@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { draft } from "../src/lib/editor/document.test-fixture";
 import type { EditDocument } from "../src/lib/editor/document";
+import { LOCALE_COOKIE, locales } from "../src/i18n/config";
 
 const generation = {
   id: "one",
@@ -47,7 +48,7 @@ test.beforeAll(() => {
     mediaPath,
   ]);
 });
-async function setup(page: Page, failSave = false, filmstrip?: string, initial: EditDocument = draft, layout = false) {
+async function setup(page: Page, failSave = false, filmstrip?: string, initial: EditDocument = draft, layout = false, trimRoom?: { before: number; after: number }) {
   const documents = new Map(
     clips.map((c) => [c.id, { revision: 0, document: structuredClone(initial) }]),
   );
@@ -114,6 +115,7 @@ async function setup(page: Page, failSave = false, filmstrip?: string, initial: 
         fps: 24,
         hasAudio: true,
         hasLayout: layout,
+        trimRoom,
         landscapeRecommended: layout,
         waveform: Array.from(
           { length: 160 },
@@ -159,6 +161,24 @@ async function setup(page: Page, failSave = false, filmstrip?: string, initial: 
   return documents;
 }
 
+test("all languages show the full tool labels and playback clock at 320px", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 320, height: 810 });
+  await setup(page, false, undefined, { ...draft, muted: true });
+  for (const locale of locales) {
+    await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: new URL(page.url()).origin }]);
+    await page.reload();
+    const labels = page.locator('[role="tab"] span');
+    await expect(labels).toHaveCount(6);
+    await page.evaluate(() => document.fonts.ready);
+    const clipped = await labels.evaluateAll(items =>
+      items.filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent));
+    expect(clipped, locale).toEqual([]);
+    await expect(page.locator("main span.font-mono").filter({ hasText: /\d:\d{2}\.\d{2}/ }))
+      .toBeInViewport({ ratio: 0.99 });
+  }
+});
+
 test("drafts survive clip switching and reload, undo restores an edit", async ({
   page,
 }) => {
@@ -178,6 +198,7 @@ test("drafts survive clip switching and reload, undo restores an edit", async ({
   await page.getByRole("button", { name: "Redo", exact: true }).click();
   await page.getByRole("button", { name: "Switch clip", exact: true }).click();
   await page.getByRole("button", { name: "Edit clip 2", exact: true }).click();
+  await page.getByRole("button", { name: "Keep as draft" }).click();
   await page.getByRole("button", { name: "Switch clip", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Edit clip 2", exact: true }),
@@ -242,7 +263,8 @@ test("background export sends the complete edited document", async ({
   await page.getByLabel("Word 1", { exact: true }).fill("Edited");
   await page.getByRole("tab", { name: "Framing" }).click();
   await page.getByRole("radio", { name: "Square", exact: true }).click();
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Export a copy", exact: true }).click();
   await expect(page.getByRole("dialog").getByText(/1080 × 1080/)).toBeVisible();
   await page.getByRole("button", { name: "Export clip", exact: true }).click();
   await expect.poll(() => request).toBeTruthy();
@@ -723,6 +745,7 @@ test("preview, caption dragging and responsive layout", async ({
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.6);
   await page.mouse.up();
+  await page.getByRole("radio", { name: "Caption style" }).click();
   await expect(
     page.getByRole("slider", { name: "Subtitle vertical position" }),
   ).not.toHaveAttribute("aria-valuenow", "78");
@@ -755,7 +778,8 @@ for (const removeRange of [false, true]) test(`browser export contains edited vi
   }
   await page.getByRole("tab", { name: "Framing" }).click();
   await page.getByRole("radio", { name: "Original", exact: true }).click();
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Export a copy", exact: true }).click();
   await page.getByRole("button", { name: /On this device/ }).click();
   const downloadPromise = page.waitForEvent("download", { timeout: 60000 });
   await page.getByRole("button", { name: "Export clip", exact: true }).click();
@@ -866,7 +890,10 @@ test("mark a range across a cut, remove it, undo and keep just that range after 
   await expect.poll(saved).toEqual([[1, 1.5], [1.5, 2]]);
   await page.reload();
   await expect(page.getByLabel("In point seconds")).toHaveValue("1");
-  await expect(button("Seek to word 1")).toBeDisabled();
+  // The transcript only contains words that remain in the edit.
+  await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("world");
+  await expect(button("Seek to word 1")).toBeEnabled();
+  await expect(button("Seek to word 2")).toHaveCount(0);
   await page.keyboard.press("End");
   await expect(page.getByLabel("Out point seconds")).toHaveValue("2");
   await page.keyboard.press("Home");
@@ -898,4 +925,148 @@ test("marking and cancelling on a narrow screen leaves the draft unchanged", asy
   await expect(page.getByRole("button", { name: "Mark range" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
   expect(documents.get("clip1")!.revision).toBe(0);
+});
+
+test("Save video flushes typing, tracks the render and never prepares other clips", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST") requests.push(new URL(request.url()).pathname);
+  });
+  const docs = await setup(page);
+  const saves: unknown[] = [];
+  let finish = false;
+  await page.route("**/editor/save", route => {
+    saves.push(route.request().postDataJSON());
+    return route.fulfill({ json: { id: "save", status: "queued", progress: 0, saveRevision: 1 } });
+  });
+  await page.route("**/editor/exports/save", route => route.fulfill({
+    json: { id: "save", status: finish ? "completed" : "rendering", progress: finish ? 100 : 44, saveRevision: 1 },
+  }));
+  const button = page.getByRole("button", { name: "Save video", exact: true });
+  await expect(button).toBeDisabled();
+  await page.getByLabel("Word 1", { exact: true }).fill("Welcome");
+  await button.click();
+  await expect(page.getByRole("button", { name: "44%" })).toBeDisabled();
+  expect(saves).toEqual([{ basis: "clip1.mp4", revision: 1 }]);
+  expect(docs.get("clip1")?.document.words[0].text).toBe("Welcome");
+  finish = true;
+  await expect(page.getByRole("status").filter({ hasText: "Video saved" })).toBeVisible();
+  const download = page.getByRole("link", { name: "Download saved video" });
+  await expect(download).toHaveAttribute("href", /clip1\/file\?v=.+&download=true/);
+  await page.getByLabel("Word 2", { exact: true }).fill("back");
+  await expect(download).not.toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Draft autosaved" })).toBeVisible();
+  await expect(button).toBeEnabled();
+  expect(requests.filter(url => url.includes("/tasks/"))).toEqual(["/api/tasks/one/clips/clip1/editor/save"]);
+});
+
+test("Back offers to save the video and only navigates after success", async ({ page }) => {
+  await setup(page);
+  let attempt = 0;
+  await page.route("**/editor/save", route => route.fulfill({
+    json: { id: "save" + ++attempt, status: "queued", progress: 0, saveRevision: 1 },
+  }));
+  await page.route("**/editor/exports/save*", route => route.fulfill({
+    json: { id: "save" + attempt, status: attempt === 1 ? "failed" : "completed", progress: 100, saveRevision: 1 },
+  }));
+  await page.getByLabel("Word 1", { exact: true }).fill("Updated");
+  await page.getByRole("button", { name: "Back to generation" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("downloads and shared links");
+  await dialog.getByRole("button", { name: "Save video" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Your draft is safe");
+  await expect(page).toHaveURL(/\/edit/);
+  await dialog.getByRole("button", { name: "Save video" }).click();
+  await expect(page).toHaveURL(/\/tasks\/one$/);
+});
+
+test("Cut by words removes footage, leaves caption timings editable and undoes in one step", async ({ page }) => {
+  const docs = await setup(page);
+  await page.getByRole("tab", { name: "Cut", exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: "Cut", exact: true });
+  await panel.getByRole("button", { name: "world", exact: true }).click();
+  await panel.getByRole("button", { name: "Cut out" }).click();
+  await expect(panel.getByRole("button", { name: "world", exact: true })).toHaveCount(0);
+  await expect.poll(() => docs.get("clip1")?.document.segments.map(({ start, end }) => [start, end])).toEqual([[0, 1], [1.5, 3]]);
+  expect(docs.get("clip1")?.document.words).toEqual(draft.words);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await panel.getByRole("button", { name: "today", exact: true }).click();
+  await panel.getByRole("button", { name: "world", exact: true }).click();
+  await panel.getByRole("button", { name: "Keep only" }).click();
+  await expect.poll(() => docs.get("clip1")?.document.segments.map(({ start, end }) => [start, end])).toEqual([[1, 2.5]]);
+  await expect(page.getByLabel("In point seconds")).toHaveValue("1");
+  await page.reload();
+  await expect(page.getByLabel("Out point seconds")).toHaveValue("2.5");
+});
+
+test("Extend adds nearby footage with its captions and restores both edges", async ({ page }) => {
+  const initial = structuredClone(draft);
+  initial.segments = [{ id: "kept", start: 1, end: 2 }];
+  const docs = await setup(page, false, undefined, initial, false, { before: 1, after: 1 });
+  await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("world");
+  await expect(page.getByLabel("Word 1 start")).toHaveValue("0");
+  await expect(page.getByLabel("Word 1 end")).toHaveValue("0.5");
+  await expect(page.getByLabel("In point seconds")).toHaveValue("0");
+  await expect(page.getByLabel("Out point seconds")).toHaveValue("1");
+  const time = page.getByLabel("Word 1 start");
+  await time.fill("");
+  await time.pressSequentially("0.13");
+  await time.press("Enter");
+  await expect.poll(() => docs.get("clip1")?.document.words[1].start).toBeCloseTo(1.13);
+  await page.getByRole("button", { name: "Edit script" }).click();
+  await expect(page.getByLabel("Subtitle text")).toHaveValue("world");
+  await page.getByLabel("Subtitle text").fill("there");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("tab", { name: "Cut", exact: true }).click();
+  await page.getByRole("button", { name: "Start 1s earlier" }).click();
+  await expect(page.getByLabel("In point seconds")).toHaveValue("-1");
+  await page.getByRole("button", { name: "End 1s later" }).click();
+  await expect(page.getByLabel("Out point seconds")).toHaveValue("2");
+  await expect.poll(() => docs.get("clip1")?.document.words.map(w => w.text)).toEqual(["Hello", "there", "today"]);
+  await expect(page.getByRole("button", { name: "today", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByLabel("Out point seconds")).toHaveValue("1");
+});
+
+test("dragging the picture switches to manual framing for just the selected segment", async ({ page }) => {
+  const initial = structuredClone(draft);
+  initial.framing.fit = "auto";
+  initial.segments = [{ id: "a", start: 0, end: 1.5 }, { id: "b", start: 1.5, end: 3 }];
+  const docs = await setup(page, false, undefined, initial, true);
+  const box = (await page.getByLabel("Edited video preview").boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 70, y, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByRole("tab", { name: "Framing" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("radio", { name: "Fill frame" })).toHaveAttribute("data-state", "on");
+  await expect.poll(() => docs.get("clip1")!.document.segments[0].crop?.x ?? 0).toBeGreaterThan(.5);
+  expect(docs.get("clip1")!.document.segments[1].crop).toBeUndefined();
+  expect(docs.get("clip1")!.document.framing.fit).toBe("auto");
+  await page.getByRole("button", { name: "Use this framing for all segments" }).click();
+  await expect.poll(() => docs.get("clip1")!.document.framing.fit).toBe("cover");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Generated layout", exact: true })).toHaveAttribute("data-state", "on");
+});
+
+test("on mobile you can save from the timeline and leave an accepted render running", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  const job = { id: "render", status: "rendering", progress: 21, saveRevision: 1 };
+  await page.route("**/editor/save", route => route.fulfill({ json: job }));
+  await page.route("**/editor/exports/render", route => route.fulfill({ json: job }));
+  await page.getByLabel("Word 1", { exact: true }).fill("Updated");
+  const timeline = page.getByRole("region", { name: "Clip timeline" });
+  await timeline.scrollIntoViewIfNeeded();
+  await expect(timeline).toBeInViewport();
+  await expect(page.getByLabel("Edited video preview")).not.toBeInViewport();
+  const save = page.getByRole("button", { name: "Save video", exact: true });
+  await expect(save).toBeInViewport();
+  await save.click();
+  await expect(page.getByRole("button", { name: "21%" })).toBeDisabled();
+  await page.getByRole("button", { name: "Back to generation" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Continue in background" }).click();
+  await expect(page).toHaveURL(/\/tasks\/one$/);
 });

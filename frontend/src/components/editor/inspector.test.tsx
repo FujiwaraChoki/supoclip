@@ -25,7 +25,7 @@ function setup({ doc = draft, tab = "captions", fxCueId }: { doc?: EditDocument;
   // Like use-editor, the change runs at once against the current draft.
   const update = vi.fn((change: (d: EditDocument) => EditDocument) => change(doc));
   const props = {
-    doc, asset, onTabChange, time: 0, editTime: 0, seek: vi.fn(), update, applyAll: vi.fn(async () => {}),
+    doc, asset, onTabChange, time: 0, editTime: 0, seek: vi.fn(), update, index: 0, jump: vi.fn(), split: vi.fn(), cut: vi.fn(),
     endpoint: "/editor", brollId: null, selectBroll: vi.fn(),
   };
   const view = render(<Inspector {...props} tab={tab} fxCueId={fxCueId} />);
@@ -41,7 +41,7 @@ beforeEach(() => {
 it("hides the Edits tab from users who can't use dynamic edits on a draft without them", () => {
   editStyles = EDIT_STYLES_UNAVAILABLE;
   setup();
-  expect(screen.getAllByRole("tab")).toHaveLength(5);
+  expect(screen.getAllByRole("tab")).toHaveLength(6);
   expect(screen.queryByRole("tab", { name: "Edits" })).toBeNull();
   expect(screen.queryByText("Animated")).toBeNull();
 });
@@ -81,6 +81,7 @@ it("resolves when an animated caption template is picked; classic picks are plai
   editStyles = enabled;
   request.mockImplementation(async (_url, _method, body) => ({ document: (body as { document: EditDocument }).document }));
   const view = setup();
+  fireEvent.click(screen.getByRole("radio", { name: "Caption style" }));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "tile slam" })));
   expect(request).toHaveBeenCalledTimes(1);
   expect(request.mock.calls[0][0]).toBe("/editor/fx/resolve");

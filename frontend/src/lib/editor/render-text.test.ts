@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_DOC_FX, captionAt, type EditDocument } from "./document";
 import { draft } from "./document.test-fixture";
 import {
-  drawEditorFrame,
+  assFontScale, drawEditorFrame,
   drawEditorTextLayer,
   formatHookEditorText,
   prepareTextDraft,
@@ -106,4 +107,18 @@ it("renders and exports the same first-matching group as captionAt() when captio
   drawEditorTextLayer(bleeped.ctx, bleepedDoc, 1080, 1920, 0.7, undefined, "captions");
   expect(bleeped.drawn).toContain("A****");
   expect(bleeped.drawn).not.toContain("Beta");
+});
+
+it.each([
+  ["Poppins-ExtraBold", 1000 / 1762],
+  ["TikTokSans-Regular", 1000 / 1360],
+  ["THEBOLDFONT", 1000 / 1200],
+] as const)("measures %s against the same font height as rendered captions", (name, scale) => {
+  const data = readFileSync(`../backend/fonts/${name}.ttf`);
+  expect(assFontScale(Uint8Array.from(data).buffer)).toBeCloseTo(scale);
+});
+
+it("falls back to browser metrics for incomplete or unrecognized font data", () => {
+  expect(assFontScale(new ArrayBuffer(1))).toBeUndefined();
+  expect(assFontScale(new Uint8Array(64).fill(255).buffer)).toBeUndefined();
 });

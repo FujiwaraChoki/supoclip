@@ -455,6 +455,30 @@ def test_p1_failure_with_broll_retries_full_without_broll_then_safe_then_legacy(
 
 
 @requires_ffmpeg
+def test_mixed_layout_crops_survive_broll_fallback(tmp_path, monkeypatch):
+    from src.editor_document import Crop, Framing
+
+    directory = session(tmp_path, duration=3.0, video="0x2244BB")
+    layout = make_source(directory / "layout.mp4", w=360, h=640, dur=3.0, video="0xDD3300", audio="sine")
+    stock = make_source(tmp_path / "stock.mp4", w=360, h=640, dur=3.0, video="0x00FF00", audio=None)
+    document = broll_document([("manual", 0.0, 1.0), ("auto", 1.0, 2.0)], [cue("flash", "f", 0.5, 0.8)])
+    document.framing = Framing(aspect="vertical", fit="auto")
+    document.segments[0].crop = Crop(fit="cover", zoom=1.5)
+    spy = ChainSpy(["p1: unreadable stock", "p2: failed", "p3: failed"])
+    monkeypatch.setattr(fx_chain, "run_fx_chain", spy)
+    monkeypatch.setattr("src.editor_document.output_size", lambda *_: (360, 640))
+    outcome = render_document(directory, "mixed", document, "reels", {document.broll[0].footage.key: stock})
+    assert outcome["level"] == "none"
+    first, retry, safe = spy.calls
+    assert "[2:v]" in first["head"]
+    assert retry["broll_inputs"] == safe["broll_inputs"] == ["-i", str(layout)]
+    assert "[1:v]" in retry["head"] and "overlay" not in retry["head"]
+    frames = rgb_frames(directory / "export-mixed.mp4")
+    assert frames[6, 320, 180, 2] > 150
+    assert frames[-6, 320, 180, 0] > 150
+
+
+@requires_ffmpeg
 def test_legacy_level_drops_unreadable_broll_instead_of_failing_the_export(tmp_path, monkeypatch):
     directory = session(tmp_path, duration=3.0)
     footage = tmp_path / "broken.mp4"

@@ -22,9 +22,8 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import { useTranslations } from "next-intl";
-import { Input } from "@/components/ui/input";
+import { TimeInput } from "./time-input";
 import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
@@ -50,7 +49,7 @@ import {
   type EditDocument,
   type EditorState,
 } from "@/lib/editor/document";
-import { editRange, markedRange } from "@/lib/editor/range";
+import { markedRange } from "@/lib/editor/range";
 import { Panel, ToolButton } from "./studio-ui";
 import { Filmstrip } from "./filmstrip";
 import { InlineText } from "./inline-text";
@@ -76,6 +75,7 @@ interface Props {
   /** Open the B-roll panel to add footage. */
   addBroll?: (time: number) => void;
   split: () => void;
+  cut: (range: { start: number; end: number }, mode: "keep" | "remove") => void;
   mark: number | null;
   toggleMark: () => void;
   /** Selected dynamic-edit cue (stored id) shared with the inspector. */
@@ -472,6 +472,7 @@ export const Timeline = memo(function Timeline({
   selectFxCue,
   openFxCue,
   split,
+  cut,
   mark,
   toggleMark,
 }: Props) {
@@ -481,6 +482,7 @@ export const Timeline = memo(function Timeline({
   const scroller = useRef<HTMLDivElement>(null);
   const lanes = useRef<HTMLDivElement>(null);
   const items = sequence(doc);
+  const origin = asset.trimRoom?.before ?? 0;
   const total = Math.max(0.01, editDuration(doc));
   // The finished clip's length: freezes and speed ramps change it (lanes stay on the edit timeline).
   const final = doc.fx ? finalDuration(doc) : total;
@@ -527,20 +529,7 @@ export const Timeline = memo(function Timeline({
 
   const range = mark === null ? null : markedRange(mark, playhead, total);
   const applyRange = (mode: "keep" | "remove") => {
-    if (!range) return;
-    pause();
-    const next = editRange(doc, range, mode);
-    if (typeof next === "string") {
-      toast.error(t(`timeline.${next}`));
-      return;
-    }
-    if (next === doc) return;
-    const target = locate(next, mode === "keep" ? 0 : range.start);
-    update(() => next);
-    select(target.index);
-    seek(target.source);
-    selectBroll(null);
-    selectFxCue?.(null);
+    if (range) cut(range, mode);
   };
   const setEdge = (edge: "start" | "end", value: number) =>
     update(d => trimSegment(d, active.id, edge, value, asset.duration), `trim-${active.id}-${edge}`);
@@ -744,17 +733,17 @@ export const Timeline = memo(function Timeline({
             {(["in", "out"] as const).map((edge) => (
               <label key={edge} htmlFor={`studio-${edge}`} className="flex items-center gap-1 text-xs text-muted-foreground">
                 {t(`timeline.${edge}`)}
-                <TrimInput
+                <TimeInput
                   id={`studio-${edge}`}
                   className="h-7 w-[4.5rem] rounded-md border-0 bg-stone-100 px-2 font-mono text-xs shadow-none [appearance:textfield] tabular-nums focus-visible:ring-2 dark:bg-stone-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                   aria-label={t(edge === "in" ? "timeline.inPoint" : "timeline.outPoint")}
                   type="number"
-                  min={edge === "in" ? 0 : active.start + MIN_SEGMENT}
-                  max={edge === "in" ? active.end - MIN_SEGMENT : asset.duration}
+                  min={(edge === "in" ? 0 : active.start + MIN_SEGMENT) - origin}
+                  max={(edge === "in" ? active.end - MIN_SEGMENT : asset.duration) - origin}
                   step="0.01"
                   onFocus={pause}
-                  seconds={edge === "in" ? active.start : active.end}
-                  commit={value => setEdge(edge === "in" ? "start" : "end", value)}
+                  seconds={(edge === "in" ? active.start : active.end) - origin}
+                  commit={value => setEdge(edge === "in" ? "start" : "end", value + origin)}
                 />
               </label>
             ))}
@@ -976,29 +965,6 @@ export const Timeline = memo(function Timeline({
 
   );
 });
-
-/** Wait until commit so an empty or partially typed number never changes the cut. */
-function TrimInput({ seconds, commit, ...props }: React.ComponentProps<typeof Input> & {
-  seconds: number;
-  commit: (value: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <Input
-      {...props}
-      value={draft ?? Number(seconds.toFixed(2))}
-      onChange={e => setDraft(e.target.value)}
-      onBlur={() => {
-        if (draft) commit(Number(draft));
-        setDraft(null);
-      }}
-      onKeyDown={e => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") setDraft(null);
-      }}
-    />
-  );
-}
 
 const BRollTrack = memo(function BRollTrack({
   doc,

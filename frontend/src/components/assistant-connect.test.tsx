@@ -1,9 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { AssistantConnect } from "./assistant-connect";
+import { locales } from "@/i18n/config";
 import { ASSISTANT_CONNECTORS, claudeCodeOAuthCommands } from "@/lib/assistant-connectors";
 import { HOSTED_MCP_URL } from "@/lib/site";
 
@@ -29,7 +30,7 @@ describe("assistant connectors", () => {
 
   it("has every step in every language", () => {
     const root = join(process.cwd(), "messages");
-    for (const locale of readdirSync(root)) {
+    for (const locale of locales) {
       const messages = JSON.parse(readFileSync(join(root, locale, "settings.json"), "utf8")).apiKeys.assistants;
       for (const assistant of ASSISTANT_CONNECTORS) {
         const steps = messages[assistant.id].steps;

@@ -32,6 +32,7 @@ export function editRange(
       if (right - left < MIN_SEGMENT - 1e-9) return "tooShort";
       const id = used ? uid() : segment.id;
       segments.push({
+        ...segment,
         id,
         start: segment.start + (left - item.start),
         end: segment.end - (item.end - right),

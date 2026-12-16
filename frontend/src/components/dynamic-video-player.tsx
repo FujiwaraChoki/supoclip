@@ -19,20 +19,26 @@ const DynamicVideoPlayer: React.FC<DynamicVideoPlayerProps> = ({
   className = "",
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [ratio, setRatio] = useState(9 / 16);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   return (
     <div
       className={`relative rounded-lg overflow-hidden ${className}`}
-      style={{ height: "min(70vh, 600px)", maxWidth: "calc(100vw - 4rem)", aspectRatio: "9 / 16" }}
+      style={{ width: `calc(min(64dvh, 600px) * ${ratio})`, aspectRatio: ratio }}
     >
       <video
         key={src}
         ref={videoRef}
         src={src}
         onError={() => setFailedSrc(src)}
+        onLoadedMetadata={event => {
+          const { videoWidth, videoHeight } = event.currentTarget;
+          if (videoWidth && videoHeight) setRatio(videoWidth / videoHeight);
+        }}
         onLoadedData={() => setFailedSrc(null)}
         controls
+        playsInline
         autoPlay={autoPlay}
         muted={muted}
         loop={loop}

@@ -407,7 +407,7 @@
   "editor": {
     "eyebrow": "Built-in studio",
     "title": "Edit every clip without switching apps",
-    "body": "Most AI clippers hand you an almost-good clip you still have to fix in CapCut or Premiere. Every SupoClip output opens in a browser studio where you can fix a word, adjust the trim, change framing, and re-export in seconds.",
+    "body": "Select words to cut a phrase, drag to reframe a shot and fix subtitles right on the video. Save it back to your results.",
     "tryIt": "Interactive preview. Click the tabs, switch aspect ratios, or drag the sliders.",
     "points": {
       "timeline": {
@@ -436,11 +436,11 @@
       },
       "drafts": {
         "title": "Autosave and full undo",
-        "description": "Edits save automatically with undo, redo, and keyboard shortcuts, and your generated originals are never overwritten."
+        "description": "Your draft saves automatically. Choose Save video to update the clip, downloads and shared links. You can restore the original edit."
       },
       "export": {
         "title": "Single or batch exports",
-        "description": "Render in your browser or in the background for Shorts, TikTok, and Reels, one clip at a time or all at once."
+        "description": "Export a copy for TikTok, Reels or Shorts in your browser or in the background."
       }
     }
   },

@@ -9,9 +9,9 @@
   },
   "status": {
     "preparing": "Preparing preview…",
-    "saved": "All changes saved",
+    "saved": "Draft autosaved",
     "unsaved": "Unsaved changes",
-    "saving": "Saving…",
+    "saving": "Saving draft…",
     "saveFailed": "Save failed · draft kept locally",
     "recovered": "Recovered local draft"
   },
@@ -50,7 +50,8 @@
     "broll": "B-roll",
     "audio": "Audio",
     "effects": "Effects",
-    "edits": "Edits"
+    "edits": "Edits",
+    "cut": "Cut"
   },
   "inspector": {
     "tools": "Editor tools"
@@ -84,19 +85,16 @@
     "saveFirst": "Save a style first",
     "loadFailed": "Could not load saved style",
     "loadStyle": "Load style",
-    "applying": "Applying…",
-    "applyAll": "Apply to all clips",
     "hookTitle": "Hook title",
     "hookDescription": "Drag the title’s timeline edges to set when it appears. Leave empty to remove it.",
     "hookPlaceholder": "No hook title",
     "transcript": "Transcript",
     "wordCount": "{count} words",
-    "transcriptDescription": "Correct a word without moving its timing. Click play to hear it in context.",
+    "transcriptDescription": "Fix the subtitles here. To remove spoken words and video, open Cut.",
     "editScript": "Edit script",
-    "closeScript": "Close script",
+    "closeScript": "Done",
     "scriptAria": "Subtitle text",
     "scriptHint": "Existing words keep their timing. Review the timing of inserted words.",
-    "applyScript": "Apply script",
     "seekWord": "Seek to word {n}",
     "seekWordTitle": "Seek to word",
     "word": "Word {n}",
@@ -109,7 +107,7 @@
   },
   "framing": {
     "title": "Framing",
-    "description": "Drag the video in the preview to keep your subject in focus.",
+    "description": "Drag the picture to reframe. If there’s no room to move, dragging zooms in slightly.",
     "aspect": "Aspect ratio",
     "sourceRatio": "Src",
     "aspects": {
@@ -127,15 +125,17 @@
     "center": "Center subject",
     "landscapeHint": "This clip contains wide detail. A landscape version keeps it readable without cropping content.",
     "useLandscape": "Use landscape version",
-    "autoLayout": "Generated layout"
+    "autoLayout": "Generated layout",
+    "segmentHint": "Drag the video to reframe segment {n}. The aspect ratio applies to the whole clip.",
+    "applyToAll": "Use this framing for all segments"
   },
   "audioPanel": {
     "title": "Audio",
-    "description": "Audio changes are included in your export.",
+    "description": "Volume and mute apply to the entire video.",
     "noTrack": "This clip has no audio track.",
     "volume": "Volume",
-    "mute": "Mute export audio",
-    "boostWarning": "Boosting quiet audio can clip loud peaks. Listen through before exporting."
+    "mute": "Mute video",
+    "boostWarning": "Higher volume can distort loud sounds. Listen before saving."
   },
   "effects": {
     "title": "Effects",
@@ -148,9 +148,9 @@
     "hue": "Hue"
   },
   "preview": {
-    "fontError": "Caption font could not load. Check your connection before exporting.",
+    "fontError": "The caption font couldn’t load. The saved video may look different.",
     "framingHint": "Drag the video to reframe · captions stay in place",
-    "captionHint": "Drag text to move · drag a corner to resize · click to edit",
+    "captionHint": "Drag the picture to reframe · click text to edit",
     "region": "Video preview",
     "title": "Preview",
     "size": "{width} × {height} · {fps} fps",
@@ -222,8 +222,6 @@
   },
   "export": {
     "exported": "Video exported",
-    "preparingClip": "Preparing clip {order}…",
-    "queuedAll": "Clips added to the export queue",
     "backgroundStarted": "Background export started",
     "cancelled": "Export cancelled",
     "resolution": "Resolution",
@@ -243,8 +241,8 @@
       "mp4": "MP4 · keep this editor open",
       "opus": "MP4 · Opus audio"
     },
-    "title": "Ready for the feed",
-    "description": "Export your current edit. Background exports keep running when you leave.",
+    "title": "Export a copy",
+    "description": "Export a separate MP4 of this edit. To update the clip in your results, choose Save video.",
     "platform": "Platform",
     "preset": "Export preset",
     "renderOn": "Render on",
@@ -253,7 +251,6 @@
     "savingDraft": "Saving draft…",
     "cancel": "Cancel",
     "browserProgress": "Browser export progress",
-    "exportAll": "Export all {count} clips",
     "exportClip": "Export clip",
     "queue": "Export queue",
     "jobStatus": {
@@ -281,7 +278,6 @@
   },
   "workspace": {
     "keepLocal": "Your draft is kept locally. Save it before switching clips.",
-    "styleApplied": "Caption style applied to all clips",
     "combined": "Combined draft created. Original clips are unchanged.",
     "generation": "Generation",
     "undo": "Undo",
@@ -292,7 +288,7 @@
     "backup": "Back up draft",
     "reloadSaved": "Reload saved version",
     "retryPreparation": "Retry preparation",
-    "storageFull": "This browser's storage for SupoClip is full, so it can't keep a backup copy of your latest changes. Your edits still save to your account: wait for “All changes saved” before you close this tab.",
+    "storageFull": "Your browser is out of space for backups. Wait for the draft to sync to your account before you leave.",
     "yourClips": "Your clips",
     "clips": "Clips",
     "editClip": "Edit clip {order}",
@@ -305,7 +301,7 @@
     "combineOneMore": "Select one more clip to combine.",
     "combineEmpty": "Tick two or more clips to combine them into one draft.",
     "restore": "Restore original",
-    "draftNote": "Generated clips are never overwritten. Every change here is an editable draft.",
+    "draftNote": "Save video updates the clip in your results, downloads and shared links. A draft is only visible in the editor.",
     "previewBack": "Let’s get your preview back",
     "preparingCanvas": "Preparing your editing canvas",
     "previewBackDetail": "Your original clip is safe. Retry preparation to continue.",
@@ -342,7 +338,7 @@
     "removeSelection": "Remove the selected B-roll or edit",
     "undo": "Undo",
     "redo": "Redo",
-    "save": "Save draft",
+    "save": "Save video",
     "aiPrompt": "Ask AI to edit"
   },
   "broll": {
@@ -386,7 +382,8 @@
     "suggested": "Added {count, plural, one {# B-roll clip} other {# B-roll clips}}.",
     "nothingSuggested": "Nothing new to add: no other moment names something filmable.",
     "suggestFailed": "Couldn't suggest B-roll.",
-    "unavailable": "Stock footage isn't set up on this server, so B-roll can't be added."
+    "unavailable": "Stock footage isn't set up on this server, so B-roll can't be added.",
+    "trimmed": "Outside the current cut"
   },
   "ai": {
     "label": "Ask AI to edit this clip",
@@ -432,7 +429,7 @@
     "backupsClearNote": "Removing saved copies only forgets their undo history after a reload. Your drafts stay in your account.",
     "backupsCleared": "Freed {size}. Unsaved changes were kept.",
     "backupsNothing": "Nothing to remove. Unsaved changes stay until they reach your account.",
-    "backupsBrowserNote": "Clearing this browser's site data for SupoClip also removes these copies and signs you out. Only do that once every open clip says “All changes saved”.",
+    "backupsBrowserNote": "Clearing site data removes local copies and signs you out. Wait for all drafts to sync before clearing it.",
     "done": "Done"
   },
   "captionTemplates": {
@@ -731,5 +728,32 @@
       "overlay": "Overlay",
       "time": "Time"
     }
+  },
+  "video": {
+    "save": "Save video",
+    "saving": "Saving video…",
+    "saved": "Video saved",
+    "leave": "Save changes to the video?",
+    "keepDraft": "Keep as draft",
+    "progress": "Updating your video… {progress}%",
+    "failed": "Couldn’t confirm the video was saved. Your draft is safe. Try Save video again.",
+    "download": "Download saved video",
+    "conflict": "Another tab changed this draft. Reload the saved draft before saving your video.",
+    "busy": "A render is already running. Wait for it to finish, then try again.",
+    "background": "Continue in background"
+  },
+  "cut": {
+    "title": "Cut by words",
+    "hint": "Select a word, then the last word of a phrase. Your cut changes both video and audio.",
+    "remove": "Cut out",
+    "keep": "Keep only",
+    "atPlayhead": "Cut at the playhead",
+    "playheadHint": "Pause on a frame to change where the video starts or ends. Undo brings it back.",
+    "start": "Start here",
+    "end": "End here",
+    "extend": "Extend this clip",
+    "extraHint": "Add nearby footage already available in the editor.",
+    "earlier": "Start {seconds}s earlier",
+    "later": "End {seconds}s later"
   }
 }

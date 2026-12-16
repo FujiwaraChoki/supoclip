@@ -16,6 +16,7 @@ import {
   Pause,
   Play,
   Redo2,
+  Save,
   Scan,
   Scissors,
   SkipBack,
@@ -187,8 +188,8 @@ function StudioMock() {
             </span>
           </span>
           <span className="flex items-center gap-1.5 rounded-lg bg-foreground px-3 py-1.5 text-xs font-medium text-background">
-            <Download className="size-3.5" />
-            {t("workspace.export")}
+            <Save className="size-3.5" />
+            {t("video.save")}
           </span>
         </div>
 

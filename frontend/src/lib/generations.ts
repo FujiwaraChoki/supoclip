@@ -1,6 +1,6 @@
-import { getClipUrl } from "@/lib/clip-actions";
 import { getYouTubeThumbnailUrl } from "@/lib/video-upload";
 import type { WorkflowSummaryFields } from "@/lib/workflows";
+import { getClipUrl } from "@/lib/clip-actions";
 
 export interface GenerationSummary extends WorkflowSummaryFields {
   id: string;
@@ -47,8 +47,11 @@ export async function fetchGenerationPage(offset: number, limit = GENERATION_PAG
   };
 }
 
-export function coverClipUrl(generation: Pick<GenerationSummary, "id" | "cover_clip_id">) {
-  return generation.cover_clip_id ? `/api/tasks/${generation.id}/clips/${generation.cover_clip_id}/file` : null;
+export function coverClipUrl(generation: Pick<GenerationSummary, "id" | "cover_clip_id"> & Partial<Pick<GenerationSummary, "updated_at">>) {
+  // Studio replaces the video in place and touches the task on commit.
+  return generation.cover_clip_id
+    ? getClipUrl(`/tasks/${generation.id}/clips/${generation.cover_clip_id}/file`, generation.updated_at)
+    : null;
 }
 
 export function coverThumbnailUrl(

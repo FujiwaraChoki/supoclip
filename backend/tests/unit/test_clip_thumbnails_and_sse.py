@@ -142,6 +142,18 @@ def test_clip_thumbnail_lazy_extraction_sidecar_and_304(tmp_path, monkeypatch):
     assert shared_resp.headers["content-type"] == "image/webp"
     assert shared_resp.headers["cache-control"] == "public, max-age=86400, immutable"
 
+    # Studio replaces the file without changing the clip's public name.
+    replacement = tmp_path / "edited.mp4"
+    replacement.write_bytes(mp4.read_bytes())
+    clip["file_path"] = str(replacement)
+    changed = client.get(
+        "/tasks/task-1/clips/clip-1/thumbnail",
+        headers={"If-None-Match": etag},
+    )
+    assert changed.status_code == 200
+    assert changed.headers["etag"] != etag
+    clip["file_path"] = str(mp4)
+
     # 4. Pre-generated .thumb.webp sidecar bypasses ffmpeg completely
     sidecar = mp4.with_suffix(".thumb.webp")
     sidecar_payload = b"RIFF\x10\x00\x00\x00WEBPVP8 fake-sidecar"

@@ -70,9 +70,9 @@
   "downloadAs": "Herunterladen als",
   "downloadFormat": "Download-Format",
   "downloadAll": "Alle herunterladen",
-  "downloadAllHint": "Alle Clips als ZIP mit den Originaldateien herunterladen",
+  "downloadAllHint": "Die letzte gespeicherte Version jedes Clips als ZIP herunterladen",
   "preparingDownload": "Wird vorbereitet…",
-  "original": "Original",
+  "original": "Wie gespeichert",
   "settingsTitle": "Generierungseinstellungen",
   "settingsBody": "Stell Schrift, Untertitel und Bereinigung für die Clips dieser Generierung ein.",
   "font": "Schrift",
@@ -161,7 +161,7 @@
   "copyCaption": "Text kopieren",
   "captionCopied": "Text kopiert",
   "downloadAllParts": "Alle Teile herunterladen",
-  "downloadAllPartsHint": "Alle Teile als ZIP mit den Originaldateien herunterladen, der Reihe nach nummeriert",
+  "downloadAllPartsHint": "Lade die zuletzt gespeicherten Versionen aller Teile in der richtigen Reihenfolge als ZIP herunter",
   "incompleteSeries": "Bei Teil {done} von {total} angehalten. Versuche es erneut, um die Serie abzuschließen.",
   "coversPoints": "{count, plural, one {Deckt # Punkt ab} other {Deckt # Punkte ab}}",
   "pointKinds": {
@@ -349,5 +349,17 @@
         "disabled": "pausiert"
       }
     }
+  },
+  "editorState": {
+    "edited": "Bearbeitet",
+    "saving": "Speichert…",
+    "draft": "Entwurf",
+    "resume": "Entwurf öffnen",
+    "draftHint": "Downloads und Freigabelinks verwenden das zuletzt gespeicherte Video. Öffne den Entwurf und wähle „Video speichern“, um die Änderungen zu übernehmen.",
+    "inProgress": "Video wird gespeichert… Downloads und Freigabelinks werden aktualisiert, sobald es fertig ist.",
+    "restyleWarning": "Ich verstehe, dass die Neuerstellung aller Clips meine Änderungen und Entwürfe im Studio ersetzen kann.",
+    "failed": "Speichern fehlgeschlagen",
+    "failedHint": "Das Video konnte nicht gespeichert werden. Dein Entwurf ist sicher. Downloads und geteilte Links verwenden weiterhin die vorherige Version.",
+    "retry": "Entwurf öffnen und erneut versuchen"
   }
 }

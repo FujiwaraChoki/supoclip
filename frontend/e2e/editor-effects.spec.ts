@@ -210,7 +210,8 @@ test("intensity → resolve → FX lane; delete suppresses, undo restores; the p
   await expect(page.getByRole("tab", { name: "Edits", exact: true })).toHaveAttribute("aria-selected", "true");
 
   // Background export sends the document with its edits.
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Export a copy", exact: true }).click();
   await page.getByRole("button", { name: "Export clip", exact: true }).click();
   await expect.poll(() => exports.length).toBe(1);
   expect(exports[0].document.fx).toMatchObject({ style: { intensity: "bold" }, mood: "hype" });

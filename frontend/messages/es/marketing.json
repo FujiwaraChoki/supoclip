@@ -407,7 +407,7 @@
   "editor": {
     "eyebrow": "Estudio integrado",
     "title": "Edita cada clip sin cambiar de app",
-    "body": "La mayoría de los recortadores con IA te dejan un clip casi listo que igual tienes que arreglar en CapCut o Premiere. Cada clip de SupoClip se abre en un estudio en el navegador para corregir texto, recortes y encuadre en segundos.",
+    "body": "Selecciona palabras para cortar una frase, arrastra la imagen para cambiar el encuadre y corrige los subtítulos en el vídeo. Guarda los cambios en tus resultados.",
     "tryIt": "Vista previa interactiva. Haz clic en las pestañas, cambia el formato o mueve los controles.",
     "points": {
       "timeline": {
@@ -436,11 +436,11 @@
       },
       "drafts": {
         "title": "Autoguardado y deshacer completo",
-        "description": "Todo se guarda solo con deshacer, rehacer y atajos de teclado, y nunca sobrescribe los clips generados originalmente."
+        "description": "El borrador se guarda automáticamente. Pulsa Guardar vídeo para actualizar el clip, las descargas y los enlaces compartidos. Puedes restaurar la edición original."
       },
       "export": {
         "title": "Exportación individual o por lote",
-        "description": "Renderiza en tu navegador o en segundo plano para Shorts, TikTok y Reels, de uno en uno o todos juntos."
+        "description": "Exporta una copia para TikTok, Reels o Shorts en el navegador o en segundo plano."
       }
     }
   },

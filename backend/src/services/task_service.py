@@ -1448,6 +1448,9 @@ class TaskService(ClipEditingMixin):
         return [
             {
                 **{key: value for key, value in clip.items() if key != "file_path"},
+                # Saving keeps the clip URL. Refresh media caches when the file changes.
+                "media_version": hashlib.sha256(clip["file_path"].encode()).hexdigest()[:16]
+                if clip.get("file_path") else None,
                 "caption_settings": caption_settings,
             }
             for clip, caption_settings in zip(clips, caption_settings_list)

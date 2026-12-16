@@ -9,9 +9,9 @@
   },
   "status": {
     "preparing": "正在准备预览…",
-    "saved": "所有更改已保存",
+    "saved": "草稿已自动保存",
     "unsaved": "有未保存的更改",
-    "saving": "正在保存…",
+    "saving": "正在保存草稿…",
     "saveFailed": "保存失败 · 草稿保留在本地",
     "recovered": "已恢复本地草稿"
   },
@@ -50,7 +50,8 @@
     "broll": "B-roll",
     "audio": "音频",
     "effects": "效果",
-    "edits": "剪辑"
+    "edits": "剪辑",
+    "cut": "剪辑"
   },
   "inspector": {
     "tools": "编辑工具"
@@ -84,19 +85,16 @@
     "saveFirst": "请先保存一个样式",
     "loadFailed": "无法加载已保存的样式",
     "loadStyle": "加载样式",
-    "applying": "正在应用…",
-    "applyAll": "应用到所有片段",
     "hookTitle": "开场标题",
     "hookDescription": "拖动时间轴上标题的边缘，设置显示时间。留空即可移除。",
     "hookPlaceholder": "无开场标题",
     "transcript": "文字稿",
     "wordCount": "{count} 个词",
-    "transcriptDescription": "改正一个词，不改变它的时间。点播放，在上下文里听一听。",
+    "transcriptDescription": "在此修改字幕。如需删除语音和画面，请打开「剪辑」。",
     "editScript": "编辑文稿",
-    "closeScript": "关闭文稿",
+    "closeScript": "完成",
     "scriptAria": "字幕文本",
     "scriptHint": "已有的词会保留时间。请检查新插入词的时间。",
-    "applyScript": "应用文稿",
     "seekWord": "跳到第 {n} 个词",
     "seekWordTitle": "跳到这个词",
     "word": "第 {n} 个词",
@@ -109,7 +107,7 @@
   },
   "framing": {
     "title": "构图",
-    "description": "在预览里拖动视频，让主体保持在焦点中。",
+    "description": "拖动画面重新构图。如果没有移动空间，画面会稍微放大。",
     "aspect": "画面比例",
     "sourceRatio": "原",
     "aspects": {
@@ -127,15 +125,17 @@
     "center": "将主体居中",
     "landscapeHint": "此片段包含横向细节。横屏版本可完整保留内容，方便阅读。",
     "useLandscape": "使用横屏版本",
-    "autoLayout": "生成的布局"
+    "autoLayout": "生成的布局",
+    "segmentHint": "拖动画面以调整第 {n} 段的取景。宽高比应用于整个片段。",
+    "applyToAll": "将此取景应用于所有片段"
   },
   "audioPanel": {
     "title": "音频",
-    "description": "音频更改会包含在导出中。",
+    "description": "音量和静音适用于整个视频。",
     "noTrack": "此片段没有音轨。",
     "volume": "音量",
-    "mute": "导出时静音",
-    "boostWarning": "提升安静的音频可能会让响亮的峰值失真。导出前先听一遍。"
+    "mute": "视频静音",
+    "boostWarning": "提高音量可能会导致响亮的声音失真。请在保存前试听。"
   },
   "effects": {
     "title": "效果",
@@ -148,9 +148,9 @@
     "hue": "色相"
   },
   "preview": {
-    "fontError": "字幕字体无法加载。导出前请检查网络。",
+    "fontError": "字幕字体加载失败，保存后的视频可能与预览不同。",
     "framingHint": "拖动视频重新构图 · 字幕保持不动",
-    "captionHint": "拖动文字以移动 · 拖动角点以调整大小 · 点击以编辑",
+    "captionHint": "拖动画面调整取景 · 点击文字进行编辑",
     "region": "视频预览",
     "title": "预览",
     "size": "{width} × {height} · {fps} fps",
@@ -222,8 +222,6 @@
   },
   "export": {
     "exported": "视频已导出",
-    "preparingClip": "正在准备片段 {order}…",
-    "queuedAll": "片段已加入导出队列",
     "backgroundStarted": "已开始后台导出",
     "cancelled": "已取消导出",
     "resolution": "分辨率",
@@ -243,8 +241,8 @@
       "mp4": "MP4 · 请保持此编辑器打开",
       "opus": "MP4 · Opus 音频"
     },
-    "title": "可以发到信息流了",
-    "description": "导出当前剪辑。离开后，后台导出仍会继续。",
+    "title": "导出副本",
+    "description": "单独导出此版本的 MP4 文件。选择「保存视频」可更新结果中的片段。",
     "platform": "平台",
     "preset": "导出预设",
     "renderOn": "渲染位置",
@@ -253,7 +251,6 @@
     "savingDraft": "正在保存草稿…",
     "cancel": "取消",
     "browserProgress": "浏览器导出进度",
-    "exportAll": "导出全部 {count} 个片段",
     "exportClip": "导出片段",
     "queue": "导出队列",
     "jobStatus": {
@@ -281,7 +278,6 @@
   },
   "workspace": {
     "keepLocal": "草稿保留在本地。切换片段前请先保存。",
-    "styleApplied": "字幕样式已应用到所有片段",
     "combined": "已创建合并草稿。原始片段没有改动。",
     "generation": "生成",
     "undo": "撤销",
@@ -292,7 +288,7 @@
     "backup": "备份草稿",
     "reloadSaved": "重新加载已保存的版本",
     "retryPreparation": "重试准备",
-    "storageFull": "此浏览器为 SupoClip 分配的存储空间已满，无法再保存你最新更改的备份副本。你的编辑仍会保存到你的账户：请等到显示“所有更改已保存”后再关闭此标签页。",
+    "storageFull": "浏览器没有空间保存备份。请等待草稿同步到账号后再离开。",
     "yourClips": "你的片段",
     "clips": "片段",
     "editClip": "编辑片段 {order}",
@@ -305,7 +301,7 @@
     "combineOneMore": "再选一个片段即可合并。",
     "combineEmpty": "勾选两个或更多片段，把它们合并成一个草稿。",
     "restore": "恢复原始版本",
-    "draftNote": "生成的片段不会被覆盖。这里的每次更改都是可编辑的草稿。",
+    "draftNote": "保存视频会更新结果、下载和分享链接中的片段。草稿仅在编辑器中可见。",
     "previewBack": "我们把预览找回来",
     "preparingCanvas": "正在准备你的编辑画布",
     "previewBackDetail": "原始片段是安全的。重试准备后即可继续。",
@@ -342,7 +338,7 @@
     "removeSelection": "移除所选 B-roll 或剪辑",
     "undo": "撤销",
     "redo": "重做",
-    "save": "保存草稿",
+    "save": "保存视频",
     "aiPrompt": "AI 编辑"
   },
   "broll": {
@@ -386,7 +382,8 @@
     "suggested": "已添加 {count} 个 B-roll 片段。",
     "nothingSuggested": "没有可新增的内容：其他时刻没有提到可拍摄的事物。",
     "suggestFailed": "无法推荐 B-roll。",
-    "unavailable": "此服务器未配置素材视频，无法添加 B-roll。"
+    "unavailable": "此服务器未配置素材视频，无法添加 B-roll。",
+    "trimmed": "已在当前剪辑中裁掉"
   },
   "ai": {
     "label": "让 AI 编辑这个剪辑",
@@ -432,7 +429,7 @@
     "backupsClearNote": "移除已保存的副本只会让这些片段在重新加载后失去撤销记录。你的草稿仍保存在账户中。",
     "backupsCleared": "已释放 {size}。未保存的更改已保留。",
     "backupsNothing": "没有可移除的内容。未保存的更改会保留到它们保存到你的账户为止。",
-    "backupsBrowserNote": "清除此浏览器中 SupoClip 的网站数据也会删除这些副本并让你退出登录。请仅在所有打开的片段都显示“所有更改已保存”后再这样做。",
+    "backupsBrowserNote": "清除网站数据会移除本地副本并退出登录。请先等待所有草稿同步完成。",
     "done": "完成"
   },
   "captionTemplates": {
@@ -731,5 +728,32 @@
       "overlay": "叠加",
       "time": "时间"
     }
+  },
+  "video": {
+    "save": "保存视频",
+    "saving": "正在保存视频…",
+    "saved": "视频已保存",
+    "leave": "要将修改保存到视频吗？",
+    "keepDraft": "保留为草稿",
+    "progress": "正在更新视频… {progress}%",
+    "failed": "无法确认视频是否已保存。草稿已保留，请重试。",
+    "download": "下载已保存的视频",
+    "conflict": "其他标签页修改了此草稿。请重新加载草稿后再保存视频。",
+    "busy": "已有渲染任务正在进行。请等待完成后重试。",
+    "background": "在后台继续"
+  },
+  "cut": {
+    "title": "按文字剪辑",
+    "hint": "选择一个词，再选择片段末尾的词。剪辑会同时改变画面和声音。",
+    "remove": "剪掉所选",
+    "keep": "仅保留所选",
+    "atPlayhead": "在播放位置剪辑",
+    "playheadHint": "暂停在某一帧，更改视频起点或终点。可以随时撤销剪辑。",
+    "start": "从这里开始",
+    "end": "在这里结束",
+    "extend": "延长片段",
+    "extraHint": "添加编辑器中已有的相邻画面。",
+    "earlier": "提前 {seconds} 秒开始",
+    "later": "延后 {seconds} 秒结束"
   }
 }
