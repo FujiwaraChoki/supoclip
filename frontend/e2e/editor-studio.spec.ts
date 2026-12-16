@@ -930,7 +930,7 @@ for (const width of [1440, 390]) test(`motion graphics preview, edits and undo a
   await page.getByRole("button", { name: "Auto-generate" }).click();
   const label = page.getByLabel("Chart label", { exact: true });
   await expect(label).toHaveValue(chart.text);
-  // Compare the canvas at the same paused frame before and after removing the overlay.
+  // Editing, removing and undoing a graphic must repaint the same paused frame.
   const picture = page.getByLabel("Edited video preview", { exact: true });
   const pixels = () => picture.evaluate((canvas: HTMLCanvasElement) =>
     canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data
@@ -940,7 +940,9 @@ for (const width of [1440, 390]) test(`motion graphics preview, edits and undo a
   await expect.poll(() => documents.get("clip1")!.document.motionGraphics).toEqual([chart]);
   await page.screenshot({ path: info.outputPath("motion-graphics.png"), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const initialPixels = await pixels();
   await label.fill("240%");
+  await expect.poll(pixels).not.toBe(initialPixels);
   const start = page.getByLabel("Start (s)", { exact: true });
   await start.fill("1.2");
   await start.press("Enter");

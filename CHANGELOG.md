@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-16
+
+- **Fixed:** After a trim or cut, the times shown for visible motion graphics follow the edit timeline before speed changes and freezes. Adjusting an edge stops at cuts that jump backward. The end time includes every shot that survives the cut. Repeated shots share a single set of original times. The paused preview now updates when you edit, remove or undo a graphic. Studio also checks that the cut still contains words before offering to generate graphics. ([#701](https://github.com/FujiwaraChoki/supoclip/pull/701))
+
 ## 2026-12-12
 
 - **New:** Turn on Motion graphics when you create clips to animate numbers, show growth charts, highlight lists and key phrases, and zoom in on important moments. In Studio, open Effects to generate graphics for an existing clip, change their text or timing, or remove them. ([#687](https://github.com/FujiwaraChoki/supoclip/pull/687))

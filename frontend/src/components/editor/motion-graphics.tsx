@@ -7,11 +7,12 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { clamp, locate, timecode, type EditDocument, type MotionGraphic } from "@/lib/editor/document";
+import { clamp, locate, mappedWords, sequence, sourceAtTrackTime, timecode, type EditDocument, type MotionGraphic } from "@/lib/editor/document";
 import { mappedMotionGraphics } from "@/lib/editor/motion-graphics";
 import { cn } from "@/lib/utils";
 import { Field, Section } from "./studio-ui";
 import { editorRequest } from "./use-editor";
+import { TimeInput } from "./time-input";
 
 interface Props {
   doc: EditDocument;
@@ -25,11 +26,50 @@ interface Props {
 
 const icons = { counter: Hash, trend: TrendingUp, list: ListOrdered, callout: MessageSquareText, zoom: ZoomIn };
 const MIN_DURATION = 0.2;
+const EPSILON = 1e-6;
+
+// Keep an edit inside the current run of forward-moving footage. Crossing
+// a backwards cut would change which occurrence the user is editing.
+function sourceEdge(doc: EditDocument, bounds: { start: number; end: number }, edge: "start" | "end", seconds: number) {
+  const shots = sequence(doc);
+  let left = 0, right = shots.at(-1)?.end ?? 0;
+  for (const [i, shot] of shots.entries()) {
+    if (i && shot.segment.start < shots[i - 1].segment.end - EPSILON) {
+      if (shot.start <= bounds.start + EPSILON) left = shot.start;
+      if (shot.start >= bounds.end - EPSILON) {
+        right = shot.start;
+        break;
+      }
+    }
+  }
+  const target = edge === "start"
+    ? clamp(seconds, left, bounds.end - MIN_DURATION)
+    : clamp(seconds, bounds.start + MIN_DURATION, right);
+  // Snap decimal input to the exact cut before choosing the edge's shot.
+  const cut = shots.find(shot => Math.abs(shot.start - target) < EPSILON);
+  return sourceAtTrackTime(doc, cut?.start ?? target, edge).source;
+}
 
 // Jump past the entrance animation. A trim may leave only part of the graphic visible.
 function previewTime(doc: EditDocument, graphic: MotionGraphic) {
   const [cue] = mappedMotionGraphics({ ...doc, motionGraphics: [graphic] });
   return cue ? locate(doc, (cue.start + cue.end) / 2).source : null;
+}
+
+// An in-order cut can leave several adjoining pieces of one graphic.
+// A repeated or reordered shot has no single editable playback interval.
+function playbackBounds(doc: EditDocument, pieces: MotionGraphic[]) {
+  if (!pieces.length) return null;
+  for (let i = 1; i < pieces.length; i++) {
+    const before = pieces[i - 1].end, after = pieces[i].start;
+    if (after - before > EPSILON ||
+        sourceAtTrackTime(doc, after + EPSILON, "start").source < sourceAtTrackTime(doc, before - EPSILON, "end").source) return null;
+  }
+  return { start: pieces[0].start, end: pieces[pieces.length - 1].end };
+}
+
+function timingLabel({ start, end }: Pick<MotionGraphic, "start" | "end">) {
+  return timecode(start) + " – " + timecode(end);
 }
 
 export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, update }: Props) {
@@ -39,8 +79,8 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
   const [message, setMessage] = useState("");
   const request = useRef<AbortController | null>(null);
   const graphics = [...(doc.motionGraphics ?? [])].sort((a, b) => a.start - b.start);
-  const visible = new Set(mappedMotionGraphics(doc).map(g => g.id));
-  const hasWords = doc.words.some(word => word.text.trim());
+  const visible = mappedMotionGraphics(doc);
+  const hasWords = mappedWords(doc).length > 0;
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -101,7 +141,7 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
   return (
     <Section
       title={t("title")}
-      description={hasWords ? t("description") : t("noWords")}
+      description={hasWords ? t("description") : [doc.words.length ? t("cutWords") : t("noWords"), graphics.length ? t("description") : ""].join(" ").trim()}
       className="space-y-3 border-b pb-5"
     >
       <div className="flex flex-wrap gap-2">
@@ -120,6 +160,8 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
         <ul className="space-y-1.5" aria-label={t("title")}>
           {graphics.map((graphic, index) => {
             const { id, start, end, kind, text } = graphic;
+            const pieces = visible.filter(item => item.id === id);
+            const bounds = playbackBounds(doc, pieces);
             const Icon = icons[kind];
             const open = selected === id;
             return (
@@ -137,7 +179,7 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">{kind === "zoom" ? t("zoom") : text}</span>
                       <span className="block text-[11px] text-muted-foreground tabular-nums">
-                        {visible.has(id) ? `${timecode(start)} – ${timecode(end)}` : t("trimmed")}
+                        {bounds ? timingLabel(bounds) : pieces.map(timingLabel).join(" · ") || t("trimmed")}
                       </span>
                     </span>
                     <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-180")} />
@@ -159,15 +201,22 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
                         <GraphicText value={text} change={text => change(id, { text }, `motion-text-${id}`)} />
                       </Field>
                     )}
+                    {!bounds && pieces.length > 0 && <p className="text-xs text-muted-foreground">{t("sharedTiming")}</p>}
                     <div className="grid grid-cols-2 gap-2">
                       {(["start", "end"] as const).map(edge => (
                         <Field key={edge} label={t(edge)} htmlFor={`motion-${edge}`}>
-                          <GraphicTime
+                          <TimeInput
+                            type="number"
+                            step="0.01"
+                            min={0}
+                            className="h-8 tabular-nums"
                             id={`motion-${edge}`}
-                            value={graphic[edge]}
-                            min={edge === "start" ? graphics[index - 1]?.end ?? 0 : start + MIN_DURATION}
-                            max={edge === "start" ? end - MIN_DURATION : graphics[index + 1]?.start ?? duration}
-                            commit={value => {
+                            seconds={bounds?.[edge] ?? graphic[edge]}
+                            commit={seconds => {
+                              const source = bounds ? sourceEdge(doc, bounds, edge, seconds) : seconds;
+                              const minimum = edge === "start" ? graphics[index - 1]?.end ?? 0 : start + MIN_DURATION;
+                              const maximum = edge === "start" ? end - MIN_DURATION : graphics[index + 1]?.start ?? duration;
+                              const value = clamp(source, minimum, maximum);
                               change(id, { [edge]: value });
                               select({ ...graphic, [edge]: value });
                             }}
@@ -202,32 +251,6 @@ function GraphicText({ value, change }: { value: string; change: (text: string) 
       }}
       onBlur={() => setBlank(false)}
       onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
-    />
-  );
-}
-
-function GraphicTime({ id, value, min, max, commit }: {
-  id: string; value: number; min: number; max: number; commit: (value: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <Input
-      id={id}
-      type="number"
-      className="h-8 tabular-nums"
-      min={min}
-      max={max}
-      step="0.01"
-      value={draft ?? Number(value.toFixed(2))}
-      onChange={event => setDraft(event.target.value)}
-      onBlur={() => {
-        if (draft && Number.isFinite(Number(draft))) commit(clamp(Number(draft), min, max));
-        setDraft(null);
-      }}
-      onKeyDown={event => {
-        if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") setDraft(null);
-      }}
     />
   );
 }
