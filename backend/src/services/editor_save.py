@@ -22,7 +22,16 @@ from ..clip_source_map import (
     slice_source_timeline,
     source_range_bounds,
 )
-from ..editor_document import EditDocument, continuous_segments, mapped_broll, document_needs_fx, mapped_words
+from ..edit_fx.warp import warp_from_json
+from ..editor_document import (
+    EditDocument,
+    continuous_segments,
+    document_needs_fx,
+    edit_duration,
+    fx_render_outcome,
+    mapped_broll,
+    mapped_words,
+)
 from ..editor_state import document_hash
 from ..media.ffmpeg import ffprobe_duration
 from ..media.render_ranges import burned_hook_title
@@ -100,9 +109,12 @@ def saved_workflow(document: EditDocument, timeline: dict, clip: dict, ranges: l
     return workflow, title or None
 
 
-def _write_metadata(path: Path, document: EditDocument, timeline: dict, clip: dict, fx_outcome=None) -> dict:
+def write_metadata(path: Path, document: EditDocument, timeline: dict, clip: dict, fx_outcome=None) -> dict:
     duration = ffprobe_duration(path)
-    expected = sum(s.end - s.start for s in document.segments)
+    # Use the speed changes and holds the renderer actually applied. A
+    # fallback render can omit the effects requested by the draft.
+    _, applied_warp = fx_render_outcome(fx_outcome)
+    expected = warp_from_json(applied_warp, edit_duration(document)).out_duration
     if duration <= 0 or duration < expected - max(0.25, expected * 0.01):
         raise ValueError("Saved video is incomplete")
     ranges, offsets = saved_timeline(document, timeline)
@@ -196,7 +208,7 @@ async def apply_render(storage, output: Path, job: dict, clip: dict, document: E
     reference = str(destination)
     committed = False
     try:
-        metadata = await run_in_thread(_write_metadata, destination, document, timeline, clip, fx_outcome)
+        metadata = await run_in_thread(write_metadata, destination, document, timeline, clip, fx_outcome)
         reference = await run_in_thread(storage.persist_clip, str(destination), clip["task_id"])
         async with AsyncSessionLocal() as db:
             await _commit(db, job, clip, reference, metadata, timeline)

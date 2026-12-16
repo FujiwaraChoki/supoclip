@@ -580,6 +580,24 @@ def test_a_real_warped_studio_export_reports_its_applied_warp(tmp_path):
     assert studio._av_mismatch(directory / "export-warp.mp4") <= studio.AV_TOLERANCE
 
 
+@requires_media
+def test_save_accepts_a_real_speedup_and_rejects_the_same_length_after_fallback(tmp_path):
+    from src.services.editor_save import write_metadata
+
+    directory = session(tmp_path, duration=4.0)
+    document = doc([("a", 0.0, 4.0)], [cue("speed", "fast", 0.0, 4.0, rate=2)])
+    outcome = render_document(directory, "speed", document, "tiktok")
+    assert outcome["applied_warp"]
+    video = directory / "export-speed.mp4"
+    timeline = {"ranges": [(10, 14)], "offsets": [0], "baseline": [0, 4]}
+    metadata = write_metadata(video, document, timeline, {}, outcome)
+    assert metadata["duration"] == pytest.approx(2, abs=0.1)
+
+    # A safe fallback drops the speed cue. Two seconds would really be incomplete.
+    with pytest.raises(ValueError, match="incomplete"):
+        write_metadata(video, document, timeline, {}, {"level": "safe", "applied_warp": []})
+
+
 def test_plan_carries_the_documents_globals_on_edit_time():
     document = doc([("b", 2.0, 4.0), ("a", 0.0, 1.0)], [cue("flash", "f", 0.5, 0.7), cue("flash", "g", 3.0, 3.2)],
                    fx={"grade": "noir", "grain": 0.4, "progressBar": True, "loopEnding": "crossfade",
