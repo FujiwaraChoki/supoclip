@@ -200,6 +200,7 @@ export interface ExportJob {
 }
 export interface VideoSave extends ExportJob {
   saveRevision: number;
+  matchingDraftRevision?: number;
 }
 export interface AIEditUsage {
   plan: string;

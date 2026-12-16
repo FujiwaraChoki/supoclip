@@ -154,7 +154,10 @@ class EditorStore:
                 INSERT INTO editor_sessions (id, task_id, clip_id, filename, asset, draft, original)
                 VALUES (:id, :task, :clip, :filename, CAST(:asset AS JSONB), CAST(:document AS JSONB), CAST(:document AS JSONB))
                 ON CONFLICT (id) DO UPDATE
-                SET asset = EXCLUDED.asset,
+                SET asset = CASE WHEN (editor_sessions.draft_backup->>'publishedRevision')::int > 0
+                        THEN (EXCLUDED.asset - 'appliedHash') || jsonb_build_object(
+                            'appliedRevision', editor_sessions.draft_backup->'publishedRevision')
+                        ELSE EXCLUDED.asset END,
                     draft = COALESCE(editor_sessions.draft, EXCLUDED.draft),
                     original = COALESCE(editor_sessions.original, EXCLUDED.original),
                     updated_at = NOW()
@@ -212,6 +215,7 @@ class EditorStore:
                 UPDATE editor_sessions
                 SET draft_backup = CASE WHEN draft IS NULL THEN draft_backup ELSE jsonb_build_object(
                         'document', draft, 'revision', draft_revision,
+                        'publishedRevision', asset->'appliedRevision',
                         'duration', asset->'duration', 'savedAt', to_jsonb(NOW())) END,
                     draft = NULL, original = NULL, draft_revision = draft_revision + 1,
                     asset = jsonb_build_object('status', 'preparing', 'job', CAST(:job AS TEXT)),
@@ -273,6 +277,7 @@ class EditorStore:
         new_filename: str,
         *,
         applied_revision: int | None = None,
+        applied_document: dict | None = None,
         previous_basis: str | None = None,
         source_ranges: list | None = None,
         source_offsets: list[float] | None = None,
@@ -288,6 +293,9 @@ class EditorStore:
             asset = dict(_json(row["asset"]) or {})
             if applied_revision is not None:
                 asset["appliedRevision"] = int(applied_revision)
+            if applied_document is not None:
+                asset["appliedHash"] = document_hash(applied_document)
+                asset["draftHash"] = document_hash(_json(row["draft"]))
             if previous_basis:
                 prev = [b for b in (asset.get("previousBases") or []) if isinstance(b, str) and b != previous_basis]
                 prev.append(previous_basis)
@@ -491,6 +499,18 @@ class EditorStore:
                 ) ORDER BY created_at DESC, id
             """), {"key": key, "limit": limit})).mappings().all()
         return [present_job(row) for row in rows]
+
+    async def stale_saves(self) -> list[dict]:
+        async with self._session() as db:
+            rows = (await db.execute(text("""
+                SELECT id, status, EXTRACT(EPOCH FROM (NOW() - updated_at)) AS idle_seconds
+                FROM editor_jobs
+                WHERE status IN ('queued', 'rendering') AND request ? 'saveRevision'
+                  AND updated_at < NOW() - make_interval(secs => CASE WHEN status = 'queued'
+                      THEN CAST(:grace AS int) ELSE CAST(:stale AS int) END)
+                ORDER BY updated_at LIMIT 200
+            """), {"grace": LOST_JOB_GRACE_SECONDS, "stale": STALE_RENDER_SECONDS})).mappings()
+            return [dict(row) for row in rows]
 
     async def active_jobs(self, key: str) -> list[dict]:
         async with self._session() as db:
@@ -792,7 +812,16 @@ async def read_state(key: str, session: dict | None, *, task_id: str, clip_id: s
 async def reap_jobs(key: str) -> None:
     """Fail renders whose worker stopped, and queued jobs that are no longer in the queue."""
     store = get_store()
-    active = await store.active_jobs(key)
+    await _reap_active(store, await store.active_jobs(key))
+
+
+async def reap_background_saves(ctx) -> None:
+    """Recover lost saves even if nobody opens Studio again."""
+    store = get_store()
+    await _reap_active(store, await store.stale_saves())
+
+
+async def _reap_active(store: EditorStore, active: list[dict]) -> None:
     for job in active:
         if job["status"] == "rendering" and job["idle_seconds"] > STALE_RENDER_SECONDS:
             await store.fail_job(

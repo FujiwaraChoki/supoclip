@@ -246,6 +246,11 @@ def _incomplete_source(clip: dict, state: dict) -> dict | None:
     if not isinstance(duration, (int, float)):
         return None
     expected = state.get("expectedDuration")
+    # Legacy sessions can now point at a longer video with repeated shots.
+    if expected is None:
+        timeline = state.get("sourceTimeline") or {}
+        if ranges := timeline.get("ranges") or state.get("sourceRanges"):
+            expected = expected_prepared_duration(ranges, timeline.get("offsets") or state.get("sourceOffsets"))
     if not isinstance(expected, (int, float)):
         try:
             path = MediaStorage().local_path(clip["file_path"], metadata_only=True)
@@ -625,7 +630,14 @@ async def export_status(
 ):
     _, session = await context(request, db, task_id, clip_id)
     await reap_jobs(session.key)
-    return await _job(session, job_id)
+    job = await _job(session, job_id)
+    if job["status"] == "completed" and "saveRevision" in job:
+        # The draft may have changed and been undone while this render ran.
+        state = await session.state()
+        if (state.get("appliedRevision") == job["saveRevision"] and state.get("appliedHash")
+                and state["appliedHash"] == state.get("draftHash") and state.get("draft")):
+            job["matchingDraftRevision"] = state["draft"]["revision"]
+    return job
 
 
 @router.delete("/{task_id}/clips/{clip_id}/editor/exports/{job_id}")

@@ -94,6 +94,12 @@ async def test_save_replaces_every_download_and_keeps_editable_source(
     assert result["duration"] == pytest.approx(1, abs=0.06)
     saved = await ClipRepository.get_clip_by_id(db_session, clip_id)
     path = Path(saved["file_path"])
+    from src.clip_source_map import load_clip_caption_settings
+    from src.services.editor_service import initial_caption_style
+    settings = load_clip_caption_settings(path)
+    size = state["draft"]["document"]["captions"]["size"]
+    assert settings["font_size"] == round(size * 560 / 1080)
+    assert initial_caption_style({}, settings, True, 1080, 1920)["size"] == size
     assert load_clip_source_ranges(path) == [(20, 21)]
     assert (await client.get(video + "?download=true", headers=auth_headers)).content == path.read_bytes()
     assert (await client.get(video, headers=auth_headers)).content == path.read_bytes()
@@ -290,3 +296,68 @@ async def test_remote_worker_publishes_the_mp4_and_its_timing_without_a_source_d
     assert stored.stat().st_size > 1000
     assert load_clip_source_ranges(stored) == [(20, 21)]
     assert MediaStorage().exists(MediaStorage().editor_reference(directory, "clean.mp4"))
+
+
+async def test_lost_background_save_shows_failed_without_reopening(prepared_video, client, auth_headers, db_session, monkeypatch):
+    from sqlalchemy import text
+    from src.editor_state import reap_background_saves
+
+    endpoint, task, _, _ = prepared_video
+    payload = {"basis": "clip.mp4", "revision": 1}
+    job = (await client.post(endpoint + "/save", headers=auth_headers, json=payload)).json()
+    monkeypatch.setattr("src.editor_state._jobs_in_queue", AsyncMock(side_effect=lambda ids: dict.fromkeys(ids, False)))
+    await reap_background_saves({})
+    results = f"/tasks/{task}/clips"
+    assert (await client.get(results, headers=auth_headers)).json()["clips"][0]["editor_status"] == "saving"
+    await db_session.execute(text("UPDATE editor_jobs SET updated_at = NOW() - interval '5 minutes' WHERE id=:id"), {"id": job["id"]})
+    await db_session.commit()
+    await reap_background_saves({})
+    assert (await client.get(results, headers=auth_headers)).json()["clips"][0]["editor_status"] == "failed"
+
+
+async def test_duplicate_edit_undo_and_rebuild_keep_save_available(prepared_video, client, auth_headers):
+    from src.editor_state import document_hash, editor_key
+
+    endpoint, task, clip_id, _ = prepared_video
+    payload = {"basis": "clip.mp4", "revision": 1}
+    original = (await client.get(endpoint, headers=auth_headers)).json()["original"]
+    draft = {**original, "muted": True, "segments": original["segments"] + [dict(original["segments"][0], id="again")]}
+    for doc in [original, draft]:
+        result = await client.patch(endpoint, headers=auth_headers, json={**payload, "document": doc})
+        payload["revision"] = result.json()["revision"]
+        if doc == original:
+            clip = (await client.get(f"/tasks/{task}/clips", headers=auth_headers)).json()["clips"][0]
+            assert clip.get("editor_status") is None
+    job = (await client.post(endpoint + "/save", headers=auth_headers, json=payload)).json()
+    for doc in [original, draft]:
+        result = await client.patch(endpoint, headers=auth_headers, json={**payload, "document": doc})
+        payload["revision"] = result.json()["revision"]
+    await export_editor({}, task, clip_id, "clip.mp4", job["id"], save_video=True)
+    status = (await client.get(endpoint + "/exports/" + job["id"], headers=auth_headers)).json()
+    assert status["matchingDraftRevision"] == 5
+    state = (await client.get(endpoint, headers=auth_headers)).json()
+    assert state["matchesVideo"] and "sourceIncomplete" not in state
+    assert (await client.post(endpoint + "/save", headers=auth_headers, json=payload)).json()["saveRevision"] == 3
+    key = editor_key(task, clip_id, "clip.mp4")
+    assert await get_store().rebuild(key, 5, "rebuild") == "claimed"
+    digest = document_hash(original)
+    await get_store().finish_prepare(key, task, clip_id, "clip.mp4", {
+        "status": "ready", "duration": 6, "appliedHash": digest, "draftHash": digest,
+    }, original)
+    state = (await client.get(endpoint, headers=auth_headers)).json()
+    assert state["appliedRevision"] == 3 and not state.get("matchesVideo")
+    payload["revision"] = state["draft"]["revision"]
+    assert (await client.post(endpoint + "/save", headers=auth_headers, json=payload)).json()["status"] == "queued"
+
+
+@pytest.mark.parametrize("outcome", [{"level": "safe"}, {"level": "none"}, {"level": "full", "broll_dropped": True}])
+async def test_degraded_save_preserves_video_and_can_retry(prepared_video, client, auth_headers, monkeypatch, outcome):
+    endpoint, task, clip_id, _ = prepared_video
+    payload = {"basis": "clip.mp4", "revision": 1}
+    job = (await client.post(endpoint + "/save", headers=auth_headers, json=payload)).json()
+    monkeypatch.setenv("FX_RUNTIME", "deno")
+    monkeypatch.setattr("src.editor_document.document_needs_fx", lambda doc: True)
+    monkeypatch.setattr("src.services.editor_service.render_document", lambda *args, **kwargs: outcome)
+    await export_editor({}, task, clip_id, "clip.mp4", job["id"], save_video=True)
+    assert (await client.get(endpoint.removesuffix("/editor") + "/file", headers=auth_headers)).content == b"previous video"
+    assert (await client.post(endpoint + "/save", headers=auth_headers, json=payload)).json()["status"] == "queued"
