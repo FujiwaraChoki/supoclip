@@ -184,6 +184,17 @@ def editor_font_available(font: str, owner: str | None) -> bool:
     )
 
 
+def ensure_render_font(font: str | None, owner: str) -> None:
+    """Render workers may have no local copy, or a stale copy of an upload."""
+    if not font or font in EDITOR_FONTS:
+        return
+    if font.startswith("usr-") or not editor_font_available(font, owner):
+        from ..font_registry import fetch_user_font
+        fetch_user_font(font, owner)
+    if not editor_font_available(font, owner):
+        raise ValueError("Selected font is not available")
+
+
 def initial_caption_style(
     task: dict, caption_settings: dict, enabled: bool, width: int, height: int
 ) -> dict:
@@ -518,7 +529,10 @@ def bake_editor_layout(
     if preserve_content:
         destination = clean.with_name("layout.mp4")
         if apply_editor_layout(clean, layout, destination):
-            atomic_json(clean.with_name("layout.json"), {"landscapeRecommended": bool(layout.get("landscape_recommended"))})
+            metadata = {"landscapeRecommended": bool(layout.get("landscape_recommended"))}
+            if layout.get("caption_y") is not None:
+                metadata["captionY"] = layout["caption_y"]
+            atomic_json(clean.with_name("layout.json"), metadata)
             return True
         return False
     return apply_editor_layout(clean, layout)
@@ -1481,6 +1495,7 @@ def restyled_document(session: dict, payload: dict, task: dict, clip: dict) -> d
         raise ValueError("A newer draft prevented the restyle")
     style = payload["restyle"]
     value = upgrade_document(draft["document"], clip, task, [], asset["duration"])
+    before = value["captions"].get("template")
     if style.get("captions"):
         value["captions"] = style["captions"]
     else:
@@ -1490,6 +1505,10 @@ def restyled_document(session: dict, payload: dict, task: dict, clip: dict) -> d
             {"position_y": style.get("caption_position"), "position_is_center": style.get("caption_position") is not None},
             True, width, height,
         )
+        if style.get("caption_position") is None:
+            original = (session.get("original") or {}).get("captions") or {}
+            if original.get("y") is not None:
+                value["captions"]["y"] = original["y"]
     transforms = dict(value.get("textTransforms") or {})
     if style.get("placement"):
         transforms["captions"] = style["placement"]
@@ -1499,6 +1518,16 @@ def restyled_document(session: dict, payload: dict, task: dict, clip: dict) -> d
     if not editor_font_available(value["captions"]["font"], task.get("user_id")):
         raise ValueError("Selected font is not available")
     document = EditDocument.model_validate(value).validate_duration(asset["duration"])
+    from ..edit_fx.contracts import EditStyle, is_fx_template
+    from ..editor_document import resolve_document_fx, studio_fx_seed
+    if before != document.captions.template and (document.fx or is_fx_template(before) or is_fx_template(document.captions.template)):
+        has_layout = bool(asset.get("hasLayout"))
+        uses_layout = document.framing.fit == "auto" and document.framing.aspect == "vertical"
+        document = resolve_document_fx(
+            document, document.fx.style if document.fx else EditStyle(),
+            seed=(document.fx and document.fx.seed) or studio_fx_seed(task["id"], clip["id"]),
+            layout_has_zoompan=bool(asset.get("layoutHasZoompan", has_layout) and (not has_layout or uses_layout)),
+        ).validate_duration(asset["duration"])
     return document.model_dump()
 
 
@@ -1548,8 +1577,13 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                 task = await service.task_repo.get_task_by_id(db, task_id)
                 if not task or (restyle and task["status"] != "completed"):
                     raise ValueError("Task no longer available")
+                await db.close()
+                style = payload.get("restyle") or {}
+                font = ((style.get("captions") or {}).get("font") or style.get("font_family")
+                        if restyle else payload["document"]["captions"]["font"])
+                await run_in_thread(ensure_render_font, font, task["user_id"])
                 if restyle:
-                    payload["document"] = restyled_document(session, payload, task, clip)
+                    payload["document"] = await run_in_thread(restyled_document, session, payload, task, clip)
                     payload["mediaVersion"] = session["asset"].get("mediaVersion")
                 if not editor_font_available(payload["document"]["captions"]["font"], task["user_id"]):
                     raise ValueError("Selected font is not available")

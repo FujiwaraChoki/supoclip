@@ -53,8 +53,11 @@ def _initial(task, settings, source, storage, directory, start, end):
         from ..media.spelling import correct_caption_words
         words, _ = correct_caption_words(words, preferences["corrections"], selection=(begin, finish))
         words = [{**word, "id": f"word-{i}"} for i, word in enumerate(words)]
+    position = preferences.get("position")
+    if position is None:
+        position = asset.get("captionY")
     style = initial_caption_style(
-        task, {"position_y": preferences.get("position"), "position_is_center": "position" in preferences},
+        task, {"position_y": position, "position_is_center": position is not None},
         settings["add_subtitles"], width, height,
     )
     fit = "contain" if output_format == "vertical_fit" else "cover"
@@ -147,6 +150,9 @@ async def render_moment(ctx, job_id: str):
                 if settings["add_subtitles"]:
                     settings["caption_preferences"] = await service.task_repo.render_caption_preferences(db, task_id)
                 source = await source_for(db, task, storage)
+            if settings["add_subtitles"]:
+                from .editor_service import ensure_render_font
+                await run_in_thread(ensure_render_font, task.get("font_family"), task["user_id"])
             document, asset, clip = await run_in_thread(
                 _initial, task, settings, source, storage, directory, spec["start"], spec["end"],
             )

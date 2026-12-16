@@ -465,6 +465,12 @@ describe("task page dynamic edits", () => {
 
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it("offers rebuild after a failed style change when no edits or reviews would be lost", async () => {
+    serveFx(task({ rebuild_protected: false }), [{ ...clip(1), editor_status: "restyle_failed" }, clip(2)]);
+    renderPage();
+    expect(await openRebuild()).toBeVisible();
+  });
+
   it("keeps selective caption changes available when a full rebuild would discard a selection", async () => {
     serveFx(task({ rebuild_protected: true }), [clip(1), clip(2)]);
     renderPage();

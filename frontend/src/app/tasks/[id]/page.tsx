@@ -519,7 +519,7 @@ function TaskResults({ params }: { params: { id: string } }) {
   );
   const review = useClipReview(taskId, sortedClips);
   const rebuildProtected = task?.rebuild_protected || task?.active_moment || review.saving ||
-    review.reviewed.some(clip => clip.editor_status || clip.review_status);
+    review.reviewed.some(clip => clip.review_status || (clip.editor_status && clip.editor_status !== "restyle_failed"));
   const focusIndex = review.clip ? review.index : null;
   const heroClip = SINGLE_OUTPUT.has(workflow) && clips.length === 1 ? clips[0] : null;
   const socialEnabled = Boolean(session?.user?.id) && task?.status === "completed";
@@ -1779,7 +1779,7 @@ function TaskResults({ params }: { params: { id: string } }) {
         </AlertDialogContent>
       </AlertDialog>
       {restyleOpen && task && !lockedPreview && !readOnly && (
-        <RestyleSheet task={task} clips={review.reviewed} close={() => setRestyleOpen(false)}
+        <RestyleSheet task={task} fxEnabled={fxEnabled} clips={review.reviewed} close={() => setRestyleOpen(false)}
           refresh={() => { void refreshTaskInBackground(); }} />
       )}
       {/* Delete generation confirmation */}

@@ -139,8 +139,10 @@ background export. The browser export has no loudness stage or 720p cap.
 
 ## Persistence and operation
 
-No additional service is required. Deploy the frontend, API, and worker together
-after applying the database migrations. Restart idle workers to register `prepare_editor`, `export_editor`, `render_moment`, and
+After the database migrations, update the video and cron workers before the
+API and frontend. The cron worker checks for lost background saves each minute.
+Restyle jobs share the account’s video render limit. Restart idle workers to
+register `restyle_editor`, `prepare_editor`, `export_editor`, `render_moment`, and
 `combine_editor` (and, for dynamic edits, `editor_fx_analysis` on the video
 worker and `edit_fx_plan_job` on the AI worker).
 

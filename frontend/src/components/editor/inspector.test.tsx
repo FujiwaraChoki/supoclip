@@ -9,6 +9,12 @@ import { editorRequest } from "./use-editor";
 
 let editStyles: EditStylesInfo | null = null;
 vi.mock("@/components/edit-intensity", () => ({ useEditStylesInfo: () => editStyles }));
+vi.mock("@/hooks/use-studio-settings", () => ({
+  useStudioSettings: () => ({ settings: { styles: [
+    { name: "Animated style", captions: { ...draft.captions, template: "slam", size: 52 }, placement: { y: .1 } },
+    { name: "Plain style", captions: { ...draft.captions, template: "neon", size: 52 } },
+  ] } }),
+}));
 vi.mock("./use-editor", () => ({ editorRequest: vi.fn() }));
 vi.mock("@/components/caption-style-tiles", () => ({
   CaptionStyleTiles: ({ options, onChange }: { options: { id: string }[]; onChange: (id: string) => void }) => (
@@ -90,6 +96,22 @@ it("resolves when an animated caption template is picked; classic picks are plai
   expect(request).toHaveBeenCalledTimes(1);
   const change = view.update.mock.calls[1][0] as (doc: EditDocument) => EditDocument;
   expect(change(draft).captions.template).toBe("neon");
+});
+
+it.each([
+  [true, "Animated style", "slam"],
+  [false, "Animated style", draft.captions.template],
+  [true, "Plain style", "neon"],
+] as const)("resolves saved styles with effects available=%s, %s", async (available, label, expected) => {
+  editStyles = available ? enabled : EDIT_STYLES_UNAVAILABLE;
+  request.mockImplementation(async (_url, _method, body) => ({ document: (body as { document: EditDocument }).document }));
+  const doc = label === "Plain style" ? { ...draft, fx: DEFAULT_DOC_FX } : draft;
+  const view = setup({ tab: "style", doc });
+  await act(async () => fireEvent.click(screen.getByText(label)));
+  expect(request).toHaveBeenCalledTimes(available ? 1 : 0);
+  const result = view.update.mock.results[0].value as EditDocument;
+  expect(result.captions.template).toBe(expected);
+  expect(result.captions.size).toBe(52);
 });
 
 it("virtualizes long transcripts with accurate ARIA set metadata and updates visible rows on scroll", () => {

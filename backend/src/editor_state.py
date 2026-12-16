@@ -653,8 +653,15 @@ class EditorStore:
         async with self._session() as db:
             failed = (await db.execute(text(f"""
                 UPDATE editor_jobs SET status = 'failed', progress = 0, error = :error, updated_at = NOW()
-                WHERE {' AND '.join(clauses)} RETURNING id
+                WHERE {' AND '.join(clauses)} RETURNING id, session_id, request ? 'restyle' AS restyle
             """), params)).first()
+            if failed and failed.restyle:
+                # A lost Restyle may still own an unopened clip's preparation.
+                await db.execute(text("""
+                    UPDATE editor_sessions SET asset = CAST(:asset AS jsonb), updated_at = NOW()
+                    WHERE id = :key AND asset->>'status' = 'preparing' AND asset->>'job' = :job
+                """), {"asset": json.dumps({"status": "failed", "error": error}),
+                       "key": failed.session_id, "job": render_job_id(job_id)})
             await db.commit()
         return failed is not None
 

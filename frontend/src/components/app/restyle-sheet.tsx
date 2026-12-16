@@ -15,8 +15,10 @@ import { formatSupportMessage, parseApiError } from "@/lib/api-error";
 import { draftCacheKey, readDraft } from "@/lib/editor/draft-cache";
 import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE } from "@/lib/font-options";
 import type { WallClip } from "./clip-wall";
+import { isFxTemplate } from "@/lib/fx/core/types";
 
 interface Props {
+  fxEnabled?: boolean;
   task: {
     id: string;
     font_family?: string | null;
@@ -36,7 +38,7 @@ function protectedClip(task: string, clip: WallClip) {
   return !!draft?.unsaved && draft.basis === clip.filename;
 }
 
-export function RestyleSheet({ task, clips, close, refresh }: Props) {
+export function RestyleSheet({ task, clips, close, refresh, fxEnabled = false }: Props) {
   const t = useTranslations("task");
   const { settings, failed, reload } = useStudioSettings();
   const [fonts, setFonts] = useState<FontOption[]>([]);
@@ -53,15 +55,17 @@ export function RestyleSheet({ task, clips, close, refresh }: Props) {
   const eligible = clips.filter(c => !protectedClip(task.id, c));
   const kept = eligible.filter(c => c.review_status === "kept");
   const selected = eligible.filter(c => selection.includes(c.id));
-  const style = settings?.styles.find(s => s.name === saved);
+  const allowFx = fxEnabled || isFxTemplate(task.caption_template);
+  const styles = settings?.styles.filter(item => allowFx || !isFxTemplate(item.captions.template)) ?? [];
+  const style = styles.find(s => s.name === saved);
   const activeTemplate = templates.find(s => s.id === (style?.captions.template ?? template));
   useEffect(() => {
     const controller = new AbortController();
     const options = { signal: controller.signal };
     void fetch("/api/fonts", options).then(r => r.ok && r.json()).then(data => setFonts(data?.fonts ?? [])).catch(() => {});
-    void fetch("/api/caption-templates?include=studio", options).then(r => r.ok && r.json()).then(data => setTemplates(data?.templates ?? [])).catch(() => {});
+    void fetch("/api/caption-templates?include=" + (allowFx ? "fx,studio" : "studio"), options).then(r => r.ok && r.json()).then(data => setTemplates(data?.templates ?? [])).catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [allowFx]);
 
   async function apply() {
     const ids = selected.filter(c => !protectedClip(task.id, c)).map(c => c.id);
@@ -129,10 +133,10 @@ export function RestyleSheet({ task, clips, close, refresh }: Props) {
               font={family} size={size} color={color} position={position} />
           </div>
           {failed && <Button size="sm" variant="outline" onClick={() => reload()}>{t("batch.retry")}</Button>}
-          {!!settings?.styles.length && (
+          {!!styles.length && (
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant={style ? "outline" : "default"} onClick={() => setSaved(null)}>{t("batch.custom")}</Button>
-              {settings.styles.map(item => (
+              {styles.map(item => (
                 <Button size="sm" key={item.name} className="max-w-full" variant={saved === item.name ? "default" : "outline"}
                   onClick={() => setSaved(item.name)}><span className="truncate">{item.name}</span></Button>
               ))}

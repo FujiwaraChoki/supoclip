@@ -368,3 +368,28 @@ def test_prepared_passages_exclude_crossfades(tmp_path):
     )
     spans = _prepared_spans(storage, "task", [row])
     assert [(item.start, item.end, item.offset) for item in spans] == [(2, 5.8, 0), (20.2, 24, 4)]
+
+
+async def test_split_moment_places_auto_captions_at_the_seam(moment_task, tmp_path, monkeypatch, client, auth_headers):
+    import shutil
+
+    create, _ = moment_task
+    task = await create()
+    make_video(tmp_path / "uploads/demo.mp4")
+    monkeypatch.setattr("src.services.task_service.TaskService._load_task_source_settings", AsyncMock(
+        return_value={"output_format": "vertical", "add_subtitles": True},
+    ))
+    monkeypatch.setattr("src.services.editor_service.editor_preserved_layout",
+                        lambda *args, **kwargs: {"kind": "stacked", "caption_y": .544})
+    def bake(clean, layout, destination):
+        shutil.copyfile(clean, destination)
+        return True
+    monkeypatch.setattr("src.services.editor_service.apply_editor_layout", bake)
+    path = f"/tasks/{task}/moments"
+    body = {"start": 2.5, "end": 3.75, "request_id": "split-demo"}
+    job = (await client.post(path, headers=auth_headers, json=body)).json()
+    await render_moment({}, job["id"])
+    done = (await client.get(path + "/" + job["id"], headers=auth_headers)).json()
+    assert done["status"] == "completed", done
+    state = (await client.get(f"/tasks/{task}/clips/{done['clip_id']}/editor", headers=auth_headers)).json()
+    assert state["draft"]["document"]["captions"]["y"] == pytest.approx(.544, abs=.001)

@@ -146,7 +146,9 @@ You can still recover the full picture and reframe it in Studio.
 In **More actions → Restyle**, select the clips you want to update. The sheet
 starts with eligible kept clips, or the only clip in a single-clip project.
 Choose a named style or customize the template, font, color, size and
-placement. Check the lettering sample, then apply the changes.
+placement. Auto keeps captions at the split on layouts with two speakers.
+Check the lettering sample, then apply the changes. Clips without retained
+footage are skipped. A failed style change alone leaves Rebuild all clips available.
 
 Clips with Studio edits, drafts or active saves are protected. Open them in
 Studio to change their style. Restyling uses available footage and updates

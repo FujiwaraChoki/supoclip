@@ -14,6 +14,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
+import type { SavedStyle } from "@/lib/studio-settings";
 import { SavedStyles } from "./saved-styles";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -289,15 +290,21 @@ const InspectorPanel = memo(function InspectorPanel({
   fxEditorRef.current = fxEditor;
   const docRef = useRef(doc);
   docRef.current = doc;
-  const changeTemplate = useCallback((template: string) => {
-    const change = (d: EditDocument): EditDocument => ({ ...d, captions: { ...d.captions, template } });
+  const changeTemplate = useCallback((requested: string, style?: Omit<SavedStyle, "name">) => {
     const currentDoc = docRef.current;
+    const canAnimate = editStyles?.enabled || isFxTemplate(currentDoc.captions.template);
+    const template = !canAnimate && isFxTemplate(requested) ? currentDoc.captions.template : requested;
+    const change = (d: EditDocument): EditDocument => ({
+      ...d,
+      captions: { ...(style?.captions ?? d.captions), template },
+      ...(style && { textTransforms: { ...d.textTransforms, captions: style.placement } }),
+    });
     // Animated templates draw their accents from the edit plan: resolve whenever one is involved,
     // preserving any pending needsPlan style instead of resetting it to storedStyle(doc).
     if (isFxTemplate(template) || isFxTemplate(currentDoc.captions.template) || currentDoc.fx)
       void fxEditorRef.current.apply(fxEditorRef.current.style, change, { keepChangeOnNeedsPlan: true });
     else update(change);
-  }, [update]);
+  }, [update, editStyles?.enabled]);
   const frame = segmentFraming(doc, doc.segments[index]);
   const adjust = (changes: Parameters<typeof setCrop>[2], group?: string) => {
     const horizontal = changes.x !== undefined ? true : changes.y !== undefined ? false : undefined;
@@ -395,7 +402,7 @@ const InspectorPanel = memo(function InspectorPanel({
                   />
                 }
               >
-                <SavedStyles doc={doc} update={update} />
+                <SavedStyles doc={doc} apply={style => changeTemplate(style.captions.template ?? "default", style)} />
                 <div className="flex items-center justify-between gap-3">
                   <Label className="text-sm font-normal">{t("captions.wordsPerCaption")}</Label>
                   <Select

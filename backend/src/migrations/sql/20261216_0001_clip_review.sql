@@ -1,3 +1,4 @@
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE generated_clips ADD COLUMN IF NOT EXISTS review_status VARCHAR(8)
     CHECK (review_status IN ('kept', 'skipped'));
 
@@ -11,3 +12,4 @@ CREATE TABLE IF NOT EXISTS clip_selections (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (task_id, digest)
 );
+SET LOCAL lock_timeout = DEFAULT;

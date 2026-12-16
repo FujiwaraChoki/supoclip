@@ -160,3 +160,17 @@ def test_local_storage_keeps_fonts_on_disk_only(tmp_path, monkeypatch):
     assert font_registry.publish_local_user_fonts() == 0
     assert font_registry.fetch_user_font("user-1-Brand", "user-1") == path
     assert font_registry.fetch_user_font("user-1-Missing", "user-1") is None
+
+
+def test_studio_recovers_the_owners_uploaded_font_before_style_selection(fonts):
+    from src.services.editor_service import ensure_render_font, initial_caption_style
+
+    _, api, worker, on = fonts
+    name = "usr-user-1-brand"
+    font_registry.publish_user_font(upload_font(api, "user-1", name + ".ttf", b"brand"), "user-1")
+    on(worker)
+    ensure_render_font(name, "user-1")
+    task = {"font_family": name, "user_id": "user-1"}
+    assert initial_caption_style(task, {}, True, 1080, 1920)["font"] == name
+    with pytest.raises(ValueError):
+        ensure_render_font(name, "another-user")

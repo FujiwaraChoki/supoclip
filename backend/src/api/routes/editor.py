@@ -70,13 +70,16 @@ async def restyle(task_id: str, body: RestyleRequest, request: Request, db: Asyn
     from ...caption_templates import get_template_names
 
     service = TaskService(db)
-    task = await _require_task_owner(request, service, db, task_id)
+    from ...edit_fx.contracts import is_fx_template, is_listed_fx_template
+    from ...services.moment_source import MissingFootage, source_for
+
+    actor, task = await _require_task_access(request, service, db, task_id)
     if task["status"] != "completed":
         raise HTTPException(409, "Wait for the generation to finish.")
     if len(set(body.clip_ids)) != len(body.clip_ids):
         raise HTTPException(400, "Select each clip once.")
     template = body.captions.template if body.captions else body.caption_template
-    if template not in get_template_names():
+    if template not in get_template_names() and not is_listed_fx_template(template):
         raise HTTPException(400, "Unknown caption template.")
     font = body.captions.font if body.captions else body.font_family
     if font:
@@ -88,14 +91,37 @@ async def restyle(task_id: str, body: RestyleRequest, request: Request, db: Asyn
 
     store = get_store()
     style = body.model_dump(exclude={"clip_ids"}, exclude_none=True)
+    retained = None
+    storage = MediaStorage()
+    availability = {}
+    fx_allowed = await _fx_flag(db, request, actor.user_id) if is_fx_template(template) else True
     queued, skipped = [], []
+    candidates = []
     for clip_id in body.clip_ids:
         clip = {**clips[clip_id], "task_id": task_id}
         if clip.get("editor_status") in {"edited", "draft", "failed", "saving"}:
             skipped.append(clip_id)
             continue
         session = await open_session(service.config.temp_dir, task_id, clip)
-        await session.state()  # Import legacy drafts and recover stale preparation.
+        state = await session.state()
+        current = (state.get("draft") or {}).get("document") or {}
+        existing = (current.get("captions") or {}).get("template") or task.get("caption_template")
+        if not fx_allowed and not is_fx_template(existing):
+            raise _dynamic_edits_not_available()
+        if state.get("status") != "ready":
+            try:
+                if retained is None:
+                    retained = await source_for(db, task, storage)
+                ranges = await run_in_thread(service._get_clip_source_ranges, clip)
+                if not await run_in_thread(retained.covers, storage, ranges, availability):
+                    skipped.append(clip_id)
+                    continue
+            except MissingFootage:
+                skipped.append(clip_id)
+                continue
+        candidates.append((clip_id, clip, session))
+
+    for clip_id, clip, session in candidates:
         await reap_jobs(session.key)
         job_id = new_job_id()
         if not await store.request_restyle(session.key, clip, job_id, style):
@@ -103,13 +129,12 @@ async def restyle(task_id: str, body: RestyleRequest, request: Request, db: Asyn
             continue
         try:
             await JobQueue.enqueue_job(
-                "export_editor", task_id, clip_id, clip["filename"], job_id,
-                save_video=True, _job_id=render_job_id(job_id),
+                "restyle_editor", task_id, clip_id, clip["filename"], job_id,
+                user_id=task["user_id"], team_id=task.get("team_id"), _job_id=render_job_id(job_id),
             )
             queued.append(clip_id)
         except Exception:
             await store.fail_job(job_id, "The rendering worker is unavailable.", expected="queued")
-            await store.fail_prepare(session.key, task_id, clip_id, clip["filename"], "The rendering worker is unavailable.")
             skipped.append(clip_id)
     return {"queued": queued, "skipped": skipped}
 

@@ -10,9 +10,9 @@ import { useStudioSettings } from "@/hooks/use-studio-settings";
 import { textTransform, type EditDocument } from "@/lib/editor/document";
 import { LIBRARY_LIMIT, parseCaptionStyle, type SavedStyle } from "@/lib/studio-settings";
 
-export function SavedStyles({ doc, update }: {
+export function SavedStyles({ doc, apply }: {
   doc: EditDocument;
-  update: (change: (doc: EditDocument) => EditDocument) => void;
+  apply: (style: Omit<SavedStyle, "name">) => void;
 }) {
   const t = useTranslations("editor");
   const library = useTranslations("home.studio");
@@ -29,9 +29,6 @@ export function SavedStyles({ doc, update }: {
   const styles = settings?.styles ?? [];
   const label = name.trim();
   const existing = styles.find(e => e.name.normalize().toLowerCase() === label.normalize().toLowerCase());
-  function apply({ captions, placement }: Omit<SavedStyle, "name">) {
-    update(d => ({ ...d, captions, textTransforms: { ...d.textTransforms, captions: placement } }));
-  }
   async function store() {
     const entry = { name: label, captions: doc.captions, placement: textTransform(doc, "captions") };
     if (await save({ styles: existing ? styles.map(s => s === existing ? entry : s) : [...styles, entry] })) {

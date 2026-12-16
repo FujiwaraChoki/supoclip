@@ -174,6 +174,27 @@ class Source:
             cursor = stop
         return slices
 
+    def covers(self, storage: MediaStorage, ranges: list, availability: dict[str, bool]) -> bool:
+        """Check retained coverage without transferring media to the API machine."""
+        first, last = self.limits
+        for start, end in ranges:
+            if not first <= start < end <= last:
+                return False
+            cursor = start
+            for piece in sorted(self.pieces, key=lambda p: p.start):
+                if piece.start > cursor or cursor >= end:
+                    break
+                if piece.end <= cursor:
+                    continue
+                ref = piece.reference
+                if ref not in availability:
+                    availability[ref] = storage.exists(ref) if is_s3(ref) else Path(ref).is_file()
+                if availability[ref]:
+                    cursor = piece.end
+            if cursor < end:
+                return False
+        return bool(ranges)
+
     def retained_timeline(self, storage: MediaStorage, ranges: list, target: Path):
         """Prepare a private timeline from retained source sections only.
 

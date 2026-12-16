@@ -84,7 +84,13 @@ REBUILD_PROTECTED_SQL = """(
         SELECT 1 FROM generated_clips c
         WHERE c.task_id = t.id AND (
             c.review_status IS NOT NULL
-            OR EXISTS (SELECT 1 FROM editor_sessions s WHERE s.clip_id = c.id AND s.task_id = t.id)
+            OR EXISTS (
+                SELECT 1 FROM editor_sessions s WHERE s.clip_id = c.id AND s.task_id = t.id
+                AND (s.draft_backup IS NOT NULL OR (s.asset->>'appliedRevision')::int > 0
+                     OR s.draft IS DISTINCT FROM s.original OR s.asset->>'status' = 'preparing'
+                     OR EXISTS (SELECT 1 FROM editor_jobs j WHERE j.session_id = s.id
+                                AND j.status IN ('queued', 'rendering')))
+            )
         )
     ) OR EXISTS (SELECT 1 FROM clip_selections WHERE task_id = t.id)
     OR EXISTS (SELECT 1 FROM editor_jobs WHERE moment_task_id = t.id AND status IN ('queued', 'rendering'))
@@ -98,7 +104,7 @@ _EDITOR_STATUS = """(
         WHEN s.draft_revision > COALESCE((s.asset->>'appliedRevision')::integer, 0)
             AND ((s.asset->>'appliedRevision')::int > 0 OR s.draft IS DISTINCT FROM s.original)
             AND (s.asset->>'draftHash' = s.asset->>'appliedHash') IS NOT TRUE
-            THEN CASE WHEN latest.status = 'failed' THEN 'failed' ELSE 'draft' END
+            THEN CASE WHEN latest.status = 'failed' AND NOT latest.restyle THEN 'failed' ELSE 'draft' END
         WHEN latest.restyle AND latest.status = 'failed' THEN 'restyle_failed'
         WHEN s.asset->>'restyled' = 'true' THEN 'restyled'
         WHEN (s.asset->>'appliedRevision')::integer > 0 THEN 'edited'
