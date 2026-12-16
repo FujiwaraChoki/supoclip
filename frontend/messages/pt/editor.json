@@ -139,7 +139,7 @@
   },
   "motion": {
     "title": "Gráficos animados",
-    "description": "Anime números, listas e frases importantes no ritmo da fala. Selecione um gráfico para ver a prévia e ajustar os tempos no clipe original.",
+    "description": "Selecione um gráfico para ver a prévia e ajustar os tempos na edição. Gráficos fora do corte usam os tempos do clipe original.",
     "noWords": "Adicione palavras à transcrição para gerar gráficos animados.",
     "generate": "Gerar automaticamente",
     "regenerate": "Gerar tudo de novo",

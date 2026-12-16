@@ -7,11 +7,12 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { clamp, locate, timecode, type EditDocument, type MotionGraphic } from "@/lib/editor/document";
+import { clamp, locate, mappedWords, sourceAtTrackTime, timecode, type EditDocument, type MotionGraphic } from "@/lib/editor/document";
 import { mappedMotionGraphics } from "@/lib/editor/motion-graphics";
 import { cn } from "@/lib/utils";
 import { Field, Section } from "./studio-ui";
 import { editorRequest } from "./use-editor";
+import { TimeInput } from "./time-input";
 
 interface Props {
   doc: EditDocument;
@@ -39,8 +40,8 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
   const [message, setMessage] = useState("");
   const request = useRef<AbortController | null>(null);
   const graphics = [...(doc.motionGraphics ?? [])].sort((a, b) => a.start - b.start);
-  const visible = new Set(mappedMotionGraphics(doc).map(g => g.id));
-  const hasWords = doc.words.some(word => word.text.trim());
+  const visible = mappedMotionGraphics(doc);
+  const hasWords = mappedWords(doc).length > 0;
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -120,6 +121,7 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
         <ul className="space-y-1.5" aria-label={t("title")}>
           {graphics.map((graphic, index) => {
             const { id, start, end, kind, text } = graphic;
+            const piece = visible.find(item => item.id === id);
             const Icon = icons[kind];
             const open = selected === id;
             return (
@@ -137,7 +139,7 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">{kind === "zoom" ? t("zoom") : text}</span>
                       <span className="block text-[11px] text-muted-foreground tabular-nums">
-                        {visible.has(id) ? `${timecode(start)} – ${timecode(end)}` : t("trimmed")}
+                        {piece ? `${timecode(piece.start)} – ${timecode(piece.end)}` : t("trimmed")}
                       </span>
                     </span>
                     <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-180")} />
@@ -162,12 +164,18 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
                     <div className="grid grid-cols-2 gap-2">
                       {(["start", "end"] as const).map(edge => (
                         <Field key={edge} label={t(edge)} htmlFor={`motion-${edge}`}>
-                          <GraphicTime
+                          <TimeInput
+                            type="number"
+                            step="0.01"
+                            min={0}
+                            className="h-8 tabular-nums"
                             id={`motion-${edge}`}
-                            value={graphic[edge]}
-                            min={edge === "start" ? graphics[index - 1]?.end ?? 0 : start + MIN_DURATION}
-                            max={edge === "start" ? end - MIN_DURATION : graphics[index + 1]?.start ?? duration}
-                            commit={value => {
+                            seconds={piece?.[edge] ?? graphic[edge]}
+                            commit={seconds => {
+                              const source = piece ? sourceAtTrackTime(doc, seconds, edge).source : seconds;
+                              const minimum = edge === "start" ? graphics[index - 1]?.end ?? 0 : start + MIN_DURATION;
+                              const maximum = edge === "start" ? end - MIN_DURATION : graphics[index + 1]?.start ?? duration;
+                              const value = clamp(source, minimum, maximum);
                               change(id, { [edge]: value });
                               select({ ...graphic, [edge]: value });
                             }}
@@ -202,32 +210,6 @@ function GraphicText({ value, change }: { value: string; change: (text: string) 
       }}
       onBlur={() => setBlank(false)}
       onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
-    />
-  );
-}
-
-function GraphicTime({ id, value, min, max, commit }: {
-  id: string; value: number; min: number; max: number; commit: (value: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <Input
-      id={id}
-      type="number"
-      className="h-8 tabular-nums"
-      min={min}
-      max={max}
-      step="0.01"
-      value={draft ?? Number(value.toFixed(2))}
-      onChange={event => setDraft(event.target.value)}
-      onBlur={() => {
-        if (draft && Number.isFinite(Number(draft))) commit(clamp(Number(draft), min, max));
-        setDraft(null);
-      }}
-      onKeyDown={event => {
-        if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") setDraft(null);
-      }}
     />
   );
 }

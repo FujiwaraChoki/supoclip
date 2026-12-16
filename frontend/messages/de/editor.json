@@ -139,7 +139,7 @@
   },
   "motion": {
     "title": "Animierte Grafiken",
-    "description": "Animiert Zahlen, Listen und Schlüsselbegriffe passend zum Gesagten. Wähle eine Grafik aus, um sie anzusehen und ihre Zeiten im Quellclip anzupassen.",
+    "description": "Wähle eine Grafik aus, um sie in der Vorschau zu sehen und ihre Zeiten im Schnitt anzupassen. Außerhalb des Schnitts gelten die Zeiten des Originalclips.",
     "noWords": "Füge Wörter zum Transkript hinzu, um Grafiken zu erzeugen.",
     "generate": "Automatisch erstellen",
     "regenerate": "Alle neu erstellen",

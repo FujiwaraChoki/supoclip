@@ -139,7 +139,7 @@
   },
   "motion": {
     "title": "Grafik animasi",
-    "description": "Animasikan angka, daftar, dan frasa penting sesuai transkrip. Pilih grafik untuk melihat pratinjau dan mengatur waktunya di klip sumber.",
+    "description": "Pilih grafik untuk melihat pratinjau dan mengatur waktunya di video hasil edit. Grafik di luar potongan memakai waktu klip asli.",
     "noWords": "Tambahkan kata ke transkrip untuk membuat grafik animasi.",
     "generate": "Buat otomatis",
     "regenerate": "Buat ulang semua",

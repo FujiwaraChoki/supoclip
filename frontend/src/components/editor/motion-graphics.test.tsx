@@ -112,3 +112,33 @@ it("explains why silent footage cannot generate graphics", () => {
   expect(screen.getByRole("button", { name: "Auto-generate" })).toBeDisabled();
   expect(screen.getByText(/Add words/)).toBeVisible();
 });
+
+it("shows playback time and applies timing changes to the source after trimming the opening", () => {
+  const view = setup({ ...draft, motionGraphics: graphics, segments: [{ id: "kept", start: 1, end: 3 }] });
+  fireEvent.click(screen.getByRole("button", { name: /Punch-in zoom/ }));
+  const start = screen.getByLabelText("Start (s)");
+  expect(start).toHaveValue(1);
+  expect(screen.getByLabelText("End (s)")).toHaveValue(1.5);
+  fireEvent.change(start, { target: { value: "1.14" } });
+  fireEvent.blur(start);
+  expect(view.current().motionGraphics![1].start).toBeCloseTo(2.14);
+});
+
+it("disables automatic graphics when the cut removes every spoken word", () => {
+  setup({ ...draft, segments: [{ id: "tail", start: 2.6, end: 3 }] });
+  expect(screen.getByRole("button", { name: "Auto-generate" })).toBeDisabled();
+});
+
+it("ends at the outgoing shot when a time lands exactly on a cut", () => {
+  const view = setup({
+    ...draft,
+    motionGraphics: [graphics[0]],
+    segments: [{ id: "intro", start: 0, end: 1 }, { id: "tail", start: 2, end: 3 }],
+  });
+  fireEvent.click(screen.getByRole("button", { name: /3,000/ }));
+  const end = screen.getByLabelText("End (s)");
+  expect(end).toHaveValue(1);
+  fireEvent.change(end, { target: { value: "1.00" } });
+  fireEvent.blur(end);
+  expect(view.current().motionGraphics![0].end).toBeCloseTo(1);
+});

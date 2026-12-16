@@ -139,7 +139,7 @@
   },
   "motion": {
     "title": "Gráficos animados",
-    "description": "Anima cifras, listas y frases clave al ritmo de la transcripción. Elige un gráfico para previsualizarlo y ajustar los tiempos en el clip original.",
+    "description": "Selecciona un gráfico para verlo y ajustar sus tiempos en la edición. Los que quedan fuera del corte usan los tiempos del clip original.",
     "noWords": "Añade palabras a la transcripción para generar gráficos animados.",
     "generate": "Generar automáticamente",
     "regenerate": "Regenerar todo",

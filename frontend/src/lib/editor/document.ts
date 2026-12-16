@@ -706,7 +706,7 @@ export function placeBroll(
 }
 
 /** Map a track edge back to source time; a right edge belongs to the preceding segment. */
-function sourceAtTrackTime(doc: EditDocument, time: number, edge: "start" | "end") {
+export function sourceAtTrackTime(doc: EditDocument, time: number, edge: "start" | "end") {
   const items = sequence(doc);
   if (!items.length) return { source: 0, segment: { id: "", start: 0, end: 0 } };
   const safeTime = Number.isFinite(time) ? time : 0;
