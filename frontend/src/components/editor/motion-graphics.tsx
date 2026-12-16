@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { clamp, locate, mappedWords, sourceAtTrackTime, timecode, type EditDocument, type MotionGraphic } from "@/lib/editor/document";
+import { clamp, locate, mappedWords, sequence, sourceAtTrackTime, timecode, type EditDocument, type MotionGraphic } from "@/lib/editor/document";
 import { mappedMotionGraphics } from "@/lib/editor/motion-graphics";
 import { cn } from "@/lib/utils";
 import { Field, Section } from "./studio-ui";
@@ -26,6 +26,29 @@ interface Props {
 
 const icons = { counter: Hash, trend: TrendingUp, list: ListOrdered, callout: MessageSquareText, zoom: ZoomIn };
 const MIN_DURATION = 0.2;
+const EPSILON = 1e-6;
+
+// Keep an edit inside the current run of forward-moving footage. Crossing
+// a backwards cut would change which occurrence the user is editing.
+function sourceEdge(doc: EditDocument, bounds: { start: number; end: number }, edge: "start" | "end", seconds: number) {
+  const shots = sequence(doc);
+  let left = 0, right = shots.at(-1)?.end ?? 0;
+  for (const [i, shot] of shots.entries()) {
+    if (i && shot.segment.start < shots[i - 1].segment.end - EPSILON) {
+      if (shot.start <= bounds.start + EPSILON) left = shot.start;
+      if (shot.start >= bounds.end - EPSILON) {
+        right = shot.start;
+        break;
+      }
+    }
+  }
+  const target = edge === "start"
+    ? clamp(seconds, left, bounds.end - MIN_DURATION)
+    : clamp(seconds, bounds.start + MIN_DURATION, right);
+  // Snap decimal input to the exact cut before choosing the edge's shot.
+  const cut = shots.find(shot => Math.abs(shot.start - target) < EPSILON);
+  return sourceAtTrackTime(doc, cut?.start ?? target, edge).source;
+}
 
 // Jump past the entrance animation. A trim may leave only part of the graphic visible.
 function previewTime(doc: EditDocument, graphic: MotionGraphic) {
@@ -39,8 +62,8 @@ function playbackBounds(doc: EditDocument, pieces: MotionGraphic[]) {
   if (!pieces.length) return null;
   for (let i = 1; i < pieces.length; i++) {
     const before = pieces[i - 1].end, after = pieces[i].start;
-    if (after - before > 1e-6 ||
-        sourceAtTrackTime(doc, after, "start").source < sourceAtTrackTime(doc, before, "end").source) return null;
+    if (after - before > EPSILON ||
+        sourceAtTrackTime(doc, after + EPSILON, "start").source < sourceAtTrackTime(doc, before - EPSILON, "end").source) return null;
   }
   return { start: pieces[0].start, end: pieces[pieces.length - 1].end };
 }
@@ -118,7 +141,7 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
   return (
     <Section
       title={t("title")}
-      description={hasWords ? t("description") : t("noWords")}
+      description={hasWords ? t("description") : [doc.words.length ? t("cutWords") : t("noWords"), graphics.length ? t("description") : ""].join(" ").trim()}
       className="space-y-3 border-b pb-5"
     >
       <div className="flex flex-wrap gap-2">
@@ -190,7 +213,7 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
                             id={`motion-${edge}`}
                             seconds={bounds?.[edge] ?? graphic[edge]}
                             commit={seconds => {
-                              const source = bounds ? sourceAtTrackTime(doc, seconds, edge).source : seconds;
+                              const source = bounds ? sourceEdge(doc, bounds, edge, seconds) : seconds;
                               const minimum = edge === "start" ? graphics[index - 1]?.end ?? 0 : start + MIN_DURATION;
                               const maximum = edge === "start" ? end - MIN_DURATION : graphics[index + 1]?.start ?? duration;
                               const value = clamp(source, minimum, maximum);

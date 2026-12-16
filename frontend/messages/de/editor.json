@@ -140,6 +140,7 @@
   "motion": {
     "title": "Animierte Grafiken",
     "description": "Wähle eine Grafik aus, um sie in der Vorschau zu sehen und ihre Zeiten im Schnitt anzupassen. Außerhalb des Schnitts gelten die Zeiten des Originalclips.",
+    "cutWords": "Stelle einen Abschnitt mit Sprache wieder her, um Grafiken zu erzeugen.",
     "noWords": "Füge Wörter zum Transkript hinzu, um Grafiken zu erzeugen.",
     "generate": "Automatisch erstellen",
     "regenerate": "Alle neu erstellen",

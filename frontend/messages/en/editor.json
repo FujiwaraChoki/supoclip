@@ -140,6 +140,7 @@
   "motion": {
     "title": "Motion graphics",
     "description": "Select a graphic to preview it and adjust its timing in the edit. Graphics outside the cut use the original clip’s times.",
+    "cutWords": "Restore a section with speech to generate graphics.",
     "noWords": "Add words to the transcript to generate motion graphics.",
     "generate": "Auto-generate",
     "regenerate": "Regenerate all",

@@ -51,7 +51,10 @@ You can use graphics with captions on or off.
 To edit just one clip, open **Effects → Motion graphics** in Studio. Choose
 **Auto-generate** to find moments in the words you kept. Select a graphic
 to jump to its preview, change its label or adjust its start and end in
-seconds on the source timeline. **Regenerate all** replaces the set only
+seconds on the edit timeline, before speed changes and freezes. Edits stop at
+cuts that jump backward in the recording. Graphics outside the cut or shared
+by repeated shots use the original recording times.
+**Regenerate all** replaces the set only
 when it finds a new suggestion. You can remove individual graphics or the
 whole set, and undo any of these edits.
 

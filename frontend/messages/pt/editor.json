@@ -140,6 +140,7 @@
   "motion": {
     "title": "Gráficos animados",
     "description": "Selecione um gráfico para ver a prévia e ajustar os tempos na edição. Gráficos fora do corte usam os tempos do clipe original.",
+    "cutWords": "Restaure um trecho com fala para gerar gráficos.",
     "noWords": "Adicione palavras à transcrição para gerar gráficos animados.",
     "generate": "Gerar automaticamente",
     "regenerate": "Gerar tudo de novo",

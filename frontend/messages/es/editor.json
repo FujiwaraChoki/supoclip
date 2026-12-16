@@ -140,6 +140,7 @@
   "motion": {
     "title": "Gráficos animados",
     "description": "Selecciona un gráfico para verlo y ajustar sus tiempos en la edición. Los que quedan fuera del corte usan los tiempos del clip original.",
+    "cutWords": "Recupera un fragmento con voz para generar gráficos.",
     "noWords": "Añade palabras a la transcripción para generar gráficos animados.",
     "generate": "Generar automáticamente",
     "regenerate": "Regenerar todo",
