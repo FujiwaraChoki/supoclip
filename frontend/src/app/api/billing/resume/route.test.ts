@@ -1,3 +1,4 @@
+import Stripe from "stripe";
 import { POST } from "./route";
 import { auth } from "@/lib/auth";
 import { getPrismaClient } from "@/server/prisma";
@@ -138,6 +139,36 @@ describe("/api/billing/resume", () => {
     expect((await POST()).status).toBe(200);
     expect(release).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it("answers 409 JSON when Stripe refuses the change", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockUser({ stripe_subscription_id: "sub_123", subscription_provider: "stripe" });
+    vi.mocked(getServerStripeClient).mockReturnValue({
+      subscriptions: {
+        retrieve: vi.fn().mockResolvedValue({
+          id: "sub_123",
+          status: "active",
+          cancel_at_period_end: true,
+          schedule: null,
+        }),
+        update: vi.fn().mockRejectedValue(
+          new Stripe.errors.StripeInvalidRequestError({
+            type: "invalid_request_error",
+            message: "The subscription is managed by the subscription schedule",
+          }),
+        ),
+      },
+    } as never);
+
+    const response = await POST();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: "subscription_change_rejected",
+      error: "Unable to restart subscription",
+    });
+    expect(syncSubscriptionUpdate).not.toHaveBeenCalled();
   });
 
   it("refuses subscriptions that have already ended", async () => {

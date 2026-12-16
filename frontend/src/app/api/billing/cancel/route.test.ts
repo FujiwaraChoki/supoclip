@@ -1,3 +1,4 @@
+import Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 import { auth } from "@/lib/auth";
@@ -132,8 +133,9 @@ describe("authenticated cancellation", () => {
   });
   it.each([
     ["released", 200],
-    ["active", 500],
+    ["active", 409],
   ] as const)("handles a release failure when the schedule is %s", async (status, code) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(billingAccountRoute).mockImplementation(
       async (_id, _action, callback) => callback(),
     );
@@ -155,7 +157,11 @@ describe("authenticated cancellation", () => {
         update,
       },
       subscriptionSchedules: {
-        release: vi.fn(async () => { throw new Error("schedule is not active"); }),
+        release: vi.fn(async () => {
+          throw new Stripe.errors.StripeInvalidRequestError({
+            type: "invalid_request_error", message: "schedule is not active",
+          });
+        }),
         retrieve: vi.fn(async () => ({ id: "sched_managed", status })),
       },
     } as never);
@@ -163,8 +169,57 @@ describe("authenticated cancellation", () => {
       expect((await POST(request())).status).toBe(200);
       expect(update).toHaveBeenCalled();
     } else {
-      await expect(POST(request())).rejects.toThrow("schedule is not active");
+      const response = await POST(request());
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "subscription_change_rejected" });
       expect(update).not.toHaveBeenCalled();
     }
+  });
+  it.each([
+    [
+      "Stripe refuses the change",
+      () => new Stripe.errors.StripeInvalidRequestError({
+        type: "invalid_request_error",
+        message: "The subscription is managed by the subscription schedule",
+      }),
+      409, "subscription_change_rejected",
+    ],
+    [
+      "Stripe is unreachable",
+      () => new Stripe.errors.StripeConnectionError({ type: "api_error", message: "socket hang up" }),
+      502, "billing_unavailable",
+    ],
+    ["the local sync fails", () => new Error("database unavailable"), 503, "billing_retry"],
+  ] as const)("answers with JSON instead of a 500 when %s", async (_case, makeError, status, code) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(billingAccountRoute).mockImplementation(
+      async (_id, _action, callback) => callback(),
+    );
+    vi.mocked(getPrismaClient).mockReturnValue({
+      user: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          subscription_provider: "stripe", stripe_customer_id: "owner",
+          stripe_subscription_id: "sub_owned",
+        })),
+      },
+    } as never);
+    const error = makeError();
+    const fromStripe = error instanceof Stripe.errors.StripeError;
+    vi.mocked(getServerStripeClient).mockReturnValue({
+      subscriptions: {
+        retrieve: vi.fn(async () => ({
+          id: "sub_owned", status: "active", customer: "owner",
+          cancel_at_period_end: false, cancel_at: null, schedule: null,
+        })),
+        update: vi.fn(async () => {
+          if (fromStripe) throw error;
+          return { id: "sub_owned", status: "active", cancel_at_period_end: true };
+        }),
+      },
+    } as never);
+    if (!fromStripe) vi.mocked(syncSubscriptionUpdate).mockRejectedValue(error);
+    const response = await POST(request());
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ code, error: expect.any(String) });
   });
 });
