@@ -280,6 +280,8 @@ test("cancellation works with only a keyboard on a phone", async ({ page }, test
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "Continue", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
+  // The new step focuses its heading on the next animation frame.
+  await expect(dialog.getByRole("heading", { name: "Confirm cancellation" })).toBeFocused();
   const confirm = dialog.getByRole("button", { name: "Cancel subscription" });
   await confirm.focus();
   await page.keyboard.press("Enter");
