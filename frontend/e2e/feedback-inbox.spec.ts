@@ -98,9 +98,9 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await signIn(page);
 
   await page.goto("/admin");
-  await expect(page.getByRole("link", { name: "Feedback inbox" })).toHaveAttribute("href", "/admin/feedback");
-  // Load the inbox directly: a client-side jump can sit on /admin while the dev server compiles it.
-  await page.goto("/admin/feedback", firstVisit);
+  const inbox = page.getByRole("link", { name: "Feedback inbox" });
+  await expect(inbox).toHaveAttribute("href", "/admin/feedback");
+  await inbox.click();
   await expect(page.getByRole("heading", { name: "Feedback inbox" })).toBeVisible(firstVisit);
   await expect(page.getByText(/Captions drift/)).toBeVisible();
   await page.screenshot({ path: `${shots}/inbox.png`, fullPage: true });
