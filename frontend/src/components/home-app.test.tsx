@@ -980,6 +980,26 @@ describe("dynamic edits", () => {
     await waitFor(() => expect(templateRequests).toContain("/api/caption-templates?include=fx"));
   }
 
+  it("restores a preset's effects and clears them when switching to a plain preset", async () => {
+    const base = { fontFamily: null, fontSize: null, fontColor: null, clipLength: "short" };
+    savedStudioSettings = {
+      revision: 1, defaultPreset: null,
+      presets: [
+        { ...base, name: "Punchy", settings: { editStyle: { intensity: "bold", music: false } } },
+        { ...base, name: "Plain", settings: {} },
+      ],
+    };
+    await renderWithEdits();
+    openSection(/Presets/);
+    fireEvent.click(await screen.findByRole("button", { name: "Use Punchy" }));
+    expect(settingsChip()).toHaveAccessibleName(/Bold/);
+    fireEvent.click(screen.getByRole("button", { name: "Use Plain" }));
+    expect(settingsChip()).not.toHaveAccessibleName(/Bold/);
+    fireEvent.click(screen.getByRole("button", { name: "Use Punchy" }));
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    expect((await submit("Generate clips")).edit_style).toEqual({ intensity: "bold", music: false });
+  });
+
   it("adds exactly edit_style for a bold request", async () => {
     await renderWithEdits();
     openSection(/Edits/);

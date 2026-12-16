@@ -695,6 +695,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     setRemoveFillerWords(settings.removeFillerWords ?? true);
     setFilteredWords(settings.filteredWords ?? "");
     setAdvancedByWorkflow(settings.advanced ?? {});
+    setEditStyle({ ...DEFAULT_EDIT_STYLE, ...settings.editStyle });
   }
 
   /** The workflow a request reads like, when it differs from what is picked and the user may choose it. */
