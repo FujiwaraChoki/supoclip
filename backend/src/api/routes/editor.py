@@ -826,10 +826,12 @@ async def export_status(
     job = await _job(session, job_id)
     if job["status"] == "completed" and "saveRevision" in job:
         # The draft may have changed and been undone while this render ran.
-        state = await session.state()
-        if (state.get("appliedRevision") == job["saveRevision"] and state.get("appliedHash")
-                and state["appliedHash"] == state.get("draftHash") and state.get("draft")):
-            job["matchingDraftRevision"] = state["draft"]["revision"]
+        # Read after the job status so we also see a publication that committed mid-request.
+        row = await get_store().load(session.key)
+        asset = row["asset"] if row else {}
+        if (asset.get("appliedRevision") == job["saveRevision"] and asset.get("appliedHash")
+                and asset["appliedHash"] == asset.get("draftHash") and row["draft"]):
+            job["matchingDraftRevision"] = row["draft"]["revision"]
     return job
 
 
