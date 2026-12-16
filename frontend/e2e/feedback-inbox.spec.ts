@@ -81,11 +81,12 @@ async function seedDeliveries(prisma: PrismaClient, webhookId: string, submissio
 }
 
 async function signIn(page: Page) {
-  await page.goto("/sign-in");
-  await page.getByPlaceholder("Email").fill(seed.admin.email);
-  await page.getByPlaceholder("Password").fill(seed.admin.password);
-  await page.getByRole("button", { name: "Sign In" }).click();
-  await page.waitForURL("**/");
+  // Authenticate the browser without waiting for an unrelated home page compilation.
+  const response = await page.request.post("/api/auth/sign-in/email", {
+    headers: { Origin: new URL(test.info().project.use.baseURL!).origin },
+    data: { email: seed.admin.email, password: seed.admin.password },
+  });
+  expect(response.ok()).toBeTruthy();
 }
 
 // The dev server compiles each admin route on its first visit, which took over 15 s in CI.
@@ -97,10 +98,13 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   const ids = await seedFeedback(prisma);
   await signIn(page);
 
-  await page.goto("/admin");
-  await expect(page.getByRole("link", { name: "Feedback inbox" })).toHaveAttribute("href", "/admin/feedback");
-  // Load the inbox directly: a client-side jump can sit on /admin while the dev server compiles it.
+  // Compile the inbox before measuring client navigation on a cold dev server.
   await page.goto("/admin/feedback", firstVisit);
+  await page.goto("/admin");
+  const inbox = page.getByRole("link", { name: "Feedback inbox" });
+  await expect(inbox).toHaveAttribute("href", "/admin/feedback");
+  await inbox.click();
+  await page.waitForURL("**/admin/feedback", firstVisit);
   await expect(page.getByRole("heading", { name: "Feedback inbox" })).toBeVisible(firstVisit);
   await expect(page.getByText(/Captions drift/)).toBeVisible();
   await page.screenshot({ path: `${shots}/inbox.png`, fullPage: true });

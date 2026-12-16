@@ -10,6 +10,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **Improved:** Single-clip results put Edit and Download next to the title. Previews show the full frame, including square and landscape edits. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))
 - **New:** Cut out a spoken phrase by selecting its words, extend either end when nearby footage is available and drag the picture to reframe individual shots. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))
 - **Fixed:** Combining clips keeps each shot’s framing. Rebuilding an editing copy keeps Save available when the published video differs. Captions and B-roll follow the edited timeline. The preview uses the same font measurements as the saved MP4. Faster playback can shorten the video without causing a false save error. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))
+- **Fixed:** Opening Feedback inbox from the admin dashboard shows a loading screen while messages arrive. ([#703](https://github.com/FujiwaraChoki/supoclip/pull/703))
 
 ## 2026-12-15
 
