@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-16
 
-- **Fixed:** HDR videos (such as recent phone footage) render again in split-screen and stacked layouts. The video is converted to standard colour before the layout is composed, and split-screen and speaker-tracking clips from HDR sources now get the same colour conversion as every other layout. ([#PR](https://github.com/FujiwaraChoki/supoclip/pull/PR))
+- **Fixed:** HDR videos (such as recent phone footage) render again in split-screen and stacked layouts. The video is converted to standard colour before the layout is composed, and split-screen and speaker-tracking clips from HDR sources now get the same colour conversion as every other layout. ([#699](https://github.com/FujiwaraChoki/supoclip/pull/699))
 
 ## 2026-12-15
 
