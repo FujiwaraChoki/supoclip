@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-16
+
+- **Fixed:** Some subscribers could not cancel or restart their subscription and saw an error instead. Cancelling and restarting now work for every subscription. ([#700](https://github.com/FujiwaraChoki/supoclip/pull/700))
+
 ## 2026-12-15
 
 - **Improved:** Clip Studio and the project library feel dramatically snappier during editing and browsing: long transcripts virtualize off-screen word rows, the timeline draws audio waveforms as compact SVG paths and isolates playhead movement from static tracks, paused previews stop spinning idle 60 fps canvas loops and skip redundant video redraws on caption/text edits, rapid slider drags and typing coalesce local draft caching, and large project libraries use O(1) selection lookups with progressive viewport rendering. ([#698](https://github.com/FujiwaraChoki/supoclip/pull/698))
