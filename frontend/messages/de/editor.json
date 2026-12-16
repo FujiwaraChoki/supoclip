@@ -146,6 +146,7 @@
     "generating": "Wird erstellt…",
     "clear": "Alle entfernen",
     "remove": "Grafik {n} entfernen",
+    "sharedTiming": "Diese Grafik erscheint in mehreren Szenen. Ändere die Zeiten im Original, um alle gleichzeitig anzupassen.",
     "trimmed": "Außerhalb des Schnitts",
     "empty": "Keine passenden Stellen im Transkript gefunden.",
     "changed": "Der Entwurf hat sich geändert. Erstelle die Grafiken noch einmal mit den neuesten Änderungen.",

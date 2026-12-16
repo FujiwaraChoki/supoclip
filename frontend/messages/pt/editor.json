@@ -146,6 +146,7 @@
     "generating": "Gerando…",
     "clear": "Remover tudo",
     "remove": "Remover gráfico {n}",
+    "sharedTiming": "Este gráfico aparece em várias cenas. Altere os tempos originais para atualizar todas de uma vez.",
     "trimmed": "Fora do corte atual",
     "empty": "Nenhum momento adequado encontrado na transcrição.",
     "changed": "O rascunho mudou. Gere os gráficos novamente para incluir as alterações.",

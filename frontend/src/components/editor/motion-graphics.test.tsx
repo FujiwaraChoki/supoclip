@@ -129,6 +129,42 @@ it("disables automatic graphics when the cut removes every spoken word", () => {
   expect(screen.getByRole("button", { name: "Auto-generate" })).toBeDisabled();
 });
 
+it("keeps the last visible piece when a cut crosses the same graphic", () => {
+  const view = setup({
+    ...draft,
+    motionGraphics: [{ ...graphics[0], end: 2.8 }],
+    segments: [{ id: "intro", start: 0, end: 1 }, { id: "tail", start: 2, end: 3 }],
+  });
+  fireEvent.click(screen.getByRole("button", { name: /3,000/ }));
+  const end = screen.getByLabelText("End (s)");
+  expect(screen.getByLabelText("Start (s)")).toHaveValue(0.1);
+  expect(end).toHaveValue(1.8);
+  fireEvent.change(end, { target: { value: "1.80" } });
+  fireEvent.blur(end);
+  expect(view.current().motionGraphics![0].end).toBeCloseTo(2.8);
+  fireEvent.change(end, { target: { value: "1.50" } });
+  fireEvent.blur(end);
+  expect(view.current().motionGraphics![0].end).toBeCloseTo(2.5);
+  view.refresh();
+  expect(end).toHaveValue(1.5);
+});
+
+it.each([0, 2])("uses a shared source range when the next shot goes back in time from %ss", (first) => {
+  const view = setup({
+    ...draft,
+    motionGraphics: [{ ...graphics[0], end: 2.8 }],
+    segments: [{ id: "first", start: first, end: first + 1 }, { id: "repeat", start: 0, end: 1 }],
+  });
+  fireEvent.click(screen.getByRole("button", { name: /3,000/ }));
+  expect(screen.getByText(/original times/)).toBeVisible();
+  expect(screen.getByLabelText("Start (s)")).toHaveValue(0.1);
+  const end = screen.getByLabelText("End (s)");
+  expect(end).toHaveValue(2.8);
+  fireEvent.change(end, { target: { value: "2.60" } });
+  fireEvent.blur(end);
+  expect(view.current().motionGraphics![0].end).toBe(2.6);
+});
+
 it("ends at the outgoing shot when a time lands exactly on a cut", () => {
   const view = setup({
     ...draft,

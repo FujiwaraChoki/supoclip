@@ -33,6 +33,22 @@ function previewTime(doc: EditDocument, graphic: MotionGraphic) {
   return cue ? locate(doc, (cue.start + cue.end) / 2).source : null;
 }
 
+// An in-order cut can leave several adjoining pieces of one graphic.
+// A repeated or reordered shot has no single editable playback interval.
+function playbackBounds(doc: EditDocument, pieces: MotionGraphic[]) {
+  if (!pieces.length) return null;
+  for (let i = 1; i < pieces.length; i++) {
+    const before = pieces[i - 1].end, after = pieces[i].start;
+    if (after - before > 1e-6 ||
+        sourceAtTrackTime(doc, after, "start").source < sourceAtTrackTime(doc, before, "end").source) return null;
+  }
+  return { start: pieces[0].start, end: pieces[pieces.length - 1].end };
+}
+
+function timingLabel({ start, end }: Pick<MotionGraphic, "start" | "end">) {
+  return timecode(start) + " – " + timecode(end);
+}
+
 export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, update }: Props) {
   const t = useTranslations("editor.motion");
   const [selected, setSelected] = useState<string | null>(null);
@@ -121,7 +137,8 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
         <ul className="space-y-1.5" aria-label={t("title")}>
           {graphics.map((graphic, index) => {
             const { id, start, end, kind, text } = graphic;
-            const piece = visible.find(item => item.id === id);
+            const pieces = visible.filter(item => item.id === id);
+            const bounds = playbackBounds(doc, pieces);
             const Icon = icons[kind];
             const open = selected === id;
             return (
@@ -139,7 +156,7 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">{kind === "zoom" ? t("zoom") : text}</span>
                       <span className="block text-[11px] text-muted-foreground tabular-nums">
-                        {piece ? `${timecode(piece.start)} – ${timecode(piece.end)}` : t("trimmed")}
+                        {bounds ? timingLabel(bounds) : pieces.map(timingLabel).join(" · ") || t("trimmed")}
                       </span>
                     </span>
                     <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-180")} />
@@ -161,6 +178,7 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
                         <GraphicText value={text} change={text => change(id, { text }, `motion-text-${id}`)} />
                       </Field>
                     )}
+                    {!bounds && pieces.length > 0 && <p className="text-xs text-muted-foreground">{t("sharedTiming")}</p>}
                     <div className="grid grid-cols-2 gap-2">
                       {(["start", "end"] as const).map(edge => (
                         <Field key={edge} label={t(edge)} htmlFor={`motion-${edge}`}>
@@ -170,9 +188,9 @@ export function MotionGraphics({ doc, endpoint, basis, duration, time, seek, upd
                             min={0}
                             className="h-8 tabular-nums"
                             id={`motion-${edge}`}
-                            seconds={piece?.[edge] ?? graphic[edge]}
+                            seconds={bounds?.[edge] ?? graphic[edge]}
                             commit={seconds => {
-                              const source = piece ? sourceAtTrackTime(doc, seconds, edge).source : seconds;
+                              const source = bounds ? sourceAtTrackTime(doc, seconds, edge).source : seconds;
                               const minimum = edge === "start" ? graphics[index - 1]?.end ?? 0 : start + MIN_DURATION;
                               const maximum = edge === "start" ? end - MIN_DURATION : graphics[index + 1]?.start ?? duration;
                               const value = clamp(source, minimum, maximum);

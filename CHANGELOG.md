@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-16
 
-- **Fixed:** After a trim or cut, the times shown for visible motion graphics now match playback. Editing those times keeps the graphic attached to the right footage. Studio also checks that the cut still contains words before offering to generate graphics. ([#701](https://github.com/FujiwaraChoki/supoclip/pull/701))
+- **Fixed:** After a trim or cut, the times shown for visible motion graphics now match playback. The end time includes every shot that survives the cut. Repeated shots share a single set of original times. Studio also checks that the cut still contains words before offering to generate graphics. ([#701](https://github.com/FujiwaraChoki/supoclip/pull/701))
 
 ## 2026-12-12
 

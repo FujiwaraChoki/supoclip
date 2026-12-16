@@ -146,6 +146,7 @@
     "generating": "Generating…",
     "clear": "Remove all",
     "remove": "Remove graphic {n}",
+    "sharedTiming": "This graphic appears in several shots. Change its original times to update them together.",
     "trimmed": "Outside the current cut",
     "empty": "No suitable moments found in this transcript.",
     "changed": "The draft changed. Generate again to use your latest edits.",

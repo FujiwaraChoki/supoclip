@@ -146,6 +146,7 @@
     "generating": "Membuat…",
     "clear": "Hapus semua",
     "remove": "Hapus grafik {n}",
+    "sharedTiming": "Grafis ini muncul di beberapa adegan. Ubah waktu aslinya untuk memperbarui semua adegan sekaligus.",
     "trimmed": "Di luar potongan saat ini",
     "empty": "Tidak ada bagian yang sesuai dalam transkrip ini.",
     "changed": "Draf berubah. Buat ulang grafik untuk memakai hasil edit terbaru.",
