@@ -16,9 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...analytics import capture_clip_export
 from ...database import get_db
-from ...editor_document import EditDocument, RevisionConflict, document_fx_on, turns_fx_on
+from ...editor_document import (
+    EditDocument, RevisionConflict, Segment, continuous_segments, document_fx_on, mapped_words, turns_fx_on,
+)
 from ...feature_flags import DYNAMIC_EDITS, client_platform, is_enabled as feature_enabled
 from ...editor_state import (
+    document_hash,
     get_store,
     new_job_id,
     open_session,
@@ -217,8 +220,15 @@ async def get_editor(
         if incomplete:
             state["sourceIncomplete"] = incomplete
     state["basis"] = clip["filename"]
+    state.pop("sourceTimeline", None)
+    applied_hash = state.pop("appliedHash", None)
+    draft_hash = state.pop("draftHash", None)
+    if applied_hash and draft_hash == applied_hash:
+        state["matchesVideo"] = True
     await reap_jobs(session.key)
-    state["jobs"] = await get_store().jobs(session.key)
+    jobs = await get_store().jobs(session.key)
+    state["jobs"] = [job for job in jobs if "saveRevision" not in job]
+    state["videoSave"] = next((job for job in jobs if "saveRevision" in job), None)
     return json_response_with_etag(request, state, cache_control="private, no-cache")
 
 
@@ -381,7 +391,10 @@ async def save(
             raise RevisionConflict(
                 "This clip was edited in another tab. Reload the saved draft before continuing."
             )
-        return {"revision": saved, "basis": clip["filename"], "document": document.model_dump()}
+        result = {"revision": saved, "basis": clip["filename"], "document": document.model_dump()}
+        if state.get("appliedHash") == document_hash(result["document"]):
+            result.update(matchesVideo=True, appliedRevision=state.get("appliedRevision", 0))
+        return result
     except RevisionConflict as exc:
         raise HTTPException(409, str(exc))
     except (ValueError, ValidationError) as exc:
@@ -407,6 +420,62 @@ async def _check_fx_write(
             "code": "FX_HOLD_BUDGET",
             "message": "Freeze frames can add at most 4% of the clip's length (1.6 s at most).",
         })
+
+
+@router.post("/{task_id}/clips/{clip_id}/editor/save", status_code=202)
+async def save_video(
+    task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
+):
+    """Make a specific saved draft the video served by the clip's existing URL."""
+    payload = await _read_json_object(request)
+    actor, task, clip, session = await acting_context(request, db, task_id, clip_id)
+    conflict = {
+        "code": "EDITOR_DRAFT_CONFLICT",
+        "message": "This clip was edited in another tab. Reload the saved draft before continuing.",
+    }
+    revision = payload.get("revision")
+    if type(revision) is not int or revision < 0:
+        raise HTTPException(400, "Invalid draft revision")
+    state = await session.state()
+    if not _basis_matches(payload.get("basis"), clip["filename"], state) or state["status"] != "ready":
+        raise HTTPException(409, "The original clip changed. Reopen the editor.")
+    if state["draft"]["revision"] != revision:
+        raise HTTPException(409, conflict)
+    if await run_in_thread(_incomplete_source, clip, state):
+        raise HTTPException(409, "Rebuild the incomplete editing copy before saving.")
+    draft = state["draft"]["document"]
+    placements = await run_in_thread(_clip_broll, clip) if "broll" not in draft else []
+    fx_sidecar = await run_in_thread(_clip_edit_fx, clip) if _needs_fx_seed(draft) else None
+    try:
+        document = EditDocument.model_validate(
+            upgrade_document(draft, clip, task, placements, state["duration"], fx_sidecar)
+        ).validate_duration(state["duration"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if document_fx_on(document):
+        await _check_fx_write(db, request, actor.user_id, task, clip, state, document)
+    await reap_jobs(session.key)
+    store = get_store()
+    job_id = new_job_id()
+    existing = await store.request_save(session.key, job_id, revision, document.model_dump())
+    if existing:
+        if existing["status"] == "conflict":
+            raise HTTPException(409, conflict)
+        if existing["status"] == "busy":
+            raise HTTPException(429, {
+                "code": "EDITOR_RENDER_BUSY",
+                "message": "Wait for the current render to finish before saving.",
+            })
+        return existing
+    try:
+        await JobQueue.enqueue_job(
+            "export_editor", task_id, clip_id, clip["filename"], job_id,
+            save_video=True, _job_id=render_job_id(job_id),
+        )
+    except Exception:
+        await store.fail_job(job_id, "The rendering worker is unavailable.", expected="queued")
+        raise HTTPException(503, "The rendering worker is unavailable. Your draft is safe.")
+    return {"id": job_id, "status": "queued", "progress": 0, "saveRevision": revision}
 
 
 @router.get("/{task_id}/clips/{clip_id}/editor/media/{asset}")
@@ -583,7 +652,7 @@ async def export_file(
 ):
     task, _, session = await owned_context(request, db, task_id, clip_id)
     job = await _job(session, job_id)
-    if job["status"] != "completed":
+    if job["status"] != "completed" or "saveRevision" in job:
         raise HTTPException(409, "Export is not ready")
     output = session.directory / f"export-{job_id}.mp4"
     filename = f"supoclip-{clip_id[:8]}-{job_id[:6]}.mp4"
@@ -638,10 +707,8 @@ async def combine(task_id: str, request: Request, db: AsyncSession = Depends(get
         fx_sidecar = (
             await run_in_thread(_clip_edit_fx, clip) if _needs_fx_seed(state["draft"]["document"]) else None
         )
-        from ...clip_source_map import load_clip_output_offsets
-        source_ranges = await run_in_thread(service._get_clip_source_ranges, clip)
-        meta_path = await run_in_thread(MediaStorage().local_path, clip["file_path"], metadata_only=True)
-        source_offsets = await run_in_thread(load_clip_output_offsets, meta_path, source_ranges)
+        from ...services.editor_save import editor_source_timeline
+        timeline = await run_in_thread(editor_source_timeline, service, clip, state)
         entries.append(
             {
                 "id": clip_id,
@@ -650,8 +717,8 @@ async def combine(task_id: str, request: Request, db: AsyncSession = Depends(get
                     state["draft"]["document"], clip, task, placements, state["duration"], fx_sidecar
                 ),
                 "state": {k: state[k] for k in ("width", "height", "hasAudio", "hasLayout", "mediaVersion") if k in state},
-                "ranges": source_ranges,
-                "source_offsets": source_offsets,
+                "ranges": timeline["ranges"],
+                "source_offsets": timeline["offsets"],
             }
         )
     anchor = entries[0]
@@ -716,6 +783,17 @@ async def broll_search(
     return {"results": results, "provider": "pexels"}
 
 
+def _source_interval(segments: list[Segment], start: float, end: float) -> tuple[float, float] | None:
+    """Anchor a suggestion in playback seconds to its source shot, stopping at a cut."""
+    cursor = 0.0
+    for segment in segments:
+        stop = cursor + segment.end - segment.start
+        if cursor <= start < stop:
+            return segment.start + start - cursor, min(segment.end, segment.start + end - cursor)
+        cursor = stop
+    return None
+
+
 @router.post("/{task_id}/clips/{clip_id}/editor/broll/suggest")
 async def broll_suggest(
     task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
@@ -733,22 +811,26 @@ async def broll_suggest(
         document = EditDocument.model_validate(payload.get("document")).validate_duration(state["duration"])
     except (ValueError, ValidationError) as exc:
         raise HTTPException(400, str(exc))
-    kept = [s for s in document.segments]
-    words = [
-        {"text": w.text, "start": w.start, "end": w.end}
-        for w in sorted(document.words, key=lambda w: w.start)
-        if any(s.start <= w.start < s.end for s in kept)
-    ]
+    segments = continuous_segments(document.segments)
+    duration = sum(s.end - s.start for s in segments)
+    words = await run_in_thread(mapped_words, document, limit=5000)
     if not words:
         return {"broll": []}
     broll_session = BRollSession()
     broll_session.used_ids.update(b.footage.id for b in document.broll)
     orientation, short_side = _broll_target(document.framing.aspect, state)
-    placements = await plan_clip_broll(words, state["duration"], orientation, short_side, broll_session)
+    placements = await plan_clip_broll(words, duration, orientation, short_side, broll_session)
     suggestions = []
     occupied = [(b.start, b.end) for b in document.broll]
     for index, placement in enumerate(placements):
-        clip = placement_to_editor_clip(placement, index, state["duration"])
+        start = placement["start"]
+        interval = _source_interval(segments, start, start + placement["duration"])
+        if not interval:
+            continue
+        clip = placement_to_editor_clip(
+            {**placement, "start": interval[0], "duration": interval[1] - interval[0]},
+            index, state["duration"],
+        )
         if not clip:
             continue
         clip["id"] = uuid.uuid4().hex

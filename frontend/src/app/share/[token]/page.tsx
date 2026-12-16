@@ -21,6 +21,7 @@ import { SCORED, SINGLE_OUTPUT, taskWorkflow, type WorkflowClipFields, type Work
 interface SharedClip extends WorkflowClipFields {
   id: string;
   filename: string;
+  media_version?: string;
   start_time: string;
   end_time: string;
   duration: number;
@@ -86,7 +87,7 @@ export default function SharedGenerationPage() {
 
   const download = (clip: SharedClip) => {
     const link = document.createElement("a");
-    link.href = `${clipFileUrl(clip.id)}?download=true`;
+    link.href = `${clipFileUrl(clip.id)}?download=true&v=${encodeURIComponent(clip.media_version ?? clip.filename)}`;
     link.download = clip.filename;
     document.body.appendChild(link);
     link.click();
@@ -196,10 +197,11 @@ export default function SharedGenerationPage() {
             />
           </div>
         ) : (
-          <div className="mt-8 grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className={clips.length === 1 ? "mt-8" : "mt-8 grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"}>
             {clips.map((clip, index) => (
               <ClipTile
                 key={clip.id}
+                single={clips.length === 1}
                 clip={clip}
                 taskId=""
                 busy={false}

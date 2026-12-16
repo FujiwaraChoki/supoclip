@@ -9,9 +9,9 @@
   },
   "status": {
     "preparing": "Preparando la vista previa…",
-    "saved": "Todos los cambios guardados",
+    "saved": "Borrador guardado",
     "unsaved": "Cambios sin guardar",
-    "saving": "Guardando…",
+    "saving": "Guardando borrador…",
     "saveFailed": "Error al guardar · el borrador quedó en este dispositivo",
     "recovered": "Borrador local recuperado"
   },
@@ -50,7 +50,8 @@
     "broll": "B-roll",
     "audio": "Audio",
     "effects": "Efectos",
-    "edits": "Ediciones"
+    "edits": "Ediciones",
+    "cut": "Cortar"
   },
   "inspector": {
     "tools": "Herramientas del editor"
@@ -84,19 +85,16 @@
     "saveFirst": "Primero guarda un estilo",
     "loadFailed": "No se pudo cargar el estilo guardado",
     "loadStyle": "Cargar estilo",
-    "applying": "Aplicando…",
-    "applyAll": "Aplicar a todos los clips",
     "hookTitle": "Título gancho",
     "hookDescription": "Arrastra los bordes del título en la línea de tiempo para ajustar cuándo aparece. Déjalo vacío para eliminarlo.",
     "hookPlaceholder": "Sin título gancho",
     "transcript": "Transcripción",
     "wordCount": "{count} palabras",
-    "transcriptDescription": "Corrige una palabra sin mover su tiempo. Pulsa reproducir para escucharla en contexto.",
+    "transcriptDescription": "Corrige los subtítulos aquí. Usa Cortar para quitar voz y vídeo.",
     "editScript": "Editar guion",
-    "closeScript": "Cerrar guion",
+    "closeScript": "Listo",
     "scriptAria": "Texto de los subtítulos",
     "scriptHint": "Las palabras existentes conservan su tiempo. Revisa el tiempo de las palabras que insertaste.",
-    "applyScript": "Aplicar guion",
     "seekWord": "Ir a la palabra {n}",
     "seekWordTitle": "Ir a la palabra",
     "word": "Palabra {n}",
@@ -109,7 +107,7 @@
   },
   "framing": {
     "title": "Encuadre",
-    "description": "Arrastra el video en la vista previa para mantener a tu sujeto en foco.",
+    "description": "Arrastra la imagen para reencuadrar. Si no hay espacio para moverla, se amplía un poco.",
     "aspect": "Relación de aspecto",
     "sourceRatio": "Orig",
     "aspects": {
@@ -127,15 +125,17 @@
     "center": "Centrar sujeto",
     "landscapeHint": "Este clip contiene detalles a lo ancho. La versión horizontal los mantiene legibles sin recortar contenido.",
     "useLandscape": "Usar versión horizontal",
-    "autoLayout": "Composición generada"
+    "autoLayout": "Composición generada",
+    "segmentHint": "Arrastra el vídeo para reencuadrar el segmento {n}. La proporción se aplica al clip completo.",
+    "applyToAll": "Usar este encuadre en todos los segmentos"
   },
   "audioPanel": {
     "title": "Audio",
-    "description": "Los cambios de audio se incluyen en tu exportación.",
+    "description": "El volumen y el silencio se aplican a todo el vídeo.",
     "noTrack": "Este clip no tiene pista de audio.",
     "volume": "Volumen",
-    "mute": "Silenciar el audio exportado",
-    "boostWarning": "Subir un audio bajo puede distorsionar los picos altos. Escúchalo antes de exportar."
+    "mute": "Silenciar vídeo",
+    "boostWarning": "Subir el volumen puede distorsionar los sonidos fuertes. Escucha el vídeo antes de guardar."
   },
   "effects": {
     "title": "Efectos",
@@ -148,9 +148,9 @@
     "hue": "Tono"
   },
   "preview": {
-    "fontError": "No se pudo cargar la fuente de los subtítulos. Revisa tu conexión antes de exportar.",
+    "fontError": "No se pudo cargar la fuente de los subtítulos. El vídeo guardado puede verse diferente.",
     "framingHint": "Arrastra el video para reencuadrar · los subtítulos se quedan en su lugar",
-    "captionHint": "Arrastra el texto para moverlo · arrastra una esquina para cambiar el tamaño · haz clic para editar",
+    "captionHint": "Arrastra el vídeo para reencuadrar · pulsa el texto para editar",
     "region": "Vista previa del video",
     "title": "Vista previa",
     "size": "{width} × {height} · {fps} fps",
@@ -222,8 +222,6 @@
   },
   "export": {
     "exported": "Video exportado",
-    "preparingClip": "Preparando el clip {order}…",
-    "queuedAll": "Clips agregados a la cola de exportación",
     "backgroundStarted": "Exportación en segundo plano iniciada",
     "cancelled": "Exportación cancelada",
     "resolution": "Resolución",
@@ -243,8 +241,8 @@
       "mp4": "MP4 · mantén abierto este editor",
       "opus": "MP4 · audio Opus"
     },
-    "title": "Listo para el feed",
-    "description": "Exporta tu edición actual. Las exportaciones en segundo plano siguen aunque te vayas.",
+    "title": "Exportar una copia",
+    "description": "Exporta un MP4 aparte. Para actualizar el clip en tus resultados, elige Guardar vídeo.",
     "platform": "Plataforma",
     "preset": "Ajuste de exportación",
     "renderOn": "Renderizar en",
@@ -253,7 +251,6 @@
     "savingDraft": "Guardando borrador…",
     "cancel": "Cancelar",
     "browserProgress": "Progreso de la exportación en el navegador",
-    "exportAll": "Exportar los {count} clips",
     "exportClip": "Exportar clip",
     "queue": "Cola de exportación",
     "jobStatus": {
@@ -281,7 +278,6 @@
   },
   "workspace": {
     "keepLocal": "Tu borrador se quedó en este dispositivo. Guárdalo antes de cambiar de clip.",
-    "styleApplied": "Estilo de subtítulos aplicado a todos los clips",
     "combined": "Borrador combinado creado. Los clips originales no cambiaron.",
     "generation": "Generación",
     "undo": "Deshacer",
@@ -292,7 +288,7 @@
     "backup": "Respaldar borrador",
     "reloadSaved": "Recargar la versión guardada",
     "retryPreparation": "Reintentar preparación",
-    "storageFull": "El almacenamiento de este navegador para SupoClip está lleno, así que no puede guardar una copia de seguridad de tus últimos cambios. Tus ediciones se siguen guardando en tu cuenta: espera a ver “Todos los cambios guardados” antes de cerrar esta pestaña.",
+    "storageFull": "Tu navegador no tiene espacio para copias. Antes de salir, espera a que el borrador se sincronice con tu cuenta.",
     "yourClips": "Tus clips",
     "clips": "Clips",
     "editClip": "Editar clip {order}",
@@ -305,7 +301,7 @@
     "combineOneMore": "Selecciona un clip más para combinar.",
     "combineEmpty": "Marca dos o más clips para combinarlos en un borrador.",
     "restore": "Restaurar original",
-    "draftNote": "Los clips generados nunca se sobrescriben. Cada cambio aquí es un borrador editable.",
+    "draftNote": "Guardar vídeo actualiza el clip en tus resultados, descargas y enlaces compartidos. El borrador solo se ve en el editor.",
     "previewBack": "Vamos a recuperar tu vista previa",
     "preparingCanvas": "Preparando tu lienzo de edición",
     "previewBackDetail": "Tu clip original está a salvo. Reintenta la preparación para continuar.",
@@ -342,7 +338,7 @@
     "removeSelection": "Quitar el B-roll o la edición seleccionada",
     "undo": "Deshacer",
     "redo": "Rehacer",
-    "save": "Guardar borrador",
+    "save": "Guardar vídeo",
     "aiPrompt": "Editar con IA"
   },
   "broll": {
@@ -386,7 +382,8 @@
     "suggested": "{count, plural, one {Se añadió # clip de B-roll} other {Se añadieron # clips de B-roll}}.",
     "nothingSuggested": "Nada nuevo: ningún otro momento menciona algo filmable.",
     "suggestFailed": "No se pudo sugerir B-roll.",
-    "unavailable": "El metraje de archivo no está configurado en este servidor, así que no se puede añadir B-roll."
+    "unavailable": "El metraje de archivo no está configurado en este servidor, así que no se puede añadir B-roll.",
+    "trimmed": "Fuera del corte actual"
   },
   "ai": {
     "label": "Pedir a la IA que edite este clip",
@@ -432,7 +429,7 @@
     "backupsClearNote": "Quitar las copias ya guardadas solo borra su historial para deshacer después de recargar. Tus borradores siguen en tu cuenta.",
     "backupsCleared": "Se liberaron {size}. Los cambios sin guardar se conservaron.",
     "backupsNothing": "No hay nada que quitar. Los cambios sin guardar se conservan hasta que lleguen a tu cuenta.",
-    "backupsBrowserNote": "Borrar los datos del sitio de SupoClip en este navegador también elimina estas copias y cierra tu sesión. Hazlo solo cuando todos los clips abiertos digan “Todos los cambios guardados”.",
+    "backupsBrowserNote": "Borrar los datos del sitio elimina las copias locales y cierra tu sesión. Espera a que se sincronicen todos los borradores.",
     "done": "Listo"
   },
   "captionTemplates": {
@@ -731,5 +728,32 @@
       "overlay": "Superposición",
       "time": "Tiempo"
     }
+  },
+  "video": {
+    "save": "Guardar vídeo",
+    "saving": "Guardando vídeo…",
+    "saved": "Vídeo guardado",
+    "leave": "¿Guardar los cambios en el vídeo?",
+    "keepDraft": "Mantener borrador",
+    "progress": "Actualizando el vídeo… {progress}%",
+    "failed": "No se pudo confirmar que el vídeo se guardó. Tu borrador está a salvo. Inténtalo de nuevo.",
+    "download": "Descargar vídeo guardado",
+    "conflict": "Otra pestaña cambió este borrador. Vuelve a cargarlo antes de guardar el vídeo.",
+    "busy": "Hay un vídeo procesándose. Espera a que termine y vuelve a intentarlo.",
+    "background": "Continuar en segundo plano"
+  },
+  "cut": {
+    "title": "Cortar por palabras",
+    "hint": "Selecciona una palabra y luego la última de la frase. El corte cambia el vídeo y el audio.",
+    "remove": "Eliminar",
+    "keep": "Conservar solo",
+    "atPlayhead": "Cortar en el cursor",
+    "playheadHint": "Pausa en un fotograma para cambiar el inicio o el final. Puedes deshacer el corte.",
+    "start": "Empezar aquí",
+    "end": "Terminar aquí",
+    "extend": "Ampliar el clip",
+    "extraHint": "Añade material adyacente ya disponible en el editor.",
+    "earlier": "Empezar {seconds} s antes",
+    "later": "Terminar {seconds} s después"
   }
 }

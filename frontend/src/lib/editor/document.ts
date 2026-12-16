@@ -21,6 +21,7 @@ export interface Segment {
   id: string;
   start: number;
   end: number;
+  crop?: Omit<Framing, "aspect">;
 }
 export interface CaptionWord {
   id: string;
@@ -197,6 +198,9 @@ export interface ExportJob {
   duration?: number;
   applied_revision?: number | null;
 }
+export interface VideoSave extends ExportJob {
+  saveRevision: number;
+}
 export interface AIEditUsage {
   plan: string;
   limit: number | null;
@@ -225,6 +229,9 @@ export interface EditorState {
   hasAudio: boolean;
   waveform: number[];
   draft: { revision: number; document: EditDocument };
+  matchesVideo?: boolean;
+  trimRoom?: { before: number; after: number };
+  videoSave?: VideoSave | null;
   original: EditDocument;
   jobs: ExportJob[];
   captionLooks?: Record<string, CaptionLook>;
@@ -273,18 +280,43 @@ export const editDuration = (doc: EditDocument) => {
   return total;
 };
 const renderSegmentsCache = new WeakMap<Segment[], Segment[]>();
+const pictureSegmentsCache = new WeakMap<Segment[], Segment[]>();
 /** Decode source-continuous splits together without changing the editable draft. */
-export function renderSegments(segments: Segment[]): Segment[] {
-  const cached = renderSegmentsCache.get(segments);
+export function renderSegments(segments: Segment[], picture = false): Segment[] {
+  const cache = picture ? pictureSegmentsCache : renderSegmentsCache;
+  const cached = cache.get(segments);
   if (cached) return cached;
   const result: Segment[] = [];
   for (const segment of segments) {
     const previous = result.at(-1);
-    if (previous && Math.abs(previous.end - segment.start) < 1e-9) previous.end = segment.end;
+    if (previous && Math.abs(previous.end - segment.start) < 1e-9 &&
+      (!picture || JSON.stringify(previous.crop) === JSON.stringify(segment.crop))) previous.end = segment.end;
     else result.push({ ...segment });
   }
-  renderSegmentsCache.set(segments, result);
+  cache.set(segments, result);
   return result;
+}
+
+export function segmentFraming(doc: EditDocument, segment: Segment): Framing {
+  return segment.crop ? { ...segment.crop, aspect: doc.framing.aspect } : doc.framing;
+}
+
+export function usesLayout(doc: EditDocument, segment: Segment, asset: Pick<EditorState, "hasLayout">) {
+  return !!asset.hasLayout && doc.framing.aspect === "vertical" && segmentFraming(doc, segment).fit === "auto";
+}
+
+/** Aspect ratio always belongs to the output. Position and zoom follow the cut. */
+export function setCrop(doc: EditDocument, index: number, change: Partial<NonNullable<Segment["crop"]>>, all = false): EditDocument {
+  const { fit, x, y, zoom } = segmentFraming(doc, doc.segments[index]);
+  const crop = { fit, x, y, zoom, ...change };
+  if (all || doc.segments.length === 1) {
+    return {
+      ...doc, framing: { ...doc.framing, ...crop },
+      segments: doc.segments.some(s => s.crop)
+        ? doc.segments.map(({ id, start, end }) => ({ id, start, end })) : doc.segments,
+    };
+  }
+  return { ...doc, segments: doc.segments.map((s, i) => i === index ? { ...s, crop } : s) };
 }
 /** Hook titles are timed on the edited output, including their fade margins. */
 export function hookRange(doc: EditDocument) {
@@ -340,6 +372,33 @@ export function frameRect(
     height: h,
   };
 }
+
+type Dimensions = { width: number; height: number };
+
+/** Both the position sliders and direct manipulation need room to pan.
+ * Use the same fit as the preview when leaving the generated layout. */
+export function movableFrame(frame: Framing, source: Dimensions, box: Dimensions, horizontal?: boolean) {
+  const fit = frame.fit === "auto" ? (frame.aspect === "vertical" ? "cover" : "contain") : frame.fit;
+  let zoom = frame.zoom;
+  if (horizontal !== undefined) {
+    const scaled = frameRect({ ...frame, fit }, source.width, source.height, box.width, box.height);
+    const room = horizontal ? box.width - scaled.width : box.height - scaled.height;
+    if (Math.abs(room) < 1.1) zoom = zoom > 2.85 ? zoom - .15 : zoom + .15;
+  }
+  return { fit, zoom } satisfies Pick<Framing, "fit" | "zoom">;
+}
+
+export function dragCrop(frame: Framing, source: Dimensions, box: Dimensions, dx: number, dy: number) {
+  const { fit, zoom } = movableFrame(frame, source, box, Math.abs(dx) > Math.abs(dy));
+  const scaled = frameRect({ ...frame, fit, zoom }, source.width, source.height, box.width, box.height);
+  const position = (value: number, delta: number, span: number) =>
+    Math.abs(span) > 1 ? clamp(value + delta / span, 0, 1) : value;
+  return {
+    fit, zoom,
+    x: position(frame.x, dx, box.width - scaled.width),
+    y: position(frame.y, dy, box.height - scaled.height),
+  };
+}
 const sortedWordsCache = new WeakMap<CaptionWord[], { words: CaptionWord[]; maxDuration: number; nonOverlapping: boolean }>();
 function sortedWordsInfo(words: CaptionWord[]) {
   const cached = sortedWordsCache.get(words);
@@ -393,9 +452,9 @@ export function activeWordIdAt(doc: EditDocument, sourceTime: number): string | 
 }
 
 const mappedWordsCache = new WeakMap<CaptionWord[], { segments: Segment[]; result: CaptionWord[] }>();
-export function mappedWords(doc: EditDocument): CaptionWord[] {
+export function mappedWords(doc: EditDocument, includeEmpty = false): CaptionWord[] {
   const cached = mappedWordsCache.get(doc.words);
-  if (cached && cached.segments === doc.segments) return cached.result;
+  if (!includeEmpty && cached && cached.segments === doc.segments) return cached.result;
   const result: CaptionWord[] = [];
   let cursor = 0;
   let previousEnd: number | null = null;
@@ -418,7 +477,7 @@ export function mappedWords(doc: EditDocument): CaptionWord[] {
       if (word.start >= segment.end) break;
       const start = Math.max(segment.start, word.start),
         end = Math.min(segment.end, word.end);
-      if (end > start && word.text.trim()) {
+      if (end - start > 1e-6 && (includeEmpty || word.text.trim())) {
         const piece = {
           ...word,
           start: cursor + start - segment.start,
@@ -438,7 +497,7 @@ export function mappedWords(doc: EditDocument): CaptionWord[] {
     previousEnd = segment.end;
     previousWords = currentWords;
   }
-  mappedWordsCache.set(doc.words, { segments: doc.segments, result });
+  if (!includeEmpty) mappedWordsCache.set(doc.words, { segments: doc.segments, result });
   return result;
 }
 const captionGroupsCache = new WeakMap<CaptionWord[], { size: number; groups: CaptionWord[][]; nonOverlapping: boolean }>();
@@ -609,7 +668,7 @@ export function splitSegment(
     index,
     1,
     { ...segment, end: at },
-    { id: uid(), start: at, end: segment.end },
+    { ...segment, id: uid(), start: at },
   );
   return { ...doc, segments };
 }
@@ -838,7 +897,7 @@ export function placeBroll(
 }
 
 /** Map a track edge back to source time; a right edge belongs to the preceding segment. */
-function sourceAtTrackTime(doc: EditDocument, time: number, edge: "start" | "end") {
+export function sourceAtTrackTime(doc: EditDocument, time: number, edge: "start" | "end") {
   const items = sequence(doc);
   if (!items.length) return { source: 0, segment: { id: "", start: 0, end: 0 } };
   const safeTime = Number.isFinite(time) ? time : 0;

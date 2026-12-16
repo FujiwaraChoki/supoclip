@@ -9,9 +9,9 @@
   },
   "status": {
     "preparing": "Vorschau wird vorbereitet…",
-    "saved": "Alle Änderungen gespeichert",
+    "saved": "Entwurf gespeichert",
     "unsaved": "Ungespeicherte Änderungen",
-    "saving": "Wird gespeichert…",
+    "saving": "Entwurf wird gespeichert…",
     "saveFailed": "Speichern fehlgeschlagen · Entwurf bleibt lokal",
     "recovered": "Lokaler Entwurf wiederhergestellt"
   },
@@ -46,11 +46,12 @@
   },
   "tabs": {
     "captions": "Untertitel",
-    "framing": "Bildausschnitt",
+    "framing": "Ausschnitt",
     "broll": "B-Roll",
     "audio": "Audio",
     "effects": "Effekte",
-    "edits": "Edits"
+    "edits": "Edits",
+    "cut": "Schnitt"
   },
   "inspector": {
     "tools": "Editor-Werkzeuge"
@@ -84,19 +85,16 @@
     "saveFirst": "Speichere zuerst einen Stil",
     "loadFailed": "Gespeicherter Stil konnte nicht geladen werden",
     "loadStyle": "Stil laden",
-    "applying": "Wird angewendet…",
-    "applyAll": "Auf alle Clips anwenden",
     "hookTitle": "Hook-Titel",
     "hookDescription": "Ziehe die Kanten des Titels in der Zeitleiste, um die Anzeigedauer festzulegen. Leer lassen, um ihn zu entfernen.",
     "hookPlaceholder": "Kein Hook-Titel",
     "transcript": "Transkript",
     "wordCount": "{count} Wörter",
-    "transcriptDescription": "Korrigiere ein Wort, ohne sein Timing zu verschieben. Tippe auf Wiedergabe, um es im Zusammenhang zu hören.",
+    "transcriptDescription": "Korrigiere hier die Untertitel. Unter Schnitt entfernst du Bild und Ton.",
     "editScript": "Skript bearbeiten",
-    "closeScript": "Skript schließen",
+    "closeScript": "Fertig",
     "scriptAria": "Untertiteltext",
     "scriptHint": "Vorhandene Wörter behalten ihr Timing. Prüfe das Timing eingefügter Wörter.",
-    "applyScript": "Skript anwenden",
     "seekWord": "Zu Wort {n} springen",
     "seekWordTitle": "Zum Wort springen",
     "word": "Wort {n}",
@@ -109,7 +107,7 @@
   },
   "framing": {
     "title": "Bildausschnitt",
-    "description": "Zieh das Video in der Vorschau, damit deine Person im Fokus bleibt.",
+    "description": "Ziehe das Bild, um den Ausschnitt zu ändern. Wenn kein Platz ist, wird leicht herangezoomt.",
     "aspect": "Seitenverhältnis",
     "sourceRatio": "Quell",
     "aspects": {
@@ -127,15 +125,17 @@
     "center": "Person zentrieren",
     "landscapeHint": "Dieser Clip enthält breite Bilddetails. Eine Querformatversion zeigt sie gut lesbar, ohne Inhalte abzuschneiden.",
     "useLandscape": "Querformat verwenden",
-    "autoLayout": "Generiertes Layout"
+    "autoLayout": "Generiertes Layout",
+    "segmentHint": "Ziehe das Video, um Segment {n} zu verschieben. Das Seitenverhältnis gilt für den ganzen Clip.",
+    "applyToAll": "Ausschnitt für alle Segmente übernehmen"
   },
   "audioPanel": {
     "title": "Audio",
-    "description": "Audioänderungen sind im Export enthalten.",
+    "description": "Lautstärke und Stummschaltung gelten für das ganze Video.",
     "noTrack": "Dieser Clip hat keine Audiospur.",
     "volume": "Lautstärke",
-    "mute": "Export-Audio stummschalten",
-    "boostWarning": "Leises Audio anzuheben kann laute Spitzen übersteuern. Hör es dir vor dem Export an."
+    "mute": "Video stummschalten",
+    "boostWarning": "Bei hoher Lautstärke können laute Stellen verzerren. Hör vor dem Speichern noch einmal rein."
   },
   "effects": {
     "title": "Effekte",
@@ -148,9 +148,9 @@
     "hue": "Farbton"
   },
   "preview": {
-    "fontError": "Die Untertitelschrift konnte nicht geladen werden. Prüfe deine Verbindung vor dem Export.",
+    "fontError": "Die Untertitelschrift konnte nicht geladen werden. Das gespeicherte Video kann anders aussehen.",
     "framingHint": "Zieh das Video zum Neuausschnitt · Untertitel bleiben an Ort und Stelle",
-    "captionHint": "Text zum Verschieben ziehen · Ecke zum Skalieren ziehen · zum Bearbeiten klicken",
+    "captionHint": "Bild zum Verschieben ziehen · Text zum Bearbeiten anklicken",
     "region": "Videovorschau",
     "title": "Vorschau",
     "size": "{width} × {height} · {fps} fps",
@@ -222,8 +222,6 @@
   },
   "export": {
     "exported": "Video exportiert",
-    "preparingClip": "Clip {order} wird vorbereitet…",
-    "queuedAll": "Clips zur Export-Warteschlange hinzugefügt",
     "backgroundStarted": "Hintergrundexport gestartet",
     "cancelled": "Export abgebrochen",
     "resolution": "Auflösung",
@@ -243,8 +241,8 @@
       "mp4": "MP4 · lass diesen Editor offen",
       "opus": "MP4 · Opus-Audio"
     },
-    "title": "Bereit für den Feed",
-    "description": "Exportiere deine aktuelle Bearbeitung. Hintergrundexporte laufen weiter, wenn du gehst.",
+    "title": "Kopie exportieren",
+    "description": "Exportiere eine separate MP4-Datei. Mit Video speichern aktualisierst du den Clip in deinen Ergebnissen.",
     "platform": "Plattform",
     "preset": "Export-Voreinstellung",
     "renderOn": "Rendern auf",
@@ -253,7 +251,6 @@
     "savingDraft": "Entwurf wird gespeichert…",
     "cancel": "Abbrechen",
     "browserProgress": "Fortschritt des Browser-Exports",
-    "exportAll": "Alle {count} Clips exportieren",
     "exportClip": "Clip exportieren",
     "queue": "Export-Warteschlange",
     "jobStatus": {
@@ -281,7 +278,6 @@
   },
   "workspace": {
     "keepLocal": "Dein Entwurf bleibt lokal. Speichere ihn, bevor du den Clip wechselst.",
-    "styleApplied": "Untertitelstil auf alle Clips angewendet",
     "combined": "Kombinierter Entwurf erstellt. Die Originalclips sind unverändert.",
     "generation": "Generierung",
     "undo": "Rückgängig",
@@ -292,7 +288,7 @@
     "backup": "Entwurf sichern",
     "reloadSaved": "Gespeicherte Version neu laden",
     "retryPreparation": "Vorbereitung erneut versuchen",
-    "storageFull": "Der Speicher dieses Browsers für SupoClip ist voll, daher kann er keine Sicherungskopie deiner letzten Änderungen behalten. Deine Bearbeitungen werden weiterhin in deinem Konto gespeichert: Warte auf „Alle Änderungen gespeichert“, bevor du diesen Tab schließt.",
+    "storageFull": "Dein Browser hat keinen Platz für Sicherungen. Warte vor dem Schließen, bis der Entwurf mit deinem Konto synchronisiert ist.",
     "yourClips": "Deine Clips",
     "clips": "Clips",
     "editClip": "Clip {order} bearbeiten",
@@ -305,7 +301,7 @@
     "combineOneMore": "Wähle noch einen Clip zum Zusammenführen.",
     "combineEmpty": "Hake zwei oder mehr Clips ab, um sie zu einem Entwurf zusammenzuführen.",
     "restore": "Original wiederherstellen",
-    "draftNote": "Generierte Clips werden nie überschrieben. Jede Änderung hier ist ein bearbeitbarer Entwurf.",
+    "draftNote": "Video speichern aktualisiert den Clip in deinen Ergebnissen, Downloads und geteilten Links. Ein Entwurf ist nur im Editor sichtbar.",
     "previewBack": "Holen wir deine Vorschau zurück",
     "preparingCanvas": "Deine Bearbeitungsfläche wird vorbereitet",
     "previewBackDetail": "Dein Originalclip ist sicher. Versuch die Vorbereitung erneut, um weiterzumachen.",
@@ -342,7 +338,7 @@
     "removeSelection": "Ausgewähltes B-Roll oder Edit entfernen",
     "undo": "Rückgängig",
     "redo": "Wiederholen",
-    "save": "Entwurf speichern",
+    "save": "Video speichern",
     "aiPrompt": "KI-Bearbeitung"
   },
   "broll": {
@@ -386,7 +382,8 @@
     "suggested": "{count, plural, one {# B-Roll-Clip} other {# B-Roll-Clips}} hinzugefügt.",
     "nothingSuggested": "Nichts Neues: Kein weiterer Moment nennt etwas Filmbares.",
     "suggestFailed": "B-Roll konnte nicht vorgeschlagen werden.",
-    "unavailable": "Stock-Footage ist auf diesem Server nicht eingerichtet, daher kann kein B-Roll hinzugefügt werden."
+    "unavailable": "Stock-Footage ist auf diesem Server nicht eingerichtet, daher kann kein B-Roll hinzugefügt werden.",
+    "trimmed": "Außerhalb des Schnitts"
   },
   "ai": {
     "label": "KI bitten, diesen Clip zu bearbeiten",
@@ -432,7 +429,7 @@
     "backupsClearNote": "Das Entfernen gespeicherter Kopien löscht nur ihren Rückgängig-Verlauf nach einem Neuladen. Deine Entwürfe bleiben in deinem Konto.",
     "backupsCleared": "{size} freigegeben. Nicht gespeicherte Änderungen wurden behalten.",
     "backupsNothing": "Nichts zu entfernen. Nicht gespeicherte Änderungen bleiben, bis sie in deinem Konto sind.",
-    "backupsBrowserNote": "Wenn du die Websitedaten von SupoClip in diesem Browser löschst, werden auch diese Kopien entfernt und du wirst abgemeldet. Tu das erst, wenn jeder offene Clip „Alle Änderungen gespeichert“ anzeigt.",
+    "backupsBrowserNote": "Beim Löschen der Websitedaten werden lokale Kopien entfernt und du wirst abgemeldet. Warte, bis alle Entwürfe synchronisiert sind.",
     "done": "Fertig"
   },
   "captionTemplates": {
@@ -731,5 +728,32 @@
       "overlay": "Overlay",
       "time": "Zeit"
     }
+  },
+  "video": {
+    "save": "Video speichern",
+    "saving": "Video wird gespeichert…",
+    "saved": "Video gespeichert",
+    "leave": "Änderungen im Video speichern?",
+    "keepDraft": "Als Entwurf behalten",
+    "progress": "Video wird aktualisiert… {progress}%",
+    "failed": "Das Speichern konnte nicht bestätigt werden. Dein Entwurf bleibt erhalten. Versuche es erneut.",
+    "download": "Gespeichertes Video herunterladen",
+    "conflict": "Der Entwurf wurde in einem anderen Tab geändert. Lade ihn neu, bevor du das Video speicherst.",
+    "busy": "Ein Video wird gerade gerendert. Warte, bis es fertig ist, und versuche es erneut.",
+    "background": "Im Hintergrund fortfahren"
+  },
+  "cut": {
+    "title": "Nach Wörtern schneiden",
+    "hint": "Wähle ein Wort und dann das letzte Wort des Abschnitts. Der Schnitt ändert Bild und Ton.",
+    "remove": "Entfernen",
+    "keep": "Nur Auswahl",
+    "atPlayhead": "Am Abspielkopf schneiden",
+    "playheadHint": "Halte an einem Bild an und ändere den Anfang oder das Ende. Du kannst den Schnitt rückgängig machen.",
+    "start": "Hier starten",
+    "end": "Hier enden",
+    "extend": "Clip verlängern",
+    "extraHint": "Füge angrenzendes Material hinzu, das bereits im Editor verfügbar ist.",
+    "earlier": "{seconds} s früher starten",
+    "later": "{seconds} s später enden"
   }
 }

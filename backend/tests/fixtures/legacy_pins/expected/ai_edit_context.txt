@@ -1,6 +1,9 @@
 Clip: 12.00 s of source, edited length 11.20 s.
 Playhead: 5.50 s (the creator may say "here" or "this part").
 Segments (play order): 0.00-4.20, 5.00-9.50, 9.50-12.00
+Playback 0.00-4.20 = source 0.00-4.20
+Playback 4.20-8.70 = source 5.00-9.50
+Playback 8.70-11.20 = source 9.50-12.00
 Captions: {"enabled":true,"font":"THEBOLDFONT","size":57.6,"color":"#FFFFFF","accent":"#FFE000","y":0.74,"background":false,"wordsPerLine":3,"karaoke":true,"uppercase":true,"template":"mrbeast"}
 Hook title: "I lost forty grand in one night"
 Framing: {"aspect":"vertical","fit":"cover","zoom":1.2,"x":0.45,"y":0.5}
@@ -20,7 +23,6 @@ w4 1.15 1.90 *$40,000
 w5 2.00 2.30 in
 w6 2.35 2.60 one
 w7 2.65 3.10 night.
-w8 4.30 4.60 um
 w9 5.10 5.50 Honestly?
 w10 5.60 5.90 It
 w11 5.95 6.20 was

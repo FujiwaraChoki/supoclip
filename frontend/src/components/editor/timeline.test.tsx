@@ -50,6 +50,7 @@ describe("Timeline zoomed scrubbing", () => {
           index={0}
           currentTime={0}
           mark={null}
+          cut={vi.fn()}
           toggleMark={vi.fn()}
           select={select}
           seek={seek}

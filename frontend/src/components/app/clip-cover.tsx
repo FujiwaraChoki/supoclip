@@ -15,10 +15,11 @@ function prefersReducedMotion(): boolean {
  * Poster-first clip thumbnail that mounts video playback only on hover.
  * Avoids eagerly downloading megabytes of MP4 data for every tile on initial load.
  */
-export const ClipCover = memo(function ClipCover({ src, poster, className, children }: {
+export const ClipCover = memo(function ClipCover({ src, poster, className, children, fit = "cover" }: {
   src: string | null;
   poster?: string | null;
   className?: string;
+  fit?: "cover" | "contain" | "natural";
   children?: React.ReactNode;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -26,6 +27,7 @@ export const ClipCover = memo(function ClipCover({ src, poster, className, child
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [failedPoster, setFailedPoster] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [ratio, setRatio] = useState(9 / 16);
   const [videoReady, setVideoReady] = useState(false);
 
   const hasPoster = Boolean(poster && failedPoster !== poster);
@@ -74,6 +76,7 @@ export const ClipCover = memo(function ClipCover({ src, poster, className, child
   return (
     <div
       className={cn("relative overflow-hidden bg-stone-900", className)}
+      style={fit === "natural" ? { aspectRatio: ratio, width: `calc(min(56dvh, 540px) * ${ratio})` } : undefined}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
     >
@@ -84,8 +87,11 @@ export const ClipCover = memo(function ClipCover({ src, poster, className, child
           alt=""
           loading="lazy"
           decoding="async"
+          onLoad={({ currentTarget: image }) => {
+            if (fit === "natural" && image.naturalHeight) setRatio(image.naturalWidth / image.naturalHeight);
+          }}
           onError={() => setFailedPoster(poster!)}
-          className="absolute inset-0 h-full w-full object-cover"
+          className={cn("absolute inset-0 h-full w-full", fit === "cover" ? "object-cover" : "object-contain")}
           aria-hidden
         />
       ) : (
@@ -102,6 +108,9 @@ export const ClipCover = memo(function ClipCover({ src, poster, className, child
           loop
           playsInline
           preload="none"
+          onLoadedMetadata={({ currentTarget: video }) => {
+            if (fit === "natural" && video.videoHeight) setRatio(video.videoWidth / video.videoHeight);
+          }}
           onLoadedData={() => setVideoReady(true)}
           onPlaying={() => setVideoReady(true)}
           onError={() => {
@@ -110,7 +119,8 @@ export const ClipCover = memo(function ClipCover({ src, poster, className, child
             setVideoReady(false);
           }}
           className={cn(
-            "absolute inset-0 h-full w-full object-cover transition-opacity duration-150",
+            "absolute inset-0 h-full w-full transition-opacity duration-150",
+            fit === "cover" ? "object-cover" : "object-contain",
             hasPoster && !videoReady ? "opacity-0" : "opacity-100",
           )}
           aria-hidden

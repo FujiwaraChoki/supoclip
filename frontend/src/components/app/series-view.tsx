@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Copy, Download, Loader2, Play, RotateCcw, Scissors } from "lucide-react";
 import { ClipCover } from "@/components/app/clip-cover";
 import { DownloadAllButton } from "@/components/app/download-all-button";
-import { isPart, partTitle, type WallClip } from "@/components/app/clip-wall";
+import { EditStatus, isPart, partTitle, type WallClip } from "@/components/app/clip-wall";
 import { Button } from "@/components/ui/button";
 import { getClipUrl } from "@/lib/clip-actions";
 import { useCopyText } from "@/lib/copy-text";
@@ -148,7 +148,9 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
         className="group relative w-24 shrink-0 self-start rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:w-32"
       >
         <ClipCover
-          src={getClipUrl(clip.video_url, clip.filename)}
+          fit="contain"
+          key={clip.media_version}
+          src={getClipUrl(clip.video_url, clip.media_version ?? clip.filename)}
           poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : null}
           className="aspect-[9/16] rounded-xl ring-1 ring-black/5"
         >
@@ -160,7 +162,7 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
       </button>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <p className="text-xs font-medium tabular-nums text-muted-foreground">{label}</p>
+        <p className="flex flex-wrap items-center gap-x-2 text-xs font-medium tabular-nums text-muted-foreground">{label}{editable && <EditStatus clip={clip} />}</p>
         <h3 className="mt-0.5 text-base font-semibold leading-snug">{title}</h3>
         {endsOn && <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{t("endsOn", { text: endsOn })}</p>}
 

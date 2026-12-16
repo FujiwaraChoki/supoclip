@@ -23,6 +23,8 @@ import { SINGLE_OUTPUT, type SourceRange, type Workflow, type WorkflowClipFields
 export interface WallClip extends WorkflowClipFields {
   id: string;
   filename: string;
+  media_version?: string;
+  editor_status?: "draft" | "saving" | "edited" | "failed" | null;
   start_time: string;
   end_time: string;
   duration: number;
@@ -91,12 +93,35 @@ function sourceMoments(clip: WallClip): SourceRange[] | null {
   return Array.isArray(ranges) && ranges.length > 1 ? ranges : null;
 }
 
-export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete }: {
+export function draftAction(clip: WallClip) {
+  if (clip.editor_status === "failed") return "editorState.retry";
+  return clip.editor_status === "draft" ? "editorState.resume" : null;
+}
+
+export function EditStatus({ clip }: { clip: WallClip }) {
+  const t = useTranslations("task");
+  if (!clip.editor_status) return null;
+  return (
+    <span className={cn(
+      "inline-flex items-center gap-1 text-xs font-medium",
+      clip.editor_status === "failed" ? "text-destructive"
+        : clip.editor_status === "draft" ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+    )}>
+      {clip.editor_status === "saving" && <Loader2 className="size-3 animate-spin" />}
+      {clip.editor_status === "edited" && <Check className="size-3" />}
+      {t(`editorState.${clip.editor_status}`)}
+    </span>
+  );
+}
+
+export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete, single, toolbar }: {
   clip: WallClip;
   taskId: string;
   busy: boolean;
   best: boolean;
   editable: boolean;
+  single?: boolean;
+  toolbar?: React.ReactNode;
   /** Parts in the series, for the "Part n of N" badge. */
   partTotal?: number;
   onOpen: () => void;
@@ -107,24 +132,29 @@ export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, edita
   const title = clipTitle(clip, t);
   const why = clip.workflow_meta?.why;
   return (
-    <article className="group @container animate-rise">
+    <article className={cn("group @container animate-rise", single && "mx-auto flex max-w-4xl flex-col gap-6 md:flex-row md:gap-9")}>
       <button
         type="button"
         onClick={onOpen}
         aria-label={t("preview", { title })}
-        className="block w-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className={cn("block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+          single ? "order-1 max-w-full shrink-0 self-center md:order-none md:max-w-[53%] md:self-start" : "w-full")}
       >
         <ClipCover
-          src={getClipUrl(clip.video_url, clip.filename)}
+          key={clip.media_version}
+          src={getClipUrl(clip.video_url, clip.media_version ?? clip.filename)}
           poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : null}
-          className="aspect-[9/16] rounded-xl ring-1 ring-black/5 transition-shadow duration-200 group-hover:shadow-xl"
+          fit={single ? "natural" : "contain"}
+          className={cn("rounded-xl ring-1 ring-black/5 transition-shadow duration-200 group-hover:shadow-xl",
+            single ? "max-w-full shadow-md" : "aspect-[9/16]")}
         >
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25" />
+          <div className={cn("pointer-events-none absolute inset-0 bg-gradient-to-t via-transparent",
+            single ? "from-black/35 to-transparent" : "from-black/75 to-black/25")} />
           {isPart(clip) ? (
             <span className="absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur">
               {partTotal ? t("partOf", { n: clip.part_number, total: partTotal }) : t("partLabel", { n: clip.part_number })}
             </span>
-          ) : best && (
+          ) : best && !single && (
             <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-foreground shadow">
               <Flame className="size-3" />{t("topPick")}
             </span>
@@ -134,39 +164,56 @@ export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, edita
               <ScoreRing score={clip.virality_score} size={36} />
             </span>
           )}
-          <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+          <span className={cn("absolute inset-0 flex items-center justify-center transition-opacity",
+            single ? "group-hover:opacity-70" : "opacity-0 group-hover:opacity-100")}>
             <span className="flex size-12 items-center justify-center rounded-full bg-white/90 text-black shadow-lg"><Play className="ml-0.5 size-5 fill-current" /></span>
           </span>
           <span className="absolute bottom-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white">{formatClipDuration(clip.duration)}</span>
         </ClipCover>
       </button>
-      <div className="mt-2.5 px-0.5">
-        {why ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <h3 tabIndex={0} className="line-clamp-2 cursor-default text-sm font-semibold leading-snug focus-visible:outline-none focus-visible:underline">{title}</h3>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-64">{why}</TooltipContent>
-          </Tooltip>
-        ) : (
-          <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{title}</h3>
-        )}
-        <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{clip.start_time} – {clip.end_time}</p>
-        <div className="mt-2 flex items-center gap-1">
-          <Button size="sm" variant="outline" className="h-7 flex-1 px-2 text-xs" onClick={onDownload} disabled={busy} aria-label={t("downloadNamed", { title })}>
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}<span className="hidden @min-[190px]:inline">{t("download")}</span>
-          </Button>
-          {editable && (
-            <Button size="sm" variant="outline" className="h-7 px-2 text-xs" asChild>
-              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-3.5" />{t("edit")}</Link>
-            </Button>
+      <div className={single ? "contents md:block md:min-w-0 md:flex-1 md:pt-3" : "mt-2.5 px-0.5"}>
+        <div>
+          {single ? (
+            <h2 className="font-display text-xl font-bold tracking-tight break-words sm:text-2xl">{title}</h2>
+          ) : why ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <h3 tabIndex={0} className="line-clamp-2 cursor-default text-sm font-semibold leading-snug focus-visible:outline-none focus-visible:underline">{title}</h3>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-64">{why}</TooltipContent>
+            </Tooltip>
+          ) : (
+            <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{title}</h3>
           )}
-          {onDelete && (
-            <Button size="icon-sm" variant="ghost" className="size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={onDelete} aria-label={t("deleteClip")}>
-              <Trash2 className="size-3.5" />
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-muted-foreground">
+            <span>{single ? t("sourceMoment", { time: clip.start_time }) : <>{clip.start_time} – {clip.end_time}</>}</span>
+            {editable && <EditStatus clip={clip} />}
+          </p>
+          <div className={single ? "mt-4 flex flex-wrap items-center gap-2" : "mt-2 flex items-center gap-1"}>
+            <Button size="sm" variant={single ? "default" : "outline"} className={single ? undefined : "h-7 flex-1 px-2 text-xs"} onClick={onDownload} disabled={busy} aria-label={t("downloadNamed", { title })}>
+              {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}<span className="hidden @min-[190px]:inline">{t("download")}</span>
             </Button>
-          )}
+            {editable && (
+              <Button size="sm" variant="outline" className={single ? undefined : "h-7 px-2 text-xs"} asChild>
+                <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-3.5" />
+                  {t(single ? draftAction(clip) ?? "edit" : "edit")}
+                </Link>
+              </Button>
+            )}
+            {onDelete && (
+              <Button size="icon-sm" variant="ghost" className="size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={onDelete} aria-label={t("deleteClip")}>
+                <Trash2 className="size-3.5" />
+              </Button>
+            )}
+          </div>
+          {toolbar && <div className="mt-3 flex flex-wrap items-center gap-3">{toolbar}</div>}
         </div>
+        {single && (why || clip.text) && (
+          <div className="order-2 space-y-5 break-words md:mt-6">
+            {why && <p className="text-sm leading-relaxed text-muted-foreground">{why}</p>}
+            {clip.text && <TranscriptPreview text={clip.text} clipTitle={title} />}
+          </div>
+        )}
       </div>
     </article>
   );
@@ -200,12 +247,12 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
   const moments = clip ? sourceMoments(clip) : null;
   const meta = clip?.workflow_meta;
   useEffect(() => {
-    if (!clip) return;
+    if (!clip || total < 2) return;
     const onKey = (event: KeyboardEvent) => {
       if (document.querySelector("[data-slot=sheet-content]")) return;
       if (
         (event.target as HTMLElement | null)?.closest(
-          "input, textarea, select, [contenteditable=true], [role=listbox], [role=combobox], [role=checkbox], [role=switch], [role=slider]",
+          "input, textarea, video, select, [contenteditable=true], [role=listbox], [role=combobox], [role=checkbox], [role=switch], [role=slider]",
         )
       )
         return;
@@ -214,31 +261,33 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [clip, onNavigate]);
+  }, [clip, onNavigate, total]);
 
   return (
     <Dialog open={clip !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[92dvh] max-w-5xl gap-0 overflow-hidden p-0 md:grid-cols-[auto_1fr]">
+      <DialogContent className="max-h-[92dvh] max-w-5xl gap-0 overflow-hidden p-0 md:grid-cols-[auto_minmax(0,1fr)]">
         {clip && (
           <>
             <div className="relative flex items-center justify-center bg-stone-950 p-3 md:p-4">
               <DynamicVideoPlayer
-                key={clip.id}
-                src={getClipUrl(clip.video_url, clip.filename)}
+                key={clip.media_version ?? clip.id}
+                src={getClipUrl(clip.video_url, clip.media_version ?? clip.filename)}
                 poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : undefined}
                 autoPlay
-                className="h-[min(58dvh,560px)]! md:h-[min(80dvh,640px)]!"
+                className="max-w-[calc(100vw-4rem)] md:max-w-[min(50vw,36rem)]"
               />
             </div>
             <div className="flex min-h-0 flex-col overflow-y-auto">
-              <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
-                <span className="tabular-nums">{t("position", { current: index + 1, total })}</span>
-                <div className="flex items-center gap-1">
-                  <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(-1)} aria-label={t("previous")}><ChevronLeft className="size-4" /></Button>
-                  <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(1)} aria-label={t("next")}><ChevronRight className="size-4" /></Button>
+              {total > 1 && (
+                <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
+                  <span className="tabular-nums">{t("position", { current: index + 1, total })}</span>
+                  <div className="flex items-center gap-1">
+                    <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(-1)} aria-label={t("previous")}><ChevronLeft className="size-4" /></Button>
+                    <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(1)} aria-label={t("next")}><ChevronRight className="size-4" /></Button>
+                  </div>
                 </div>
-              </div>
-              <div className="space-y-5 p-5">
+              )}
+              <div className={cn("space-y-5 p-5", total === 1 && "md:pt-10")}>
                 <div>
                   {isPart(clip) && (
                     <p className="mb-1 text-xs font-medium tabular-nums text-muted-foreground">
@@ -247,7 +296,8 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                   )}
                   <DialogTitle className="font-display text-xl font-bold leading-tight">{clipTitle(clip, t)}</DialogTitle>
                   <DialogDescription className="mt-1 tabular-nums">
-                    {moments ? formatClipDuration(clip.duration) : <>{clip.start_time} – {clip.end_time} · {formatClipDuration(clip.duration)}</>}
+                    {formatClipDuration(clip.duration)}
+                    {!moments && <> · {t("sourceMoment", { time: clip.start_time })}</>}
                   </DialogDescription>
                 </div>
 
@@ -307,7 +357,7 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                 </Button>
                 {editable && (
                   <Button size="sm" variant="outline" asChild>
-                    <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
+                    <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t(draftAction(clip) ?? "openInEditor")}</Link>
                   </Button>
                 )}
                 {actions}

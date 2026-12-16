@@ -11,6 +11,9 @@ import {
   brollOf,
   clamp,
   insertBroll,
+  mappedBroll,
+  renderSegments,
+  sourceAtTrackTime,
   placeBroll,
   timecode,
   type BRollClip,
@@ -21,6 +24,7 @@ import {
 import { cn } from "@/lib/utils";
 import { editorMessage, Field, Range, Section } from "./studio-ui";
 import { editorRequest } from "./use-editor";
+import { TimeInput } from "./time-input";
 
 interface Props {
   doc: EditDocument;
@@ -28,6 +32,7 @@ interface Props {
   endpoint: string;
   /** Playhead on the source timeline; new footage goes here. */
   time: number;
+  editTime: number;
   seek: (time: number, end?: number) => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   selected: string | null;
@@ -36,7 +41,7 @@ interface Props {
 
 const sortByStart = (clips: BRollClip[]) => [...clips].sort((a, b) => a.start - b.start);
 
-export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected, select }: Props) {
+export function BRollPanel({ doc, asset, endpoint, time, editTime, seek, update, selected, select }: Props) {
   const t = useTranslations("editor");
   const [available, setAvailable] = useState<boolean | null>(null);
   const [query, setQuery] = useState("");
@@ -48,6 +53,9 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
   const [replacing, setReplacing] = useState(false);
   const clips = brollOf(doc);
   const clip = clips.find((b) => b.id === selected) ?? null;
+  // One editable source overlay can have multiple occurrences in the cut.
+  const pieces = mappedBroll({ ...doc, segments: renderSegments(doc.segments) });
+  const selectedPiece = pieces.find(piece => piece.clip.id === selected);
 
   useEffect(() => {
     let cancelled = false;
@@ -175,34 +183,37 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
       >
         {clips.length > 0 ? (
           <ul className="space-y-1" aria-label={t("broll.listLabel")}>
-            {clips.map((b) => (
-              <li key={b.id}>
-                <button
-                  type="button"
-                  aria-pressed={b.id === selected}
-                  onClick={() => {
-                    select(b.id);
-                    seek(b.start, b.end);
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-2.5 rounded-md border p-1.5 text-left text-xs transition-colors hover:bg-accent",
-                    b.id === selected && "border-primary ring-1 ring-primary",
-                  )}
-                >
-                  <span
-                    aria-hidden
-                    className="h-9 w-6 shrink-0 rounded-sm bg-muted bg-cover bg-center"
-                    style={b.footage.thumbnail ? { backgroundImage: `url(${b.footage.thumbnail})` } : undefined}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{b.query || t("broll.untitled")}</span>
-                    <span className="block tabular-nums text-muted-foreground">
-                      {timecode(b.start)} – {timecode(b.end)}
+            {clips.map((b) => {
+              const piece = pieces.find(item => item.clip.id === b.id);
+              return (
+                <li key={b.id}>
+                  <button
+                    type="button"
+                    aria-pressed={b.id === selected}
+                    onClick={() => {
+                      select(b.id);
+                      seek(b.start, b.end);
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-md border p-1.5 text-left text-xs transition-colors hover:bg-accent",
+                      b.id === selected && "border-primary ring-1 ring-primary",
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className="h-9 w-6 shrink-0 rounded-sm bg-muted bg-cover bg-center"
+                      style={b.footage.thumbnail ? { backgroundImage: `url(${b.footage.thumbnail})` } : undefined}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{b.query || t("broll.untitled")}</span>
+                      <span className="block tabular-nums text-muted-foreground">
+                        {piece ? `${timecode(piece.start)} – ${timecode(piece.end)}` : t("broll.trimmed")}
+                      </span>
                     </span>
-                  </span>
-                </button>
-              </li>
-            ))}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="text-xs text-muted-foreground">{t("broll.empty")}</p>
@@ -258,16 +269,15 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
           <div className="grid grid-cols-2 gap-3">
             {(["start", "end"] as const).map((edge) => (
               <Field key={edge} label={t(`broll.${edge}`)}>
-                <Input
+                <TimeInput
                   type="number"
                   step="0.01"
+                  min={0}
                   className="h-8 tabular-nums"
                   aria-label={t(`broll.${edge}Seconds`)}
-                  value={Number(clip[edge].toFixed(2))}
-                  onChange={(e) => {
-                    if (e.target.value === "") return;
-                    const value = Number(e.target.value);
-                    if (!Number.isFinite(value)) return;
+                  seconds={selectedPiece?.[edge] ?? clip[edge]}
+                  commit={seconds => {
+                    const value = selectedPiece ? sourceAtTrackTime(doc, seconds, edge).source : seconds;
                     update(
                       (d) =>
                         placeBroll(
@@ -328,7 +338,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
 
       <Section
         title={replacing ? t("broll.replaceTitle") : t("broll.searchTitle")}
-        description={replacing ? t("broll.replaceDescription") : t("broll.searchDescription", { time: timecode(time) })}
+        description={replacing ? t("broll.replaceDescription") : t("broll.searchDescription", { time: timecode(editTime) })}
       >
         <form
           className="flex gap-2"

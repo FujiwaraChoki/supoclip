@@ -407,7 +407,7 @@
   "editor": {
     "eyebrow": "Integriertes Studio",
     "title": "Jeden Clip bearbeiten, ohne die App zu wechseln",
-    "body": "Die meisten KI-Clipper liefern fast fertige Clips, die du doch noch in CapCut oder Premiere nachbessern musst. Bei SupoClip öffnet sich jeder Clip im Browser-Studio für Korrekturen an Schnitt, Text und Bildausschnitt in Sekunden.",
+    "body": "Wähle Wörter aus, um einen Satz zu schneiden, ziehe das Bild für einen neuen Ausschnitt und korrigiere Untertitel direkt im Video. Speichere das Ergebnis im Projekt.",
     "tryIt": "Interaktive Vorschau. Klicke durch die Tabs, wechsle das Seitenverhältnis oder ziehe an den Reglern.",
     "points": {
       "timeline": {
@@ -436,11 +436,11 @@
       },
       "drafts": {
         "title": "Automatisches Speichern und Undo",
-        "description": "Änderungen speichern sich automatisch mit Rückgängig, Wiederholen und Kurzbefehlen. Generierte Originale werden nie überschrieben."
+        "description": "Dein Entwurf wird automatisch gespeichert. Mit „Video speichern“ aktualisierst du den Clip, Downloads und geteilte Links. Der ursprüngliche Schnitt lässt sich wiederherstellen."
       },
       "export": {
         "title": "Einzeln oder als Stapel exportieren",
-        "description": "Rendere direkt im Browser oder im Hintergrund für Shorts, TikTok und Reels, einzeln oder alle auf einmal."
+        "description": "Exportiere eine Kopie für TikTok, Reels oder Shorts im Browser oder im Hintergrund."
       }
     }
   },

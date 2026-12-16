@@ -21,6 +21,8 @@ import {
   outputSize,
   renderSegments,
   sequence,
+  segmentFraming,
+  usesLayout,
   type EditDocument,
   type EditorState,
 } from "./document";
@@ -96,6 +98,7 @@ export async function exportDraft(
   assertBrowserExportable(doc);
   signal.throwIfAborted();
   // Preserve a continuous dissolve (and frame timestamps) through UI splits.
+  const shots = renderSegments(doc.segments, true);
   doc = { ...doc, segments: renderSegments(doc.segments) };
   const m = await import("mediabunny");
   signal.throwIfAborted();
@@ -124,10 +127,10 @@ export async function exportDraft(
       throw new Error("Could not load the edit fonts. Use background export.");
     }
   }
-  const useLayout = !!asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical";
-  const mediaUrl = useLayout ? url.replace(/clean\.mp4$/, "layout.mp4") : url;
-  // Behind-the-speaker text and reactions are refused above, so no matte or GIF is needed here.
-  const fxSession: EditorFxSession = { base: useLayout ? "layout" : "clean", faceTrack: asset.faceTrack ?? null, matte: false };
+  const layoutUrl = url.replace(/clean\.mp4$/, "layout.mp4");
+  const onlyLayout = shots.every(s => usesLayout(doc, s, asset));
+  const mixed = !onlyLayout && shots.some(s => usesLayout(doc, s, asset));
+  const mediaUrl = onlyLayout ? layoutUrl : url;
   const response = await fetch(mediaUrl, { signal });
   if (!response.ok) throw new Error("Could not load the source video.");
   const input = new m.Input({
@@ -147,6 +150,7 @@ export async function exportDraft(
     throw new Error("Canvas is unavailable. Use background export.");
   }
   let finalized = false;
+  let layout: InstanceType<typeof m.Input> | undefined;
   // Stock footage is decoded alongside the clip and drawn under the captions.
   const pieces = mappedBroll(doc);
   const footage = new Map<string, { input: InstanceType<typeof m.Input>; sink: InstanceType<typeof m.VideoSampleSink> }>();
@@ -178,6 +182,14 @@ export async function exportDraft(
       throw new Error(
         "This browser cannot decode the source. Use background export.",
       );
+    if (mixed) {
+      const response = await fetch(layoutUrl, { signal });
+      if (!response.ok) throw new Error("Could not load the source video.");
+      layout = new m.Input({ source: new m.BlobSource(await response.blob()), formats: m.ALL_FORMATS });
+    }
+    const generated = await layout?.getPrimaryVideoTrack();
+    if (mixed && (!generated || !(await generated.canDecode())))
+      throw new Error("This browser cannot decode the source. Use background export.");
     const videoSource = new m.CanvasSource(canvas, { codec: "avc", bitrate });
     output.addVideoTrack(videoSource);
     if ((audio || fxProgram) && !audioCodec)
@@ -224,8 +236,9 @@ export async function exportDraft(
     };
     const renderVideo = async () => {
       let cursor = 0;
-      for (const segment of doc.segments) {
-        const sink = new m.VideoSampleSink(video);
+      for (const segment of shots) {
+        const frame = segmentFraming(doc, segment);
+        const sink = new m.VideoSampleSink(generated && usesLayout(doc, segment, asset) ? generated : video);
         for await (const sample of sink.samples(segment.start, segment.end)) {
           try {
             workSignal.throwIfAborted();
@@ -245,6 +258,9 @@ export async function exportDraft(
                   sample.draw(target, rect.x, rect.y, rect.width, rect.height),
                 asset.captionLooks,
                 layer,
+                "all",
+                undefined,
+                frame,
               );
             } finally {
               brollSample?.close();
@@ -266,9 +282,12 @@ export async function exportDraft(
       const groups = fxFrameTimes(doc);
       const total = Math.max(1, groups.reduce((sum, g) => sum + g.frames.length, 0));
       let done = 0;
-      for (const { frames } of groups) {
+      for (const { frames, segment } of groups) {
         if (!frames.length) continue;
-        const sink = new m.VideoSampleSink(video);
+        const layout = usesLayout(doc, segment, asset);
+        const fxSession: EditorFxSession = { base: layout ? "layout" : "clean", faceTrack: asset.faceTrack ?? null, matte: false };
+        const crop = segmentFraming(doc, segment);
+        const sink = new m.VideoSampleSink(generated && layout ? generated : video);
         let k = 0;
         let last: InstanceType<typeof m.VideoSample> | null = null;
         try {
@@ -300,6 +319,7 @@ export async function exportDraft(
                 layer,
                 "all",
                 { o: frame.at, session: fxSession },
+                crop,
               );
             } finally {
               brollSample?.close();
@@ -472,6 +492,7 @@ export async function exportDraft(
   } finally {
     if (!finalized) await output.cancel().catch(() => {});
     input.dispose();
+    layout?.dispose();
     for (const { input: footageInput } of footage.values()) footageInput.dispose();
   }
 }

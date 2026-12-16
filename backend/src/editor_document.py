@@ -32,7 +32,15 @@ class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+class Crop(Model):
+    fit: Literal["contain", "cover", "auto"] = "cover"
+    zoom: float = Field(default=1, ge=1, le=3)
+    x: float = Field(default=0.5, ge=0, le=1)
+    y: float = Field(default=0.5, ge=0, le=1)
+
+
 class Segment(Model):
+    crop: Crop | None = Field(default=None, exclude_if=lambda value: value is None)
     id: str = Field(min_length=1, max_length=100)
     start: float = Field(ge=0)
     end: float = Field(gt=0)
@@ -298,7 +306,7 @@ def output_size(document: EditDocument, width: int, height: int):
     return max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2)
 
 
-def mapped_words(document: EditDocument):
+def mapped_words(document: EditDocument, *, limit: int | None = None):
     result = []
     cursor = 0.0
     previous_end = None
@@ -308,8 +316,10 @@ def mapped_words(document: EditDocument):
         continuous = previous_end is not None and abs(segment.start - previous_end) < 1e-6
         current_words = {}
         for word in ordered_words:
+            if word.start >= segment.end:
+                break
             start, end = max(segment.start, word.start), min(segment.end, word.end)
-            if end > start and word.text.strip():
+            if end - start > 1e-6 and word.text.strip():
                 piece = {
                     **word.model_dump(),
                     "start": cursor + start - segment.start,
@@ -321,6 +331,8 @@ def mapped_words(document: EditDocument):
                     current_words[word.id] = previous
                 else:
                     result.append(piece)
+                    if limit is not None and len(result) >= limit:
+                        return result
                     current_words[word.id] = piece
         cursor += segment.end - segment.start
         previous_end = segment.end
@@ -328,10 +340,11 @@ def mapped_words(document: EditDocument):
     return result
 
 
-def continuous_segments(segments: list[Segment]) -> list[Segment]:
+def continuous_segments(segments: list[Segment], *, picture: bool = False) -> list[Segment]:
     result = []
     for segment in segments:
-        if result and abs(result[-1].end - segment.start) < TIME_EPSILON:
+        if (result and abs(result[-1].end - segment.start) < TIME_EPSILON
+                and (not picture or result[-1].crop == segment.crop)):
             result[-1] = result[-1].model_copy(update={"end": segment.end})
         else:
             result.append(segment)
@@ -878,6 +891,10 @@ class RenderDocumentContext:
     base_video: Literal["layout", "clean"]
     session_dir: Path
     run_render_hooks: RenderHooks
+    # A crop can switch a shot from the generated layout to the original frame.
+    # Keep these inputs separate so a B-roll retry never drops the creator's framing.
+    picture_inputs: tuple[str, ...] = ()
+    picture_head: str | None = None
 
 
 def fx_render_outcome(result: Any) -> tuple[str, list[dict]]:
@@ -906,22 +923,21 @@ def _voice_fragment(segments: list[tuple[str, float, float]]) -> str:
 def _fx_render_context(document: EditDocument, *, source: Path, output: Path, ass: Path, fonts: Path | None,
                        overlays: list[dict], geometry: str, effect_filters: str, width: int, height: int,
                        audio: bool, encode_args: list[str], base_video: Literal["layout", "clean"],
-                       directory: Path, hooks: RenderHooks) -> RenderDocumentContext:
+                       directory: Path, hooks: RenderHooks, cuts: list[str], sources: list[Path],
+                       individual: bool) -> RenderDocumentContext:
     """The studio's P1 head (cuts, framing, ``doc.effects``, B-roll; no subtitles) and the rest of the context."""
     from .media.broll_overlay import broll_input_args, broll_overlay_graph
 
-    head = [
-        f"[0:v]trim=start={segment.start}:end={segment.end},setpts=PTS-STARTPTS[fxh_v{index}]"
-        for index, segment in enumerate(document.segments)
-    ]
+    head = [f"{cut}[fxh_v{index}]" for index, cut in enumerate(cuts)]
     head.append(
-        "".join(f"[fxh_v{index}]" for index in range(len(document.segments)))
-        + f"concat=n={len(document.segments)}:v=1:a=0[fxh_video]"
+        "".join(f"[fxh_v{index}]" for index in range(len(cuts)))
+        + f"concat=n={len(cuts)}:v=1:a=0[fxh_video]"
     )
     head.append(f"[fxh_video]{geometry},{effect_filters}[fxh_framed]")
+    picture_head = ";".join(head)
     head_label = "[fxh_framed]"
     if overlays:
-        graph, head_label = broll_overlay_graph("[fxh_framed]", overlays, width, height)
+        graph, head_label = broll_overlay_graph("[fxh_framed]", overlays, width, height, first_input=len(sources))
         head.append(graph)
 
     def subtitle_ass_builder(*, include_captions=True, time_map=None, censor_spans=None, hook_title=True) -> Path:
@@ -946,7 +962,19 @@ def _fx_render_context(document: EditDocument, *, source: Path, output: Path, as
         base_video=base_video,
         session_dir=directory,
         run_render_hooks=hooks,
+        picture_inputs=tuple(arg for path in sources[1:] for arg in ("-i", str(path))),
+        picture_head=picture_head if individual else None,
     )
+
+
+def _geometry(framing: Crop | Framing, sw: int, sh: int, width: int, height: int) -> str:
+    scale = (max if framing.fit == "cover" else min)(
+        width / sw, height / sh
+    ) * framing.zoom
+    rw, rh = max(2, round(sw * scale / 2) * 2), max(2, round(sh * scale / 2) * 2)
+    # Crop overflow and position letterboxing using the same normalized anchor.
+    cw, ch = min(width, rw), min(height, rh)
+    return f"scale={rw}:{rh},crop={cw}:{ch}:{(rw - cw) * framing.x}:{(rh - ch) * framing.y},pad={width}:{height}:{(width - cw) * framing.x}:{(height - ch) * framing.y}:black,setsar=1"
 
 
 def render_document(
@@ -973,20 +1001,22 @@ def render_document(
     # A split without a source-time jump is one continuous picture. Render it
     # as such so a split inside a dissolve cannot reset its opacity or discard
     # a sub-frame B-roll fragment. Keep the editable draft and its IDs intact.
+    shots = continuous_segments(document.segments, picture=True)
     document = document.model_copy(update={"segments": continuous_segments(document.segments)})
-
-    base_video = "layout" if document.framing.fit == "auto" and document.framing.aspect == "vertical" and (directory / "layout.mp4").exists() else "clean"
-    source = directory / f"{base_video}.mp4"
-    sw, sh = _ffprobe_size(source)
-    width, height = output_size(document, sw, sh)
     framing, effects = document.framing, document.effects
-    scale = (max if framing.fit == "cover" else min)(
-        width / sw, height / sh
-    ) * framing.zoom
-    rw, rh = max(2, round(sw * scale / 2) * 2), max(2, round(sh * scale / 2) * 2)
-    # Crop overflow and position letterboxing using the same normalized anchor.
-    cw, ch = min(width, rw), min(height, rh)
-    geometry = f"scale={rw}:{rh},crop={cw}:{ch}:{(rw - cw) * framing.x}:{(rh - ch) * framing.y},pad={width}:{height}:{(width - cw) * framing.x}:{(height - ch) * framing.y}:black,setsar=1"
+    layout = directory / "layout.mp4"
+    has_layout = framing.aspect == "vertical" and layout.exists()
+    def picture(segment: Segment) -> Path:
+        return layout if has_layout and (segment.crop or framing).fit == "auto" else directory / "clean.mp4"
+
+    sources = list(dict.fromkeys(picture(segment) for segment in shots))
+    source = sources[0]
+    base_video = "layout" if source == layout else "clean"
+    dimensions = {path: _ffprobe_size(path) for path in sources}
+    width, height = output_size(document, *dimensions[source])
+    # Only split the scaling work when the picture changes across a cut.
+    individual = any(s.crop for s in shots)
+    geometry = "null" if individual else _geometry(framing, *dimensions[source], width, height)
     # CSS brightness/contrast use RGB multiplication followed by a midpoint shift.
     gain = effects.brightness / 100 * effects.contrast / 100
     offset = 128 * (1 - effects.contrast / 100)
@@ -1041,7 +1071,12 @@ def render_document(
         "-movflags",
         "+faststart",
     ]
-    # editor_document.render_document, after the B-roll graph is built and before encoding:
+    # Build the picture cuts once for both the standard and dynamic renderers.
+    cuts = []
+    for segment in shots:
+        path = picture(segment)
+        crop = "," + _geometry(segment.crop or framing, *dimensions[path], width, height) if individual else ""
+        cuts.append(f"[{sources.index(path)}:v]trim=start={segment.start}:end={segment.end},setpts=PTS-STARTPTS{crop}")
     if document_needs_fx(document):          # doc.fx with cues/music/globals, or an FX caption template
         from . import editor_fx_render
 
@@ -1049,16 +1084,15 @@ def render_document(
             document, source=source, output=output, ass=ass, fonts=fonts, overlays=overlays, geometry=geometry,
             effect_filters=effect_filters, width=width, height=height, audio=audio, encode_args=video_encode,
             base_video=base_video, directory=directory, hooks=RenderHooks(should_cancel, on_progress),
+            cuts=cuts, sources=sources, individual=individual,
         )
         try:
             return editor_fx_render.render_document_fx(document, ctx)   # ctx: RenderDocumentContext (dataclass, WP15a)
         finally:
             ass.unlink(missing_ok=True)
     filters, joins = [], []
-    for index, segment in enumerate(document.segments):
-        filters.append(
-            f"[0:v]trim=start={segment.start}:end={segment.end},setpts=PTS-STARTPTS[v{index}]"
-        )
+    for index, segment in enumerate(shots):
+        filters.append(f"{cuts[index]}[v{index}]")
         joins.append(f"[v{index}]")
         if audio:
             filters.append(
@@ -1067,7 +1101,7 @@ def render_document(
             joins.append(f"[a{index}]")
     filters.append(
         "".join(joins)
-        + f"concat=n={len(document.segments)}:v=1:a={int(audio)}[video]"
+        + f"concat=n={len(shots)}:v=1:a={int(audio)}[video]"
         + ("[audio]" if audio else "")
     )
     write_ass(ass, document, width, height)
@@ -1076,7 +1110,7 @@ def render_document(
         # Footage fills the output frame over the framed, graded picture and
         # under the captions, as in the preview.
         filters.append(f"[video]{geometry},{effect_filters}[framed]")
-        graph, label = broll_overlay_graph("[framed]", overlays, width, height)
+        graph, label = broll_overlay_graph("[framed]", overlays, width, height, first_input=len(sources))
         filters.append(graph)
         filters.append(f"{label}{subtitles}[outv]")
     else:
@@ -1093,8 +1127,7 @@ def render_document(
     command = [
         "ffmpeg",
         "-y",
-        "-i",
-        str(source),
+        *(arg for path in sources for arg in ("-i", str(path))),
         *broll_input_args(overlays),
         "-filter_complex",
         ";".join(filters),

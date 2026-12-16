@@ -246,7 +246,7 @@ for (const mode of ["move", "trim"] as const) {
     await expect.poll(() => saved().document.broll![0].start).toBeCloseTo(1.15, 2);
     await page.mouse.move(x + delta * 2, y, { steps: 5 });
     await page.getByRole("tab", { name: "Audio", exact: true }).click();
-    await page.getByRole("switch", { name: "Mute export audio", exact: true }).click();
+    await page.getByRole("switch", { name: "Mute video", exact: true }).click();
     // Another autosave proves hovering did not change the cutaway.
     await expect.poll(() => saved().document.muted).toBe(true);
     expect(saved().document.broll![0].start).toBeCloseTo(1.15, 2);
@@ -283,7 +283,8 @@ for (const reordered of [false, true]) test(`B-roll drag crosses ${reordered ? "
   await page.reload();
   await expect(block).toBeVisible();
   if (!reordered) {
-    await page.getByRole("button", { name: "Export", exact: true }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Export a copy", exact: true }).click();
     await page.getByRole("button", { name: /On this device/ }).click();
     const download = page.waitForEvent("download", { timeout: 60000 });
     await page.getByRole("button", { name: "Export clip", exact: true }).click();
@@ -316,7 +317,8 @@ for (const { name, broll, at, segments, blue = [200, 256] } of exportCases) {
       await expect.poll(async () => (await canvasColor(page)).blue).toBeGreaterThan(blue[0] - 10);
       await expect.poll(async () => (await canvasColor(page)).blue).toBeLessThan(blue[1]);
     }
-    await page.getByRole("button", { name: "Export", exact: true }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Export a copy", exact: true }).click();
     await page.getByRole("button", { name: /On this device/ }).click();
     const downloadPromise = page.waitForEvent("download", { timeout: 60000 });
     await page.getByRole("button", { name: "Export clip", exact: true }).click();
@@ -360,7 +362,8 @@ test("browser export matches the independently moved and resized preview text", 
   });
   await expect.poll(async () => (await layerBox(1)).width).toBeGreaterThan(.05);
   const title = await layerBox(1), caption = await layerBox(2);
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Export a copy", exact: true }).click();
   await page.getByRole("button", { name: /On this device/ }).click();
   const download = page.waitForEvent("download", { timeout: 60000 });
   await page.getByRole("button", { name: "Export clip", exact: true }).click();
@@ -403,7 +406,8 @@ test("browser export keeps individual caption placements separate", async ({ pag
   await seekTo(page, 2);
   await expect.poll(async () => (await raster()).x / 640).toBeCloseTo(.5, 2);
   const secondPreview = await raster();
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Export a copy", exact: true }).click();
   await page.getByRole("button", { name: /On this device/ }).click();
   const download = page.waitForEvent("download", { timeout: 60000 });
   await page.getByRole("button", { name: "Export clip", exact: true }).click();
@@ -447,4 +451,17 @@ test("dragging a B-roll continuation across a contiguous split keeps its length 
   await expect.poll(() => saved().document.broll![0].start).toBeCloseTo(.3, 2);
   await page.reload(); await expect(continuation).toBeVisible();
   expect(saved().document.broll![0].end - saved().document.broll![0].start).toBeCloseTo(2, 6);
+});
+
+test("B-roll times use the visible playback clock and stay on the same source footage", async ({ page }) => {
+  const { saved } = await setup(page, {
+    document: { ...structuredClone(draft), broll: [generated], segments: [{ id: "cut", start: .75, end: 2.5 }] },
+  });
+  await page.getByRole("button", { name: /B-roll mountain summit/ }).click();
+  const start = page.getByLabel("B-roll start, seconds", { exact: true });
+  await expect(start).toHaveValue("0.25");
+  await expect(page.getByLabel("B-roll end, seconds", { exact: true })).toHaveValue("1.25");
+  await start.fill("0.32");
+  await start.press("Enter");
+  await expect.poll(() => saved().document.broll?.[0].start).toBeCloseTo(1.07);
 });

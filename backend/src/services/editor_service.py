@@ -507,7 +507,7 @@ def bake_editor_layout(
         for key in ("segments", "source_size", "caption_band"):
             if layout.get(key):
                 report[key] = layout[key]
-    if preserve_content and layout["kind"] not in PRESERVED_LAYOUT_KINDS:
+    if preserve_content:
         destination = clean.with_name("layout.mp4")
         if apply_editor_layout(clean, layout, destination):
             atomic_json(clean.with_name("layout.json"), {"landscapeRecommended": bool(layout.get("landscape_recommended"))})
@@ -635,15 +635,14 @@ def rebased_caption_transforms(
 
 
 async def document_footage(document: EditDocument) -> dict:
-    """Local files for a draft's B-roll footage, keyed by footage; missing ones are skipped."""
+    """Fetch each visible cutaway once, even if a split reuses it."""
     from ..broll import ensure_footage_file
+    from ..editor_document import mapped_broll
 
     files = {}
-    for clip in sorted(document.broll, key=lambda b: b.start):
-        key = clip.footage.key
-        if key in files:
-            continue
-        path = await ensure_footage_file(clip.footage.model_dump())
+    footage = {piece["footage"].key: piece["footage"] for piece in mapped_broll(document)}
+    for key, item in footage.items():
+        path = await ensure_footage_file(item.model_dump())
         if path is None:
             logging.getLogger(__name__).warning("B-roll footage %s unavailable for export", key)
             continue
@@ -1034,19 +1033,25 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             source_offsets = load_clip_output_offsets(metadata_path, ranges)
             source_map_file = clip_source_map_path(metadata_path)
             has_offsets = source_map_file.exists() and "output_offsets" in json.loads(source_map_file.read_text())
+            from .editor_window import available_window
+            # This happens after source acquisition. Never expand a download.
+            window = await run_in_thread(available_window, source, local_ranges, ranges)
+            render_ranges = window.expand(local_ranges)
+            render_offsets = window.offsets(source_offsets)
+            expected = expected_prepared_duration(ranges, source_offsets)
             if has_offsets and len(local_ranges) > 1:
                 from ..media.ffmpeg import render_source_ranges_ffmpeg
-                rendered = await run_in_thread(render_source_ranges_ffmpeg, source, local_ranges, clean, source_offsets)
+                rendered = await run_in_thread(render_source_ranges_ffmpeg, source, render_ranges, clean, render_offsets)
             else:
                 rendered = await run_in_thread(
                     create_optimized_clip,
                     source,
-                    local_ranges[0][0],
-                    local_ranges[-1][1],
+                    render_ranges[0][0],
+                    render_ranges[-1][1],
                     clean,
                     add_subtitles=False,
                     output_format="original",
-                    keep_ranges=local_ranges,
+                    keep_ranges=render_ranges,
                     hook_title=None,
                     extend_to_sentence=False,
                 )
@@ -1057,35 +1062,33 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             output_format = source_settings.get("output_format") or "vertical"
             if output_format not in VALID_OUTPUT_FORMATS:
                 output_format = "vertical"
-            # Split-screen and stacked layouts are a composed frame, not a
-            # vertical or original crop. Bake that frame into the editor
-            # source so preview and export show it. Other clips keep this
-            # uncropped trim and the crop chosen below.
+            # Keep every generated layout beside the full frame. Manual crops
+            # can then recover a speaker outside the generated composition.
             layout_report: dict = {}
             if output_format in {"vertical", "vertical_split", "vertical_fit"}:
                 from ..clip_source_map import load_clip_vertical_layout
 
                 layout_report["baked"] = await run_in_thread(
-                    bake_editor_layout, clean, output_format, source, local_ranges, True,
-                    load_clip_vertical_layout(metadata_path), layout_report,
+                    bake_editor_layout, clean, output_format, source, render_ranges, True,
+                    window.padded_plan(load_clip_vertical_layout(metadata_path), expected), layout_report,
                 )
             metadata = await run_in_thread(make_assets, directory)
-            expected = expected_prepared_duration(ranges, source_offsets)
             # A rounded end clamped to the file's end plays that much less.
             clamped = expected_prepared_duration(ranges, None) - expected_prepared_duration(local_ranges, None)
             expected -= max(0.0, clamped)
-            if prepared_too_short(metadata["duration"], expected):
+            full_length = expected + window.before + window.after
+            if prepared_too_short(metadata["duration"], full_length):
                 logging.getLogger(__name__).error(
-                    "Editor source for clip %s is %.2fs, expected %.2fs", clip_id, metadata["duration"], expected
+                    "Editor source for clip %s is %.2fs, expected %.2fs", clip_id, metadata["duration"], full_length
                 )
                 raise EditorPrepareError(SOURCE_INCOMPLETE)
             metadata["mediaVersion"] = uuid.uuid4().hex
-            metadata["expectedDuration"] = round(expected, 3)
+            metadata["expectedDuration"] = round(full_length, 3)
             # Store original-video source ranges (not partial-download local_ranges) so subsequent
             # saves slice from the original video timeline matching sourceOffsets and clip sidecars.
-            metadata["sourceRanges"] = [[round(float(a), 6), round(float(b), 6)] for a, b in ranges]
+            metadata["sourceRanges"] = [[round(float(a), 6), round(float(b), 6)] for a, b in window.expand(ranges)]
             if source_offsets is not None:
-                metadata["sourceOffsets"] = [round(float(o), 6) for o in source_offsets]
+                metadata["sourceOffsets"] = [round(float(o), 6) for o in render_offsets]
             if (directory / "layout.mp4").exists():
                 metadata["hasLayout"] = True
                 metadata.update(json.loads((directory / "layout.json").read_text()))
@@ -1097,23 +1100,61 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 transcript = transcript_on_media(task_words, source)
             timed = get_words_for_keep_ranges(transcript, local_ranges, source_offsets) if transcript else []
             words = _caption_words_with_timings(
-                caption_tokens(clip.get("text") or "", timed), timed, metadata["duration"]
+                caption_tokens(clip.get("text") or "", timed), timed, expected
             )
             duration = metadata["duration"]
             emphasis = generated_emphasis(words, task, (fx_sidecar or {}).get("plan"))
             original_format = output_format == "original"
-            seeded_fx = doc_fx_from_sidecar(fx_sidecar, duration)
+            seeded_fx = doc_fx_from_sidecar(fx_sidecar, duration - window.before - window.after)
             face_track = (fx_sidecar or {}).get("face_track")
             if seeded_fx is not None and face_track and metadata.get("hasLayout") and not original_format:
                 # The generated face track is relative to the framed picture, which
                 # layout.mp4 replays: it is valid on that base only.
                 metadata["faceTrack"] = {"base": "layout", "track": face_track}
             # Vertical clips are generated at 1080x1920; "original" keeps the source size.
-            # A baked split or stack is already 1080x1920, so this vertical cover
-            # shows that frame in full instead of cropping the source again.
             clip_width, clip_height = (
                 (metadata["width"], metadata["height"]) if original_format else (1080, 1920)
             )
+            start = window.before
+            end = min(duration, start + expected) if window.after else duration
+            baseline = end - start
+            from .editor_save import source_timeline
+            metadata["sourceTimeline"] = source_timeline(clip, window.expand(ranges), render_offsets, start, end)
+            if start or window.after:
+                metadata["trimRoom"] = {"before": start, "after": max(0, duration - end)}
+            caption_words = [
+                {
+                    "id": f"word-{i}",
+                    "start": start + w_start,
+                    "end": start + w_end,
+                    "text": w["text"][:120],
+                    "highlight": i in emphasis,
+                }
+                for i, w in enumerate(words)
+                if w["start"] < baseline and w["end"] > 0
+                for w_start in (max(0.0, min(float(w["start"]), max(0.0, baseline - 0.01))),)
+                for w_end in (max(w_start + 0.01, min(float(w["end"]), baseline)),)
+                if w_end > w_start
+            ]
+            # Neighboring speech comes only from the cached transcript.
+            # Keep the generated text and word IDs inside the original cut.
+            if transcript and (start or window.after):
+                for label, a, b, offset, stop in [
+                    ("before", render_ranges[0][0], local_ranges[0][0], 0, start),
+                    ("after", local_ranges[-1][1], render_ranges[-1][1], end, duration),
+                ]:
+                    if b <= a:
+                        continue
+                    for i, word in enumerate(get_words_for_keep_ranges(transcript, [(a, b)])):
+                        left, right = offset + word["start"], min(stop, offset + word["end"])
+                        if right > left and len(caption_words) < 5000:
+                            caption_words.append({
+                                "id": f"{label}-{i}", "start": left, "end": right, "text": word["text"][:120],
+                            })
+                caption_words.sort(key=lambda word: word["start"])
+            broll = editor_broll_from_placements(broll_placements, baseline)
+            for item in broll:
+                item.update(start=item["start"] + start, end=item["end"] + start)
             initial_captions = initial_caption_style(
                 task,
                 caption_settings,
@@ -1122,29 +1163,26 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 clip_height,
             )
             # Interview clips: the look captions keep a row per shot, as generated.
-            caption_rows = None if original_format else editor_caption_rows(layout_report, initial_captions, duration)
+            caption_rows = None if original_format else editor_caption_rows(layout_report, initial_captions, baseline)
+            if start:
+                # Sidecars use the generated cut's clock. The editable source starts earlier.
+                for item in [
+                    *(seeded_fx or {}).get("beats", []), *(seeded_fx or {}).get("cues", []),
+                    *(caption_rows or {}).get("rows", []),
+                ]:
+                    item.update(start=item["start"] + start, end=item["end"] + start)
+                if "faceTrack" in metadata:
+                    track = metadata["faceTrack"]["track"]
+                    track["samples"] = [[at + start, boxes] for at, boxes in track.get("samples", [])]
             initial = (
                 EditDocument.model_validate(
                     {
-                        "segments": [{"id": "original", "start": 0, "end": duration}],
+                        "segments": [{"id": "original", "start": start, "end": end}],
                         "framing": {"aspect": "original" if original_format else "vertical", "fit": "auto" if metadata.get("hasLayout") else "cover"},
                         "captions": initial_captions,
                         "hookTitle": (burned_hook_title(clip) or "")[:200],
-                        "broll": editor_broll_from_placements(broll_placements, duration),
-                        "words": [
-                            {
-                                "id": f"word-{i}",
-                                "start": w_start,
-                                "end": w_end,
-                                "text": w["text"][:120],
-                                "highlight": i in emphasis,
-                            }
-                            for i, w in enumerate(words)
-                            if w["start"] < duration and w["end"] > 0
-                            for w_start in (max(0.0, min(float(w["start"]), max(0.0, duration - 0.01))),)
-                            for w_end in (max(w_start + 0.01, min(float(w["end"]), duration)),)
-                            if w_end > w_start
-                        ],
+                        "broll": broll,
+                        "words": caption_words,
                         **({"fx": seeded_fx} if seeded_fx is not None else {}),
                         **({"captionRows": caption_rows} if caption_rows is not None else {}),
                     }
@@ -1152,6 +1190,8 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 .validate_duration(duration)
                 .model_dump()
             )
+            from ..editor_state import document_hash
+            metadata["appliedHash"] = metadata["draftHash"] = document_hash(initial)
             # Ready means every worker can fetch this media, so publish first.
             await run_in_thread(storage.publish_editor_media, directory)
             await run_in_thread(write_media_version, directory, metadata["mediaVersion"])
@@ -1408,7 +1448,7 @@ async def apply_rendered_export_to_clip(
 
 
 @media_work
-async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: str):
+async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: str, *, save_video: bool = False):
     from ..config import get_config
     from ..database import AsyncSessionLocal
     from ..editor_document import document_needs_fx, fx_render_outcome
@@ -1442,6 +1482,10 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
             if not clip or clip["task_id"] != task_id:
                 raise ValueError("Clip no longer exists")
         payload = job["request"]
+        if save_video != ("saveRevision" in payload) or (save_video and job.get("session_id") != key):
+            raise ValueError("Mismatched editor request")
+        if save_video and clip["filename"] != filename:
+            raise ValueError("The clip changed before saving")
         document = EditDocument.model_validate(payload["document"])
         apply_to_clip = bool(payload.get("apply_to_clip"))
         draft_revision = payload.get("draft_revision")
@@ -1455,6 +1499,10 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                 version=session["asset"].get("mediaVersion"),
             )
             broll_files = await document_footage(document)
+            if save_video:
+                from ..editor_document import mapped_broll
+                if any(piece["footage"].key not in broll_files for piece in mapped_broll(document)):
+                    raise ValueError("Some stock footage is unavailable")
             async with fx_render_inputs(document, session["asset"], directory, storage=storage):
                 outcome = await run_in_thread(
                     render_document,
@@ -1470,6 +1518,12 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                 fx_level, applied_warp = fx_render_outcome(outcome)
                 job_result["fx_outcome"] = {"level": fx_level, "applied_warp": applied_warp}
             await cap_export_for_plan(task_id, output)
+            if save_video:
+                from .editor_save import apply_render, editor_source_timeline
+                timeline = await run_in_thread(editor_source_timeline, service, clip, session["asset"])
+                await apply_render(storage, output, job, clip, document, timeline, fx_outcome=outcome)
+                closed = True
+                return
             # If another Save clip migrated this job to a newer session while we rendered,
             # persist the export file under the session that currently owns this job row.
             current_owner = await store.job_session(job_id)
@@ -1529,7 +1583,8 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
         else:
             logging.getLogger(__name__).exception("Editor export failed")
             await store.finish_job(
-                job_id, job["claim"], "failed", error="Export failed. Your draft is safe; retry the export."
+                job_id, job["claim"], "failed", error="Could not save the video. Your draft is safe."
+                if save_video else "Export failed. Your draft is safe; retry the export."
             )
     finally:
         if not closed:
@@ -1542,7 +1597,7 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
                     logging.getLogger(__name__).warning("Could not close applied export job %s", job_id, exc_info=True)
             else:
                 await release_job(job)
-        if storage.enabled:
+        if storage.enabled or save_video:
             # The download comes from object storage; this copy was scratch.
             output.unlink(missing_ok=True)
             if persist_dir != directory:

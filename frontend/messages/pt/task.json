@@ -70,9 +70,9 @@
   "downloadAs": "Baixar como",
   "downloadFormat": "Formato do download",
   "downloadAll": "Baixar todos",
-  "downloadAllHint": "Baixe todos os clipes em um ZIP com os arquivos originais",
+  "downloadAllHint": "Baixe a última versão salva de cada clipe em um ZIP",
   "preparingDownload": "Preparando…",
-  "original": "Original",
+  "original": "Como salvo",
   "settingsTitle": "Configurações da geração",
   "settingsBody": "Configure fonte, legendas e limpeza dos clipes desta geração.",
   "font": "Fonte",
@@ -161,7 +161,7 @@
   "copyCaption": "Copiar legenda",
   "captionCopied": "Legenda copiada",
   "downloadAllParts": "Baixar todas as partes",
-  "downloadAllPartsHint": "Baixe todas as partes em um ZIP com os arquivos originais, numeradas em ordem",
+  "downloadAllPartsHint": "Baixe a última versão salva de cada parte em um ZIP com os arquivos numerados",
   "incompleteSeries": "Parado na parte {done} de {total}. Tente novamente para terminar a série.",
   "coversPoints": "{count, plural, one {Cobre # ponto} other {Cobre # pontos}}",
   "pointKinds": {
@@ -349,5 +349,17 @@
         "disabled": "pausado"
       }
     }
+  },
+  "editorState": {
+    "edited": "Editado",
+    "saving": "Salvando…",
+    "draft": "Rascunho",
+    "resume": "Retomar rascunho",
+    "draftHint": "Downloads e links compartilhados usam o último vídeo salvo. Abra o rascunho e selecione Salvar vídeo para incluir as alterações.",
+    "inProgress": "Salvando vídeo… Os downloads e links compartilhados serão atualizados assim que ficar pronto.",
+    "restyleWarning": "Entendo que recriar todos os clipes pode substituir minhas edições e rascunhos do Studio.",
+    "failed": "Falha ao salvar",
+    "failedHint": "Não foi possível salvar o vídeo. Seu rascunho está seguro. Os downloads e links compartilhados ainda usam a versão anterior.",
+    "retry": "Abrir rascunho e tentar de novo"
   }
 }

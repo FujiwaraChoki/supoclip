@@ -70,9 +70,9 @@
   "downloadAs": "Download as",
   "downloadFormat": "Download format",
   "downloadAll": "Download all",
-  "downloadAllHint": "Download every clip as a ZIP of the original files",
+  "downloadAllHint": "Download the latest saved version of each clip in a ZIP",
   "preparingDownload": "Preparing…",
-  "original": "Original",
+  "original": "As saved",
   "settingsTitle": "Generation settings",
   "settingsBody": "Configure font, caption, and cleanup settings for this generation's clips.",
   "font": "Font",
@@ -161,7 +161,7 @@
   "copyCaption": "Copy caption",
   "captionCopied": "Caption copied",
   "downloadAllParts": "Download all parts",
-  "downloadAllPartsHint": "Download every part as a ZIP of the original files, numbered in order",
+  "downloadAllPartsHint": "Download the latest saved version of every part in a numbered ZIP archive",
   "incompleteSeries": "Stopped at part {done} of {total}. Retry to finish the series.",
   "coversPoints": "{count, plural, one {Covers # point} other {Covers # points}}",
   "pointKinds": {
@@ -349,5 +349,17 @@
         "disabled": "paused"
       }
     }
+  },
+  "editorState": {
+    "edited": "Edited",
+    "saving": "Saving…",
+    "draft": "Draft",
+    "resume": "Resume draft",
+    "draftHint": "Downloads and shared links use the last saved video. Open the draft and choose Save video to include your changes.",
+    "inProgress": "Saving video… Downloads and shared links will update here when it’s ready.",
+    "restyleWarning": "I understand that rebuilding all clips can replace my Studio edits and drafts.",
+    "failed": "Save failed",
+    "failedHint": "The video couldn’t be saved. Your draft is safe. Downloads and shared links still use the previous video.",
+    "retry": "Open draft to retry"
   }
 }

@@ -455,6 +455,30 @@ def test_p1_failure_with_broll_retries_full_without_broll_then_safe_then_legacy(
 
 
 @requires_ffmpeg
+def test_mixed_layout_crops_survive_broll_fallback(tmp_path, monkeypatch):
+    from src.editor_document import Crop, Framing
+
+    directory = session(tmp_path, duration=3.0, video="0x2244BB")
+    layout = make_source(directory / "layout.mp4", w=360, h=640, dur=3.0, video="0xDD3300", audio="sine")
+    stock = make_source(tmp_path / "stock.mp4", w=360, h=640, dur=3.0, video="0x00FF00", audio=None)
+    document = broll_document([("manual", 0.0, 1.0), ("auto", 1.0, 2.0)], [cue("flash", "f", 0.5, 0.8)])
+    document.framing = Framing(aspect="vertical", fit="auto")
+    document.segments[0].crop = Crop(fit="cover", zoom=1.5)
+    spy = ChainSpy(["p1: unreadable stock", "p2: failed", "p3: failed"])
+    monkeypatch.setattr(fx_chain, "run_fx_chain", spy)
+    monkeypatch.setattr("src.editor_document.output_size", lambda *_: (360, 640))
+    outcome = render_document(directory, "mixed", document, "reels", {document.broll[0].footage.key: stock})
+    assert outcome["level"] == "none"
+    first, retry, safe = spy.calls
+    assert "[2:v]" in first["head"]
+    assert retry["broll_inputs"] == safe["broll_inputs"] == ["-i", str(layout)]
+    assert "[1:v]" in retry["head"] and "overlay" not in retry["head"]
+    frames = rgb_frames(directory / "export-mixed.mp4")
+    assert frames[6, 320, 180, 2] > 150
+    assert frames[-6, 320, 180, 0] > 150
+
+
+@requires_ffmpeg
 def test_legacy_level_drops_unreadable_broll_instead_of_failing_the_export(tmp_path, monkeypatch):
     directory = session(tmp_path, duration=3.0)
     footage = tmp_path / "broken.mp4"
@@ -554,6 +578,24 @@ def test_a_real_warped_studio_export_reports_its_applied_warp(tmp_path):
     frames = rgb_frames(directory / "export-warp.mp4")
     assert len(frames) == pytest.approx((2.0 + 0.5) * FPS, abs=1)
     assert studio._av_mismatch(directory / "export-warp.mp4") <= studio.AV_TOLERANCE
+
+
+@requires_media
+def test_save_accepts_a_real_speedup_and_rejects_the_same_length_after_fallback(tmp_path):
+    from src.services.editor_save import write_metadata
+
+    directory = session(tmp_path, duration=4.0)
+    document = doc([("a", 0.0, 4.0)], [cue("speed", "fast", 0.0, 4.0, rate=2)])
+    outcome = render_document(directory, "speed", document, "tiktok")
+    assert outcome["applied_warp"]
+    video = directory / "export-speed.mp4"
+    timeline = {"ranges": [(10, 14)], "offsets": [0], "baseline": [0, 4]}
+    metadata = write_metadata(video, document, timeline, {}, outcome)
+    assert metadata["duration"] == pytest.approx(2, abs=0.1)
+
+    # A safe fallback drops the speed cue. Two seconds would really be incomplete.
+    with pytest.raises(ValueError, match="incomplete"):
+        write_metadata(video, document, timeline, {}, {"level": "safe", "applied_warp": []})
 
 
 def test_plan_carries_the_documents_globals_on_edit_time():

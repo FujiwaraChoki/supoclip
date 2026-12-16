@@ -431,3 +431,67 @@ it("preserves the latest coalesced edit in localStorage when reload or rebuild f
   unmount();
   expect(JSON.parse(storage.get("supoclip-editor:/test/editor")!).history.present.volume).toBeCloseTo(0.5, 5);
 });
+
+it("resumes a background save without marking a later draft as applied", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  const job = { id: "render", status: "rendering", progress: 56, saveRevision: 1 };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith("/exports/render")) return Response.json({ ...job, status: "completed", progress: 100 });
+    if (init.method === "PATCH") return Response.json({ revision: 2 });
+    if (init.method === "POST") return Response.json({ ...job, status: "completed", saveRevision: 2, progress: 100 });
+    return Response.json({
+      status: "ready", basis: "clip.mp4", draft: { revision: 1, document: draft },
+      videoSave: job, original: draft,
+    });
+  }));
+  const { result } = renderHook(() => useEditor("/test/editor"));
+  await waitFor(() => expect(result.current.videoProgress).toBe(56));
+  act(() => result.current.update(d => ({ ...d, volume: 0.3 })));
+  await act(async () => result.current.save());
+  await waitFor(() => expect(result.current.appliedRevision).toBe(1), { timeout: 3000 });
+  expect(result.current.videoChanged).toBe(true);
+  expect(result.current.document?.volume).toBe(0.3);
+  await act(async () => result.current.saveVideo());
+  expect(result.current.appliedRevision).toBe(2);
+  expect(result.current.videoChanged).toBe(false);
+});
+
+it("uses the confirmed server document on reopen and retains undo without autosaving a phantom edit", async () => {
+  const stored = { ...draft, segments: [{ ...draft.segments[0], crop: { x: 0.3, y: 0.4, zoom: 1, fit: "cover" } }] };
+  const server = { ...draft, segments: [{ ...draft.segments[0], crop: { fit: "cover" as const, zoom: 1, x: 0.3, y: 0.4 } }] };
+  const cache = new Map([["supoclip-editor:/test/editor", JSON.stringify({
+    v: 2, unsaved: false, revision: 0, basis: "clip.mp4",
+    history: { past: [draft], present: stored, future: [] },
+  })]]);
+  const calls = serverEditor(cache, undefined, server);
+  const { result } = renderHook(() => useEditor("/test/editor"));
+  await waitFor(() => expect(result.current.document).toBeTruthy());
+  expect(result.current.videoChanged).toBe(false);
+  await act(async () => result.current.save());
+  expect(calls.map(call => call.method)).toEqual(["GET"]);
+  act(() => result.current.undo());
+  expect(result.current.document?.segments[0].crop).toBeUndefined();
+});
+
+it("recognizes a newer draft that undoes the last change to the saved video", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    if (init.method === "GET") return Response.json({
+      status: "ready", basis: "clip.mp4", draft: { revision: 2, document: draft },
+      original: draft, appliedRevision: 1, matchesVideo: true,
+    });
+    const body = JSON.parse(init.body as string);
+    return Response.json({
+      revision: body.revision + 1, matchesVideo: !body.document.muted, appliedRevision: 1,
+    });
+  }));
+  const { result } = renderHook(() => useEditor("/test/editor"));
+  await waitFor(() => expect(result.current.document).toBeTruthy());
+  expect(result.current.videoChanged).toBe(false);
+  act(() => result.current.update(doc => ({ ...doc, muted: true })));
+  await act(async () => result.current.save());
+  expect(result.current.videoChanged).toBe(true);
+  act(() => result.current.undo());
+  await act(async () => result.current.save());
+  expect(result.current.videoChanged).toBe(false);
+});

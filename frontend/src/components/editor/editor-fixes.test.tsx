@@ -231,7 +231,7 @@ describe("useEditor stableStringify and adoptBasis", () => {
   });
 });
 
-describe("ExportPanel save-to-clip and queue merge", () => {
+describe("ExportPanel copies for the current clip", () => {
   const clip1: ClipSummary = {
     id: "c1",
     filename: "clip1.mp4",
@@ -240,108 +240,38 @@ describe("ExportPanel save-to-clip and queue merge", () => {
     text: "Hello",
     video_url: "/clips/clip1.mp4",
   };
-  const clip2: ClipSummary = {
-    id: "c2",
-    filename: "clip2.mp4",
-    clip_order: 2,
-    duration: 4,
-    text: "World",
-    video_url: "/clips/clip2.mp4",
-  };
-
-  it("renders Save to clip on completed unapplied exports and polls queued /apply job", async () => {
-    const onClipApplied = vi.fn();
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/exports/j1/apply") && init?.method === "POST") {
-        return new Response(
-          JSON.stringify({ id: "apply1", status: "queued", progress: 0 }),
-          { status: 202, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url.endsWith("/exports/apply1")) {
-        return new Response(
-          JSON.stringify({
-            id: "apply1",
-            status: "completed",
-            progress: 100,
-            applied: true,
-            filename: "edited_j1.mp4",
-            applied_revision: 3,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          ...readyAsset,
-          jobs: [{ id: "j1", status: "completed", progress: 100, applied: false }],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    });
+  it("keeps a completed copy available without a second save step", async () => {
+    const fetchMock = vi.fn(async () => Response.json({
+      ...readyAsset, jobs: [{ id: "copy", status: "completed", progress: 100 }],
+    }));
     vi.stubGlobal("fetch", fetchMock);
-
     render(
-      <ExportPanel
-        open
-        setOpen={vi.fn()}
-        taskId="t1"
-        clip={clip1}
-        clips={[clip1]}
-        doc={draft}
-        asset={readyAsset}
-        save={async () => {}}
-        onClipApplied={onClipApplied}
-      />,
+      <ExportPanel open setOpen={vi.fn()} taskId="task" clip={clip1} doc={draft}
+        asset={readyAsset} save={async () => {}} />,
     );
-
-    const saveBtn = await screen.findByRole("button", { name: /save to clip/i });
-    fireEvent.click(saveBtn);
-
-    await waitFor(() => expect(onClipApplied).toHaveBeenCalledWith("c1", "edited_j1.mp4", 3));
-    expect(await screen.findByText(/saved to clip/i)).toBeInTheDocument();
-    vi.unstubAllGlobals();
-  }, 15_000);
-
-  it("preserves jobs for a clip whose poll transiently fails", async () => {
-    let c2Calls = 0;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/clips/c1/")) {
-        return new Response(
-          JSON.stringify({ ...readyAsset, jobs: [{ id: "j1", status: "queued", progress: 0 }] }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      c2Calls += 1;
-      if (c2Calls === 1) {
-        return new Response(
-          JSON.stringify({ ...readyAsset, jobs: [{ id: "j2", status: "rendering", progress: 50 }] }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return new Response("boom", { status: 500 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    render(
-      <ExportPanel
-        open
-        setOpen={vi.fn()}
-        taskId="t1"
-        clip={clip1}
-        clips={[clip1, clip2]}
-        doc={draft}
-        asset={readyAsset}
-        save={async () => {}}
-      />,
-    );
-
-    expect(await screen.findByText("j2")).toBeInTheDocument();
-    expect(screen.getByText("j1")).toBeInTheDocument();
+    const link = await screen.findByRole("link", { name: /download/i });
+    expect(link).toHaveAttribute("href", "/api/tasks/task/clips/c1/editor/exports/copy/file");
+    expect(screen.queryByRole("button", { name: /save to clip/i })).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it("keeps the queue for this clip if a refresh fails", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        ...readyAsset, jobs: [{ id: "copy", status: "rendering", progress: 50 }],
+      }))
+      .mockImplementation(async () => new Response("unavailable", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <ExportPanel open setOpen={vi.fn()} taskId="task" clip={clip1} doc={draft}
+        asset={readyAsset} save={async () => {}} />,
+    );
+    expect(await screen.findByText("copy")).toBeInTheDocument();
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1), { timeout: 4800 });
+    expect(screen.getByText("copy")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.every(([url]) => String(url).endsWith("/clips/c1/editor"))).toBe(true);
+    vi.unstubAllGlobals();
+  }, 8000);
 });
 
 describe("ClipPublishButton unapplied-edits warning and ClipFocus key guard", () => {

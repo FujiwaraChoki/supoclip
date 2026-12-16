@@ -41,8 +41,10 @@ export const GenerationCard = memo(function GenerationCard({ generation, selecte
     <div className={cn("group relative [content-visibility:auto] [contain-intrinsic-size:auto_240px_320px]", className)}>
       <Link href={`/tasks/${generation.id}`} className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
         <ClipCover
+          key={generation.updated_at}
           src={coverClipUrl(generation)}
           poster={coverThumbnailUrl(generation)}
+          fit="contain"
           className={cn(
             "aspect-[3/4] rounded-xl ring-1 ring-black/5 transition-all duration-200 group-hover:shadow-lg group-hover:ring-black/10",
             selected && "ring-2 ring-foreground",

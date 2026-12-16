@@ -407,7 +407,7 @@
   "editor": {
     "eyebrow": "Studio bawaan",
     "title": "Edit setiap klip tanpa pindah aplikasi",
-    "body": "Kebanyakan AI clipper memberi hasil setengah jadi yang tetap harus Anda rapikan di CapCut atau Premiere. Setiap hasil SupoClip terbuka di studio browser untuk membetulkan kata, potong ulang, atur framing, dan ekspor dalam hitungan detik.",
+    "body": "Pilih kata untuk memotong frasa, geser gambar untuk mengatur bingkai, dan perbaiki takarir langsung pada video. Simpan perubahan ke hasil klip.",
     "tryIt": "Pratinjau interaktif. Klik tab, ganti rasio layar, atau geser slider.",
     "points": {
       "timeline": {
@@ -436,11 +436,11 @@
       },
       "drafts": {
         "title": "Simpan otomatis dan undo penuh",
-        "description": "Perubahan tersimpan otomatis dengan undo, redo, dan pintasan keyboard, tanpa menimpa klip hasil awal."
+        "description": "Draf tersimpan otomatis. Pilih Simpan video untuk memperbarui klip, unduhan, dan tautan bersama. Kamu bisa memulihkan suntingan awal."
       },
       "export": {
         "title": "Ekspor satu per satu atau sekaligus",
-        "description": "Render di browser atau di latar belakang untuk Shorts, TikTok, dan Reels, satu klip atau semuanya sekaligus."
+        "description": "Ekspor salinan untuk TikTok, Reels, atau Shorts di browser atau di latar belakang."
       }
     }
   },

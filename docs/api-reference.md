@@ -535,6 +535,24 @@ Clip studio routes for effects are listed in [editor.md](editor.md#api).
 
 The queued export routes need the `clip_exports` table (created when the API process runs its startup migrations) and a worker restarted afterwards so it registers `export_clip_preset`. Ship the worker with the API, then the frontend. The synchronous GET route does not need the new table.
 
+### Studio saves
+
+These routes require the clip owner. The [Studio guide](./editor.md) describes
+the difference between a private draft, a saved video and an exported copy.
+
+1. `GET /{task_id}/clips/{clip_id}/editor` returns the editing state, including
+   the clip's `basis`, current draft, applied revision and latest `videoSave`.
+2. `PATCH /{task_id}/clips/{clip_id}/editor` takes `basis`, `revision` and
+   `document`. It saves the private draft and returns its new revision.
+3. `POST /{task_id}/clips/{clip_id}/editor/save` takes `basis` and the returned
+   `revision`. A 202 response reports an existing or newly queued job, or
+   immediate completion if the video already matches. A stale draft returns
+   409. A conflicting render returns 429.
+4. Poll `GET /{task_id}/clips/{clip_id}/editor/exports/{job_id}` while the
+   job is queued or rendering. After completion the regular clip file URL
+   serves the saved video. Refresh the clip list for the new `media_version`.
+   A failed or cancelled save keeps the previous video available.
+
 ### Sharing
 
 - `POST /{task_id}/share` / `DELETE /{task_id}/share`

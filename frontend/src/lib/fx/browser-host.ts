@@ -73,6 +73,9 @@ export function createBrowserHost(options: BrowserHostOptions): BrowserHost {
     measure(text, family, px) {
       const ctx = probeContext();
       if (!ctx) return Array.from(text).length * px * 0.55;
+      // The server measures unhinted advances. Rounding each glyph to a
+      // physical pixel can push the last word onto a different line.
+      if ("textRendering" in ctx) ctx.textRendering = "geometricPrecision";
       ctx.font = fontCss(family, px);
       return ctx.measureText(text).width;
     },

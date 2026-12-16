@@ -803,6 +803,7 @@ function drawText(ctx, op, base) {
   prepare(ctx, op.alpha, op.blend);
   const m = mul(base, op.transform);
   setMat(ctx, m);
+  if ("textRendering" in ctx) ctx.textRendering = "geometricPrecision";
   ctx.textAlign = op.align;
   const y = snapBaseline(op.y + middleShift(ctx, op.font, op.px), m);
   ctx.lineJoin = op.join;

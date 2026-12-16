@@ -356,20 +356,37 @@ async def test_suggestions_avoid_existing_broll_and_cut_words(client, monkeypatc
     seen = {}
 
     async def fake_plan(words, duration, orientation, short_side, session):
-        seen.update(words=words, used=set(session.used_ids), orientation=orientation)
-        return [_placement(start=5.0), _placement(start=12.0)]
+        seen.update(words=words, duration=duration, used=set(session.used_ids), orientation=orientation)
+        return [_placement(start=t) for t in (3.0, 7.0, 10.0, 15.0)]
 
     monkeypatch.setattr("src.broll.plan_clip_broll", fake_plan)
-    draft = {**draft, "segments": [{"id": "s0", "start": 0, "end": 10}]}
+    draft = {**draft, "segments": [
+        {"id": "first", "start": 2, "end": 10},
+        {"id": "second", "start": 12, "end": 18},
+    ]}
 
     response = await http.post("/tasks/task/clips/clip/editor/broll/suggest", json={"document": draft})
 
     assert response.status_code == 200
     suggestions = response.json()["broll"]
-    # 5 s overlaps the existing 4-7 s clip; only 12 s comes back.
-    assert [(s["start"], s["end"]) for s in suggestions] == [(12.0, 15.0)]
+    # Skip overlaps and off-screen suggestions. Cutaways end at the jump.
+    assert [(s["start"], s["end"]) for s in suggestions] == [(9.0, 10.0), (14.0, 17.0)]
+    assert seen["duration"] == 14
     assert seen["used"] == {42}
-    assert all(w["start"] < 10 for w in seen["words"])
+    assert [w["start"] for w in seen["words"]] == [i * 0.5 for i in range(28)]
+
+
+async def test_render_skips_hidden_footage_and_fetches_visible_stock_only_once(monkeypatch):
+    from src.services.editor_service import document_footage
+
+    fetch = AsyncMock(return_value=None)
+    monkeypatch.setattr("src.broll.ensure_footage_file", fetch)
+    draft = doc(segments=((3, 5),), broll=((0, 2, 0),))
+    assert await document_footage(draft) == {}
+    fetch.assert_not_awaited()
+    draft = doc(segments=((0, 2), (2, 5)), broll=((0, 3, 0), (3, 5, 0)))
+    assert await document_footage(draft) == {}
+    fetch.assert_awaited_once()
 
 
 async def test_footage_is_streamed_for_the_owner_only(client, monkeypatch):

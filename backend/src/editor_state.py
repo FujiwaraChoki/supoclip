@@ -14,6 +14,7 @@ the first time it is opened, see ``ensure_session``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -38,6 +39,11 @@ ACTIVE = ("queued", "rendering")
 INTERRUPTED_PREPARE = "Preparing this clip was interrupted. Retry."
 INTERRUPTED_RENDER = "The export stopped before it finished. Your draft is safe; retry the export."
 LOST_RENDER = "The rendering worker did not pick up this export. Your draft is safe; retry the export."
+
+
+def document_hash(document: dict) -> str:
+    """Match an undo to a saved render independently of JSONB key ordering."""
+    return hashlib.sha256(json.dumps(document, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def editor_key(task_id: str, clip_id: str, filename: str) -> str:
@@ -78,6 +84,8 @@ def present_job(row) -> dict:
     job = {"id": row["id"], "status": row["status"], "progress": int(row["progress"] or 0)}
     if row["error"]:
         job["error"] = row["error"]
+    if row.get("save_revision") is not None:
+        job["saveRevision"] = int(row["save_revision"])
     return {**job, **(_json(row["result"]) or {})}
 
 
@@ -242,10 +250,12 @@ class EditorStore:
         async with self._session() as db:
             saved = (await db.execute(text("""
                 UPDATE editor_sessions
-                SET draft = CAST(:document AS JSONB), draft_revision = draft_revision + 1, updated_at = NOW()
+                SET draft = CAST(:document AS JSONB), draft_revision = draft_revision + 1,
+                    asset = asset || jsonb_build_object('draftHash', CAST(:digest AS TEXT)), updated_at = NOW()
                 WHERE id = :id AND draft_revision = :revision AND asset->>'status' = 'ready'
                 RETURNING draft_revision
-            """), {"id": key, "revision": revision, "document": json.dumps(document, allow_nan=False)})).scalar()
+            """), {"id": key, "revision": revision, "document": json.dumps(document, allow_nan=False),
+                   "digest": document_hash(document)})).scalar()
             await db.commit()
         return saved
 
@@ -339,6 +349,7 @@ class EditorStore:
                   AND asset->>'status' = 'ready'
                   AND draft IS NOT NULL
                   AND original IS NOT NULL
+                  AND (asset->>'draftHash' = asset->>'appliedHash') IS NOT TRUE
                   AND (
                     (asset->>'appliedRevision' IS NOT NULL
                      AND (asset->>'appliedRevision')::int <> draft_revision)
@@ -375,10 +386,46 @@ class EditorStore:
             await db.commit()
         return True
 
+    async def request_save(self, key: str, job_id: str, revision: int, document: dict) -> dict | None:
+        """Queue one render for an explicit save. Retries join the same render.
+
+        The request is a snapshot of a validated server draft. Autosave can
+        keep advancing the draft while the worker applies that snapshot.
+        """
+        async with self._session() as db:
+            await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 113471))"), {"key": key})
+            session = (await db.execute(text("""
+                SELECT draft_revision, asset->>'appliedRevision' AS applied,
+                       asset->>'draftHash' = asset->>'appliedHash' AS matches
+                FROM editor_sessions WHERE id = :key AND asset->>'status' = 'ready' FOR UPDATE
+            """), {"key": key})).first()
+            if session is None or session.draft_revision != revision:
+                return {"status": "conflict"}
+            active = (await db.execute(text("""
+                SELECT id, status, progress, error, result, request->>'saveRevision' AS save_revision
+                FROM editor_jobs WHERE session_id = :key AND status IN ('queued', 'rendering')
+            """), {"key": key})).mappings().all()
+            for job in active:
+                if job["save_revision"] is not None:
+                    if int(job["save_revision"]) == revision:
+                        return present_job(job)
+                    return {"status": "busy"}
+            if int(session.applied or 0) == revision or session.matches:
+                return {"status": "completed", "progress": 100, "saveRevision": int(session.applied or 0)}
+            if len(active) >= MAX_ACTIVE_JOBS:
+                return {"status": "busy"}
+            request = {"document": document, "preset": "reels", "saveRevision": revision}
+            await db.execute(text("""
+                INSERT INTO editor_jobs (id, session_id, kind, status, request)
+                VALUES (:id, :key, 'export', 'queued', CAST(:request AS JSONB))
+            """), {"id": job_id, "key": key, "request": json.dumps(request, allow_nan=False)})
+            await db.commit()
+        return None
+
     async def job(self, key: str, job_id: str) -> dict | None:
         async with self._session() as db:
             row = (await db.execute(text("""
-                SELECT id, status, progress, error, result FROM editor_jobs
+                SELECT id, status, progress, error, result, request->>'saveRevision' AS save_revision FROM editor_jobs
                 WHERE id = :id AND session_id = :key
             """), {"id": job_id, "key": key})).mappings().first()
         return present_job(row) if row else None
@@ -434,8 +481,14 @@ class EditorStore:
     async def jobs(self, key: str, limit: int = 20) -> list[dict]:
         async with self._session() as db:
             rows = (await db.execute(text("""
-                SELECT id, status, progress, error, result FROM editor_jobs
-                WHERE session_id = :key AND kind <> 'apply' ORDER BY created_at DESC, id LIMIT :limit
+                SELECT id, status, progress, error, result, request->>'saveRevision' AS save_revision FROM editor_jobs
+                WHERE id IN (
+                    (SELECT id FROM editor_jobs WHERE session_id = :key AND kind <> 'apply' AND NOT (request ? 'saveRevision')
+                     ORDER BY created_at DESC, id LIMIT :limit)
+                    UNION ALL
+                    (SELECT id FROM editor_jobs WHERE session_id = :key AND request ? 'saveRevision'
+                     ORDER BY created_at DESC, id LIMIT 1)
+                ) ORDER BY created_at DESC, id
             """), {"key": key, "limit": limit})).mappings().all()
         return [present_job(row) for row in rows]
 

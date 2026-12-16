@@ -582,3 +582,22 @@ async def test_concurrent_requests_cannot_exceed_monthly_quota(client, monkeypat
     assert sum(r.status_code == 429 for r in responses) == 45
     assert enqueue.await_count == 5
     assert len([key for key in pool.data if key.startswith("ai_edit:request:")]) == 5
+
+
+async def test_ai_shorten_keeps_shot_framing_and_excludes_trim_room_and_old_cuts():
+    doc = draft(segments=[
+        {"id": "intro", "start": 1, "end": 2, "crop": {"fit": "cover", "x": .2}},
+        {"id": "last", "start": 4, "end": 6, "crop": {"fit": "cover", "x": .8}},
+    ])
+    context = build_context(doc, 10, 1.5, "keep this section")
+    assert "Playback 0.00-1.00 = source 1.00-2.00" in context
+    assert "w0 0.00" not in context and "w6 3.00" not in context
+    result, notes = await apply(
+        {"type": "keep_ranges", "ranges": [{"start": 0, "end": 5}]},
+        {"type": "set", "setting": "framing.zoom", "value": "1.4"},
+        document=doc,
+    )
+    assert notes == []
+    assert [(s.start, s.end, s.crop.x, s.crop.zoom) for s in result.segments] == [
+        (1, 2, .2, 1.4), (4, 5, .8, 1.4),
+    ]
