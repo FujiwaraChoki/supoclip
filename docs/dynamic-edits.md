@@ -51,8 +51,10 @@ Open **Settings** in the composer:
     settings stay valid and hand-made cues of those kinds still render.
   - B-roll, where the server offers it, is a switch under the intensity cards and works at any intensity, Off included.
 - **Captions** tab: one grid of preview tiles, the classic styles first and then the
-  [three animated styles](#animated-caption-styles). An animated tile is the real renderer drawing the Bold look
-  over a demo scene; a classic tile is a still in the style's own font and colours. Font, size and colour sit
+  [three animated styles](#animated-caption-styles). The tiles loop “The quick brown fox jumps over the lazy dog.”
+  on a plain background. Classic styles use GIFs generated with the subtitle renderer. Run
+  `python -m scripts.render_caption_previews` from `backend` to rebuild them. The animated styles draw the
+  Bold look live. Reduced motion shows still frames for both groups. Font, size and colour sit
   behind **Customize**. An animated style works with intensity Off too ("style
   only"): the captions are drawn with the Bold look and nothing else changes.
 

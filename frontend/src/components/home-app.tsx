@@ -870,15 +870,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const fxTemplateOptions: CaptionStyleOption[] = availableTemplates.flatMap((template) =>
     isFxTemplate(template.id) && fxOffered.has(template.id) ? [{ id: template.id, name: template.name, description: template.description }] : []);
   const fxTemplateSelected = fxEnabled && isFxTemplate(shownTemplate);
-  // One list: the classic styles from their own font and colours, then the animated ones drawn live.
   const captionOptions: CaptionStyleOption[] = [
-    ...(legacyTemplates.length ? legacyTemplates : [{ id: "default", name: t("defaultTemplate"), description: t("defaultTemplateDescription"), animation: "" } as CaptionTemplate]).map((template) => ({
-      id: template.id, name: template.name, description: template.description,
-      classic: {
-        font: template.font_family ?? "THEBOLDFONT", size: template.font_size ?? 32,
-        color: template.font_color ?? "#FFFFFF", highlight: template.highlight_color ?? "#FFE000",
-      },
-    })),
+    ...(legacyTemplates.length ? legacyTemplates : [{ id: "default", name: t("defaultTemplate"), description: t("defaultTemplateDescription") }]),
     ...(fxEnabled ? fxTemplateOptions : []),
   ];
   const selectedTemplate = availableTemplates.find((template) => template.id === shownTemplate);

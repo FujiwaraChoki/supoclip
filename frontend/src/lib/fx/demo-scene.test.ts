@@ -4,12 +4,12 @@ import { describe, expect, it } from "vitest";
 
 import { clockAt, drawerErrors, frameOps } from "./core/frame";
 import { prepareScene } from "./core/scene";
-import { fakeMeasureHost, recordingContext } from "./core/test-utils/fake-host";
+import { fakeMeasureHost } from "./core/test-utils/fake-host";
 import { REPO_ROOT } from "./core/test-utils/napi-host";
 import { FX_CAPTION_TEMPLATES, type FxCaptionTemplate } from "./core/types";
 import {
   DEMO_DURATION, DEMO_FACE, DEMO_HEIGHT, DEMO_LINE, DEMO_STATIC_T, DEMO_TEMPLATE_LOOKS, DEMO_WIDTH, demoCaptionStyle,
-  demoScene, demoWords, paintDemoBackdrop, paintDemoPerson, parseSpokenNumber,
+  demoScene, demoWords, parseSpokenNumber,
 } from "./demo-scene";
 import { FX_ASS_FALLBACK, FX_NEEDS_FACE } from "./edit-style-request";
 
@@ -88,7 +88,7 @@ describe("demo scenes", () => {
     expect(JSON.stringify(withCues)).not.toEqual(JSON.stringify(without));
   });
 
-  it("puts the face track on the silhouette's face and the behind cue on a person", () => {
+  it("only uses an invisible anchor for the legacy face doodles", () => {
     const prepared = prepareScene(demoScene("face_doodles"), fakeMeasureHost);
     for (const t of [0, DEMO_STATIC_T, DEMO_DURATION - 0.01]) {
       const face = prepared.faceAt(t);
@@ -98,8 +98,7 @@ describe("demo scenes", () => {
       expect(face!.w).toBeCloseTo(DEMO_FACE.w, 0);
       expect(face!.landmarks).toHaveLength(10);
     }
-    const behind = demoScene("behind_head");
-    expect(behind.matte_windows).toEqual([{ start: behind.cues[0].start, end: behind.cues[0].end, person: true }]);
+    expect(demoScene("behind_head")).toMatchObject({ face_track: null, matte_windows: [] });
   });
 
   it("counts the spoken number", () => {
@@ -111,34 +110,22 @@ describe("demo scenes", () => {
     expect(parseSpokenNumber("revenue")).toBeNull();
   });
 
-  it("uses every language's demo line, and falls back when one can't carry the demo", () => {
+  it("uses a localised number for the legacy counter, with a fallback", () => {
     const root = join(process.cwd(), "messages");
     for (const locale of readdirSync(root)) {
       const line = JSON.parse(readFileSync(join(root, locale, "home.json"), "utf8")).animatedCaptions.demoLine;
       const words = demoWords(line);
       expect(words.map((word) => word.text).join(" "), locale).toBe(line);
       expect(words.some((word) => word.highlight), locale).toBe(true);
-      expect(words[words.length - 1].end, locale).toBeLessThan(DEMO_DURATION);
+      expect(words.at(-1)?.end, locale).toBe(DEMO_DURATION);
     }
-    expect(demoWords("too short").map((word) => word.text).join(" ")).toBe(DEMO_LINE);
-    expect(demoWords("a line with no number in it at all").map((word) => word.text).join(" ")).toBe(DEMO_LINE);
+    expect(demoScene("stat_counter", { line: "too short" }).cues[0]).toMatchObject({ value: 300 });
   });
 
-  it("paints the backdrop and the speaker deterministically", () => {
-    const draw = (paint: typeof paintDemoBackdrop) => {
-      const { ctx, calls } = recordingContext(360, 640);
-      paint(ctx, 360, 640);
-      return JSON.stringify(calls);
-    };
-    expect(draw(paintDemoBackdrop)).toBe(draw(paintDemoBackdrop));
-    expect(draw(paintDemoPerson)).toBe(draw(paintDemoPerson));
-    // Balanced save/restore: painting never leaks state into the host's canvas.
-    for (const paint of [paintDemoBackdrop, paintDemoPerson]) {
-      const { ctx, calls } = recordingContext(360, 640);
-      paint(ctx, 360, 640);
-      const saves = calls.filter(([name]) => name === "save").length;
-      expect(saves).toBeGreaterThan(0);
-      expect(calls.filter(([name]) => name === "restore").length).toBe(saves);
-    }
+  it.each(["emoji_drop", "behind_head", "highlighter_swipe"] as const)("%s uses the whole fox sentence", (template) => {
+    const { words } = demoScene(template, { line: "Our revenue grew 300% in one year" });
+    expect(words.map(word => word.text).join(" ")).toBe(DEMO_LINE);
+    expect(words.map(word => word.start)).toEqual([0, 0.44, 0.88, 1.32, 1.76, 2.2, 2.64, 3.08, 3.52]);
+    expect(words.at(-1)?.end).toBe(DEMO_DURATION);
   });
 });

@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-17
+
+- **Improved:** Compare caption styles on a plain background in Create and Studio. The same sample sentence loops in each style so you can see the timing and highlights before choosing. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+
 ## 2026-12-16
 
 - **New:** Search a transcript and select a passage by word, sentence or exact time. Find a moment creates a new clip, suggests shorter cuts when only part of a selection is available, and keeps your existing clips intact. You can check progress when you return or retry a failed render without reselecting the passage. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
