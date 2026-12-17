@@ -102,6 +102,8 @@
   "deleteClipBody": "确定要删除这个片段吗？此操作无法撤销。",
   "clipNumber": "片段 {order}",
   "topPick": "首选",
+  "playClip": "播放{title}",
+  "copyTranscript": "复制文字稿",
   "preview": "预览 {title}",
   "downloadNamed": "下载 {title}",
   "download": "下载",

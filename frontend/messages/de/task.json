@@ -102,6 +102,8 @@
   "deleteClipBody": "Willst du diesen Clip wirklich löschen? Das lässt sich nicht rückgängig machen.",
   "clipNumber": "Clip {order}",
   "topPick": "Top-Auswahl",
+  "playClip": "{title} abspielen",
+  "copyTranscript": "Transkript kopieren",
   "preview": "{title} in der Vorschau",
   "downloadNamed": "{title} herunterladen",
   "download": "Herunterladen",

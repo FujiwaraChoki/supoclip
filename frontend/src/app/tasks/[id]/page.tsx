@@ -65,6 +65,7 @@ import {
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import Link from "next/link";
+import { SingleClipResult } from "@/components/app/single-clip-result";
 import { type WallClip, ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
 import type { LiveSessionInfo, LiveTaskInfo } from "@/components/app/live-session-panel";
 import { orderedParts, seriesPartTotal, SeriesView, unfinishedSeries } from "@/components/app/series-view";
@@ -281,8 +282,6 @@ const TaskClipTile = memo(function TaskClipTile({
   busy,
   rendering,
   renderingLabel,
-  single,
-  toolbar,
   best,
   editable,
   partTotal,
@@ -298,8 +297,6 @@ const TaskClipTile = memo(function TaskClipTile({
   busy: boolean;
   rendering: boolean;
   renderingLabel: string;
-  single?: boolean;
-  toolbar?: React.ReactNode;
   best: boolean;
   editable: boolean;
   partTotal?: number;
@@ -324,7 +321,6 @@ const TaskClipTile = memo(function TaskClipTile({
           taskId={taskId}
           busy
           best={best}
-          single={single}
           partTotal={partTotal}
           onOpen={handleOpen}
       onKeep={onKeep ? () => onKeep(clip) : undefined}
@@ -347,8 +343,6 @@ const TaskClipTile = memo(function TaskClipTile({
       taskId={taskId}
       busy={busy}
       best={best}
-      single={single}
-      toolbar={toolbar}
       partTotal={partTotal}
       onOpen={handleOpen}
       onDownload={handleDownload}
@@ -879,7 +873,7 @@ function TaskResults({ params }: { params: { id: string } }) {
     }
   };
 
-  const handleExportClip = async (clipId: string, fallbackFilename: string) => {
+  const handleExportClip = async (clipId: string, fallbackFilename: string, preset: string) => {
     if (!session?.user?.id || !task?.id) return;
 
     const taskId = task.id;
@@ -887,7 +881,7 @@ function TaskResults({ params }: { params: { id: string } }) {
       start: () => fetch(`${taskApiUrl}/${taskId}/clips/${clipId}/exports`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preset: exportPreset }),
+        body: JSON.stringify({ preset }),
         cache: "no-store",
       }),
       status: (exportId) => fetch(`${taskApiUrl}/${taskId}/clips/${clipId}/exports/${exportId}`, {
@@ -899,9 +893,9 @@ function TaskResults({ params }: { params: { id: string } }) {
     });
     triggerFileDownload(
       clipExportFilePath(taskApiUrl, taskId, clipId, job.id),
-      `${fallbackFilename.replace(/\.mp4$/i, "")}_${exportPreset}.mp4`,
+      `${fallbackFilename.replace(/\.mp4$/i, "")}_${preset}.mp4`,
     );
-    void trackClipExport({ userId: session.user.id, surface: "task", format: exportPreset });
+    void trackClipExport({ userId: session.user.id, surface: "task", format: preset });
   };
 
   const downloadOriginal = (clip: Clip) => {
@@ -915,12 +909,12 @@ function TaskResults({ params }: { params: { id: string } }) {
     if (session?.user?.id) void trackClipExport({ userId: session.user.id, surface: "task", format: "original" });
   };
 
-  const handleDownloadClip = (clip: Clip) => {
-    if (exportPreset === "original") {
+  const handleDownloadClip = (clip: Clip, preset = exportPreset) => {
+    if (preset === "original") {
       downloadOriginal(clip);
       return;
     }
-    void runAction(clip.id, () => handleExportClip(clip.id, clip.filename));
+    void runAction(clip.id, () => handleExportClip(clip.id, clip.filename, preset));
   };
 
   const handleDownloadAll = async (clipIds?: string[]) => {
@@ -1120,7 +1114,7 @@ function TaskResults({ params }: { params: { id: string } }) {
 
   const formatSelect = (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span className={single ? undefined : "hidden sm:inline"}>{t("downloadFormat")}</span>
+      <span className="hidden sm:inline">{t("downloadFormat")}</span>
       <Select value={exportPreset} onValueChange={setExportPreset}>
         <SelectTrigger size="sm" aria-label={t("downloadFormat")} className="h-8 min-w-[112px] bg-background"><SelectValue /></SelectTrigger>
         <SelectContent align="end">
@@ -1158,8 +1152,6 @@ function TaskResults({ params }: { params: { id: string } }) {
       busy={pendingAction === clip.id}
       rendering={renderingClip(clip)}
       renderingLabel={tileRenderingLabel}
-      single={single}
-      toolbar={single && <>{formatSelect}{!readOnly && publishButton(clip)}</>}
       best={bestScore > 0 && clip.virality_score === bestScore}
       partTotal={partTotal}
       editable={tileEditable}
@@ -1172,44 +1164,53 @@ function TaskResults({ params }: { params: { id: string } }) {
   );
 
   return (
-    <main onCanPlayCapture={(event) => measureFirstClip(event.target)} className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 md:py-8">
-      <Link href="/list" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-3.5" />{t("back")}
-      </Link>
+    <main onCanPlayCapture={(event) => measureFirstClip(event.target)} className={cn("mx-auto w-full px-4 sm:px-8", single ? "max-w-5xl py-4 md:py-7" : "max-w-7xl py-6 md:py-8")}>
+      {!single && (
+        <Link href="/list" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="size-3.5" />{t("back")}
+        </Link>
+      )}
 
       {task && (
-        <header className="mt-3 flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
-          <div className="min-w-0 flex-[1_1_32rem]">
-            {isEditing ? (
-              <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void handleEditTitle(); }}>
-                <Input
-                  value={editedTitle}
-                  onChange={(e) => setEditedTitle(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Escape") { setIsEditing(false); setEditedTitle(task.source_title); } }}
-                  className="h-auto py-1 font-display text-xl font-bold md:text-2xl"
-                  aria-label={t("titleLabel")}
-                  autoFocus
-                />
-                <Button type="submit" aria-label={t("saveTitle")} size="icon" disabled={!editedTitle.trim()}><Check className="size-4" /></Button>
-                <Button type="button" size="icon" variant="ghost" aria-label={t("cancelTitle")} onClick={() => { setIsEditing(false); setEditedTitle(task.source_title); }}><X className="size-4" /></Button>
-              </form>
-            ) : (
-              <div className="group flex items-start gap-2">
-                <div className="min-w-0">
-                  <h1 className={cn("min-w-0 break-words font-display text-xl font-bold tracking-tight md:text-2xl", isActive && "title-sheen")}>{task.source_title}</h1>
-                  {plan?.title && workflow !== "topic" && workflow !== "highlights" && (
-                    <p className="mt-0.5 text-sm text-muted-foreground">{plan.title}</p>
+        <header className={cn("flex flex-wrap items-start justify-between", single ? "gap-x-2 border-b pb-3 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center md:pb-5" : "mt-3 gap-x-6 gap-y-4")}>
+          <div className={single ? "min-w-0 flex-[1_1_18rem] max-sm:contents" : "min-w-0 flex-[1_1_32rem]"}>
+            <div className={cn(single ? "flex min-w-0 items-center gap-2" : "contents", single && isEditing && "max-sm:col-span-2")}>
+              {single && (
+                <Link href="/list" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+                  <ArrowLeft className="size-4" /><span className="max-sm:sr-only">{t("back")}</span><span aria-hidden className="ml-1 text-muted-foreground/50 max-sm:hidden">/</span>
+                </Link>
+              )}
+              {isEditing ? (
+                <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={(e) => { e.preventDefault(); void handleEditTitle(); }}>
+                  <Input
+                    value={editedTitle}
+                    onChange={(e) => setEditedTitle(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Escape") { setIsEditing(false); setEditedTitle(task.source_title); } }}
+                    className="h-auto py-1 font-display text-xl font-bold md:text-2xl"
+                    aria-label={t("titleLabel")}
+                    autoFocus
+                  />
+                  <Button type="submit" aria-label={t("saveTitle")} size="icon" disabled={!editedTitle.trim()}><Check className="size-4" /></Button>
+                  <Button type="button" size="icon" variant="ghost" aria-label={t("cancelTitle")} onClick={() => { setIsEditing(false); setEditedTitle(task.source_title); }}><X className="size-4" /></Button>
+                </form>
+              ) : (
+                <div className="group flex min-w-0 items-start gap-2">
+                  <div className="min-w-0">
+                    <h1 title={task.source_title} className={cn("min-w-0", single ? "truncate text-sm font-semibold" : "break-words font-display text-xl font-bold tracking-tight md:text-2xl", isActive && "title-sheen")}>{task.source_title}</h1>
+                    {plan?.title && workflow !== "topic" && workflow !== "highlights" && (
+                      <p className="mt-0.5 text-sm text-muted-foreground">{plan.title}</p>
+                    )}
+                  </div>
+                  {!readOnly && (
+                    <Button size="icon-sm" variant="ghost" aria-label={t("editTitle")} className={cn("shrink-0 text-muted-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100", single ? "-my-1.5" : "mt-0.5")}
+                      onClick={() => { setIsEditing(true); setEditedTitle(task.source_title); }}>
+                      <Edit2 className="size-4" />
+                    </Button>
                   )}
                 </div>
-                {!readOnly && (
-                  <Button size="icon-sm" variant="ghost" aria-label={t("editTitle")} className="mt-0.5 shrink-0 text-muted-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-                    onClick={() => { setIsEditing(true); setEditedTitle(task.source_title); }}>
-                    <Edit2 className="size-4" />
-                  </Button>
-                )}
-              </div>
-            )}
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
+              )}
+            </div>
+            <div className={cn("mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-muted-foreground", single ? "text-xs max-sm:col-span-2 max-sm:row-start-2 max-sm:mt-1" : "text-sm")}>
               {!isActive && <StatusBadge status={task.status} />}
               {workflowBadge && (
                 <span className="max-w-full truncate rounded-full border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground">{workflowBadge}</span>
@@ -1241,7 +1242,7 @@ function TaskResults({ params }: { params: { id: string } }) {
                 </span>
               )}
               {isActive && task.source_duration_seconds ? <span className="tabular-nums">{t("sourceLength", { duration: formatDuration(task.source_duration_seconds) })}</span> : null}
-              {clips.length > 0 && (
+              {clips.length > 0 && !single && (
                 <span className="tabular-nums">
                   {/* Series, recaps and trailers already name their output in the badge. */}
                   {workflow === "highlights" || workflow === "topic"
@@ -1269,7 +1270,9 @@ function TaskResults({ params }: { params: { id: string } }) {
           {!readOnly && (
           <div className="flex flex-wrap items-center gap-2">
             {task.status === "completed" && !lockedPreview && (
-              <Button size="sm" variant="outline" disabled={clipJobActive} onClick={() => setMomentSeed({})}><Search />{t("moment.title")}</Button>
+              <Button size="sm" variant="outline" disabled={clipJobActive} onClick={() => setMomentSeed({})} title={t("moment.title")}>
+                <Search /><span className={single ? "max-sm:sr-only" : undefined}>{t("moment.title")}</span>
+              </Button>
             )}
             {isActive && (
               <Button size="sm" variant="outline" disabled={pendingAction !== null}
@@ -1337,6 +1340,11 @@ function TaskResults({ params }: { params: { id: string } }) {
                     <DropdownMenuSeparator />
                   </>
                 )}
+                {single && (
+                  <DropdownMenuItem variant="destructive" disabled={renderingClip(clips[0])} onSelect={() => handleRequestDeleteClip(clips[0].id)}>
+                    <Trash2 />{t("deleteClip")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem variant="destructive" onSelect={() => setShowDeleteDialog(true)}>
                   <Trash2 />{t("deleteGeneration")}
                 </DropdownMenuItem>
@@ -1347,7 +1355,7 @@ function TaskResults({ params }: { params: { id: string } }) {
         </header>
       )}
 
-      <div className="mt-8">
+      <div className={single ? "mt-5 md:mt-9" : "mt-8"}>
         {alreadyProcessing && task && (task.status === "queued" || task.status === "processing") && (
           <p role="status" className="mb-4 text-sm text-muted-foreground">{t("alreadyProcessing")}</p>
         )}
@@ -1489,7 +1497,19 @@ function TaskResults({ params }: { params: { id: string } }) {
                 )}
               </div>
             )}
-            {single ? <div data-tour="task-clips">{renderTile(clips[0], 0)}</div> : (
+            {single ? (
+              <SingleClipResult
+                key={clips[0].id}
+                clip={clips[0]}
+                taskId={tileTaskId}
+                busy={pendingAction === clips[0].id}
+                rendering={renderingClip(clips[0])}
+                editable={tileEditable}
+                onOpen={() => handleOpenClipIndex(0)}
+                onDownload={(preset) => handleDownloadClip(clips[0], preset)}
+                publish={!readOnly && publishButton(clips[0])}
+              />
+            ) : (
               <>
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                   {sortable ? (
@@ -1542,7 +1562,7 @@ function TaskResults({ params }: { params: { id: string } }) {
           editable={task?.status === "completed" && !readOnly && !focusedRendering && !lockedPreview}
           onNavigate={review.navigate}
           onClose={() => review.setFocus(null)}
-          onDownload={() => handleDownloadClip(focusedClip)}
+          onDownload={() => handleDownloadClip(focusedClip, single ? "original" : exportPreset)}
           onDelete={readOnly || focusedRendering ? undefined : () => { setDeletingClipId(focusedClip.id); review.setFocus(null); }}
           hookTypeLabel={getHookTypeLabel}
           actions={publishButton(focusedClip)}

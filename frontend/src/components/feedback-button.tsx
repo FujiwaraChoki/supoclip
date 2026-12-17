@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 
-export function FeedbackButton() {
+export function FeedbackButton({ inline = false }: { inline?: boolean }) {
   const t = useTranslations("shell");
   const locale = useLocale();
   const { data: session } = useSession();
@@ -73,11 +73,13 @@ export function FeedbackButton() {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
-          size="icon"
+          size={inline ? "sm" : "icon"}
+          variant={inline ? "ghost" : "default"}
           aria-label={t("feedback.title")}
-          className="fixed bottom-5 right-5 z-50 h-11 w-11 rounded-full shadow-lg max-md:[body:has([data-app-shell])_&]:bottom-[calc(5rem+env(safe-area-inset-bottom))] [body:has([data-editor-studio])_&]:hidden max-md:[body:has([data-agent-chat])_&]:hidden [body:has([data-pebble-dock])_&]:hidden"
+          className={inline ? "mt-6 text-muted-foreground md:hidden" : "fixed bottom-5 right-5 z-50 h-11 w-11 rounded-full shadow-lg max-md:[body:has([data-app-shell])_&]:bottom-[calc(5rem+env(safe-area-inset-bottom))] [body:has([data-editor-studio])_&]:hidden max-md:[body:has([data-agent-chat])_&]:hidden [body:has([data-pebble-dock])_&]:hidden max-md:[body:has([data-single-result])_&]:hidden"}
         >
-          <MessageSquare className="h-5 w-5" />
+          <MessageSquare className={inline ? "size-4" : "size-5"} />
+          {inline && t("feedback.title")}
         </Button>
       </PopoverTrigger>
       <PopoverContent

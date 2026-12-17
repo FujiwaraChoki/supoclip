@@ -115,7 +115,7 @@ export function EditStatus({ clip }: { clip: WallClip }) {
   );
 }
 
-function whyPicked(clip: WallClip) {
+export function whyPicked(clip: WallClip) {
   return clip.workflow_meta?.why?.trim() || (showsScore(clip) ? clip.reasoning?.trim() : "");
 }
 

@@ -102,6 +102,8 @@
   "deleteClipBody": "Yakin ingin menghapus clip ini? Tindakan ini tidak bisa dibatalkan.",
   "clipNumber": "Clip {order}",
   "topPick": "Pilihan utama",
+  "playClip": "Putar {title}",
+  "copyTranscript": "Salin transkrip",
   "preview": "Pratinjau {title}",
   "downloadNamed": "Unduh {title}",
   "download": "Unduh",

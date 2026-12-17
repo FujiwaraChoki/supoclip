@@ -102,6 +102,8 @@
   "deleteClipBody": "Are you sure you want to delete this clip? This action cannot be undone.",
   "clipNumber": "Clip {order}",
   "topPick": "Top pick",
+  "playClip": "Play {title}",
+  "copyTranscript": "Copy transcript",
   "preview": "Preview {title}",
   "downloadNamed": "Download {title}",
   "download": "Download",

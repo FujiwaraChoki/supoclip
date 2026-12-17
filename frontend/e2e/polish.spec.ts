@@ -77,12 +77,58 @@ test("results send editing to the selected clip and expose one status badge", as
   await expect(page.getByRole("tablist")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Download all" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Open Editor" })).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "Download format" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download format", exact: true })).toBeVisible();
   await page.screenshot({ path: "test-results/results-polish.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("link", { name: "Edit", exact: true })).toBeInViewport();
-  await expect(page.getByRole("button", { name: /^Download / })).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Download Clip 1", exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("a single result plays in place and downloads the chosen format once", async ({ page }) => {
+  const presets: string[] = [];
+  await page.route("**/api/tasks/one/clips/clip/file**", route => route.fulfill({ path: "public/clips/podcast-1.mp4", contentType: "video/mp4" }));
+  await page.route("**/api/tasks/one/clips/clip/exports", route => {
+    presets.push(route.request().postDataJSON().preset);
+    return route.fulfill({ json: { id: "export", status: "succeeded" } });
+  });
+  await page.route("**/api/tasks/one/clips/clip/exports/export/file", route => route.fulfill({ contentType: "video/mp4", body: "export" }));
+  await page.goto("/tasks/one");
+  const article = page.getByRole("article");
+  await expect(article.locator("video")).toHaveCount(0);
+  await article.getByRole("button", { name: "Play Clip 1" }).click();
+  await expect.poll(() => article.locator("video[controls]").evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await article.getByRole("button", { name: "Download format", exact: true }).click();
+  const exported = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Reels" }).click();
+  expect((await exported).suggestedFilename()).toBe("clip_reels.mp4");
+  const original = page.waitForEvent("download");
+  await article.getByRole("button", { name: "Download Clip 1" }).click();
+  expect((await original).suggestedFilename()).toBe("clip.mp4");
+  expect(presets).toEqual(["reels"]);
+});
+
+test("a phone keeps the clip actions clear and secondary details available", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route("**/api/tasks/one/clips", route => route.fulfill({ json: {
+    clips: [{ ...clip, hook_title: "The value of a clear explanation", reasoning: "A complete thought." }],
+  } }));
+  await page.goto("/tasks/one");
+  const result = page.getByRole("article");
+  const menu = result.getByRole("button", { name: "Download format", exact: true });
+  await expect(menu).toBeVisible();
+  await expect.poll(() => menu.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  })).toBe(true);
+  await expect(result.getByRole("button", { name: "Copy transcript" })).toBeVisible();
+  await expect(result.getByText("A complete thought.")).not.toBeVisible();
+  await result.getByText("Why this moment").click();
+  await expect(result.getByText("A complete thought.")).toBeVisible();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete clip", exact: true }).click();
+  await expect(page.getByText("Delete Clip", { exact: true })).toBeVisible();
 });
 
 test("generation list refreshes active jobs without losing selection", async ({ page }) => {

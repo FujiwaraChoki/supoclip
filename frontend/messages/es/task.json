@@ -102,6 +102,8 @@
   "deleteClipBody": "¿Seguro que quieres eliminar este clip? Esta acción no se puede deshacer.",
   "clipNumber": "Clip {order}",
   "topPick": "Mejor elección",
+  "playClip": "Reproducir {title}",
+  "copyTranscript": "Copiar transcripción",
   "preview": "Previsualizar {title}",
   "downloadNamed": "Descargar {title}",
   "download": "Descargar",

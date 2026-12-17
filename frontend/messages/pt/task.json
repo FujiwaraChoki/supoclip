@@ -102,6 +102,8 @@
   "deleteClipBody": "Tem certeza de que quer excluir este clipe? Essa ação não pode ser desfeita.",
   "clipNumber": "Clipe {order}",
   "topPick": "Melhor escolha",
+  "playClip": "Reproduzir {title}",
+  "copyTranscript": "Copiar transcrição",
   "preview": "Pré-visualizar {title}",
   "downloadNamed": "Baixar {title}",
   "download": "Baixar",
