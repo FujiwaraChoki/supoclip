@@ -364,22 +364,11 @@
     "restyle_failed": "样式未变"
   },
   "review": {
-    "start": "预览短片",
-    "keep": "选择",
-    "keepNamed": "选择{title}",
     "why": "为什么选择这一刻",
     "details": "评分详情",
-    "all": "全部片段",
-    "kept": "已选 ({count})",
-    "share": "分享所选短片",
-    "download": "下载所选短片",
     "shareAll": "复制全部片段的链接",
     "revoke": "停用所有分享链接",
-    "copied": "已复制包含 {count, plural, other {# 个已保留片段}}的链接",
-    "error": "无法保存选择，请重试。",
-    "selected": "已选",
-    "removeNamed": "取消选择{title}",
-    "remove": "取消选择"
+    "shareClip": "复制片段链接"
   },
   "moment": {
     "title": "查找精彩时刻",
@@ -421,7 +410,6 @@
   },
   "batch": {
     "selection": "要更新的片段",
-    "kept": "仅限已选",
     "all": "全选",
     "clear": "清空选择",
     "custom": "自定义",

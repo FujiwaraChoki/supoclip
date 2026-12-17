@@ -364,22 +364,11 @@
     "restyle_failed": "Style unchanged"
   },
   "review": {
-    "start": "Preview clips",
-    "keep": "Select",
-    "keepNamed": "Select {title}",
     "why": "Why this moment",
     "details": "Score breakdown",
-    "all": "All clips",
-    "kept": "Selected ({count})",
-    "share": "Share selected",
-    "download": "Download selected",
     "shareAll": "Copy link to all clips",
     "revoke": "Disable all share links",
-    "copied": "Link copied for {count, plural, one {# selected clip} other {# selected clips}}",
-    "error": "Couldn’t save your choice. Try again.",
-    "selected": "Selected",
-    "removeNamed": "Deselect {title}",
-    "remove": "Deselect"
+    "shareClip": "Copy clip link"
   },
   "moment": {
     "title": "Find a moment",
@@ -421,7 +410,6 @@
   },
   "batch": {
     "selection": "Clips to update",
-    "kept": "Selected only",
     "all": "Select all",
     "clear": "Clear",
     "custom": "Customize",

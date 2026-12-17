@@ -109,18 +109,21 @@ test("a single result plays in place and downloads the chosen format once", asyn
   expect(presets).toEqual(["reels"]);
 });
 
-test("a phone selects clips directly and opens feedback from the account menu", async ({ page }) => {
+test("a phone opens a clip directly and keeps feedback in the account menu", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   const clips = [{ ...clip, hook_title: "First" }, { ...clip, id: "second", clip_order: 2, hook_title: "Second" }];
   await page.route("**/api/tasks/one/clips", route => route.fulfill({ json: { clips } }));
-  await page.route("**/api/tasks/one/clips/clip/review", route => route.fulfill({ json: {} }));
   await page.goto("/tasks/one");
-  await page.getByRole("button", { name: "Select First", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Download selected" })).toBeInViewport();
-  await expect(page.getByRole("button", { name: "Download all" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Selected (1)" }).click();
-  await expect(page.getByRole("article")).toHaveCount(1);
-  await page.getByRole("button", { name: "Deselect First" }).click();
+  await page.getByRole("button", { name: "Preview Second" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Second" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Download", exact: true })).toBeInViewport();
+  await expect(dialog.getByRole("button", { name: "Copy clip link" })).toBeInViewport();
+  await dialog.getByRole("button", { name: "Download format" }).click();
+  await expect(page.getByRole("menuitem", { name: "Reels" })).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("heading", { name: "Second" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("article")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Download all" })).toBeVisible();
   await page.getByRole("button", { name: "Account menu" }).click();
@@ -574,10 +577,10 @@ test("results resume the right draft and guard edits from a bulk restyle", async
   const panel = page.getByRole("dialog", { name: "Restyle captions" });
   await expect(panel.getByRole("checkbox", { name: "Clip 2" })).toBeDisabled();
   await expect(panel.getByRole("checkbox", { name: "Clip 3" })).toBeDisabled();
-  await expect(panel.getByRole("checkbox", { name: "Clip 4" })).toBeChecked();
+  await expect(panel.getByRole("checkbox", { name: "Clip 4" })).not.toBeChecked();
   await panel.getByRole("button", { name: "Select all" }).click();
   await expect(panel.getByRole("button", { name: "Apply to 2 clips" })).toBeEnabled();
-  await panel.getByRole("button", { name: "Selected only" }).click();
+  await panel.getByRole("checkbox", { name: "Clip 1" }).uncheck();
   await panel.getByRole("button", { name: "Top", exact: true }).click();
   await expect(panel.getByLabel("Caption preview")).toBeVisible();
   await expect.poll(() => panel.getByLabel("Caption preview").evaluate(canvas => {
@@ -759,7 +762,7 @@ test("returning to results follows the running clip without opening the source",
 });
 
 for (const width of [390, 1280]) {
-  test(`review picks and create a source moment at ${width}px`, async ({ page }, info) => {
+  test(`browse clips and create a source moment at ${width}px`, async ({ page }, info) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height: 844 });
     const requests: string[] = [];
@@ -767,15 +770,10 @@ for (const width of [390, 1280]) {
       { ...clip, id: "first", hook_title: "A clear idea", reasoning: "A short tip with an example." },
       { ...clip, id: "second", hook_title: "The follow-up", clip_order: 2, virality_score: 68 },
     ];
-    const decisions: string[] = [];
     const words = "One quick example. Try this simple change. Then listen again.".split(" ")
       .map((text, i) => ({ start: i, end: i + 0.8, text }));
     let created: { start: number; end: number } | undefined;
     await page.route("**/api/tasks/one", route => route.fulfill({ json: { ...generation, clips } }));
-    await page.route("**/api/tasks/one/clips/*/review", route => {
-      decisions.push(route.request().postDataJSON().status);
-      return route.fulfill({ json: {} });
-    });
     await page.route("**/api/tasks/one/moments", route => {
       if (route.request().method() === "GET") return route.fulfill({ json: {
         words, transcript: "", duration: 90, available: [[0, 15], [30, 46]], min_seconds: 1, max_seconds: 180,
@@ -787,19 +785,15 @@ for (const width of [390, 1280]) {
       route.fulfill({ json: { id: "new", status: "completed", progress: 100, clip_id: "chosen" } }));
     page.on("request", request => requests.push(request.url()));
     await page.goto("/tasks/one");
-    await page.getByRole("button", { name: "Preview clips" }).click();
+    await page.getByRole("button", { name: "Preview A clear idea" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", "/tasks/one/edit?clip=first");
-    await expect(dialog.getByRole("button", { name: "Select", exact: true })).toBeInViewport();
-    await dialog.getByRole("button", { name: "Select", exact: true }).click();
-    await expect(dialog.getByRole("button", { name: "Selected", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(dialog.getByRole("button", { name: "Copy clip link" })).toBeInViewport();
     await dialog.getByRole("button", { name: "Next clip" }).click();
     await expect(dialog.getByRole("heading", { name: "The follow-up" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: "Deselect A clear idea" })).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: "Selected (1)" }).click();
-    await expect(page.getByRole("article")).toHaveCount(1);
-    expect(decisions).toEqual(["kept"]);
+    await expect(page.getByRole("article")).toHaveCount(2);
+    expect(requests.some(url => url.endsWith("/review"))).toBe(false);
     await page.getByRole("button", { name: "Find a moment" }).click();
     // Select forwards by clicking and backwards with one mouse gesture.
     await dialog.locator('[data-word="1"]').click();
@@ -925,7 +919,7 @@ test("creator controls are reachable on small screens in every language", async 
     await page.screenshot({ path: info.outputPath(`presets-${locale}.png`) });
     expect.soft(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale + " presets").toBe(true);
     await page.goto("/tasks/one");
-    await expect(page.getByRole("button", { name: task.review.share, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: task.downloadAll, exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath(`review-${locale}.png`), fullPage: true });
     const overflowing = await page.locator("article").evaluateAll(items =>
       items.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent));
@@ -934,12 +928,10 @@ test("creator controls are reachable on small screens in every language", async 
     await expect(tile.getByRole("link", { name: task.edit, exact: true })).toBeVisible();
     await expect(tile.getByRole("button", { name: task.deleteClip, exact: true })).toHaveCount(0);
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), locale + " review").toBe(true);
-    await page.getByRole("button", { name: task.review.start, exact: true }).click();
-    const selected = dialog.getByRole("button", { name: task.review.selected, exact: true });
-    await expect(selected).toBeInViewport();
-    await expect(selected).toHaveAttribute("aria-pressed", "true");
+    await tile.getByRole("button", { name: task.preview.replace("{title}", task.clipNumber.replace("{order}", "1")), exact: true }).click();
+    await expect(dialog.getByRole("button", { name: task.review.shareClip, exact: true })).toBeInViewport();
     await dialog.getByRole("button", { name: task.next, exact: true }).click();
-    await expect(dialog.getByRole("button", { name: task.review.keep, exact: true })).toBeInViewport();
+    await expect(dialog.getByRole("button", { name: task.download, exact: true })).toBeInViewport();
     await expect(dialog.getByRole("button", { name: task.delete, exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: task.moment.title, exact: true }).click();
@@ -951,6 +943,7 @@ test("creator controls are reachable on small screens in every language", async 
     expect.soft(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale + " moment").toBe(true);
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: task.moreActions }).click();
+    await expect(page.getByRole("menuitem", { name: task.review.shareAll, exact: true })).toBeVisible();
     await page.getByRole("menuitem", { name: task.restyle }).click();
     await expect(dialog.getByText(task.settingsTitle)).toBeVisible();
     await dialog.screenshot({ path: info.outputPath(`restyle-${locale}.png`) });

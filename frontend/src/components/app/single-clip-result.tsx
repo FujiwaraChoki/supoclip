@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { ChevronDown, Copy, Download, Expand, FileText, Film, Loader2, Play, Scissors, Sparkles } from "lucide-react";
+import { ChevronDown, Copy, Expand, FileText, Film, Loader2, Play, Scissors, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { EXPORT_PRESETS, getClipUrl } from "@/lib/clip-actions";
+import { ClipDownload } from "./clip-download";
+import { getClipUrl } from "@/lib/clip-actions";
 import { useCopyText } from "@/lib/copy-text";
 import { formatClipDuration } from "@/lib/generations";
 import { clipTitle, draftAction, EditStatus, ViralityScore, whyPicked, type WallClip } from "./clip-wall";
@@ -123,26 +123,7 @@ export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, edi
               <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors />{t(draftAction(clip) ?? "edit")}</Link>
             </Button>
           )}
-          <div className="inline-flex max-md:flex-1">
-            <Button variant="outline" size="lg" className="flex-1 rounded-r-none focus-visible:z-10 max-sm:has-[>svg]:px-3"
-              disabled={busy || rendering} onClick={() => onDownload("original")} aria-label={t("downloadNamed", { title })}>
-              {busy ? <Loader2 className="animate-spin" /> : <Download />}{t("download")}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon-lg" disabled={busy || rendering} className="rounded-l-none border-l-0"
-                  aria-label={t("downloadFormat")} title={t("downloadFormat")}><ChevronDown /></Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <div className="px-2 py-1.5 text-xs text-muted-foreground">{t("downloadAs")}</div>
-                <DropdownMenuItem onSelect={() => onDownload("original")}>{t("original")}</DropdownMenuItem>
-                <DropdownMenuSeparator />
-                {EXPORT_PRESETS.map(({ id, label }) => (
-                  <DropdownMenuItem key={id} onSelect={() => onDownload(id)}>{label}</DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+          <ClipDownload large title={title} disabled={busy || rendering} onDownload={onDownload} />
           {publish}
         </div>
         {clip.text && (

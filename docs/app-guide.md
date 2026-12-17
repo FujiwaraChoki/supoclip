@@ -95,28 +95,20 @@ When a task is still running:
 
 ### Review and share
 
-On a completed project with several clips, tap the heart on a thumbnail to
-select it. Tap again to deselect it. **Selected** shows just those clips and
-**All clips** brings the rest back. **Preview clips** opens the first visible
-video. The arrows move between clips without changing your selection. Use
-**Select** in the preview to add a clip and **Selected** to remove it.
+Tap a thumbnail to play that clip. Use the arrows to watch the previous or
+next clip. **Edit** opens the clip in Studio. **Resume draft** continues
+an unfinished edit.
 
-Scored clips show their virality score out of 100 directly on the results page.
-Select the score to see the available breakdown. The score also explains why a
-moment was chosen when notes are available. Choose **Timeline** to see the clips in the order they appear
-in the source, including moments you created later.
+- In the player, **Download** saves the current clip. The arrow beside it lets
+  you pick another format for that download. On projects with several
+  clips, **Copy clip link** shares just the one you're watching. Saving an edit
+  updates the video at that link.
+- On the results page, **Download all** saves a ZIP. **More actions → Copy link to
+  all clips** shares the whole project, including clips you create later.
+- **More actions → Disable all share links** revokes the project's links.
 
-- Choose **Edit** on a specific clip or **Resume draft** to continue editing.
-  On narrow cards, open the preview to find **Delete**.
-- **Download selected** makes a ZIP of your selection. **Download all** includes
-  the entire project. For highlights, look under **More actions** while you have a selection.
-- **Share selected** creates a link to the clips selected at that moment. Changing
-  the hearts later leaves the link's selection intact. The selection leaves out
-  scores and explanations of why a clip was chosen. Saving an edit to one
-  of those clips updates the video that viewers see.
-- A full-project link includes future clips too. When you have a selection,
-  find **Copy link to all clips** under **More actions**. **Disable all share
-  links** revokes both full-project and selection links.
+Tap a virality score to see its breakdown and any notes on why the moment was
+chosen. **Timeline** sorts clips by their position in the source.
 
 ### Find a moment
 
@@ -147,8 +139,8 @@ You can still recover the full picture and reframe it in Studio.
 
 ### Restyle captions
 
-In **More actions → Restyle**, select the clips you want to update. The sheet
-starts with eligible selected clips, or the only clip in a single-clip project.
+In **More actions → Restyle**, select the clips you want to update. For a
+single clip, the sheet checks it automatically if it can be restyled.
 Choose a named style or customize the template, font, color, size and
 placement. Auto keeps captions at the split on layouts with two speakers.
 Check the lettering sample, then apply the changes. Clips without retained
@@ -162,8 +154,8 @@ Use **Saved video** in Studio to check the finished MP4.
 
 **More actions → Rebuild all clips** also changes cleanup and effects across
 the project. It keeps the project’s caption position and uses your current
-saved spellings. This option disappears once you edit or select
-clips, share a selection or start rendering a new moment.
+saved spellings. This option disappears once you edit a clip, share a clip
+link or start rendering a new moment.
 
 ### Clip Studio: `/tasks/[id]/edit`
 
@@ -245,7 +237,7 @@ The frontend sends the request through its authenticated API routes, and the bac
 
 ### 3. Review clips
 
-[Select clips](#review-and-share), share your selection or
+[Play, download or share a clip](#review-and-share), or
 [create a clip from the transcript](#find-a-moment).
 
 ### 4. Edit clips

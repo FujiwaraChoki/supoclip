@@ -10,7 +10,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { useTaskProgress } from "@/hooks/use-task-progress";
 import { StatusBadge, ACTIVE_TASK_STATUSES } from "@/components/app/status-badge";
-import { getClipUrl, requestAction, EXPORT_PRESETS } from "@/lib/clip-actions";
+import { getClipUrl, requestAction } from "@/lib/clip-actions";
 import { clipExportFilePath, pollClipExport, triggerFileDownload } from "@/lib/clip-export";
 import { followClipJob } from "@/lib/clip-job";
 import { downloadAllClips } from "@/lib/clip-archive";
@@ -46,7 +46,6 @@ import {
   ArrowLeft,
   Check,
   Clapperboard,
-  ListVideo,
   Search,
   Clock,
   Edit2,
@@ -58,7 +57,6 @@ import {
   PauseCircle,
   RotateCcw,
   Settings2,
-  Download,
   Share2,
   Trash2,
   X,
@@ -85,7 +83,6 @@ import {
 } from "@/components/ui/sheet";
 import { MomentPicker } from "@/components/app/moment-picker";
 import { parseClock, type MomentJob } from "@/lib/source-moments";
-import { ReviewBar, useClipReview } from "@/components/app/clip-review";
 import { DownloadAllButton } from "@/components/app/download-all-button";
 import { buildRecreateBody, createActionId, isWorkflowErrorCode, WorkflowFailure } from "@/components/app/workflow-failure";
 
@@ -278,7 +275,6 @@ function originalVideoUrl(task: Pick<TaskDetails, "source_type" | "source_url" |
 
 const TaskClipTile = memo(function TaskClipTile({
   clip,
-  index,
   taskId,
   busy,
   rendering,
@@ -288,14 +284,11 @@ const TaskClipTile = memo(function TaskClipTile({
   best,
   editable,
   partTotal,
-  onOpenIndex,
-  onKeep,
-  reviewing,
+  onOpenClip,
   onDownloadClip,
   onRequestDelete,
 }: {
   clip: Clip;
-  index: number;
   taskId: string;
   busy: boolean;
   rendering: boolean;
@@ -305,13 +298,11 @@ const TaskClipTile = memo(function TaskClipTile({
   best: boolean;
   editable: boolean;
   partTotal?: number;
-  onOpenIndex: (index: number) => void;
-  onKeep?: (clip: Clip) => void;
-  reviewing: boolean;
+  onOpenClip: (id: string) => void;
   onDownloadClip: (clip: Clip) => void;
   onRequestDelete?: (clipId: string) => void;
 }) {
-  const handleOpen = useCallback(() => onOpenIndex(index), [onOpenIndex, index]);
+  const handleOpen = useCallback(() => onOpenClip(clip.id), [onOpenClip, clip.id]);
   const handleDownload = useCallback(() => onDownloadClip(clip), [onDownloadClip, clip]);
   const handleDelete = useMemo(
     () => (onRequestDelete ? () => onRequestDelete(clip.id) : undefined),
@@ -350,8 +341,6 @@ const TaskClipTile = memo(function TaskClipTile({
       partTotal={partTotal}
       onOpen={handleOpen}
       onDownload={handleDownload}
-      onKeep={onKeep ? () => onKeep(clip) : undefined}
-      reviewing={reviewing}
       onDelete={handleDelete}
       editable={editable}
     />
@@ -368,7 +357,7 @@ function bySourceTime(a: Clip, b: Clip) {
 
 export default function TaskPage() {
   const params = useParams<{ id: string }>();
-  // A project owns its review round, selected clip and pending actions.
+  // A project owns its open clip and pending actions.
   return <TaskResults key={params.id} params={params} />;
 }
 
@@ -413,7 +402,6 @@ function TaskResults({ params }: { params: { id: string } }) {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deletingClipId, setDeletingClipId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [exportPreset, setExportPreset] = useState("original");
   const [shareState, setShareState] = useState<"idle" | "copying" | "copied">("idle");
   const [isRevokingShare, setIsRevokingShare] = useState(false);
   useEffect(() => {
@@ -517,13 +505,14 @@ function TaskResults({ params }: { params: { id: string } }) {
           : [...clips].sort(bySourceTime),
     [isSeries, sortable, sortBy, clips],
   );
-  const review = useClipReview(taskId, sortedClips);
-  const rebuildProtected = task?.rebuild_protected || task?.active_moment || review.saving ||
-    review.reviewed.some(clip => clip.review_status || (clip.editor_status && clip.editor_status !== "restyle_failed"));
-  const focusIndex = review.clip ? review.index : null;
+  const [openClipId, setOpenClipId] = useState<string | null>(null);
+  const focusIndex = sortedClips.findIndex(clip => clip.id === openClipId);
+  const focusedClip = sortedClips[focusIndex];
+  const rebuildProtected = task?.rebuild_protected || task?.active_moment ||
+    clips.some(clip => clip.editor_status && clip.editor_status !== "restyle_failed");
   const heroClip = SINGLE_OUTPUT.has(workflow) && clips.length === 1 ? clips[0] : null;
   const socialEnabled = Boolean(session?.user?.id) && task?.status === "completed";
-  const publishSurfaceVisible = focusIndex !== null || isSeries || Boolean(heroClip);
+  const publishSurfaceVisible = focusIndex >= 0 || isSeries || Boolean(heroClip);
   const socialContext = useSocialPublishContext(socialEnabled && publishSurfaceVisible);
   const socialConnections = socialContext.connections ?? NO_CONNECTIONS;
   const socialProviders = socialContext.providers ?? NO_PROVIDERS;
@@ -915,7 +904,7 @@ function TaskResults({ params }: { params: { id: string } }) {
     if (session?.user?.id) void trackClipExport({ userId: session.user.id, surface: "task", format: "original" });
   };
 
-  const handleDownloadClip = (clip: Clip, preset = exportPreset) => {
+  const handleDownloadClip = (clip: Clip, preset = "original") => {
     if (preset === "original") {
       downloadOriginal(clip);
       return;
@@ -923,7 +912,7 @@ function TaskResults({ params }: { params: { id: string } }) {
     void runAction(clip.id, () => handleExportClip(clip.id, clip.filename, preset));
   };
 
-  const handleDownloadAll = async (clipIds?: string[]) => {
+  const handleDownloadAll = async () => {
     if (!task?.id || isDownloadingAll) return;
 
     setIsDownloadingAll(true);
@@ -931,7 +920,6 @@ function TaskResults({ params }: { params: { id: string } }) {
       await downloadAllClips({
         taskApiUrl,
         taskId: task.id,
-        clipIds,
         readError: (response) => buildSupportError(response, t("errors.downloadAll")),
         fallbackMessage: t("errors.downloadAll"),
       });
@@ -990,14 +978,14 @@ function TaskResults({ params }: { params: { id: string } }) {
     });
   };
 
-  const handleCopyShareLink = async (clipIds?: string[]) => {
+  const handleCopyShareLink = async (clipId?: string) => {
     if (!task?.id || shareState === "copying" || isRevokingShare) return;
 
     setShareState("copying");
     try {
-      const response = await fetch(`${taskApiUrl}/${task.id}/share${clipIds ? "/selection" : ""}`, {
+      const response = await fetch(`${taskApiUrl}/${task.id}/share${clipId ? "/selection" : ""}`, {
         method: "POST",
-        ...(clipIds && { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clip_ids: clipIds }) }),
+        ...(clipId && { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clip_ids: [clipId] }) }),
       });
       if (!response.ok) {
         throw new Error(await buildSupportError(response, t("errors.share")));
@@ -1005,20 +993,27 @@ function TaskResults({ params }: { params: { id: string } }) {
 
       const data = (await response.json()) as { share_path: string };
       const shareUrl = new URL(data.share_path, window.location.origin).toString();
-      updateTaskDetail<TaskDetails, Clip>(queryClient, taskId, (current) => ({ ...current, task: { ...current.task, share_enabled: true, share_all: current.task.share_all || !clipIds } }));
+      updateTaskDetail<TaskDetails, Clip>(queryClient, taskId, (current) => ({
+        ...current,
+        task: {
+          ...current.task,
+          share_enabled: true,
+          share_all: current.task.share_all || !clipId,
+          rebuild_protected: current.task.rebuild_protected || !!clipId,
+        },
+      }));
       const outcome = await copyText(shareUrl);
       if (outcome !== "copied") {
         setShareState("idle");
         return;
       }
-      trackEvent("clip_shared", { scope: clipIds ? "selection" : "all", clip_count: clipIds?.length ?? clips.length });
-      if (clipIds) {
-        toast.success(t("review.copied", { count: clipIds.length }));
+      trackEvent("clip_shared", { scope: clipId ? "selection" : "all", clip_count: clipId ? 1 : clips.length });
+      if (clipId || clips.length > 1) {
+        toast.success(t("linkCopied"));
         setShareState("idle");
-        return;
+      } else {
+        setShareState("copied");
       }
-      if (clips.some(clip => clip.review_status === "kept") || review.kept.length) toast.success(t("linkCopied"));
-      setShareState("copied");
     } catch (shareError) {
       setShareState("idle");
       toast.error(shareError instanceof Error ? shareError.message : t("errors.share"));
@@ -1050,15 +1045,6 @@ function TaskResults({ params }: { params: { id: string } }) {
   const stableDownloadClip = useCallback((clip: Clip) => {
     handleDownloadClipRef.current(clip);
   }, []);
-  const reviewRef = useRef(review);
-  reviewRef.current = review;
-  const handleOpenClipIndex = useCallback((index: number) => {
-    const current = reviewRef.current;
-    current.setFocus(current.visible[index]?.id ?? null);
-  }, []);
-  const handleKeep = useCallback((clip: Clip) => {
-    void reviewRef.current.toggle(clip);
-  }, []);
   const handleRequestDeleteClip = useCallback((clipId: string) => {
     setDeletingClipId(clipId);
   }, []);
@@ -1080,10 +1066,7 @@ function TaskResults({ params }: { params: { id: string } }) {
   const hasClips = task?.status === "completed" && clips.length > 0;
   const single = hasClips && clips.length === 1 && !heroClip && !isSeries && !lockedPreview;
   const isActive = task?.status === "processing" || task?.status === "queued";
-  const canReview = hasClips && !readOnly && clips.length > 1 && !lockedPreview && !clipJobActive;
   const compactHeader = single || (hasClips && sortable && !lockedPreview);
-  const hasSelection = canReview && review.kept.length > 0;
-  const focusedClip = review.clip;
   const partTotal = isSeries ? seriesPartTotal(plan, clips) : undefined;
   const seriesIncomplete = isSeries && unfinishedSeries(task?.status, plan, clips) !== null;
   const topicName = plan?.topic?.query || task?.workflow_options?.topic || plan?.title || "";
@@ -1120,19 +1103,6 @@ function TaskResults({ params }: { params: { id: string } }) {
     return isFxTemplate(id) && tHome.has(key) ? tHome(key) : undefined;
   };
 
-  const formatSelect = (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span className="hidden sm:inline">{t("downloadFormat")}</span>
-      <Select value={exportPreset} onValueChange={setExportPreset}>
-        <SelectTrigger size="sm" aria-label={t("downloadFormat")} className="h-8 min-w-0 bg-background sm:min-w-[112px]"><SelectValue /></SelectTrigger>
-        <SelectContent align="end">
-          <SelectItem value="original">{t("original")}</SelectItem>
-          {EXPORT_PRESETS.map((preset) => <SelectItem key={preset.id} value={preset.id}>{preset.label}</SelectItem>)}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-
   // One lock for every view: a clip being re-rendered can't be edited, deleted, published or opened in the studio.
   const renderingClip = (clip: Clip) => Boolean(clipJob && clipJobActive && (clipJob.clipIds === "all" || clipJob.clipIds.includes(clip.id)));
 
@@ -1151,11 +1121,10 @@ function TaskResults({ params }: { params: { id: string } }) {
   const tileTaskId = task?.id ?? String(params.id);
   const tileEditable = task?.status === "completed" && !readOnly && !lockedPreview;
   const tileRenderingLabel = t("fx.rendering");
-  const renderTile = (clip: Clip, index: number) => (
+  const renderTile = (clip: Clip) => (
     <TaskClipTile
       key={clip.id}
       clip={clip}
-      index={index}
       taskId={tileTaskId}
       busy={pendingAction === clip.id}
       rendering={renderingClip(clip)}
@@ -1165,9 +1134,7 @@ function TaskResults({ params }: { params: { id: string } }) {
       best={bestScore > 0 && clip.virality_score === bestScore}
       partTotal={partTotal}
       editable={tileEditable}
-      onOpenIndex={handleOpenClipIndex}
-      onKeep={canReview ? handleKeep : undefined}
-      reviewing={review.saving}
+      onOpenClip={setOpenClipId}
       onDownloadClip={stableDownloadClip}
       onRequestDelete={readOnly ? undefined : handleRequestDeleteClip}
     />
@@ -1300,18 +1267,12 @@ function TaskResults({ params }: { params: { id: string } }) {
                 <RotateCcw className="size-4" />{t("retryGeneration")}
               </Button>
             )}
-            {hasClips && !lockedPreview && (
-              <>
-                {!hasSelection && <Button size="sm" variant="outline" onClick={() => void handleCopyShareLink()} disabled={shareState === "copying" || isRevokingShare} aria-live="polite">
-                  {shareState === "copied" ? <Check className="size-4" /> : <Share2 className="size-4" />}
-                  <span className="max-sm:sr-only">{shareState === "copying" ? t("creatingLink") : shareState === "copied" ? t("linkCopied") : t("copyShare")}</span>
-                </Button>}
-                {canReview && (
-                  <Button size="sm" title={t("review.start")} onClick={review.start} variant={pendingClip ? "outline" : "default"}>
-                    <ListVideo /><span className="max-sm:sr-only">{t("review.start")}</span>
-                  </Button>
-                )}
-              </>
+            {hasClips && !lockedPreview && clips.length === 1 && (
+              <Button size="sm" variant="outline" onClick={() => void handleCopyShareLink()}
+                disabled={shareState === "copying" || isRevokingShare} aria-live="polite">
+                {shareState === "copied" ? <Check className="size-4" /> : <Share2 className="size-4" />}
+                <span className="max-sm:sr-only">{shareState === "copying" ? t("creatingLink") : shareState === "copied" ? t("linkCopied") : t("copyShare")}</span>
+              </Button>
             )}
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
@@ -1322,22 +1283,17 @@ function TaskResults({ params }: { params: { id: string } }) {
               <DropdownMenuContent align="end">
                 {hasClips && !lockedPreview && (
                   <>
+                    {clips.length > 1 && (
+                      <DropdownMenuItem disabled={shareState === "copying" || isRevokingShare} onSelect={() => void handleCopyShareLink()}>
+                        <Share2 />{t("review.shareAll")}
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem disabled={clipJobActive} onSelect={() => setRestyleOpen(true)}>
                       <Settings2 />{t("restyle")}
                     </DropdownMenuItem>
                     {!rebuildProtected && (
                       <DropdownMenuItem disabled={clipJobActive} onSelect={() => setSettingsSheetOpen(true)}>
                         <Clapperboard />{t("rebuildClips")}
-                      </DropdownMenuItem>
-                    )}
-                    {hasSelection && !isSeries && (
-                      <DropdownMenuItem disabled={isDownloadingAll} onSelect={() => void handleDownloadAll()}>
-                        <Download />{t("downloadAll")}
-                      </DropdownMenuItem>
-                    )}
-                    {hasSelection && (
-                      <DropdownMenuItem disabled={shareState === "copying" || isRevokingShare} onSelect={() => void handleCopyShareLink()}>
-                        <Share2 />{t("review.shareAll")}
                       </DropdownMenuItem>
                     )}
                     {task.share_enabled && (
@@ -1379,7 +1335,7 @@ function TaskResults({ params }: { params: { id: string } }) {
         ) : pendingClip && !readOnly && (
           <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
             <span>{savingVideo ? t("editorState.inProgress") : t("editorState.draftHint")}</span>
-            {canReview && pendingClip?.editor_status === "draft" && (
+            {task && clips.length > 1 && !lockedPreview && !clipJobActive && pendingClip.editor_status === "draft" && (
               <Button size="sm" asChild>
                 <Link href={`/tasks/${task.id}/edit?clip=${pendingClip.id}`}>
                   <Clapperboard className="size-4" />{t("editorState.resume")}
@@ -1421,12 +1377,9 @@ function TaskResults({ params }: { params: { id: string } }) {
         {task?.status === "completed" && !readOnly && !lockedPreview && (
           <MomentPicker taskId={task.id} key={task.id} seed={momentSeed} initialJob={task.active_moment} shared={!!task.share_all}
             close={() => setMomentSeed(null)} created={() => {
-              review.setFilter(false);
               void refreshTaskInBackground();
             }} />
         )}
-        {canReview && <ReviewBar review={review} downloading={isDownloadingAll} sharing={shareState === "copying" || isRevokingShare}
-          onShare={handleCopyShareLink} onDownload={handleDownloadAll} />}
         {isActive && task ? (
           <div className="space-y-8">
             <ProcessingPanel status={task.status} progress={progress} message={progressMessage} workflow={workflow}
@@ -1435,7 +1388,7 @@ function TaskResults({ params }: { params: { id: string } }) {
             <ProcessingSlots status={task.status} progress={progress} message={progressMessage}
               className={SINGLE_OUTPUT.has(workflow) ? "mx-auto max-w-[16rem] grid-cols-1 sm:grid-cols-1 lg:grid-cols-1 xl:grid-cols-1" : undefined}
               total={preview && !preview.unlocked_at ? 1 : clipProgressFromMessage(progressMessage)?.total ?? Math.max(clips.length, expectedTotal)}>
-              {review.visible.map(renderTile)}
+              {sortedClips.map(renderTile)}
             </ProcessingSlots>
           </div>
         ) : !task ? (
@@ -1466,7 +1419,7 @@ function TaskResults({ params }: { params: { id: string } }) {
           </EmptyState>
         ) : isSeries ? (
           <SeriesView
-            clips={review.visible}
+            clips={sortedClips}
             plan={plan}
             taskId={task.id}
             status={task.status}
@@ -1474,28 +1427,24 @@ function TaskResults({ params }: { params: { id: string } }) {
             locked={renderingClip}
             busyId={pendingAction}
             downloadingAll={isDownloadingAll}
-            toolbar={formatSelect}
-            onOpen={(clip) => review.setFocus(clip.id)}
+            onOpen={(clip) => setOpenClipId(clip.id)}
             onDownload={handleDownloadClip}
-            onDownloadAll={review.keptOnly ? undefined : () => void handleDownloadAll()}
+            onDownloadAll={() => void handleDownloadAll()}
             onResume={readOnly ? undefined : handleResume}
             resumeDisabled={pendingAction !== null}
             renderActions={publishButton}
           />
         ) : heroClip && SINGLE_OUTPUT.has(workflow) ? (
-          <>
-            <div className="mb-5 flex justify-end">{formatSelect}</div>
-            <HeroClipView
-              workflow={workflow as "recap" | "trailer"}
-              clip={heroClip}
-              plan={plan}
-              taskId={task.id}
-              editable={task.status === "completed" && !readOnly && !renderingClip(heroClip)}
-              busy={pendingAction === heroClip.id || renderingClip(heroClip)}
-              onDownload={() => handleDownloadClip(heroClip)}
-              actions={publishButton(heroClip)}
-            />
-          </>
+          <HeroClipView
+            workflow={workflow as "recap" | "trailer"}
+            clip={heroClip}
+            plan={plan}
+            taskId={task.id}
+            editable={task.status === "completed" && !readOnly && !renderingClip(heroClip)}
+            busy={pendingAction === heroClip.id || renderingClip(heroClip)}
+            onDownload={preset => handleDownloadClip(heroClip, preset)}
+            actions={publishButton(heroClip)}
+          />
         ) : (
           <>
             {task.status === "error" && (
@@ -1521,7 +1470,7 @@ function TaskResults({ params }: { params: { id: string } }) {
                 busy={pendingAction === clips[0].id}
                 rendering={renderingClip(clips[0])}
                 editable={tileEditable}
-                onOpen={() => handleOpenClipIndex(0)}
+                onOpen={() => setOpenClipId(clips[0].id)}
                 onDownload={(preset) => handleDownloadClip(clips[0], preset)}
                 publish={!readOnly && publishButton(clips[0])}
               />
@@ -1538,16 +1487,13 @@ function TaskResults({ params }: { params: { id: string } }) {
                       ))}
                     </div>
                   ) : <span />}
-                  <div className="flex items-center gap-2">
-                    {!hasSelection && <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />}
-                    {formatSelect}
-                  </div>
+                  <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
                 </div>
                 {lockedPreview && preview && (
                   <PreviewBanner preview={preview} onUnlock={askToUnlock} unlocking={previewUnlock.unlocking} />
                 )}
                 <div data-tour="task-clips" className="grid grid-cols-2 gap-x-3 gap-y-6 sm:gap-x-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                  {review.visible.map((clip, index) => lockedPreview && index === 0 ? <div key={clip.id} data-tour="preview-clip">{renderTile(clip, index)}</div> : renderTile(clip, index))}
+                  {sortedClips.map((clip, index) => lockedPreview && index === 0 ? <div key={clip.id} data-tour="preview-clip">{renderTile(clip)}</div> : renderTile(clip))}
                   {lockedPreview && (preview?.locked ?? []).map((moment, index) => (
                     <LockedMomentTile
                       key={moment.position}
@@ -1570,16 +1516,16 @@ function TaskResults({ params }: { params: { id: string } }) {
         <ClipFocus
           clip={focusedClip}
           taskId={task?.id ?? String(params.id)}
-          index={review.index}
-          total={review.visible.length}
-          onReview={canReview ? () => review.toggle(focusedClip) : undefined}
-          reviewing={review.saving}
+          index={focusIndex}
+          total={sortedClips.length}
           busy={pendingAction === focusedClip.id || focusedRendering}
           editable={task?.status === "completed" && !readOnly && !focusedRendering && !lockedPreview}
-          onNavigate={review.navigate}
-          onClose={() => review.setFocus(null)}
-          onDownload={() => handleDownloadClip(focusedClip, single ? "original" : exportPreset)}
-          onDelete={readOnly || focusedRendering ? undefined : () => { setDeletingClipId(focusedClip.id); review.setFocus(null); }}
+          onNavigate={delta => setOpenClipId(sortedClips[(focusIndex + delta + sortedClips.length) % sortedClips.length].id)}
+          onShare={tileEditable && clips.length > 1 ? () => void handleCopyShareLink(focusedClip.id) : undefined}
+          sharing={shareState === "copying" || isRevokingShare}
+          onClose={() => setOpenClipId(null)}
+          onDownload={preset => handleDownloadClip(focusedClip, preset)}
+          onDelete={readOnly || focusedRendering ? undefined : () => { setDeletingClipId(focusedClip.id); setOpenClipId(null); }}
           hookTypeLabel={getHookTypeLabel}
           actions={publishButton(focusedClip)}
         >
@@ -1590,7 +1536,7 @@ function TaskResults({ params }: { params: { id: string } }) {
           )}
         {!lockedPreview && !readOnly && task?.status === "completed" && (
           <Button size="sm" variant="outline" className="max-w-full" onClick={() => {
-            review.setFocus(null);
+            setOpenClipId(null);
             setMomentSeed({ start_time: focusedClip.start_time, end_time: focusedClip.end_time });
           }}><Search />{t("moment.expand")}</Button>
         )}
@@ -1815,7 +1761,7 @@ function TaskResults({ params }: { params: { id: string } }) {
         </AlertDialogContent>
       </AlertDialog>
       {restyleOpen && task && !lockedPreview && !readOnly && (
-        <RestyleSheet task={task} fxEnabled={fxEnabled} clips={review.reviewed} close={() => setRestyleOpen(false)}
+        <RestyleSheet task={task} fxEnabled={fxEnabled} clips={sortedClips} close={() => setRestyleOpen(false)}
           refresh={() => { void refreshTaskInBackground(); }} />
       )}
       {/* Delete generation confirmation */}

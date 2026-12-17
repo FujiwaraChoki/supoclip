@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-17
 
-- **New:** Tap a heart on a clip or select it in the preview to share, download or restyle just those clips. Browse with the arrows without changing your selection. Shared selections stay the same when you change your picks. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **New:** Open a clip to play, edit, download or share it. Choose a different format from the arrow beside Download. The project page lets you download or share all clips together. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** See more of each clip on your phone, compare animated caption styles in Restyle and collapse the Studio timeline for a larger preview. Expand it to pick up where you left off. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Start a project with one Create button, paste a link or choose Upload. Feedback is in the account menu so it stays clear of the video controls. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** See each highlight’s virality score on the results page. Select the score to check hook, engagement, value and shareability when available. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))

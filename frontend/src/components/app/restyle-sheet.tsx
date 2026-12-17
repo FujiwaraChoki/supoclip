@@ -52,9 +52,8 @@ export function RestyleSheet({ task, clips, close, refresh, fxEnabled = false }:
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState<string[]>(() =>
-    clips.filter(c => !protectedClip(task.id, c) && (clips.length === 1 || c.review_status === "kept")).map(c => c.id));
+    clips.filter(c => !protectedClip(task.id, c) && clips.length === 1).map(c => c.id));
   const eligible = clips.filter(c => !protectedClip(task.id, c));
-  const kept = eligible.filter(c => c.review_status === "kept");
   const selected = eligible.filter(c => selection.includes(c.id));
   const allowFx = fxEnabled || isFxTemplate(task.caption_template);
   const styles = settings?.styles.filter(item => allowFx || !isFxTemplate(item.captions.template)) ?? [];
@@ -107,7 +106,6 @@ export function RestyleSheet({ task, clips, close, refresh, fxEnabled = false }:
             <legend className="sr-only">{t("batch.selection")}</legend>
             {eligible.length > 0 && (
               <div className="flex flex-wrap items-center gap-1">
-                {kept.length > 0 && <Button size="sm" variant="outline" onClick={() => setSelection(kept.map(c => c.id))}>{t("batch.kept")}</Button>}
                 <Button size="sm" variant="outline" onClick={() => setSelection(eligible.map(c => c.id))}>{t("batch.all")}</Button>
                 <Button size="sm" variant="ghost" onClick={() => setSelection([])}>{t("batch.clear")}</Button>
               </div>

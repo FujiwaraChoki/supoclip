@@ -17,9 +17,9 @@ export function DownloadAllButton({ label, hint, busy, onClick }: {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button size="sm" variant="outline" className="h-8 bg-background" aria-busy={busy} disabled={busy} onClick={onClick}>
+        <Button size="sm" variant="outline" className="h-8 bg-background max-sm:px-2 max-sm:text-xs" aria-busy={busy} disabled={busy} onClick={onClick}>
           {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
-          <span className="max-sm:sr-only">{busy ? t("preparingDownload") : label}</span>
+          <span>{busy ? t("preparingDownload") : label}</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent>{hint}</TooltipContent>

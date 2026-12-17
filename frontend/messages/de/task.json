@@ -364,22 +364,11 @@
     "restyle_failed": "Stil unverändert"
   },
   "review": {
-    "start": "Clips ansehen",
-    "keep": "Auswählen",
-    "keepNamed": "{title} auswählen",
     "why": "Warum diese Szene?",
     "details": "Bewertung im Detail",
-    "all": "Alle Clips",
-    "kept": "Auswahl ({count})",
-    "share": "Auswahl teilen",
-    "download": "Auswahl laden",
     "shareAll": "Link zu allen Clips kopieren",
     "revoke": "Alle Freigabelinks deaktivieren",
-    "copied": "Link für {count, plural, one {# ausgewählten Clip} other {# ausgewählte Clips}} kopiert",
-    "error": "Deine Auswahl konnte nicht gespeichert werden. Versuche es erneut.",
-    "selected": "Ausgewählt",
-    "removeNamed": "Auswahl von {title} aufheben",
-    "remove": "Abwählen"
+    "shareClip": "Link zum Clip kopieren"
   },
   "moment": {
     "title": "Szene finden",
@@ -421,7 +410,6 @@
   },
   "batch": {
     "selection": "Zu ändernde Clips",
-    "kept": "Nur Auswahl",
     "all": "Alle auswählen",
     "clear": "Auswahl aufheben",
     "custom": "Anpassen",

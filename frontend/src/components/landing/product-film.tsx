@@ -4,9 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useLocale, useTranslations } from "next-intl";
 import { AnimatePresence, motion, useInView, useMotionValue, type MotionValue } from "motion/react";
 import {
-  ArrowLeft, ArrowUp, Bot, Captions, ChartColumn, CheckCircle2, ChevronDown, Clock, Download, Heart, ListVideo,
+  ArrowLeft, ArrowUp, Bot, Captions, ChartColumn, CheckCircle2, ChevronDown, Clock, Download,
   ExternalLink, Film, Flame, Link2, Loader2, LogOut, MessageSquare, Paintbrush, Paperclip, Pause, Play, Plus, RefreshCw,
-  Scissors, Search, Send, Settings, Share2, SkipForward, Sparkles, Star, Trash2, TrendingUp, Wand2, X,
+  Scissors, Search, Send, Settings, Share2, Sparkles, Star, Trash2, TrendingUp, Wand2, X,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -269,9 +269,6 @@ function FilmTile({ index, onTarget }: { index: number; onTarget?: boolean }) {
               <Flame className="size-3" />{t("topPick")}
             </span>
           )}
-          <span className="absolute right-2 top-2 flex size-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur">
-            <Heart className="size-4" />
-          </span>
           <span className="absolute bottom-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white">{clip.duration}</span>
         </ClipCover>
       </div>
@@ -324,8 +321,6 @@ function TaskScene({ frame }: { frame: Frame }) {
           {frame.complete ? (
             <>
               <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Search className="size-4" />{t("moment.title")}</span>
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Share2 className="size-4" />{t("copyShare")}</span>
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"><ListVideo className="size-4" />{t("review.start")}</span>
             </>
           ) : (
             <span className="inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium shadow-xs">{t("cancel")}</span>
@@ -345,12 +340,9 @@ function TaskScene({ frame }: { frame: Frame }) {
                   </span>
                 ))}
               </div>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span>{t("downloadAs")}</span>
-                <span className="flex h-8 min-w-[112px] items-center justify-between gap-2 rounded-md border bg-background px-3 text-sm text-foreground shadow-xs">
-                  {t("original")}<ChevronDown className="size-4 opacity-50" />
-                </span>
-              </div>
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium">
+                <Download className="size-4" />{t("downloadAll")}
+              </span>
             </div>
             <div className="grid grid-cols-5 gap-x-4 gap-y-7">
               <FilmTile index={0} onTarget />
@@ -398,9 +390,8 @@ function FocusDialog() {
         </div>
         <div className="flex min-h-0 flex-col">
           <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 pr-12 text-sm font-medium">
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-primary-foreground"><Heart className="size-4" />{t("review.keep")}</span>
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3"><SkipForward className="size-4" />{t("next")}</span>
             <span className="inline-flex h-8 items-center gap-1.5 px-3"><Scissors className="size-4" />{t("edit")}</span>
+            <Share2 className="size-4" />
           </div>
           <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
             <span className="tabular-nums">{t("position", { current: 1, total: 2 })}</span>
