@@ -222,7 +222,9 @@
       "unmute": "Activar sonido"
     },
     "hookStart": "Inicio del título, segundos",
-    "hookEnd": "Fin del título, segundos"
+    "hookEnd": "Fin del título, segundos",
+    "expand": "Expandir línea de tiempo",
+    "collapse": "Contraer línea de tiempo"
   },
   "export": {
     "exported": "Video exportado",

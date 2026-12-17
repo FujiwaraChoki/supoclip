@@ -165,6 +165,7 @@ export function EditorWorkspace({
   const [tab, setTab] = useState<InspectorTab>("captions"),
     [segmentIndex, setSegmentIndex] = useState(0),
     [sourceTime, setTime] = useState(0);
+  const [timelineCollapsed, setTimelineCollapsed] = useState(false);
   // Paint timeline typing immediately without adding a history/save entry per key.
   const [timelineTextDraft, setTimelineTextDraft] = useState<TextDraft>();
   const [seekRequest, setSeekRequest] = useState({ time: 0, nonce: 0 });
@@ -259,6 +260,7 @@ export function EditorWorkspace({
     seek(target.source);
   }, [pausePreview, seek]);
   const toggleMark = useCallback(() => {
+    setTimelineCollapsed(false);
     if (markRef.current !== null) {
       setMark(null);
       return;
@@ -585,7 +587,6 @@ export function EditorWorkspace({
   const shortcutKey = (key: string) =>
     key === "space" ? t("keys.space") : key === "shift" ? t("keys.shift") : key === "mod" ? t("keys.mod") : key;
   return (
-    // data-editor-studio hides the app's floating feedback button, which would cover the timeline.
     <div data-editor-studio="" className="flex h-dvh flex-col overflow-hidden bg-stone-100 dark:bg-stone-950">
       <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 py-2 sm:gap-x-2 sm:px-3 lg:h-14 lg:flex-nowrap lg:py-0">
         <Button variant="ghost" size="icon" className="rounded-full" aria-label={t("editPage.back")}
@@ -988,11 +989,11 @@ export function EditorWorkspace({
         {doc && asset?.status === "ready" && (
           // Grows by the FX and music lanes (plus their 4 px gaps) when the draft has them.
           <div
-            className="shrink-0 p-2 lg:h-[var(--studio-timeline-height)]"
+            className={timelineCollapsed ? "shrink-0 p-2" : "shrink-0 p-2 lg:h-[var(--studio-timeline-height)]"}
             style={
               {
                 "--studio-timeline-height": `${
-                  252 +
+                  266 +
                   (doc.hookTitle?.trim() ? 32 : 0) +
                   (doc.fx ? FX_LANE_HEIGHT + 4 : 0) +
                   (doc.fx?.music ? MUSIC_LANE_HEIGHT + 4 : 0)
@@ -1001,6 +1002,8 @@ export function EditorWorkspace({
             }
           >
             <Timeline
+              collapsed={timelineCollapsed}
+              onCollapse={setTimelineCollapsed}
               pause={pausePreview}
               doc={doc}
               asset={asset}

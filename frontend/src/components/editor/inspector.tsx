@@ -341,7 +341,7 @@ const InspectorPanel = memo(function InspectorPanel({
             {tabs.map(([id, Icon]) => {
               const trigger = {
                 value: id,
-                className: "h-auto min-w-fit flex-auto flex-col gap-1 rounded-lg px-0 py-1.5 text-[11px] text-muted-foreground data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_2px_rgb(0_0_0/0.08)]",
+                className: "h-auto min-w-fit flex-auto flex-col gap-1 rounded-lg px-0 py-2 text-xs text-muted-foreground data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_2px_rgb(0_0_0/0.08)]",
                 children: <><Icon /><span className="max-w-full truncate">{t(`tabs.${id}`)}</span></>,
               };
               // The studio tour opens the Edits tab and points at its trigger.
@@ -356,8 +356,8 @@ const InspectorPanel = memo(function InspectorPanel({
             <ToggleGroup type="single" aria-label={t("captions.transcript")} value={cutting ? "cut" : "text"}
               onValueChange={value => { if (value) setCutting(value === "cut"); }}
               className="w-full rounded-lg border p-0.5">
-              <ToggleGroupItem value="text" className="h-8 flex-1 rounded-md text-xs">{t("captions.correct")}</ToggleGroupItem>
-              <ToggleGroupItem value="cut" className="h-8 flex-1 rounded-md text-xs">{t("captions.cutVideo")}</ToggleGroupItem>
+              <ToggleGroupItem value="text" className="h-10 flex-1 rounded-md text-sm">{t("captions.correct")}</ToggleGroupItem>
+              <ToggleGroupItem value="cut" className="h-10 flex-1 rounded-md text-sm">{t("captions.cutVideo")}</ToggleGroupItem>
             </ToggleGroup>
             {cutting ? (
               <CutPanel doc={doc} time={time} editTime={editTime} index={index} jump={jump} cut={cut} split={split}

@@ -222,7 +222,9 @@
       "unmute": "Bunyikan"
     },
     "hookStart": "Awal judul, detik",
-    "hookEnd": "Akhir judul, detik"
+    "hookEnd": "Akhir judul, detik",
+    "expand": "Buka linimasa",
+    "collapse": "Ciutkan linimasa"
   },
   "export": {
     "exported": "Video diekspor",

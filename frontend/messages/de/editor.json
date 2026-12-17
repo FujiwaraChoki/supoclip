@@ -222,7 +222,9 @@
       "unmute": "Ton an"
     },
     "hookStart": "Titelanfang, Sekunden",
-    "hookEnd": "Titelende, Sekunden"
+    "hookEnd": "Titelende, Sekunden",
+    "expand": "Zeitleiste ausklappen",
+    "collapse": "Zeitleiste einklappen"
   },
   "export": {
     "exported": "Video exportiert",

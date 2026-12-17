@@ -239,6 +239,26 @@ test("failed saves retain local edits after reload", async ({ page }) => {
   await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("Hello");
 });
 
+test("collapsing the timeline keeps the playhead and edits", async ({ page }) => {
+  await setup(page);
+  const timeline = page.getByRole("region", { name: "Clip timeline", exact: true });
+  const playhead = timeline.getByRole("slider", { name: "Playhead" });
+  const captions = timeline.getByRole("button", { name: "Hello world today", exact: true });
+  await captions.click();
+  const text = timeline.getByRole("textbox", { name: "Captions", exact: true });
+  await text.fill("Hello there");
+  await text.press("Enter");
+  await timeline.getByRole("button", { name: "Collapse timeline" }).click();
+  await expect(timeline.getByRole("button", { name: "Hello there" })).toBeHidden();
+  await playhead.focus();
+  await playhead.press("ArrowRight");
+  const position = await playhead.inputValue();
+  expect(Number(position)).toBeGreaterThan(0);
+  await timeline.getByRole("button", { name: "Expand timeline" }).click();
+  await expect(playhead).toHaveValue(position);
+  await expect(timeline.getByRole("button", { name: "Hello there" })).toBeVisible();
+});
+
 test("splits and restores non-destructively with keyboard and precise trim", async ({
   page,
 }) => {
