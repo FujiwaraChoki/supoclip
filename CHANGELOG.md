@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-17
 
+- **Improved:** See each highlight’s virality score on the results page. Select the score to check hook, engagement, value and shareability when available. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** When you get one clip, play it right on the results page, edit it or download the saved video in one click. Copy the transcript, open “Why this moment” for the selection notes, or use the arrow beside Download for other formats. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Compare caption styles on a plain background in Create and Studio. The same sample sentence loops in each style so you can see the timing and highlights before choosing. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 

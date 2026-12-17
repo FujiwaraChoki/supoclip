@@ -66,7 +66,7 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import Link from "next/link";
 import { SingleClipResult } from "@/components/app/single-clip-result";
-import { type WallClip, ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
+import { type WallClip, ClipTile, ClipFocus, ViralityScore, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
 import type { LiveSessionInfo, LiveTaskInfo } from "@/components/app/live-session-panel";
 import { orderedParts, seriesPartTotal, SeriesView, unfinishedSeries } from "@/components/app/series-view";
 import { LockedMomentTile, PreviewBanner, usePreviewUnlock } from "@/components/app/preview-locked";
@@ -282,6 +282,8 @@ const TaskClipTile = memo(function TaskClipTile({
   busy,
   rendering,
   renderingLabel,
+  showScore,
+  hookLabel,
   best,
   editable,
   partTotal,
@@ -297,6 +299,8 @@ const TaskClipTile = memo(function TaskClipTile({
   busy: boolean;
   rendering: boolean;
   renderingLabel: string;
+  showScore: boolean;
+  hookLabel?: string;
   best: boolean;
   editable: boolean;
   partTotal?: number;
@@ -342,6 +346,7 @@ const TaskClipTile = memo(function TaskClipTile({
       clip={clip}
       taskId={taskId}
       busy={busy}
+      score={showScore && <ViralityScore compact clip={clip} hookLabel={hookLabel} />}
       best={best}
       partTotal={partTotal}
       onOpen={handleOpen}
@@ -629,15 +634,15 @@ function TaskResults({ params }: { params: { id: string } }) {
   };
 
   const getHookTypeLabel = (hookType: string | null) => {
+    if (!hookType || hookType === "none") return "";
     const labels: Record<string, string> = {
       question: t("hooks.question"),
       statement: t("hooks.statement"),
       statistic: t("hooks.statistic"),
       story: t("hooks.story"),
       contrast: t("hooks.contrast"),
-      none: t("hooks.none"),
     };
-    return labels[hookType || "none"] || hookType || t("hooks.fallback");
+    return labels[hookType] || hookType;
   };
 
   const handleEditTitle = async () => {
@@ -1152,6 +1157,8 @@ function TaskResults({ params }: { params: { id: string } }) {
       busy={pendingAction === clip.id}
       rendering={renderingClip(clip)}
       renderingLabel={tileRenderingLabel}
+      showScore={hasClips && !lockedPreview && SCORED.has(workflow)}
+      hookLabel={getHookTypeLabel(clip.hook_type)}
       best={bestScore > 0 && clip.virality_score === bestScore}
       partTotal={partTotal}
       editable={tileEditable}
@@ -1501,6 +1508,7 @@ function TaskResults({ params }: { params: { id: string } }) {
               <SingleClipResult
                 key={clips[0].id}
                 clip={clips[0]}
+                hookLabel={getHookTypeLabel(clips[0].hook_type)}
                 taskId={tileTaskId}
                 busy={pendingAction === clips[0].id}
                 rendering={renderingClip(clips[0])}

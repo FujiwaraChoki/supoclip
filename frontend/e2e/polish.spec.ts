@@ -112,7 +112,8 @@ test("a single result plays in place and downloads the chosen format once", asyn
 test("a phone keeps the clip actions clear and secondary details available", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.route("**/api/tasks/one/clips", route => route.fulfill({ json: {
-    clips: [{ ...clip, hook_title: "The value of a clear explanation", reasoning: "A complete thought." }],
+    clips: [{ ...clip, hook_title: "The value of a clear explanation", reasoning: "A complete thought.",
+      hook_score: 20, engagement_score: 18, value_score: 18, shareability_score: 19 }],
   } }));
   await page.goto("/tasks/one");
   const result = page.getByRole("article");
@@ -122,6 +123,14 @@ test("a phone keeps the clip actions clear and secondary details available", asy
     const rect = node.getBoundingClientRect();
     return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   })).toBe(true);
+  const score = result.getByRole("button", { name: "Virality score 75/100" });
+  await expect(score).toBeInViewport();
+  await score.click();
+  const breakdown = page.getByRole("dialog", { name: "Score breakdown" });
+  await expect(breakdown.getByText("20/25")).toBeVisible();
+  await expect(breakdown.getByText("Shareability")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(score).toBeFocused();
   await expect(result.getByRole("button", { name: "Copy transcript" })).toBeVisible();
   await expect(result.getByText("A complete thought.")).not.toBeVisible();
   await result.getByText("Why this moment").click();

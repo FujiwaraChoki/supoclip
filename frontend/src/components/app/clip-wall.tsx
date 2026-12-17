@@ -4,12 +4,13 @@ import Link from "next/link";
 import { memo, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
-  Check, ChevronLeft, ChevronRight, Download, Flame, Loader2, MessageSquare,
+  Check, ChevronDown, ChevronLeft, ChevronRight, Download, Flame, Loader2, MessageSquare,
   Heart, Play, Scissors, Share2, SkipForward, Star, Trash2, TrendingUp,
 } from "lucide-react";
 import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
 import DynamicVideoPlayer from "@/components/dynamic-video-player";
 import { TranscriptPreview } from "@/components/transcript-preview";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { getClipUrl } from "@/lib/clip-actions";
@@ -119,12 +120,13 @@ export function whyPicked(clip: WallClip) {
   return clip.workflow_meta?.why?.trim() || (showsScore(clip) ? clip.reasoning?.trim() : "");
 }
 
-export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete, onKeep, reviewing, single, toolbar }: {
+export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete, onKeep, reviewing, single, toolbar, score }: {
   clip: WallClip;
   taskId: string;
   busy: boolean;
   best: boolean;
   editable: boolean;
+  score?: React.ReactNode;
   single?: boolean;
   toolbar?: React.ReactNode;
   /** Parts in the series, for the "Part n of N" badge. */
@@ -185,14 +187,15 @@ export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, edita
       )}
       </div>
       <div className={single ? "contents md:block md:min-w-0 md:flex-1 md:pt-3" : "mt-2.5 px-0.5"}>
-        <div>
+        <div className="flex flex-col">
           {single ? (
             <h2 className="font-display text-xl font-bold tracking-tight break-words sm:text-2xl">{title}</h2>
           ) : (
             <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{title}</h3>
           )}
           {!single && why && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{why}</p>}
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-muted-foreground">
+          <p className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground", score && showsScore(clip) ? "order-first mb-1.5" : "mt-0.5")}>
+            {score}
             <span>{clip.start_time && (single || !clip.end_time ? t("sourceMoment", { time: clip.start_time }) : <>{clip.start_time} – {clip.end_time}</>)}</span>
             {editable && <EditStatus clip={clip} />}
           </p>
@@ -238,6 +241,70 @@ const BREAKDOWN = [
   { key: "value_score", labelKey: "value", icon: Star },
   { key: "shareability_score", labelKey: "shareability", icon: Share2 },
 ] as const;
+
+function ScoreDetails({ clip, hookLabel }: { clip: WallClip; hookLabel?: string }) {
+  const t = useTranslations("task");
+  return (
+    <>
+      <div className="flex items-center gap-3">
+        <ScoreRing score={clip.virality_score} size={56} className="text-foreground [&>span]:text-base" />
+        <div>
+          <p className="text-sm font-semibold">{t("virality")}</p>
+          {Number.isFinite(clip.relevance_score) && <p className="text-xs text-muted-foreground">
+            {hookLabel
+              ? t("relevanceWithHook", { hook: hookLabel, percent: Math.round(clip.relevance_score * 100) })
+              : t("relevance", { percent: Math.round(clip.relevance_score * 100) })}
+          </p>}
+        </div>
+      </div>
+      {BREAKDOWN.some(({ key }) => clip[key] > 0) && <div className="mt-4 grid gap-x-4 gap-y-3 @min-[23rem]:grid-cols-2">
+        {BREAKDOWN.map(({ key, labelKey, icon: Icon }) => (
+          <div key={key} className="space-y-1.5">
+            <div className="flex items-center justify-between gap-1 text-xs">
+              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground [overflow-wrap:anywhere]"><Icon className="size-3 shrink-0" />{t(`scores.${labelKey}`)}</span>
+              <span className="shrink-0 font-medium tabular-nums">{clip[key]}/25</span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+              <div className="h-full rounded-full bg-foreground transition-[width] duration-500" style={{ width: `${(clip[key] / 25) * 100}%` }} />
+            </div>
+          </div>
+        ))}
+      </div>}
+    </>
+  );
+}
+
+export function ViralityScore({ clip, hookLabel, compact = false }: { clip: WallClip; hookLabel?: string; compact?: boolean }) {
+  const t = useTranslations("task");
+  if (!showsScore(clip)) return null;
+  const label = `${t("virality")} ${clip.virality_score}/100`;
+  const content = (
+    <>
+      <Flame className="size-4 fill-brand/15 text-brand" />
+      {!compact && <span>{t("virality")}</span>}
+      <span className="font-semibold tabular-nums">{clip.virality_score}<span className="font-normal text-muted-foreground">/100</span></span>
+    </>
+  );
+  const style = cn("inline-flex shrink-0 items-center gap-1 rounded-full bg-brand/10 text-xs font-medium text-foreground",
+    compact ? "h-7 px-2" : "min-h-8 gap-1.5 px-2.5");
+  if (!Number.isFinite(clip.relevance_score) && !BREAKDOWN.some(({ key }) => clip[key] > 0)) {
+    return <span aria-label={label} role="img" className={style}>{content}</span>;
+  }
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={label} title={t("review.details")}
+          className={cn(style, "transition-colors hover:bg-brand/20 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-brand/20")}>
+          {content}<ChevronDown className="size-3.5 text-muted-foreground" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" collisionPadding={12} aria-label={t("review.details")}
+        className="max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-1.5rem)] overflow-auto rounded-xl p-4 shadow-lg">
+        <ScoreDetails clip={clip} hookLabel={hookLabel} />
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 export function ClipFocus({ clip, taskId, index, total, busy, editable, onNavigate, onClose, onDownload, onDelete, onReview, reviewing, hookTypeLabel, actions, children }: {
   clip: WallClip | null;
@@ -354,31 +421,12 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                 )}
                 {showsScore(clip) && (
                   <details key={clip.id} className="text-sm">
-                    <summary className="cursor-pointer text-xs text-muted-foreground">{t("review.details")}</summary>
-                    <div className="mt-3 flex items-center gap-4">
-                      <ScoreRing score={clip.virality_score} size={56} className="text-foreground [&>span]:text-base" />
-                      <div>
-                        <p className="text-sm font-semibold">{t("virality")}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {clip.hook_type && clip.hook_type !== "none"
-                            ? t("relevanceWithHook", { hook: hookTypeLabel(clip.hook_type), percent: Math.round(clip.relevance_score * 100) })
-                            : t("relevance", { percent: Math.round(clip.relevance_score * 100) })}
-                        </p>
-                      </div>
+                    <summary className="cursor-pointer text-xs text-muted-foreground">
+                      <span className="font-semibold tabular-nums text-foreground">{t("virality")} {clip.virality_score}/100</span> · {t("review.details")}
+                    </summary>
+                    <div className="@container mt-3">
+                      <ScoreDetails clip={clip} hookLabel={hookTypeLabel(clip.hook_type)} />
                     </div>
-                    {BREAKDOWN.some(({ key }) => clip[key] > 0) && <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-3">
-                      {BREAKDOWN.map(({ key, labelKey, icon: Icon }) => (
-                        <div key={key} className="space-y-1.5">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="flex items-center gap-1.5 text-muted-foreground"><Icon className="size-3" />{t(`scores.${labelKey}`)}</span>
-                            <span className="font-medium tabular-nums">{clip[key]}/25</span>
-                          </div>
-                          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                            <div className="h-full rounded-full bg-foreground transition-[width] duration-500" style={{ width: `${(clip[key] / 25) * 100}%` }} />
-                          </div>
-                        </div>
-                      ))}
-                    </div>}
                   </details>
                 )}
 

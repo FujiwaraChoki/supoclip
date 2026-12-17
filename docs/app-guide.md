@@ -98,8 +98,9 @@ When a task is still running:
 On a completed project, choose **Review clips** to play the first undecided
 clip. **Keep** and **Skip** move to the next clip. Skipping leaves the clip
 in **All clips**. The heart on each thumbnail lets you change your selection.
-Open a preview to see why a moment was chosen or inspect the score breakdown
-when available. Choose **Timeline** to see the clips in the order they appear
+Scored clips show their virality score out of 100 directly on the results page.
+Select the score to see the available breakdown. Open a preview to see why a
+moment was chosen. Choose **Timeline** to see the clips in the order they appear
 in the source, including moments you created later.
 
 - Choose **Edit** on a specific clip or **Resume draft** to continue editing.

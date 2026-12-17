@@ -311,6 +311,14 @@ describe("task page workflows", () => {
     expect(screen.queryByText(/Retry generation to try again/)).not.toBeInTheDocument();
   });
 
+  it("omits the score on an unscored single result", async () => {
+    serve(task(), [clip(1)]);
+    renderPage();
+    await screen.findByRole("button", { name: "Play Clip 1" });
+    expect(screen.queryByText("Virality score")).not.toBeInTheDocument();
+    expect(screen.queryByText("0/100")).not.toBeInTheDocument();
+  });
+
   it("keeps highlights sorted best first with a top pick", async () => {
     serve(task(), [clip(1, { virality_score: 60 }), clip(2, { virality_score: 90, hook_title: "The best one" })]);
     renderPage();
@@ -318,6 +326,8 @@ describe("task page workflows", () => {
     expect(await screen.findByRole("tablist", { name: "Sort clips" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Best first" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Top pick")).toBeInTheDocument();
+    const scores = screen.getAllByRole("button", { name: /Virality score/ });
+    expect(scores.map(node => node.getAttribute("aria-label"))).toEqual(["Virality score 90/100", "Virality score 60/100"]);
     const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
     expect(headings).toEqual(["The best one", "Clip 1"]);
   });

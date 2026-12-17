@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { ChevronDown, Copy, Download, Expand, FileText, Loader2, Play, Scissors, Sparkles } from "lucide-react";
+import { ChevronDown, Copy, Download, Expand, FileText, Film, Loader2, Play, Scissors, Sparkles } from "lucide-react";
 
 import { FeedbackButton } from "@/components/feedback-button";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { EXPORT_PRESETS, getClipUrl } from "@/lib/clip-actions";
 import { useCopyText } from "@/lib/copy-text";
 import { formatClipDuration } from "@/lib/generations";
-import { clipTitle, draftAction, EditStatus, whyPicked, type WallClip } from "./clip-wall";
+import { clipTitle, draftAction, EditStatus, ViralityScore, whyPicked, type WallClip } from "./clip-wall";
 
 function ResultPlayer({ clip, title, onOpen, rendering }: {
   clip: WallClip;
@@ -87,8 +87,9 @@ function ResultPlayer({ clip, title, onOpen, rendering }: {
   );
 }
 
-export function SingleClipResult({ clip, taskId, rendering, busy, editable, onOpen, onDownload, publish }: {
+export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, editable, onOpen, onDownload, publish }: {
   clip: WallClip;
+  hookLabel?: string;
   taskId: string;
   rendering: boolean;
   busy: boolean;
@@ -108,7 +109,13 @@ export function SingleClipResult({ clip, taskId, rendering, busy, editable, onOp
       <div className="min-w-0 flex-1 md:pt-4">
         <h2 className="font-display text-xl font-bold leading-tight tracking-tight break-words sm:text-2xl lg:text-3xl">{title}</h2>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums text-muted-foreground">
-          {clip.start_time && <span>{t("sourceMoment", { time: clip.start_time })}</span>}
+          <ViralityScore clip={clip} hookLabel={hookLabel} />
+          {clip.start_time && (
+            <span title={t("sourceMoment", { time: clip.start_time })}>
+              <span className="max-sm:sr-only">{t("sourceMoment", { time: clip.start_time })}</span>
+              <span aria-hidden className="flex items-center gap-1 text-xs sm:hidden"><Film className="size-3.5" />{clip.start_time}</span>
+            </span>
+          )}
           {editable && <EditStatus clip={clip} />}
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2 md:mt-5">
