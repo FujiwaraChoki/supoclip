@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import {
   Bookmark, AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
-  Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
+  Info, ListOrdered, Loader2, MessageSquareText, Timer, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
 } from "lucide-react";
 import { CaptionSizeControl } from "@/components/caption-size-control";
 import { CaptionPosition } from "@/components/caption-sample";
@@ -1326,7 +1326,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
   return (
     <AppShell tour={{ busy: hasSource || isLoading || upgradeReason !== null, onWorkflow: previewWorkflow, onEnd: endTour, onSettingsSection: openSettingsSection }}>
-      <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-10 sm:px-8 md:pt-[12vh]">
+      <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-7 sm:px-8 md:pt-[8vh]">
         {billingSummary?.cancel_at && billingSummary.subscription_provider === "stripe" && (
           <SubscriptionCancelBanner
             cancelAt={billingSummary.cancel_at}
@@ -1337,7 +1337,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         {upgradeState?.needsPayment && <PaymentFailedBanner className="mb-8" teamId={billingTeamId} />}
 
         <div className="mx-auto max-w-3xl animate-rise">
-          <h1 className="text-center font-display text-3xl font-bold tracking-tight sm:text-[2.6rem] sm:leading-tight">
+          <h1 className="text-center font-display text-xl font-bold tracking-tight sm:text-2xl">
             {greetingText(t, session.user.name)}
           </h1>
           <p className="mt-2 text-center text-muted-foreground">
@@ -1380,7 +1380,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
             }}
             className={cn(
               "relative rounded-2xl border bg-background shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_40px_-12px_rgb(0_0_0/0.12)] transition-all focus-within:border-foreground/25 focus-within:shadow-[0_1px_2px_rgb(0_0_0/0.04),0_16px_48px_-12px_rgb(0_0_0/0.18)]",
-              workflowsEnabled ? "mt-4" : "mt-8",
+              workflowsEnabled ? "mt-4" : "mt-5",
               isDragging && "border-brand ring-4 ring-brand/15",
             )}
           >
@@ -1566,8 +1566,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
             <div className="flex items-center gap-1 px-3 pb-3 sm:px-4">
               {!file && (
-                <Chip onClick={() => fileInputRef.current?.click()} disabled={controlsDisabled} aria-label={t("uploadFile")} aria-describedby="source-limits">
-                  <Paperclip className="size-3.5" /><span className="hidden sm:inline">{t("upload")}</span>
+                <Chip className="h-9 shrink-0 rounded-lg border-foreground/25 bg-background px-2 text-sm text-foreground shadow-xs sm:px-3" onClick={() => fileInputRef.current?.click()} disabled={controlsDisabled} aria-label={t("uploadFile")} aria-describedby="source-limits">
+                  <Upload className="size-4" />{t("upload")}
                 </Chip>
               )}
 
@@ -1800,10 +1800,11 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   ) }] : []),
                 ]}
                 trigger={
-                  <Chip data-tour="composer-settings" disabled={controlsDisabled} active={settingsChanged} className="min-w-0">
+                  <Chip data-tour="composer-settings" disabled={controlsDisabled} active={settingsChanged} className="min-w-0 max-sm:gap-1 max-sm:px-2">
                     <SlidersHorizontal className="size-3.5 shrink-0" />
                     <span className="sr-only">{t("composerSettings.chip")}: </span>
-                    <span className="truncate">{activePreset && activePreset.name + " · "}{settingsSummary}</span>
+                    <span className="truncate max-sm:sr-only">{activePreset && activePreset.name + " · "}{settingsSummary}</span>
+                    <span aria-hidden className="truncate sm:hidden max-[390px]:hidden">{t("composerSettings.chip")}</span>
                     {changedCount > 0 && <span className="shrink-0 rounded-full bg-foreground px-1.5 text-[10px] text-background">{changedCount}</span>}
                     <ChevronDown className="size-3 shrink-0 opacity-60" />
                   </Chip>
@@ -1841,8 +1842,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   aria-label={liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}
                   title={liveSubmitLabel ?? undefined}
                   disabled={!hasSource || isLoading || lengthLoading || awaitingWorkflows || awaitingEditStyles || topicProblem !== null || instructionsTooLong || advancedProblem !== null}
-                  className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                  className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 lg:w-auto lg:rounded-lg lg:px-4"
                 >
+                  <span className="hidden lg:inline">{liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}</span>
                   {isLoading ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
                 </Button>
               </div>

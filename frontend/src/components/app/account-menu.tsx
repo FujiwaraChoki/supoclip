@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
-import { ArrowRight, CreditCard, Gauge, LogOut, Moon, Plus, Settings2, Sun, User as UserIcon, Users } from "lucide-react";
+import { ArrowRight, CreditCard, Gauge, LogOut, MessageSquare, Moon, Plus, Settings2, Sun, User as UserIcon, Users } from "lucide-react";
 import { toast } from "sonner";
 import { signOut } from "@/lib/auth-client";
 import { resetAnalytics } from "@/lib/posthog";
@@ -13,6 +13,7 @@ import { billingPlanMessageKey } from "@/lib/billing-plans";
 import { workspaceAllowance, type WorkspaceUsage, type WorkspaceUsagePayload } from "@/lib/workspace-usage";
 import type { BillingSummary } from "@/hooks/use-billing-summary";
 import { getUpgradeState } from "@/components/billing/upgrade-prompt";
+import { FeedbackDialog } from "@/components/feedback-button";
 import { Announcements } from "@/components/announcements";
 import { CreateTeamDialog } from "@/components/workspace/create-team-dialog";
 import { useWorkspace } from "@/hooks/use-workspace";
@@ -41,15 +42,17 @@ const HOVER = "transition-colors duration-200 ease-out hover:bg-foreground/[0.05
  * left (ring + subtitle), What's new, and a menu with usage per workspace,
  * team actions, theme and sign out.
  */
-export function AccountMenu({ user, billing, compact }: {
+export function AccountMenu({ user, billing, compact, mobile = false }: {
   user: { id: string; name?: string | null; email?: string | null };
   billing: BillingSummary | null;
   compact: boolean;
+  mobile?: boolean;
 }) {
   const t = useTranslations("shell");
   const tCommon = useTranslations("common");
   const format = useFormatter();
   const { resolvedTheme, setTheme } = useTheme();
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const { teamsAvailable } = useWorkspace(true);
@@ -87,11 +90,11 @@ export function AccountMenu({ user, billing, compact }: {
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            data-tour={metered ? "usage" : undefined}
+            data-tour={metered && !mobile ? "usage" : undefined}
             aria-label={compact ? t("account.menu") : undefined}
             className={cn(
               "flex min-w-0 items-center gap-2.5 rounded-lg p-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              compact ? "justify-center" : "flex-1",
+              mobile ? "justify-center p-0.5" : compact ? "justify-center" : "flex-1",
             )}
           >
             {ringed ? <UsageRing fraction={allowance.fraction}>{avatar}</UsageRing> : avatar}
@@ -103,7 +106,7 @@ export function AccountMenu({ user, billing, compact }: {
             )}
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent side={compact ? "right" : "top"} align="start" sideOffset={6} className="w-64 rounded-xl p-1">
+        <DropdownMenuContent side={mobile ? "bottom" : compact ? "right" : "top"} align={mobile ? "end" : "start"} sideOffset={6} className="w-64 rounded-xl p-1">
           <div className="flex items-center gap-2.5 px-2 pb-2.5 pt-2">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-amber-400 text-[13px] font-semibold text-white">
               {initials(user.name, user.email)}
@@ -169,13 +172,16 @@ export function AccountMenu({ user, billing, compact }: {
             </div>
           </div>
           <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setFeedbackOpen(true)}>
+            <MessageSquare />{t("feedback.title")}
+          </DropdownMenuItem>
           <DropdownMenuItem disabled={signingOut} onSelect={() => void handleSignOut()}>
             <LogOut />{signingOut ? t("user.signingOut") : t("user.signOut")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Announcements
+      {!mobile && <Announcements
         key={user.id}
         userId={user.id}
         compact
@@ -184,8 +190,8 @@ export function AccountMenu({ user, billing, compact }: {
           HOVER,
           !compact && "mr-1",
         )}
-      />
-
+      />}
+      <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
       <CreateTeamDialog open={createOpen} onOpenChange={setCreateOpen} />
     </div>
   );

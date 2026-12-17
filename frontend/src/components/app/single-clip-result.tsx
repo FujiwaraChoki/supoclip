@@ -5,7 +5,6 @@ import { useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { ChevronDown, Copy, Download, Expand, FileText, Film, Loader2, Play, Scissors, Sparkles } from "lucide-react";
 
-import { FeedbackButton } from "@/components/feedback-button";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { EXPORT_PRESETS, getClipUrl } from "@/lib/clip-actions";
@@ -104,7 +103,7 @@ export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, edi
   const copyText = useCopyText();
   const transcript = useRef<HTMLParagraphElement>(null);
   return (
-    <article data-single-result data-tour="task-clips" aria-busy={rendering} className="flex min-w-0 flex-col gap-5 md:flex-row md:gap-10 lg:gap-14">
+    <article data-tour="task-clips" aria-busy={rendering} className="flex min-w-0 flex-col gap-5 md:flex-row md:gap-10 lg:gap-14">
       <ResultPlayer key={rendering ? "rendering" : clip.media_version ?? clip.filename} clip={clip} title={title} rendering={rendering} onOpen={onOpen} />
       <div className="min-w-0 flex-1 md:pt-4">
         <h2 className="font-display text-xl font-bold leading-tight tracking-tight break-words sm:text-2xl lg:text-3xl">{title}</h2>
@@ -164,7 +163,6 @@ export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, edi
             <p className="pb-4 text-sm leading-relaxed break-words text-muted-foreground">{why}</p>
           </details>
         )}
-        <FeedbackButton inline />
       </div>
     </article>
   );
