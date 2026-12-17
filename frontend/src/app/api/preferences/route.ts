@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPrismaClient } from "@/server/prisma";
 import { isClipLength } from "@/lib/clip-duration";
+import { parseStudioSettings } from "@/lib/studio-settings";
 import { parseCreateSettings } from "@/lib/create-settings";
 import { getServerSession } from "@/server/session";
 
@@ -33,6 +34,7 @@ export async function GET() {
         default_clip_length: true,
         create_settings: true,
         home_mode: true,
+        studio_settings: true,
       },
     });
 
@@ -43,7 +45,9 @@ export async function GET() {
       );
     }
 
+    const { revision, presets, defaultPreset } = parseStudioSettings(user.studio_settings);
     return NextResponse.json({
+      studioSettings: { revision, presets, defaultPreset },
       fontFamily: user.default_font_family || "TikTokSans-Regular",
       fontSize: user.default_font_size || 24,
       fontColor: user.default_font_color || "#FFFFFF",

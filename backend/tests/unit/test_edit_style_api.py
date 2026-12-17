@@ -473,6 +473,7 @@ def stored_jobs(monkeypatch):
 async def test_service_fx_job_stores_then_queues_the_section_13_payload(isolated_clip_edits, stored_jobs):
     records, queue = stored_jobs
     service = TaskService(db=None)
+    service.clip_repo.guard_full_regeneration = AsyncMock()
     service.task_repo.update_task_settings = AsyncMock()
     service.regenerate_all_clips_for_task = AsyncMock()
     cleanup = {"cut_long_pauses": True, "pause_threshold_ms": 700, "remove_filler_words": False,
@@ -506,6 +507,7 @@ async def test_service_fx_job_stores_then_queues_the_section_13_payload(isolated
 async def test_service_fx_job_with_the_stored_style_sends_none(isolated_clip_edits, stored_jobs):
     _, queue = stored_jobs
     service = TaskService(db=None)
+    service.clip_repo.guard_full_regeneration = AsyncMock()
     service.task_repo.update_task_settings = AsyncMock()
 
     result = await service.update_task_settings(
@@ -520,6 +522,7 @@ async def test_service_fx_job_with_the_stored_style_sends_none(isolated_clip_edi
 async def test_service_fx_job_without_apply_to_existing_is_the_plain_store(isolated_clip_edits, stored_jobs):
     _, queue = stored_jobs
     service = TaskService(db=None)
+    service.clip_repo.guard_full_regeneration = AsyncMock()
     service.task_repo.update_task_settings = AsyncMock()
     service.get_task_with_clips = AsyncMock(return_value={"id": "task-1"})
 
@@ -551,6 +554,7 @@ async def test_enqueue_failure_marks_the_job_failed_and_raises(stored_jobs):
 async def test_service_fx_job_queue_failure_keeps_the_stored_settings_and_says_so(isolated_clip_edits, stored_jobs):
     records, _ = stored_jobs
     service = TaskService(db=None)
+    service.clip_repo.guard_full_regeneration = AsyncMock()
     service.task_repo.update_task_settings = AsyncMock()
 
     class _Down:

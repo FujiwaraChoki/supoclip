@@ -7,7 +7,7 @@ import { PageError, PageLoading } from "@/components/app/page-state";
 import { Button } from "@/components/ui/button";
 import { EditorWorkspace } from "@/components/editor/editor-workspace";
 import { editorRequest } from "@/components/editor/use-editor";
-import { trackEvent } from "@/lib/analytics";
+import { createEditorJourney } from "@/lib/editor/journey";
 import { useSession } from "@/lib/auth-client";
 import { signInPath } from "@/lib/auth-redirect";
 import type { ClipSummary } from "@/components/editor/export-panel";
@@ -83,13 +83,10 @@ export default function TaskEditPage() {
     }
   }, [signedOut, signedIn, load, router]);
   const ready = task?.status === "completed" && clips.length > 0;
-  const openedTask = useRef<string | null>(null);
+  const [journey] = useState(createEditorJourney);
   useEffect(() => {
-    // Once per task, not per clip switch inside the studio.
-    if (!ready || openedTask.current === id) return;
-    openedTask.current = id;
-    trackEvent("editor_opened", { clip_count: clips.length });
-  }, [ready, id, clips.length]);
+    if (ready) journey.opened(id, clips.length);
+  }, [journey, ready, id, clips.length]);
   if (loading || signedOut) return <PageLoading />;
   if (error) return <PageError message={error} retry={() => void load()} />;
   const clip = clips.find((c) => c.id === selected);
@@ -113,6 +110,7 @@ export default function TaskEditPage() {
     <EditorWorkspace
       key={`${id}:${clip.id}`}
       taskId={id}
+      journey={journey}
       title={task?.source_title || t("editPage.untitled")}
       clips={clips}
       clip={clip}

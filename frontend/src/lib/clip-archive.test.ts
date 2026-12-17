@@ -29,6 +29,19 @@ describe("download all clips", () => {
     expect(triggered).toEqual(["morning-routine-clips.zip|/api/tasks/task-1/clips/zip"]);
   });
 
+  it("never falls back to the full archive for a selection", async () => {
+    const trigger = vi.fn();
+    const request = vi.fn(async () => jsonResponse({ filename: "selection.zip", clip_count: 2 }));
+    const options = { taskApiUrl: "/api/tasks", taskId: "demo", trigger, request,
+      readError: async () => "error", fallbackMessage: "selection changed" };
+    await expect(downloadAllClips({ ...options, clipIds: [] })).rejects.toThrow("selection changed");
+    await expect(downloadAllClips({ ...options, clipIds: ["a"] })).rejects.toThrow("selection changed");
+    expect(trigger).not.toHaveBeenCalled();
+    await downloadAllClips({ ...options, clipIds: ["a", "b"] });
+    expect(request).toHaveBeenLastCalledWith("/api/tasks/demo/clips/zip/preflight?selection=a,b", { cache: "no-store" });
+    expect(trigger).toHaveBeenCalledWith("/api/tasks/demo/clips/zip?selection=a,b", "selection.zip");
+  });
+
   it("surfaces backend errors without starting a download", async () => {
     const trigger = vi.fn();
 

@@ -40,18 +40,19 @@ afterEach(() => {
 });
 
 describe("CaptionStyleTiles", () => {
-  it("lists classic styles in the same group, drawn from their own font and colours", () => {
+  it("offers a looping classic preview and a still for reduced motion", () => {
     stubMotion(true);
     const onChange = vi.fn();
-    const classic = { font: "THEBOLDFONT", size: 32, color: "#FFFFFF", highlight: "#00FF66" };
-    render(<CaptionStyleTiles options={[{ id: "hormozi", name: "Hormozi", description: "Green pill", classic }, { id: "slam" }]} value="hormozi" onChange={onChange} />);
+    render(<CaptionStyleTiles options={[{ id: "hormozi", name: "Hormozi", description: "Green pill" }, { id: "slam" }]} value="hormozi" onChange={onChange} />);
     const group = screen.getByRole("radiogroup", { name: "Caption style" });
     expect(group.querySelectorAll('[role="radio"]')).toHaveLength(2);
     const tile = screen.getByRole("radio", { name: "Hormozi" });
     expect(tile).toHaveAttribute("aria-checked", "true");
     expect(tile).toHaveAccessibleDescription("Green pill");
-    // Its sample is the demo line in the style's case, not an fx-core scene.
-    expect(tile).toHaveTextContent("OURREVENUEGREW");
+    expect(tile.querySelector("source")).toHaveAttribute("media", "(prefers-reduced-motion: no-preference)");
+    expect(tile.querySelector("source")).toHaveAttribute("srcset", "/caption-previews/hormozi.gif");
+    expect(tile.querySelector("img")).toHaveAttribute("src", "/caption-previews/hormozi.webp");
+    expect(tile.querySelector("canvas")).toBeNull();
     expect(rendered.calls.every((call) => call.template === "slam")).toBe(true);
     fireEvent.keyDown(tile, { key: "ArrowRight" });
     expect(onChange).toHaveBeenLastCalledWith("slam");

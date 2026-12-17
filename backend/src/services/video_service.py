@@ -70,6 +70,7 @@ from ..video_utils import (
     fx_broll_windows,
     fx_junctions,
     save_fx_render,
+    save_generated_captions,
     FX_HOOK_WINDOW_START,
 )
 from ..edit_fx import assets as fx_assets
@@ -1603,6 +1604,7 @@ class VideoService:
         max_clip_seconds: float = 60.0,
         include_broll: bool = False,
         fx_jobs: Optional[Dict[int, FxJob]] = None,
+        caption_preferences: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Create standalone video clips from segments with optional subtitles.
@@ -1624,11 +1626,12 @@ class VideoService:
                 return await VideoService._create_video_clips(
                     video_path, segments, font_family, font_size, font_color, caption_template, output_format,
                     add_subtitles, cleanup_settings, max_short_side, max_clip_seconds, include_broll,
-                    fx_jobs, Path(fx_scratch),
+                    fx_jobs, Path(fx_scratch), caption_preferences,
                 )
         return await VideoService._create_video_clips(
             video_path, segments, font_family, font_size, font_color, caption_template, output_format,
             add_subtitles, cleanup_settings, max_short_side, max_clip_seconds, include_broll, None, None,
+            caption_preferences,
         )
 
     @staticmethod
@@ -1647,6 +1650,7 @@ class VideoService:
         include_broll: bool,
         fx_jobs: Optional[Dict[int, FxJob]],
         fx_scratch: Optional[Path],
+        caption_preferences: Optional[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
         logger.info(f"Creating {len(segments)} video clips subtitles={add_subtitles}")
         clips_output_dir = Path(get_config().temp_dir) / "clips"
@@ -1693,6 +1697,8 @@ class VideoService:
             )
 
         extra_batch_kwargs: Dict[str, Any] = {}
+        if caption_preferences:
+            extra_batch_kwargs["caption_preferences"] = caption_preferences
         if fx_jobs:
             extra_batch_kwargs["fx_enabled"] = True
         if max_short_side and "max_short_side" in inspect.signature(create_clips_with_transitions).parameters:
@@ -1831,6 +1837,7 @@ class VideoService:
         include_broll: bool = False,
         broll_session: Optional[BRollSession] = None,
         fx: Optional[FxJob] = None,
+        caption_preferences: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Render a single clip in the thread pool and return clip_info dict, or None on failure.
 
@@ -1848,12 +1855,12 @@ class VideoService:
                 return await VideoService._create_single_clip(
                     video_path, segment, clip_index, output_dir, font_family, font_size, font_color,
                     caption_template, output_format, add_subtitles, cleanup_settings, max_short_side,
-                    max_clip_seconds, include_broll, broll_session, fx, Path(fx_scratch),
+                    max_clip_seconds, include_broll, broll_session, fx, Path(fx_scratch), caption_preferences,
                 )
         return await VideoService._create_single_clip(
             video_path, segment, clip_index, output_dir, font_family, font_size, font_color,
             caption_template, output_format, add_subtitles, cleanup_settings, max_short_side,
-            max_clip_seconds, include_broll, broll_session, None, None,
+            max_clip_seconds, include_broll, broll_session, None, None, caption_preferences,
         )
 
     @staticmethod
@@ -1875,6 +1882,7 @@ class VideoService:
         broll_session: Optional[BRollSession],
         fx: Optional[FxJob],
         fx_scratch: Optional[Path],
+        caption_preferences: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         try:
             start_seconds, end_seconds = segment_bounds(segment)
@@ -1972,6 +1980,7 @@ class VideoService:
                     extend_to_sentence=False,
                     layout_report=render_report,
                     broll_overlays=broll_overlays,
+                    **({"caption_preferences": caption_preferences} if caption_preferences else {}),
                     **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                     **({"point_labels": point_labels} if point_labels else {}),
                     **({"fx": FxRenderInput(
@@ -2010,9 +2019,7 @@ class VideoService:
                 clip_path, keep_ranges, output_offsets or output_offsets_for_ranges(keep_ranges)
             )
             save_clip_broll(clip_path, broll_placements)
-            if render_report.get("caption_y") is not None:
-                from ..clip_source_map import save_clip_caption_settings
-                save_clip_caption_settings(clip_path, {"position_y": render_report["caption_y"], "position_is_center": True})
+            clip_text = save_generated_captions(clip_path, render_report, clip_text)
             fx_meta = None
             if planned_fx is not None:
                 # After the 720p cap (§0.4.3): the sidecar records the render, not the resolution.

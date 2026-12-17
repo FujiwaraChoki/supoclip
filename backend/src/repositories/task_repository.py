@@ -3,6 +3,7 @@ Task repository - handles all database operations for tasks.
 """
 
 from ..api.clip_thumbnails import clip_thumbnail_url
+from .clip_repository import REBUILD_PROTECTED_SQL
 from .edit_transaction import commit_unless_editing
 from .minute_usage_repository import charged_duration, record_minute_usage, refund_failed_minute_usage
 from .task_idempotency_repository import TaskIdempotencyReplay, claim_key
@@ -17,6 +18,7 @@ from typing import Optional, Dict, Any, List
 from datetime import datetime
 import logging
 import json
+import hashlib
 
 logger = logging.getLogger(__name__)
 
@@ -454,6 +456,27 @@ class TaskRepository:
             return False
 
     @staticmethod
+    async def render_caption_preferences(db: AsyncSession, task_id: str) -> dict:
+        """Fetch once per render, outside analysis caches and public task responses."""
+        result = await db.execute(
+            text("""
+                SELECT u.studio_settings->'corrections' AS corrections,
+                       t.source_metadata->'caption_position' AS position
+                FROM tasks t JOIN users u ON u.id = t.user_id
+                WHERE t.id = :task_id
+            """),
+            {"task_id": task_id},
+        )
+        row = result.fetchone()
+        preferences = {}
+        if row is not None:
+            if isinstance(row.corrections, list) and row.corrections:
+                preferences["corrections"] = row.corrections
+            if isinstance(row.position, (int, float)) and .1 <= row.position <= .9:
+                preferences["position"] = row.position
+        return preferences
+
+    @staticmethod
     async def get_task_by_id(
         db: AsyncSession, task_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -461,8 +484,17 @@ class TaskRepository:
         try:
             async with db.begin_nested():
                 result = await db.execute(
-                    text("""
-                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url
+                    text(f"""
+                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
+                            CASE WHEN t.status = 'completed' THEN (
+                                SELECT jsonb_build_object(
+                                    'id', j.id, 'status', j.status, 'progress', j.progress,
+                                    'start', j.request->'start', 'end', j.request->'end'
+                                )
+                                FROM editor_jobs j
+                                WHERE j.moment_task_id = t.id AND j.status IN ('queued', 'rendering')
+                            ) END AS active_moment,
+                            CASE WHEN t.status = 'completed' THEN {REBUILD_PROTECTED_SQL} END AS rebuild_protected
                         FROM tasks t
                         LEFT JOIN sources s ON t.source_id = s.id
                         WHERE t.id = :task_id
@@ -514,6 +546,9 @@ class TaskRepository:
             "source_url": getattr(row, "source_url", None),
             "source_duration_seconds": getattr(row, "source_duration_seconds", None),
             "share_enabled": getattr(row, "share_enabled", None),
+            "share_all": bool(getattr(row, "share_enabled", False) and getattr(row, "share_token", None)),
+            "active_moment": getattr(row, "active_moment", None),
+            "rebuild_protected": bool(getattr(row, "rebuild_protected", False)),
             "workflow": getattr(row, "workflow", None) or "highlights",
             "workflow_options": getattr(row, "workflow_options", None) or {},
             "workflow_plan": getattr(row, "workflow_plan", None),
@@ -955,13 +990,44 @@ class TaskRepository:
         return str(row.share_token) if row else None
 
     @staticmethod
+    async def share_selection(
+        db: AsyncSession, task_id: str, clip_ids: list[str], token: str,
+    ) -> Optional[str]:
+        """Freeze membership under a distinct token, without enabling a full link."""
+        # Serialize link creation and revocation. Older revocations left the
+        # disabled token on the task, so forget it before enabling selections.
+        task = await db.execute(text("""
+            UPDATE tasks SET share_token = CASE WHEN share_enabled THEN share_token END,
+                share_enabled = TRUE, updated_at = NOW()
+            WHERE id = :task_id AND status = 'completed' RETURNING id
+        """), {"task_id": task_id})
+        if not task.scalar_one_or_none():
+            return None
+        ids = sorted(set(clip_ids))
+        digest = hashlib.sha256(json.dumps(ids).encode()).hexdigest()
+        result = await db.execute(text("""
+            INSERT INTO clip_selections (task_id, token, clip_ids, digest)
+            SELECT CAST(:task_id AS varchar), :token, CAST(:ids AS varchar[]), :digest
+            WHERE (SELECT COUNT(*) FROM generated_clips
+                   WHERE task_id = :task_id AND id = ANY(CAST(:ids AS varchar[]))) = :count
+            ON CONFLICT (task_id, digest) DO UPDATE SET digest = EXCLUDED.digest
+            RETURNING token
+        """), {"task_id": task_id, "token": token, "ids": ids, "digest": digest, "count": len(ids)})
+        saved = result.scalar_one_or_none()
+        if not saved:
+            await db.rollback()
+            return None
+        await commit_unless_editing(db)
+        return str(saved)
+
+    @staticmethod
     async def disable_sharing(db: AsyncSession, task_id: str) -> bool:
         """Disable an existing share URL without changing private task access."""
         result = await db.execute(
             text(
                 """
                 UPDATE tasks
-                SET share_enabled = FALSE,
+                SET share_enabled = FALSE, share_token = NULL,
                     updated_at = NOW()
                 WHERE id = :task_id
                 RETURNING id
@@ -969,29 +1035,35 @@ class TaskRepository:
             ),
             {"task_id": task_id},
         )
+        await db.execute(text("DELETE FROM clip_selections WHERE task_id = :task_id"), {"task_id": task_id})
         await commit_unless_editing(db)
         return result.fetchone() is not None
 
     @staticmethod
-    async def get_shared_task_id(
+    async def get_shared_access(
         db: AsyncSession, share_token: str
-    ) -> Optional[str]:
-        """Resolve an enabled opaque share token to its task ID."""
+    ) -> Optional[tuple[str, set[str] | None]]:
+        """Only a full-project token has unrestricted clip access."""
         result = await db.execute(
             text(
                 """
-                SELECT id
+                SELECT id, NULL::varchar[] AS clip_ids
                 FROM tasks
                 WHERE share_token = :share_token
                   AND share_enabled = TRUE
                   AND status = 'completed'
+                UNION ALL
+                SELECT t.id, s.clip_ids FROM clip_selections s JOIN tasks t ON t.id = s.task_id
+                WHERE s.token = :share_token AND t.share_enabled AND t.status = 'completed'
                 LIMIT 1
                 """
             ),
             {"share_token": share_token},
         )
         row = result.fetchone()
-        return str(row.id) if row else None
+        if row is None:
+            return None
+        return str(row.id), set(row.clip_ids) if row.clip_ids is not None else None
 
     @staticmethod
     async def user_exists(db: AsyncSession, user_id: str) -> bool:

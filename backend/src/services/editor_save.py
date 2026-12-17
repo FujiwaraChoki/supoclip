@@ -12,6 +12,7 @@ import uuid
 
 from sqlalchemy import text
 
+from ..analytics import capture_event
 from ..broll import editor_piece_to_placement
 from ..clip_source_map import (
     load_clip_output_offsets,
@@ -35,11 +36,13 @@ from ..editor_document import (
 from ..editor_state import document_hash
 from ..media.ffmpeg import ffprobe_duration
 from ..media.render_ranges import burned_hook_title
+from ..media.timeline import source_timestamp
+from ..media.transcription import _join_transcript_tokens
 from ..media_storage import MediaStorage
 from ..repositories.edit_transaction import task_edit_transaction
 from ..repositories.media_repository import queue_delete
 from ..utils.async_helpers import run_in_thread
-from .clip_service import ClipEditingMixin, _narrow_planned_meta, _unplanned_meta
+from .clip_service import _narrow_planned_meta, _unplanned_meta
 
 
 def source_timeline(clip: dict, ranges: list, offsets: list, start: float, end: float) -> dict:
@@ -142,11 +145,16 @@ def write_metadata(path: Path, document: EditDocument, timeline: dict, clip: dic
         }
     bounds = source_range_bounds(ranges)
     workflow, title = saved_workflow(document, timeline, clip, ranges, offsets)
+    tokens = [word["text"] for word in words]
+    if workflow.get("manual") and workflow.get("burn_hook_title") is False:
+        # A user-selected passage uses its opening line as a label. Keep that
+        # label current after trimming or correcting the transcript.
+        title = _join_transcript_tokens(tokens[:9])[:100].strip() or None
     return {
         "duration": duration,
-        "start": ClipEditingMixin._seconds_to_mmss(bounds[0]) if bounds else clip["start_time"],
-        "end": ClipEditingMixin._seconds_to_mmss(bounds[1]) if bounds else clip["end_time"],
-        "transcript": " ".join(w["text"] for w in words),
+        "start": source_timestamp(bounds[0]) if bounds else clip["start_time"],
+        "end": source_timestamp(bounds[1]) if bounds else clip["end_time"],
+        "transcript": _join_transcript_tokens(tokens),
         "fx_meta": json.dumps(fx_meta) if fx_meta else None,
         "title": title,
         "workflow": json.dumps(workflow),
@@ -157,15 +165,42 @@ async def _commit(db, job: dict, clip: dict, reference: str, metadata: dict, tim
     """Publish the file, its metadata and the success signal in one transaction."""
     task_id = clip["task_id"]
     revision = job["request"]["saveRevision"]
+    # The source words include trimmed footage. Take the opening from the
+    # actual render so history can identify a cut without loading its media.
+    document = job["request"]["document"]
+    captions = document.get("captions", {})
+    transcript = metadata["transcript"].strip()
+    summary = {
+        "duration": round(metadata["duration"], 3),
+        "opening": transcript[:96].rstrip() + ("…" if len(transcript) > 96 else ""),
+        "aspect": document.get("framing", {}).get("aspect", "vertical"),
+        "wordsPerLine": captions.get("wordsPerLine", 4) if captions.get("enabled", True) else 0,
+    }
     async with task_edit_transaction(db, task_id):
         closed = (await db.execute(text("""
-            UPDATE editor_jobs SET status = 'completed', progress = 100, updated_at = NOW()
+            UPDATE editor_jobs SET status = 'completed', progress = 100, updated_at = NOW(),
+                request = CAST(:snapshot AS JSONB)
             WHERE id = :id AND session_id = :key AND claim = :claim
               AND status = 'rendering' AND NOT cancel_requested
             RETURNING id
-        """), {"id": job["id"], "key": job["session_id"], "claim": job["claim"]})).first()
+        """), {"id": job["id"], "key": job["session_id"], "claim": job["claim"],
+               "snapshot": json.dumps({**job["request"], "summary": summary}, allow_nan=False)})).first()
         if not closed:
             raise InterruptedError()
+        restyled = "restyle" in job["request"]
+        digest = document_hash(document)
+        if restyled:
+            # An autosave won if the revision advanced while this was rendering.
+            accepted = (await db.execute(text("""
+                UPDATE editor_sessions SET draft = CAST(:document AS JSONB), draft_revision = :revision
+                WHERE id = :key AND draft_revision = :base AND asset->>'status' = 'ready'
+                  AND draft_backup IS NULL AND asset->>'mediaVersion' IS NOT DISTINCT FROM :media
+                RETURNING id
+            """), {"key": job["session_id"], "revision": revision, "base": revision - 1,
+                   "media": job["request"].get("mediaVersion"),
+                   "document": json.dumps(document, allow_nan=False)})).first()
+            if not accepted:
+                raise ValueError("A newer draft prevented the restyle")
         updated = (await db.execute(text("""
             UPDATE editor_sessions SET asset = asset || CAST(:changes AS JSONB), updated_at = NOW()
             WHERE id = :key AND asset->>'status' = 'ready' AND draft_revision >= :revision
@@ -175,7 +210,9 @@ async def _commit(db, job: dict, clip: dict, reference: str, metadata: dict, tim
             "key": job["session_id"], "revision": revision,
             "changes": json.dumps({
                 "appliedRevision": revision, "sourceTimeline": timeline,
-                "appliedHash": document_hash(job["request"]["document"]),
+                "appliedHash": digest,
+                "restyled": restyled,
+                **({"draftHash": digest} if restyled else {}),
             }),
         })).first()
         if not updated:
@@ -197,7 +234,13 @@ async def _commit(db, job: dict, clip: dict, reference: str, metadata: dict, tim
         # Retire just the old rendition. queue_clip_delete would remove
         # the editor source and every outstanding download as well.
         await queue_delete(db, clip["file_path"])
-        await db.execute(text("UPDATE tasks SET updated_at = NOW() WHERE id = :task"), {"task": task_id})
+        owner = (await db.execute(
+            text("UPDATE tasks SET updated_at = NOW() WHERE id = :task RETURNING user_id"), {"task": task_id},
+        )).scalar_one()
+    # A successful transition is unique even if a queue delivery is retried.
+    # Record it after the commit, including when the user has closed Studio.
+    if not restyled:
+        capture_event("editor_save_succeeded", owner)
 
 
 async def apply_render(storage, output: Path, job: dict, clip: dict, document: EditDocument, timeline: dict, *, fx_outcome=None):

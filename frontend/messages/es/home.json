@@ -597,5 +597,38 @@
     "pendingBody": "Stripe aún no la ha confirmado. Recarga esta página en un minuto.",
     "dismiss": "Cerrar",
     "readyLive": "El enlace de tu transmisión está de vuelta en el cuadro. Elige cuánto recortar y pulsa Generar."
+  },
+  "presets": {
+    "tab": "Ajustes",
+    "title": "Mis ajustes predefinidos",
+    "hint": "Guarda la duración, el encuadre, los subtítulos y la limpieza. El vídeo, el tema, las instrucciones y el número de partes solo se usan en este proyecto.",
+    "name": "Nombre del ajuste",
+    "save": "Guardar",
+    "saved": "Se guardó {name}",
+    "defaultHint": "Selecciona un ajuste para aplicarlo. Márcalo con una estrella para usarlo en cada vídeo nuevo.",
+    "use": "Usar {name}",
+    "pin": "Usar {name} por defecto",
+    "unpin": "Dejar de usar {name} por defecto",
+    "pinned": "Los vídeos nuevos usarán {name}.",
+    "unpinned": "Los vídeos nuevos usarán tus últimos ajustes.",
+    "delete": "Eliminar",
+    "cancel": "Cancelar",
+    "more": "Más herramientas",
+    "less": "Menos herramientas"
+  },
+  "studio": {
+    "update": "Actualizar",
+    "retry": "Recargar biblioteca",
+    "full": "Elimina una entrada para añadir otra.",
+    "remove": "Eliminar {name}",
+    "conflict": "Tu biblioteca se modificó en otro lugar. Revisa las entradas e inténtalo de nuevo.",
+    "saveFailed": "No se pudieron guardar los cambios. Inténtalo de nuevo.",
+    "preview": "Vista previa de subtítulos",
+    "position": "Posición de los subtítulos",
+    "top": "Arriba",
+    "middle": "Centro",
+    "bottom": "Abajo",
+    "auto": "Auto",
+    "fontError": "No se pudo cargar la fuente de los subtítulos. El vídeo guardado puede verse diferente."
   }
 }

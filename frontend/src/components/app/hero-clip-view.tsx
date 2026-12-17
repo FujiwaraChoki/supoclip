@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Download, Loader2, Scissors } from "lucide-react";
+import { Scissors } from "lucide-react";
 import { EditStatus, draftAction, sourceTimestamp, type WallClip } from "@/components/app/clip-wall";
+import { ClipDownload } from "./clip-download";
 import { Button } from "@/components/ui/button";
 import { getClipUrl } from "@/lib/clip-actions";
 import { formatClipDuration } from "@/lib/generations";
@@ -84,7 +85,7 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
   taskId: string;
   editable: boolean;
   busy: boolean;
-  onDownload: () => void;
+  onDownload: (preset: string) => void;
   /** Extra actions (publishing). */
   actions?: React.ReactNode;
 }) {
@@ -147,9 +148,7 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
         <h2 className="mt-1.5 font-display text-2xl font-bold leading-tight tracking-tight">{title}</h2>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={onDownload} disabled={busy}>
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
-          </Button>
+          <ClipDownload disabled={busy} onDownload={onDownload} />
           {editable && (
             <Button size="sm" variant="outline" asChild>
               <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t(draftAction(clip) ?? "openInEditor")}</Link>

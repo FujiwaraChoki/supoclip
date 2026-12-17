@@ -394,6 +394,58 @@ class EditorStore:
             await db.commit()
         return True
 
+    async def request_restyle(self, key: str, clip: dict, job_id: str, style: dict) -> bool:
+        """Reserve the next revision, without writing over a draft or an edit.
+
+        A worker can prepare a clean preview from retained footage. A draft
+        saved after this reservation will prevent publication at commit time.
+        """
+        params = {"key": key, "task": clip["task_id"], "clip": clip["id"], "file": clip["filename"],
+                  "previous": clip["file_path"], "job": job_id}
+        preparing = json.dumps({"status": "preparing", "job": render_job_id(job_id)})
+        async with self._session() as db:
+            await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 113471))"), params)
+            current = (await db.execute(text("""
+                SELECT id FROM generated_clips WHERE task_id = :task AND id = :clip
+                    AND filename = :file AND file_path = :previous FOR UPDATE
+            """), params)).first()
+            if not current:
+                return False
+            await db.execute(text("""
+                INSERT INTO editor_sessions (id, task_id, clip_id, filename, asset)
+                VALUES (:key, :task, :clip, :file, CAST(:asset AS JSONB))
+                ON CONFLICT (id) DO NOTHING
+            """), {**params, "asset": preparing})
+            row = (await db.execute(text("""
+                SELECT draft_revision, asset, draft_backup IS NOT NULL AS backed_up
+                FROM editor_sessions WHERE id = :key FOR UPDATE
+            """), params)).first()
+            asset = _json(row.asset)
+            applied = int(asset.get("appliedRevision") or 0)
+            # Undoing back to the generated look increments the draft revision.
+            # Treat it as clean only when the saved content matches exactly.
+            matches_video = bool(asset.get("appliedHash")) and asset.get("draftHash") == asset["appliedHash"]
+            if (row.backed_up or (row.draft_revision != applied and not matches_video)
+                    or (applied and not asset.get("restyled"))
+                    or (asset.get("status") == "preparing" and asset.get("job") != render_job_id(job_id))):
+                return False
+            if (await db.execute(text("""
+                SELECT 1 FROM editor_jobs WHERE session_id = :key
+                    AND status IN ('queued', 'rendering') LIMIT 1
+            """), params)).first():
+                return False
+            if asset.get("status") != "ready":
+                await db.execute(text("""
+                    UPDATE editor_sessions SET asset = CAST(:asset AS JSONB), updated_at = NOW() WHERE id = :key
+                """), {**params, "asset": preparing})
+            request = {"restyle": style, "preset": "reels", "saveRevision": row.draft_revision + 1}
+            await db.execute(text("""
+                INSERT INTO editor_jobs (id, session_id, kind, status, request)
+                VALUES (:job, :key, 'export', 'queued', CAST(:request AS JSONB))
+            """), {**params, "request": json.dumps(request, allow_nan=False)})
+            await db.commit()
+        return True
+
     async def request_save(self, key: str, job_id: str, revision: int, document: dict) -> dict | None:
         """Queue one render for an explicit save. Retries join the same render.
 
@@ -403,32 +455,65 @@ class EditorStore:
         async with self._session() as db:
             await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 113471))"), {"key": key})
             session = (await db.execute(text("""
-                SELECT draft_revision, asset->>'appliedRevision' AS applied,
+                SELECT draft_revision, asset->>'appliedRevision' AS applied, asset->>'mediaVersion' AS media,
                        asset->>'draftHash' = asset->>'appliedHash' AS matches
                 FROM editor_sessions WHERE id = :key AND asset->>'status' = 'ready' FOR UPDATE
             """), {"key": key})).first()
             if session is None or session.draft_revision != revision:
                 return {"status": "conflict"}
             active = (await db.execute(text("""
-                SELECT id, status, progress, error, result, request->>'saveRevision' AS save_revision
+                SELECT id, status, progress, error, result, request->>'saveRevision' AS save_revision,
+                       request ? 'restyle' AS restyle
                 FROM editor_jobs WHERE session_id = :key AND status IN ('queued', 'rendering')
             """), {"key": key})).mappings().all()
             for job in active:
                 if job["save_revision"] is not None:
-                    if int(job["save_revision"]) == revision:
+                    if not job["restyle"] and int(job["save_revision"]) == revision:
                         return present_job(job)
                     return {"status": "busy"}
             if int(session.applied or 0) == revision or session.matches:
                 return {"status": "completed", "progress": 100, "saveRevision": int(session.applied or 0)}
             if len(active) >= MAX_ACTIVE_JOBS:
                 return {"status": "busy"}
-            request = {"document": document, "preset": "reels", "saveRevision": revision}
+            request = {"document": document, "preset": "reels", "saveRevision": revision,
+                       "mediaVersion": session.media}
             await db.execute(text("""
                 INSERT INTO editor_jobs (id, session_id, kind, status, request)
                 VALUES (:id, :key, 'export', 'queued', CAST(:request AS JSONB))
             """), {"id": job_id, "key": key, "request": json.dumps(request, allow_nan=False)})
             await db.commit()
         return None
+
+    async def saved_versions(self, key: str, revision: int | None = None) -> list[dict]:
+        """Use successful save snapshots, never draft autosaves or separate exports.
+
+        Rebuilding the editing copy changes its clock. Exclude earlier snapshots
+        even if the new source happens to have the same duration.
+        """
+        async with self._session() as db:
+            rows = (await db.execute(text("""
+                SELECT (j.request->>'saveRevision')::integer AS revision, j.updated_at,
+                       j.request->'document'->>'hookTitle' AS title,
+                       j.request->'summary' AS summary,
+                       s.asset->>'mediaVersion' AS media,
+                       (s.asset->>'appliedRevision')::integer AS applied,
+                       CASE WHEN CAST(:revision AS integer) IS NOT NULL
+                           THEN j.request->'document' END AS document
+                FROM editor_jobs j JOIN editor_sessions s ON j.session_id = s.id
+                WHERE j.session_id = :key AND s.asset->>'status' = 'ready'
+                  AND j.status = 'completed' AND j.request ? 'saveRevision'
+                  AND (j.request->>'saveRevision')::integer > COALESCE((s.draft_backup->>'revision')::integer, -1)
+                  AND (NOT (j.request ? 'mediaVersion')
+                       OR j.request->>'mediaVersion' IS NOT DISTINCT FROM s.asset->>'mediaVersion')
+                  AND (CAST(:revision AS integer) IS NULL OR (j.request->>'saveRevision')::integer = :revision)
+                ORDER BY j.updated_at DESC, j.id LIMIT 50
+            """), {"key": key, "revision": revision})).mappings().all()
+        return [{
+            "revision": row["revision"], "savedAt": row["updated_at"].isoformat(),
+            "current": row["applied"] == row["revision"], "title": row["title"] or "",
+            **({"summary": _json(row["summary"])} if row["summary"] and revision is None else {}),
+            **({"document": _json(row["document"]), "mediaVersion": row["media"]} if revision is not None else {}),
+        } for row in rows]
 
     async def job(self, key: str, job_id: str) -> dict | None:
         async with self._session() as db:
@@ -486,6 +571,36 @@ class EditorStore:
             await db.commit()
         return updated is not None
 
+    async def create_moment(self, task_id: str, job_id: str, start: float, end: float) -> bool:
+        async with self._session() as db:
+            row = (await db.execute(text("""
+                INSERT INTO editor_jobs (id, kind, moment_task_id, status, request)
+                VALUES (:id, 'moment', :task, 'queued', CAST(:request AS JSONB))
+                ON CONFLICT DO NOTHING RETURNING id
+            """), {"id": job_id, "task": task_id, "request": json.dumps({
+                "task": task_id, "start": start, "end": end,
+            })})).first()
+            await db.commit()
+        return row is not None
+
+    async def moment(self, task_id: str, job_id: str | None = None) -> dict | None:
+        async with self._session() as db:
+            row = (await db.execute(text("""
+                SELECT id, status, progress, error, result, request,
+                       EXTRACT(EPOCH FROM (NOW() - updated_at)) AS idle_seconds
+                FROM editor_jobs WHERE moment_task_id = :task AND
+                  CASE WHEN CAST(:id AS varchar) IS NULL THEN status IN ('queued', 'rendering')
+                       ELSE id = CAST(:id AS varchar) END
+            """), {"task": task_id, "id": job_id})).mappings().first()
+        if not row:
+            return None
+        out = present_job(row)
+        if row["status"] in ACTIVE and await lost_editor_job(row):
+            if await self.fail_job(row["id"], "Clip creation was interrupted.", expected=row["status"]):
+                out.update(status="failed", error="Clip creation was interrupted.")
+        spec = _json(row["request"])
+        return {**out, "start": spec["start"], "end": spec["end"]}
+
     async def jobs(self, key: str, limit: int = 20) -> list[dict]:
         async with self._session() as db:
             rows = (await db.execute(text("""
@@ -538,8 +653,15 @@ class EditorStore:
         async with self._session() as db:
             failed = (await db.execute(text(f"""
                 UPDATE editor_jobs SET status = 'failed', progress = 0, error = :error, updated_at = NOW()
-                WHERE {' AND '.join(clauses)} RETURNING id
+                WHERE {' AND '.join(clauses)} RETURNING id, session_id, request ? 'restyle' AS restyle
             """), params)).first()
+            if failed and failed.restyle:
+                # A lost Restyle may still own an unopened clip's preparation.
+                await db.execute(text("""
+                    UPDATE editor_sessions SET asset = CAST(:asset AS jsonb), updated_at = NOW()
+                    WHERE id = :key AND asset->>'status' = 'preparing' AND asset->>'job' = :job
+                """), {"asset": json.dumps({"status": "failed", "error": error}),
+                       "key": failed.session_id, "job": render_job_id(job_id)})
             await db.commit()
         return failed is not None
 
@@ -807,6 +929,15 @@ async def read_state(key: str, session: dict | None, *, task_id: str, clip_id: s
     if backup:
         state["draftBackup"] = backup
     return state
+
+
+async def lost_editor_job(row) -> bool:
+    if row["status"] == "rendering":
+        return row["idle_seconds"] > STALE_RENDER_SECONDS
+    if row["status"] == "queued" and row["idle_seconds"] > LOST_JOB_GRACE_SECONDS:
+        key = render_job_id(row["id"])
+        return (await _jobs_in_queue([key]) or {}).get(key) is False
+    return False
 
 
 async def reap_jobs(key: str) -> None:

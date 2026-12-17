@@ -75,6 +75,7 @@ def build_task_service() -> TaskService:
     service._processing_transaction = lambda _task_id: nullcontext()
     service._task_run_guard = lambda _task_id: nullcontext()
     service.task_repo.get_task_by_id = AsyncMock(return_value={"status": "queued"})
+    service.task_repo.render_caption_preferences = AsyncMock(return_value={})
     service.cache_repo.get_cache = AsyncMock(return_value=None)
     service.cache_repo.upsert_cache = AsyncMock()
     service.checkpoint_repo.get = AsyncMock(return_value={})

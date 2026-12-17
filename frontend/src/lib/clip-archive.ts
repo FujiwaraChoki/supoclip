@@ -20,6 +20,7 @@ export function clipArchivePath(taskApiUrl: string, taskId: string): string {
 export async function downloadAllClips({
   taskApiUrl,
   taskId,
+  clipIds,
   readError,
   fallbackMessage,
   request = fetch,
@@ -27,13 +28,16 @@ export async function downloadAllClips({
 }: {
   taskApiUrl: string;
   taskId: string;
+  clipIds?: string[];
   readError: (response: Response) => Promise<string>;
   fallbackMessage: string;
   request?: typeof fetch;
   trigger?: (href: string, filename: string) => void;
 }): Promise<ClipArchivePreflight> {
   const path = clipArchivePath(taskApiUrl, taskId);
-  const response = await request(`${path}/preflight`, { cache: "no-store" });
+  if (clipIds && !clipIds.length) throw new Error(fallbackMessage);
+  const query = clipIds ? "?selection=" + clipIds.map(encodeURIComponent).join(",") : "";
+  const response = await request(`${path}/preflight${query}`, { cache: "no-store" });
   if (!response.ok) {
     throw new Error(await readError(response));
   }
@@ -47,6 +51,7 @@ export async function downloadAllClips({
   if (typeof filename !== "string" || !filename || typeof clipCount !== "number" || clipCount < 1) {
     throw new Error(fallbackMessage);
   }
-  trigger(path, filename);
+  if (clipIds && clipCount !== clipIds.length) throw new Error(fallbackMessage);
+  trigger(path + query, filename);
   return { filename, clipCount };
 }

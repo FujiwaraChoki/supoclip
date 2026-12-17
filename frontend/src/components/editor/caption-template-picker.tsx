@@ -1,18 +1,13 @@
 "use client";
 
-// The Captions tab's template picker: the classic (ASS) templates as compact swatches, and the animated templates as
-// live 9:16 tiles drawn by fx-core (the create screen's component). Animated templates are offered only when
-// `/tasks/edit-styles` says so for this user; a draft that already uses one always keeps its own tile.
 import { memo } from "react";
 import { useTranslations } from "next-intl";
 
+import { CLASSIC_TEMPLATES, ClassicCaptionPreview } from "@/components/classic-caption-preview";
 import { CaptionStyleTiles } from "@/components/caption-style-tiles";
 import type { CaptionLook } from "@/lib/editor/document";
 import { isFxTemplate, type FxCaptionTemplate } from "@/lib/fx/core/types";
 import { cn } from "@/lib/utils";
-
-/** The classic templates, in the order the create screen lists them (== caption_templates.CAPTION_TEMPLATES). */
-export const CLASSIC_TEMPLATES = ["default", "hormozi", "mrbeast", "minimal", "tiktok", "neon", "podcast"] as const;
 
 /** The classic template ids to offer: the session's looks when it sent them, else the built-in list. */
 export function classicTemplates(looks: Record<string, CaptionLook> | undefined): string[] {
@@ -67,13 +62,8 @@ export const CaptionTemplatePicker = memo(function CaptionTemplatePicker({ value
                   checked && "border-primary ring-1 ring-primary",
                 )}
               >
-                <span aria-hidden className="flex h-8 items-center justify-center rounded-md bg-stone-900 text-[11px] font-bold text-white">
-                  <span
-                    className={cn("rounded-sm px-1", look?.backgroundColor && "bg-black/60")}
-                    style={{ WebkitTextStroke: look?.strokeWidth ? `0.5px ${look.strokeColor ?? "#000"}` : undefined }}
-                  >
-                    Aa <span style={{ color: accent }}>Bb</span>
-                  </span>
+                <span className="block overflow-hidden rounded-md">
+                  <ClassicCaptionPreview id={id} accent={accent} />
                 </span>
                 <span className="block truncate px-0.5 pt-1 text-[11px] font-medium">{name(id)}</span>
               </button>

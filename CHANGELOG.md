@@ -4,8 +4,27 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-17
+
+- **New:** Open a clip to play, edit, download or share it. Choose a different format from the arrow beside Download. The project page lets you download or share all clips together. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** See more of each clip on your phone, compare animated caption styles in Restyle and collapse the Studio timeline for a larger preview. Expand it to pick up where you left off. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Start a project with one Create button, paste a link or choose Upload. Feedback is in the account menu so it stays clear of the video controls. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** See each highlight’s virality score on the results page. Select the score to check hook, engagement, value and shareability when available. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** When you get one clip, play it right on the results page, edit it or download the saved video in one click. Copy the transcript, open “Why this moment” for the selection notes, or use the arrow beside Download for other formats. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Compare caption styles on a plain background in Create and Studio. The same sample sentence loops in each style so you can see the timing and highlights before choosing. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+
 ## 2026-12-16
 
+- **New:** Search a transcript and select a passage by word, sentence or exact time. Find a moment creates a new clip, suggests shorter cuts when only part of a selection is available, and keeps your existing clips intact. You can check progress when you return or retry a failed render without reselecting the passage. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **New:** Compare your draft with the saved MP4. Use the opening words, length, framing and caption settings in Version history to find an earlier edit and bring it back as a private draft. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **New:** Save creator presets and star one to use its length, framing, captions and cleanup settings on new videos. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Choose Correct text or Cut video in Words. Replace repeated mistakes, remember spellings, save caption styles and move a single group. Center frame keeps your zoom. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Restyle previews your captions, supports animated templates and keeps automatic captions aligned with split layouts. It skips clips without retained footage. Studio edits, drafts and videos being saved are protected. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Fixed:** Rebuild all clips keeps your caption position and applies your saved spellings. Caption size choices fit on small screens. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Fixed:** The welcome tour waits if you’ve started working. A starred preset respects the workflow you picked. Applying a preset restores its effects, including when effects are off. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Fixed:** When you process only part of a recording, Find a moment matches the transcript to the original video times and keeps new clips inside your selected part. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Fixed:** Leaving the sign-up page during the success message cancels the pending redirect. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Fixed:** Timeline orders clips by their exact source times. Speaker pan and full-frame fit carry over into editing. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Save video in Studio updates the clip in your results, downloads and existing share links. Drafts autosave separately. Resume a draft from results, restore the original edit or use More to export a copy. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))
 - **Improved:** Single-clip results put Edit and Download next to the title. Previews show the full frame, including square and landscape edits. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))
 - **New:** Cut out a spoken phrase by selecting its words, extend either end when nearby footage is available and drag the picture to reframe individual shots. ([#702](https://github.com/FujiwaraChoki/supoclip/pull/702))

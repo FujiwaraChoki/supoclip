@@ -30,13 +30,9 @@ export interface CaptionWord {
   text: string;
   highlight: boolean;
 }
-export interface CaptionStyle {
+export type CaptionStyle = {
   enabled: boolean;
-  font:
-    | "TikTokSans-Regular"
-    | "TikTokSans-Bold"
-    | "Poppins-ExtraBold"
-    | "THEBOLDFONT";
+  font: string;
   size: number;
   color: string;
   accent: string;
@@ -48,7 +44,7 @@ export interface CaptionStyle {
   uppercase?: boolean;
   /** Caption template the clip was generated with; supplies its animation and outline. */
   template?: string;
-}
+};
 /** Template styling the editor's own caption controls don't cover. */
 export interface CaptionLook {
   animation: "none" | "karaoke" | "pop" | "fade" | "bounce";
@@ -177,7 +173,7 @@ export interface SessionFaceTrack {
   track: FaceTrack;
 }
 export type TextLayer = "hook" | "captions";
-export interface TextTransform { x: number; y: number; scale: number }
+export type TextTransform = { x: number; y: number; scale: number };
 export interface CaptionTransform extends TextTransform { size?: number | null }
 export const textTransform = (doc: EditDocument, layer: TextLayer): TextTransform =>
   doc.textTransforms?.[layer] ?? { x: 0, y: 0, scale: 1 };

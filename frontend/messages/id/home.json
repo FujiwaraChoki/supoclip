@@ -597,5 +597,38 @@
     "pendingBody": "Stripe belum mengonfirmasinya. Muat ulang halaman ini sebentar lagi.",
     "dismiss": "Tutup",
     "readyLive": "Tautan siaranmu sudah kembali di kotak. Pilih berapa banyak yang dipotong lalu tekan Buat."
+  },
+  "presets": {
+    "tab": "Preset",
+    "title": "Preset kreator",
+    "hint": "Simpan durasi, framing, caption, dan pembersihan untuk digunakan lagi. Video, topik, instruksi, dan jumlah bagian hanya berlaku untuk proyek ini.",
+    "name": "Nama preset",
+    "save": "Simpan",
+    "saved": "{name} disimpan",
+    "defaultHint": "Pilih preset untuk menerapkannya. Beri bintang agar preset otomatis digunakan di setiap video baru.",
+    "use": "Gunakan {name}",
+    "pin": "Jadikan {name} default",
+    "unpin": "Berhenti menggunakan {name} sebagai default",
+    "pinned": "Video baru akan menggunakan {name}.",
+    "unpinned": "Video baru akan menggunakan pengaturan terakhirmu.",
+    "delete": "Hapus",
+    "cancel": "Batal",
+    "more": "Alat lainnya",
+    "less": "Lebih sedikit"
+  },
+  "studio": {
+    "update": "Perbarui",
+    "retry": "Muat ulang koleksi",
+    "full": "Hapus satu entri untuk menambahkan entri baru.",
+    "remove": "Hapus {name}",
+    "conflict": "Koleksimu berubah di tempat lain. Periksa entri terbaru dan coba lagi.",
+    "saveFailed": "Gagal menyimpan perubahan. Coba lagi.",
+    "preview": "Pratinjau caption",
+    "position": "Posisi caption",
+    "top": "Atas",
+    "middle": "Tengah",
+    "bottom": "Bawah",
+    "auto": "Otomatis",
+    "fontError": "Font takarir gagal dimuat. Tampilan video yang disimpan mungkin berbeda."
   }
 }

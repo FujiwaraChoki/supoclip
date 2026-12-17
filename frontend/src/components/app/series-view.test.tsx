@@ -81,7 +81,7 @@ describe("SeriesView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download all parts" }));
     expect(handlers.onDownloadAll).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Download Part 2 of 3" }));
-    expect(handlers.onDownload).toHaveBeenCalledWith(expect.objectContaining({ id: "clip-2" }));
+    expect(handlers.onDownload).toHaveBeenCalledWith(expect.objectContaining({ id: "clip-2" }), "original");
   });
 
   it("copies a part's post caption", async () => {

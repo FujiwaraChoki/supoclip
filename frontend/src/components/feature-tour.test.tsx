@@ -200,6 +200,19 @@ describe("FeatureTourHost", () => {
     expect(posted).toEqual(["composer-settings"]);
   });
 
+  it.each(["pointer", "keyboard"])("defers the invitation if someone starts with the %s", async (method) => {
+    const view = render(<Page />);
+    const settings = screen.getByRole("button", { name: "settings" });
+    if (method === "pointer") fireEvent.pointerDown(settings);
+    else fireEvent.keyDown(settings, { key: "Enter" });
+    await wait();
+    expect(screen.queryByText(firstTitle)).not.toBeInTheDocument();
+    expect(posted).toEqual([]);
+    view.unmount();
+    render(<Page />);
+    await screen.findByText(firstTitle, undefined, { timeout: 2500 });
+  });
+
   it("waits while the user is busy, and leaves without undoing their choice when they start", async () => {
     const onEnd = vi.fn();
     const { rerender } = render(<Page busy onEnd={onEnd} />);

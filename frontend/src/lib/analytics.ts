@@ -50,6 +50,12 @@ export type ProductEvents = {
   /** "Upgrade to Creator" in the too-long prompt, before checkout opens. */
   video_too_long_upgrade_clicked: { plan: string; target_plan: string; duration_minutes: number; covers_whole_video: boolean; price_shown: boolean };
   editor_opened: { clip_count: number };
+  editor_ready: { wait_ms: number; has_draft: boolean };
+  editor_first_change: {
+    action: "cut" | "framing" | "words" | "style" | "hook" | "audio" | "effects" | "broll" | "history";
+    elapsed_ms: number;
+  };
+  clip_shared: { scope: "selection" | "all"; clip_count: number };
   ai_edit_submitted: { outcome: "accepted" | "limit_reached" };
   clip_downloaded: { surface: ClipExportSurface; format: string };
   clips_zip_downloaded: { surface: ClipExportSurface };

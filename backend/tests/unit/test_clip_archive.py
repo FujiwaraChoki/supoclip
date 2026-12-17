@@ -291,3 +291,14 @@ async def test_slot_is_released_when_the_stream_fails(tmp_path, redis_store):
             pass
 
     assert redis_store == {}
+
+
+async def test_selection_is_identical_in_preflight_and_zip(client):
+    http, *_ = client
+    base = "/tasks/task/clips/zip"
+    result = await http.get(base + "/preflight?selection=abcdef1234")
+    assert result.json()["clip_count"] == 1
+    with zipfile.ZipFile(io.BytesIO((await http.get(base + "?selection=abcdef1234")).content)) as archive:
+        assert archive.namelist() == ["01-clip-abcdef12.mp4"]
+    for selection in ("clip-1,clip-2", "other", ""):
+        assert (await http.get(f"{base}?selection={selection}")).status_code == 404

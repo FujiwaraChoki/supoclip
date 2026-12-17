@@ -944,6 +944,7 @@ async def test_settings_route_synchronous_response(isolated_clip_edits, monkeypa
     service = TaskService(db=None)
     service.task_repo.get_task_by_id = AsyncMock(return_value=task_row)
     service.task_repo.update_task_settings = AsyncMock()
+    service.clip_repo.guard_full_regeneration = AsyncMock()
     service.regenerate_all_clips_for_task = AsyncMock()
     service.get_task_with_clips = AsyncMock(return_value=task_with_clips)
     saved = AsyncMock()

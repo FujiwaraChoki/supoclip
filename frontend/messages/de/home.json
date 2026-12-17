@@ -597,5 +597,38 @@
     "pendingBody": "Stripe hat es noch nicht bestätigt. Lade die Seite in einer Minute neu.",
     "dismiss": "Schließen",
     "readyLive": "Dein Stream-Link ist wieder im Feld. Wähle, wie viel du clippen willst, und klicke auf Generieren."
+  },
+  "presets": {
+    "tab": "Vorlagen",
+    "title": "Eigene Vorlagen",
+    "hint": "Speichere Länge, Bildausschnitt, Untertitel und Bereinigung. Video, Thema, Anweisungen und Anzahl der Teile gelten nur für dieses Projekt.",
+    "name": "Name der Vorlage",
+    "save": "Speichern",
+    "saved": "{name} gespeichert",
+    "defaultHint": "Wähle eine Vorlage, um sie anzuwenden. Markiere sie mit einem Stern als Standard für neue Videos.",
+    "use": "{name} verwenden",
+    "pin": "{name} als Standard festlegen",
+    "unpin": "{name} nicht mehr als Standard verwenden",
+    "pinned": "Neue Videos verwenden {name}.",
+    "unpinned": "Neue Videos verwenden deine letzten Einstellungen.",
+    "delete": "Löschen",
+    "cancel": "Abbrechen",
+    "more": "Mehr Werkzeuge",
+    "less": "Weniger Werkzeuge"
+  },
+  "studio": {
+    "update": "Aktualisieren",
+    "retry": "Sammlung neu laden",
+    "full": "Entferne einen Eintrag, um Platz für einen neuen zu schaffen.",
+    "remove": "{name} entfernen",
+    "conflict": "Die Sammlung wurde woanders geändert. Prüfe die neuen Einträge und versuche es erneut.",
+    "saveFailed": "Die Änderungen konnten nicht gespeichert werden. Versuche es erneut.",
+    "preview": "Untertitelvorschau",
+    "position": "Untertitelposition",
+    "top": "Oben",
+    "middle": "Mitte",
+    "bottom": "Unten",
+    "auto": "Auto",
+    "fontError": "Die Untertitelschrift konnte nicht geladen werden. Das gespeicherte Video kann anders aussehen."
   }
 }

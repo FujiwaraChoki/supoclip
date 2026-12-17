@@ -1,18 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { MessageSquare, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { useSession } from "@/lib/auth-client";
 import { track } from "@/lib/datafast";
 
 import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -22,22 +17,18 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 
-export function FeedbackButton() {
+export function FeedbackDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const t = useTranslations("shell");
   const locale = useLocale();
-  const { data: session } = useSession();
   const categories = [
     { value: "bug", label: t("feedback.bug") },
     { value: "feature", label: t("feedback.feature") },
     { value: "general", label: t("feedback.general") },
     { value: "sales", label: t("feedback.sales") },
   ];
-  const [open, setOpen] = useState(false);
   const [category, setCategory] = useState("");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
-
-  if (!session?.user) return null;
 
   const handleSubmit = async () => {
     if (!category || !message.trim()) return;
@@ -61,7 +52,7 @@ export function FeedbackButton() {
       });
       setCategory("");
       setMessage("");
-      setOpen(false);
+      onOpenChange(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("feedback.error"));
     } finally {
@@ -70,27 +61,12 @@ export function FeedbackButton() {
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          size="icon"
-          aria-label={t("feedback.title")}
-          className="fixed bottom-5 right-5 z-50 h-11 w-11 rounded-full shadow-lg max-md:[body:has([data-app-shell])_&]:bottom-[calc(5rem+env(safe-area-inset-bottom))] [body:has([data-editor-studio])_&]:hidden max-md:[body:has([data-agent-chat])_&]:hidden [body:has([data-pebble-dock])_&]:hidden"
-        >
-          <MessageSquare className="h-5 w-5" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        side="top"
-        align="end"
-        className="w-80"
-        sideOffset={12}
-      >
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined} className="max-w-sm">
+        <DialogHeader><DialogTitle>{t("feedback.title")}</DialogTitle></DialogHeader>
         <div className="space-y-3">
-          <h3 className="font-semibold text-sm">{t("feedback.title")}</h3>
-
           <Select value={category} onValueChange={setCategory}>
-            <SelectTrigger className="w-full">
+            <SelectTrigger aria-label={t("feedback.category")} className="w-full">
               <SelectValue placeholder={t("feedback.category")} />
             </SelectTrigger>
             <SelectContent>
@@ -103,6 +79,7 @@ export function FeedbackButton() {
           </Select>
 
           <Textarea
+            aria-label={t("feedback.placeholder")}
             placeholder={t("feedback.placeholder")}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
@@ -122,7 +99,7 @@ export function FeedbackButton() {
             )}
           </Button>
         </div>
-      </PopoverContent>
-    </Popover>
+      </DialogContent>
+    </Dialog>
   );
 }

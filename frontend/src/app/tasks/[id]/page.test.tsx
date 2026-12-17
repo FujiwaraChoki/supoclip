@@ -118,7 +118,9 @@ function serve(taskBody: Json, clips: Json[]) {
       return Response.json({ enabled: true, workflows: ["highlights", "series", "topic", "recap", "trailer"].map((id) => ({ id, available: true, customizable: true })) });
     }
     const url = String(input);
-    if (url === "/api/tasks/create") {
+    if (url.endsWith("/restyle")) return Response.json({ queued: ["clip-1"], skipped: [] });
+    if (url.endsWith("/share/selection")) return Response.json({ share_path: "/share/picks" });
+    if (url.endsWith("/api/tasks/create")) {
       created = JSON.parse(String(init?.body));
       return Response.json({ task_id: "task-2" });
     }
@@ -204,6 +206,31 @@ describe("task page workflows", () => {
     click.mockRestore();
   });
 
+  it("opens a thumbnail directly and shares just the playing clip", async () => {
+    serve(task(), [clip(1), clip(2, { virality_score: 90, hook_title: "A good moment" })]);
+    renderPage();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    fireEvent.click(await screen.findByRole("button", { name: "Preview A good moment" }));
+    expect(screen.queryByRole("link", { name: "Open Editor" })).not.toBeInTheDocument();
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/tasks/task-1/edit?clip=clip-2");
+    fireEvent.click(dialog.getByRole("button", { name: "Next clip" }));
+    await dialog.findByRole("heading", { name: "Clip 1" });
+    fireEvent.click(dialog.getByRole("button", { name: "Copy clip link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const requests = vi.mocked(fetch).mock.calls;
+    expect(requests.find(([url]) => String(url).endsWith("/share/selection"))?.[1]?.body)
+      .toBe(JSON.stringify({ clip_ids: ["clip-1"] }));
+    expect(requests.some(([url]) => String(url).includes("/prepare"))).toBe(false);
+    expect(requests.some(([url]) => String(url).endsWith("/review"))).toBe(false);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(await screen.findAllByRole("article")).toHaveLength(2);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: "Copy link to all clips" })).toBeInTheDocument();
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
   it("keeps sorting next to the ZIP download for highlights", async () => {
     serve(task(), [clip(1, { virality_score: 70 }), clip(2, { virality_score: 90 })]);
     renderPage();
@@ -282,6 +309,14 @@ describe("task page workflows", () => {
     expect(screen.queryByText(/Retry generation to try again/)).not.toBeInTheDocument();
   });
 
+  it("omits the score on an unscored single result", async () => {
+    serve(task(), [clip(1)]);
+    renderPage();
+    await screen.findByRole("button", { name: "Play Clip 1" });
+    expect(screen.queryByText("Virality score")).not.toBeInTheDocument();
+    expect(screen.queryByText("0/100")).not.toBeInTheDocument();
+  });
+
   it("keeps highlights sorted best first with a top pick", async () => {
     serve(task(), [clip(1, { virality_score: 60 }), clip(2, { virality_score: 90, hook_title: "The best one" })]);
     renderPage();
@@ -289,8 +324,24 @@ describe("task page workflows", () => {
     expect(await screen.findByRole("tablist", { name: "Sort clips" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Best first" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Top pick")).toBeInTheDocument();
+    const scores = screen.getAllByRole("button", { name: /Virality score/ });
+    expect(scores.map(node => node.getAttribute("aria-label"))).toEqual(["Virality score 90/100", "Virality score 60/100"]);
     const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
     expect(headings).toEqual(["The best one", "Clip 1"]);
+  });
+
+  it("places an appended custom moment at its exact position on the timeline and during review", async () => {
+    serve(task(), [
+      clip(1, { start_time: "01:05.75" }),
+      clip(2, { start_time: "1:12:00" }),
+      clip(3, { start_time: "01:05.5", hook_title: "Earlier moment" }),
+    ]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Timeline" }));
+    expect(screen.getAllByRole("heading", { level: 3 }).map(node => node.textContent))
+      .toEqual(["Earlier moment", "Clip 1", "Clip 2"]);
+    fireEvent.click(screen.getByRole("button", { name: "Preview Earlier moment" }));
+    expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "Earlier moment" })).toBeVisible();
   });
 
   it("heads topic clips with the topic and their count", async () => {
@@ -408,10 +459,10 @@ describe("task page dynamic edits", () => {
     }));
   }
 
-  async function openRestyle() {
+  async function openRebuild() {
     const more = await screen.findByRole("button", { name: "More actions" });
     fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Restyle" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rebuild all clips" }));
     return screen.findByRole("dialog");
   }
 
@@ -422,12 +473,35 @@ describe("task page dynamic edits", () => {
 
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it("offers rebuild after a failed style change when no edits or reviews would be lost", async () => {
+    serveFx(task({ rebuild_protected: false }), [{ ...clip(1), editor_status: "restyle_failed" }, clip(2)]);
+    renderPage();
+    expect(await openRebuild()).toBeVisible();
+  });
+
+  it("keeps selective caption changes available when a full rebuild would discard a selection", async () => {
+    serveFx(task({ rebuild_protected: true }), [clip(1), clip(2)]);
+    renderPage();
+    fireEvent.pointerDown(await screen.findByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: "Restyle" })).toBeEnabled();
+    expect(screen.queryByRole("menuitem", { name: "Rebuild all clips" })).not.toBeInTheDocument();
+  });
+
+  it("keeps editing and sharing unavailable on a locked preview", async () => {
+    serveFx(task({ preview: { total_clips: 2 } }), [clip(1)]);
+    renderPage();
+    fireEvent.pointerDown(await screen.findByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem")).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: /Restyle|Rebuild/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Copy share link|Find a moment/ })).not.toBeInTheDocument();
+  });
+
   it("queues a re-render (202), marks the clips and refetches when the job is done", async () => {
     jobStates = [{ status: "running", kind: "settings", progress: 0.4 }, { status: "done", kind: "settings", progress: 1 }];
     serveFx(task({ edit_style: { intensity: "bold" }, caption_template: "slam" }), [clip(1, { fx_meta: { fx_level: "full", timing: "word", intensity: "bold", template: "slam" } }), clip(2)]);
     renderPage();
     await waitFor(() => expect(templateUrls).toContain("/api/caption-templates?include=fx"));
-    const sheet = await openRestyle();
+    const sheet = await openRebuild();
     expect(within(sheet).getByRole("combobox", { name: "Edit intensity" })).toHaveTextContent("Bold");
     fireEvent.click(within(sheet).getByRole("switch", { name: "Music" }));
     fireEvent.click(within(sheet).getByRole("button", { name: "Apply to All Clips" }));
@@ -445,7 +519,7 @@ describe("task page dynamic edits", () => {
   it("keeps the stored style out of the body when only the font changed", async () => {
     serveFx(task({ edit_style: { intensity: "subtle" } }), [clip(1)], { settingsStatus: 200 });
     renderPage();
-    const sheet = await openRestyle();
+    const sheet = await openRebuild();
     fireEvent.click(within(sheet).getByRole("button", { name: "Apply to All Clips" }));
     await waitFor(() => expect(settingsBodies).toHaveLength(1));
     expect(settingsBodies[0]).not.toHaveProperty("edit_style");
@@ -455,7 +529,7 @@ describe("task page dynamic edits", () => {
     jobStates = [{ status: "failed", kind: "settings", progress: 0, error: { code: "CLIP_JOB_FAILED", message: "The renderer ran out of time." } }];
     serveFx(task({ edit_style: { intensity: "bold" } }), [clip(1)]);
     renderPage();
-    const sheet = await openRestyle();
+    const sheet = await openRebuild();
     fireEvent.click(within(sheet).getByRole("button", { name: "Apply to All Clips" }));
     const alert = await screen.findByRole("alert", undefined, { timeout: 5000 });
     expect(alert).toHaveTextContent("The edits couldn't be applied: The renderer ran out of time.");
@@ -470,7 +544,7 @@ describe("task page dynamic edits", () => {
     ];
     serveFx(task({ edit_style: { intensity: "bold" } }), [clip(1)]);
     renderPage();
-    let sheet = await openRestyle();
+    let sheet = await openRebuild();
     fireEvent.click(within(sheet).getByRole("switch", { name: "Music" }));
     fireEvent.click(within(sheet).getByRole("button", { name: "Apply to All Clips" }));
     await waitFor(() => expect(settingsBodies).toHaveLength(1));
@@ -478,7 +552,7 @@ describe("task page dynamic edits", () => {
 
     // While the job runs, the sheet (and its Apply) can't be opened again.
     fireEvent.pointerDown(screen.getByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
-    const restyle = await screen.findByRole("menuitem", { name: "Restyle" });
+    const restyle = await screen.findByRole("menuitem", { name: "Rebuild all clips" });
     expect(restyle).toHaveAttribute("aria-disabled", "true");
     fireEvent.keyDown(restyle, { key: "Escape" });
 
@@ -487,7 +561,7 @@ describe("task page dynamic edits", () => {
     expect(alert).toHaveTextContent("The edits couldn't be applied: the renderer stopped before the edits finished.");
 
     // The sheet changes afterwards; "Try again" still sends what failed.
-    sheet = await openRestyle();
+    sheet = await openRebuild();
     fireEvent.click(within(sheet).getByRole("switch", { name: "Music" }));
     fireEvent.keyDown(sheet, { key: "Escape" });
     fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Try again" }));
@@ -516,7 +590,7 @@ describe("task page dynamic edits", () => {
   it("offers no edits and no animated templates while the feature is off", async () => {
     serveFx(task(), [clip(1)], { enabled: false });
     renderPage();
-    const sheet = await openRestyle();
+    const sheet = await openRebuild();
     expect(within(sheet).queryByRole("combobox", { name: "Edit intensity" })).not.toBeInTheDocument();
     expect(templateUrls.every((url) => !url.includes("include"))).toBe(true);
   });
@@ -524,7 +598,7 @@ describe("task page dynamic edits", () => {
   it("still lets a task that has edits turn them off without the feature", async () => {
     serveFx(task({ edit_style: '{"intensity": "max"}' }), [clip(1)], { enabled: false });
     renderPage();
-    const sheet = await openRestyle();
+    const sheet = await openRebuild();
     expect(within(sheet).getByRole("combobox", { name: "Edit intensity" })).toHaveTextContent("Max");
   });
 
@@ -658,20 +732,20 @@ describe("task page cache and review fixes", () => {
     return client;
   }
 
-  async function openRestyle() {
+  async function openRebuild() {
     fireEvent.pointerDown(await screen.findByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Restyle" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rebuild all clips" }));
     return screen.findByRole("dialog");
   }
 
-  it("fills the restyle sheet from a cached task when the refresh on revisit fails", async () => {
+  it("fills the rebuild sheet from a cached task when the refresh on revisit fails", async () => {
     serve(task(), [clip(1)]);
     vi.mocked(fetch).mockImplementation(async (input) =>
       String(input) === "/api/tasks/task-1" ? new Response("down", { status: 502 }) : Response.json({}));
     vi.spyOn(console, "error").mockImplementation(() => {});
     renderWithClient(cachedClient(task({ filtered_words: ["um", "like"] }), [clip(1)]));
 
-    const sheet = await openRestyle();
+    const sheet = await openRebuild();
     expect(within(sheet).getByDisplayValue("um, like")).toBeInTheDocument();
     vi.mocked(console.error).mockRestore();
   });
@@ -687,7 +761,7 @@ describe("task page cache and review fixes", () => {
     renderWithClient(cachedClient(task({ filtered_words: ["cached"] }), [clip(1), clip(2)]));
 
     fireEvent.click(await screen.findByRole("tab", { name: "Timeline" }));
-    const sheet = await openRestyle();
+    const sheet = await openRebuild();
     const words = within(sheet).getByDisplayValue("cached");
     fireEvent.change(words, { target: { value: "mine" } });
     await waitFor(() => expect(release).not.toBeNull());
@@ -704,7 +778,7 @@ describe("task page cache and review fixes", () => {
     renderWithClient(client);
     await waitFor(() => expect((client.getQueryData(taskDetailKeys.detail("task-1")) as { loadNumber: number }).loadNumber).toBeGreaterThan(0));
 
-    const sheet = await openRestyle();
+    const sheet = await openRebuild();
     expect(within(sheet).getByDisplayValue("fresh")).toBeInTheDocument();
   });
 

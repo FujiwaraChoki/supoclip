@@ -187,6 +187,10 @@ describe("Preview animation loop & paused redraws", () => {
           asset={baseAsset}
           endpoint="/api/tasks/t/clips/c/editor"
           videoRef={videoRef}
+          savedUrl="/saved.mp4"
+          savedPlayer={{ current: null }}
+          videoSaved={false}
+          jump={vi.fn()}
           segmentIndex={0}
           time={0.995}
           seekRequest={{ time: 0.995, nonce: 0 }}
@@ -277,6 +281,10 @@ describe("Preview animation loop & paused redraws", () => {
       asset: baseAsset,
       endpoint: "/api/tasks/t/clips/c/editor",
       videoRef,
+      savedUrl: "/saved.mp4",
+      savedPlayer: { current: null },
+      videoSaved: false,
+      jump: vi.fn(),
       segmentIndex: 0,
       time: 0.5,
       seekRequest: { time: 0.5, nonce: 0 },
@@ -366,6 +374,10 @@ describe("Preview animation loop & paused redraws", () => {
       asset: baseAsset,
       endpoint: "/api/tasks/t/clips/c/editor",
       videoRef,
+      savedUrl: "/saved.mp4",
+      savedPlayer: { current: null },
+      videoSaved: false,
+      jump: vi.fn(),
       segmentIndex: 0,
       time: 0.2,
       seekRequest: { time: 0.2, nonce: 0 },

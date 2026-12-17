@@ -62,14 +62,14 @@ test.describe.serial("real local processing and editing", () => {
     await expect(page.getByLabel("Word 1", { exact: true })).toBeVisible({ timeout: 120_000 });
     await page.getByRole("button", { name: "Edit script", exact: true }).click();
     await page.getByLabel("Subtitle text").fill("These elephants have really long trunks. That is pretty cool.");
-    await page.getByRole("button", { name: "Apply script", exact: true }).click();
-    await page.getByRole("radio", { name: "Caption style" }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("tab", { name: "Style", exact: true }).click();
     await page.getByRole("slider", { name: "Subtitle size", exact: true }).press("Home");
     await page.getByRole("slider", { name: "Subtitle size", exact: true }).press("ArrowRight");
     await expect(page.getByRole("status").filter({ hasText: "Draft autosaved" })).toBeVisible();
     await page.reload();
     await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("These");
-    await page.getByRole("radio", { name: "Caption style" }).click();
+    await page.getByRole("tab", { name: "Style", exact: true }).click();
     await expect(page.getByRole("slider", { name: "Subtitle size", exact: true })).toHaveAttribute("aria-valuenow", "21");
     const video = page.locator("video");
     await expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);

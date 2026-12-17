@@ -77,6 +77,25 @@ _SCORE_COLUMNS = """virality_score, hook_score, engagement_score, value_score, s
 _WORKFLOW_COLUMNS = "workflow_role, part_number, workflow_meta"
 _FX_COLUMNS = "fx_meta"
 # Read the latest explicit save in the same snapshot as the file path.
+# Both the task page and settings writes must agree on whether a rebuild
+# would discard work. The enclosing query aliases the tasks row as t.
+REBUILD_PROTECTED_SQL = """(
+    EXISTS (
+        SELECT 1 FROM generated_clips c
+        WHERE c.task_id = t.id AND (
+            c.review_status IS NOT NULL
+            OR EXISTS (
+                SELECT 1 FROM editor_sessions s WHERE s.clip_id = c.id AND s.task_id = t.id
+                AND (s.draft_backup IS NOT NULL OR (s.asset->>'appliedRevision')::int > 0
+                     OR s.draft IS DISTINCT FROM s.original OR s.asset->>'status' = 'preparing'
+                     OR EXISTS (SELECT 1 FROM editor_jobs j WHERE j.session_id = s.id
+                                AND j.status IN ('queued', 'rendering')))
+            )
+        )
+    ) OR EXISTS (SELECT 1 FROM clip_selections WHERE task_id = t.id)
+    OR EXISTS (SELECT 1 FROM editor_jobs WHERE moment_task_id = t.id AND status IN ('queued', 'rendering'))
+)"""
+
 # Only report state for the current rendition's session. A restyle replaces
 # the filename and can leave an older session around pending cleanup.
 _EDITOR_STATUS = """(
@@ -85,17 +104,20 @@ _EDITOR_STATUS = """(
         WHEN s.draft_revision > COALESCE((s.asset->>'appliedRevision')::integer, 0)
             AND ((s.asset->>'appliedRevision')::int > 0 OR s.draft IS DISTINCT FROM s.original)
             AND (s.asset->>'draftHash' = s.asset->>'appliedHash') IS NOT TRUE
-            THEN CASE WHEN latest.status = 'failed' THEN 'failed' ELSE 'draft' END
+            THEN CASE WHEN latest.status = 'failed' AND NOT latest.restyle THEN 'failed' ELSE 'draft' END
+        WHEN latest.restyle AND latest.status = 'failed' THEN 'restyle_failed'
+        WHEN s.asset->>'restyled' = 'true' THEN 'restyled'
         WHEN (s.asset->>'appliedRevision')::integer > 0 THEN 'edited'
     END
     FROM editor_sessions s
     LEFT JOIN LATERAL (
-        SELECT j.status FROM editor_jobs j
+        SELECT j.status, j.request ? 'restyle' AS restyle FROM editor_jobs j
         WHERE j.session_id = s.id AND j.request ? 'saveRevision'
         ORDER BY j.created_at DESC LIMIT 1
     ) latest ON TRUE
     WHERE s.clip_id = generated_clips.id AND s.task_id = generated_clips.task_id
-      AND s.filename = generated_clips.filename AND s.asset->>'status' = 'ready'
+      AND s.filename = generated_clips.filename
+      AND (s.asset->>'status' = 'ready' OR latest.restyle)
     LIMIT 1
 ) AS editor_status"""
 
@@ -109,7 +131,7 @@ def _clip_select(where: str, *, scores: bool, workflow: bool, fx: bool = False, 
     if fx:
         columns.append(_FX_COLUMNS)
     if editor:
-        columns.append(_EDITOR_STATUS)
+        columns.extend([_EDITOR_STATUS, "review_status"])
     return f"SELECT {', '.join(columns)} FROM generated_clips WHERE {where}"
 
 
@@ -337,10 +359,22 @@ class ClipRepository:
                     "workflow_meta": _workflow_meta(getattr(row, "workflow_meta", None)),
                     **_fx_meta(row),
                     "editor_status": getattr(row, "editor_status", None),
+                    "review_status": getattr(row, "review_status", None),
                 }
             )
 
         return clips
+
+    @staticmethod
+    async def review_clip(
+        db: AsyncSession, task_id: str, clip_id: str, status: str | None,
+    ) -> bool:
+        row = await db.execute(sa_text(
+            "UPDATE generated_clips SET review_status = :status "
+            "WHERE id = :clip_id AND task_id = :task_id RETURNING id"
+        ), {"task_id": task_id, "clip_id": clip_id, "status": status})
+        await commit_unless_editing(db)
+        return row.scalar_one_or_none() is not None
 
     @staticmethod
     async def get_clips_count(db: AsyncSession, task_id: str) -> int:
@@ -352,6 +386,18 @@ class ClipRepository:
             {"task_id": task_id},
         )
         return result.scalar()
+
+    @staticmethod
+    async def guard_full_regeneration(db: AsyncSession, task_id: str) -> None:
+        """Old clients can still request a destructive rebuild. Preserve work
+        and links created after generation, including drafts in another tab.
+        """
+        protected = await db.scalar(
+            sa_text(f"SELECT {REBUILD_PROTECTED_SQL} FROM tasks t WHERE t.id = :task"),
+            {"task": task_id},
+        )
+        if protected:
+            raise ValueError("A full rebuild would discard edits or selections. Use Restyle on selected clips.")
 
     @staticmethod
     async def delete_clips_by_task(db: AsyncSession, task_id: str) -> int:

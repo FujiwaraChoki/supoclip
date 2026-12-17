@@ -7,10 +7,13 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
-  Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
+  Bookmark, AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
+  Info, ListOrdered, Loader2, MessageSquareText, Timer, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
 } from "lucide-react";
 import { CaptionSizeControl } from "@/components/caption-size-control";
+import { CaptionPosition } from "@/components/caption-sample";
+import { CreatorPresets } from "@/components/creator-presets";
+import { parseStudioSettings, type CreatorPreset, type StudioSettings } from "@/lib/studio-settings";
 import { ComposerSettings } from "@/components/composer-settings";
 import { Disclosure } from "@/components/disclosure";
 import { CaptionStyleCanvas, CaptionStyleTiles, type CaptionStyleOption } from "@/components/caption-style-tiles";
@@ -206,6 +209,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const fontUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const [captionTemplate, setCaptionTemplate] = useState("default");
+  const [captionPosition, setCaptionPosition] = useState<number | null>(null);
+  const [library, setLibrary] = useState<StudioSettings>();
   // Dynamic edits: offered only when the server says the flag is on for this user (`enabled === true`).
   const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
   const fxEnabled = editStylesInfo?.enabled === true;
@@ -231,6 +236,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const workflowsEnabled = workflowsInfo?.enabled === true;
   const [workflow, setWorkflow] = useState<Workflow>(storedWorkflow);
   const initialWorkflow = useRef(workflow);
+  const workflowChosen = useRef(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [topic, setTopic] = useState("");
   const [showTopicIssue, setShowTopicIssue] = useState(false);
@@ -276,6 +282,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   useEffect(() => {
     // "/?workflow=series" from the command palette: pick it, then tidy the address bar.
     if (!isWorkflow(requestedWorkflow)) return;
+    workflowChosen.current = true;
     setWorkflow(requestedWorkflow);
     router.replace("/", { scroll: false });
   }, [requestedWorkflow, router]);
@@ -465,21 +472,24 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     clipLengthEdited.current = false;
     setClipLength("auto");
     setSettingsLoaded(false);
+    setLibrary(undefined);
     if (session?.user?.id) {
       setIsClipLengthLoading(true);
       void fetch("/api/preferences")
         .then((response) => response.ok ? response.json() : null)
         .then((preferences) => {
           if (cancelled) return;
-          if (!clipLengthEdited.current && isClipLength(preferences?.clipLength)) {
-            setClipLength(preferences.clipLength);
-          }
-          // Caption defaults from Settings; anything picked here meanwhile wins.
-          const captionDefaults = savedCaptionDefaults(preferences);
+          const studio = parseStudioSettings(preferences?.studioSettings);
+          if (preferences) setLibrary(studio);
+          const pinned = studio.presets.find(preset => preset.name === studio.defaultPreset);
+          const length = pinned?.clipLength ?? preferences?.clipLength;
+          if (!clipLengthEdited.current && isClipLength(length)) setClipLength(length);
+          // Explicit choices made while preferences loaded always win.
+          const captionDefaults = pinned ?? savedCaptionDefaults(preferences);
           setFontFamily((current) => current ?? captionDefaults.fontFamily);
           setFontSize((current) => current ?? captionDefaults.fontSize);
           setFontColor((current) => current ?? captionDefaults.fontColor);
-          if (preferences) applyCreateSettings(parseCreateSettings(preferences.createSettings));
+          if (preferences) applyCreateSettings(pinned?.settings ?? parseCreateSettings(preferences.createSettings));
         })
         .catch(() => {})
         .finally(() => { if (!cancelled) setIsClipLengthLoading(false); });
@@ -494,8 +504,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     const unlessChanged = <T,>(setter: React.Dispatch<React.SetStateAction<T>>, untouched: T, value: T | undefined) => {
       if (value !== undefined) setter((current) => (Object.is(current, untouched) ? value : current));
     };
-    unlessChanged(setWorkflow, initialWorkflow.current, saved.workflow);
+    if (!workflowChosen.current) unlessChanged(setWorkflow, initialWorkflow.current, saved.workflow);
     unlessChanged(setCaptionTemplate, "default", saved.captionTemplate);
+    unlessChanged<number | null>(setCaptionPosition, null, saved.captionPosition);
     unlessChanged(setAddSubtitles, true, saved.addSubtitles);
     unlessChanged<OutputFormat>(setOutputFormat, "vertical", saved.outputFormat);
     unlessChanged(setIncludeBroll, false, saved.includeBroll);
@@ -515,6 +526,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     setFontSize(null);
     setFontColor(null);
     setCaptionTemplate("default");
+    setCaptionPosition(null);
     setAddSubtitles(true);
     setOutputFormat("vertical");
     setIncludeBroll(false);
@@ -658,11 +670,33 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   }, [endWorkflowPreview]);
 
   const chooseWorkflow = (next: Workflow) => {
+    workflowChosen.current = true;
     setWorkflow(next);
     setShowTopicIssue(false);
     setError(null);
     setSuggestion((current) => (current?.workflow === next ? null : current));
   };
+
+  function applyCreatorPreset(preset: CreatorPreset) {
+    const { settings } = preset;
+    if (settings.workflow && offeredWorkflows.has(settings.workflow)) chooseWorkflow(settings.workflow);
+    chooseClipLength(preset.clipLength);
+    setWorkflowLengths(settings.lengths ?? {});
+    setFontFamily(preset.fontFamily);
+    setFontSize(preset.fontSize);
+    setFontColor(preset.fontColor);
+    setCaptionPosition(settings.captionPosition ?? null);
+    setCaptionTemplate(settings.captionTemplate ?? "default");
+    setAddSubtitles(settings.addSubtitles ?? true);
+    setOutputFormat(settings.outputFormat ?? "vertical");
+    setIncludeBroll(settings.includeBroll ?? false);
+    setCutLongPauses(settings.cutLongPauses ?? true);
+    setPauseThresholdMs(String(settings.pauseThresholdMs ?? 1200));
+    setRemoveFillerWords(settings.removeFillerWords ?? true);
+    setFilteredWords(settings.filteredWords ?? "");
+    setAdvancedByWorkflow(settings.advanced ?? {});
+    setEditStyle({ ...DEFAULT_EDIT_STYLE, ...settings.editStyle });
+  }
 
   /** The workflow a request reads like, when it differs from what is picked and the user may choose it. */
   const suggestionFor = (text: string): WorkflowIntent | null => {
@@ -836,15 +870,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const fxTemplateOptions: CaptionStyleOption[] = availableTemplates.flatMap((template) =>
     isFxTemplate(template.id) && fxOffered.has(template.id) ? [{ id: template.id, name: template.name, description: template.description }] : []);
   const fxTemplateSelected = fxEnabled && isFxTemplate(shownTemplate);
-  // One list: the classic styles from their own font and colours, then the animated ones drawn live.
   const captionOptions: CaptionStyleOption[] = [
-    ...(legacyTemplates.length ? legacyTemplates : [{ id: "default", name: t("defaultTemplate"), description: t("defaultTemplateDescription"), animation: "" } as CaptionTemplate]).map((template) => ({
-      id: template.id, name: template.name, description: template.description,
-      classic: {
-        font: template.font_family ?? "THEBOLDFONT", size: template.font_size ?? 32,
-        color: template.font_color ?? "#FFFFFF", highlight: template.highlight_color ?? "#FFE000",
-      },
-    })),
+    ...(legacyTemplates.length ? legacyTemplates : [{ id: "default", name: t("defaultTemplate"), description: t("defaultTemplateDescription") }]),
     ...(fxEnabled ? fxTemplateOptions : []),
   ];
   const selectedTemplate = availableTemplates.find((template) => template.id === shownTemplate);
@@ -859,7 +886,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const controlsDisabled = isLoading;
   const hasSource = sourceType === "upload" ? Boolean(file) : Boolean(url.trim());
   const cleanupCount = [cutLongPauses, removeFillerWords, filteredWords.trim().length > 0].filter(Boolean).length;
-  const customized = fontFamily !== null || fontSize !== null || fontColor !== null;
+  const customized = fontFamily !== null || fontSize !== null || fontColor !== null || captionPosition !== null;
   // Series, recap and trailer lengths are per generation; only the clip length is saved.
   const lengthLoading = !usesWorkflowLength && isClipLengthLoading;
   const selectedLength = usesWorkflowLength ? workflowLength : clipLength;
@@ -945,7 +972,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const fxTemplateName = fxTemplateSelected && t.has(`animatedCaptions.templates.${shownTemplate}.name`) ? t(`animatedCaptions.templates.${shownTemplate}.name`) : null;
   const captionSummary = addSubtitles ? fxTemplateName || selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
   const editsActive = fxEnabled && editStyle.intensity !== "off";
-  const customCount = [fontFamily, fontSize, fontColor].filter((value) => value !== null).length;
+  const customCount = [fontFamily, fontSize, fontColor, captionPosition].filter((value) => value !== null).length;
   const captionDescription = fxTemplateSelected && t.has(`animatedCaptions.templates.${shownTemplate}.description`)
     ? t(`animatedCaptions.templates.${shownTemplate}.description`)
     : selectedTemplate?.description ?? "";
@@ -975,10 +1002,10 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const settingsChanged = changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
-  const settingsToSave = JSON.stringify({
-    createSettings: {
+  const createSettings = {
       workflow,
       captionTemplate,
+      ...(captionPosition === null ? {} : { captionPosition }),
       addSubtitles,
       outputFormat,
       includeBroll,
@@ -993,7 +1020,14 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
       // Kept while the feature is off for this account, so it comes back when the flag does.
       ...(Object.keys(editStylePreference(editStyle)).length ? { editStyle: editStylePreference(editStyle) } : {}),
       ...(Number.isInteger(Number(pauseThresholdMs)) && Number(pauseThresholdMs) >= 250 && Number(pauseThresholdMs) <= 3000 ? { pauseThresholdMs: Number(pauseThresholdMs) } : {}),
-    },
+  };
+  const presetSettings = parseCreateSettings(createSettings);
+  const currentPreset = { settings: presetSettings, clipLength, fontFamily, fontSize, fontColor };
+  const activePreset = library?.presets.find(preset =>
+    preset.clipLength === clipLength && preset.fontFamily === fontFamily && preset.fontSize === fontSize
+    && preset.fontColor === fontColor && JSON.stringify(preset.settings) === JSON.stringify(presetSettings));
+  const settingsToSave = JSON.stringify({
+    createSettings,
     // Back to the template's own look is stored as the stock defaults, which read back as "not customized".
     fontFamily: fontFamily ?? STOCK_FONT_DEFAULTS.fontFamily,
     ...(fontSize === null || (fontSize >= 12 && fontSize <= 48) ? { fontSize: fontSize ?? STOCK_FONT_DEFAULTS.fontSize } : {}),
@@ -1127,6 +1161,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         },
         font_options: fontOptions,
         caption_template: fxFields.caption_template,
+        ...(captionPosition !== null && addSubtitles ? { caption_position: captionPosition } : {}),
         processing_mode: "fast",
         output_format: outputFormat,
         clip_length: selectedLength,
@@ -1291,7 +1326,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
   return (
     <AppShell tour={{ busy: hasSource || isLoading || upgradeReason !== null, onWorkflow: previewWorkflow, onEnd: endTour, onSettingsSection: openSettingsSection }}>
-      <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-10 sm:px-8 md:pt-[12vh]">
+      <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-7 sm:px-8 md:pt-[8vh]">
         {billingSummary?.cancel_at && billingSummary.subscription_provider === "stripe" && (
           <SubscriptionCancelBanner
             cancelAt={billingSummary.cancel_at}
@@ -1302,7 +1337,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         {upgradeState?.needsPayment && <PaymentFailedBanner className="mb-8" teamId={billingTeamId} />}
 
         <div className="mx-auto max-w-3xl animate-rise">
-          <h1 className="text-center font-display text-3xl font-bold tracking-tight sm:text-[2.6rem] sm:leading-tight">
+          <h1 className="text-center font-display text-xl font-bold tracking-tight sm:text-2xl">
             {greetingText(t, session.user.name)}
           </h1>
           <p className="mt-2 text-center text-muted-foreground">
@@ -1345,7 +1380,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
             }}
             className={cn(
               "relative rounded-2xl border bg-background shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_40px_-12px_rgb(0_0_0/0.12)] transition-all focus-within:border-foreground/25 focus-within:shadow-[0_1px_2px_rgb(0_0_0/0.04),0_16px_48px_-12px_rgb(0_0_0/0.18)]",
-              workflowsEnabled ? "mt-4" : "mt-8",
+              workflowsEnabled ? "mt-4" : "mt-5",
               isDragging && "border-brand ring-4 ring-brand/15",
             )}
           >
@@ -1531,8 +1566,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
             <div className="flex items-center gap-1 px-3 pb-3 sm:px-4">
               {!file && (
-                <Chip onClick={() => fileInputRef.current?.click()} disabled={controlsDisabled} aria-label={t("uploadFile")} aria-describedby="source-limits">
-                  <Paperclip className="size-3.5" /><span className="hidden sm:inline">{t("upload")}</span>
+                <Chip className="h-9 shrink-0 rounded-lg border-foreground/25 bg-background px-2 text-sm text-foreground shadow-xs sm:px-3" onClick={() => fileInputRef.current?.click()} disabled={controlsDisabled} aria-label={t("uploadFile")} aria-describedby="source-limits">
+                  <Upload className="size-4" />{t("upload")}
                 </Chip>
               )}
 
@@ -1555,6 +1590,10 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
               <ComposerSettings
                 label={t("composerSettings.chip")}
+                moreLabel={t("presets.more")}
+                lessLabel={t("presets.less")}
+                moreCount={changedCount}
+                showAdditional={!!advancedProblem}
                 footer={<button type="button" disabled={controlsDisabled} onClick={resetCreateSettings} className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50">{t("composerSettings.reset")}</button>}
                 sections={[
                   { id: "length", label: lengthText("picker"), icon: <Timer />, value: lengthText(selectedLength), content: (
@@ -1642,6 +1681,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                           </Select>
                           {fontLoadError && <p className="text-xs text-amber-700 dark:text-amber-400">{fontLoadError}</p>}
                         </div>
+                        <CaptionPosition value={captionPosition} onChange={setCaptionPosition} disabled={controlsDisabled} />
                         <CaptionSizeControl value={fontSize} onChange={setFontSize} disabled={controlsDisabled} />
                         <div className="space-y-2">
                           <p className="text-sm">{t("color")}</p>
@@ -1659,7 +1699,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                           </div>
                         </div>
                               {customized && (
-                                <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { setFontFamily(null); setFontSize(null); setFontColor(null); }}>
+                                <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { setFontFamily(null); setFontSize(null); setFontColor(null); setCaptionPosition(null); }}>
                                   {t("resetTemplate")}
                                 </button>
                               )}
@@ -1675,6 +1715,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                           fontFamily={previewFontFamily}
                           fontSize={previewFontSize}
                           color={previewFontColor}
+                          position={captionPosition}
                         />
                       )}
                               <p className="mt-2 text-center text-[11px] text-muted-foreground">{t("livePreview")}</p>
@@ -1710,6 +1751,10 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   </div>
                     </>
                   ) },
+                  { id: "presets", label: t("presets.tab"), icon: <Bookmark />, value: activePreset?.name, content: (
+                    <CreatorPresets initial={library} changed={setLibrary} current={currentPreset} active={activePreset?.name}
+                      disabled={controlsDisabled || isClipLengthLoading || !!advancedProblem} apply={applyCreatorPreset} />
+                  ) },
                   { id: "cleanup", label: t("cleanup"), icon: <Wand2 />, count: cleanupCount, content: (
                     <div className="space-y-4">
                   <div>
@@ -1744,8 +1789,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   </Disclosure>
                     </div>
                   ) },
-                  ...(brollAvailable && !brollInEdits ? [{ id: "broll", label: t("broll"), icon: <Clapperboard />, value: includeBroll ? t("composerSettings.on") : t("composerSettings.off"), content: brollRow }] : []),
-                  ...(workflowsEnabled && advancedSchema.length > 0 ? [{ id: "advanced", label: t("advanced.chip"), icon: <SlidersHorizontal />, count: advancedCount, content: (
+                  ...(brollAvailable && !brollInEdits ? [{ id: "broll", additional: true, label: t("broll"), icon: <Clapperboard />, value: includeBroll ? t("composerSettings.on") : t("composerSettings.off"), content: brollRow }] : []),
+                  ...(workflowsEnabled && advancedSchema.length > 0 ? [{ id: "advanced", additional: true, label: t("advanced.chip"), icon: <SlidersHorizontal />, count: advancedCount, content: (
                     <WorkflowAdvancedSettings
                       schema={advancedSchema}
                       values={advancedValues}
@@ -1755,10 +1800,11 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   ) }] : []),
                 ]}
                 trigger={
-                  <Chip data-tour="composer-settings" disabled={controlsDisabled} active={settingsChanged} className="min-w-0">
+                  <Chip data-tour="composer-settings" disabled={controlsDisabled} active={settingsChanged} className="min-w-0 max-sm:gap-1 max-sm:px-2">
                     <SlidersHorizontal className="size-3.5 shrink-0" />
                     <span className="sr-only">{t("composerSettings.chip")}: </span>
-                    <span className="truncate">{settingsSummary}</span>
+                    <span className="truncate max-sm:sr-only">{activePreset && activePreset.name + " · "}{settingsSummary}</span>
+                    <span aria-hidden className="truncate sm:hidden max-[390px]:hidden">{t("composerSettings.chip")}</span>
                     {changedCount > 0 && <span className="shrink-0 rounded-full bg-foreground px-1.5 text-[10px] text-background">{changedCount}</span>}
                     <ChevronDown className="size-3 shrink-0 opacity-60" />
                   </Chip>
@@ -1796,8 +1842,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   aria-label={liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}
                   title={liveSubmitLabel ?? undefined}
                   disabled={!hasSource || isLoading || lengthLoading || awaitingWorkflows || awaitingEditStyles || topicProblem !== null || instructionsTooLong || advancedProblem !== null}
-                  className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                  className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 lg:w-auto lg:rounded-lg lg:px-4"
                 >
+                  <span className="hidden lg:inline">{liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}</span>
                   {isLoading ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
                 </Button>
               </div>
@@ -2138,7 +2185,7 @@ function Chip({ active, className, children, ...props }: React.ComponentProps<"b
   );
 }
 
-function CaptionPreview({ thumbnail, fontFamily, fontSize, color }: { thumbnail: string | null; fontFamily: string; fontSize: number; color: string }) {
+function CaptionPreview({ thumbnail, fontFamily, fontSize, color, position }: { thumbnail: string | null; fontFamily: string; fontSize: number; color: string; position: number | null }) {
   const t = useTranslations("home");
   return (
     <div className="relative mx-auto aspect-[9/16] w-full overflow-hidden rounded-xl bg-stone-800 shadow-inner">
@@ -2150,9 +2197,9 @@ function CaptionPreview({ thumbnail, fontFamily, fontSize, color }: { thumbnail:
       <div className="absolute inset-x-0 top-0 h-1/3 bg-gradient-to-b from-black/40 to-transparent" />
       <p className="absolute inset-x-2 top-[10%] text-center text-[10px] font-bold leading-tight text-white drop-shadow">{t("previewHook")}</p>
       <p
-        className="absolute inset-x-2 top-[72%] text-center font-bold leading-snug"
+        className="absolute inset-x-2 -translate-y-1/2 text-center font-bold leading-snug"
         style={{
-          color,
+          top: `${(position ?? .76) * 100}%`, color,
           fontFamily: `'${fontFamily}', system-ui, sans-serif`,
           fontSize: `${Math.max(Math.min(fontSize * 0.5, 18), 10)}px`,
           textShadow: "0 2px 6px rgba(0,0,0,0.8), 0 0 2px rgba(0,0,0,0.9)",

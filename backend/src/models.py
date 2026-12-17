@@ -58,6 +58,9 @@ class User(Base):
     create_settings: Mapped[dict] = mapped_column(
         JSONB, nullable=False, server_default=sql_text("'{}'::jsonb")
     )
+    studio_settings: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'{}'::jsonb")
+    )
 
     # Billing fields
     notify_on_completion: Mapped[bool] = mapped_column(
@@ -458,6 +461,7 @@ class GeneratedClip(Base):
         Integer, nullable=True, server_default=sql_text("'0'")
     )
     hook_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    review_status: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
     # Workflow clips: part | topic | recap | trailer, the series part number
     # and the planned ranges and labels (empty for highlights).
     workflow_role: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)

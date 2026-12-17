@@ -895,6 +895,7 @@ class ClipEditingMixin:
         edit_style: Any = KEEP_EDIT_STYLE,
     ) -> None:
         """Store the settings under the task's edit lock; the commit happens before an FX job is queued."""
+        await self.clip_repo.guard_full_regeneration(self.db, task_id)
         await self.task_repo.update_task_settings(
             self.db,
             task_id,
@@ -920,6 +921,8 @@ class ClipEditingMixin:
         *,
         edit_style: Any = KEEP_EDIT_STYLE,
     ) -> Dict[str, Any]:
+        if apply_to_existing:
+            await self.clip_repo.guard_full_regeneration(self.db, task_id)
         await self.task_repo.update_task_settings(
             self.db,
             task_id,
@@ -939,6 +942,7 @@ class ClipEditingMixin:
                 font_color,
                 caption_template,
                 cleanup_settings=cleanup_settings,
+                protect_edits=True,
             )
 
         return await self.get_task_with_clips(task_id) or {}
@@ -961,8 +965,10 @@ class ClipEditingMixin:
         records the cleanup settings in the task's source metadata, both under the task's edit lock, like the
         synchronous route does after its regeneration. Returns the metadata written (the job mirrors it to Redis).
         """
+        await self.clip_repo.guard_full_regeneration(self.db, task_id)
         await self.regenerate_all_clips_for_task(
             task_id, font_family, font_size, font_color, caption_template, cleanup_settings=cleanup_settings,
+            protect_edits=True,
         )
         task = await self.task_repo.get_task_by_id(self.db, task_id) or {}
         stored = await self.task_repo.load_source_metadata(self.db, task_id) if self.db is not None else {}
@@ -999,6 +1005,8 @@ class ClipEditingMixin:
         font_color: Optional[str],
         caption_template: str,
         cleanup_settings: Optional[Dict[str, Any]] = None,
+        *,
+        protect_edits: bool = False,
     ) -> None:
         """Regenerate all clips in a task using existing segment boundaries."""
         task = await self.task_repo.get_task_by_id(self.db, task_id)
@@ -1040,6 +1048,12 @@ class ClipEditingMixin:
         if not clips:
             return
 
+        # Match first-time generation. Keep private spellings out of the job
+        # payload and shared transcript, and read them only once per rebuild.
+        caption_preferences = (
+            await self.task_repo.render_caption_preferences(self.db, task_id)
+            if add_subtitles and task.get("user_id") else {}
+        )
         download_quality, output_short_side = await self._media_limits(task.get("user_id"))
         include_broll = bool(task.get("include_broll"))
         segments = []
@@ -1185,6 +1199,7 @@ class ClipEditingMixin:
                     MAX_RENDERED_CLIP_SECONDS,
                 ),
                 include_broll=include_broll,
+                **({"caption_preferences": caption_preferences} if caption_preferences else {}),
                 **fx_kwargs,
             )
             if time_map:
@@ -1204,6 +1219,8 @@ class ClipEditingMixin:
         if len(clips_info) != len(clips) or set(by_position) != set(range(1, len(clips) + 1)):
             raise ValueError("Could not regenerate the clips. Your existing clips are unchanged.")
 
+        if protect_edits:
+            await self.clip_repo.guard_full_regeneration(self.db, task_id)
         # create_clip upserts on (task_id, clip_order). Keep each row and its scheduled posts.
         clip_ids = []
         for i, segment in enumerate(segments):
@@ -2382,6 +2399,8 @@ class ClipEditingMixin:
             "output_format": output_format,
             "add_subtitles": add_subtitles,
             "clip_length": normalize_clip_length(parsed.get("clip_length")),
+            **({"caption_position": parsed["caption_position"]} if isinstance(parsed.get("caption_position"), (int, float))
+               and .1 <= parsed["caption_position"] <= .9 else {}),
             **normalize_clip_cleanup_settings(
                 parsed.get("cut_long_pauses"),
                 parsed.get("pause_threshold_ms"),
