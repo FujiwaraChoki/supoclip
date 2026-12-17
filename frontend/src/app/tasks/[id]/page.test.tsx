@@ -211,25 +211,31 @@ describe("task page workflows", () => {
     renderPage();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    fireEvent.click(await screen.findByRole("button", { name: "Review clips" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Preview clips" }));
     expect(screen.queryByRole("link", { name: "Open Editor" })).not.toBeInTheDocument();
     const dialog = within(screen.getByRole("dialog"));
     expect(dialog.getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/tasks/task-1/edit?clip=clip-2");
-    fireEvent.click(dialog.getByRole("button", { name: "Keep" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Select" }));
+    await dialog.findByRole("button", { name: "Selected" });
+    fireEvent.click(dialog.getByRole("button", { name: "Next clip" }));
     await dialog.findByRole("heading", { name: "Clip 1" });
-    fireEvent.click(dialog.getByRole("button", { name: "Skip" }));
-    const kept = await screen.findByRole("button", { name: "Kept (1)" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    const kept = await screen.findByRole("button", { name: "Selected (1)" });
+    expect(kept).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(kept);
     expect(kept).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("heading", { name: "Clip 1" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Download all" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Share kept" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share selected" }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     const requests = vi.mocked(fetch).mock.calls;
     expect(requests.find(([url]) => String(url).endsWith("/share/selection"))?.[1]?.body)
       .toBe(JSON.stringify({ clip_ids: ["clip-2"] }));
     expect(requests.some(([url]) => String(url).includes("/prepare"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "All clips" }));
-    expect(screen.getByText("Skipped")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Select Clip 1" })).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Deselect A good moment" }));
+    await screen.findByRole("button", { name: "Select A good moment" });
     Reflect.deleteProperty(navigator, "clipboard");
   });
 
@@ -342,7 +348,7 @@ describe("task page workflows", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Timeline" }));
     expect(screen.getAllByRole("heading", { level: 3 }).map(node => node.textContent))
       .toEqual(["Earlier moment", "Clip 1", "Clip 2"]);
-    fireEvent.click(screen.getByRole("button", { name: "Review clips" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview clips" }));
     expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "Earlier moment" })).toBeVisible();
   });
 

@@ -364,12 +364,9 @@
     "restyle_failed": "Gaya tetap"
   },
   "review": {
-    "start": "Tinjau clip",
-    "resume": "Tinjau sisanya ({count})",
+    "start": "Pratinjau klip",
     "keep": "Pilih",
     "keepNamed": "Pilih {title}",
-    "skip": "Lewati",
-    "skipped": "Dilewati",
     "why": "Alasan momen ini dipilih",
     "details": "Rincian skor",
     "all": "Semua clip",
@@ -379,7 +376,10 @@
     "shareAll": "Salin tautan ke semua clip",
     "revoke": "Nonaktifkan semua tautan berbagi",
     "copied": "Tautan untuk {count, plural, other {# clip pilihan}} disalin",
-    "error": "Pilihanmu gagal disimpan. Coba lagi."
+    "error": "Pilihanmu gagal disimpan. Coba lagi.",
+    "selected": "Terpilih",
+    "removeNamed": "Batalkan pilihan {title}",
+    "remove": "Batal pilih"
   },
   "moment": {
     "title": "Cari momen",

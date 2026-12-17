@@ -82,10 +82,10 @@ describe("ClipTile", () => {
     expect(screen.getByRole("heading", { name: "The bank calls back" })).toBeInTheDocument();
   });
 
-  it("explains topic picks without a score overlay", () => {
+  it("keeps the topic explanation off the thumbnail card", () => {
     render(<TooltipProvider><ClipTile {...tileProps} clip={clip({ workflow_role: "topic", virality_score: 70, workflow_meta: { why: "Explains pricing tiers" } })} /></TooltipProvider>);
     expect(screen.queryByText("70")).not.toBeInTheDocument();
-    expect(screen.getByText("Explains pricing tiers")).toBeVisible();
+    expect(screen.queryByText("Explains pricing tiers")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Clip 2" })).toBeInTheDocument();
   });
 });

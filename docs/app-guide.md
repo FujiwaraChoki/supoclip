@@ -95,19 +95,22 @@ When a task is still running:
 
 ### Review and share
 
-On a completed project, choose **Review clips** to play the first undecided
-clip. **Keep** and **Skip** move to the next clip. Skipping leaves the clip
-in **All clips**. The heart on each thumbnail lets you change your selection.
+On a completed project with several clips, tap the heart on a thumbnail to
+select it. Tap again to deselect it. **Selected** shows just those clips and
+**All clips** brings the rest back. **Preview clips** opens the first visible
+video. The arrows move between clips without changing your selection. Use
+**Select** in the preview to add a clip and **Selected** to remove it.
+
 Scored clips show their virality score out of 100 directly on the results page.
-Select the score to see the available breakdown. Open a preview to see why a
-moment was chosen. Choose **Timeline** to see the clips in the order they appear
+Select the score to see the available breakdown. The score also explains why a
+moment was chosen when notes are available. Choose **Timeline** to see the clips in the order they appear
 in the source, including moments you created later.
 
 - Choose **Edit** on a specific clip or **Resume draft** to continue editing.
   On narrow cards, open the preview to find **Delete**.
-- **Download kept** makes a ZIP of your selection. **Download all** includes
-  the entire project.
-- **Share kept** creates a link to the clips selected at that moment. Changing
+- **Download selected** makes a ZIP of your selection. **Download all** includes
+  the entire project. For highlights, look under **More actions** while you have a selection.
+- **Share selected** creates a link to the clips selected at that moment. Changing
   the hearts later leaves the link's selection intact. The selection leaves out
   scores and explanations of why a clip was chosen. Saving an edit to one
   of those clips updates the video that viewers see.
@@ -145,7 +148,7 @@ You can still recover the full picture and reframe it in Studio.
 ### Restyle captions
 
 In **More actions → Restyle**, select the clips you want to update. The sheet
-starts with eligible kept clips, or the only clip in a single-clip project.
+starts with eligible selected clips, or the only clip in a single-clip project.
 Choose a named style or customize the template, font, color, size and
 placement. Auto keeps captions at the split on layouts with two speakers.
 Check the lettering sample, then apply the changes. Clips without retained
@@ -159,13 +162,15 @@ Use **Saved video** in Studio to check the finished MP4.
 
 **More actions → Rebuild all clips** also changes cleanup and effects across
 the project. It keeps the project’s caption position and uses your current
-saved spellings. This option disappears once you start editing or reviewing
+saved spellings. This option disappears once you edit or select
 clips, share a selection or start rendering a new moment.
 
 ### Clip Studio: `/tasks/[id]/edit`
 
 Choose **Edit** to correct captions, cut spoken words or drag the picture to
-reframe a shot. **Save video** replaces the clip used for playback, downloads
+reframe a shot. Choose **Collapse timeline** for a larger preview. You can
+still scrub through the video. **Expand timeline** restores the tracks.
+**Save video** replaces the clip used for playback, downloads
 and share links. Autosaved drafts stay private. Use **More → Export a copy** to
 make another version, or **Download all** in results to get the saved clips in a
 ZIP. See [Clip studio](./editor.md) for shortcuts, combining clips and restoring
@@ -218,7 +223,7 @@ It includes:
 
 ### Feedback
 
-The app includes feedback submission plumbing via frontend API routes and backend handling. This can be wired to Discord webhooks when configured.
+Open your account menu and choose **Send Feedback**. On a phone, tap your avatar at the top of the screen.
 
 ## Core User Workflows
 
@@ -240,7 +245,7 @@ The frontend sends the request through its authenticated API routes, and the bac
 
 ### 3. Review clips
 
-[Keep or skip clips](#review-and-share), share your selection or
+[Select clips](#review-and-share), share your selection or
 [create a clip from the transcript](#find-a-moment).
 
 ### 4. Edit clips

@@ -109,6 +109,25 @@ test("a single result plays in place and downloads the chosen format once", asyn
   expect(presets).toEqual(["reels"]);
 });
 
+test("a phone selects clips directly and opens feedback from the account menu", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const clips = [{ ...clip, hook_title: "First" }, { ...clip, id: "second", clip_order: 2, hook_title: "Second" }];
+  await page.route("**/api/tasks/one/clips", route => route.fulfill({ json: { clips } }));
+  await page.route("**/api/tasks/one/clips/clip/review", route => route.fulfill({ json: {} }));
+  await page.goto("/tasks/one");
+  await page.getByRole("button", { name: "Select First", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Download selected" })).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Download all" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Selected (1)" }).click();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page.getByRole("button", { name: "Deselect First" }).click();
+  await expect(page.getByRole("article")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Download all" })).toBeVisible();
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("menuitem", { name: "Send Feedback" }).click();
+  await expect(page.getByRole("dialog", { name: "Send Feedback" })).toBeInViewport();
+});
+
 test("a phone keeps the clip actions clear and secondary details available", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.route("**/api/tasks/one/clips", route => route.fulfill({ json: {
@@ -558,7 +577,7 @@ test("results resume the right draft and guard edits from a bulk restyle", async
   await expect(panel.getByRole("checkbox", { name: "Clip 4" })).toBeChecked();
   await panel.getByRole("button", { name: "Select all" }).click();
   await expect(panel.getByRole("button", { name: "Apply to 2 clips" })).toBeEnabled();
-  await panel.getByRole("button", { name: "Kept only" }).click();
+  await panel.getByRole("button", { name: "Selected only" }).click();
   await panel.getByRole("button", { name: "Top", exact: true }).click();
   await expect(panel.getByLabel("Caption preview")).toBeVisible();
   await expect.poll(() => panel.getByLabel("Caption preview").evaluate(canvas => {
@@ -768,15 +787,19 @@ for (const width of [390, 1280]) {
       route.fulfill({ json: { id: "new", status: "completed", progress: 100, clip_id: "chosen" } }));
     page.on("request", request => requests.push(request.url()));
     await page.goto("/tasks/one");
-    await page.getByRole("button", { name: "Review clips" }).click();
+    await page.getByRole("button", { name: "Preview clips" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", "/tasks/one/edit?clip=first");
-    await expect(dialog.getByRole("button", { name: "Keep" })).toBeInViewport();
-    await dialog.getByRole("button", { name: "Keep" }).click();
+    await expect(dialog.getByRole("button", { name: "Select", exact: true })).toBeInViewport();
+    await dialog.getByRole("button", { name: "Select", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "Selected", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByRole("button", { name: "Next clip" }).click();
     await expect(dialog.getByRole("heading", { name: "The follow-up" })).toBeVisible();
-    await dialog.getByRole("button", { name: "Skip" }).click();
-    await expect(page.getByRole("button", { name: "Kept (1)" })).toHaveAttribute("aria-pressed", "true");
-    expect(decisions).toEqual(["kept", "skipped"]);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Deselect A clear idea" })).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Selected (1)" }).click();
+    await expect(page.getByRole("article")).toHaveCount(1);
+    expect(decisions).toEqual(["kept"]);
     await page.getByRole("button", { name: "Find a moment" }).click();
     // Select forwards by clicking and backwards with one mouse gesture.
     await dialog.locator('[data-word="1"]').click();
@@ -912,6 +935,10 @@ test("creator controls are reachable on small screens in every language", async 
     await expect(tile.getByRole("button", { name: task.deleteClip, exact: true })).toHaveCount(0);
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), locale + " review").toBe(true);
     await page.getByRole("button", { name: task.review.start, exact: true }).click();
+    const selected = dialog.getByRole("button", { name: task.review.selected, exact: true });
+    await expect(selected).toBeInViewport();
+    await expect(selected).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByRole("button", { name: task.next, exact: true }).click();
     await expect(dialog.getByRole("button", { name: task.review.keep, exact: true })).toBeInViewport();
     await expect(dialog.getByRole("button", { name: task.delete, exact: true })).toBeVisible();
     await page.keyboard.press("Escape");

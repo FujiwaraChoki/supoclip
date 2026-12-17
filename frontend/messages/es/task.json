@@ -364,22 +364,22 @@
     "restyle_failed": "Estilo sin cambios"
   },
   "review": {
-    "start": "Revisar clips",
-    "resume": "Revisar pendientes ({count})",
-    "keep": "Elegir",
-    "keepNamed": "Elegir {title}",
-    "skip": "Omitir",
-    "skipped": "Omitido",
+    "start": "Ver clips",
+    "keep": "Seleccionar",
+    "keepNamed": "Seleccionar {title}",
     "why": "Por qué se eligió este momento",
     "details": "Desglose de la puntuación",
     "all": "Todos",
-    "kept": "Elegidos ({count})",
-    "share": "Compartir elegidos",
-    "download": "Descargar elegidos",
+    "kept": "Selección ({count})",
+    "share": "Compartir selección",
+    "download": "Descargar selección",
     "shareAll": "Copiar enlace a todos los clips",
     "revoke": "Desactivar todos los enlaces compartidos",
     "copied": "Enlace copiado para {count, plural, one {# clip elegido} other {# clips elegidos}}",
-    "error": "No se pudo guardar tu elección. Inténtalo de nuevo."
+    "error": "No se pudo guardar tu elección. Inténtalo de nuevo.",
+    "selected": "Seleccionado",
+    "removeNamed": "Desmarcar {title}",
+    "remove": "Desmarcar"
   },
   "moment": {
     "title": "Buscar un momento",
@@ -421,7 +421,7 @@
   },
   "batch": {
     "selection": "Clips que se actualizarán",
-    "kept": "Solo elegidos",
+    "kept": "Solo seleccionados",
     "all": "Seleccionar todos",
     "clear": "Quitar selección",
     "custom": "Personalizar",

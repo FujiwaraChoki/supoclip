@@ -364,22 +364,22 @@
     "restyle_failed": "Estilo mantido"
   },
   "review": {
-    "start": "Revisar clipes",
-    "resume": "Revisar restantes ({count})",
-    "keep": "Manter",
-    "keepNamed": "Manter {title}",
-    "skip": "Pular",
-    "skipped": "Pulado",
+    "start": "Ver clipes",
+    "keep": "Selecionar",
+    "keepNamed": "Selecionar {title}",
     "why": "Por que este momento?",
     "details": "Detalhes da pontuação",
     "all": "Todos",
-    "kept": "Mantidos ({count})",
-    "share": "Compartilhar mantidos",
-    "download": "Baixar mantidos",
+    "kept": "Seleção ({count})",
+    "share": "Compartilhar seleção",
+    "download": "Baixar seleção",
     "shareAll": "Copiar link de todos os clipes",
     "revoke": "Desativar todos os links compartilhados",
     "copied": "Link copiado para {count, plural, one {# clipe mantido} other {# clipes mantidos}}",
-    "error": "Não foi possível salvar sua escolha. Tente de novo."
+    "error": "Não foi possível salvar sua escolha. Tente de novo.",
+    "selected": "Selecionado",
+    "removeNamed": "Desmarcar {title}",
+    "remove": "Desmarcar"
   },
   "moment": {
     "title": "Buscar um momento",
@@ -421,7 +421,7 @@
   },
   "batch": {
     "selection": "Clipes para atualizar",
-    "kept": "Só os mantidos",
+    "kept": "Só selecionados",
     "all": "Selecionar todos",
     "clear": "Limpar seleção",
     "custom": "Personalizar",

@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Check, LockKeyhole } from "lucide-react";
+import { LockKeyhole } from "lucide-react";
 import { toast } from "sonner";
 import { CaptionPosition, CaptionSample, type SampleTemplate } from "@/components/caption-sample";
+import { CaptionStyleTiles } from "@/components/caption-style-tiles";
 import { CaptionSizeControl } from "@/components/caption-size-control";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { Button } from "@/components/ui/button";
@@ -121,8 +122,7 @@ export function RestyleSheet({ task, clips, close, refresh, fxEnabled = false }:
                     onChange={e => setSelection(e.target.checked ? [...selection, c.id] : selection.filter(id => id !== c.id))} />
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{c.start_time}</span>
                   <span className="min-w-0 flex-1 truncate">{title}</span>
-                  {locked ? <LockKeyhole className="size-3.5" aria-label={t("batch.locked")} /> :
-                    c.review_status === "kept" ? <Check className="size-4 text-emerald-600" /> : null}
+                  {locked && <LockKeyhole className="size-3.5" aria-label={t("batch.locked")} />}
                 </label>;
               })}
             </div>
@@ -143,27 +143,22 @@ export function RestyleSheet({ task, clips, close, refresh, fxEnabled = false }:
             </div>
           )}
           {!style && <>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="min-w-0 space-y-1">
-                <label className="text-sm text-muted-foreground">{t("font")}</label>
-                <Select value={family ?? FONT_TEMPLATE_DEFAULT_VALUE} onValueChange={v => setFamily(v === FONT_TEMPLATE_DEFAULT_VALUE ? null : v)}>
-                  <SelectTrigger aria-label={t("font")} className="w-full"><SelectValue placeholder={t("templateDefault")} /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={FONT_TEMPLATE_DEFAULT_VALUE}>{t("templateDefault")}</SelectItem>
-                    {fonts.map(font => <FontSelectOption key={font.name} font={font} />)}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="min-w-0 space-y-1">
-                <label className="text-sm text-muted-foreground">{t("captionTemplate")}</label>
-                <Select value={template} onValueChange={setTemplate}>
-                  <SelectTrigger aria-label={t("captionTemplate")} className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {templates.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
-                    {!templates.length && <SelectItem value="default">{t("defaultTemplate")}</SelectItem>}
-                  </SelectContent>
-                </Select>
-              </div>
+            <fieldset className="min-w-0 space-y-3">
+              <legend className="text-sm font-medium">{t("captionTemplate")}</legend>
+              <CaptionStyleTiles
+                options={templates.length ? templates : [{ id: template, name: template === "default" ? t("defaultTemplate") : template }]}
+                value={template} onChange={setTemplate} disabled={busy} className="sm:grid-cols-3"
+              />
+            </fieldset>
+            <div className="min-w-0 space-y-1">
+              <label className="text-sm text-muted-foreground">{t("font")}</label>
+              <Select value={family ?? FONT_TEMPLATE_DEFAULT_VALUE} onValueChange={v => setFamily(v === FONT_TEMPLATE_DEFAULT_VALUE ? null : v)}>
+                <SelectTrigger aria-label={t("font")} className="w-full"><SelectValue placeholder={t("templateDefault")} /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={FONT_TEMPLATE_DEFAULT_VALUE}>{t("templateDefault")}</SelectItem>
+                  {fonts.map(font => <FontSelectOption key={font.name} font={font} />)}
+                </SelectContent>
+              </Select>
             </div>
             <CaptionSizeControl value={size} onChange={setSize} disabled={busy} />
             <CaptionPosition value={position} onChange={setPosition} disabled={busy} />

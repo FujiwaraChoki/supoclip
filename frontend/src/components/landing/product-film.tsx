@@ -399,7 +399,7 @@ function FocusDialog() {
         <div className="flex min-h-0 flex-col">
           <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 pr-12 text-sm font-medium">
             <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-primary-foreground"><Heart className="size-4" />{t("review.keep")}</span>
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3"><SkipForward className="size-4" />{t("review.skip")}</span>
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3"><SkipForward className="size-4" />{t("next")}</span>
             <span className="inline-flex h-8 items-center gap-1.5 px-3"><Scissors className="size-4" />{t("edit")}</span>
           </div>
           <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">

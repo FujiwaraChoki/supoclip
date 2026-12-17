@@ -58,6 +58,7 @@ import {
   PauseCircle,
   RotateCcw,
   Settings2,
+  Download,
   Share2,
   Trash2,
   X,
@@ -327,8 +328,6 @@ const TaskClipTile = memo(function TaskClipTile({
           best={best}
           partTotal={partTotal}
           onOpen={handleOpen}
-      onKeep={onKeep ? () => onKeep(clip) : undefined}
-      reviewing={reviewing}
           onDownload={handleDownload}
           editable={false}
         />
@@ -351,6 +350,8 @@ const TaskClipTile = memo(function TaskClipTile({
       partTotal={partTotal}
       onOpen={handleOpen}
       onDownload={handleDownload}
+      onKeep={onKeep ? () => onKeep(clip) : undefined}
+      reviewing={reviewing}
       onDelete={handleDelete}
       editable={editable}
     />
@@ -1080,6 +1081,8 @@ function TaskResults({ params }: { params: { id: string } }) {
   const single = hasClips && clips.length === 1 && !heroClip && !isSeries && !lockedPreview;
   const isActive = task?.status === "processing" || task?.status === "queued";
   const canReview = hasClips && !readOnly && clips.length > 1 && !lockedPreview && !clipJobActive;
+  const compactHeader = single || (hasClips && sortable && !lockedPreview);
+  const hasSelection = canReview && review.kept.length > 0;
   const focusedClip = review.clip;
   const partTotal = isSeries ? seriesPartTotal(plan, clips) : undefined;
   const seriesIncomplete = isSeries && unfinishedSeries(task?.status, plan, clips) !== null;
@@ -1121,7 +1124,7 @@ function TaskResults({ params }: { params: { id: string } }) {
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
       <span className="hidden sm:inline">{t("downloadFormat")}</span>
       <Select value={exportPreset} onValueChange={setExportPreset}>
-        <SelectTrigger size="sm" aria-label={t("downloadFormat")} className="h-8 min-w-[112px] bg-background"><SelectValue /></SelectTrigger>
+        <SelectTrigger size="sm" aria-label={t("downloadFormat")} className="h-8 min-w-0 bg-background sm:min-w-[112px]"><SelectValue /></SelectTrigger>
         <SelectContent align="end">
           <SelectItem value="original">{t("original")}</SelectItem>
           {EXPORT_PRESETS.map((preset) => <SelectItem key={preset.id} value={preset.id}>{preset.label}</SelectItem>)}
@@ -1172,17 +1175,17 @@ function TaskResults({ params }: { params: { id: string } }) {
 
   return (
     <main onCanPlayCapture={(event) => measureFirstClip(event.target)} className={cn("mx-auto w-full px-4 sm:px-8", single ? "max-w-5xl py-4 md:py-7" : "max-w-7xl py-6 md:py-8")}>
-      {!single && (
+      {!compactHeader && (
         <Link href="/list" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="size-3.5" />{t("back")}
         </Link>
       )}
 
       {task && (
-        <header className={cn("flex flex-wrap items-start justify-between", single ? "gap-x-2 border-b pb-3 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center md:pb-5" : "mt-3 gap-x-6 gap-y-4")}>
-          <div className={single ? "min-w-0 flex-[1_1_18rem] max-sm:contents" : "min-w-0 flex-[1_1_32rem]"}>
-            <div className={cn(single ? "flex min-w-0 items-center gap-2" : "contents", single && isEditing && "max-sm:col-span-2")}>
-              {single && (
+        <header className={cn("flex flex-wrap items-start justify-between", compactHeader ? "gap-x-2 border-b pb-3 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center md:pb-5" : "mt-3 gap-x-6 gap-y-4")}>
+          <div className={compactHeader ? "min-w-0 flex-[1_1_18rem] max-sm:contents" : "min-w-0 flex-[1_1_32rem]"}>
+            <div className={cn(compactHeader ? "flex min-w-0 items-center gap-2" : "contents", compactHeader && isEditing && "max-sm:col-span-2")}>
+              {compactHeader && (
                 <Link href="/list" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
                   <ArrowLeft className="size-4" /><span className="max-sm:sr-only">{t("back")}</span><span aria-hidden className="ml-1 text-muted-foreground/50 max-sm:hidden">/</span>
                 </Link>
@@ -1203,13 +1206,13 @@ function TaskResults({ params }: { params: { id: string } }) {
               ) : (
                 <div className="group flex min-w-0 items-start gap-2">
                   <div className="min-w-0">
-                    <h1 title={task.source_title} className={cn("min-w-0", single ? "truncate text-sm font-semibold" : "break-words font-display text-xl font-bold tracking-tight md:text-2xl", isActive && "title-sheen")}>{task.source_title}</h1>
+                    <h1 title={task.source_title} className={cn("min-w-0", compactHeader ? "truncate text-sm font-semibold" : "break-words font-display text-xl font-bold tracking-tight md:text-2xl", isActive && "title-sheen")}>{task.source_title}</h1>
                     {plan?.title && workflow !== "topic" && workflow !== "highlights" && (
                       <p className="mt-0.5 text-sm text-muted-foreground">{plan.title}</p>
                     )}
                   </div>
                   {!readOnly && (
-                    <Button size="icon-sm" variant="ghost" aria-label={t("editTitle")} className={cn("shrink-0 text-muted-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100", single ? "-my-1.5" : "mt-0.5")}
+                    <Button size="icon-sm" variant="ghost" aria-label={t("editTitle")} className={cn("shrink-0 text-muted-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100", compactHeader ? "-my-1.5" : "mt-0.5")}
                       onClick={() => { setIsEditing(true); setEditedTitle(task.source_title); }}>
                       <Edit2 className="size-4" />
                     </Button>
@@ -1217,7 +1220,7 @@ function TaskResults({ params }: { params: { id: string } }) {
                 </div>
               )}
             </div>
-            <div className={cn("mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-muted-foreground", single ? "text-xs max-sm:col-span-2 max-sm:row-start-2 max-sm:mt-1" : "text-sm")}>
+            <div className={cn("mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-muted-foreground", compactHeader ? "text-xs max-sm:col-span-2 max-sm:row-start-2 max-sm:mt-1" : "text-sm")}>
               {!isActive && <StatusBadge status={task.status} />}
               {workflowBadge && (
                 <span className="max-w-full truncate rounded-full border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground">{workflowBadge}</span>
@@ -1231,7 +1234,7 @@ function TaskResults({ params }: { params: { id: string } }) {
               )}
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className="flex cursor-default items-center gap-1.5"><Clock className="size-3.5" />{timeAgoLabel(task.created_at, locale)}</span>
+                  <span className={cn(!single && compactHeader && "max-sm:hidden", "flex cursor-default items-center gap-1.5")}><Clock className="size-3.5" />{timeAgoLabel(task.created_at, locale)}</span>
                 </TooltipTrigger>
                 <TooltipContent>
                   {new Date(task.created_at).toLocaleString(intlLocale(locale), { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })}
@@ -1275,10 +1278,10 @@ function TaskResults({ params }: { params: { id: string } }) {
           </div>
 
           {!readOnly && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className={cn("flex flex-wrap items-center gap-2", compactHeader && "max-sm:gap-0.5")}>
             {task.status === "completed" && !lockedPreview && (
               <Button size="sm" variant="outline" disabled={clipJobActive} onClick={() => setMomentSeed({})} title={t("moment.title")}>
-                <Search /><span className={single ? "max-sm:sr-only" : undefined}>{t("moment.title")}</span>
+                <Search /><span className={compactHeader ? "max-sm:sr-only" : undefined}>{t("moment.title")}</span>
               </Button>
             )}
             {isActive && (
@@ -1299,20 +1302,13 @@ function TaskResults({ params }: { params: { id: string } }) {
             )}
             {hasClips && !lockedPreview && (
               <>
-                {!review.kept.length && <Button size="sm" variant="outline" onClick={() => void handleCopyShareLink()} disabled={shareState === "copying" || isRevokingShare} aria-live="polite">
+                {!hasSelection && <Button size="sm" variant="outline" onClick={() => void handleCopyShareLink()} disabled={shareState === "copying" || isRevokingShare} aria-live="polite">
                   {shareState === "copied" ? <Check className="size-4" /> : <Share2 className="size-4" />}
                   <span className="max-sm:sr-only">{shareState === "copying" ? t("creatingLink") : shareState === "copied" ? t("linkCopied") : t("copyShare")}</span>
                 </Button>}
                 {canReview && (
-                  <Button size="sm" onClick={review.start} variant={pendingClip ? "outline" : "default"}>
-                    <ListVideo />{review.left && review.left < clips.length ? t("review.resume", { count: review.left }) : t("review.start")}
-                  </Button>
-                )}
-                {canReview && pendingClip?.editor_status === "draft" && !failedSave && (
-                  <Button size="sm" asChild>
-                    <Link href={`/tasks/${task.id}/edit?clip=${pendingClip.id}`}>
-                      <Clapperboard className="size-4" />{t("editorState.resume")}
-                    </Link>
+                  <Button size="sm" title={t("review.start")} onClick={review.start} variant={pendingClip ? "outline" : "default"}>
+                    <ListVideo /><span className="max-sm:sr-only">{t("review.start")}</span>
                   </Button>
                 )}
               </>
@@ -1334,7 +1330,12 @@ function TaskResults({ params }: { params: { id: string } }) {
                         <Clapperboard />{t("rebuildClips")}
                       </DropdownMenuItem>
                     )}
-                    {review.kept.length > 0 && (
+                    {hasSelection && !isSeries && (
+                      <DropdownMenuItem disabled={isDownloadingAll} onSelect={() => void handleDownloadAll()}>
+                        <Download />{t("downloadAll")}
+                      </DropdownMenuItem>
+                    )}
+                    {hasSelection && (
                       <DropdownMenuItem disabled={shareState === "copying" || isRevokingShare} onSelect={() => void handleCopyShareLink()}>
                         <Share2 />{t("review.shareAll")}
                       </DropdownMenuItem>
@@ -1362,7 +1363,7 @@ function TaskResults({ params }: { params: { id: string } }) {
         </header>
       )}
 
-      <div className={single ? "mt-5 md:mt-9" : "mt-8"}>
+      <div className={single ? "mt-5 md:mt-9" : compactHeader ? "mt-3 md:mt-5" : "mt-8"}>
         {alreadyProcessing && task && (task.status === "queued" || task.status === "processing") && (
           <p role="status" className="mb-4 text-sm text-muted-foreground">{t("alreadyProcessing")}</p>
         )}
@@ -1376,9 +1377,16 @@ function TaskResults({ params }: { params: { id: string } }) {
             )}
           </div>
         ) : pendingClip && !readOnly && (
-          <p role="status" className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
-            {savingVideo ? t("editorState.inProgress") : t("editorState.draftHint")}
-          </p>
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+            <span>{savingVideo ? t("editorState.inProgress") : t("editorState.draftHint")}</span>
+            {canReview && pendingClip?.editor_status === "draft" && (
+              <Button size="sm" asChild>
+                <Link href={`/tasks/${task.id}/edit?clip=${pendingClip.id}`}>
+                  <Clapperboard className="size-4" />{t("editorState.resume")}
+                </Link>
+              </Button>
+            )}
+          </div>
         )}
         {!readOnly && clips.some(clip => clip.editor_status === "restyle_failed") && (
           <p role="status" className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm">{t("batch.failed")}</p>
@@ -1519,7 +1527,7 @@ function TaskResults({ params }: { params: { id: string } }) {
               />
             ) : (
               <>
-                <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 md:mb-5">
                   {sortable ? (
                     <div className="inline-flex rounded-lg border bg-background p-0.5" role="tablist" aria-label={t("sortLabel")}>
                       {(["score", "timeline"] as const).map((value) => (
@@ -1531,14 +1539,14 @@ function TaskResults({ params }: { params: { id: string } }) {
                     </div>
                   ) : <span />}
                   <div className="flex items-center gap-2">
-                    {!review.keptOnly && <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />}
+                    {!hasSelection && <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />}
                     {formatSelect}
                   </div>
                 </div>
                 {lockedPreview && preview && (
                   <PreviewBanner preview={preview} onUnlock={askToUnlock} unlocking={previewUnlock.unlocking} />
                 )}
-                <div data-tour="task-clips" className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                <div data-tour="task-clips" className="grid grid-cols-2 gap-x-3 gap-y-6 sm:gap-x-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                   {review.visible.map((clip, index) => lockedPreview && index === 0 ? <div key={clip.id} data-tour="preview-clip">{renderTile(clip, index)}</div> : renderTile(clip, index))}
                   {lockedPreview && (preview?.locked ?? []).map((moment, index) => (
                     <LockedMomentTile
@@ -1564,7 +1572,7 @@ function TaskResults({ params }: { params: { id: string } }) {
           taskId={task?.id ?? String(params.id)}
           index={review.index}
           total={review.visible.length}
-          onReview={canReview ? review.advance : undefined}
+          onReview={canReview ? () => review.toggle(focusedClip) : undefined}
           reviewing={review.saving}
           busy={pendingAction === focusedClip.id || focusedRendering}
           editable={task?.status === "completed" && !readOnly && !focusedRendering && !lockedPreview}
