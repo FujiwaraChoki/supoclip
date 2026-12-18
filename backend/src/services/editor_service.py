@@ -1049,6 +1049,7 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                     keep_ranges=local_ranges,
                     hook_title=None,
                     extend_to_sentence=False,
+                    normalize_copied_audio=True,
                 )
             if not rendered:
                 raise ValueError("Could not prepare the original video")

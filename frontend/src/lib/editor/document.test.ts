@@ -5,6 +5,7 @@ import {
   beyondFootage,
   captionAt,
   captionGroups,
+  captionPhraseAt,
   editDuration,
   frameRect,
   framingRoom,
@@ -234,4 +235,20 @@ describe("cut boundaries and the clip's own footage", () => {
     expect(trimSegment(doc, "s", "end", 33, 30).segments[0]).toEqual({ id: "s", start: 4, end: 30 });
     expect(trimSegment(doc, "s", "start", -2, 30).segments[0]).toEqual({ id: "s", start: 0, end: 20 });
   });
+});
+
+it("clears the preview through a pause while preserving the editable caption and its placement", () => {
+  const doc = {
+    ...draft,
+    segments: [{ id: "s", start: 0, end: 12 }],
+    words: draft.words.map((w, i) => i ? { ...w, start: w.start + 8, end: w.end + 8 } : w),
+  };
+  const first = captionAt(doc, 0.1)!;
+  const last = captionAt(doc, 9)!;
+  expect(captionAt(doc, 0.5)).toBeUndefined();
+  expect(captionAt(doc, 8.99)).toBeUndefined();
+  expect(captionKey(doc, first)).toBe(captionKey(doc, last));
+  expect(captionPhraseAt(first, 0.1)).toEqual(doc.words.slice(0, 1));
+  expect(captionPhraseAt(last, 9)).toEqual(doc.words.slice(1));
+  expect(captionPhraseAt(draft.words, 1.1)).toBe(draft.words);
 });

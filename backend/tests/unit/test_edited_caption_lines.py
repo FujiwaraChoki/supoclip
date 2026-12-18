@@ -72,14 +72,17 @@ def test_edited_words_that_follow_speech_end_their_line_at_the_pause(tmp_path):
     assert lines["LEFT SIDE, LEFT SIDE."][1] <= lines["GOT IT."][0] + 1e-6
 
 
-def test_placed_lines_keep_their_fixed_groups(tmp_path):
+def test_placed_lines_keep_their_boundaries_but_clear_during_pauses(tmp_path):
     """The studio keys a line's placement by its group of ``wordsPerLine`` words: those are not regrouped."""
     out = tmp_path / "studio.ass"
     placements = [{"font_px": 60, "x": 540, "y": 1300}, None, None]
     assert build_assemblyai_ass_subtitles(
         tmp_path / "clip.mp4", 0, 25, 1080, 1920, out, caption_words=SPARSE, follow_speech=True,
         caption_placements=placements)
-    assert set(_lines(out)) == {"OPEN THE GATE. LEFT", "SIDE, LEFT SIDE. GOT", "IT."}
+    lines = _lines(out)
+    assert set(lines) == {"OPEN THE GATE.", "LEFT", "SIDE, LEFT SIDE. GOT", "IT."}
+    assert lines["OPEN THE GATE."][1] < 2.0
+    assert lines["LEFT"][0] > 21.0
 
 
 def test_a_caption_edit_on_the_task_page_follows_speech(tmp_path, monkeypatch):

@@ -445,3 +445,62 @@ def test_export_changes_one_caption_and_leaves_the_next_caption_unchanged(tmp_pa
     assert (after[1] + after[3] - before[1] - before[3]) / 2 == pytest.approx(-72, abs=4)
     assert (after[2] - after[0]) / (before[2] - before[0]) == pytest.approx(1.5, abs=.15)
     assert bounds(pixels("changed", 1.5)) == bounds(pixels("original", 1.5))
+
+
+def test_studio_pauses_split_display_without_reassigning_caption_positions(tmp_path):
+    doc = document(
+        segments=[{"id": "s", "start": 0, "end": 12}],
+        words=[
+            {"id": "a", "start": 0, "end": 0.5, "text": "ready"},
+            {"id": "b", "start": 9, "end": 9.5, "text": "steady"},
+            {"id": "c", "start": 10, "end": 11, "text": "go"},
+        ],
+        captions={"wordsPerLine": 2, "karaoke": False},
+        captionTransforms={
+            '["s","a"]': {"x": -0.1, "y": 0, "scale": 1},
+            '["s","c"]': {"x": 0.1, "y": 0, "scale": 1},
+        },
+    )
+    path = tmp_path / "captions.ass"
+    write_ass(path, doc, 1080, 1920)
+    a, b, c = [line for line in path.read_text().splitlines() if line.startswith("Dialogue:")]
+    assert "0:00:00.00,0:00:00.50" in a and "steady" not in a.lower()
+    assert "0:00:09.00,0:00:09.50" in b and "ready" not in b.lower()
+    assert r"\pos(432," in a and r"\pos(432," in b
+    assert r"\pos(648," in c
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="media tools required")
+def test_studio_edge_repair_preserves_normalized_volume(tmp_path, monkeypatch):
+    import numpy as np
+
+    from src.media import edge_shots
+    from src.video_utils import create_optimized_clip
+
+    source = tmp_path / "tone.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=320x180:d=5",
+        "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=5",
+        "-filter:a", "volume=7", "-c:v", "libx264", "-c:a", "aac", str(source),
+    ], check=True)
+    levels = []
+    for repair in (False, True):
+        monkeypatch.setattr(edge_shots, "has_stray_edge_shots_in_ranges", lambda *_: repair)
+        monkeypatch.setattr(edge_shots, "hold_stray_edge_shots", lambda *_: None)
+        target = tmp_path / f"clean-{repair}.mp4"
+        assert create_optimized_clip(
+            source, 0, 5, target, output_format="original", add_subtitles=False,
+            extend_to_sentence=False, normalize_copied_audio=True,
+        )
+        samples = np.frombuffer(subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(target), "-vn", "-f", "f32le", "-",
+        ]), dtype="<f4")
+        # AAC decoding pads to whole frames. Studio uses the mux duration as its trim limit.
+        duration = float(subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(target),
+        ]))
+        assert 4.97 <= duration <= 5.03
+        assert len(samples) >= 4.9 * 48000
+        assert np.max(np.abs(samples)) < 0.8
+        levels.append(20 * np.log10(np.sqrt(np.mean(samples ** 2))))
+    assert abs(levels[0] - levels[1]) < 0.5

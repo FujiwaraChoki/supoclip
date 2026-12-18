@@ -1096,6 +1096,12 @@ def build_assemblyai_ass_subtitles(
 
     word_widths = [display_width(index, word) for index, word in enumerate(relevant_words)]
     chunk_spans: List[Tuple[int, int, float]] = []
+    if caption_placements and not natural_lines:
+        # Studio saves one placement per fixed group. Split its display at long gaps
+        # but keep each original boundary so later groups never inherit the wrong position.
+        passage_breaks = sorted(set(_pause_breaks(relevant_words)).union(
+            range(chunk_size, len(relevant_words), chunk_size)
+        ))
     line_bounds = list(_chunk_bounds(len(relevant_words), chunk_size, passage_breaks, natural_lines))
     if natural_lines:
         line_bounds = _merge_flash_lines(line_bounds, relevant_words, chunk_size, hard_breaks)

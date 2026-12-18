@@ -541,6 +541,19 @@ export function captionKey(doc: EditDocument, group: CaptionWord[]): string {
 export function captionTransform(doc: EditDocument, group: CaptionWord[]): CaptionTransform {
   return doc.captionTransforms?.[captionKey(doc, group)] ?? textTransform(doc, "captions");
 }
+/** The part of a fixed Studio group visible between pauses. Keep the original
+ * group for editing and placement. Match CAPTION_LINE_MAX_PAUSE_SECONDS in the renderer. */
+export function captionPhraseAt(group: CaptionWord[], time: number) {
+  let first = 0;
+  for (let i = 1; i < group.length; i++) {
+    if (group[i].start - group[i - 1].end <= 1) continue;
+    if (time < group[i - 1].end) return group.slice(first, i);
+    if (time < group[i].start) return undefined;
+    first = i;
+  }
+  return first ? group.slice(first) : group;
+}
+
 /** Find the active caption group at `time` (`start <= time < end`), preserving first-match semantics on overlaps. */
 export function captionGroupAt(words: CaptionWord[], count: number, time: number): CaptionWord[] | undefined {
   const { groups, nonOverlapping } = captionGroupsIndexed(words, count);
@@ -559,11 +572,11 @@ export function captionGroupAt(words: CaptionWord[], count: number, time: number
     }
     if (idx >= 0) {
       const g = groups[idx];
-      if (time < g[g.length - 1].end) return g;
+      if (time < g[g.length - 1].end && captionPhraseAt(g, time)) return g;
     }
     return undefined;
   }
-  return groups.find((group) => time >= group[0].start && time < group[group.length - 1].end);
+  return groups.find((group) => time >= group[0].start && time < group[group.length - 1].end && captionPhraseAt(group, time));
 }
 export function captionAt(doc: EditDocument, time: number) {
   return captionGroupAt(mappedWords(doc), doc.captions.wordsPerLine, time);
