@@ -28,6 +28,7 @@ from .language import (
     is_no_space,
     leans_on_a_list_or_reply,
     opens_with_back_reference,
+    title_script_mismatch,
     unresolved_reference,
 )
 from .series import PART_JUNCTION_FADE, _is_backchannel, clean_skip, trim_backchannel_tail
@@ -956,6 +957,8 @@ async def _rerank(pi: PlanInput, canonical: str, candidates: list[_Candidate]) -
                 continue
             candidate = candidates[item.candidate_id]
             title = ai.sanitize_hook_title(item.title or "") or ""
+            if title_script_mismatch(title, segments[item.candidate_id].text):
+                title = ""
             # The extractor's title is often sharper; it stays when it still says what plays.
             if title and (candidate.retitle or not _title_is_grounded(pi.index, candidate)):
                 # Written for the clip as it plays: the final cut, not the model's first span.
@@ -1183,13 +1186,15 @@ def _segment(pi: PlanInput, candidate: _Candidate, canonical: str, budget: Budge
     if reserve:
         meta["reserve"] = True
     ranges = index.ranges_for(candidate.first, candidate.last, candidate.skips)
+    text = index.text(candidate.first, candidate.last, candidate.skips)
+    title = ai.hook_title_for_speech(candidate.hook_title, text)
     return planned_segment(
         ranges=ranges,
         junction_fades=[PART_JUNCTION_FADE] * (len(ranges) - 1),
         max_seconds=budget.render_cap,
         required=False,
-        text=index.text(candidate.first, candidate.last, candidate.skips),
-        hook_title=compose_title(candidate.hook_title),
+        text=text,
+        hook_title=compose_title(title or ""),
         reasoning=candidate.why,
         workflow_role="topic",
         meta=meta,

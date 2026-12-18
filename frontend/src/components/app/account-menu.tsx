@@ -315,7 +315,7 @@ function Meter({ label, used, limit }: { label: string; used: number; limit: num
   const format = useFormatter();
   return (
     <div className="grid gap-1.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
         <span className="text-muted-foreground">{label}</span>
         <span className="tabular-nums">{limit !== null
           ? t("usage.minutesOf", { used: format.number(used), limit: format.number(limit) })

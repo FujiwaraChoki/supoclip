@@ -99,7 +99,9 @@ from ..clip_source_map import (
 )
 from ..ai import (
     get_most_relevant_parts_by_transcript,
+    hook_title_for_speech,
     max_final_clips_for_duration,
+    sanitize_hook_title,
     short_source_speech_bounds,
 )
 from ..clip_openings import OPENING_HOOK_PENALTY, opening_text_issue, review_opening
@@ -108,6 +110,7 @@ from ..transcription_profile import transcription_profile
 from ..config import get_config
 from ..workflows.contracts import PlanCache, PlanContext, WorkflowResult, WorkflowSpec
 from ..workflows.durations import workflow_budget
+from ..workflows.language import title_script_mismatch
 from ..media.fallback_window import SCAN_SECONDS as FALLBACK_SCAN_SECONDS
 from ..media.source_limits import (
     exceeds_output_limits,
@@ -143,7 +146,7 @@ from ..media.render_ranges import (
     resolve_render_ranges,
     segment_bounds,
 )
-from ..media.timeline import get_words_for_keep_ranges, prefetch_audio_peak_times
+from ..media.timeline import get_words_for_keep_ranges, parse_transcript_lines, prefetch_audio_peak_times
 from ..media.visual_suitability import (
     is_visually_static,
     segment_static_analysis,
@@ -167,6 +170,8 @@ from ..stream_source import (
 logger = logging.getLogger(__name__)
 UPLOAD_URL_PREFIX = "upload://"
 OPENING_CONTEXT_SECONDS = 10.0
+# Published Twitch clips run up to 60 seconds. Allow for container padding.
+TWITCH_CLIP_MAX_SECONDS = 61.0
 # Probing an upload in storage happens inside the create-task request. Give up
 # well before the proxy in front of the API (60 s) so the caller gets an answer.
 UPLOAD_PROBE_TIMEOUT_SECONDS = 40
@@ -1212,7 +1217,14 @@ class VideoService:
         cached = WorkflowResult.from_cache_json(
             cached_analysis_json, workflow_spec.workflow, units_fingerprint
         )
-        if cached is not None:
+        # Replan translated titles together with their copies in the plan and part metadata.
+        if cached is not None and not any(
+            title_script_mismatch(
+                (segment.get("workflow_meta") or {}).get("title") or segment.get("hook_title") or "",
+                segment.get("text") or "",
+            )
+            for segment in cached.segments
+        ):
             logger.info("Reusing the cached %s plan", workflow_spec.workflow)
             return cached
 
@@ -2090,6 +2102,31 @@ class VideoService:
         return source
 
     @staticmethod
+    def _full_twitch_clip(
+        duration: float, transcript: str, transcript_data: Optional[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        """The creator already chose the cut. Keep even the pauses between words."""
+        ranges = [[0.0, duration]]
+        text = get_transcript_text_in_range(transcript_data or {}, 0.0, duration)
+        if not text:
+            text = " ".join(line["text"] for line in parse_transcript_lines(transcript)) or transcript
+        return {
+            "start_time": "00:00",
+            "end_time": seconds_to_mmss(duration),
+            "planned": True,
+            "source_ranges": ranges,
+            "keep_ranges": ranges,
+            "output_offsets": [0.0],
+            "max_seconds": duration,
+            "workflow_meta": {"planned": True, "ranges": ranges, "max_seconds": duration},
+            "text": text,
+            "relevance_score": 1.0,
+            "reasoning": "The creator selected this entire Twitch clip.",
+            "use_source_title": True,
+            "hook_title": sanitize_hook_title(text),
+        }
+
+    @staticmethod
     async def _select_highlight_segments(
         *,
         video_path: Path,
@@ -2267,6 +2304,9 @@ class VideoService:
         # extra LLM edge-review calls.
         if not prepared_segments:
             segments_json = segments_json[: min(24, max(1, clip_limit) * 2)]
+            # Cached highlights predate the language check in transcript analysis.
+            for segment in segments_json:
+                segment["hook_title"] = hook_title_for_speech(segment.get("hook_title"), segment.get("text") or "")
 
         try:
             if not prepared_segments:
@@ -2554,6 +2594,20 @@ class VideoService:
                 video_path = preserve_geo_restriction(video_path, metadata_error)
                 if not video_path:
                     raise Exception("Failed to download video")
+            elif (
+                source_type == "twitch"
+                and source_range is None
+                and (workflow_spec.workflow if workflow_spec is not None else "highlights") == "highlights"
+                and not (workflow_spec.options.instructions if workflow_spec is not None else "")
+                and detect_stream_source(url)[:2] == ("twitch", "clip")
+            ):
+                # Use the actual video's length and timeline, including any quiet
+                # frames beyond the audio track. There are no sections to select.
+                video_path = await run_stream_download(
+                    download_stream_video, url, None, task_id,
+                    max_duration=duration_limit, operation=PROCESSING_OPERATION,
+                    should_cancel=should_cancel,
+                )
             elif source_type in {"twitch", "kick"}:
                 # The API preflight already measured the source (and the task
                 # seeds that length), so no second metadata request is made here.
@@ -2772,11 +2826,25 @@ class VideoService:
                 metadata_task = asyncio.create_task(VideoService._persist_source_metadata(video_path))
 
             workflow = workflow_spec.workflow if workflow_spec is not None else "highlights"
+            instructions = workflow_spec.options.instructions if workflow_spec is not None else ""
+            twitch_clip = (
+                source_type == "twitch"
+                and source_range is None
+                and workflow == "highlights"
+                and not instructions
+                and detect_stream_source(url)[:2] == ("twitch", "clip")
+            )
             workflow_result: Optional[WorkflowResult] = None
             workflow_final = checkpoint.get("workflow_final") if workflow != "highlights" else None
             final_plan = False
-            if workflow == "highlights":
-                instructions = workflow_spec.options.instructions if workflow_spec is not None else ""
+            if twitch_clip and file_duration is not None and 0 < file_duration <= TWITCH_CLIP_MAX_SECONDS:
+                # Rebuild from the media even on retries with an old trimmed plan.
+                segments_json = [
+                    VideoService._full_twitch_clip(file_duration, transcript, checkpoint["transcript_data"])
+                ]
+                relevant_parts = None
+                clip_limit = 1
+            elif workflow == "highlights":
                 requested_clips = workflow_spec.setting("max_clips") if workflow_spec is not None else None
                 relevant_parts, segments_json, clip_limit, final_plan = await VideoService._select_highlight_segments(
                     video_path=video_path,

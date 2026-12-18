@@ -29,8 +29,8 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 from .config import Config, get_config
 from .clip_duration import clip_duration
 from .runtime_settings import apply_settings_to_process_env
-from .workflows.language import SENTENCE_END_RE
-from .workflows.prompts import instructions_block
+from .workflows.language import SENTENCE_END_RE, title_script_mismatch
+from .workflows.prompts import TITLE_LANGUAGE_RULE, instructions_block
 
 logger = logging.getLogger(__name__)
 
@@ -227,7 +227,7 @@ class TranscriptSegment(BaseModel):
     hook_title: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("hook_title", "title", "headline"),
-        description="Grounded on-screen title (3-9 words, plain text)",
+        description="Title (3-9 words, plain text). " + TITLE_LANGUAGE_RULE,
     )
     hook_start_time: Optional[str] = Field(
         default=None,
@@ -286,7 +286,7 @@ class CompactTranscriptSegment(BaseModel):
     hook_title: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("hook_title", "title", "headline"),
-        description="Grounded on-screen title (3-9 words, plain text)",
+        description="Title (3-9 words, plain text). " + TITLE_LANGUAGE_RULE,
     )
     hook_start_time: Optional[str] = Field(
         default=None,
@@ -372,7 +372,8 @@ SELECTION & BOUNDARIES:
 - Lower hook_score when an opening still depends on missing context.
 
 HOOK TITLES ("hook_title"):
-- 3-9 words, same language as transcript, grounded in the clip, sentence case (never Title Case), plain text (no quotes/hashtags/emojis), exact spoken number signs (90%, $40k); reframe as a headline rather than copying the first words verbatim.
+- 3-9 words, grounded in the clip, sentence case (never Title Case), plain text (no quotes/hashtags/emojis), exact spoken number signs (90%, $40k); reframe as a headline rather than copying the first words verbatim.
+- {title_language_rule} Check every hook_title against its own spoken lines before returning it; ignore the language of instructions, examples, and performance history.
 
 COLD-OPEN HOOK ("hook_start_time"/"hook_end_time"):
 - Prefer null. Only set a 2-5s standalone punchline at least 3s after start_time when the real opening is already a full setup.
@@ -386,6 +387,7 @@ def build_transcript_system_prompt(clip_length: str = "auto") -> str:
     return transcript_analysis_system_prompt.format(
         minimum=bounds.minimum, maximum=bounds.maximum,
         ideal_minimum=bounds.ideal_minimum, ideal_maximum=bounds.ideal_maximum,
+        title_language_rule=TITLE_LANGUAGE_RULE,
     )
 
 
@@ -641,6 +643,7 @@ Rules:
 - Stay content-neutral: never downgrade a candidate just because its topic is sensitive, controversial, or adult.
 - Rank a candidate last when its speech says the picture is interrupted, unavailable or broken (a technical problem, "these images cannot be shown"); it plays over a slate, not footage.
 - Rank every candidate exactly once, using the given candidate_id values.
+- Leave hook_title in the spoken language and script of each candidate. Never translate, rewrite or return titles in the ranking.
 - Scores are comparative: spread them out so better clips clearly score higher. The best candidate should usually land between 80 and 95; weak, contextless, or filler candidates belong below 50.
 - Return valid JSON only, with a "ranking" list ordered from best to worst."""
 
@@ -1216,6 +1219,14 @@ def sanitize_hook_title(raw: Optional[str], source_text: Optional[str] = None) -
             ".,;:-–— "
         )
     return title or None
+
+
+def hook_title_for_speech(title: Optional[str], speech: str) -> Optional[str]:
+    """Replace clear script drift with a short excerpt of the actual clip."""
+    if not title or not title_script_mismatch(title, speech):
+        return title
+    opening = re.split(r"(?<=[.!?。！？؟।])\s+", speech.strip(), maxsplit=1)[0]
+    return sanitize_hook_title(opening)
 
 
 def _sanitize_hook_span(
@@ -1975,7 +1986,10 @@ def _validate_segments(
                     )
                     segment.virality.total_score = calculated_total
 
-            segment.hook_title = sanitize_hook_title(segment.hook_title, source_text=segment.text or "")
+            segment.hook_title = hook_title_for_speech(
+                sanitize_hook_title(segment.hook_title, source_text=segment.text or ""),
+                grounded_text,
+            )
             # Bounds are final here (after snapping and repair): keep the teaser
             # only when it still sits inside the clip.
             _sanitize_hook_span(segment, start_seconds, end_seconds)

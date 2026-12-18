@@ -470,7 +470,7 @@ export default function SettingsPage() {
                 onClose={() => setCelebration(null)}
               >
                 <div className="h-full rounded-xl bg-muted/50 p-4">
-                  <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <p className="font-semibold">
                       {plans.planName(billingSummary.plan)}
                       <span className="ml-2 text-xs font-normal capitalize text-muted-foreground">{billingSummary.subscription_status}</span>

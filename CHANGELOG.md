@@ -4,6 +4,14 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-18
+
+- **Fixed:** Generations that stall when a worker stops are now automatically marked failed and have their unused minutes refunded, even if you close the tab. ([#705](https://github.com/FujiwaraChoki/supoclip/pull/705))
+- **Fixed:** Submitting a Twitch clip link now preserves the entire clip with captions and reframing instead of trimming the beginning or end. ([#705](https://github.com/FujiwaraChoki/supoclip/pull/705))
+- **Fixed:** On-screen hook titles now stay in the spoken language of the video instead of drifting into English on non-English clips. ([#705](https://github.com/FujiwaraChoki/supoclip/pull/705))
+- **Fixed:** Usage counters in the account menu and Settings now clearly label minutes **used** so remaining minutes are not confused with used minutes. ([#705](https://github.com/FujiwaraChoki/supoclip/pull/705))
+- **Improved:** Publishing to a YouTube channel that has reached YouTube's daily upload cap now explains the limit clearly and advises waiting 24 hours before retrying. ([#705](https://github.com/FujiwaraChoki/supoclip/pull/705))
+
 ## 2026-12-15
 
 - **Improved:** Clip Studio and the project library feel dramatically snappier during editing and browsing: long transcripts virtualize off-screen word rows, the timeline draws audio waveforms as compact SVG paths and isolates playhead movement from static tracks, paused previews stop spinning idle 60 fps canvas loops and skip redundant video redraws on caption/text edits, rapid slider drags and typing coalesce local draft caching, and large project libraries use O(1) selection lookups with progressive viewport rendering. ([#698](https://github.com/FujiwaraChoki/supoclip/pull/698))

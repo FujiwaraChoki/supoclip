@@ -37,7 +37,7 @@ from .assembly import (
 from .boundaries import STRONG_BOUNDARY
 from .durations import Budget, trailer_budget
 from .errors import WorkflowError
-from .language import normalize_language_code, opens_with_back_reference
+from .language import normalize_language_code, opens_with_back_reference, title_script_mismatch
 from .llm import build_agent, is_cancellation, run, run_with_repair
 from .outline import chapter_ranges
 from .planning import PlanInput, base_plan, planned_segment, rounded_ranges
@@ -532,7 +532,10 @@ def beats_text(clauses: UnitIndex, cut: TrailerCut) -> str:
 
 def title_is_heard(title: str, clauses: UnitIndex, cut: TrailerCut) -> bool:
     """A title may promise only what plays: most of its content words are said in the beats."""
-    return clauses.no_space or heard_share(title, beats_text(clauses, cut)) >= TITLE_HEARD_SHARE
+    speech = beats_text(clauses, cut)
+    return not title_script_mismatch(title, speech) and (
+        clauses.no_space or heard_share(title, speech) >= TITLE_HEARD_SHARE
+    )
 
 
 def _picked_title(verdict: SpoilerVerdict, titles: Sequence[str]) -> str:
@@ -787,7 +790,9 @@ async def plan_trailer(pi: PlanInput) -> tuple[list[dict[str, Any]], dict[str, A
     title = await _final_title(pi, clauses, cut, title, thread)
     # The central question is the curiosity the trailer sells: the title when
     # the draft has none, or nothing the beats say makes one.
-    title = title or ai.sanitize_hook_title(pi.outline.outline.central_question)
+    if not title:
+        question = ai.sanitize_hook_title(pi.outline.outline.central_question)
+        title = ai.hook_title_for_speech(question, beats_text(clauses, cut))
 
     if pi.index.coarse:
         pi.note("COARSE_TRANSCRIPT")

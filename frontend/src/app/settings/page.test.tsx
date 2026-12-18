@@ -136,6 +136,23 @@ describe("settings plan section", () => {
     });
   });
 
+  it.each([
+    [600, "120 / 600 min used"],
+    [null, "120 min used"],
+  ])("labels used minutes for a plan with a limit of %s", async (limit, label) => {
+    mockFetches(billing({
+      plan: "pro",
+      subscription_status: "active",
+      usage_minutes: 120,
+      minute_limit: limit,
+      can_create_task: true,
+      upgrade_required: false,
+    }));
+    render(<SettingsPage />);
+
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+
   it("shows plan cards for a free account", async () => {
     mockFetches(billing({}));
     render(<SettingsPage />);
