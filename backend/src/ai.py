@@ -227,10 +227,7 @@ class TranscriptSegment(BaseModel):
     hook_title: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("hook_title", "title", "headline"),
-        description=(
-            "Grounded on-screen title (3-9 words, plain text, no hashtags/emojis/quotes). "
-            + TITLE_LANGUAGE_RULE
-        ),
+        description="Title (3-9 words, plain text). " + TITLE_LANGUAGE_RULE,
     )
     hook_start_time: Optional[str] = Field(
         default=None,
@@ -289,7 +286,7 @@ class CompactTranscriptSegment(BaseModel):
     hook_title: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("hook_title", "title", "headline"),
-        description="Grounded on-screen title (3-9 words, plain text)",
+        description="Title (3-9 words, plain text). " + TITLE_LANGUAGE_RULE,
     )
     hook_start_time: Optional[str] = Field(
         default=None,
