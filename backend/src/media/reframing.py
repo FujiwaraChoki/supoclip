@@ -2199,6 +2199,14 @@ def _describe_vertical_layout(
     track, scene_cuts = analyzed[0], analyzed[1]
     face_samples = analyzed[2] if len(analyzed) > 2 else []
     context = analyzed[3] if len(analyzed) > 3 else []
+    if track and analyze_vertical_clip is _DEFAULT_ANALYZE_VERTICAL_CLIP:
+        # The analysis knows a cut to a third of a second and misses some; every shot's framing starts
+        # on its first frame.
+        from .exact_cuts import exact_scene_cuts
+
+        scene_cuts, track, face_samples, context = exact_scene_cuts(
+            input_path, duration, scene_cuts, track, face_samples, context, width=width, **slice_kwargs
+        )
     from .screen_text import FrameReader, ocr_available
     from .source_captions import _clip_moment_to_source_time
 

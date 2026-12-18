@@ -364,3 +364,25 @@ def test_solo_layout_is_a_content_kind_the_editor_bakes_beside_the_source():
 
     assert "solo" in CONTENT_LAYOUT_KINDS
     assert "solo" not in PRESERVED_LAYOUT_KINDS
+
+
+def test_two_people_in_one_half_of_the_frame_are_not_stacked():
+    """A cutaway with two people sitting left of the middle. A stacked tile shows its half of the frame,
+    so both tiles showed the same half with both people in it: one picture, twice."""
+    faces = [(260, 350, 150, 190), (830, 360, 100, 120)]
+    assert choose_talking_head_layout(1920, 1080, _frames(faces), scene_cuts=[]) is None
+    # One person in each half is still a call.
+    layout = choose_talking_head_layout(1920, 1080, _frames([(260, 350, 150, 190), (1100, 360, 150, 190)]), scene_cuts=[])
+    assert layout["kind"] == "stack"
+    (left_x, _, left_w, _), (right_x, _, _, _) = layout["panels"]
+    assert left_x + left_w <= right_x
+
+
+def test_two_people_in_one_half_share_one_wider_crop():
+    from src.media import mixed_layout
+
+    faces = [(260, 350, 150, 190), (830, 360, 100, 120)]
+    layout = mixed_layout._pair_layout(1920, 1080, _frames(faces), 4.0)
+    assert layout["kind"] == "shared"
+    x, _, width, _ = layout["crop"]
+    assert all(x <= left and left + face_w <= x + width for left, _, face_w, _ in faces)

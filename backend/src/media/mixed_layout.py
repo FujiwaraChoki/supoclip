@@ -68,7 +68,10 @@ def _add_layer(base, layout, index, intervals, local_time, duration):
     else:
         foreground = f"[{prefix}vout]"
     enable = "+".join(shown(a, b) for a, b in intervals)
-    return (base + ";" + graph + f";[{prefix}base]{foreground}overlay=eof_action=pass:"
+    # A stitched clip counts time in frames, a layer cut to its shot in microseconds. When the shot ends
+    # between two frames (a cut on its own frame), the layer's stream can be over just before its last
+    # frame is due, and the base showed for that one frame. The last frame is held; ``enable`` ends the shot.
+    return (base + ";" + graph + f";[{prefix}base]{foreground}overlay=eof_action=repeat:"
             f"enable='{enable}'[vout]")
 
 

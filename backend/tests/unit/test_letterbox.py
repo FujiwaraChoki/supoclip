@@ -160,3 +160,88 @@ def test_a_clip_without_bars_is_planned_as_before(tmp_path, monkeypatch):
     assert "letterbox" not in described and described["video_filter"] == "crop=404:720:438:0,scale=1080:1920"
     monkeypatch.setattr(letterbox, "detect_letterbox", lambda *_a: (_ for _ in ()).throw(RuntimeError("probe failed")))
     assert reframing.describe_vertical_layout(plain, 1280, 720)["video_filter"].startswith("crop=404")
+
+
+def _stage(count=10, height=180, width=320):
+    """A talk on a black stage: close-ups with the head in the top quarter, and two full-frame cutaways."""
+    frames = np.zeros((count, height, width), dtype=np.uint8)
+    rng = np.random.default_rng(7)
+    for index in range(count):
+        if index in (3, 7):
+            frames[index] = 90                       # footage that fills the frame
+            frames[index, :46] = 8                   # ... under a dark sky
+            continue
+        head_x = 60 + 22 * (index % 5)               # the camera, and where he stands, change between shots
+        frames[index, 6:46, head_x:head_x + 52] = rng.integers(120, 200, (40, 52))       # the head: 16% of a row
+        frames[index, 46:, head_x - 30:head_x + 110] = rng.integers(90, 170, (height - 46, 140))
+    frames[:, 8:16, 6:22] = 200                      # the channel's watermark, on every frame
+    return frames
+
+
+def test_a_speaker_on_a_black_stage_is_not_standing_in_a_bar():
+    """His head lights a sixth of each row above his shoulders, as little as a logo in a bar would.
+    Taken for a bar, the top quarter of the frame went, and the clip showed a torso without a head."""
+    assert bars_from_frames(_stage()) is None
+
+
+def test_a_head_that_keeps_its_place_is_still_not_a_logo():
+    # A locked-off camera: the head stays where it is, but a face is never the same picture twice.
+    frames = np.zeros((10, 180, 320), dtype=np.uint8)
+    rng = np.random.default_rng(3)
+    for index in range(10):
+        frames[index, 6:46, 134:186] = rng.integers(90, 220, (40, 52))
+        frames[index, 46:, 100:240] = rng.integers(90, 170, (134, 140))
+    assert bars_from_frames(frames) is None
+
+
+def test_a_logo_with_a_soft_noisy_edge_in_a_bar_is_still_a_logo():
+    frames = _frames(12, top=23, bottom=23)
+    rng = np.random.default_rng(5)
+    frames[:, 4:18, 8:30] = 200 + rng.integers(-6, 7, (12, 14, 22))
+    frames[:, 3, 8:30] = rng.integers(4, 18, (12, 22))               # an edge that flickers around black
+    top, bottom = bars_from_frames(frames)
+    assert top == pytest.approx(23 / 180) and bottom == pytest.approx(23 / 180)
+
+
+def test_black_that_fades_into_the_scene_is_not_a_bar():
+    """Nothing is ever lit above the performer, but the picture does not start on an edge there."""
+    frames = np.zeros((12, 180, 320), dtype=np.uint8)
+    frames[:, 40:, 100:210] = 140                    # one lit figure, black all round and above
+    assert bars_from_frames(frames) is None
+    # The same black above a picture that starts across the whole width is a bar.
+    frames[:, 40:, :] = 140
+    assert bars_from_frames(frames) == (pytest.approx(40 / 180), 0.0)
+
+
+def test_one_edge_is_enough_for_a_pair_of_equal_bars():
+    # A film look whose picture is dark at the top (a night sky with a few lights) and lit at the bottom.
+    frames = _frames(12, top=23, bottom=23)
+    frames[:, 23:60] = 6
+    frames[:, 23:60, 40:130] = 60
+    top, bottom = bars_from_frames(frames)
+    assert top == pytest.approx(23 / 180) and bottom == pytest.approx(23 / 180)
+    # Unequal black strips are measured one by one: only the one with an edge is a bar.
+    frames = _frames(12, top=40, bottom=20)
+    frames[:, 40:80] = 6
+    frames[:, 40:80, 40:130] = 60
+    assert bars_from_frames(frames) == (0.0, pytest.approx(20 / 180))
+
+
+def test_rows_with_a_face_in_them_are_not_removed():
+    # A face from row 86 to 302 of 1080 (8% to 28%) reaches into a "bar" of 288 rows: those rows stay.
+    assert letterbox.bars_without_faces(288, 0, 1080, [[(0.08, 0.28)]]) == (0, 0)
+    assert letterbox.bars_without_faces(150, 150, 1080, [[], [(0.08, 0.28)]]) == (0, 150)
+    assert letterbox.bars_without_faces(150, 150, 1080, [[(0.70, 0.95)]]) == (150, 0)
+    # Faces in the picture, and a box that only just crosses the bar's edge, change nothing.
+    assert letterbox.bars_without_faces(150, 150, 1080, [[(0.30, 0.60)], []]) == (150, 150)
+    assert letterbox.bars_without_faces(150, 150, 1080, [[(0.13, 0.43)]]) == (150, 150)
+    assert letterbox.bars_without_faces(150, 150, 1080, []) == (150, 150)
+
+
+@needs_ffmpeg
+def test_a_face_found_in_a_measured_bar_keeps_that_bar(tmp_path, monkeypatch):
+    boxed = tmp_path / "boxed.mp4"
+    _letterboxed(boxed)
+    monkeypatch.setattr(letterbox, "face_rows", lambda frames: [[(0.05, 0.17)] for _ in frames])
+    top, bottom = detect_letterbox(boxed, 1280, 720)
+    assert top == 0 and 140 <= bottom <= 146

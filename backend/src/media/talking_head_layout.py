@@ -117,6 +117,10 @@ def _call_pairs(samples: Sequence[FaceFrame], width: int, height: int) -> List[T
         right_cx = right[0] + right[2] / 2
         if right_cx - left_cx < width * 0.28:
             continue
+        # A tile shows its half of the frame (``_tile_crop``). Two people in the same half are one
+        # picture, a cutaway or a wide shot: stacked, both tiles would show both of them.
+        if not left_cx < width / 2 <= right_cx:
+            continue
         if right[0] < left[0] + left[2] - width * 0.02:
             continue
         left_cy = left[1] + left[3] / 2
