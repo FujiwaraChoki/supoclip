@@ -39,7 +39,10 @@ The sections of a job are stitched into one file, so the end of one part of
 the video is followed at once by the start of another. A highlight is cut
 inside its own stretch of that file: reviewed word times are mapped onto it
 exactly or not used, and the sentence rules never read on into the section
-placed next to it (`localize_segment`, `media/sentence_bounds.py`).
+placed next to it (`localize_segment`, `media/sentence_bounds.py`). A section
+also begins and ends in the middle of whatever was being said: a clip cut
+from its labels does not open or close on that half sentence while a whole
+one next to it keeps most of the pick (`section_cuts`).
 
 If a format cannot be sliced, the job tries a bounded full 1080p download through the proxy. A proxy network failure skips that repeat attempt. With a proxy configured, the fallback order is always **proxy → API Router → Apify primary (Titan in production) → configured emergency actors → direct yt-dlp**, regardless of the legacy primary-provider setting. `APIFY_EXPENSIVE_FALLBACKS` defaults to `false`, so only the primary Apify actor runs. Production explicitly enables Marielise then Scraper One with a shared $1 Apify budget and a $0.50 per-actor ceiling (Titan keeps its smaller $0.03 cap). The spending allowance is shared, not reset between actors. Leave high-cap actors (marielise.dev, scraper_one, dami_studio, and anything else with a multi-dollar run cap) out of `APIFY_YOUTUBE_FALLBACK_ACTORS` unless that flag is `true`. Actor ids stay in private environment configuration.
 

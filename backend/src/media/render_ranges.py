@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..clip_source_map import normalize_source_ranges, source_range_bounds
-from ..segment_edges import local_window, reviewed_edges
+from ..segment_edges import local_window, local_window_cuts, reviewed_edges
 from ..workflows.durations import WORKFLOW_RENDER_HARD_MAX_SECONDS
 from ..workflows.language import is_no_space
 from .common import logger
@@ -135,7 +135,7 @@ def _resolve_legacy(
         sentences = sentence_bounds(
             video_path, start_seconds, end_seconds, max_clip_seconds,
             **({"edges": reviewed} if reviewed is not None else {}),
-            **({"window": window} if window is not None else {}),
+            **({"window": window, "window_cuts": local_window_cuts(segment)} if window is not None else {}),
         )
         on_sentences = sentences is not None
         if sentences is not None:

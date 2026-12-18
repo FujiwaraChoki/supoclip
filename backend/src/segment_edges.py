@@ -23,6 +23,9 @@ EDGE_OFFSET_KEY = "edge_seconds_offset"
 # Set on a segment localized onto a file stitched from sections: the file's own seconds between which the
 # source plays on without a jump around the clip. Past either end the file shows another part of the video.
 LOCAL_WINDOW_KEY = "local_window"
+# Set next to it: whether that stretch's beginning and its end are cuts the download made (true), or the
+# source's own first and last second (false). A sentence can only be cut in half at a cut.
+LOCAL_WINDOW_CUTS_KEY = "local_window_cuts"
 # How far outside its labels a reviewed edge can sit. The rules open on the sentence a label falls into (at
 # most 20 s long) and close on a finished sentence and its answer; a review that moves an edge further than
 # that rewrites the label from it.
@@ -76,3 +79,15 @@ def reviewed_edges(segment: Any, start: Any, end: Any) -> Optional[Tuple[float, 
 def local_window(segment: Any) -> Optional[Tuple[float, float]]:
     """The stretch of a stitched file a localized segment belongs to (``LOCAL_WINDOW_KEY``), when it has one."""
     return ordered_pair(segment.get(LOCAL_WINDOW_KEY)) if isinstance(segment, Mapping) else None
+
+
+def local_window_cuts(segment: Any) -> Tuple[bool, bool]:
+    """Whether a localized segment's window begins and ends at a cut (``LOCAL_WINDOW_CUTS_KEY``).
+
+    Anything but two real booleans counts as two cuts: that is what a window's ends are unless the file is
+    known to start with the source or to end with it.
+    """
+    value = segment.get(LOCAL_WINDOW_CUTS_KEY) if isinstance(segment, Mapping) else None
+    if isinstance(value, (list, tuple)) and len(value) == 2 and all(isinstance(item, bool) for item in value):
+        return value[0], value[1]
+    return True, True
