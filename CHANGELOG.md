@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-18
 
+- **Fixed:** Clip Studio clears captions during long pauses. Fixing a flash of another shot at the start or end of a clip no longer makes the audio louder when you open it in Studio. ([#713](https://github.com/FujiwaraChoki/supoclip/pull/713))
 - **Improved:** Clip Studio now offers manual reframing when a generated layout cannot move, explains trim limits and lets you update the clip before leaving. ([#712](https://github.com/FujiwaraChoki/supoclip/pull/712))
 - **Fixed:** Opening titles move clear of faces, and captions on stacked interviews stay between the speakers. Edited captions clear during long pauses. ([#711](https://github.com/FujiwaraChoki/supoclip/pull/711))
 - **Fixed:** Highlights favor complete exchanges over scattered remarks. When the transcript yields no pick, SupoClip can find action past the opening logos. It also checks titles against what the clip says. ([#710](https://github.com/FujiwaraChoki/supoclip/pull/710))

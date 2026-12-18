@@ -1,7 +1,7 @@
 {
   "default|square": {
     "dialogue_lines": 17,
-    "sha256": "6a4510812c0f40ca22d18387149be4bf73702e5a3e4d1c2bd44cb2042e54e628",
+    "sha256": "8d361707c2a7ecd4261053101df604448a0ce2cf2ac4dba071b9ebee946f7a1e",
     "size": [
       1080,
       1080
@@ -9,7 +9,7 @@
   },
   "default|vertical": {
     "dialogue_lines": 17,
-    "sha256": "a5e0d89d9fa3239acea303c94425e8e9cbe85fe39557fabb0891271cbcdd3826",
+    "sha256": "ed670f709473d28da749c5857aaa1bc8fee69aa455fa4db4db99871b4e6ffded",
     "size": [
       1080,
       1920
@@ -17,7 +17,7 @@
   },
   "hormozi|square": {
     "dialogue_lines": 17,
-    "sha256": "aadaeee20146e8cca757dea4110d76f626c404f314b93f7b7ca5aabf43161604",
+    "sha256": "5e651137fa2116e146b311ca9a66da71505d590fa22e3a9d1fa92aeb0e2d748f",
     "size": [
       1080,
       1080
@@ -25,7 +25,7 @@
   },
   "hormozi|vertical": {
     "dialogue_lines": 17,
-    "sha256": "93bddd782bca7c71927643b14aeb3642d967916ee666d0d7d435f5a02b793b0b",
+    "sha256": "74c889a1dd1b00f14d21145ca9255c436c0da171cc97dc6de4c46b6e9c566acb",
     "size": [
       1080,
       1920
@@ -33,7 +33,7 @@
   },
   "minimal|square": {
     "dialogue_lines": 17,
-    "sha256": "cc514a57ef8e2f765832e443c05cc2d1a16cf42b0cc8133ebcb264114c1b2850",
+    "sha256": "470d9becf6ac61f09def3b5330228f2f219b48166b76e4aea74ed2f5f9514c37",
     "size": [
       1080,
       1080
@@ -41,7 +41,7 @@
   },
   "minimal|vertical": {
     "dialogue_lines": 17,
-    "sha256": "ee520cd86a6c14ba3786e639bdd695ca99b51139458d5b51257e02e793b3c169",
+    "sha256": "887ba7f4a67d719cbe8ad1382eb836eb2d1db0d26477348b10bc11a9c1a7146e",
     "size": [
       1080,
       1920
@@ -49,7 +49,7 @@
   },
   "mrbeast|square": {
     "dialogue_lines": 17,
-    "sha256": "a00ea9b4bf0c117f46675c151fcf8f69fe4c553d87a13e8e3351cae2380bd21c",
+    "sha256": "3ca8cee6049c8bfc9b64b54529a736a37b359f83f9cb054df1e1c992d7672d04",
     "size": [
       1080,
       1080
@@ -57,7 +57,7 @@
   },
   "mrbeast|vertical": {
     "dialogue_lines": 17,
-    "sha256": "df05014927cc8d9927a07cebc08b277d9778b093ad45ba421b5b457e0f853310",
+    "sha256": "4b5ec6909553d905fc91ff691a3783120f28522dbbdd4b25bc23fe9d610fee41",
     "size": [
       1080,
       1920
@@ -65,7 +65,7 @@
   },
   "neon|square": {
     "dialogue_lines": 17,
-    "sha256": "816ebe485f7f32a007d12d33e5635eb289432f575d69a625cd354d4f514f3043",
+    "sha256": "753f55a92f21857b9ec65add1fb3bd2941cefe9d842c6e4607e3799fa61b7ffe",
     "size": [
       1080,
       1080
@@ -73,7 +73,7 @@
   },
   "neon|vertical": {
     "dialogue_lines": 17,
-    "sha256": "3783eb1d76f098908415269afda6c6320d16ad2ef52a84969d08801123707476",
+    "sha256": "b8a5c4587dcf6b450a95c69a797bce9c607d35b15d826616d831920a00152fb9",
     "size": [
       1080,
       1920
@@ -81,7 +81,7 @@
   },
   "podcast|square": {
     "dialogue_lines": 17,
-    "sha256": "fb0cf7ba593b3eb803142a7d9a7d96068d744dcca42e24d54541837d297a346d",
+    "sha256": "ea8a2a7460de8f4b777108d062a3995313068625f3461c2d51641a3c9706b949",
     "size": [
       1080,
       1080
@@ -89,7 +89,7 @@
   },
   "podcast|vertical": {
     "dialogue_lines": 17,
-    "sha256": "1809fb895b991ca3dab6fdbd80ed053d4c09fc6a528f4b492a5115852be05c26",
+    "sha256": "553bd31fb8a6f3c61876b52877148a055a60526bbd6905de9c33f141fe65eea9",
     "size": [
       1080,
       1920
@@ -97,7 +97,7 @@
   },
   "tiktok|square": {
     "dialogue_lines": 17,
-    "sha256": "6a4510812c0f40ca22d18387149be4bf73702e5a3e4d1c2bd44cb2042e54e628",
+    "sha256": "8d361707c2a7ecd4261053101df604448a0ce2cf2ac4dba071b9ebee946f7a1e",
     "size": [
       1080,
       1080
@@ -105,7 +105,7 @@
   },
   "tiktok|vertical": {
     "dialogue_lines": 17,
-    "sha256": "a5e0d89d9fa3239acea303c94425e8e9cbe85fe39557fabb0891271cbcdd3826",
+    "sha256": "ed670f709473d28da749c5857aaa1bc8fee69aa455fa4db4db99871b4e6ffded",
     "size": [
       1080,
       1920

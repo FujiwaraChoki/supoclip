@@ -2627,6 +2627,7 @@ def render_reframed_clip_ffmpeg(
     input_audio_stream: Optional[int] = None,
     input_ranges: Optional[List[Tuple[float, float]]] = None,
     input_output_offsets: Optional[List[float]] = None,
+    normalize_copied_audio: bool = False,
 ) -> Tuple[bool, int, int]:
     """Render the final framed clip and (optionally) burn subtitles in one pass.
 
@@ -2837,6 +2838,19 @@ def render_reframed_clip_ffmpeg(
         # A source already within 1080p/60 SDR (and any plan short-side cap) can be copied.
         cap_scale = short_side_scale_filter(out_w, out_h, max_short_side)
         if not direct_slice and not direct_multi and not subs and not needs_scale and not needs_fps and not cap_scale and not is_hdr:
+            if normalize_copied_audio and has_audio:
+                # The intermediate has edge fades but no loudness adjustment. Studio uses it
+                # for playback and applies the user's volume to it on export.
+                # Cap the mux at the input duration. Decoding a padded AAC frame can
+                # otherwise extend the timeline. A short audio track must not trim video.
+                duration = ffprobe_duration(input_path)
+                command = [
+                    "ffmpeg", "-y", "-i", str(input_path), "-map", "0:v:0", "-map", "0:a:0",
+                    "-c:v", "copy", *audio_args,
+                    *(["-t", f"{duration:.6f}"] if duration > 0 else []),
+                    "-movflags", "+faststart", str(output_path),
+                ]
+                return run_ffmpeg_command(command).returncode == 0, out_w, out_h
             shutil.copyfile(input_path, output_path)
             return True, round_to_even(display_width), round_to_even(display_height)
         filters: List[str] = []

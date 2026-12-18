@@ -1,6 +1,7 @@
 import {
   activeWordIndex,
   captionGroupAt,
+  captionPhraseAt,
   captionAt,
   captionKey,
   captionTransform,
@@ -634,7 +635,7 @@ function drawCaptions(
   const original = captionGroupAt(censoredMappedWords(doc), doc.captions.wordsPerLine, time);
   if (!original) return;
   const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
-  const group = draftMatches ? draft.captionWords : original;
+  const group = draftMatches ? draft.captionWords : captionPhraseAt(original, time);
   if (!group?.length) return;
   const transform = captionTransform(doc, original);
   const style = doc.captions,
@@ -653,8 +654,9 @@ function drawCaptions(
     boxPadding = Math.max(outline + 2, Math.floor(size / 5)),
     linePadding = Math.max(outline, Math.floor(size / 6)),
     centre = Math.round(height * (style.y + transform.y));
-  const t = time - original[0].start,
-    remaining = original[original.length - 1].end - time;
+  const timing = draftMatches ? original : group;
+  const t = time - timing[0].start,
+    remaining = timing[timing.length - 1].end - time;
   let scale = 1,
     alpha = 1;
   if (karaoke && look.wordPop) scale = keyframes(t, [[0, 0.92], [0.14, 1]]);
@@ -859,7 +861,7 @@ export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument
   const original = captionGroup ?? captionAt(doc, time);
   if (!original || !doc.captions.enabled) return null;
   const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
-  const group = draftMatches ? draft.captionWords : original;
+  const group = draftMatches ? draft.captionWords : captionPhraseAt(original, time);
   if (!group?.length) return null;
   const transform = captionTransform(doc, original);
   const px = Math.max(1, Math.round((transform.size ?? doc.captions.size) * width * transform.scale / 1080));

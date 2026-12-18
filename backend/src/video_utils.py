@@ -298,6 +298,7 @@ def create_optimized_clip(
     fx: Optional["FxRenderInput"] = None,
     caption_override: Optional[Dict[str, Any]] = None,
     max_short_side: Optional[int] = None,
+    normalize_copied_audio: bool = False,
 ) -> bool:
     """Create clip with optional subtitles. output_format: 'vertical' (9:16) or 'original' (keep source size).
 
@@ -370,6 +371,7 @@ def create_optimized_clip(
             and not broll_overlays
             and not fx
             and keep_original
+            and not normalize_copied_audio
             and len(effective_keep_ranges) == 1
             and (output_offsets is None or len(output_offsets) == 1)
             and extend_to_sentence
@@ -883,6 +885,7 @@ def create_optimized_clip(
                         vertical_plan=vertical_plan,
                         broll_overlays=overlays,
                         **({"max_short_side": max_short_side} if max_short_side else {}),
+                        **({"normalize_copied_audio": True} if normalize_copied_audio else {}),
                         **extra_kw,
                     )[0]
 
