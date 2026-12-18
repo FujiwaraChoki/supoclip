@@ -109,6 +109,10 @@ REVIEWED_EDGE_TOLERANCE = 0.3
 # Word times in a stitched file are whole milliseconds on its own timeline: a word at the very start or end of
 # a stretch can read this far outside it.
 WINDOW_EDGE_SECONDS = 0.002
+# Speech still running where a section of a stitched file ends, or already running where it begins, was cut
+# by the download and not by the speaker: its last word ends this close to the section's end without a full
+# stop, its first word starts this close to the section's beginning in lower case.
+SECTION_CUT_SECONDS = 2.5
 # What the rules may shorten a pick to, as a share of what was picked.
 MIN_KEPT_SHARE = 0.6
 
@@ -629,10 +633,91 @@ def _units_inside(index: Any, units: Tuple[int, int], window: Tuple[float, float
             and index.unit(units[1]).end <= window[1] + WINDOW_EDGE_SECONDS)
 
 
+def section_cuts(
+    index: Any, window: Tuple[float, float], cuts: Tuple[bool, bool] = (True, True),
+) -> Tuple[Optional[int], Optional[int]]:
+    """Ids of the units a section's edges cut in half: (the one ``window`` begins inside, the one it ends inside).
+
+    ``cuts`` says which of the window's two ends the download made. The other is the source's own first or
+    last second, where nothing was being said before, or goes on after: no unit is named there.
+
+    A section is downloaded for a clip and a few seconds around it, so it begins and ends wherever those
+    seconds fall. The words left of a sentence that was being said there read like a sentence of their own
+    (the transcript of the stretch ends after them, or a silence seems to follow them in the stitched
+    file), but nobody stopped talking. Told apart by what a transcript with punctuation writes: the stretch's
+    last word carries no sentence end and speech ran up to the section's end; its first word is in lower
+    case and speech was running when the section began. A transcript without punctuation names none.
+    """
+    if not any(unit.end_kind == "sentence" for unit in index.units):
+        return None, None
+    from ..workflows.language import SENTENCE_END_RE, starts_lowercase
+
+    low, high = float(window[0]), float(window[1])
+    inside = [at for at, word in enumerate(index.words) if low <= (word.start + word.end) / 2.0 <= high]
+    if not inside:
+        return None, None
+    words = index.words
+    first_word, last_word = inside[0], inside[-1]
+    head = tail = None
+    if (cuts[0] and words[first_word].start - low < SECTION_CUT_SECONDS
+            and starts_lowercase(words[first_word].text)):
+        head = next((unit.id for unit in index.units if unit.w0 == first_word), None)
+    if (cuts[1] and high - words[last_word].end < SECTION_CUT_SECONDS
+            and not SENTENCE_END_RE.search(str(words[last_word].text).strip())):
+        tail = next((unit.id for unit in index.units if unit.w1 == last_word), None)
+    return head, tail
+
+
+def _clear_of_section_cuts(
+    index: Any, units: Tuple[int, int], window: Tuple[float, float], start: float, end: float,
+    cuts: Tuple[bool, bool] = (True, True),
+) -> Tuple[int, int]:
+    """The clip ``units`` without the half sentences at its section's edges (``section_cuts``).
+
+    A clip that would close on the half sentence closes on the last finished sentence before it; one that
+    would open on the half sentence opens on the next sentence. The clip that results must still play
+    ``MIN_KEPT_SHARE`` of what was picked, counted once for the whole clip (or lose nothing of the pick:
+    a half sentence after the end label is not part of it): both edges when that holds, else the closing
+    alone (the payoff), else the opening alone, else the clip as it was, since a clip with a rough edge is
+    still the clip.
+    """
+    first, last = units
+    head, tail = section_cuts(index, window, cuts)
+    new_first, new_last = first, last
+    if tail is not None and last == tail and last > first:
+        behind = last - 1
+        while behind > first and not (_clean_end(index, behind) or _strong_end(index, behind)):
+            behind -= 1
+        if _clean_end(index, behind) or _strong_end(index, behind):
+            new_last = behind
+    if head is not None and first == head and first < new_last:
+        ahead = first + 1
+        while ahead < new_last and not _opens_sentence(index, ahead):
+            ahead += 1
+        if _opens_sentence(index, ahead):
+            new_first = ahead
+    if (new_first, new_last) == (first, last):
+        return first, last
+
+    def kept(a: int, b: int) -> float:
+        """Seconds of the pick the clip from unit ``a`` to unit ``b`` plays."""
+        return max(0.0, min(end, index.unit(b).end) - max(start, index.unit(a).start))
+
+    needed = min(MIN_KEPT_SHARE * max(0.0, end - start), kept(first, last))
+    for a, b in ((new_first, new_last), (first, new_last), (new_first, last)):
+        if (a, b) != (first, last) and a <= b and kept(a, b) >= needed - 1e-6:
+            logger.info(
+                "Clip %.0f-%.0f keeps clear of a sentence its section cuts: opens %d sentence(s) later, "
+                "closes %d earlier", start, end, a - first, last - b)
+            return a, b
+    return first, last
+
+
 def sentence_bounds(
     video_path: Path, start: float, end: float, max_seconds: float,
     edges: Optional[Tuple[float, float]] = None,
     window: Optional[Tuple[float, float]] = None,
+    window_cuts: Tuple[bool, bool] = (True, True),
 ) -> Optional[Tuple[float, float]]:
     """Source seconds a highlight labelled ``start``-``end`` plays: from a sentence's first word to a sentence's last.
 
@@ -644,7 +729,10 @@ def sentence_bounds(
     no silence in between, so a rule that reads on to the sentence before or the answer after can take them
     for the clip's own. A clip that would leave the window is resolved again on the window's words only,
     and no cut is placed outside it. Reviewed edges that no sentence of such a file starts or ends on are
-    looked up as words first; the labels are resolved only when the words are not there either.
+    looked up as words first; the labels are resolved only when the words are not there either. A clip
+    resolved from its labels does not open or close on the half of a sentence the window's own edge cut
+    (``section_cuts``) while a whole sentence next to it keeps most of the pick. ``window_cuts`` says which
+    of the window's ends are such cuts: one that is the source's own beginning or end cuts nothing.
 
     None when the transcript has no word timings (the caller keeps its word-level snap), or when the labels
     do not hold a sentence.
@@ -654,7 +742,11 @@ def sentence_bounds(
         return None
     from .transcription import corrected_word_time, word_fix_generation
 
+    # Whether the last resolution used the reviewed edges (whole sentences by the review) or the labels.
+    by_review = False
+
     def resolve(index: Any) -> Optional[Tuple[int, int]]:
+        nonlocal by_review
         units = None
         if edges:
             # Reviewed edges name two words by their times in the transcript as it was read. Where those
@@ -675,6 +767,7 @@ def sentence_bounds(
         if units is not None and index.cut_out[units[1]] - index.cut_in[units[0]] > float(max_seconds) + 0.05:
             capped = _within_cap(index, units[0], units[1], float(max_seconds), index.unit(units[0]).start)
             units = (units[0], capped) if capped is not None else None
+        by_review = units is not None
         if units is None:
             units = resolve_units(index, float(start), float(end), float(max_seconds))
         return units
@@ -690,6 +783,9 @@ def sentence_bounds(
             logger.info("Clip %.0f-%.0f read on past its own section; resolving it on that section's words", start, end)
             index = unit_index_for(video_path, scope)
             units = resolve(index) if index is not None else None
+        if units is not None and window is not None and not by_review:
+            # The section's own edges cut sentences too, and what is left of one reads like a whole one.
+            units = _clear_of_section_cuts(index, units, window, float(start), float(end), window_cuts)
         return index, units
 
     try:

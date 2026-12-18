@@ -16,7 +16,14 @@ import pytest
 from src import ai, youtube_source
 from src.config import Config, set_config_override
 from src.media import render_ranges, sentence_bounds
-from src.segment_edges import EDGE_KEY, EDGE_OFFSET_KEY, LOCAL_WINDOW_KEY, reviewed_edges
+from src.segment_edges import (
+    EDGE_KEY,
+    EDGE_OFFSET_KEY,
+    LOCAL_WINDOW_CUTS_KEY,
+    LOCAL_WINDOW_KEY,
+    local_window_cuts,
+    reviewed_edges,
+)
 from src.services import video_service
 from src.services.video_service import VideoService
 from src.source_range import SourceRange, restored_segment, shift_segment
@@ -73,6 +80,10 @@ KITCHEN_PICK = {"start_time": "05:12", "end_time": "05:32"}
 GARDEN_PICK = {"start_time": "08:30", "end_time": "09:00"}
 KITCHEN_EDGES = [300.0, 345.3]
 KITCHEN_TEXT = " ".join(text for _speaker, text, _start, _pace in KITCHEN[1:8])
+# What the kitchen clip plays from a section fetched for its labels alone (05:02-05:42): that section begins
+# inside the long opening sentence and ends inside the answer, and the clip takes neither half.
+KITCHEN_WHOLE_SENTENCES = " ".join(text for _speaker, text, _start, _pace in KITCHEN[2:7])
+KITCHEN_WHOLE_PLAYED = [pytest.approx((318.4, 339.25), abs=0.002)]
 
 
 def _words(sentences, shift=0.0):
@@ -283,8 +294,10 @@ async def test_without_a_review_a_clip_never_reads_on_into_the_section_stitched_
 
     text, played = _play(render, segments[1])
 
-    assert played == [(302.0, 342.0)]
-    assert text == _said_between(KITCHEN, 302.0, 342.0)
+    # Inside its own section, and on whole sentences: not from the section's first frame (the middle of the
+    # long opening sentence) to its last (the middle of the answer).
+    assert played == KITCHEN_WHOLE_PLAYED
+    assert text == KITCHEN_WHOLE_SENTENCES
     assert "harbour" not in text and "tomatoes" not in text
 
 
@@ -298,8 +311,8 @@ async def test_reviewed_edges_the_file_does_not_hold_fall_back_to_the_labels_ins
 
     text, played = _play(render, segments[1])
 
-    assert played == [(302.0, 342.0)]
-    assert text == _said_between(KITCHEN, 302.0, 342.0)
+    assert played == KITCHEN_WHOLE_PLAYED
+    assert text == KITCHEN_WHOLE_SENTENCES
 
 
 async def test_sections_that_meet_a_few_frames_apart_still_hold_the_reviewed_edges(tmp_path, sections, review, monkeypatch):
@@ -584,8 +597,8 @@ async def test_a_malformed_pair_is_ignored_on_every_step_and_the_labels_are_used
 
     text, played = _play(render, kitchen)
 
-    assert played == [(302.0, 342.0)]
-    assert text == _said_between(KITCHEN, 302.0, 342.0)
+    assert played == KITCHEN_WHOLE_PLAYED
+    assert text == KITCHEN_WHOLE_SENTENCES
     # On a full file the pair reaches the render as stored: it resolves the labels there too.
     full = _audio(tmp_path / "full", STORY, name="full")
     resolved = render_ranges.resolve_render_ranges(full, kitchen, None, 60.0)
@@ -693,3 +706,280 @@ async def test_clips_of_many_made_up_videos_stay_in_their_own_section_and_match_
     # a section divides a very long sentence at other words than the whole transcript does.
     assert reviewed_clips > 40
     assert same_as_full >= 0.95 * reviewed_clips, (same_as_full, reviewed_clips)
+
+
+# --- a correction recorded for the stitched file -----------------------------------------------------------
+
+# Two scenes minutes apart, speech without a break in both: whatever second a time names, a word is next to it.
+STATION = [("A", f"Train {NUMBERS[k]} left the old station a few minutes late again.", 26.5 + 4.5 * k, 0.3) for k in range(11)]
+CHOIR = [("B", f"Choir {NUMBERS[k]} sang the whole song twice before the long break.", 452.5 + 4 * k, 0.3) for k in range(12)]
+STATION_PICK = {"start_time": "00:36", "end_time": "01:06"}
+CHOIR_PICK = {"start_time": "07:41", "end_time": "08:11"}
+
+
+@pytest.fixture
+def word_fixes():
+    """Corrections live in the process (``transcription.register_word_fixes``): none before, none left behind."""
+    from src.media import transcription
+
+    def clear():
+        with transcription._WORD_FIX_LOCK:
+            transcription._WORD_FIXES.clear()
+            transcription._WORD_FIX_ORIGINS.clear()
+            transcription._WORD_FIX_GENERATION.clear()
+
+    clear()
+    yield transcription
+    clear()
+
+
+async def test_a_word_correction_on_the_stitched_file_does_not_move_a_reviewed_clip_into_the_next_section(
+        tmp_path, sections, review, word_fixes):
+    audio = _audio(tmp_path / "source", STATION + CHOIR)
+    segments = await _reviewed(audio, [STATION_PICK, CHOIR_PICK])
+    station = segments[0]
+    stored = tuple(station[EDGE_KEY])
+    assert stored == pytest.approx((35.5, 65.74))
+    render = _materialize(segments, audio, duration=900.0)
+    time_map = load_time_map(render)
+    assert [(span.original_start, span.original_end) for span in time_map.spans] == [(25.0, 76.0), (450.0, 502.0)]
+    local = localize_segment(station, time_map)
+    assert local[EDGE_KEY] == pytest.approx([10.5, 40.74]) and local[LOCAL_WINDOW_KEY] == [0.0, 51.0]
+    station_text = " ".join(sentence for _speaker, sentence, _start, _pace in STATION[2:9])
+    # Read on the file's own clock, the pair as stored (source seconds) names no sentence, and the labels
+    # are resolved: the right clip.
+    assert sentence_bounds.sentence_bounds(render, 11.0, 41.0, 60.0, edges=stored) == pytest.approx((10.4, 41.09))
+    assert _play(render, station) == (station_text, [pytest.approx((35.4, 66.09), abs=0.002)])
+    # The second listen at a cut corrects a word of this file. From then on reviewed edges are looked up as
+    # words, a third of a second either side of their times, and in a file full of speech two words are
+    # there: one 25 s into the station scene, one in the choir's. A clip cut on those opens late, stops the
+    # first scene in the middle of a sentence where its section ends, and plays on with the second.
+    choir_word = next(word for word in sentence_bounds.unit_index_for(render).words if word.text == "Choir")
+    assert word_fixes.register_word_fixes(
+        render, {(int(round(choir_word.start * 1000)), int(round(choir_word.end * 1000)), "Choir"): {"start": choir_word.start + 0.05}})
+    assert word_fixes.word_fix_generation(render) == 1
+    across = sentence_bounds.sentence_bounds(render, 11.0, 41.0, 60.0, edges=stored)
+    assert across[0] > 30.0 and across[1] > 51.0
+
+    text, played = _play(render, station)
+
+    # The pair is mapped onto the file with the labels, so the words looked up are the clip's own.
+    assert text == station_text
+    assert played == [pytest.approx((35.4, 66.09), abs=0.002)]
+    # The choir clip of the same file is its own scene too.
+    choir_text, choir_played = _play(render, segments[1])
+    assert choir_text.startswith("Choir three sang") and "Train" not in choir_text
+    assert len(choir_played) == 1 and 450.0 <= choir_played[0][0] < choir_played[0][1] <= 502.0
+
+
+# --- sentences a section's own edges cut --------------------------------------------------------------------
+
+# A question the clip's end label falls into, and an answer that is still being given 10 s after that label,
+# where the clip's section ends. The next section of the file starts with six seconds without a word.
+WORKSHOP = [
+    ("A", "First you sand the board until it feels like glass.", 100.0, 0.4),
+    ("A", "Then you wipe away every bit of dust.", 105.0, 0.4),
+    ("A", "Only after that does the oil go on.", 110.0, 0.4),
+    ("A", "So how long should the first coat dry before the second one?", 117.0, 0.5),      # ends 122.9
+    ("B", "At least a full day and two is better when it's cold.", 123.4, 0.5),             # ends 129.3
+    ("A", "Good to know.", 131.5, 0.4),
+]
+YARD = [("C", f"Plank {NUMBERS[k]} was stacked behind the shed for the winter.", 296.0 + 4 * k, 0.3) for k in range(8)]
+WORKSHOP_PICK = {"start_time": "01:40", "end_time": "01:58"}
+YARD_PICK = {"start_time": "05:00", "end_time": "05:20"}
+
+
+def _stitched(tmp_path, sentences, pieces, name="render"):
+    """A stitched file's sidecar and timeline for ``pieces`` of the source [(start, end)]."""
+    time_map = build_time_map(pieces)
+    render = tmp_path / f"{name}.mp4"
+    save_time_map(render, time_map)
+    render.with_suffix(".transcript_cache.json").write_text(
+        json.dumps(shift_transcript(_transcript(sentences), time_map)), encoding="utf-8")
+    return render, time_map
+
+
+def test_a_clip_does_not_close_on_an_answer_its_section_cuts_off(tmp_path, sections):
+    audio = _audio(tmp_path / "source", WORKSHOP + YARD)
+    # On the whole video the clip takes the short answer in.
+    full = render_ranges.resolve_render_ranges(audio, dict(WORKSHOP_PICK), None, 60.0)
+    assert full.text.endswith("is better when it's cold.")
+    # Not reviewed (the review is off, or the plan is older than it): the section is the labels and 10 s.
+    segments = [dict(WORKSHOP_PICK), dict(YARD_PICK)]
+    render = _materialize(segments, audio, duration=600.0)
+    time_map = load_time_map(render)
+    assert [(span.original_start, span.original_end) for span in time_map.spans] == [(90.0, 128.0), (290.0, 330.0)]
+    local = localize_segment(segments[0], time_map)
+    assert local[LOCAL_WINDOW_KEY] == [0.0, 38.0]
+    # In the stitched file the answer stops after nine words and six silent seconds follow: to the rules that
+    # is a line someone finished, and it is inside the clip's own section.
+    index = sentence_bounds.unit_index_for(render)
+    first, last = sentence_bounds.resolve_units(index, 10.0, 28.0, 60.0)
+    assert index.unit(last).text == "At least a full day and two is better" and index.unit(last).end < 38.0
+    assert sentence_bounds.section_cuts(index, (0.0, 38.0)) == (None, last)
+
+    text, played = _play(render, segments[0])
+
+    assert text == " ".join(sentence for _speaker, sentence, _start, _pace in WORKSHOP[:4])
+    assert played == [pytest.approx((99.9, 123.25), abs=0.002)]
+    # The yard clip, whose section ends on a finished sentence, is left as the rules cut it.
+    assert _play(render, segments[1])[0] == " ".join(sentence for _speaker, sentence, _start, _pace in YARD[1:6])
+
+
+def test_only_a_sentence_still_being_said_at_a_sections_edge_counts_as_cut(tmp_path, sections):
+    render, _time_map = _stitched(tmp_path, WORKSHOP + YARD, [(90.0, 128.0), (290.0, 330.0)])
+    index = sentence_bounds.unit_index_for(render)
+    answer = next(unit.id for unit in index.units if unit.text.startswith("At least"))
+    # The workshop section ends inside the answer; the yard section begins in silence and ends on a full stop.
+    assert sentence_bounds.section_cuts(index, (0.0, 38.0)) == (None, answer)
+    assert sentence_bounds.section_cuts(index, (38.0, 78.0)) == (None, None)
+    # A section that begins inside a sentence: its first words are in lower case.
+    begun, _ = _stitched(tmp_path, WORKSHOP, [(101.0, 128.0)], name="begun")
+    begun_index = sentence_bounds.unit_index_for(begun)
+    assert sentence_bounds.section_cuts(begun_index, (0.0, 27.0))[0] == 1
+    assert begun_index.unit(1).text == "the board until it feels like glass."
+    # Speech that stopped well before the section's end was not cut by it, full stop or not.
+    trailing = [("A", "Nobody ever told me why", 100.0, 0.4), ("A", "We left it there.", 90.0, 0.4)]
+    paused, _ = _stitched(tmp_path, trailing, [(85.0, 106.0)], name="paused")
+    assert sentence_bounds.section_cuts(sentence_bounds.unit_index_for(paused), (0.0, 21.0)) == (None, None)
+    # A transcript without punctuation gives no way to tell, and nothing is named.
+    bare = [(speaker, text.rstrip(".?"), start, pace) for speaker, text, start, pace in WORKSHOP]
+    plain, _ = _stitched(tmp_path, bare, [(101.0, 128.0)], name="plain")
+    assert sentence_bounds.section_cuts(sentence_bounds.unit_index_for(plain), (0.0, 27.0)) == (None, None)
+    # A window the file has no words in.
+    assert sentence_bounds.section_cuts(index, (200.0, 240.0)) == (None, None)
+
+
+def test_a_cut_sentence_stays_when_the_clip_would_lose_most_of_its_pick_without_it(tmp_path, sections):
+    # One sentence fills the pick and is still being said where the section ends: there is no finished
+    # sentence late enough to close on, so the clip keeps its rough end instead of shrinking to a few seconds.
+    lecture = [
+        ("A", "Welcome back everybody.", 100.0, 0.4),
+        ("A", " ".join(["and", *(NUMBERS[k % 12] for k in range(70)), "done."]), 103.0, 0.5),   # 103.0 - 138.9
+    ]
+    render, time_map = _stitched(tmp_path, lecture, [(92.0, 130.0)])
+    pick = {"start_time": "01:42", "end_time": "02:00"}
+    local = localize_segment(pick, time_map)
+    assert local[LOCAL_WINDOW_KEY] == [0.0, 38.0]
+
+    resolved = render_ranges.resolve_render_ranges(render, local, None, 60.0)
+
+    played = time_map.to_original_ranges(resolved.keep_ranges)
+    assert played[-1][1] > 102.0 + 0.6 * 18.0
+    assert all(0.0 <= start < end <= 38.0 for start, end in resolved.keep_ranges)
+
+
+# One sentence still being said when the section begins, two whole ones, one still being said when it ends.
+# [(speaker, sentence, start, seconds per word)] on the source's clock; the section is 03:20-03:42.
+BRIDGE_HEAD = " ".join(["Everyone", *NUMBERS, *NUMBERS[:11], "ended."])          # 196.0 - 208.4
+BRIDGE_TAIL = " ".join(["Years", *NUMBERS, *NUMBERS[:6], "done."])               # 215.0 - 224.9
+BRIDGE = [
+    ("A", BRIDGE_HEAD, 196.0, 0.5),
+    ("A", "Then the ferry finally came back.", 209.0, 0.4),                       # ends 211.32
+    ("A", "Nobody missed the bridge after that.", 212.0, 0.4),                    # ends 214.32
+    ("A", BRIDGE_TAIL, 215.0, 0.5),
+]
+
+
+def test_both_cut_edges_together_must_leave_most_of_the_pick(tmp_path, sections):
+    render, _time_map = _stitched(tmp_path, BRIDGE, [(200.0, 222.0)])
+    index = sentence_bounds.unit_index_for(render)
+    assert [unit.text.split()[0] for unit in index.units] == ["eight", "Then", "Nobody", "Years"]
+    assert sentence_bounds.section_cuts(index, (0.0, 22.0)) == (1, 4)
+    # The pick 00:01-00:21 of this file: 7 s of it are the cut opening sentence, 6 s the cut closing one.
+    # Taken one at a time each edge leaves 60 %; together they would leave the 5.3 s in between.
+    assert sentence_bounds._clear_of_section_cuts(index, (1, 4), (0.0, 22.0), 1.0, 21.0) == (1, 3)
+    # With room for both (a pick that is mostly the two whole sentences), both edges move.
+    assert sentence_bounds._clear_of_section_cuts(index, (1, 4), (0.0, 22.0), 8.0, 16.0) == (2, 3)
+    # Only the opening fits: the cut closing sentence is half of this pick.
+    assert sentence_bounds._clear_of_section_cuts(index, (1, 4), (0.0, 22.0), 9.0, 22.0) == (2, 4)
+    # A half sentence that is no part of the pick goes without counting against it: the pick ends at 00:14.
+    assert sentence_bounds._clear_of_section_cuts(index, (1, 4), (0.0, 22.0), 0.0, 14.0) == (1, 3)
+    # An end that is the source's own is no cut, whatever is said there; the same for a beginning.
+    assert sentence_bounds._clear_of_section_cuts(index, (1, 4), (0.0, 22.0), 8.0, 16.0, (True, False)) == (2, 4)
+    assert sentence_bounds._clear_of_section_cuts(index, (1, 4), (0.0, 22.0), 8.0, 16.0, (False, True)) == (1, 3)
+    assert sentence_bounds._clear_of_section_cuts(index, (1, 4), (0.0, 22.0), 8.0, 16.0, (False, False)) == (1, 4)
+
+    # Through the render's own call, for the first pick: the clip closes on the last whole sentence and
+    # still opens where its section begins.
+    cut_in, cut_out = sentence_bounds.sentence_bounds(render, 1.0, 21.0, 60.0, window=(0.0, 22.0))
+    assert cut_in == 0.0 and cut_out == pytest.approx(14.67, abs=0.002)
+    # A reviewed clip is cut on its reviewed words, wherever its section's edges fall.
+    reviewed = sentence_bounds.sentence_bounds(render, 1.0, 21.0, 60.0, edges=(0.0, 21.9), window=(0.0, 22.0))
+    assert reviewed == (0.0, 22.0)
+
+
+def test_a_section_that_begins_with_the_source_or_ends_with_it_cuts_no_sentence_there(tmp_path, sections):
+    # A video that opens in the middle of a line, as a transcript writes it: in lower case.
+    opening = [
+        ("A", "and that is how the whole thing started for us back then.", 0.4, 0.4),     # ends 5.12
+        ("A", "We had one camera and no plan.", 6.0, 0.4),
+        ("A", "It took a year to finish.", 9.0, 0.4),
+        ("A", "Nobody believed it would work.", 12.0, 0.4),
+        ("A", "Then the first video went out.", 15.0, 0.4),
+        ("A", "Everything changed that week.", 18.0, 0.4),
+    ]
+    audio = _audio(tmp_path / "opening", opening)
+    pick = {"start_time": "00:00", "end_time": "00:16"}
+    render = _materialize([pick], audio, duration=600.0)
+    time_map = load_time_map(render)
+    assert time_map.source_duration == 600.0
+    local = localize_segment(pick, time_map)
+    assert local[LOCAL_WINDOW_KEY] == [0.0, 26.0] and local[LOCAL_WINDOW_CUTS_KEY] == [False, True]
+    assert _play(render, pick)[0].startswith("and that is how the whole thing started")
+    # The same words where a section begins in the middle of a video: the clip opens on the next sentence.
+    later_pick = {"start_time": "01:40", "end_time": "01:56"}
+    cut, cut_map = _stitched(tmp_path, [(s, t, at + 100.0, pace) for s, t, at, pace in opening], [(100.0, 126.0)], name="cut")
+    assert localize_segment(later_pick, cut_map)[LOCAL_WINDOW_CUTS_KEY] == [True, True]
+    assert _play(cut, later_pick)[0].startswith("We had one camera")
+
+    # A video whose last line has no full stop, said until the video ends. The workshop section reaches the
+    # end of the video: the answer is the end of what was said, and the clip takes it.
+    ending = [*WORKSHOP[:4], ("B", "At least a full day and two is better", 123.4, 0.5)]            # ends 127.8
+    audio = _audio(tmp_path / "ending", ending)
+    render = _materialize([dict(WORKSHOP_PICK)], audio, duration=128.0)
+    time_map = load_time_map(render)
+    assert [(span.original_start, span.original_end) for span in time_map.spans] == [(90.0, 128.0)]
+    assert time_map.source_duration == 128.0
+    local = localize_segment(WORKSHOP_PICK, time_map)
+    assert local[LOCAL_WINDOW_CUTS_KEY] == [True, False]
+    assert _play(render, dict(WORKSHOP_PICK))[0].endswith("At least a full day and two is better")
+    # The same file without the video's length on record (written before it was, or a live stream): its end
+    # counts as a cut, and the clip closes on the question.
+    save_time_map(render, build_time_map([(90.0, 128.0)]))
+    sentence_bounds._INDEX_CACHE.clear()
+    assert localize_segment(WORKSHOP_PICK, load_time_map(render))[LOCAL_WINDOW_CUTS_KEY] == [True, True]
+    assert _play(render, dict(WORKSHOP_PICK))[0].endswith("before the second one?")
+
+
+def test_the_timeline_records_the_sources_length_and_old_or_broken_records_mean_unknown(tmp_path):
+    from dataclasses import replace
+
+    media = tmp_path / "render.mp4"
+    plain = build_time_map([(100.0, 150.0), (302.0, 342.0)])
+    assert plain.source_duration is None and plain.stretch_cuts(110.0, 140.0) == (True, True)
+    save_time_map(media, plain)
+    assert "source_duration" not in json.loads(youtube_source.timeline_path(media).read_text())
+    assert load_time_map(media) == plain
+    known = replace(build_time_map([(0.0, 50.0), (302.0, 342.0)]), source_duration=342.0)
+    save_time_map(media, known)
+    loaded = load_time_map(media)
+    assert loaded == known and loaded.source_duration == 342.0
+    # The first stretch begins with the source, the last one ends with it; the join between them is a cut.
+    assert loaded.stretch_cuts(10.0, 40.0) == (False, True)
+    assert loaded.stretch_cuts(312.0, 332.0) == (True, False)
+    assert loaded.stretch_cuts(100.0, 200.0) == (True, True)       # nothing of it in the file
+    # A section that stops a second short of the end is cut; one within a few frames of it is not.
+    assert replace(known, source_duration=343.0).stretch_cuts(312.0, 332.0) == (True, True)
+    assert replace(known, source_duration=342.1).stretch_cuts(312.0, 332.0) == (True, False)
+    for bad in ("342", None, True, float("nan"), float("inf"), -5.0, 0, [342.0]):
+        payload = json.loads(youtube_source.timeline_path(media).read_text())
+        payload["source_duration"] = bad
+        youtube_source.timeline_path(media).write_text(json.dumps(payload))
+        again = load_time_map(media)
+        assert again is not None and again.spans == known.spans and again.source_duration is None, bad
+    # What a localized segment carries is read as two cuts unless it is two real booleans.
+    assert local_window_cuts({LOCAL_WINDOW_CUTS_KEY: [False, True]}) == (False, True)
+    for bad in (None, [], [False], [0, 1], ["false", "true"], [False, True, True], "ft", {}):
+        assert local_window_cuts({LOCAL_WINDOW_CUTS_KEY: bad}) == (True, True), bad
+    assert local_window_cuts({}) == (True, True) and local_window_cuts(None) == (True, True)

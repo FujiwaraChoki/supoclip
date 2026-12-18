@@ -424,7 +424,7 @@ async def test_combine_job_reports_while_it_fetches_its_inputs(tmp_path, monkeyp
 
     @asynccontextmanager
     async def sessions():
-        yield SimpleNamespace(commit=AsyncMock(), execute=AsyncMock())
+        yield SimpleNamespace(commit=AsyncMock(), execute=AsyncMock(), info={})
 
     monkeypatch.setattr("src.database.AsyncSessionLocal", sessions)
     monkeypatch.setattr(editor_service, "restore_session_media", slow_fetch)

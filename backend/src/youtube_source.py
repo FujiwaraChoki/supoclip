@@ -22,13 +22,13 @@ import subprocess
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from .config import get_config
 from .download_progress import DownloadRecovery, report_download_recovery
-from .segment_edges import EDGE_KEY, EDGE_OFFSET_KEY, LOCAL_WINDOW_KEY, reviewed_edges
+from .segment_edges import EDGE_KEY, EDGE_OFFSET_KEY, LOCAL_WINDOW_CUTS_KEY, LOCAL_WINDOW_KEY, reviewed_edges
 from .youtube_proxy import (
     AudioDownloadForbidden,
     ByteBudget,
@@ -214,6 +214,9 @@ class TimeMap:
     """Maps original source time onto a concatenated local file."""
 
     spans: tuple[TimeSpan, ...]
+    # Length of the whole source, when the job that built the file knew it: a span that reaches it ends
+    # with the source, not at a cut. None for files written before this was recorded, and for live streams.
+    source_duration: Optional[float] = None
 
     def contains(self, timestamp: float) -> bool:
         return any(span.original_start <= timestamp <= span.original_end for span in self.spans)
@@ -270,10 +273,10 @@ class TimeMap:
                 return None
         return pieces[0][2], pieces[-1][3]
 
-    def contiguous_local_range(
+    def contiguous_stretch(
         self, start: float, end: float, tolerance: float = COVERAGE_TOLERANCE_SECONDS
-    ) -> Optional[tuple[float, float]]:
-        """The stretch of the file that plays the source on without a jump, around ``start``-``end``.
+    ) -> Optional[list[TimeSpan]]:
+        """The pieces of the file that play the source on without a jump, around ``start``-``end``.
 
         A file stitched from sections plays stretches of the source that are
         far apart, one right after the other. This is the whole stretch that
@@ -301,9 +304,35 @@ class TimeMap:
             )
             if held > most:
                 best, most = stretch, held
+        return best
+
+    def contiguous_local_range(
+        self, start: float, end: float, tolerance: float = COVERAGE_TOLERANCE_SECONDS
+    ) -> Optional[tuple[float, float]]:
+        """The stretch of the file that plays the source on without a jump, around ``start``-``end``.
+
+        The file's own seconds of ``contiguous_stretch``; None when the file holds nothing of the range.
+        """
+        best = self.contiguous_stretch(start, end, tolerance)
         if best is None:
             return None
         return best[0].local_start, best[-1].local_end
+
+    def stretch_cuts(
+        self, start: float, end: float, tolerance: float = COVERAGE_TOLERANCE_SECONDS
+    ) -> tuple[bool, bool]:
+        """Whether the stretch around ``start``-``end`` begins and ends at a cut the download made.
+
+        It begins at a cut unless it begins with the source. It ends at one unless the source's length is
+        known and the stretch reaches it: whatever is being said at a cut goes on in the source, while the
+        source's own last word is the end of what was said.
+        """
+        best = self.contiguous_stretch(start, end, tolerance)
+        if best is None:
+            return True, True
+        begins_at_cut = best[0].original_start > tolerance
+        ends_at_cut = self.source_duration is None or best[-1].original_end < self.source_duration - tolerance
+        return begins_at_cut, ends_at_cut
 
     def to_local_ranges(
         self, ranges: Iterable[tuple[float, float]], *, strict: bool = False
@@ -380,6 +409,8 @@ def save_time_map(media_path: Path, time_map: TimeMap) -> None:
             for span in time_map.spans
         ],
     }
+    if time_map.source_duration is not None:
+        payload["source_duration"] = time_map.source_duration
     # Write then rename, so a reader never sees half a timeline.
     destination = timeline_path(media_path)
     temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
@@ -401,10 +432,14 @@ def load_time_map(media_path: Path) -> Optional[TimeMap]:
             )
             for item in payload.get("spans") or []
         )
+        source_duration = payload.get("source_duration") if isinstance(payload, dict) else None
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
         logger.warning("Ignoring unreadable YouTube timeline sidecar %s", path)
         return None
-    return TimeMap(spans) if spans else None
+    if (isinstance(source_duration, bool) or not isinstance(source_duration, (int, float))
+            or not math.isfinite(source_duration) or source_duration <= 0):
+        source_duration = None
+    return TimeMap(spans, float(source_duration) if source_duration is not None else None) if spans else None
 
 
 def shift_transcript(payload: dict, time_map: TimeMap) -> dict:
@@ -556,8 +591,11 @@ def localize_segment(segment: dict, time_map: TimeMap) -> dict:
             # As the render reads them: ranges it cannot use leave the clip to its labels.
             explicit = explicit or bool(normalize_source_ranges(local[key]))
     local.pop(LOCAL_WINDOW_KEY, None)
+    local.pop(LOCAL_WINDOW_CUTS_KEY, None)
     if window is not None and not explicit:
         local[LOCAL_WINDOW_KEY] = [window[0], window[1]]
+        # A stretch that begins with the source, or ends with it, cuts no sentence in half there.
+        local[LOCAL_WINDOW_CUTS_KEY] = list(time_map.stretch_cuts(start, end))
     return local
 
 
@@ -1758,6 +1796,11 @@ def materialize_clip_source(
     work = _work_dir(video_id, task_id)
     render_path = work / "render.mp4"
     time_map = assemble_timeline(deduped, render_path)
+    known_duration = _positive_duration(duration)
+    if known_duration is not None and math.isfinite(known_duration) and not live:
+        # A section that reaches the end of the video ends with it. A live stream has no end yet.
+        time_map = replace(time_map, source_duration=known_duration)
+        save_time_map(render_path, time_map)
     source_audio = audio_path or cached_audio or _audio_path(directory, _load_manifest(directory, video_id))
     if source_audio:
         # Keep the original words for canonical backup, including a retry
