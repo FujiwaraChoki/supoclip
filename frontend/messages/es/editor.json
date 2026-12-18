@@ -10,6 +10,7 @@
   "status": {
     "preparing": "Preparando la vista previa…",
     "saved": "Todos los cambios guardados",
+    "notInClip": "aún no están en tu clip",
     "unsaved": "Cambios sin guardar",
     "saving": "Guardando…",
     "saveFailed": "Error al guardar · el borrador quedó en este dispositivo",
@@ -110,6 +111,14 @@
   "framing": {
     "title": "Encuadre",
     "description": "Arrastra el video en la vista previa para mantener a tu sujeto en foco.",
+    "generatedDescription": "Este clip conserva el encuadre que SupoClip eligió para cada plano.",
+    "noRoomDescription": "El video llena el cuadro exactamente. Acerca el zoom y luego arrástralo para elegir qué queda a la vista.",
+    "reframeHint": "Reencuadra a mano: vuelve el video completo y lo arrastras a su sitio. Así un solo encuadre vale para todo el clip, y Deshacer recupera esta composición.",
+    "reframe": "Reencuadrar a mano",
+    "generatedNoRoom": "La composición generada llena el cuadro exactamente. Acerca el zoom para moverla, o reencuadra a mano.",
+    "noRoom": "El video no tiene espacio para moverse en esta dirección. Acerca el zoom primero.",
+    "blockedGenerated": "La composición generada no se puede arrastrar. Reencuadra a mano para mover el video.",
+    "blocked": "El video encaja exactamente en el cuadro, así que no hay hacia dónde arrastrarlo. Acerca el zoom primero.",
     "aspect": "Relación de aspecto",
     "sourceRatio": "Orig",
     "aspects": {
@@ -150,6 +159,8 @@
   "preview": {
     "fontError": "No se pudo cargar la fuente de los subtítulos. Revisa tu conexión antes de exportar.",
     "framingHint": "Arrastra el video para reencuadrar · los subtítulos se quedan en su lugar",
+    "framingGeneratedHint": "Composición generada · elige «Reencuadrar a mano» para mover el video",
+    "framingNoRoomHint": "Acerca el zoom para mover el video",
     "captionHint": "Arrastra el texto para moverlo · arrastra una esquina para cambiar el tamaño · haz clic para editar",
     "region": "Vista previa del video",
     "title": "Vista previa",
@@ -198,6 +209,12 @@
     "outPoint": "Segundos del punto de salida",
     "setIn": "Marcar entrada",
     "setOut": "Marcar salida",
+    "setInHint": "Empezar este segmento en el cabezal de reproducción",
+    "setOutHint": "Terminar este segmento en el cabezal de reproducción",
+    "markHint": "Marca un rango y luego quítalo o conserva solo ese rango",
+    "footageRange": "Segundos dentro del video de este clip, de 0 a {duration}",
+    "footageStart": "El video del clip empieza aquí, así que el corte no puede ir antes. Los cortes pueden acortar un clip, no alargarlo.",
+    "footageEnd": "El video del clip termina aquí, así que el corte no puede ir después. Los cortes pueden acortar un clip, no alargarlo.",
     "reversible": "Los cortes se pueden deshacer",
     "segments": "Segmentos",
     "segment": "Segmento {n}",
@@ -328,7 +345,14 @@
     "savingClipProgress": "Guardando clip {progress}%",
     "clipSaved": "Clip guardado: listo para publicar",
     "clipUpToDate": "Clip guardado",
-    "saveBeforeLeave": "No se pudo guardar tu borrador. Haz clic en Atrás de nuevo para salir de todos modos."
+    "saveBeforeLeave": "No se pudo guardar tu borrador. Haz clic en Atrás de nuevo para salir de todos modos.",
+    "saveClipHint": "Pasa estos cambios al clip de tu biblioteca, para que las descargas y publicaciones los usen.",
+    "clipUpToDateHint": "Tu clip ya tiene todos los cambios.",
+    "exportHint": "Descarga una copia con estos cambios. El clip de tu biblioteca se queda como está.",
+    "leaveTitle": "Tu clip aún no tiene estos cambios",
+    "leaveDescription": "Tus cambios están guardados como borrador, pero el clip de tu biblioteca sigue siendo la versión anterior. Guarda el clip para actualizarlo, o sal y retoma el borrador más tarde.",
+    "leaveWithDraft": "Salir y conservar el borrador",
+    "saveClipAndLeave": "Guardar clip y salir"
   },
   "shortcuts": {
     "cuts": "Corte anterior / siguiente",

@@ -10,6 +10,7 @@
   "status": {
     "preparing": "Preparando a prévia…",
     "saved": "Todas as alterações salvas",
+    "notInClip": "ainda não estão no seu clipe",
     "unsaved": "Alterações não salvas",
     "saving": "Salvando…",
     "saveFailed": "Falha ao salvar · rascunho mantido neste dispositivo",
@@ -110,6 +111,14 @@
   "framing": {
     "title": "Enquadramento",
     "description": "Arraste o vídeo na prévia para manter o assunto em foco.",
+    "generatedDescription": "Este clipe mantém o enquadramento que o SupoClip escolheu para cada plano.",
+    "noRoomDescription": "O vídeo preenche o quadro exatamente. Aumente o zoom e depois arraste para escolher o que fica à vista.",
+    "reframeHint": "Reenquadre à mão: o vídeo inteiro volta e você arrasta até o lugar certo. Aí um só enquadramento vale para o clipe todo, e Desfazer traz este layout de volta.",
+    "reframe": "Reenquadrar à mão",
+    "generatedNoRoom": "O layout gerado preenche o quadro exatamente. Aumente o zoom para mover, ou reenquadre à mão.",
+    "noRoom": "O vídeo não tem espaço para se mover nessa direção. Aumente o zoom primeiro.",
+    "blockedGenerated": "O layout gerado não pode ser arrastado. Reenquadre à mão para mover o vídeo.",
+    "blocked": "O vídeo cabe exatamente no quadro, então não há para onde arrastar. Aumente o zoom primeiro.",
     "aspect": "Proporção",
     "sourceRatio": "Orig",
     "aspects": {
@@ -150,6 +159,8 @@
   "preview": {
     "fontError": "Não foi possível carregar a fonte das legendas. Verifique sua conexão antes de exportar.",
     "framingHint": "Arraste o vídeo para reenquadrar · as legendas ficam no lugar",
+    "framingGeneratedHint": "Layout gerado · escolha “Reenquadrar à mão” para mover o vídeo",
+    "framingNoRoomHint": "Aumente o zoom para mover o vídeo",
     "captionHint": "Arraste o texto para mover · arraste um canto para redimensionar · clique para editar",
     "region": "Prévia do vídeo",
     "title": "Prévia",
@@ -198,6 +209,12 @@
     "outPoint": "Segundos do ponto de saída",
     "setIn": "Marcar entrada",
     "setOut": "Marcar saída",
+    "setInHint": "Começar este segmento no cursor de reprodução",
+    "setOutHint": "Terminar este segmento no cursor de reprodução",
+    "markHint": "Marque um intervalo e depois remova ou mantenha só ele",
+    "footageRange": "Segundos dentro do vídeo deste clipe, de 0 a {duration}",
+    "footageStart": "O vídeo do clipe começa aqui, então o corte não pode ser antes. Cortes podem encurtar um clipe, não alongar.",
+    "footageEnd": "O vídeo do clipe termina aqui, então o corte não pode ser depois. Cortes podem encurtar um clipe, não alongar.",
     "reversible": "Os cortes podem ser desfeitos",
     "segments": "Segmentos",
     "segment": "Segmento {n}",
@@ -328,7 +345,14 @@
     "savingClipProgress": "Salvando clipe {progress}%",
     "clipSaved": "Clipe salvo — pronto para publicar",
     "clipUpToDate": "Clipe salvo",
-    "saveBeforeLeave": "Não foi possível salvar seu rascunho. Clique em Voltar novamente para sair mesmo assim."
+    "saveBeforeLeave": "Não foi possível salvar seu rascunho. Clique em Voltar novamente para sair mesmo assim.",
+    "saveClipHint": "Coloca estas edições no clipe da sua biblioteca, para que downloads e posts usem.",
+    "clipUpToDateHint": "Seu clipe já tem todas as edições.",
+    "exportHint": "Baixa uma cópia com estas edições. O clipe da sua biblioteca continua como está.",
+    "leaveTitle": "Seu clipe ainda não tem estas edições",
+    "leaveDescription": "Suas edições estão guardadas como rascunho, mas o clipe da sua biblioteca ainda é a versão anterior. Salve o clipe para atualizar, ou saia e retome o rascunho depois.",
+    "leaveWithDraft": "Sair e manter o rascunho",
+    "saveClipAndLeave": "Salvar clipe e sair"
   },
   "shortcuts": {
     "cuts": "Corte anterior / próximo",

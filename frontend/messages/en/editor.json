@@ -10,6 +10,7 @@
   "status": {
     "preparing": "Preparing preview…",
     "saved": "All changes saved",
+    "notInClip": "not in your clip yet",
     "unsaved": "Unsaved changes",
     "saving": "Saving…",
     "saveFailed": "Save failed · draft kept locally",
@@ -110,6 +111,14 @@
   "framing": {
     "title": "Framing",
     "description": "Drag the video in the preview to keep your subject in focus.",
+    "generatedDescription": "This clip keeps the framing SupoClip picked for each shot.",
+    "noRoomDescription": "The video fills the frame exactly. Zoom in, then drag it to choose what stays in view.",
+    "reframeHint": "Reframe by hand to get the whole video back and drag it into place. One framing then covers the whole clip, and Undo brings this layout back.",
+    "reframe": "Reframe by hand",
+    "generatedNoRoom": "The generated layout fills the frame exactly. Zoom in to move it, or reframe by hand.",
+    "noRoom": "The video has no room to move this way. Zoom in first.",
+    "blockedGenerated": "The generated layout can't be dragged. Reframe by hand to move the video.",
+    "blocked": "The video fits the frame exactly, so there is nowhere to drag it. Zoom in first.",
     "aspect": "Aspect ratio",
     "sourceRatio": "Src",
     "aspects": {
@@ -150,6 +159,8 @@
   "preview": {
     "fontError": "Caption font could not load. Check your connection before exporting.",
     "framingHint": "Drag the video to reframe · captions stay in place",
+    "framingGeneratedHint": "Generated layout · choose “Reframe by hand” to move the video",
+    "framingNoRoomHint": "Zoom in to move the video",
     "captionHint": "Drag text to move · drag a corner to resize · click to edit",
     "region": "Video preview",
     "title": "Preview",
@@ -198,6 +209,12 @@
     "outPoint": "Out point seconds",
     "setIn": "Set In",
     "setOut": "Set Out",
+    "setInHint": "Start this segment at the playhead",
+    "setOutHint": "End this segment at the playhead",
+    "markHint": "Mark a range, then remove it or keep only it",
+    "footageRange": "Seconds into this clip's video, from 0 to {duration}",
+    "footageStart": "The clip's video starts here, so the cut can't go earlier. Cuts can shorten a clip, not extend it.",
+    "footageEnd": "The clip's video ends here, so the cut can't go later. Cuts can shorten a clip, not extend it.",
     "reversible": "Cuts stay reversible",
     "segments": "Segments",
     "segment": "Segment {n}",
@@ -328,7 +345,14 @@
     "savingClipProgress": "Saving clip {progress}%",
     "clipSaved": "Clip saved — ready to publish",
     "clipUpToDate": "Clip saved",
-    "saveBeforeLeave": "Couldn't save your draft. Click Back again to leave anyway."
+    "saveBeforeLeave": "Couldn't save your draft. Click Back again to leave anyway.",
+    "saveClipHint": "Put these edits into the clip in your library, so downloads and posts use them.",
+    "clipUpToDateHint": "Your clip already has every edit.",
+    "exportHint": "Download a copy with these edits. The clip in your library stays as it is.",
+    "leaveTitle": "Your clip doesn't have these edits yet",
+    "leaveDescription": "Your edits are kept as a draft, but the clip in your library is still the earlier version. Save the clip to update it, or leave and pick the draft up later.",
+    "leaveWithDraft": "Leave, keep draft",
+    "saveClipAndLeave": "Save clip and leave"
   },
   "shortcuts": {
     "cuts": "Previous / next cut",

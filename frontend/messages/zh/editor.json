@@ -10,6 +10,7 @@
   "status": {
     "preparing": "正在准备预览…",
     "saved": "所有更改已保存",
+    "notInClip": "尚未写入片段",
     "unsaved": "有未保存的更改",
     "saving": "正在保存…",
     "saveFailed": "保存失败 · 草稿保留在本地",
@@ -110,6 +111,14 @@
   "framing": {
     "title": "构图",
     "description": "在预览里拖动视频，让主体保持在焦点中。",
+    "generatedDescription": "这个片段沿用 SupoClip 为每个镜头选定的构图。",
+    "noRoomDescription": "视频正好填满画面。先放大，再拖动来选择保留在画面里的部分。",
+    "reframeHint": "手动构图：完整画面会回来，你把它拖到合适的位置。之后整个片段使用同一个构图，撤销可以恢复这个布局。",
+    "reframe": "手动构图",
+    "generatedNoRoom": "生成的布局正好填满画面。放大后可以移动，或改为手动构图。",
+    "noRoom": "视频在这个方向上没有可移动的空间。请先放大。",
+    "blockedGenerated": "生成的布局无法拖动。改为手动构图即可移动视频。",
+    "blocked": "视频正好贴合画面，没有可拖动的空间。请先放大。",
     "aspect": "画面比例",
     "sourceRatio": "原",
     "aspects": {
@@ -150,6 +159,8 @@
   "preview": {
     "fontError": "字幕字体无法加载。导出前请检查网络。",
     "framingHint": "拖动视频重新构图 · 字幕保持不动",
+    "framingGeneratedHint": "生成的布局 · 选择“手动构图”即可移动视频",
+    "framingNoRoomHint": "放大后即可移动视频",
     "captionHint": "拖动文字以移动 · 拖动角点以调整大小 · 点击以编辑",
     "region": "视频预览",
     "title": "预览",
@@ -198,6 +209,12 @@
     "outPoint": "出点秒数",
     "setIn": "设置入点",
     "setOut": "设置出点",
+    "setInHint": "让这个片段从播放头处开始",
+    "setOutHint": "让这个片段在播放头处结束",
+    "markHint": "标记一个范围，然后删除它或只保留它",
+    "footageRange": "此片段视频内的秒数，从 0 到 {duration}",
+    "footageStart": "片段的视频从这里开始，剪切点不能再提前。剪切只能缩短片段，不能延长。",
+    "footageEnd": "片段的视频到这里结束，剪切点不能再延后。剪切只能缩短片段，不能延长。",
     "reversible": "剪切可以撤销",
     "segments": "片段",
     "segment": "片段 {n}",
@@ -328,7 +345,14 @@
     "savingClipProgress": "正在保存片段 {progress}%",
     "clipSaved": "片段已保存，可直接发布",
     "clipUpToDate": "片段已保存",
-    "saveBeforeLeave": "无法保存草稿。再次点击返回以强制离开。"
+    "saveBeforeLeave": "无法保存草稿。再次点击返回以强制离开。",
+    "saveClipHint": "把这些修改写入素材库里的片段，下载和发布都会用上。",
+    "clipUpToDateHint": "你的片段已包含所有修改。",
+    "exportHint": "下载一份带有这些修改的副本。素材库里的片段保持不变。",
+    "leaveTitle": "你的片段还没有这些修改",
+    "leaveDescription": "你的修改已作为草稿保留，但素材库里的片段仍是之前的版本。保存片段即可更新，或先离开，稍后继续编辑草稿。",
+    "leaveWithDraft": "离开并保留草稿",
+    "saveClipAndLeave": "保存片段并离开"
   },
   "shortcuts": {
     "cuts": "上一个 / 下一个剪切点",

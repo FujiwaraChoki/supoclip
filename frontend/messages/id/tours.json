@@ -151,6 +151,24 @@
       "body": "Setiap zoom dan suara adalah satu blok di sini, dan jalur musik menunjukkan musik di bawah suara. Seret blok untuk memindahkannya, klik dua kali untuk mengubahnya, atau pilih lalu tekan Delete. Klik dua kali di tempat kosong untuk menambah suara."
     }
   },
+  "studio-editing": {
+    "intro": {
+      "title": "Perbaiki klip di studio",
+      "body": "Framing meleset, potongan terlalu cepat, teks salah? Setiap klip yang dihasilkan bisa diubah di sini. Sekilas tentang tiga hal yang paling sering diperbaiki."
+    },
+    "framing": {
+      "title": "Atur ulang framing",
+      "body": "Klip terbuka dengan framing yang dipilih SupoClip untuk tiap shot. Tekan “Atur framing sendiri” di tab ini untuk mengambil alih: seluruh video muncul lagi, lalu kamu menyeretnya ke posisi yang pas atau memperbesarnya."
+    },
+    "cuts": {
+      "title": "Geser potongannya",
+      "body": "Seret salah satu ujung klip di timeline, atau tekan Set In atau Set Out di penunjuk waktu. Tandai rentang menghapus bagian di tengah. Potongan memendekkan klip; tidak bisa melewati video asal klip itu."
+    },
+    "save": {
+      "title": "Simpan klip memperbarui klipmu",
+      "body": "Editanmu disimpan sebagai draf selama kamu bekerja. Tekan Simpan klip untuk memasukkannya ke klip di pustakamu. Ekspor mengunduh salinan dan membiarkan klipmu seperti semula."
+    }
+  },
   "skip": "Lewati",
   "live-clipping": {
     "intro": {

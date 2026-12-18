@@ -9,6 +9,7 @@ import {
   Crop,
   Highlighter,
   Info,
+  Move,
   Palette,
   Play,
   Plus,
@@ -40,11 +41,14 @@ import {
   captionKey,
   captionTransform,
   clamp,
+  framingRoom,
+  manualFraming,
   outputSize,
   replaceWords,
   setCaptionVisualSize,
   textTransform,
   uid,
+  usesGeneratedLayout,
   type CaptionWord,
   type EditDocument,
   type CaptionStyle,
@@ -560,6 +564,10 @@ export const Inspector = memo(function Inspector({
     [applying, setApplying] = useState(false);
   const caption = (change: Partial<CaptionStyle>, group = "caption-style") =>
     update((d) => ({ ...d, captions: { ...d.captions, ...change } }), group);
+  // The generated layout is one finished picture: it can be zoomed, and moved only once zoomed in.
+  const generatedLayout = usesGeneratedLayout(doc, asset);
+  const room = framingRoom(doc, asset);
+  const noRoomHint = generatedLayout ? t("framing.generatedNoRoom") : t("framing.noRoom");
   return (
     <Panel
       aria-label={t("inspector.tools")}
@@ -578,10 +586,12 @@ export const Inspector = memo(function Inspector({
                 className: "h-auto min-w-0 flex-col gap-1 rounded-lg px-0.5 py-1.5 text-[11px] text-muted-foreground data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_2px_rgb(0_0_0/0.08)]",
                 children: <><Icon />{t(`tabs.${id}`)}</>,
               };
-              // The studio tour opens the Edits tab and points at its trigger.
+              // The studio tours open a tab and point at its trigger.
               return id === "edits"
                 ? <TabsTrigger key={id} data-tour="studio-edits-tab" {...trigger} />
-                : <TabsTrigger key={id} {...trigger} />;
+                : id === "framing"
+                  ? <TabsTrigger key={id} data-tour="studio-framing-tab" {...trigger} />
+                  : <TabsTrigger key={id} {...trigger} />;
             })}
           </TabsList>
         </div>
@@ -977,12 +987,27 @@ export const Inspector = memo(function Inspector({
           <TabsContent value="framing" className="space-y-6 p-4">
             <Section
               title={t("framing.title")}
-              description={t("framing.description")}
+              description={t(generatedLayout ? "framing.generatedDescription" : room.x || room.y ? "framing.description" : "framing.noRoomDescription")}
             >
               {asset.landscapeRecommended && doc.framing.aspect !== "original" && <Alert><Info /><AlertDescription>
                 {t("framing.landscapeHint")}
                 <Button variant="outline" size="sm" className="mt-2 w-full" onClick={() => update(current => ({ ...current, framing: { ...current.framing, aspect: "original", fit: "contain", zoom: 1, x: .5, y: .5 } }))}>{t("framing.useLandscape")}</Button>
               </AlertDescription></Alert>}
+              {generatedLayout && (
+                <Alert data-testid="reframe-notice">
+                  <Move />
+                  <AlertDescription>
+                    {t("framing.reframeHint")}
+                    <Button
+                      size="sm"
+                      className="mt-2 w-full"
+                      onClick={() => update((current) => ({ ...current, framing: manualFraming(current.framing) }))}
+                    >
+                      {t("framing.reframe")}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
               <Field label={t("framing.aspect")}>
                 <ToggleGroup
                   type="single"
@@ -1071,6 +1096,8 @@ export const Inspector = memo(function Inspector({
                 max={100}
                 value={doc.framing.x * 100}
                 unit="%"
+                disabled={!room.x}
+                hint={!room.x && room.y ? noRoomHint : undefined}
                 onChange={(x) =>
                   update(
                     (d) => ({ ...d, framing: { ...d.framing, x: x / 100 } }),
@@ -1084,6 +1111,8 @@ export const Inspector = memo(function Inspector({
                 max={100}
                 value={doc.framing.y * 100}
                 unit="%"
+                disabled={!room.y}
+                hint={!room.y ? noRoomHint : undefined}
                 onChange={(y) =>
                   update(
                     (d) => ({ ...d, framing: { ...d.framing, y: y / 100 } }),
@@ -1095,6 +1124,7 @@ export const Inspector = memo(function Inspector({
                 size="sm"
                 variant="outline"
                 className="w-full"
+                disabled={!room.x && !room.y && doc.framing.zoom === 1}
                 onClick={() =>
                   update((d) => ({
                     ...d,

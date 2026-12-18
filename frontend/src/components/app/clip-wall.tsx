@@ -301,21 +301,25 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                 {clip.text && <TranscriptPreview text={clip.text} clipTitle={clipTitle(clip, t)} />}
                 {children}
               </div>
-              <div className="mt-auto flex flex-wrap items-center gap-2 border-t bg-muted/30 px-5 py-3">
-                <Button size="sm" onClick={onDownload} disabled={busy}>
-                  {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
-                </Button>
-                {editable && (
-                  <Button size="sm" variant="outline" asChild>
-                    <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
+              <div className="mt-auto border-t bg-muted/30 px-5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" onClick={onDownload} disabled={busy}>
+                    {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
                   </Button>
-                )}
-                {actions}
-                {onDelete && (
-                  <Button size="sm" variant="ghost" className="ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}>
-                    <Trash2 className="size-4" />{t("delete")}
-                  </Button>
-                )}
+                  {editable && (
+                    <Button size="sm" variant="outline" asChild>
+                      <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
+                    </Button>
+                  )}
+                  {actions}
+                  {onDelete && (
+                    <Button size="sm" variant="ghost" className="ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}>
+                      <Trash2 className="size-4" />{t("delete")}
+                    </Button>
+                  )}
+                </div>
+                {/* Says what the editor is for, at the moment someone is judging the clip. */}
+                {editable && <p className="mt-2 text-xs text-muted-foreground">{t("editHint")}</p>}
               </div>
             </div>
           </>

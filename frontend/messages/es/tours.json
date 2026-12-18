@@ -151,6 +151,24 @@
       "body": "Cada zoom y cada sonido es un bloque aquí, y la pista de música muestra la base bajo la voz. Arrastra un bloque para moverlo, haz doble clic para cambiarlo, o selecciónalo y pulsa Supr. Haz doble clic en un hueco vacío para añadir un sonido."
     }
   },
+  "studio-editing": {
+    "intro": {
+      "title": "Corrige un clip en el estudio",
+      "body": "¿El encuadre falla, un corte llega antes de tiempo, un subtítulo está mal? Aquí puedes cambiar cualquier clip generado. Un vistazo rápido a las tres cosas que más se corrigen."
+    },
+    "framing": {
+      "title": "Reencuádralo",
+      "body": "Un clip se abre con el encuadre que SupoClip eligió para cada plano. Pulsa «Reencuadrar a mano» en esta pestaña para tomar el control: vuelve el video completo y lo arrastras a su sitio o acercas el zoom."
+    },
+    "cuts": {
+      "title": "Mueve los cortes",
+      "body": "Arrastra cualquiera de los extremos del clip en la línea de tiempo, o pulsa Marcar entrada o Marcar salida en el cabezal de reproducción. Marcar rango quita una parte del medio. Los cortes acortan un clip; no pueden ir más allá del video del que salió."
+    },
+    "save": {
+      "title": "Guardar clip actualiza tu clip",
+      "body": "Tus cambios se guardan como borrador mientras trabajas. Pulsa Guardar clip para pasarlos al clip de tu biblioteca. Exportar descarga una copia y deja tu clip como está."
+    }
+  },
   "skip": "Omitir",
   "live-clipping": {
     "intro": {

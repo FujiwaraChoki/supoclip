@@ -90,6 +90,22 @@ describe("ClipTile", () => {
 });
 
 describe("ClipFocus", () => {
+  it("says what the editor is for beside the way into it, only where the clip can be edited", () => {
+    const props = {
+      clip: clip({ hook_title: "The bank calls back" }), taskId: "t", index: 0, total: 1, busy: false,
+      onNavigate: vi.fn(), onClose: vi.fn(), onDownload: vi.fn(), hookTypeLabel: () => "",
+    };
+    const hint = "Framing or cuts not right? Open the editor to reframe, trim or fix captions, then save the clip.";
+    const { unmount } = render(<ClipFocus {...props} editable />);
+    expect(screen.getByRole("link", { name: "Open in editor" })).toHaveAttribute("href", "/tasks/t/edit?clip=clip-1");
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    unmount();
+    render(<ClipFocus {...props} editable={false} />);
+    expect(screen.queryByText(hint)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open in editor" })).toBeNull();
+  });
+
+
   it("lists the source moments of a stitched clip and what a part delivers", () => {
     render(
       <ClipFocus

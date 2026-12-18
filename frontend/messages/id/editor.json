@@ -10,6 +10,7 @@
   "status": {
     "preparing": "Menyiapkan pratinjau…",
     "saved": "Semua perubahan tersimpan",
+    "notInClip": "belum masuk ke klipmu",
     "unsaved": "Perubahan belum disimpan",
     "saving": "Menyimpan…",
     "saveFailed": "Gagal menyimpan · draf tetap di perangkat",
@@ -110,6 +111,14 @@
   "framing": {
     "title": "Framing",
     "description": "Seret video di pratinjau agar subjek tetap fokus.",
+    "generatedDescription": "Klip ini memakai framing yang dipilih SupoClip untuk tiap shot.",
+    "noRoomDescription": "Video pas memenuhi frame. Perbesar, lalu seret untuk memilih bagian yang tetap terlihat.",
+    "reframeHint": "Atur framing sendiri: seluruh video muncul lagi dan kamu menyeretnya ke posisi yang pas. Satu framing lalu berlaku untuk seluruh klip, dan Urungkan mengembalikan tata letak ini.",
+    "reframe": "Atur framing sendiri",
+    "generatedNoRoom": "Tata letak hasil pembuatan pas memenuhi frame. Perbesar untuk menggesernya, atau atur framing sendiri.",
+    "noRoom": "Video tidak punya ruang untuk digeser ke arah ini. Perbesar dulu.",
+    "blockedGenerated": "Tata letak hasil pembuatan tidak bisa diseret. Atur framing sendiri untuk menggeser video.",
+    "blocked": "Video pas dengan frame, jadi tidak bisa diseret ke mana pun. Perbesar dulu.",
     "aspect": "Rasio aspek",
     "sourceRatio": "Sumber",
     "aspects": {
@@ -150,6 +159,8 @@
   "preview": {
     "fontError": "Font caption tidak bisa dimuat. Periksa koneksimu sebelum mengekspor.",
     "framingHint": "Seret video untuk mengatur framing · caption tetap di tempatnya",
+    "framingGeneratedHint": "Tata letak hasil pembuatan · pilih “Atur framing sendiri” untuk menggeser video",
+    "framingNoRoomHint": "Perbesar untuk menggeser video",
     "captionHint": "Seret teks untuk memindahkan · seret sudut untuk mengubah ukuran · klik untuk mengedit",
     "region": "Pratinjau video",
     "title": "Pratinjau",
@@ -198,6 +209,12 @@
     "outPoint": "Detik titik out",
     "setIn": "Set In",
     "setOut": "Set Out",
+    "setInHint": "Mulai segmen ini di penunjuk waktu",
+    "setOutHint": "Akhiri segmen ini di penunjuk waktu",
+    "markHint": "Tandai rentang, lalu hapus atau simpan hanya rentang itu",
+    "footageRange": "Detik di dalam video klip ini, dari 0 sampai {duration}",
+    "footageStart": "Video klip ini mulai di sini, jadi potongan tidak bisa lebih awal. Potongan bisa memendekkan klip, bukan memanjangkannya.",
+    "footageEnd": "Video klip ini berakhir di sini, jadi potongan tidak bisa lebih akhir. Potongan bisa memendekkan klip, bukan memanjangkannya.",
     "reversible": "Potongan tetap bisa dibatalkan",
     "segments": "Segmen",
     "segment": "Segmen {n}",
@@ -328,7 +345,14 @@
     "savingClipProgress": "Menyimpan klip {progress}%",
     "clipSaved": "Klip tersimpan — siap dipublikasikan",
     "clipUpToDate": "Klip tersimpan",
-    "saveBeforeLeave": "Draf tidak dapat disimpan. Klik Kembali lagi untuk tetap keluar."
+    "saveBeforeLeave": "Draf tidak dapat disimpan. Klik Kembali lagi untuk tetap keluar.",
+    "saveClipHint": "Masukkan editan ini ke klip di pustakamu, supaya unduhan dan postingan memakainya.",
+    "clipUpToDateHint": "Klipmu sudah memuat semua editan.",
+    "exportHint": "Unduh salinan dengan editan ini. Klip di pustakamu tetap seperti semula.",
+    "leaveTitle": "Klipmu belum memuat editan ini",
+    "leaveDescription": "Editanmu tersimpan sebagai draf, tetapi klip di pustakamu masih versi sebelumnya. Simpan klip untuk memperbaruinya, atau keluar dan lanjutkan drafnya nanti.",
+    "leaveWithDraft": "Keluar, simpan draf",
+    "saveClipAndLeave": "Simpan klip dan keluar"
   },
   "shortcuts": {
     "cuts": "Potongan sebelumnya / berikutnya",
