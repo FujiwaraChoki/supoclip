@@ -15,6 +15,7 @@ import fcntl
 import inspect
 import json
 import logging
+import math
 import os
 import shutil
 import subprocess
@@ -27,6 +28,7 @@ from typing import Callable, Iterable, Optional
 
 from .config import get_config
 from .download_progress import DownloadRecovery, report_download_recovery
+from .segment_edges import EDGE_KEY, EDGE_OFFSET_KEY, LOCAL_WINDOW_KEY, reviewed_edges
 from .youtube_proxy import (
     AudioDownloadForbidden,
     ByteBudget,
@@ -147,6 +149,14 @@ def ranges_from_segments(segments: Iterable[dict]) -> list[tuple[float, float]]:
     A segment with explicit ranges (a planned workflow clip, an edited or
     merged clip) plays only those. Its MM:SS labels are display text, and for
     a recap or trailer they would span minutes that never play.
+
+    A highlight plays from its reviewed first word to its reviewed last one
+    (``edge_seconds``), which can sit a sentence or two outside its labels.
+    The interval covers both, so the padded section holds the words the
+    render cuts on, and no other section is stitched in next to them. It
+    stays on whole seconds, as labels are: a section that started on a
+    fraction would put every label of the stitched file between two seconds,
+    and ``localize_segment`` writes labels in whole seconds.
     """
     collected: list[tuple[float, float]] = []
     for segment in segments:
@@ -165,6 +175,9 @@ def ranges_from_segments(segments: Iterable[dict]) -> list[tuple[float, float]]:
         start = parse_clock(segment.get("start_time"))
         end = parse_clock(segment.get("end_time"))
         if not explicit and start is not None and end is not None and end > start:
+            edges = reviewed_edges(segment, start, end)
+            if edges is not None:
+                start, end = min(start, float(math.floor(edges[0]))), max(end, float(math.ceil(edges[1])))
             collected.append((start, end))
         hook_start = parse_clock(segment.get("hook_start_time"))
         hook_end = parse_clock(segment.get("hook_end_time"))
@@ -256,6 +269,41 @@ class TimeMap:
             if current[0] > previous[1] + tolerance or abs(current[2] - previous[3]) > tolerance:
                 return None
         return pieces[0][2], pieces[-1][3]
+
+    def contiguous_local_range(
+        self, start: float, end: float, tolerance: float = COVERAGE_TOLERANCE_SECONDS
+    ) -> Optional[tuple[float, float]]:
+        """The stretch of the file that plays the source on without a jump, around ``start``-``end``.
+
+        A file stitched from sections plays stretches of the source that are
+        far apart, one right after the other. This is the whole stretch that
+        holds most of ``start``-``end`` (pieces that follow each other in the
+        source and in the file, within the tolerance ``covered_local_range``
+        allows, are one stretch). Before and after it the file shows another
+        part of the video. None when the file holds nothing of the range.
+        """
+        stretches: list[list[TimeSpan]] = []
+        for span in sorted(self.spans, key=lambda item: item.local_start):
+            previous = stretches[-1][-1] if stretches else None
+            if (
+                previous is not None
+                and abs(span.original_start - previous.original_end) <= tolerance
+                and abs(span.local_start - previous.local_end) <= tolerance
+            ):
+                stretches[-1].append(span)
+            else:
+                stretches.append([span])
+        best: Optional[list[TimeSpan]] = None
+        most = 0.0
+        for stretch in stretches:
+            held = sum(
+                max(0.0, min(end, span.original_end) - max(start, span.original_start)) for span in stretch
+            )
+            if held > most:
+                best, most = stretch, held
+        if best is None:
+            return None
+        return best[0].local_start, best[-1].local_end
 
     def to_local_ranges(
         self, ranges: Iterable[tuple[float, float]], *, strict: bool = False
@@ -465,6 +513,8 @@ def copy_transcript_sidecar(source: Path, dest: Path, time_map: Optional[TimeMap
 
 
 def localize_segment(segment: dict, time_map: TimeMap) -> dict:
+    """A segment on the timeline of the file ``time_map`` describes (a file stitched from sections)."""
+    from .clip_source_map import normalize_source_ranges
     from .media.timeline import seconds_to_mmss
 
     local = dict(segment)
@@ -473,19 +523,41 @@ def localize_segment(segment: dict, time_map: TimeMap) -> dict:
         if parsed is None:
             continue
         local[key] = seconds_to_mmss(time_map.to_local(parsed))
-    # Reviewed word times take precedence over the labels at render time.
-    # Never snap an unavailable word to the join between unrelated sections.
-    edges = segment.get("edge_seconds")
-    if isinstance(edges, (list, tuple)) and len(edges) == 2:
-        start, end = map(float, edges)
-        if any(span.original_start <= start < end <= span.original_end for span in time_map.spans):
-            local["edge_seconds"] = [time_map.to_local(start), time_map.to_local(end)]
-        else:
-            local.pop("edge_seconds")
+    start, end = parse_clock(segment.get("start_time")), parse_clock(segment.get("end_time"))
+    # The stretch of the file this clip is in. The render keeps a clip cut from its labels inside it: on
+    # either side the file plays another part of the video.
+    window = (
+        time_map.contiguous_local_range(start, end)
+        if start is not None and end is not None and end > start
+        else None
+    )
+    # Reviewed word times take precedence over the labels at render time, so they are mapped exactly or
+    # not at all: a word the file does not hold is never snapped to the join between two sections.
+    edges = reviewed_edges(segment, start, end)
+    placed = time_map.covered_local_range(*edges) if edges is not None else None
+    if placed is not None and window is not None and not (
+        window[0] - COVERAGE_TOLERANCE_SECONDS <= placed[0] and placed[1] <= window[1] + COVERAGE_TOLERANCE_SECONDS
+    ):
+        placed = None
+    local.pop(EDGE_KEY, None)
+    local.pop(EDGE_OFFSET_KEY, None)
+    if placed is not None and placed[1] > placed[0]:
+        local[EDGE_KEY] = [placed[0], placed[1]]
+    elif edges is not None:
+        logger.info(
+            "Reviewed edges of clip %s-%s are not in the downloaded sections; its labels are resolved instead",
+            segment.get("start_time"), segment.get("end_time"),
+        )
+    explicit = False
     for key in ("keep_ranges", "source_ranges"):
         ranges = segment.get(key)
         if ranges:
             local[key] = time_map.to_local_ranges(ranges)
+            # As the render reads them: ranges it cannot use leave the clip to its labels.
+            explicit = explicit or bool(normalize_source_ranges(local[key]))
+    local.pop(LOCAL_WINDOW_KEY, None)
+    if window is not None and not explicit:
+        local[LOCAL_WINDOW_KEY] = [window[0], window[1]]
     return local
 
 

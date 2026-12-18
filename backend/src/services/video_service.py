@@ -126,7 +126,14 @@ from ..media.upload_ingest import (
     upload_needs_remote_copy,
 )
 from ..media_storage import MediaStorage
-from ..source_range import SourceRange, cut_audio_range, private_link, segment_end_seconds, shift_segment
+from ..source_range import (
+    SourceRange,
+    cut_audio_range,
+    private_link,
+    restored_segment,
+    segment_end_seconds,
+    shift_segment,
+)
 from ..media.mp4_fragments import fragmented_mp4_duration
 from ..media.ffmpeg import (
     cap_video_short_side,
@@ -2922,6 +2929,11 @@ class VideoService:
                     ]
                     if not segments_json:
                         raise Exception("No new moments in this part of the stream")
+            elif source_range is not None:
+                # A final plan was saved after that move and is not moved again. Its reviewed edges are used
+                # only when they are known to have moved with the labels (a plan saved before they did holds
+                # them on the part's timeline).
+                segments_json = [restored_segment(segment, source_range.start) for segment in segments_json]
             section_duration = (
                 source_range.source_duration if source_range is not None else file_duration
             )

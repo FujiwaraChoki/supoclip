@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..clip_source_map import normalize_source_ranges, source_range_bounds
+from ..segment_edges import local_window, reviewed_edges
 from ..workflows.durations import WORKFLOW_RENDER_HARD_MAX_SECONDS
 from ..workflows.language import is_no_space
 from .common import logger
@@ -105,6 +106,8 @@ def _resolve_legacy(
     # length and keeps its range.
     fallback = segment.get("hook_type") == "fallback" and not provided_keep_ranges and len(source_ranges) == 1
     on_sentences = False
+    # A clip cut from its labels on a file stitched from sections stays in its own stretch of that file.
+    window: Optional[Range] = None
     if fallback:
         range_start, range_end = source_ranges[0]
         start_seconds, end_seconds = fallback_window(
@@ -126,11 +129,13 @@ def _resolve_legacy(
         # The labels become a first and a last sentence (media.sentence_bounds): a clip opens on a sentence
         # that stands alone and closes on a finished one, inside the cap. Without word timings the start
         # is snapped word by word, as before.
-        reviewed = segment.get("edge_seconds")
+        # Stored edges are used only when they are two real times next to these labels (``segment_edges``).
+        reviewed = reviewed_edges(segment, start_seconds, end_seconds)
+        window = local_window(segment)
         sentences = sentence_bounds(
             video_path, start_seconds, end_seconds, max_clip_seconds,
-            **({"edges": (float(reviewed[0]), float(reviewed[1]))}
-               if isinstance(reviewed, (list, tuple)) and len(reviewed) == 2 else {}),
+            **({"edges": reviewed} if reviewed is not None else {}),
+            **({"window": window} if window is not None else {}),
         )
         on_sentences = sentences is not None
         if sentences is not None:
@@ -153,6 +158,12 @@ def _resolve_legacy(
     if not on_sentences:
         # Sentence bounds already end on a finished sentence; extending again would run into the next one.
         keep_ranges = extend_keep_ranges_to_sentence_boundary(video_path, keep_ranges)
+    if window is not None:
+        # Whatever placed the cuts (sentences, the word-level snap, the extension to a sentence end), none
+        # of it plays the section stitched in next to this one.
+        keep_ranges = normalize_source_ranges(
+            (max(start, window[0]), min(end, window[1])) for start, end in keep_ranges
+        )
     clip_text = segment.get("text", "")
     if not provided_keep_ranges and not source_ranges:
         keep_ranges = apply_segment_hook_teaser(video_path, keep_ranges, segment)

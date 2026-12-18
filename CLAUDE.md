@@ -177,6 +177,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/ai.py` | Pydantic AI agents, system prompt, segment validation |
 | `src/video_utils.py` | Clip render composition, FX render ladder (`create_optimized_clip`), subtitles |
 | `src/media/sentence_bounds.py`, `src/media/edge_listen.py` | Highlights' sentence edges; the second listen at each cut (in-process word corrections) |
+| `src/segment_edges.py` | A segment's stored reviewed edges (`edge_seconds`): when they can be trusted, and the record of their move onto the source's timeline |
 | `src/media/scene_context.py`, `src/media/screen_text.py`, `src/media/source_captions.py` | Fill-first 9:16 plan, local OCR, text the source burns in |
 | `src/clip_editor.py` | Clip trim, split, merge, export presets |
 | `src/editor_document.py` | Clip studio draft model (segments, words, captions, framing, B-roll) and server render |

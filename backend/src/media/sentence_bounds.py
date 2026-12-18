@@ -32,6 +32,7 @@ service sees most. A language without lists still gets the mechanical part.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import threading
@@ -105,6 +106,9 @@ EDGE_CONTEXT_UNITS = 6
 EDGE_INSIDE_UNITS = 4
 EDGE_MAX_SHIFT_SECONDS = 20.0
 REVIEWED_EDGE_TOLERANCE = 0.3
+# Word times in a stitched file are whole milliseconds on its own timeline: a word at the very start or end of
+# a stretch can read this far outside it.
+WINDOW_EDGE_SECONDS = 0.002
 # What the rules may shorten a pick to, as a share of what was picked.
 MIN_KEPT_SHARE = 0.6
 
@@ -495,8 +499,26 @@ _INDEX_CACHE_SIZE = 8
 _INDEX_LOCK = threading.Lock()     # renders run in worker threads
 
 
-def unit_index_for(video_path: Path) -> Optional[Any]:
-    """The sentence units of ``video_path``'s word sidecar (cached per file), or None without word timings."""
+def _words_within(words: Sequence[Any], window: Tuple[float, float]) -> List[Any]:
+    """The sidecar words (milliseconds) spoken inside ``window`` (seconds): those whose middle is in it."""
+    low, high = float(window[0]) * 1000.0, float(window[1]) * 1000.0
+    kept = []
+    for word in words:
+        try:
+            middle = (float(word["start"]) + float(word["end"])) / 2.0
+        except (KeyError, TypeError, ValueError):
+            continue
+        if low <= middle <= high:
+            kept.append(word)
+    return kept
+
+
+def unit_index_for(video_path: Path, window: Optional[Tuple[float, float]] = None) -> Optional[Any]:
+    """The sentence units of ``video_path``'s word sidecar (cached per file), or None without word timings.
+
+    ``window`` (the file's own seconds) takes the words spoken inside it only: one stretch of a file stitched
+    from sections, read as the transcript of that part of the video and nothing else.
+    """
     from ..workflows.units import build_units
     from .transcription import load_cached_transcript_data, word_fix_generation
 
@@ -507,6 +529,8 @@ def unit_index_for(video_path: Path) -> Optional[Any]:
         return None
     # Corrections recorded for the transcript (media.edge_listen) make it a different transcript.
     key, stamp = str(sidecar), (stat.st_mtime_ns, stat.st_size, word_fix_generation(video_path))
+    if window is not None:
+        key = f"{key}|{float(window[0]):.3f}-{float(window[1]):.3f}"
     with _INDEX_LOCK:
         cached = _INDEX_CACHE.get(key)
     if cached and cached[0] == stamp:
@@ -514,6 +538,10 @@ def unit_index_for(video_path: Path) -> Optional[Any]:
     transcript_data = load_cached_transcript_data(video_path)
     if not transcript_data or not transcript_data.get("words"):
         return None
+    if window is not None:
+        transcript_data = {**transcript_data, "words": _words_within(transcript_data["words"], window)}
+        if not transcript_data["words"]:
+            return None
     try:
         index = build_units(transcript_data, "")
     except Exception as exc:  # noqa: BLE001 - the caller falls back to the word-level snap
@@ -529,6 +557,8 @@ def unit_index_for(video_path: Path) -> Optional[Any]:
 def units_at(index: Any, first_word_start: float, last_word_end: float) -> Optional[Tuple[int, int]]:
     """The units whose first word starts at ``first_word_start`` and whose last word ends at ``last_word_end``
     (the edges an edge review stored), or None when the transcript no longer has them."""
+    if not (math.isfinite(first_word_start) and math.isfinite(last_word_end)):
+        return None  # every comparison with NaN is false, and would name the transcript's first sentence
     first = min(index.units, key=lambda unit: abs(unit.start - first_word_start))
     last = min(index.units, key=lambda unit: abs(unit.end - last_word_end))
     if (abs(first.start - first_word_start) > REVIEWED_EDGE_TOLERANCE
@@ -593,14 +623,28 @@ def apply_edge_review(
     return first, last
 
 
+def _units_inside(index: Any, units: Tuple[int, int], window: Tuple[float, float]) -> bool:
+    """Whether the clip from unit ``units[0]`` to ``units[1]`` is spoken inside ``window`` (seconds)."""
+    return (index.unit(units[0]).start >= window[0] - WINDOW_EDGE_SECONDS
+            and index.unit(units[1]).end <= window[1] + WINDOW_EDGE_SECONDS)
+
+
 def sentence_bounds(
     video_path: Path, start: float, end: float, max_seconds: float,
     edges: Optional[Tuple[float, float]] = None,
+    window: Optional[Tuple[float, float]] = None,
 ) -> Optional[Tuple[float, float]]:
     """Source seconds a highlight labelled ``start``-``end`` plays: from a sentence's first word to a sentence's last.
 
     ``edges`` are a reviewed clip's stored edges (first word start, last word end): they are used as they are
     when the transcript still has them, and the labels are resolved otherwise.
+
+    ``window`` is given for a file stitched from sections: the stretch of it this clip is in (the file's own
+    seconds). Right before and after that stretch the file holds words from another part of the video, with
+    no silence in between, so a rule that reads on to the sentence before or the answer after can take them
+    for the clip's own. A clip that would leave the window is resolved again on the window's words only,
+    and no cut is placed outside it. Reviewed edges that no sentence of such a file starts or ends on are
+    looked up as words first; the labels are resolved only when the words are not there either.
 
     None when the transcript has no word timings (the caller keeps its word-level snap), or when the labels
     do not hold a sentence.
@@ -621,6 +665,13 @@ def sentence_bounds(
                 units = _units_for_edge_words(index, first_start, last_end)
             else:
                 units = units_at(index, float(edges[0]), float(edges[1]))
+                if units is None and window is not None:
+                    # A stitched file holds the reviewed words, but a section that starts or ends inside a
+                    # long sentence divides that sentence at other words than the whole transcript did, and
+                    # then no sentence starts or ends exactly on them. They are found as words.
+                    units = _units_for_edge_words(index, float(edges[0]), float(edges[1]))
+                    if units is not None:
+                        logger.info("Reviewed edges of clip %.0f-%.0f found as words in the stitched file", start, end)
         if units is not None and index.cut_out[units[1]] - index.cut_in[units[0]] > float(max_seconds) + 0.05:
             capped = _within_cap(index, units[0], units[1], float(max_seconds), index.unit(units[0]).start)
             units = (units[0], capped) if capped is not None else None
@@ -628,16 +679,29 @@ def sentence_bounds(
             units = resolve_units(index, float(start), float(end), float(max_seconds))
         return units
 
-    try:
+    # None while the whole file's transcript is read; ``window`` once the clip had to be resolved inside it.
+    scope: Optional[Tuple[float, float]] = None
+
+    def resolve_in_window(index: Any) -> Tuple[Any, Optional[Tuple[int, int]]]:
+        nonlocal scope
         units = resolve(index)
+        if units is not None and window is not None and scope is None and not _units_inside(index, units, window):
+            scope = (float(window[0]), float(window[1]))
+            logger.info("Clip %.0f-%.0f read on past its own section; resolving it on that section's words", start, end)
+            index = unit_index_for(video_path, scope)
+            units = resolve(index) if index is not None else None
+        return index, units
+
+    try:
+        index, units = resolve_in_window(index)
         if units is not None:
             # Listen to the audio around the two cuts. Where the transcript is corrected, the clip is resolved
             # again on the corrected one, which is what every later call for this clip sees.
             from .edge_listen import retime_around
 
             if retime_around(video_path, index, units[0], units[1]):
-                fresh = unit_index_for(video_path)
-                again = resolve(fresh) if fresh is not None else None
+                fresh = unit_index_for(video_path, scope)
+                fresh, again = resolve_in_window(fresh) if fresh is not None else (None, None)
                 if again is not None:
                     index, units = fresh, again
     except Exception as exc:  # noqa: BLE001 - never lose a clip over its edges
@@ -662,6 +726,10 @@ def sentence_bounds(
         cut_in = float(start)
     if end - closing.end > SILENT_EDGE_SECONDS and not _speech_between(index, closing.end, end):
         cut_out = min(float(end), cut_in + float(max_seconds))
+    if window is not None:
+        # The lead-in before the first word and the padding after the last stay in this stretch too: a few
+        # frames past it are a flash of another scene.
+        cut_in, cut_out = max(cut_in, float(window[0])), min(cut_out, float(window[1]))
     if cut_out - cut_in < 0.5:
         return None
     return cut_in, cut_out
@@ -688,7 +756,7 @@ def _units_for_edge_words(index: Any, first_start: float, last_end: float) -> Op
     sentence, its last words open that sentence, and the clip closes before them.
     """
     words = index.words
-    if not len(words):
+    if not len(words) or not (math.isfinite(first_start) and math.isfinite(last_end)):
         return None
     first_word = min(range(len(words)), key=lambda at: abs(words[at].start - first_start))
     last_word = min(range(len(words)), key=lambda at: abs(words[at].end - last_end))

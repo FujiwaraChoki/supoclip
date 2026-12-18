@@ -6,7 +6,7 @@ SupoClip can download YouTube media with `yt-dlp` through a residential proxy, t
 
 1. A sticky proxy session, forced over IPv4; a transient transport failure can rotate the session for that failed download.
 2. Modest audio only (about 128 kbps m4a) for the duration check, transcription, audio peaks, and clip selection.
-3. After clips are chosen, only those time ranges, padded (default ±10 seconds) with overlaps merged, at or below 1080p.
+3. After clips are chosen, only those time ranges, padded (default ±10 seconds) with overlaps merged, at or below 1080p. A highlight's range runs from its reviewed first word to its reviewed last one when those sit outside its whole-second labels, so the words it is cut on are in its own section.
 4. Audio and sections land in `{TEMP_DIR}/youtube-cache/{video_id}/`. Regenerating clips, editing captions, and opening the editor reuse that cache. A new section is fetched only when an edit extends past the cached ranges.
 5. Each attempt logs `youtube_provider`, `youtube_video_id`, `youtube_download_kind`, `youtube_outcome`, `youtube_bytes`, and `task_id`. A successful HLS or full-timeline section retry also sets `youtube_fallback` to `hls_audio` or `section`. Axiom can sum bytes per provider. Proxy URLs and signed media URLs are redacted.
 
@@ -34,6 +34,12 @@ so keyframe alignment and AAC padding do not shift later transcript spans.
 This uses additional local CPU for the selected ranges. Cache manifests mark
 the original-audio selection policy; older audio and section entries are
 regenerated, while an existing full source remains available.
+
+The sections of a job are stitched into one file, so the end of one part of
+the video is followed at once by the start of another. A highlight is cut
+inside its own stretch of that file: reviewed word times are mapped onto it
+exactly or not used, and the sentence rules never read on into the section
+placed next to it (`localize_segment`, `media/sentence_bounds.py`).
 
 If a format cannot be sliced, the job tries a bounded full 1080p download through the proxy. A proxy network failure skips that repeat attempt. With a proxy configured, the fallback order is always **proxy → API Router → Apify primary (Titan in production) → configured emergency actors → direct yt-dlp**, regardless of the legacy primary-provider setting. `APIFY_EXPENSIVE_FALLBACKS` defaults to `false`, so only the primary Apify actor runs. Production explicitly enables Marielise then Scraper One with a shared $1 Apify budget and a $0.50 per-actor ceiling (Titan keeps its smaller $0.03 cap). The spending allowance is shared, not reset between actors. Leave high-cap actors (marielise.dev, scraper_one, dami_studio, and anything else with a multi-dollar run cap) out of `APIFY_YOUTUBE_FALLBACK_ACTORS` unless that flag is `true`. Actor ids stay in private environment configuration.
 

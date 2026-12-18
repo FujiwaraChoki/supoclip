@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
+from .segment_edges import EDGE_KEY, EDGE_OFFSET_KEY, finite_number, reviewed_edges, stored_edges
+
 logger = logging.getLogger(__name__)
 
 METADATA_KEY = "source_range"
@@ -263,14 +265,65 @@ def shift_segment(segment: Dict[str, Any], offset: float) -> Dict[str, Any]:
             shifted[key] = parsed + offset
         else:
             shifted[key] = seconds_to_mmss(parsed + offset)
-    edges = segment.get("edge_seconds")
-    if isinstance(edges, (list, tuple)) and len(edges) == 2:
-        shifted["edge_seconds"] = [float(edge) + offset for edge in edges]
+    # Reviewed edges are word times on the same timeline as the labels and move with them. How far they
+    # moved is recorded, so a plan read back later (``restored_segment``) knows they are on the source's.
+    edges = reviewed_edges(segment, parse_clock(segment.get("start_time")), parse_clock(segment.get("end_time")))
+    moved_before = finite_number(segment.get(EDGE_OFFSET_KEY, 0.0))
+    shifted.pop(EDGE_KEY, None)
+    shifted.pop(EDGE_OFFSET_KEY, None)
+    if edges is not None and moved_before is not None:
+        shifted[EDGE_KEY] = [edges[0] + offset, edges[1] + offset]
+        shifted[EDGE_OFFSET_KEY] = moved_before + offset
     for key in ("keep_ranges", "source_ranges"):
         ranges = segment.get(key)
         if ranges:
             shifted[key] = [[float(start) + offset, float(end) + offset] for start, end in ranges]
     return shifted
+
+
+# A review that moves an edge writes the label from it: the whole second its word time falls in. The stored
+# time is rounded to the millisecond, so it can read a millisecond outside that second.
+_LABEL_ROUNDING_SECONDS = 0.001
+
+
+def _labelled_from(edge: float, label: Optional[float]) -> bool:
+    return label is not None and -_LABEL_ROUNDING_SECONDS <= edge - label <= 1.0 + _LABEL_ROUNDING_SECONDS
+
+
+def restored_segment(segment: Dict[str, Any], offset: float) -> Dict[str, Any]:
+    """A segment read back from a part's final plan, with reviewed edges only when they are on the source's timeline.
+
+    The plan is saved after ``shift_segment``, and a retry or a preview unlock renders it without shifting
+    again. Plans saved before the edges moved with the labels hold source labels next to edges on the
+    part's own timeline; resolved as they are, such a clip opens on whatever is said ``offset`` seconds
+    earlier. So a pair is used only with the record that it moved by ``offset``. A pair without any record
+    is moved now only when the labels prove where it is (a review that moved an edge wrote both labels
+    from the pair), and dropped otherwise: the render then resolves the labels, and nothing is moved twice.
+    """
+    from .youtube_source import parse_clock
+
+    if not offset or not isinstance(segment, dict) or not (EDGE_KEY in segment or EDGE_OFFSET_KEY in segment):
+        return segment
+    edges = stored_edges(segment)
+    recorded = segment.get(EDGE_OFFSET_KEY)
+    moved = finite_number(recorded)
+    if edges is not None and moved is not None and abs(moved - offset) < _LABEL_ROUNDING_SECONDS:
+        return segment
+    restored = dict(segment)
+    restored.pop(EDGE_KEY, None)
+    restored.pop(EDGE_OFFSET_KEY, None)
+    if edges is not None and recorded is None and (
+        _labelled_from(edges[0] + offset, parse_clock(segment.get("start_time")))
+        and _labelled_from(edges[1] + offset, parse_clock(segment.get("end_time")))
+    ):
+        restored[EDGE_KEY] = [edges[0] + offset, edges[1] + offset]
+        restored[EDGE_OFFSET_KEY] = float(offset)
+    else:
+        logger.info(
+            "Dropped reviewed edges of clip %s-%s: not known to be on the source's timeline",
+            segment.get("start_time"), segment.get("end_time"),
+        )
+    return restored
 
 
 def segment_end_seconds(segment: Dict[str, Any]) -> float:
