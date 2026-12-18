@@ -87,7 +87,9 @@ def test_a_fade_to_black_is_not_a_title_card(tmp_path):
     video = _dark_video(tmp_path, "testsrc2=s=320x180:r=8:d=60,drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:"
                                   "enable='between(mod(t,20),5,7)'")
     assert fw.title_cards(video, 0.0, 60.0) == []
-    assert fw.fallback_window(video, 0.0, 60.0, 30.0, 60.0) == (0.0, 30.0)
+    # No chapter to end on: the clip is 30 s of the footage, the stretch the fewest fades interrupt.
+    start, end = fw.fallback_window(video, 0.0, 60.0, 30.0, 60.0)
+    assert end - start == pytest.approx(30.0) and (start, end) == (15.0, 45.0)
 
 
 def test_dark_footage_that_moves_or_lasts_is_not_a_title_card(tmp_path):

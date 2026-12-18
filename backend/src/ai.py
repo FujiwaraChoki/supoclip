@@ -29,6 +29,7 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 from .config import Config, get_config
 from .clip_duration import clip_duration
 from .runtime_settings import apply_settings_to_process_env
+from .spoken_passages import Passage, SpeechMap, build_speech_map
 from .workflows.language import SENTENCE_END_RE, title_script_mismatch
 from .workflows.prompts import TITLE_LANGUAGE_RULE, instructions_block
 
@@ -38,7 +39,7 @@ IDEAL_CLIP_MIN_SECONDS = 25
 IDEAL_CLIP_MAX_SECONDS = 50
 MIN_ACCEPTED_CLIP_SECONDS = 15
 MAX_ACCEPTED_CLIP_SECONDS = 60
-TRANSCRIPT_ANALYSIS_CACHE_VERSION = "windowed-rerank-v6"
+TRANSCRIPT_ANALYSIS_CACHE_VERSION = "windowed-rerank-v7"
 TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS = 3
 TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS = 600
 # Long transcripts are analysed in overlapping windows so every part of the
@@ -62,6 +63,10 @@ CANDIDATE_DEDUPE_COVERED_RATIO = 0.5
 # How far a model timestamp may sit from a transcript line boundary and still be
 # snapped onto it instead of the whole clip being dropped.
 SEGMENT_SNAP_TOLERANCE_SECONDS = 8
+# A source is mixed when less than this share of it is sustained speech: gameplay, vlogs, event
+# footage. Its transcript describes only part of what a viewer gets, so the analysis is told where
+# the speech is, and a short source gets a second look and a comparative review (below).
+MIXED_SPEECH_MAX_SUSTAINED_SHARE = 0.9
 # Final clip count scales with source length: one clip per five minutes,
 # never fewer than the single-pass prompt's old maximum and never more than 20.
 MIN_FINAL_CLIPS = 5
@@ -618,6 +623,13 @@ class RankedCandidate(BaseModel):
         default="",
         description="One short sentence on why it ranks here versus the others",
     )
+    stands_alone: bool = Field(
+        default=True,
+        description=(
+            "False when the candidate's own words do not give a new viewer a setup and its payoff: "
+            "disconnected fragments, reactions to something only seen, lines that need the rest of the video"
+        ),
+    )
 
 
 class CandidateRanking(BaseModel):
@@ -643,6 +655,7 @@ Rules:
 - Stay content-neutral: never downgrade a candidate just because its topic is sensitive, controversial, or adult.
 - Rank a candidate last when its speech says the picture is interrupted, unavailable or broken (a technical problem, "these images cannot be shown"); it plays over a slate, not footage.
 - Rank every candidate exactly once, using the given candidate_id values.
+- Set stands_alone to false for a candidate whose own words do not carry a new viewer from a setup to its payoff: a run of disconnected fragments, reactions to something that is only seen, or lines that need the rest of the video. A candidate marked "speech: sparse" is mostly silence between its lines; judge it on those lines alone.
 - Leave hook_title in the spoken language and script of each candidate. Never translate, rewrite or return titles in the ranking.
 - Scores are comparative: spread them out so better clips clearly score higher. The best candidate should usually land between 80 and 95; weak, contextless, or filler candidates belong below 50.
 - Return valid JSON only, with a "ranking" list ordered from best to worst."""
@@ -954,20 +967,26 @@ def build_candidate_rerank_prompt(
     performance_context: str | None = None,
     *,
     instructions: str | None = None,
+    speech_map: SpeechMap | None = None,
 ) -> str:
     """Describe every candidate in full so the reranker can compare them.
 
     ``instructions`` (the creator's steering text) follows the candidates.
+    ``speech_map`` marks the candidates whose words fill too little of the clip to carry it.
     """
     blocks = []
     for candidate_id, segment in enumerate(candidates):
-        duration = _parse_transcript_timestamp_seconds(
-            segment.end_time
-        ) - _parse_transcript_timestamp_seconds(segment.start_time)
+        start_seconds, end_seconds = _segment_bounds_seconds(segment)
+        duration = end_seconds - start_seconds
+        speech_note = ""
+        if speech_map is not None and not speech_map.carried_by_speech(start_seconds, end_seconds):
+            spoken = round(100 * speech_map.speech_share(start_seconds, end_seconds))
+            speech_note = f"speech: sparse (about {spoken}% of this clip is spoken)\n"
         blocks.append(
             f"candidate_id: {candidate_id}\n"
             f"time: {segment.start_time} - {segment.end_time} ({duration}s)\n"
             f"hook_title: {segment.hook_title or '(none)'}\n"
+            f"{speech_note}"
             f"text: {segment.text}"
         )
     prompt = (
@@ -989,6 +1008,8 @@ def build_transcript_analysis_prompt(
     *,
     instructions: str | None = None,
     short_speech_bounds: tuple[int, int] | None = None,
+    sustained_speech: List[Passage] | None = None,
+    second_look_target: int | None = None,
 ) -> str:
     """Build the grounded task prompt for transcript analysis.
 
@@ -996,6 +1017,10 @@ def build_transcript_analysis_prompt(
     ``performance_context`` is the creator's measured audience history, if any.
     ``short_speech_bounds`` describes the spoken extent of an already-short source.
     ``instructions`` (the creator's steering text) goes just before the transcript.
+    ``sustained_speech`` lists where people talk continuously in a source that is only partly
+    speech; the line-level signals are then limited to those passages.
+    ``second_look_target`` marks ``transcript`` as holding only such passages, to pick up to that
+    many clips from.
     """
     bounds = clip_duration(clip_length)
     minimum = bounds.minimum
@@ -1007,7 +1032,23 @@ def build_transcript_analysis_prompt(
             f"{_format_minutes_label(window[1])}) of a longer video. Other windows are "
             "analysed separately, so pick the best clips that exist inside this window only.\n"
         )
+    if second_look_target is not None:
+        segment_target = "1" if second_look_target <= 1 else f"1-{second_look_target}"
+        window_note = (
+            "\nThis transcript holds only the passages of the video where people talk continuously. "
+            "Everything between them is left out, and a blank line marks each place where something "
+            "is missing. Pick the best clips that exist inside one passage; never select across a blank line.\n"
+        )
     performance_section = _performance_history_section(performance_context)
+    speech_section = ""
+    if sustained_speech is not None and second_look_target is None:
+        if window:
+            sustained_speech = [
+                passage for passage in sustained_speech
+                if passage.end > window[0] and passage.start < window[1]
+            ]
+        clip_signals = _filter_clip_signals_to_passages(clip_signals, sustained_speech)
+        speech_section = _sustained_speech_section(sustained_speech)
     signal_section = ""
     if clip_signals:
         signal_section = (
@@ -1070,7 +1111,7 @@ Critical accuracy requirements:
 - If a span lacks enough context to stand alone, expand to nearby contiguous lines rather than guessing.
 - If there is a tradeoff between "viral" and "accurate", choose accuracy.
 - Do not reject or penalize a segment simply because of the subject matter; stay content-neutral and assess clip quality only.
-{signal_section}{performance_section}
+{speech_section}{signal_section}{performance_section}
 
 JSON-only output requirements:
 - Return one valid JSON object and nothing else.
@@ -1249,6 +1290,103 @@ def _sanitize_hook_span(
     ):
         segment.hook_start_time = None
         segment.hook_end_time = None
+
+
+_hook_title_agent: Optional[Agent] = None
+_hook_title_agent_signature: Optional[tuple[str | None, ...]] = None
+
+
+def get_hook_title_agent() -> Agent:
+    """Get or create the agent that reads each hook title against its own clip."""
+    from . import hook_titles
+
+    global _hook_title_agent, _hook_title_agent_signature
+    runtime_config = get_config()
+    model_name = runtime_config.llm
+    signature = (
+        model_name,
+        runtime_config.openai_api_key,
+        runtime_config.openrouter_api_key,
+        runtime_config.openrouter_fallback_model,
+        runtime_config.google_api_key,
+        runtime_config.anthropic_api_key,
+        runtime_config.ollama_base_url,
+        runtime_config.ollama_api_key,
+    )
+    if _hook_title_agent is None or _hook_title_agent_signature != signature:
+        apply_settings_to_process_env(runtime_config.as_runtime_settings())
+        config_error = _get_missing_llm_key_error(model_name, runtime_config)
+        if config_error:
+            raise RuntimeError(config_error)
+        review = hook_titles.TitleReview
+        _hook_title_agent = Agent(
+            model=_build_transcript_model(runtime_config, model_name),
+            output_type=NativeOutput(review, strict=True) if _uses_native_output(model_name) else review,
+            system_prompt=hook_titles.build_title_review_system_prompt(),
+            output_retries=2,
+        )
+        _hook_title_agent_signature = signature
+    return _hook_title_agent
+
+
+async def review_hook_titles(
+    segments: List[TranscriptSegment],
+    transcript_lines: List[Dict[str, Any]],
+    *,
+    instructions: str | None = None,
+) -> List[TranscriptSegment]:
+    """Hold each selected clip's hook title against the lines of that clip.
+
+    A title written while spans were being picked can state what its clip does not say. Code
+    first withholds a title that nothing in a sparsely spoken clip backs; one review call then
+    keeps, rewrites or withholds the rest (``hook_titles``). When the call fails the titles
+    stand as they are. Only ``hook_title`` changes; a clip is never dropped here.
+    """
+    from . import hook_titles
+
+    clips: Dict[int, Any] = {}
+    for index, segment in enumerate(segments):
+        if not segment.hook_title:
+            continue
+        try:
+            start_seconds = _parse_transcript_timestamp_seconds(segment.start_time)
+            end_seconds = _parse_transcript_timestamp_seconds(segment.end_time)
+        except ValueError:
+            continue
+        clip = hook_titles.TitledClip(
+            segment.hook_title,
+            hook_titles.clip_lines(transcript_lines, start_seconds, end_seconds),
+            float(end_seconds - start_seconds),
+        )
+        if not clip.lines:
+            continue
+        segment.hook_title = hook_titles.settle_title(clip)
+        if segment.hook_title:
+            clips[index] = clip
+        else:
+            logger.info(
+                "No hook title for %s-%s: too little is said in the clip to back one",
+                segment.start_time, segment.end_time,
+            )
+    if not clips or not hook_titles.review_enabled():
+        return segments
+    try:
+        result = await _run_transcript_analysis(
+            get_hook_title_agent(),
+            hook_titles.build_title_review_prompt(list(clips.values()), instructions),
+            timeout_seconds=hook_titles.REVIEW_TIMEOUT_SECONDS,
+        )
+        titles = hook_titles.apply_title_review(list(clips.values()), result.output, sanitize_hook_title)
+    except Exception as error:
+        # Do not log the error text: provider bodies may contain transcript data.
+        logger.warning("Hook title review failed (%s); keeping the titles", type(error).__name__)
+        return segments
+    changed = 0
+    for index, title in zip(clips, titles):
+        changed += title != segments[index].hook_title
+        segments[index].hook_title = title
+    logger.info("Reviewed %d hook titles, changed %d", len(clips), changed)
+    return segments
 
 
 def _parse_transcript_timestamp_seconds(timestamp: str) -> int:
@@ -1580,11 +1718,77 @@ def _filter_clip_signals_for_window(
     return "\n".join(header + kept)
 
 
+def _passage_labels(passage: Passage) -> tuple[int, int]:
+    """A passage in whole seconds, the way transcript line labels are cut from word times."""
+    return math.floor(passage.start), math.floor(passage.end)
+
+
+def _sustained_speech_section(passages: List[Passage]) -> str:
+    """Tell the model where a partly spoken source is carried by its speech."""
+    if passages:
+        listed = ", ".join(
+            f"[{_format_minutes_label(start)} - {_format_minutes_label(end)}]"
+            for start, end in (_passage_labels(passage) for passage in passages)
+        )
+        where = f"People talk continuously only in these passages: {listed}."
+    else:
+        where = "Nowhere in this transcript do people talk continuously for the length of a clip."
+    return (
+        "\n\nWhere the speech is (measured from the timestamps):\n"
+        f"{where}\n"
+        "Everywhere else the lines are separated by long silences, so most of a clip cut there is picture "
+        "or sound that this transcript does not describe.\n"
+        "Choose clips that are carried by what is said: a spoken setup that leads to its spoken payoff "
+        "inside one passage. Choose lines outside the passages only when they are a complete exchange "
+        "by themselves."
+    )
+
+
+def _filter_clip_signals_to_passages(
+    clip_signals: Optional[str], passages: List[Passage]
+) -> Optional[str]:
+    """Keep the line-level signals that sit inside sustained speech.
+
+    A signal marks one line (a question, a short line, a turn). Between long silences such a line
+    is a fragment, and pointing at it invites a clip built around it.
+    """
+    if not clip_signals:
+        return None
+    labels = [_passage_labels(passage) for passage in passages]
+    header: List[str] = []
+    kept: List[str] = []
+    for line in clip_signals.splitlines():
+        match = SIGNAL_LINE_PATTERN.match(line.strip())
+        if not match:
+            if not kept:
+                header.append(line)
+            continue
+        try:
+            signal_start = _parse_transcript_timestamp_seconds(match.group("start"))
+        except ValueError:
+            continue
+        if any(start <= signal_start < end for start, end in labels):
+            kept.append(line)
+    if not kept:
+        return None
+    return "\n".join(header + kept)
+
+
 def _segment_bounds_seconds(segment: TranscriptSegment) -> tuple[int, int]:
     return (
         _parse_transcript_timestamp_seconds(segment.start_time),
         _parse_transcript_timestamp_seconds(segment.end_time),
     )
+
+
+def _carried_by_speech(segment: TranscriptSegment, speech_map: SpeechMap | None) -> bool:
+    """Whether the candidate's words fill enough of it to carry the clip (True when unmeasured)."""
+    if speech_map is None:
+        return True
+    try:
+        return speech_map.carried_by_speech(*_segment_bounds_seconds(segment))
+    except ValueError:
+        return True
 
 
 def _segment_rank_key(segment: TranscriptSegment) -> tuple[int, float]:
@@ -1620,13 +1824,20 @@ def _covered_ratio(bounds: tuple[int, int], others: List[tuple[int, int]]) -> fl
 def dedupe_overlapping_segments(
     segments: List[TranscriptSegment],
     max_overlap_ratio: float = CANDIDATE_DEDUPE_OVERLAP_RATIO,
+    *,
+    speech_map: SpeechMap | None = None,
 ) -> List[TranscriptSegment]:
     """Sort candidates best-first and drop ones that mostly repeat a stronger pick.
 
     Overlapping windows can surface the same moment twice; keep the higher score.
+    With a ``speech_map``, candidates carried by speech come before the others whatever their
+    score, so a clip of scattered lines never displaces one people talk through.
     """
+    def rank_key(segment: TranscriptSegment) -> tuple:
+        return (_carried_by_speech(segment, speech_map), *_segment_rank_key(segment))
+
     kept: List[tuple[TranscriptSegment, tuple[int, int]]] = []
-    for segment in sorted(segments, key=_segment_rank_key, reverse=True):
+    for segment in sorted(segments, key=rank_key, reverse=True):
         bounds = _segment_bounds_seconds(segment)
         if any(
             _overlap_ratio(bounds, kept_bounds) > max_overlap_ratio
@@ -1690,23 +1901,31 @@ def _rescale_virality(virality: ViralityAnalysis, new_total: int) -> None:
 
 
 def apply_candidate_ranking(
-    candidates: List[TranscriptSegment], ranking: CandidateRanking
+    candidates: List[TranscriptSegment],
+    ranking: CandidateRanking,
+    fragments: Optional[List[TranscriptSegment]] = None,
 ) -> List[TranscriptSegment]:
     """Reorder candidates by the rerank and give them its calibrated scores.
 
     Scores are clamped to be non-increasing down the ranking. Candidates the
     reranker skipped keep their first-pass order after the ranked ones.
+    Candidates it says do not stand alone follow every ranked one that does, in
+    its order, and are added to ``fragments`` when given.
     """
-    ordered: List[tuple[TranscriptSegment, int]] = []
+    standalone: List[tuple[TranscriptSegment, int]] = []
+    dependent: List[tuple[TranscriptSegment, int]] = []
     seen: set[int] = set()
     for item in ranking.ranking:
         candidate_id = item.candidate_id
         if candidate_id in seen or not 0 <= candidate_id < len(candidates):
             continue
         seen.add(candidate_id)
-        ordered.append((candidates[candidate_id], item.score))
+        (standalone if item.stands_alone else dependent).append((candidates[candidate_id], item.score))
+    ordered = standalone + dependent
     if not ordered:
         raise ValueError("Rerank returned no usable candidate ids")
+    if fragments is not None:
+        fragments.extend(segment for segment, _ in dependent)
 
     reranked: List[TranscriptSegment] = []
     ceiling = 100
@@ -1728,11 +1947,15 @@ async def rerank_candidates(
     performance_context: str | None = None,
     *,
     instructions: str | None = None,
+    speech_map: SpeechMap | None = None,
+    fragments: Optional[List[TranscriptSegment]] = None,
 ) -> List[TranscriptSegment]:
     """Compare all candidates in one call; keep first-pass order if that fails.
 
     ``performance_context`` lets the creator's audience history shape the
     final selection too, not just each window's first pass.
+    ``speech_map`` marks sparse candidates for the comparison; ``fragments``
+    collects the ones it says do not stand alone.
     """
     if len(candidates) < 2:
         return candidates
@@ -1741,11 +1964,13 @@ async def rerank_candidates(
         result = await _run_transcript_analysis(
             agent,
             build_candidate_rerank_prompt(
-                candidates, performance_context, **({"instructions": instructions} if instructions else {})
+                candidates, performance_context,
+                **({"instructions": instructions} if instructions else {}),
+                **({"speech_map": speech_map} if speech_map is not None else {}),
             ),
             timeout_seconds=RERANK_TIMEOUT_SECONDS,
         )
-        reranked = apply_candidate_ranking(candidates, result.output)
+        reranked = apply_candidate_ranking(candidates, result.output, fragments)
     except Exception as error:
         # Do not log the error text: provider bodies may contain transcript data.
         logger.warning(
@@ -1764,6 +1989,7 @@ async def _analyze_transcript_windows(
     clip_length: str = "auto",
     *,
     instructions: Optional[str] = None,
+    sustained_speech: Optional[List[Passage]] = None,
 ) -> List[TranscriptAnalysis]:
     """Analyse windows with bounded concurrency, tolerating some failures.
 
@@ -1787,6 +2013,7 @@ async def _analyze_transcript_windows(
                 performance_context=performance_context,
                 clip_length=clip_length,
                 **({"instructions": instructions} if instructions else {}),
+                **({"sustained_speech": sustained_speech} if sustained_speech is not None else {}),
             )
             result = await _run_transcript_analysis(agent, prompt)
             return result.output
@@ -2012,6 +2239,126 @@ def _validate_segments(
     return validated_segments
 
 
+def _unused_sustained_transcript(
+    transcript: str,
+    passages: List[Passage],
+    taken: List[tuple[int, int]],
+    minimum_seconds: int,
+) -> str:
+    """The transcript lines of sustained speech that no chosen clip uses yet.
+
+    Runs shorter than a clip are dropped. A blank line separates two runs, so the
+    reader can see that something between them is missing.
+    """
+    labels = [_passage_labels(passage) for passage in passages]
+    runs: List[List[tuple[int, int, str]]] = []
+    current: List[tuple[int, int, str]] = []
+    current_passage: Optional[int] = None
+
+    def close() -> None:
+        nonlocal current
+        if current and current[-1][1] - current[0][0] >= minimum_seconds:
+            runs.append(current)
+        current = []
+
+    for raw_line in transcript.splitlines():
+        line = raw_line.strip()
+        match = TRANSCRIPT_SPAN_RE.match(line)
+        if not match:
+            continue
+        try:
+            start = _parse_transcript_timestamp_seconds(match.group("start"))
+            end = _parse_transcript_timestamp_seconds(match.group("end"))
+        except ValueError:
+            continue
+        passage = next(
+            (index for index, (low, high) in enumerate(labels) if low <= start and end <= high), None
+        )
+        used = any(start < taken_end and end > taken_start for taken_start, taken_end in taken)
+        if passage is None or used or passage != current_passage:
+            close()
+        current_passage = passage
+        if passage is not None and not used:
+            current.append((start, end, line))
+    close()
+    return "\n\n".join("\n".join(line for _, _, line in run) for run in runs)
+
+
+async def _second_look_at_sustained_speech(
+    agent: Agent,
+    transcript: str,
+    passages: List[Passage],
+    taken: List[tuple[int, int]],
+    wanted: int,
+    performance_context: Optional[str],
+    clip_length: str,
+    *,
+    instructions: Optional[str] = None,
+) -> List[TranscriptSegment | CompactTranscriptSegment]:
+    """Ask once more for clips, showing only the sustained speech no chosen clip uses.
+
+    The first pass read the whole transcript of a source that is only partly speech and came
+    back with too few clips that speech carries. Returns the raw picks; nothing on failure.
+    """
+    unused = _unused_sustained_transcript(
+        transcript, passages, taken, clip_duration(clip_length).minimum
+    )
+    if not unused:
+        return []
+    prompt = build_transcript_analysis_prompt(
+        transcript=unused,
+        performance_context=performance_context,
+        clip_length=clip_length,
+        second_look_target=wanted,
+        **({"instructions": instructions} if instructions else {}),
+    )
+    try:
+        result = await _run_transcript_analysis(agent, prompt)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        # Do not log the error text: provider bodies may contain transcript data.
+        logger.warning("Second look at sustained speech failed (%s)", type(error).__name__)
+        return []
+    return list(result.output.most_relevant_segments)
+
+
+def _strongest_first(
+    candidates: List[TranscriptSegment],
+    speech_map: SpeechMap | None,
+    fragments: List[TranscriptSegment],
+    keep: int,
+) -> List[TranscriptSegment]:
+    """Put the clips that speech carries and that stand alone ahead of the rest.
+
+    The rest (scattered lines over silence, or what the comparison called fragments) stay only as
+    far as needed to return ``keep`` clips, so replacements found for them take their place instead
+    of adding to them. Scores never rise down the final order.
+    """
+    fragment_ids = {id(segment) for segment in fragments}
+    strong: List[TranscriptSegment] = []
+    weak: List[TranscriptSegment] = []
+    for segment in candidates:
+        if id(segment) not in fragment_ids and _carried_by_speech(segment, speech_map):
+            strong.append(segment)
+        else:
+            weak.append(segment)
+    if not weak:
+        return candidates
+    ordered = strong + weak[: max(0, keep - len(strong))]
+    ceiling = 100
+    for segment in ordered:
+        if not segment.virality:
+            continue
+        ceiling = min(segment.virality.total_score, ceiling)
+        if segment.virality.total_score != ceiling:
+            _rescale_virality(segment.virality, ceiling)
+    logger.info(
+        "Ordered %d clips carried by standalone speech ahead of %d others", len(strong), len(ordered) - len(strong)
+    )
+    return ordered
+
+
 def _merge_key_topics(analyses: List[TranscriptAnalysis], limit: int = 12) -> List[str]:
     topics: List[str] = []
     seen: set[str] = set()
@@ -2033,6 +2380,7 @@ async def get_most_relevant_parts_by_transcript(
     *,
     instructions: str | None = None,
     source_duration: float | None = None,
+    spoken_words: List[Dict[str, Any]] | None = None,
 ) -> TranscriptAnalysis:
     """Get the most relevant parts of a transcript with virality scoring.
 
@@ -2041,6 +2389,13 @@ async def get_most_relevant_parts_by_transcript(
     in one comparative call so scores are comparable across windows.
     ``instructions`` (the creator's steering text) reaches every user prompt
     when set; system prompts and agents never change.
+
+    ``spoken_words`` are the transcript's timed words (milliseconds). They show where the
+    speech is; without them the line labels give an estimate. A source that is only partly
+    speech is analysed with that in view: the prompt names its sustained passages, a short
+    one gets a second look at them when the first pass leaves the clip budget unfilled by
+    clips that speech carries, and all its candidates are compared in one call. In every
+    source, clips carried by standalone speech come before the others.
     """
     steering = {"instructions": instructions} if instructions else {}
     logger.info(
@@ -2053,6 +2408,21 @@ async def get_most_relevant_parts_by_transcript(
         transcript_spans = _parse_transcript_spans(transcript)
         windows = split_transcript_into_windows(transcript)
         short_speech_bounds = short_source_speech_bounds(transcript, source_duration, clip_length)
+        # An already-short source is used as it is; there is nothing to choose between.
+        speech_map = (
+            build_speech_map(transcript_lines, spoken_words) if short_speech_bounds is None else None
+        )
+        minimum_seconds = clip_duration(clip_length).minimum
+        sustained_speech: Optional[List[Passage]] = None
+        if (
+            speech_map is not None
+            and speech_map.sustained_share(minimum_seconds) < MIXED_SPEECH_MAX_SUSTAINED_SHARE
+        ):
+            sustained_speech = speech_map.sustained_passages(minimum_seconds)
+            logger.info(
+                "Source is partly speech: %d sustained passages", len(sustained_speech)
+            )
+        speech_view = {"sustained_speech": sustained_speech} if sustained_speech is not None else {}
 
         if len(windows) == 1:
             prompt = build_transcript_analysis_prompt(
@@ -2062,13 +2432,14 @@ async def get_most_relevant_parts_by_transcript(
                 clip_length=clip_length,
                 short_speech_bounds=short_speech_bounds,
                 **steering,
+                **speech_view,
             )
             result = await _run_transcript_analysis(agent, prompt)
             analyses = [result.output]
         else:
             logger.info("Analysing transcript in %d overlapping windows", len(windows))
             analyses = await _analyze_transcript_windows(
-                agent, windows, clip_signals, performance_context, clip_length, **steering
+                agent, windows, clip_signals, performance_context, clip_length, **steering, **speech_view
             )
 
         candidates: List[TranscriptSegment] = []
@@ -2102,19 +2473,50 @@ async def get_most_relevant_parts_by_transcript(
                 if candidates:
                     analyses = [result.output]
 
-        # Best-first by virality (primary) then relevance (secondary), without
-        # near-duplicates; then compare across windows in one rerank call.
-        candidates = dedupe_overlapping_segments(candidates)
-        if len(windows) > 1:
-            candidates = await rerank_candidates(candidates, performance_context, **steering)
-
         source_seconds = max(
             (line["end_seconds"] for line in transcript_lines), default=0
         )
         limit = max_final_clips_for_duration(source_seconds, get_config().max_clips)
+
+        # Best-first by virality (primary) then relevance (secondary), without
+        # near-duplicates; then compare across windows in one rerank call.
+        candidates = dedupe_overlapping_segments(candidates, speech_map=speech_map)
+        first_pass_count = len(candidates)
+        compare = len(windows) > 1
+        if sustained_speech is not None and len(windows) == 1:
+            # One pass over a partly spoken source: its scores were never compared, and the
+            # clips it found may sit where the transcript says little about the clip.
+            compare = True
+            carried = [
+                _segment_bounds_seconds(segment)
+                for segment in candidates
+                if _carried_by_speech(segment, speech_map)
+            ]
+            if len(carried) < limit:
+                second_look = _validate_segments(
+                    await _second_look_at_sustained_speech(
+                        agent, transcript, sustained_speech, carried, limit - len(carried),
+                        performance_context, clip_length, **steering,
+                    ),
+                    transcript_lines, transcript_spans, clip_length,
+                )
+                if second_look:
+                    logger.info("Second look found %d clips in sustained speech", len(second_look))
+                    candidates = dedupe_overlapping_segments(
+                        candidates + second_look, speech_map=speech_map
+                    )
+        fragments: List[TranscriptSegment] = []
+        if compare:
+            candidates = await rerank_candidates(
+                candidates, performance_context, **steering,
+                # An ordinary spoken source is compared exactly as before.
+                **({"speech_map": speech_map, "fragments": fragments} if sustained_speech is not None else {}),
+            )
+        candidates = _strongest_first(candidates, speech_map, fragments, first_pass_count)
         # Retain already-ranked alternatives until picture suitability checks
         # finish. No extra model call is needed when a slate is rejected.
         validated_segments = candidates[: min(24, limit * 2) if include_reserve else limit]
+        validated_segments = await review_hook_titles(validated_segments, transcript_lines, **steering)
 
         final_analysis = TranscriptAnalysis(
             most_relevant_segments=validated_segments,
