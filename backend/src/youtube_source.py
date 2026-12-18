@@ -473,6 +473,15 @@ def localize_segment(segment: dict, time_map: TimeMap) -> dict:
         if parsed is None:
             continue
         local[key] = seconds_to_mmss(time_map.to_local(parsed))
+    # Reviewed word times take precedence over the labels at render time.
+    # Never snap an unavailable word to the join between unrelated sections.
+    edges = segment.get("edge_seconds")
+    if isinstance(edges, (list, tuple)) and len(edges) == 2:
+        start, end = map(float, edges)
+        if any(span.original_start <= start < end <= span.original_end for span in time_map.spans):
+            local["edge_seconds"] = [time_map.to_local(start), time_map.to_local(end)]
+        else:
+            local.pop("edge_seconds")
     for key in ("keep_ranges", "source_ranges"):
         ranges = segment.get(key)
         if ranges:

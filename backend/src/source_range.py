@@ -263,6 +263,9 @@ def shift_segment(segment: Dict[str, Any], offset: float) -> Dict[str, Any]:
             shifted[key] = parsed + offset
         else:
             shifted[key] = seconds_to_mmss(parsed + offset)
+    edges = segment.get("edge_seconds")
+    if isinstance(edges, (list, tuple)) and len(edges) == 2:
+        shifted["edge_seconds"] = [float(edge) + offset for edge in edges]
     for key in ("keep_ranges", "source_ranges"):
         ranges = segment.get(key)
         if ranges:

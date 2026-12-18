@@ -115,7 +115,7 @@ def test_shift_segment_moves_every_time_onto_the_source():
     shifted = shift_segment(
         {
             "start_time": "01:05", "end_time": "01:40", "hook_start_time": "01:10", "hook_end_time": None,
-            "source_ranges": [[0.0, 45.0]], "text": "x",
+            "source_ranges": [[0.0, 45.0]], "text": "x", "edge_seconds": [65.125, 100.875],
         },
         3600,
     )
@@ -124,6 +124,7 @@ def test_shift_segment_moves_every_time_onto_the_source():
     assert shifted["hook_start_time"] == "61:10"
     assert shifted["hook_end_time"] is None
     assert shifted["source_ranges"] == [[3600.0, 3645.0]]
+    assert shifted["edge_seconds"] == [3665.125, 3700.875]
     assert shifted["text"] == "x"
 
 

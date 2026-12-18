@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-18
 
+- **Fixed:** Highlights from videos and streams downloaded in sections could start or end with footage from a different part of the source. ([Pull request](https://github.com/FujiwaraChoki/supoclip/pulls?q=is%3Apr+reviewed+word+times))
 - **Fixed:** Generations that stall when a worker stops are now automatically marked failed and have their unused minutes refunded, even if you close the tab. ([#705](https://github.com/FujiwaraChoki/supoclip/pull/705))
 - **Fixed:** Submitting a Twitch clip link now preserves the entire clip with captions and reframing instead of trimming the beginning or end. ([#705](https://github.com/FujiwaraChoki/supoclip/pull/705))
 - **Fixed:** On-screen hook titles now stay in the spoken language of the video instead of drifting into English on non-English clips. ([#705](https://github.com/FujiwaraChoki/supoclip/pull/705))
