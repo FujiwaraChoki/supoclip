@@ -722,6 +722,20 @@ def create_optimized_clip(
             if override.get("highlight_words"):
                 override_kwargs["highlight_words"] = list(override["highlight_words"])
 
+            # A title at the top of a frame-filling crop can land on the speaker's eyes: look at the heads in the
+            # composed picture while it shows (once per clip), so the title goes beneath one it would cover.
+            hook_heads_cache: List[Any] = []
+
+            def hook_heads() -> Optional[List[Any]]:
+                if not hook_heads_cache:
+                    hook_heads_cache.append(_hook_title_heads(
+                        active_input_path, vertical_plan if reframe_format == "vertical" else None, plan_report,
+                        effective_keep_ranges, output_offsets,
+                        # A clip materialised for painting is read whole; the source is read by its ranges.
+                        direct_slice_kwargs if (direct_single_range or direct_multi_range) else {},
+                    ))
+                return hook_heads_cache[0]
+
             def build_ass(
                 include_captions: bool,
                 hook: Optional[str],
@@ -763,6 +777,8 @@ def create_optimized_clip(
                        and caption_action != "mask" else {}),
                     # Only stacked interview openings move the hook title.
                     **_interview_hook_kwargs(plan_report),
+                    # Passed only when heads were seen: without them nothing about the title changes.
+                    **({"hook_heads": hook_heads()} if hook and hook_heads() else {}),
                     # Lines spoken in a stacked two-shot sit on its seam, clear of both faces.
                     **(_pair_caption_rows_kwargs(plan_report, target_height)
                        if include_captions and override.get("position_y") is None and source_caption_band is None
@@ -1195,6 +1211,42 @@ def _resolve_source_captions(
         if band is None and kind not in {"gaming", "reaction", "interview", "stack", "overlap"}:
             band = band_through_full_height_crop(found.band)
     return band, action
+
+
+def _hook_title_heads(
+    input_path: Path,
+    vertical_plan: Optional[Tuple[str, str]],
+    plan_report: Dict[str, Any],
+    keep_ranges: List[Tuple[float, float]],
+    output_offsets: Optional[List[float]],
+    slice_kwargs: Dict[str, Any],
+) -> Optional[List[Any]]:
+    """The heads in the composed 9:16 picture while the hook title shows (``media.caption_placement``), or None.
+
+    None when the layout has its own place for the title (a camera panel's edge), when the plan saw no face in
+    those seconds, or when there is no planned picture to look at; the title then keeps its place. A stacked interview opening is looked at too: its title shares
+    the seam with the captions. The clip's length comes from its ranges (as the caption builder takes it), so
+    nothing is probed for it. Never raises: a failed look leaves the title where it was before.
+    """
+    if vertical_plan is None:
+        return None
+    if plan_report.get("hook_center_y") is not None and plan_report.get("kind") != "interview":
+        return None
+    if not plan_report.get("faces_at_opening"):
+        return None  # the plan saw nobody in the title's seconds (a game, a slide, a screen recording)
+    from .media.caption_placement import heads_in_composed_picture
+    from .media.common import hook_title_window
+
+    try:
+        if output_offsets is not None and len(output_offsets) == len(keep_ranges):
+            duration = max(0.0, float(output_offsets[-1]) + keep_ranges[-1][1] - keep_ranges[-1][0])
+        else:
+            duration = rendered_ranges_duration(keep_ranges)
+        return heads_in_composed_picture(
+            input_path, vertical_plan[0], vertical_plan[1], hook_title_window(duration), **slice_kwargs)
+    except Exception as exc:  # noqa: BLE001 - placement is an improvement, never a reason to fail a render
+        logger.warning("Could not look for heads under the hook title: %s", exc)
+        return None
 
 
 def _interview_hook_kwargs(plan_report: Dict[str, Any]) -> Dict[str, Any]:
