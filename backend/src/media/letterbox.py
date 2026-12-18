@@ -39,9 +39,22 @@ BAR_ROW_SUPPORT = 0.8
 # video without bars fills those rows with picture and keeps them.
 BAR_TEXT_MAX_LIT = 0.45
 BAR_TEXT_SUPPORT = 0.95
-# A channel logo or watermark sits in a bar for the whole clip: a row that never has more than this
-# share of its pixels lit is bar as well, although it is never fully black.
+# A channel logo or watermark sits in a bar for the whole clip: the same pixels, lit at the same
+# level (within this, 0-255) in this share of the frames, over at most this share of a row. Those
+# pixels count as black. Anything that moves or changes there is picture: a speaker's head in front
+# of a black stage lights as little of a row as a logo does, and it is what the clip is about.
 BAR_LOGO_MAX_LIT = 0.25
+BAR_LOGO_STEADY = 16
+BAR_LOGO_SUPPORT = 0.9
+# A bar ends where the picture begins: in the first rows of picture next to it (this share of the
+# height) at least this share of the pixels is lit, in this share of the frames. Black that fades
+# into the picture is the dark of the scene itself (a stage, a night sky). Left in, it does not show.
+BAR_EDGE_ROWS_FRAC = 0.03
+BAR_EDGE_MIN_LIT = 0.5
+BAR_EDGE_SUPPORT = 0.5
+# Bars of the same height (within this share of the frame) are one letterbox: the edge of one is
+# enough for both.
+BAR_TWIN_FRAC = 0.015
 # Frames darker than this on average say nothing about bars (a fade, a night shot).
 DARK_FRAME_MEAN = 14.0
 # A bar is at least this share of the height; smaller strips are encoder padding or a soft edge.
@@ -54,15 +67,37 @@ MIN_PICTURE_FRAC = 0.5
 # close-up keeps as much of its bars as that takes, a wide shot loses them all.
 MAX_FACE_FRAC = 0.45
 FACE_PROBE_W = 640
+# A face box ends a little outside the face; this share of its height may lie in a bar.
+FACE_IN_BAR_MIN = 0.15
+
+
+def static_marks(frames: np.ndarray) -> np.ndarray:
+    """(h, w) mask of what never changes on black: a channel logo or watermark.
+
+    A pixel of a mark is lit at one level in nearly every frame, and a mark takes a small part of
+    a row. The mask reaches one pixel further: the soft edge of a mark flickers around black.
+    """
+    median = np.median(frames, axis=0)
+    steady = (frames > BLACK_ROW_MAX) & (np.abs(frames.astype(np.int16) - median) <= BAR_LOGO_STEADY)
+    mark = steady.mean(axis=0) >= BAR_LOGO_SUPPORT
+    mark &= (mark.mean(axis=1) <= BAR_LOGO_MAX_LIT)[:, None]
+    return cv2.dilate(mark.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+
+
+def _picture_meets_bar(lit_share: np.ndarray, rows: slice) -> bool:
+    """Whether the picture next to a bar reaches across the frame in ``rows``, in enough frames."""
+    edge = lit_share[:, rows]
+    return bool(edge.size) and float((edge.max(axis=1) >= BAR_EDGE_MIN_LIT).mean()) >= BAR_EDGE_SUPPORT
 
 
 def bars_from_frames(frames: np.ndarray) -> Optional[Tuple[float, float]]:
     """(top, bottom) bar heights as fractions of the frame height, from grey frames (n, h, w), or None.
 
-    A bar row is black in most frames and never holds more than a line of text, or carries only a
-    small logo throughout. The source's own subtitles written into a bar go with it (the clip gets
-    its own captions), and so does a watermark; a shot without bars in the same clip keeps its
-    picture, and with it the bars of the other shots.
+    A bar row is black in most frames, apart from a logo that never changes and a line of text now
+    and then. The source's own subtitles written into a bar go with it (the clip gets its own
+    captions), and so does a watermark; a shot without bars in the same clip keeps its picture, and
+    with it the bars of the other shots. A bar ends on the edge of the picture; the dark background
+    of a scene, with or without a person in front of it, is not a bar.
     """
     if frames.ndim != 3 or len(frames) < 3:
         return None
@@ -70,11 +105,11 @@ def bars_from_frames(frames: np.ndarray) -> Optional[Tuple[float, float]]:
     if len(lit) < 3:
         return None
     height = lit.shape[1]
-    mostly_black = (lit.max(axis=2) <= BLACK_ROW_MAX).mean(axis=0) >= BAR_ROW_SUPPORT
-    lit_share = (lit > BLACK_ROW_MAX).mean(axis=2)
-    text_at_most = (lit_share <= BAR_TEXT_MAX_LIT).mean(axis=0) >= BAR_TEXT_SUPPORT
-    logo_at_most = (lit_share <= BAR_LOGO_MAX_LIT).mean(axis=0) >= BAR_TEXT_SUPPORT
-    black = (mostly_black & text_at_most) | logo_at_most
+    picture = lit > BLACK_ROW_MAX
+    beside_marks = picture & ~static_marks(lit)
+    mostly_black = (~beside_marks.any(axis=2)).mean(axis=0) >= BAR_ROW_SUPPORT
+    text_at_most = (beside_marks.mean(axis=2) <= BAR_TEXT_MAX_LIT).mean(axis=0) >= BAR_TEXT_SUPPORT
+    black = mostly_black & text_at_most
     top = 0
     while top < height and black[top]:
         top += 1
@@ -84,6 +119,17 @@ def bars_from_frames(frames: np.ndarray) -> Optional[Tuple[float, float]]:
     top_frac = top / height if top / height >= MIN_BAR_FRAC else 0.0
     bottom_frac = bottom / height if bottom / height >= MIN_BAR_FRAC else 0.0
     if top_frac + bottom_frac < MIN_BARS_FRAC or 1.0 - top_frac - bottom_frac < MIN_PICTURE_FRAC:
+        return None
+    lit_share = picture.mean(axis=2)
+    edge_rows = max(2, int(round(height * BAR_EDGE_ROWS_FRAC)))
+    top_edge = bool(top_frac) and _picture_meets_bar(lit_share, slice(top, top + edge_rows))
+    bottom_edge = bool(bottom_frac) and _picture_meets_bar(
+        lit_share, slice(height - bottom - edge_rows, height - bottom))
+    if top_frac and bottom_frac and abs(top_frac - bottom_frac) <= BAR_TWIN_FRAC:
+        top_edge = bottom_edge = top_edge or bottom_edge
+    top_frac = top_frac if top_edge else 0.0
+    bottom_frac = bottom_frac if bottom_edge else 0.0
+    if top_frac + bottom_frac < MIN_BARS_FRAC:
         return None
     return top_frac, bottom_frac
 
@@ -144,28 +190,52 @@ def probe_frames(
 _DEFAULT_PROBE_FRAMES = probe_frames
 
 
-def largest_face_height(frames: np.ndarray) -> float:
-    """Height of the clip's large faces as a share of the frame height (0 without faces).
-
-    The 90th percentile of the largest face per frame: one stray detection does not decide, the
-    close-ups of the clip do.
-    """
+def face_rows(frames: np.ndarray) -> List[List[Tuple[float, float]]]:
+    """Per frame, the (top, bottom) rows of every face found, as shares of the frame height."""
     from .face_detection import open_yunet_detector
 
     if not len(frames):
-        return 0.0
+        return []
     detector = open_yunet_detector()
     if detector is None:
-        return 0.0
-    heights = []
+        return []
+    found: List[List[Tuple[float, float]]] = []
     for frame in frames:
         try:
             faces = detector.detect(np.ascontiguousarray(frame))
         except Exception:  # noqa: BLE001 - no faces known for this frame
             continue
-        if faces:
-            heights.append(max(float(face[3]) for face in faces) / frame.shape[0])
+        found.append([
+            (float(face[1]) / frame.shape[0], (float(face[1]) + float(face[3])) / frame.shape[0]) for face in faces
+        ])
+    return found
+
+
+def largest_face_height(frames: np.ndarray, faces: Optional[List[List[Tuple[float, float]]]] = None) -> float:
+    """Height of the clip's large faces as a share of the frame height (0 without faces).
+
+    The 90th percentile of the largest face per frame: one stray detection does not decide, the
+    close-ups of the clip do. ``faces`` are the ``face_rows`` of the frames when already known.
+    """
+    if faces is None:
+        faces = face_rows(frames)
+    heights = [max(bottom - top for top, bottom in frame) for frame in faces if frame]
     return float(np.percentile(heights, 90)) if heights else 0.0
+
+
+def bars_without_faces(
+    top: int, bottom: int, height: int, faces: List[List[Tuple[float, float]]]
+) -> Tuple[int, int]:
+    """The bars that hold no face. Nobody stands in a black bar: where a face reaches into the rows
+    measured as one (by more than ``FACE_IN_BAR_MIN`` of its height), they are picture and stay."""
+    for frame in faces:
+        for face_top, face_bottom in frame:
+            reach = FACE_IN_BAR_MIN * (face_bottom - face_top)
+            if face_top * height + reach * height < top:
+                top = 0
+            if face_bottom * height - reach * height > height - bottom:
+                bottom = 0
+    return top, bottom
 
 
 def bars_that_keep_faces_whole(top: int, bottom: int, height: int, face_frac: float) -> Optional[Tuple[int, int]]:
@@ -237,7 +307,9 @@ def detect_letterbox(
     bottom = int((bars[1] * height + margin) // 2 * 2) if bars[1] else 0
     if height - top - bottom < 16:
         return None
-    return bars_that_keep_faces_whole(top, bottom, height, largest_face_height(colour))
+    faces = face_rows(colour)
+    top, bottom = bars_without_faces(top, bottom, height, faces)
+    return bars_that_keep_faces_whole(top, bottom, height, largest_face_height(colour, faces))
 
 
 def cropped_copy(
