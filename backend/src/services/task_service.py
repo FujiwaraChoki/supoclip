@@ -32,7 +32,7 @@ from ..repositories.task_checkpoint_repository import TaskCheckpointRepository, 
 from .video_service import VideoService
 from .clip_service import ClipEditingMixin, fill_output_starts
 from ..repositories.edit_transaction import serialized_task_edit, task_edit_transaction, TaskCancelled
-from ..repositories.task_run_guard import exclusive_task_run, task_run_guard
+from ..repositories.task_run_guard import TaskRunBusy, exclusive_task_run, task_run_guard
 from ..repositories.generation_allowance_guard import generation_allowance_guard
 from .billing_service import BillingService, reduced_media_limits
 from .email_previews import (
@@ -54,7 +54,7 @@ from ..source_range import SourceRange, media_duration, public_range_fields
 from ..youtube_source import load_time_map, localize_segment, restore_clip_timeline, transcript_source_for
 from ..clip_cleanup import normalize_clip_cleanup_settings
 from ..clip_duration import clip_duration, validate_clip_length
-from ..ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION
+from ..ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION, sanitize_hook_title
 from ..clip_source_map import load_clip_caption_settings, normalize_source_ranges, source_range_bounds
 from ..media.timeline import seconds_to_mmss
 from ..workflows.boundaries import cleanup_key
@@ -267,27 +267,23 @@ class TaskService(ClipEditingMixin):
 
         return self._task_age_seconds(task) >= self.config.queued_task_timeout_seconds
 
-    async def _queued_job_is_missing(self, task: Dict[str, Any]) -> bool:
-        """Confirm this reservation has no queued/running ARQ job, not worker health.
-
-        A heartbeat gap cannot invalidate a healthy backlog. Redis outages leave
-        reservations intact until job existence can be checked again.
-        """
-        metadata = await self.task_repo.load_source_metadata(self.db, task["id"])
-        job_id = metadata.get("processing_job_id")
+    async def _job_is_missing(self, task: Dict[str, Any], job_id: Optional[str], redis=None) -> bool:
+        """Keep live jobs and reservations whose Redis state cannot be verified."""
+        queued = task["status"] == "queued"
         if not job_id:
-            # Old tasks predate tracked job IDs. Give their jobs the full ARQ
-            # retention window instead of dropping them during a worker restart.
-            return self._task_age_seconds(task) >= max(
-                self.config.queued_task_timeout_seconds, expires_extra_ms / 1000
-            )
+            # Legacy queued jobs have no tracked ID. Allow full ARQ retention.
+            return not queued or self._task_age_seconds(task) >= expires_extra_ms / 1000
+
+        # A dead worker can leave the job payload behind long after its running
+        # lease expires. Only queued tasks need the payload check as well.
+        keys = [in_progress_key_prefix + job_id]
+        if queued:
+            keys.insert(0, job_key_prefix + job_id)
         try:
-            pool = await JobQueue.get_pool()
-            return not bool(await pool.exists(
-                job_key_prefix + job_id, in_progress_key_prefix + job_id
-            ))
+            pool = redis if redis is not None else await JobQueue.get_pool()
+            return not await pool.exists(*keys)
         except Exception:
-            logger.exception("Could not verify queued job for task %s", task["id"])
+            logger.exception("Could not verify job for task %s", task["id"])
             return False
 
     def _is_stale_processing_task(self, task: Dict[str, Any]) -> bool:
@@ -914,6 +910,14 @@ class TaskService(ClipEditingMixin):
                 # A partial download is a concatenated timeline. Render against
                 # local timestamps, then store the clip against the source.
                 render_segment = localize_segment(seg, time_map) if time_map else seg
+                if seg.get("use_source_title"):
+                    # A task's title can be edited. Keep it out of the shared source cache.
+                    title = task_row.get("source_title")
+                    if title and title not in ("Twitch Video", "Uploaded Video"):
+                        render_segment = {
+                            **render_segment,
+                            "hook_title": sanitize_hook_title(title) or seg.get("hook_title"),
+                        }
                 # A planned output carries its own cap (a 90s recap is not cut at 60s).
                 max_clip_seconds = (
                     float(seg["max_seconds"])
@@ -1458,6 +1462,61 @@ class TaskService(ClipEditingMixin):
         clips = await self.clip_repo.get_clips_by_task(self.db, task_id)
         return await self._hydrate_clips(clips)
 
+    async def _fail_stale_task(self, task: Dict[str, Any], redis=None) -> Optional[bool]:
+        """Return None if skipped, otherwise whether the conditional update won."""
+        if self._is_stale_queued_task(task):
+            message = "The queued job is no longer available. Please retry this generation."
+        elif self._is_stale_processing_task(task):
+            message = "Processing stopped before it finished. Please retry this generation."
+        else:
+            return None
+
+        task_id = task["id"]
+        if "processing_job_id" in task:
+            job_id = task["processing_job_id"]
+        else:
+            metadata = await self.task_repo.load_source_metadata(self.db, task_id)
+            job_id = metadata.get("processing_job_id")
+        if not await self._job_is_missing(task, job_id, redis):
+            return None
+
+        try:
+            # A worker can still own the run after losing its Redis lease.
+            async with self._task_run_guard(task_id):
+                changed = await self.task_repo.update_task_status(
+                    self.db,
+                    task_id,
+                    "error",
+                    progress=0,
+                    progress_message=message,
+                    error_code="task_stalled",
+                    expected_statuses=[task["status"]],
+                    expected_activity=(task.get("updated_at") or task["created_at"], job_id),
+                )
+                if changed:
+                    logger.warning("Recovered stalled %s task %s", task["status"], task_id)
+                return changed
+        except TaskRunBusy:
+            return None
+
+    async def sweep_stale_tasks(self, redis) -> int:
+        """Recover abandoned generations even when nobody opens their task page."""
+        candidates = await self.task_repo.stale_task_candidates(
+            self.db, self.config.queued_task_timeout_seconds,
+            self.config.processing_task_timeout_seconds,
+        )
+        # Release the read transaction before probing a potentially long queue.
+        await self.db.commit()
+        recovered = 0
+        for task in candidates:
+            try:
+                if await self._fail_stale_task(task, redis):
+                    recovered += 1
+            except Exception:
+                await self.db.rollback()
+                logger.exception("Could not recover stalled task %s", task["id"])
+        return recovered
+
     async def get_task_with_clips(
         self,
         task_id: str,
@@ -1475,41 +1534,8 @@ class TaskService(ClipEditingMixin):
         if not task:
             return None
 
-        if self._is_stale_queued_task(task) and await self._queued_job_is_missing(task):
-            timeout_seconds = self.config.queued_task_timeout_seconds
-            logger.warning(
-                f"Task {task_id} stuck in queued status for over {timeout_seconds}s; marking as error"
-            )
-            await self.task_repo.update_task_status(
-                self.db,
-                task_id,
-                "error",
-                progress=0,
-                progress_message=(
-                    "The queued job is no longer available. Please retry this generation."
-                ),
-                expected_statuses=["queued"],
-            )
-            task = await self.task_repo.get_task_by_id(self.db, task_id)
-            if not task:
-                return None
-
-        if self._is_stale_processing_task(task):
-            timeout_seconds = self.config.processing_task_timeout_seconds
-            logger.warning(
-                f"Task {task_id} stuck in processing status for over {timeout_seconds}s; marking as error"
-            )
-            await self.task_repo.update_task_status(
-                self.db,
-                task_id,
-                "error",
-                progress=0,
-                progress_message=(
-                    "Task stalled during processing (worker likely stopped or timed out). "
-                    "Check the worker logs (docker-compose logs -f worker) and try again."
-                ),
-                expected_statuses=["processing"],
-            )
+        if await self._fail_stale_task(task) is not None:
+            # Re-read even if another request or the worker won the update.
             task = await self.task_repo.get_task_by_id(self.db, task_id)
             if not task:
                 return None

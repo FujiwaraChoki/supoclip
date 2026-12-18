@@ -813,6 +813,7 @@ async def test_old_queued_task_keeps_reservation_while_job_exists_or_redis_unkno
     from datetime import timedelta
     from types import SimpleNamespace
     service = TaskService(db=AsyncMock())
+    service._task_run_guard = lambda _: nullcontext()
     now = datetime.now(timezone.utc)
     task = {"id": "queued-task", "status": "queued", "created_at": now - timedelta(hours=1)}
     service.task_repo.get_task_by_id = AsyncMock(side_effect=[task, {**task, "status": "error"}])
@@ -837,9 +838,8 @@ async def test_old_queued_task_keeps_reservation_while_job_exists_or_redis_unkno
 async def test_legacy_queue_reservations_keep_full_arq_retention_window(age_hours, missing):
     from datetime import timedelta
     service = TaskService(db=AsyncMock())
-    service.task_repo.load_source_metadata = AsyncMock(return_value={})
-    task = {"id": "legacy", "created_at": datetime.now(timezone.utc) - timedelta(hours=age_hours)}
-    assert await service._queued_job_is_missing(task) is missing
+    task = {"status": "queued", "created_at": datetime.now(timezone.utc) - timedelta(hours=age_hours)}
+    assert await service._job_is_missing(task, None) is missing
 
 
 @pytest.mark.asyncio

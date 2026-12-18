@@ -167,6 +167,23 @@ async def test_highlights_from_cached_analysis_match_the_golden_output(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_cached_highlight_uses_the_spoken_words_for_a_translated_title(monkeypatch, tmp_path):
+    source, calls = _legacy_environment(monkeypatch, tmp_path)
+    words = _words(("Ми", 20.1, 20.5), ("виграли", 20.6, 21.0), ("гру!", 21.1, 21.5))
+    source.with_suffix(".transcript_cache.json").write_text(
+        json.dumps({"version": 2, "transcription_profile": transcription_profile(None), "words": words, "utterances": []}),
+        encoding="utf-8",
+    )
+    cached = {**CACHED_SEGMENTS[0], "text": "Ми виграли гру!", "hook_title": "How we won", "opening_reviewed": True}
+    result = await VideoService.process_video_complete(
+        "upload://source.mp4", "video_url", cached_transcript="Ми виграли гру!",
+        cached_analysis_json=json.dumps({"most_relevant_segments": [cached]}),
+    )
+    assert calls == []
+    assert result["segments_to_render"][0]["hook_title"] == "Ми виграли гру!"
+
+
+@pytest.mark.asyncio
 async def test_highlights_from_fresh_analysis_match_the_golden_output(monkeypatch, tmp_path):
     _source, calls = _legacy_environment(monkeypatch, tmp_path, max_clips=2)
 
@@ -319,6 +336,22 @@ async def test_cached_plan_for_the_same_words_skips_the_planner(monkeypatch, tmp
 
     assert planned == []
     assert result["segments_to_render"] == segments
+
+
+@pytest.mark.asyncio
+async def test_cached_series_checks_the_title_without_the_localized_label(monkeypatch, tmp_path):
+    plan = {"version": "wf-v1", "workflow": "series"}
+    part = _planned([[20.0, 26.95]], "part", title="How we won")
+    part.update(text="Ми виграли гру!", hook_title="Частина 1: How we won")
+    fresh = {**part, "hook_title": "Частина 1: Ми виграли гру!",
+             "workflow_meta": {**part["workflow_meta"], "title": "Ми виграли гру!"}}
+    source, planned = _workflow_environment(monkeypatch, tmp_path, _result([fresh], plan))
+    fingerprint = units_module.units_fingerprint(
+        json.loads(source.with_suffix(".transcript_cache.json").read_text()), "[00:20 - 00:26] A: Most people"
+    )
+    result = await _run_workflow(SERIES, cached=_result([part], plan, fingerprint).to_cache_json())
+    assert len(planned) == 1
+    assert result["segments_to_render"][0]["hook_title"] == fresh["hook_title"]
 
 
 @pytest.mark.asyncio

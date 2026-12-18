@@ -38,7 +38,7 @@ from .errors import WorkflowError
 from .llm import build_agent, is_cancellation, run_with_repair
 from .outline import chapter_ranges
 from .planning import PlanInput, base_plan, planned_segment, rounded_ranges
-from .language import is_acknowledgement
+from .language import is_acknowledgement, title_script_mismatch
 from .prompts import (
     outline_block,
     recap_draft_system,
@@ -819,7 +819,10 @@ def title_problem(title: str, cut: RecapCut, index: UnitIndex, language: Optiona
     points = sum(1 for beat in cut.beats if beat.carries_point)
     if count and count > points:
         return f"announces {count} items, plays {points}"
-    played = title_words(_played_text(index, cut))
+    speech = _played_text(index, cut)
+    if title_script_mismatch(title, speech):
+        return "title script differs from speech"
+    played = title_words(speech)
     source = _source_names(index)
     checked = unheard = 0
     for position, token in enumerate(title.split()):

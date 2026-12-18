@@ -8,21 +8,26 @@ import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from src import stream_source
+from src.clip_cleanup import new_task_cleanup_settings
 from src.config import Config
 from src.editor_document import editor_dir
 from src.services import clip_service, editor_service
 from src.services import video_service as video_module
 from src.services.task_service import TaskService
 from src.services.video_service import VideoService
+from src.workflows.contracts import WorkflowOptions, WorkflowSpec
 from src.youtube_source import build_time_map, save_time_map
 from tests.fixtures.editor_store import stored_state
+from tests.unit.test_task_service import build_task_service
 
 TWITCH_URL = "https://www.twitch.tv/videos/123456"
+TWITCH_CLIP = "https://www.twitch.tv/example_channel/clip/ExamplePlay-01?filter=clips"
+TWITCH_SHARE = "https://clips.twitch.tv/ExamplePlay-01/"
 KICK_URL = "https://kick.com/creator/videos/12345678-1234-1234-1234-123456789abc"
 
 
@@ -74,6 +79,124 @@ def _pipeline_mocks(monkeypatch, segments):
     monkeypatch.setattr(VideoService, "analyze_transcript", staticmethod(AsyncMock(return_value=_Analysis(segments))))
     monkeypatch.setattr(VideoService, "_get_file_duration", staticmethod(lambda _path: 600.0))
     monkeypatch.setattr(video_module, "build_clip_signal_summary", lambda *_: None)
+
+
+def _mock_short_source(config, monkeypatch, duration):
+    source = _op_file(config, "task", "job", "source.mp4")
+    monkeypatch.setattr(video_module, "run_stream_download", AsyncMock(return_value=source))
+    monkeypatch.setattr(VideoService, "prepare_source", AsyncMock(return_value=source))
+    monkeypatch.setattr(VideoService, "_get_file_duration", lambda _: duration)
+    monkeypatch.setattr(VideoService, "_drop_static_segments", lambda _, segments: segments)
+    return source
+
+
+async def test_fresh_twitch_clip_transcribes_before_locking_the_range(stream_config, monkeypatch):
+    _mock_short_source(stream_config, monkeypatch, 13.25)
+    transcript = AsyncMock(return_value="[00:04 - 00:10] Wait for it!")
+    monkeypatch.setattr(VideoService, "generate_transcript", transcript)
+    monkeypatch.setattr(VideoService, "_select_highlight_segments", AsyncMock(side_effect=AssertionError))
+
+    result = await VideoService.process_video_complete(TWITCH_SHARE, "twitch", task_id="task")
+
+    transcript.assert_awaited_once()
+    segment, = result["segments_to_render"]
+    assert segment["keep_ranges"] == [[0.0, 13.25]]
+    assert segment["hook_title"] == "Wait for it!"
+
+
+@pytest.mark.parametrize("url,duration", [
+    (TWITCH_CLIP, 13.375),
+    (TWITCH_SHARE, 28.25),
+    (TWITCH_CLIP, 60.0),
+    (TWITCH_SHARE, 60.032),
+])
+async def test_twitch_clip_renders_whole_with_captions_and_title(stream_config, monkeypatch, url, duration):
+    _mock_short_source(stream_config, monkeypatch, duration)
+    monkeypatch.setattr(VideoService, "analyze_transcript", AsyncMock(side_effect=AssertionError("AI selection")))
+    stream_config.hook_first_teaser = True
+    render = Mock(return_value=True)
+    monkeypatch.setattr(video_module, "create_optimized_clip", render)
+    monkeypatch.setattr(video_module, "rendered_clip_duration", lambda *_: duration)
+
+    # A retry can have both timed captions and an old selection with a teaser.
+    service = build_task_service()
+    service.config.temp_dir = stream_config.temp_dir
+    service.video_service = VideoService()
+    service.task_repo.get_task_by_id.return_value = {"status": "queued", "source_title": "Last second save!"}
+    service.task_repo.load_source_metadata = AsyncMock(return_value={})
+    service.checkpoint_repo.get.return_value = {
+        "transcript": "[00:02 - 00:11] Wait for it!",
+        "transcript_data": {"words": [
+            {"text": "Wait", "start": 2000, "end": 2500},
+            {"text": "for", "start": 10000, "end": 10300},
+            {"text": "it!", "start": 10300, "end": 11000},
+        ]},
+        "segments": [{"start_time": "00:04", "end_time": "00:12",
+                      "hook_start_time": "00:09", "hook_end_time": "00:11"}],
+    }
+    await service.process_task(
+        task_id="task", url=url, source_type=VideoService.determine_source_type(url),
+        clip_length="short", cleanup_settings=new_task_cleanup_settings({}),
+    )
+
+    download = video_module.run_stream_download
+    download.assert_awaited_once()
+    assert download.await_args.args[0] is video_module.download_stream_video
+    render.assert_called_once()
+    args, kwargs = render.call_args
+    assert args[1:3] == (0.0, duration)
+    assert args[4] is True  # captions
+    assert args[9:12] == ("vertical", [(0.0, duration)], "Last second save!")
+    assert kwargs["output_offsets"] == [0.0]
+    assert kwargs["extend_to_sentence"] is False
+    saved = service.clip_repo.create_clip.await_args.kwargs
+    assert saved["text"] == "Wait for it!"
+    assert saved["workflow_meta"]["ranges"] == [[0.0, duration]]
+    assert "Last second save!" not in service.cache_repo.upsert_cache.await_args.kwargs["analysis_json"]
+
+
+@pytest.mark.parametrize("url,instructions,duration", [
+    (TWITCH_URL, "", 28.0),
+    ("https://kick.com/example_channel/clips/clip_ExamplePlay", "", 28.0),
+    ("https://www.youtube.com/watch?v=abcdefghijk", "", 28.0),
+    (TWITCH_SHARE, "Use the last play", 28.0),
+    (TWITCH_CLIP, "", 120.0),
+])
+async def test_highlight_selection_still_chooses_the_cut(stream_config, monkeypatch, url, instructions, duration):
+    _pipeline_mocks(monkeypatch, [_segment("00:04", "00:24")])
+    source = _mock_short_source(stream_config, monkeypatch, duration)
+    monkeypatch.setattr(video_module, "async_get_youtube_video_info", AsyncMock(return_value={"duration": duration}))
+    monkeypatch.setattr(video_module, "cached_full_media", lambda *_: source)
+    spec = WorkflowSpec("highlights", WorkflowOptions(instructions=instructions), "auto") if instructions else None
+
+    result = await VideoService.process_video_complete(
+        url, VideoService.determine_source_type(url), task_id="task", workflow_spec=spec,
+    )
+
+    VideoService.analyze_transcript.assert_awaited_once()
+    assert VideoService.analyze_transcript.await_args.kwargs.get("instructions", "") == instructions
+    segment, = result["segments_to_render"]
+    assert (segment["start_time"], segment["end_time"]) == ("00:04", "00:24")
+    assert "planned" not in segment
+
+
+async def test_twitch_clip_honours_explicit_topic_plan(stream_config, monkeypatch):
+    _mock_short_source(stream_config, monkeypatch, 28.0)
+    spec = WorkflowSpec("topic", WorkflowOptions(topic="final play"), "auto")
+    planned = [{"planned": True, "source_ranges": [[4.5, 24.5]]}]
+    checkpoint = {
+        "transcript": "Final play",
+        "transcript_data": {"words": [{"text": "Final", "start": 5000, "end": 5500}]},
+        "workflow_final": {
+            "segments": planned, "plan": {"workflow": "topic"}, "summary": "Final play",
+            "key_topics": [], "analysis_json": "{}",
+        },
+    }
+    result = await VideoService.process_video_complete(
+        TWITCH_CLIP, "twitch", task_id="task", workflow_spec=spec, checkpoint=checkpoint,
+    )
+    assert result["segments_to_render"] == planned
+    assert result["workflow_plan_restored"]
 
 
 async def test_processing_downloads_audio_then_time_mapped_sections(stream_config, monkeypatch):

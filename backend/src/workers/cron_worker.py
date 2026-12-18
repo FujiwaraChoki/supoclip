@@ -36,6 +36,7 @@ from .tasks import (  # noqa: E402
     dispatch_scheduled_social_posts,
     enforce_youtube_data_retention,
     refresh_social_metrics,
+    sweep_stale_tasks,
     unlock_paid_previews,
 )
 
@@ -70,6 +71,7 @@ class CronWorkerSettings:
         ),
         scheduled(sweep_orphaned_media, hour={0, 6, 12, 18}, minute=15),
         scheduled(copy_pending_uploads, second=10, run_at_startup=True, timeout=1800),
+        scheduled(sweep_stale_tasks, minute=set(range(0, 60, 5)), second=30, timeout=300),
         scheduled(dispatch_scheduled_social_posts, second=0, timeout=300),
         # Continuous live clipping: the next part of every stream that is due.
         scheduled(advance_live_sessions, second=35, timeout=900),

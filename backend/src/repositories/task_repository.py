@@ -691,6 +691,26 @@ class TaskRepository:
         await commit_unless_editing(db)
 
     @staticmethod
+    async def stale_task_candidates(
+        db: AsyncSession, queued_seconds: int, processing_seconds: int
+    ) -> List[Dict[str, Any]]:
+        """Read only the fields needed to check overdue jobs, including deferred ones."""
+        result = await db.execute(
+            text("""
+                SELECT id, status, created_at, updated_at,
+                       source_metadata->>'processing_job_id' AS processing_job_id
+                FROM tasks
+                WHERE (status = 'queued' AND COALESCE(updated_at, created_at)
+                       <= NOW() - make_interval(secs => :queued_seconds))
+                   OR (status = 'processing' AND COALESCE(updated_at, created_at)
+                       <= NOW() - make_interval(secs => :processing_seconds))
+                ORDER BY COALESCE(updated_at, created_at)
+            """),
+            {"queued_seconds": queued_seconds, "processing_seconds": processing_seconds},
+        )
+        return [dict(row) for row in result.mappings()]
+
+    @staticmethod
     async def update_task_status(
         db: AsyncSession,
         task_id: str,
@@ -698,8 +718,11 @@ class TaskRepository:
         progress: Optional[int] = None,
         progress_message: Optional[str] = None,
         expected_statuses: Optional[List[str]] = None,
+        *,
+        error_code: Optional[str] = None,
+        expected_activity: Optional[tuple[datetime, Optional[str]]] = None,
     ) -> bool:
-        """Update task status and optional progress."""
+        """Optionally require the last update time and job ID observed before checking Redis."""
         params = {
             "task_id": task_id,
             "status": status,
@@ -716,6 +739,10 @@ class TaskRepository:
         if progress_message is not None:
             set_parts.append("progress_message = :progress_message")
 
+        if error_code is not None:
+            set_parts.append("error_code = :error_code")
+            params["error_code"] = error_code
+
         set_parts.append("updated_at = NOW()")
 
         query = f"UPDATE tasks SET {', '.join(set_parts)} WHERE id = :task_id"
@@ -723,6 +750,13 @@ class TaskRepository:
         if expected_statuses is not None:
             query += " AND status = ANY(:expected_statuses)"
             params["expected_statuses"] = expected_statuses
+        if expected_activity is not None:
+            # Progress and deferral can both leave the status unchanged.
+            query += """
+                AND COALESCE(updated_at, created_at) = :last_update
+                AND source_metadata->>'processing_job_id' IS NOT DISTINCT FROM :job_id
+            """
+            params["last_update"], params["job_id"] = expected_activity
         try:
             result = await db.execute(text(query), params)
             changed = result.rowcount != 0

@@ -206,6 +206,16 @@ async def process_video_task(
                 logger.exception("Could not wake the next video task after task %s", task_id)
 
 
+async def sweep_stale_tasks(ctx: Dict[str, Any]) -> Dict[str, int]:
+    """Cron: fail abandoned video jobs and release unused minutes."""
+    from ..database import AsyncSessionLocal
+    from ..services.task_service import TaskService
+
+    async with AsyncSessionLocal() as db:
+        recovered = await TaskService(db).sweep_stale_tasks(ctx["redis"])
+    return {"stale_failed": recovered}
+
+
 async def _social_service(db):
     from ..runtime_settings import load_runtime_settings_cache
     from ..services.social_service import SocialService

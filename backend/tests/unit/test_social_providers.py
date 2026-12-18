@@ -168,6 +168,40 @@ def test_youtube_publish_uses_resumable_upload(clip_file):
     assert init_call[2]["headers"]["X-Upload-Content-Length"] == "1024"
 
 
+@pytest.mark.parametrize("error", [
+    {"code": 400, "message": "Upload denied", "errors": [{"reason": "uploadLimitExceeded"}]},
+    {"code": 400, "message": "The user has exceeded the number of videos they may upload."},
+])
+def test_youtube_daily_upload_limit_explains_when_to_retry(clip_file, error):
+    session = FakeSession({
+        ("POST", "upload/youtube/v3/videos"): FakeResponse(400, {"error": error}),
+    })
+    provider = YouTubeProvider(_config(), session=session)
+
+    with pytest.raises(SocialProviderError) as exc:
+        provider.publish("token", _request(clip_file))
+
+    assert str(exc.value) == (
+        "This YouTube channel has reached YouTube's daily upload limit. "
+        "Wait 24 hours before retrying this post."
+    )
+    assert exc.value.retryable is False
+    assert exc.value.reauth is False
+
+
+def test_youtube_other_bad_requests_keep_the_upload_error(clip_file):
+    error = {"code": 400, "message": "Invalid title", "errors": [{"reason": "invalidTitle"}]}
+    session = FakeSession({
+        ("POST", "upload/youtube/v3/videos"): FakeResponse(400, {"error": error}),
+    })
+    provider = YouTubeProvider(_config(), session=session)
+
+    with pytest.raises(SocialProviderError) as exc:
+        provider.publish("token", _request(clip_file))
+
+    assert str(exc.value) == "Failed to start the YouTube upload: Invalid title (400)"
+
+
 def test_youtube_metrics_and_reauth_detection():
     session = FakeSession(
         {

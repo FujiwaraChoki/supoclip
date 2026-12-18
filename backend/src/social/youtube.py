@@ -53,6 +53,10 @@ DESCRIPTION_MAX_LENGTH = 5000
 VIDEOS_PER_REQUEST = 50
 # Error reasons that mean the project's daily quota is spent (not a per-user rate limit).
 QUOTA_REASONS = frozenset({"quotaExceeded", "dailyLimitExceeded"})
+DAILY_UPLOAD_LIMIT_MESSAGE = (
+    "This YouTube channel has reached YouTube's daily upload limit. "
+    "Wait 24 hours before retrying this post."
+)
 
 
 class YouTubeProvider(SocialProvider):
@@ -315,6 +319,8 @@ class YouTubeProvider(SocialProvider):
         if response.status_code < 400:
             return
         message = self._extract_error(response)
+        if response.status_code == 400 and _is_upload_limit_error(response, message):
+            raise SocialProviderError(DAILY_UPLOAD_LIMIT_MESSAGE)
         if response.status_code == 401:
             raise SocialProviderError(
                 f"YouTube rejected the credentials while trying to {action}: {message}",
@@ -369,6 +375,12 @@ def _error_reasons(response) -> set:
         for item in error.get("errors") or []
         if isinstance(item, dict) and item.get("reason")
     }
+
+
+def _is_upload_limit_error(response, message: str) -> bool:
+    if "exceeded the number of videos they may upload" in message.lower():
+        return True
+    return "uploadLimitExceeded" in _error_reasons(response)
 
 
 def _to_int(value: Any) -> Optional[int]:
