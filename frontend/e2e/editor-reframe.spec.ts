@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { draft } from "../src/lib/editor/document.test-fixture";
 import type { EditDocument } from "../src/lib/editor/document";
@@ -13,19 +12,11 @@ import type { EditDocument } from "../src/lib/editor/document";
 const generation = { id: "one", user_id: "user", source_title: "A conversation worth sharing", status: "completed", source_type: "upload", clips_count: 1 };
 const clip = { id: "clip1", filename: "clip1.mp4", clip_order: 1, duration: 3, text: "Hello world today", video_url: "/tasks/one/clips/clip1/file" };
 const generated: EditDocument = { ...draft, framing: { ...draft.framing, fit: "auto" } };
-const media = { clean: path.resolve("test-results/reframe-clean.mp4"), layout: path.resolve("test-results/reframe-layout.mp4") };
-
-test.beforeAll(() => {
-  mkdirSync(path.dirname(media.clean), { recursive: true });
-  const encode = (size: string, file: string) =>
-    execFileSync("ffmpeg", [
-      "-v", "error", "-y", "-f", "lavfi", "-i", `testsrc2=size=${size}:rate=24:duration=3`,
-      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
-      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", file,
-    ]);
-  encode("640x360", media.clean);
-  encode("360x640", media.layout);
-});
+// Use the first three seconds of existing demo videos so browser tests need no local encoder.
+const media = {
+  clean: path.resolve("public/videos/creator-program.mp4"),
+  layout: path.resolve("public/clips/podcast-2.mp4"),
+};
 
 async function openStudio(page: Page, draftDocument: EditDocument = generated, firstWordLabel = "Word 1") {
   const saved = { revision: 0, document: structuredClone(draftDocument) };
@@ -52,7 +43,7 @@ async function openStudio(page: Page, draftDocument: EditDocument = generated, f
       return r.fulfill({ json: { revision: saved.revision } });
     }
     return r.fulfill({ json: {
-      status: "ready", basis, duration: 3, width: 640, height: 360, fps: 24, hasAudio: true, hasLayout: true,
+      status: "ready", basis, duration: 3, width: 1920, height: 1080, fps: 30, hasAudio: true, hasLayout: true,
       waveform: Array.from({ length: 160 }, (_, i) => 0.2 + Math.abs(Math.sin(i)) * 0.6),
       draft: saved, original: generated, jobs: [],
     } });
@@ -126,7 +117,7 @@ test("a generated clip can be reframed by hand, and says so when a drag can't mo
   await expect(page.getByRole("radio", { name: "Fill frame" })).toHaveAttribute("data-state", "on");
   await expect(page.getByTestId("reframe-notice")).toBeHidden();
   await expect(page.locator("video").first()).toHaveAttribute("src", /clean\.mp4/);
-  await expect.poll(() => page.locator("video").first().evaluate((v) => (v as HTMLVideoElement).videoWidth)).toBe(640);
+  await expect.poll(() => page.locator("video").first().evaluate((v) => (v as HTMLVideoElement).videoWidth)).toBe(1920);
   await expect(horizontal).not.toHaveAttribute("data-disabled", "");
   await expect(page.getByRole("slider", { name: "Vertical position", exact: true })).toHaveAttribute("data-disabled", "");
   await dragPreview(page, -80);
