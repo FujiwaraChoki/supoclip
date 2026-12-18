@@ -93,6 +93,10 @@ OUTSIDE_FACE_MIN_AREA = 0.004
 MIN_VALID_FRACTION = 0.7       # share of the clip in which the stream layout is the detected one
 MIN_VALID_FRACTION_WITH_FACECAM = 0.35  # streams hide the camera during cutscenes; those spans fill the frame
 VALID_SAMPLE_SCORE = 0.45
+# A HUD drawn without a backing is faint over a dark road or in motion blur: its edges score between this and
+# VALID_SAMPLE_SCORE (measured 0.34-0.39) while it is on screen all the time. Such a sample is decided by the
+# clear samples around it. Below this the HUD is gone (a menu, a cutscene).
+FAINT_SAMPLE_SCORE = 0.25
 MIN_FALLBACK_SECONDS = 1.5
 REFINE_FPS = 30
 REFINE_MAX_REACH = 1.5         # seconds decoded either side of a sampled switch, whatever the clip length
@@ -168,6 +172,39 @@ FACECAM_CLEAN_COVERAGE = 0.92
 CAM_DECORATION_REACH = 0.045   # of the width: how far above or below the camera its own decorations sit
 FACECAM_INSET = 4              # proc pixels trimmed from each side: drawn camera frames are a few pixels thick
 
+# --- A vertical picture inside a landscape file ---------------------------------
+# A phone stream re-uploaded as 16:9 is a portrait picture between two black bars: camera, game and overlays are
+# already where the streamer put them for a vertical screen. Composed again it shows the camera twice and the game
+# between the bars; it is shown whole instead.
+BAR_BLACK_MAX = 10             # grey level at or below which a pixel is bar (compression noise 0-3; a dark scene 15+)
+BAR_SUPPORT = 0.95             # share of the lit samples in which a bar column or row is black from end to end
+BAR_LIT_SHARE = 0.02           # a sample with fewer pixels above black says nothing about bars (a fade)
+SIDE_BAR_MIN = 0.1             # of the width, each side: less is a soft edge or a dark scene's border
+ROW_BAR_MIN = 0.04             # of the height: a strip above or below the picture that goes with the side bars
+# A bar ends on the picture's edge, a straight line from top to bottom. In the first columns of picture beside it
+# (this share of the width) at least this share of the pixels is lit, in this share of the samples, and the very
+# first column is lit about as much as those behind it. Black that fades into what is lit is the dark of the scene
+# itself: a speaker on a black stage, a spotlight, a night sky.
+BAR_EDGE_COLUMNS = 0.02
+BAR_EDGE_MIN_LIT = 0.2
+BAR_EDGE_SUPPORT = 0.5
+BAR_EDGE_STRAIGHT = 0.6
+# Scaling rings a faint line or two into the bar beside a bright edge: columns or rows this much darker than the
+# picture's own, at most this many, still belong to the bar.
+BAR_RING_LEVEL = 0.25
+BAR_RING_REACH = 3
+PORTRAIT_PICTURE_MAX_ASPECT = 0.7   # width per height of the picture: 9:16 is 0.56, 2:3 is 0.67; 3:4 (0.75) is not
+PORTRAIT_PICTURE_MIN_WIDTH = 0.12   # of the frame's width: a narrower strip is not a picture
+PICTURE_COVER_TOLERANCE = 0.04      # a picture this close to 9:16 fills the canvas; any other is fitted on black
+# The hook title keeps off the streamer's face. A camera across the top of the picture (at least this much of its
+# width, at most this much of its height, this close to its top edge) has the title end on the seam under it,
+# where the recomposed layouts put it; the stream's own labels start below that seam.
+PICTURE_CAMERA_MIN_WIDTH = 0.6
+PICTURE_CAMERA_MAX_HEIGHT = 0.5
+PICTURE_CAMERA_TOP = 0.1
+PICTURE_HOOK_ABOVE_SEAM = 0.035     # of the canvas height: from the seam up to the title's centre
+PICTURE_HOOK_BELOW_FACE = 0.05      # ... and from the chin down to it, when the camera's own edge is not known
+
 # --- Layout --------------------------------------------------------------------
 FACECAM_PANEL_MIN, FACECAM_PANEL_MAX = 520, 680
 GAMEPLAY_ONLY_HEIGHT = 1920    # the gameplay panel when there is no facecam
@@ -177,9 +214,22 @@ HUD_SIDE_BAND = (0.36, 0.68)   # side elements at mid height are chat and notifi
 HUD_MAX_SCALE = 1.3
 HUD_MIN_SCALE_FACTOR = 0.6
 HUD_MAX_PANEL_COVER = 0.34
+# Where the game is played: a follow camera keeps the car or the character in the middle of the screen, below
+# its centre, and a shooter its crosshair. No cut-out reaches into this part of the gameplay panel.
+ACTION_HALF_WIDTH = 0.2        # of the canvas width, either side of the centre
+ACTION_ROWS = (0.3, 0.88)      # of the gameplay panel's height
+GUTTER_MARGIN = 8              # canvas pixels between a cut-out beside the action and the frame edge, or the action
+# A cut-out beside the action is made as narrow as that strip. It is never smaller than it would be with the whole
+# screen fitted across the canvas (this many times that size): below that its labels cannot be read.
+HUD_MIN_FIT_SCALE = 1.0
+HUD_MAX_SLIDE = 0.2            # of the panel's height: how far a cut-out moves up or down to clear action or captions
+HUD_MIN_GAP = 0.08             # of the canvas width, between two cut-outs: closer, they read as one slab across the picture
 CROP_SHIFT_MAX = 0.1
 CAPTION_BAND = 0.09
 CAPTION_CANDIDATES = (0.78, 0.76, 0.80, 0.74, 0.82, 0.72, 0.84, 0.70)
+# The renderer hangs the caption block from its row: one line sits just above it, a second line grows both ways.
+# Cut-outs keep clear of this much above the row and this much below it (of the canvas height).
+CAPTION_CLEAR = (CAPTION_BAND, CAPTION_BAND / 2)
 
 
 def gaming_layout_mode() -> str:
@@ -257,6 +307,8 @@ class GamingProfile:
     virtual_camera: bool = False  # the camera has no rectangle (keyed-out streamer); one was drawn around the head
     # Where this layout applies (seconds). Empty: the whole clip.
     active: List[Tuple[float, float]] = field(default_factory=list)
+    # A portrait picture between black bars (reason ``portrait_picture``), source pixels: shown whole.
+    picture: Optional[Rect] = None
 
     def shown_seconds(self, duration: float) -> float:
         total = sum(b - a for a, b in self.active) if self.active else duration
@@ -278,6 +330,7 @@ class GamingProfile:
             "sticker": self.sticker.as_list() if self.sticker else None,
             "split_ranges": [[round(a, 3), round(b, 3)] for a, b in self.split_ranges],
             "active": [[round(a, 3), round(b, 3)] for a, b in self.active],
+            **({"picture": self.picture.as_list()} if self.picture else {}),
         }
 
 
@@ -445,6 +498,99 @@ def detect_faces(frames: np.ndarray) -> List[List[Box]]:
 
 
 _DEFAULT_DETECT_FACES = detect_faces
+
+
+# ---------------------------------------------------------------------------
+# A vertical picture inside a landscape file
+# ---------------------------------------------------------------------------
+
+def _without_ringing(level: np.ndarray, lo: int, hi: int) -> Tuple[int, int]:
+    """[lo, hi) without the faint lines scaling rings into a bar: ``level`` is the mean brightness per column or row."""
+    faint = BAR_RING_LEVEL * float(np.median(level[lo:hi]))
+    for _ in range(BAR_RING_REACH):
+        lo += int(hi - lo > 2 and level[lo] < faint)
+        hi -= int(hi - lo > 2 and level[hi - 1] < faint)
+    return lo, hi
+
+
+def portrait_picture(frames: np.ndarray, width: int, height: int) -> Optional[Rect]:
+    """The portrait picture a landscape file carries between black side bars (source pixels), or None.
+
+    A bar column is black from top to bottom in nearly every sample that shows anything. Both sides carry one,
+    each ends on the picture's edge, and what is left between them is clearly taller than wide. A strip of the
+    same black above or below the picture goes with the bars. One sample pixel is taken off each cut edge: it
+    mixes bar and picture.
+    """
+    if frames.ndim != 4 or len(frames) < MIN_SAMPLES or width <= height:
+        return None
+    # Nearly every clip has picture at its sides: a few samples say so before all of them are measured.
+    side = max(1, int(frames.shape[2] * SIDE_BAR_MIN))
+    look = frames[::max(1, len(frames) // 8)]
+    # Only reject early if one column already exceeds the allowance for the
+    # entire clip. A single flash in this small sample can otherwise veto it.
+    for strip in (look[:, :, :side], look[:, :, -side:]):
+        bright = strip.max(axis=(1, 3)) > BAR_BLACK_MAX
+        if bright.sum(axis=0).max() > len(frames) * (1 - BAR_SUPPORT):
+            return None
+    grey = np.maximum(np.maximum(frames[..., 0], frames[..., 1]), frames[..., 2])
+    lit = grey[np.count_nonzero(grey > BAR_BLACK_MAX, axis=(1, 2)) >= BAR_LIT_SHARE * grey[0].size]
+    if len(lit) < MIN_SAMPLES:
+        return None
+    h, w = lit.shape[1:]
+    bar_columns = (lit.max(axis=1) <= BAR_BLACK_MAX).mean(axis=0) >= BAR_SUPPORT
+    inside = np.flatnonzero(~bar_columns)
+    if not len(inside):
+        return None
+    x0, x1 = _without_ringing(lit.mean(axis=(0, 1)), int(inside[0]), int(inside[-1]) + 1)
+    if x0 < SIDE_BAR_MIN * w or w - x1 < SIDE_BAR_MIN * w or x1 - x0 < PORTRAIT_PICTURE_MIN_WIDTH * w:
+        return None
+    bar_rows = (lit[:, :, x0:x1].max(axis=2) <= BAR_BLACK_MAX).mean(axis=0) >= BAR_SUPPORT
+    rows = np.flatnonzero(~bar_rows)
+    if not len(rows):
+        return None
+    y0, y1 = _without_ringing(lit[:, :, x0:x1].mean(axis=(0, 2)), int(rows[0]), int(rows[-1]) + 1)
+    band = max(2, int(round(w * BAR_EDGE_COLUMNS)))
+    lit_share = (lit[:, y0:y1, x0:x1] > BAR_BLACK_MAX).mean(axis=1)       # (samples, picture columns)
+    for edge in (lit_share[:, :band], lit_share[:, :-band - 1:-1]):
+        if float((edge.max(axis=1) >= BAR_EDGE_MIN_LIT).mean()) < BAR_EDGE_SUPPORT:
+            return None
+        if float(edge[:, :2].mean()) < BAR_EDGE_STRAIGHT * float(edge.mean()):
+            return None
+    # A strip too thin to be a bar is the picture's own dark edge and stays.
+    y0 = y0 + 1 if y0 >= ROW_BAR_MIN * h else 0
+    y1 = y1 - 1 if h - y1 >= ROW_BAR_MIN * h else h
+    sx, sy = width / w, height / h
+    left = clamp_even(int(np.ceil((x0 + 1) * sx)), 0, width - 2)
+    right = clamp_even(int((x1 - 1) * sx), left + 2, width)
+    top = clamp_even(int(np.ceil(y0 * sy)), 0, height - 2)
+    bottom = clamp_even(int(y1 * sy), top + 2, height)
+    picture = Rect(left, top, right - left, bottom - top)
+    if picture.w > PORTRAIT_PICTURE_MAX_ASPECT * picture.h:
+        return None
+    return picture
+
+
+def picture_profile(picture: Rect, seen: Optional[GamingProfile], width: int, height: int) -> GamingProfile:
+    """The profile of a clip that is a portrait picture between bars. ``seen`` is what the whole frame was
+    classified as: its camera, when it lies in the picture, says where the hook title goes and what
+    source-caption masking must leave alone."""
+    profile = GamingProfile(width=width, height=height, is_gaming=True, reason="portrait_picture", picture=picture)
+    if seen is None:
+        return profile
+    profile.moving_fraction, profile.hud_edge_fraction = seen.moving_fraction, seen.hud_edge_fraction
+    profile.outside_face_rate, profile.valid_fraction = seen.outside_face_rate, seen.valid_fraction
+    profile.crosshair = seen.crosshair
+    # Elements the game or the stream draws inside the picture: captions keep off them.
+    profile.hud = [r for r in seen.hud
+                   if r.x >= picture.x and r.x2 <= picture.x2 and r.y >= picture.y and r.y2 <= picture.y2]
+    cam = seen.facecam
+    if cam is None or seen.virtual_camera:
+        return profile
+    x0, y0 = max(cam.x, picture.x), max(cam.y, picture.y)
+    x1, y1 = min(cam.x2, picture.x2), min(cam.y2, picture.y2)
+    if x1 - x0 >= 2 and y1 - y0 >= 2:
+        profile.facecam, profile.face = Rect(x0, y0, x1 - x0, y1 - y0), seen.face
+    return profile
 
 
 # ---------------------------------------------------------------------------
@@ -889,6 +1035,24 @@ def refine_fallback_ranges(
     return refined
 
 
+def faint_samples_follow_clear_ones(scores: np.ndarray) -> np.ndarray:
+    """Per sample: is the HUD on screen? ``scores`` is the share of its edges found in each sample.
+
+    Clearly there at VALID_SAMPLE_SCORE, clearly gone below FAINT_SAMPLE_SCORE. In between it is faint (a HUD
+    without a backing over a dark road) and counts as whatever the nearest clear sample says, the earlier one
+    when two are equally near. A clip without one clear sample has no HUD on screen.
+    """
+    seen = scores >= VALID_SAMPLE_SCORE
+    clear = np.flatnonzero(seen | (scores < FAINT_SAMPLE_SCORE))
+    if not len(clear):
+        return seen
+    out = seen.copy()
+    for i in np.flatnonzero(~seen & (scores >= FAINT_SAMPLE_SCORE)):
+        nearest = clear[np.argmin(np.abs(clear - i))]        # argmin keeps the first, the earlier one
+        out[i] = seen[nearest]
+    return out
+
+
 def layout_valid_samples(
     evidence: FrameEvidence, hud_mask: np.ndarray, facecam: Optional[Rect],
 ) -> np.ndarray:
@@ -899,8 +1063,13 @@ def layout_valid_samples(
     """
     count = len(evidence.edges)
     valid = np.ones(count, bool)
+    hud_pixels = hud_mask.astype(bool)
     for mask in layout_check_masks(evidence, hud_mask, facecam):
-        valid &= evidence.edges[:, mask].mean(axis=1) >= VALID_SAMPLE_SCORE
+        scores = evidence.edges[:, mask].mean(axis=1)
+        seen = scores >= VALID_SAMPLE_SCORE
+        if mask.shape == hud_pixels.shape and np.array_equal(mask, hud_pixels):
+            seen = faint_samples_follow_clear_ones(scores)
+        valid &= seen
     if count >= 5:
         # One odd sample (a flash, a full-screen effect) is not a scene change.
         padded = np.pad(valid.astype(np.uint8), 2, mode="edge")
@@ -1839,7 +2008,10 @@ def analyze_gaming_clip(
     if len(frames) < 2:
         return []
     evidence = measure_frames(frames, times)
+    picture = portrait_picture(frames, width, height)
     if detect_faces is _DEFAULT_DETECT_FACES and _can_skip_face_detection(evidence, duration):
+        if picture is not None:
+            return [picture_profile(picture, None, width, height)]
         moving_fraction = float((evidence.change > MOVING_CHANGE_RATE).mean())
         hud_edge_fraction = float((evidence.persist >= HUD_PERSISTENCE).mean())
         reason = "too_short" if len(evidence.edges) < MIN_SAMPLES else (
@@ -1857,6 +2029,9 @@ def analyze_gaming_clip(
         ]
     faces = detect_faces(frames)
     whole = classify_gaming(evidence, faces, width, height, duration)
+    if picture is not None:
+        # Already composed for a vertical screen: nothing is cut out of it, whatever it was classified as.
+        return [picture_profile(picture, whole, width, height)]
     if whole.is_gaming and whole.fallback_ranges and len(times) > 1:
         whole.fallback_ranges = refine_fallback_ranges(
             path, whole, duration, times[1] - times[0], **slice_kw,
@@ -1944,6 +2119,11 @@ def place_hud(
     Returns (cut-outs, occupied): cut-outs are elements the crop loses, slid
     inwards to the nearest panel edge at their own height; ``occupied`` also
     lists the elements still visible inside the crop (captions avoid both).
+
+    A cut-out never covers the action (the lower middle of the panel, where a follow camera keeps the car or the
+    character) and never the caption row. One at the side of the action is made as narrow as the strip beside it;
+    one that would have to become unreadable for that, or sits across the middle, moves up or down out of the
+    way when that is a short move and is left out otherwise.
     """
     scale = panel_h / crop.h
     occupied: List[Tuple[float, float, float, float]] = []
@@ -1959,6 +2139,36 @@ def place_hud(
         if HUD_SIDE_BAND[0] <= (r.y + r.h / 2) / crop.h <= HUD_SIDE_BAND[1]:
             continue
         pending.append({"source": r, "anchor": anchor})
+
+    action_x = (CANVAS_W * (0.5 - ACTION_HALF_WIDTH), CANVAS_W * (0.5 + ACTION_HALF_WIDTH))
+    action_y = (panel_y + ACTION_ROWS[0] * panel_h, panel_y + ACTION_ROWS[1] * panel_h)
+    action = (action_x[0], action_y[0], action_x[1] - action_x[0], action_y[1] - action_y[0])
+    # The row the captions take with what the crop itself shows: pasted elements keep out of it.
+    caption = choose_caption_y(occupied, panel_y, panel_h)
+    caption_y = ((caption - CAPTION_CLEAR[0]) * CANVAS_H, (caption + CAPTION_CLEAR[1]) * CANVAS_H)
+    caption_x = (CANVAS_W * 0.1, CANVAS_W * 0.9)
+    gutter = action_x[0] - 2 * GUTTER_MARGIN
+    readable = HUD_MIN_FIT_SCALE * CANVAS_W / width
+
+    def clear_of(x: float, w: float, y: float, h: float) -> Optional[int]:
+        """The nearest top edge at which a w x h box at x covers neither the action nor the caption row."""
+        blocked = []
+        if x < action_x[1] and x + w > action_x[0]:
+            blocked.append(action_y)
+        if x < caption_x[1] and x + w > caption_x[0]:
+            blocked.append(caption_y)
+        lo, hi = float(panel_y), float(panel_y + panel_h - h)
+        if all(y + h <= top or y >= bottom for top, bottom in blocked):
+            return int(y)
+        spots = [edge for top, bottom in blocked for edge in (top - h, bottom)]
+        free = [spot for spot in spots
+                if lo <= spot <= hi and all(spot + h <= top or spot >= bottom for top, bottom in blocked)]
+        if not free:
+            return None
+        nearest = min(free, key=lambda spot: abs(spot - y))
+        # Rounded away from what it clears: down for a box that sits above it, up for one below.
+        moved = int(np.floor(nearest)) if nearest < y else int(np.ceil(nearest))
+        return moved if abs(moved - y) <= HUD_MAX_SLIDE * panel_h else None
 
     def laid_out(factor: float) -> List[Dict[str, Any]]:
         k = min(scale, HUD_MAX_SCALE) * factor
@@ -1977,23 +2187,47 @@ def place_hud(
             # Same height on the panel as on the screen, so top elements stay on top and bars at the bottom.
             oy = panel_y + (r.y + r.h / 2) * scale - oh / 2
             oy = int(min(max(panel_y, oy), panel_y + panel_h - oh))
-            placed.append({**item, "x": ox, "y": oy, "w": ow, "h": oh})
+            if item["anchor"] != "center" and _overlap((ox, oy, ow, oh), action) > 0:
+                # Beside the action: as wide as the strip between it and the frame edge, when that still reads.
+                narrow = min(kk, gutter / r.w)
+                if narrow >= readable:
+                    kk = narrow
+                    ow, oh = round_to_even(int(r.w * kk)), round_to_even(int(r.h * kk))
+                    ox = GUTTER_MARGIN if item["anchor"] == "left" else CANVAS_W - GUTTER_MARGIN - ow
+                    oy = int(min(max(panel_y, panel_y + (r.y + r.h / 2) * scale - oh / 2), panel_y + panel_h - oh))
+            placed.append({**item, "x": ox, "y": oy, "w": ow, "h": oh, "scale": kk})
         return placed
 
     def collisions(placed: List[Dict[str, Any]]) -> List[Tuple[int, int]]:
+        # Two cut-outs that touch, or nearly do, collide: each keeps half the gap around itself.
+        air = HUD_MIN_GAP * CANVAS_W / 2
         hits = []
         for i in range(len(placed)):
             for j in range(i + 1, len(placed)):
                 a, b = placed[i], placed[j]
-                if _overlap((a["x"], a["y"], a["w"], a["h"]), (b["x"], b["y"], b["w"], b["h"])) > 0:
+                if _overlap((a["x"] - air, a["y"] - air, a["w"] + 2 * air, a["h"] + 2 * air),
+                            (b["x"] - air, b["y"] - air, b["w"] + 2 * air, b["h"] + 2 * air)) > 0:
                     hits.append((i, j))
         return hits
 
+    def settled(factor: float) -> List[Dict[str, Any]]:
+        """``laid_out`` with every cut-out clear of the action and the caption row; one that cannot be is left out."""
+        while True:
+            placed = laid_out(factor)
+            for index, item in enumerate(placed):
+                top = clear_of(item["x"], item["w"], item["y"], item["h"])
+                if top is None:
+                    pending.pop(index)
+                    break
+                item["y"] = top
+            else:
+                return placed
+
     factor = 1.0
-    placed = laid_out(factor)
+    placed = settled(factor)
     while collisions(placed) and factor > HUD_MIN_SCALE_FACTOR:
         factor = max(HUD_MIN_SCALE_FACTOR, factor - 0.1)
-        placed = laid_out(factor)
+        placed = settled(factor)
     # Still touching: the smaller element of each pair gives way.
     while True:
         hits = collisions(placed)
@@ -2002,16 +2236,14 @@ def place_hud(
         i, j = hits[0]
         drop = i if placed[i]["w"] * placed[i]["h"] < placed[j]["w"] * placed[j]["h"] else j
         pending.pop(drop)
-        placed = laid_out(factor)
+        placed = settled(factor)
 
-    # Nothing sits on the middle of the panel (crosshair, character), and cut-outs never take over the picture.
-    cx, cy = CANVAS_W / 2, panel_y + panel_h / 2
-    middle = (cx - CANVAS_W * 0.14, cy - panel_h * 0.1, CANVAS_W * 0.28, panel_h * 0.2)
+    # Cut-outs never take over the picture.
     kept: List[Dict[str, Any]] = []
     budget = HUD_MAX_PANEL_COVER * CANVAS_W * panel_h
     for item in sorted(placed, key=lambda p: p["w"] * p["h"]):
         rect = (item["x"], item["y"], item["w"], item["h"])
-        if _overlap(rect, middle) > 0 or item["w"] * item["h"] > budget:
+        if item["w"] * item["h"] > budget:
             continue
         budget -= item["w"] * item["h"]
         kept.append(item)
@@ -2279,6 +2511,80 @@ def build_gaming_layout(profile: GamingProfile, duration: float) -> Dict[str, An
     }
 
 
+def build_picture_layout(profile: GamingProfile, duration: float) -> Dict[str, Any]:
+    """A portrait picture between black bars, shown whole: the bars are cut off and the picture takes the canvas
+    width (or its height, for one taller than 9:16), centred on black. Nothing inside it is moved, so the stream's
+    own camera is shown once and its game as large as the streamer made it."""
+    picture = profile.picture
+    target = CANVAS_W / CANVAS_H
+    aspect = picture.w / picture.h
+    crop = picture
+    if abs(aspect / target - 1) <= PICTURE_COVER_TOLERANCE:
+        # Close enough to 9:16 to fill the canvas: the few rows or columns too many come off both ends.
+        if aspect > target:
+            cw = clamp_even(int(round(picture.h * target)), 2, picture.w)
+            cx = clamp_even(picture.x + (picture.w - cw) // 2, picture.x, picture.x2 - cw)
+            crop = Rect(cx, picture.y, cw, picture.h)
+        else:
+            ch = clamp_even(int(round(picture.w / target)), 2, picture.h)
+            cy = clamp_even(picture.y + (picture.h - ch) // 2, picture.y, picture.y2 - ch)
+            crop = Rect(picture.x, cy, picture.w, ch)
+        out_w, out_h = CANVAS_W, CANVAS_H
+    else:
+        scale = min(CANVAS_W / picture.w, CANVAS_H / picture.h)
+        out_w = clamp_even(int(round(picture.w * scale)), 2, CANVAS_W)
+        out_h = clamp_even(int(round(picture.h * scale)), 2, CANVAS_H)
+    x = clamp_even((CANVAS_W - out_w) // 2, 0, CANVAS_W - out_w)
+    y = clamp_even((CANVAS_H - out_h) // 2, 0, CANVAS_H - out_h)
+    sharpen = f",{UPSCALE_SHARPEN_FILTER}" if crop.w < out_w else ""
+    chain = f"crop={crop.w}:{crop.h}:{crop.x}:{crop.y},scale={out_w}:{out_h}:flags=lanczos{sharpen},setsar=1"
+    if (out_w, out_h) != (CANVAS_W, CANVAS_H):
+        chain += f",pad={CANVAS_W}:{CANVAS_H}:{x}:{y}:black"
+
+    def on_canvas(r: Rect) -> Tuple[float, float, float, float]:
+        kx, ky = out_w / crop.w, out_h / crop.h
+        return (x + (r.x - crop.x) * kx, y + (r.y - crop.y) * ky, r.w * kx, r.h * ky)
+
+    # Under the stream's camera the picture is the game: the hook title ends on that seam and captions stay below it.
+    seam, hook = None, None
+    cam = profile.facecam
+    if cam is not None:
+        across_top = (cam.w >= PICTURE_CAMERA_MIN_WIDTH * picture.w and cam.h <= PICTURE_CAMERA_MAX_HEIGHT * picture.h
+                      and cam.y - picture.y <= PICTURE_CAMERA_TOP * picture.h)
+        if across_top:
+            seam = int(round(on_canvas(cam)[1] + on_canvas(cam)[3]))
+            hook = seam / CANVAS_H - PICTURE_HOOK_ABOVE_SEAM
+        elif profile.face is not None:
+            # A camera whose lower edge was not found: under the chin, wherever the camera ends.
+            fx, fy, fw, fh = profile.face
+            chin = on_canvas(Rect(int(fx), int(fy), max(1, int(fw)), max(1, int(fh))))
+            hook = (chin[1] + chin[3]) / CANVAS_H + PICTURE_HOOK_BELOW_FACE
+        if hook is not None and not 0.08 <= hook <= 0.6:
+            hook = None
+    panel_y = seam if seam is not None else y
+    panel_h = max(2, y + out_h - panel_y)
+    report = {
+        "facecam": None, "facecam_panel": None,
+        "gameplay": crop.as_list(),
+        "gameplay_panel": [x, y, out_w, out_h],
+        "foreground_height": out_h,
+        "hud": [],
+        "fallback_ranges": [],
+        "crosshair": profile.crosshair,
+        "picture": picture.as_list(),
+    }
+    return {
+        "kind": "gaming",
+        "video_filter": f"[0:v]{chain}[vout]",
+        "mode": "complex",
+        "caption_y": choose_caption_y([on_canvas(r) for r in profile.hud], panel_y, panel_h),
+        "hook_center_y": hook,
+        "foregrounds": _foregrounds(report, profile.width, profile.height, duration),
+        "gaming": report,
+        "camera_boxes": camera_boxes([profile]),
+    }
+
+
 def camera_boxes(profiles: Sequence[GamingProfile]) -> List[List[float]]:
     """Every camera rectangle as (x0, y0, x1, y1) fractions of the source frame: what source-caption
     masking must never paint over (``source_captions.mask_boxes``)."""
@@ -2494,6 +2800,8 @@ def choose_gaming_layout(
         profiles = [profile for profile in profiles if profile.is_gaming]
         if not profiles:
             return None
+        if profiles[0].picture is not None:
+            return build_picture_layout(profiles[0], duration)
         if profiles[0].split_ranges:
             return build_split_layout(profiles[0], duration)
         if len(profiles) == 1 and not profiles[0].active:
