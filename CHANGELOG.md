@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-18
 
+- **Fixed:** Highlights favor complete exchanges over scattered remarks. When the transcript yields no pick, SupoClip can find action past the opening logos. It also checks titles against what the clip says. ([#710](https://github.com/FujiwaraChoki/supoclip/pull/710))
 - **Fixed:** Vertical streams uploaded with black side bars keep their original layout. Gameplay clips leave more room for the action when moving maps and scoreboards into view. ([#709](https://github.com/FujiwaraChoki/supoclip/pull/709))
 - **Fixed:** Vertical clips keep speakers in frame against dark backgrounds and switch crops when the camera cuts. Two people on the same side of a shot no longer appear twice in a stacked view. ([#708](https://github.com/FujiwaraChoki/supoclip/pull/708))
 - **Fixed:** Highlights from videos downloaded in sections skip incomplete opening and closing sentences when enough of the selected moment remains. ([#707](https://github.com/FujiwaraChoki/supoclip/pull/707))

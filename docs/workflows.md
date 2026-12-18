@@ -4,23 +4,40 @@ A task makes one of five things, stored as `tasks.workflow`:
 
 | `workflow` | Output |
 |---|---|
-| `highlights` (default) | The best standalone clips. The original pipeline, unchanged. |
+| `highlights` (default) | Standalone moments from the source. |
 | `series` | Part 1..N of one story, consecutive and numbered. Adjacent parts share one exact cut. |
 | `topic` | Every strong standalone moment about a typed topic. Off-topic moments are never added. |
 | `recap` | One clip stitched from several source ranges, covering the main points in order. |
 | `trailer` | One short clip of beats that builds curiosity and never reveals the payoff. |
 
-Free-text `instructions` steer any workflow, highlights included. Highlights
-without instructions or settings keeps the pipeline from before workflows: same
-prompts, cache keys, segments and enqueue arguments. Clips with no cuts render
-frame for frame the same. Three render differences reach everyone: stitched clips
-(pause or filler cleanup) get exact frame counts, which fixes a frozen picture but
-can shift them by a frame and tip the face tracker's framing; a spoken sliver
-under 0.12 s between two cuts is kept (0 of 600 sampled clips, but it turns that
-clip's crossfades into hard cuts); and a source's chapters no longer reach clips.
+Free-text `instructions` steer any workflow, highlights included. For a Twitch
+clip link without instructions or a selected range, Highlights keeps the full
+clip up to 61 seconds.
 
 The `clip_length` chip means part length for a series, total length for a
 recap or trailer, and per-clip length for highlights and topic clips.
+
+## How Highlights chooses moments
+
+When speech alternates with long silences, Highlights uses word timings to
+find sustained passages. If only transcript lines are available, it estimates
+the gaps from those lines. For a source that fits in one analysis window, the
+worker can make up to two additional model calls to check unused passages and
+compare candidates. It favors exchanges that make sense on their own.
+
+If the model selects nothing in a video with little speech, the worker looks
+for sustained motion. When only audio is available, bursts of sound guide
+which section to download. The worker checks the picture in that section
+before choosing a cut. It keeps the opening if no stronger section stands out.
+This fallback measures activity and cannot interpret a written request.
+
+The worker checks generated titles against the selected transcript lines.
+One review call covers the batch. Set `HOOK_TITLE_REVIEW=off` to skip that
+call. A clip with too little speech to support its title can still go
+without one. The title check does not inspect video frames.
+
+Stitched clips use exact frame counts. A spoken sliver shorter than 0.12 seconds
+between cuts is preserved with a hard cut. Source chapter markers are omitted.
 
 ## Access
 

@@ -111,7 +111,7 @@ from ..config import get_config
 from ..workflows.contracts import PlanCache, PlanContext, WorkflowResult, WorkflowSpec
 from ..workflows.durations import workflow_budget
 from ..workflows.language import title_script_mismatch
-from ..media.fallback_window import SCAN_SECONDS as FALLBACK_SCAN_SECONDS
+from ..media.fallback_window import SCAN_SECONDS as FALLBACK_SCAN_SECONDS, fallback_span
 from ..media.source_limits import (
     exceeds_output_limits,
     normalize_source_media,
@@ -1273,8 +1273,13 @@ class VideoService:
         video_duration: Optional[float],
         transcript: str,
         target_duration: int,
+        action_span: Optional[tuple[float, float]] = None,
     ) -> Dict[str, Any]:
-        """Create a bounded starter clip when AI analysis selects no segments."""
+        """Create a bounded starter clip when AI analysis selects no segments.
+
+        ``action_span`` is the stretch of sustained action found in a video without speech
+        (``_locate_fallback_action``); without one the clip comes from the opening of the video.
+        """
         fallback_duration = max(1.0, float(target_duration or 30))
         if video_duration and video_duration > 0:
             # Never past the source's end: a 24.6s video plays 0-24.6s, not 0-25s.
@@ -1284,21 +1289,30 @@ class VideoService:
         scan_duration = max(fallback_duration, FALLBACK_SCAN_SECONDS)
         if video_duration and video_duration > 0:
             scan_duration = min(scan_duration, float(video_duration))
+        scan_start = 0.0
+        located = action_span is not None and action_span[1] - action_span[0] >= fallback_duration
+        if located:
+            scan_start, scan_duration = float(action_span[0]), float(action_span[1] - action_span[0])
 
         transcript_preview = " ".join((transcript or "").split())
         if len(transcript_preview) > 240:
             transcript_preview = f"{transcript_preview[:237]}..."
 
         return {
-            "start_time": "00:00",
-            # MM:SS rounds, so the label floors to stay inside the source and
+            # MM:SS rounds, so the labels floor to stay inside the source and
             # the render plays the exact range.
-            "end_time": seconds_to_mmss(math.floor(scan_duration)),
-            "source_ranges": [[0.0, scan_duration]],
+            "start_time": seconds_to_mmss(math.floor(scan_start)),
+            "end_time": seconds_to_mmss(math.floor(scan_start + scan_duration)),
+            "source_ranges": [[scan_start, scan_start + scan_duration]],
             "fallback_seconds": fallback_duration,
+            # A stored fallback without this mark comes from the opening, and the source is searched when
+            # it is read back: it may have been stored before sources were searched at all.
+            **({"fallback_kind": "action"} if located else {}),
             "text": transcript_preview,
             "relevance_score": 0.25,
             "reasoning": (
+                "This video has little speech to select from, so SupoClip picked its busiest stretch of action."
+                if located else
                 "AI analysis did not identify a strong standalone segment, "
                 "so SupoClip generated the first available portion of the video."
             ),
@@ -1310,6 +1324,34 @@ class VideoService:
             "hook_type": "fallback",
             "hook_title": None,
         }
+
+    @staticmethod
+    async def _locate_fallback_action(
+        media_path: Path,
+        video_duration: Optional[float],
+        target_duration: float,
+        transcript_data: Optional[Dict[str, Any]],
+    ) -> Optional[tuple[float, float]]:
+        """Where a video without speech has its action, to make the fallback clip from; None for its opening.
+
+        ``media_path`` is whatever was analysed: the full video, or its sound alone when the picture is
+        fetched afterwards (media/fallback_window.py). Never fails the task: the opening stands.
+        """
+        try:
+            return await run_in_thread(
+                fallback_span, media_path, video_duration, max(1.0, float(target_duration or 30)), transcript_data,
+            )
+        except Exception:
+            logger.exception("Action search failed; the fallback clip comes from the opening")
+            return None
+
+    @staticmethod
+    def _fallback_from_opening(segments: List[Dict[str, Any]]) -> bool:
+        """True for a stored selection that is only a fallback taken from the opening of the video."""
+        return bool(segments) and all(
+            segment.get("hook_type") == "fallback" and segment.get("fallback_kind") != "action"
+            for segment in segments
+        )
 
     @staticmethod
     def resolve_local_video_path(url: str) -> Path:
@@ -1544,12 +1586,15 @@ class VideoService:
         instructions: Optional[str] = None,
         *,
         source_duration: Optional[float] = None,
+        spoken_words: Optional[List[Dict[str, Any]]] = None,
     ) -> Any:
         """
         Analyze transcript with AI to find relevant segments.
         This is already async, no need to wrap.
         ``instructions`` (the user's steering text) reaches the prompt only
         when set, so the call without them is unchanged.
+        ``spoken_words`` are the transcript's timed words, which show the
+        analysis where the speech is.
         """
         logger.info("Starting AI analysis of transcript")
         relevant_parts = await get_most_relevant_parts_by_transcript(
@@ -1560,6 +1605,7 @@ class VideoService:
             include_reserve=True,
             source_duration=source_duration,
             **({"instructions": instructions} if instructions else {}),
+            **({"spoken_words": spoken_words} if spoken_words else {}),
         )
         logger.info(
             f"AI analysis complete: {len(relevant_parts.most_relevant_segments)} segments found"
@@ -2216,6 +2262,11 @@ class VideoService:
             except Exception as exc:
                 logger.warning("Clip signal extraction failed: %s", exc)
                 clip_signals = None
+            try:
+                # Word timings show the analysis where people actually talk.
+                spoken_words = (load_cached_transcript_data(video_path) or {}).get("words")
+            except Exception:
+                spoken_words = None
             relevant_parts = await VideoService.analyze_transcript(
                 transcript,
                 clip_signals=clip_signals,
@@ -2223,6 +2274,7 @@ class VideoService:
                 clip_length=clip_length,
                 source_duration=file_duration,
                 **({"instructions": instructions} if instructions else {}),
+                **({"spoken_words": spoken_words} if spoken_words else {}),
             )
 
         await save_checkpoint({"analysis": {
@@ -2262,7 +2314,7 @@ class VideoService:
                     # A starter clip read back from an earlier analysis of the same video: it stays a
                     # fallback, with the span to look in and its target length, not a 90-second selection.
                     segment_payload["hook_type"] = "fallback"
-                    for key in ("source_ranges", "fallback_seconds"):
+                    for key in ("source_ranges", "fallback_seconds", "fallback_kind"):
                         if segment.get(key) is not None:
                             segment_payload[key] = segment[key]
             else:
@@ -2322,21 +2374,32 @@ class VideoService:
             # Never fail the task over an edge: the rule-based sentence edges stand.
             logger.exception("Edge review failed; keeping the resolved edges")
 
+        if not prepared_segments and VideoService._fallback_from_opening(segments_json):
+            # Read back from an earlier analysis, perhaps one made before sources were searched for action:
+            # search now. The search is cheap next to a second analysis, and finds the opening again if
+            # there is nothing better.
+            segments_json = []
+
         if not segments_json:
             logger.warning(
                 "AI analysis selected no segments; using fallback clip window"
             )
+            fallback_target = (runtime_config.clip_duration if clip_length == "auto"
+                               else clip_duration(clip_length).ideal_minimum)
             fallback = VideoService._build_fallback_segment(
                 file_duration,
                 transcript,
-                (runtime_config.clip_duration if clip_length == "auto"
-                 else clip_duration(clip_length).ideal_minimum),
+                fallback_target,
+                action_span=await VideoService._locate_fallback_action(
+                    video_path, file_duration, fallback_target, transcript_data
+                ),
             )
             if transcript_data:
                 # Exact source ranges keep their stored text, so it is the
                 # words they play rather than the transcript preview.
                 # ... of the target length; the render replaces it once it has chosen the clip.
-                start, end = 0.0, fallback["fallback_seconds"]
+                start = fallback["source_ranges"][0][0]
+                end = start + fallback["fallback_seconds"]
                 fallback["text"] = (
                     get_transcript_text_in_range(transcript_data, start, end) or fallback["text"]
                 )
