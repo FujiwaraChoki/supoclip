@@ -206,6 +206,20 @@ def test_time_map_and_transcript_shift_roundtrip(tmp_path):
     assert shifted["words"][0]["end"] == 12_000
 
 
+def test_localize_reviewed_edges_uses_the_section_offset_and_rejects_gaps():
+    time_map = build_time_map([(80, 90), (100, 130)])
+    segment = {"start_time": "01:40", "end_time": "02:00", "edge_seconds": [100.25, 120.75]}
+    assert localize_segment(segment, time_map)["edge_seconds"] == [10.25, 30.75]
+    # A cut a few frames before the section (the tolerance its download was accepted with) is its first frame.
+    assert localize_segment({**segment, "edge_seconds": [99.9, 120.75]}, time_map)["edge_seconds"] == [10.0, 30.75]
+    # Before the section, across the gap to the section before it, and past the section's end.
+    for edges in ([99.5, 120.75], [89.5, 120.75], [100.25, 130.5]):
+        local = localize_segment({**segment, "edge_seconds": edges}, time_map)
+        assert "edge_seconds" not in local
+        assert local["start_time"] == "00:10"
+        assert local["end_time"] == "00:30"
+
+
 def test_localize_and_restore_source_map(tmp_path):
     time_map = build_time_map([(100, 160)])
     segment = {"start_time": "01:40", "end_time": "02:20", "keep_ranges": [(100.0, 140.0)]}

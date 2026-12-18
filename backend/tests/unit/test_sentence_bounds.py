@@ -459,6 +459,25 @@ def test_stored_review_edges_resolve_exactly_and_fall_back_when_the_transcript_c
     assert capped[1] - capped[0] <= 6.05 and _spoken(video, capped).endswith("sí.")
 
 
+def test_reviewed_words_follow_the_downloaded_section_even_if_another_section_matches(tmp_path, monkeypatch):
+    from src.youtube_source import build_time_map, localize_segment
+
+    # The original word times also match valid sentences in the next downloaded section.
+    video = _sidecar(tmp_path, [
+        ("A", "The race began.", 2.25, 0.5),
+        ("A", "The blue car won.", 8.25, 0.5),
+        ("B", "Another game began.", 22.25, 0.5),
+        ("B", "The red team won.", 28.25, 0.5),
+    ])
+    monkeypatch.setattr(timeline, "get_config", lambda: type("C", (), {"hook_first_teaser": False})())
+    segment = {"start_time": "00:22", "end_time": "00:30", "edge_seconds": [22.25, 30.15]}
+    local = localize_segment(segment, build_time_map([(20, 40), (200, 220)]))
+    resolved = render_ranges.resolve_render_ranges(video, local, None, 60.0)
+    assert resolved.text == "The race began. The blue car won."
+    assert local["edge_seconds"] == pytest.approx([2.25, 10.15])
+    assert segment["edge_seconds"] == [22.25, 30.15]
+
+
 def test_the_resolver_passes_stored_edges_through(tmp_path, monkeypatch):
     video = _sidecar(tmp_path, QUIZ, language="es")
     index = unit_index_for(video)
