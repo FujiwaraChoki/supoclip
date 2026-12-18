@@ -15,6 +15,7 @@ import math
 import os
 import subprocess
 import tempfile
+import threading
 from .common import (
     HOOK_TITLE_SECONDS,
     FACE_PRESENCE_MIN_AREA,
@@ -1913,6 +1914,12 @@ def build_vertical_compositor_filter(
     )
 
 
+# The faces the plan being made on this thread found (``_describe_vertical_layout``), whichever layout it then
+# chose. ``build_vertical_filter_plan`` reads them to report whether anybody is on screen while the hook title
+# shows; the caption stage looks under the title only then (``video_utils._hook_title_heads``).
+_PLANNED_FACES = threading.local()
+
+
 def _described(
     kind: str, video_filter: str, mode: str, caption_y: Optional[float]
 ) -> Dict[str, Any]:
@@ -1960,12 +1967,16 @@ def build_vertical_filter_plan(
     elif clip_duration is not None:
         extra["clip_start"] = clip_start
         extra["clip_duration"] = clip_duration
+    _PLANNED_FACES.samples = None
     described = describe_vertical_layout(
         input_path, width, height, speaker_turns, speaker_words,
         **extra,
     )
     if report is not None:
         report["kind"] = described["kind"]
+        if any(boxes for at, boxes in getattr(_PLANNED_FACES, "samples", None) or () if at <= HOOK_TITLE_SECONDS + 0.5):
+            # Somebody is on screen in the title's seconds: its place is checked against their head.
+            report["faces_at_opening"] = True
         if described.get("foregrounds"):
             report["foregrounds"] = described["foregrounds"]
         if "kenburns_eligible" in described:
@@ -2207,6 +2218,7 @@ def _describe_vertical_layout(
         scene_cuts, track, face_samples, context = exact_scene_cuts(
             input_path, duration, scene_cuts, track, face_samples, context, width=width, **slice_kwargs
         )
+    _PLANNED_FACES.samples = face_samples
     from .screen_text import FrameReader, ocr_available
     from .source_captions import _clip_moment_to_source_time
 

@@ -300,6 +300,7 @@ def overlay_custom_captions(
         font_color=font_color,
         caption_template=caption_template,
         caption_words=caption_words,
+        follow_speech=True,
         position_y_override=position_y,
         highlight_words=highlight_words,
     ):

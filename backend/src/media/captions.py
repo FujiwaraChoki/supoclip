@@ -356,6 +356,10 @@ def _balance_title_lines(words: List[str], max_chars: int) -> List[str]:
 
 
 # The hook title of a Dynamic edits clip rendered without the drawing stage (build_hook_title_ass heavy=True).
+# Height of one title line in font sizes: libass sizes a font by its ascent + descent
+# (``font_registry.FontAdvanceMetrics``), so a line is as tall as its Fontsize.
+HOOK_TITLE_LINE_HEIGHT = 1.0
+
 HOOK_HEAVY_FONT = "Poppins-ExtraBold"
 # libass sizes a font by ascender + descender (1.4 em for Poppins): this is about 0.060 of the width in em.
 HOOK_HEAVY_SIZE_FRAC = 0.084
@@ -449,8 +453,27 @@ def build_hook_title_ass(
     time_map: Optional[TimeMap] = None,
     center_y: Optional[float] = None,
     heavy: bool = False,
+    heads: Optional[Sequence[Tuple[float, Sequence[Sequence[float]]]]] = None,
+    caption_top: Optional[float] = None,
+    avoid_band: Optional[Tuple[float, float]] = None,
+    shared_row_top: Optional[float] = None,
+    placed: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, List[str]]:
     """Build the (style_line, dialogue_events) for a burned-in hook title.
+
+    ``heads`` are the heads in the composed picture while the title shows
+    ((clip seconds, [(x, y, w, h) frame fractions]), ``caption_placement``).
+    A title that would cover one at the top goes right beneath it, clear of
+    the captions (``caption_top``, a height fraction) and of text the source
+    burned in (``avoid_band``), or leaves at the camera cut that ends its
+    room. A position given by the layout or the user (``center_y``,
+    ``position_y``, ``editor_style``) is never moved, with one exception:
+    ``shared_row_top`` says the captions want the row ``center_y`` names (a
+    stacked two-shot's seam) and gives the top edge of their line there. The
+    title then sits just above that line when it covers no head, and
+    ``placed`` receives ``{"above_row": top}`` so the caller gives the
+    captions the row. ``placed`` receives ``{"beneath_head": {...}}`` for a
+    title moved beneath a head.
 
     ``heavy`` is the title of a Dynamic edits clip rendered without the drawing
     stage (fx-core draws the real one, a white card): heavy white type about
@@ -546,10 +569,46 @@ def build_hook_title_ass(
     if editor_style is not None and "start" in editor_style:
         start = max(0.0, min(float(editor_style["start"]), max(0.0, output_duration - .04)))
         end = max(start + min(.04, output_duration), min(float(editor_style["end"]), output_duration))
+    beneath_top: Optional[float] = None
+    if heads and editor_style is None and position_y is None:
+        from .caption_placement import place_title, title_above_row
+
+        # The block as libass draws it: the widest line, with the outline or the backing box around it.
+        pad = outline_px + shadow_px
+        block_width = (min(usable_width, min(longest, max_chars) * hook_px * 0.52) + 2 * pad) / video_width
+        block_height = (len(lines) * hook_px * HOOK_TITLE_LINE_HEIGHT + 2 * pad) / video_height
+        if center_y is None:
+            slot = place_title(
+                heads,
+                home_top=margin_v / video_height,
+                block_width=block_width,
+                block_height=block_height,
+                start=start,
+                end=end,
+                caption_top=caption_top,
+                avoid=[avoid_band] if avoid_band is not None else (),
+                aspect=video_width / video_height,
+            )
+            if slot.slot == "beneath":
+                beneath_top, end = slot.top, max(start + 0.04, slot.end)
+                logger.info("Hook title placed beneath a head: top at %.2f of the height, until %.2f s",
+                            beneath_top, end)
+                if placed is not None:
+                    placed["beneath_head"] = {"top_y": round(slot.top, 4), "end": round(end, 3)}
+        elif shared_row_top is not None:
+            beneath_top = title_above_row(
+                heads, row_top=shared_row_top, block_width=block_width, block_height=block_height,
+                start=start, end=end)
+            if beneath_top is not None:
+                logger.info("Hook title placed above the caption row it shares: top at %.2f of the height", beneath_top)
+                if placed is not None:
+                    placed["above_row"] = round(beneath_top, 4)
     span = max(0.001, end - start)
     fade_in, fade_out = min(.16, span / 3), min(.24, span / 3)
     entrance = f"\\fad({round(fade_in * 1000)},{round(fade_out * 1000)})"
-    if editor_style is not None:
+    if beneath_top is not None:
+        entrance += f"\\an8\\pos({video_width // 2},{round(video_height * beneath_top)})"
+    elif editor_style is not None:
         x = video_width * (0.5 + float(editor_style.get("x", 0)))
         y = margin_v + original_px * 1.2 * len(lines) / 2 + video_height * float(editor_style.get("y", 0))
         entrance += f"\\an5\\pos({round(x)},{round(y)})"
@@ -762,6 +821,8 @@ def build_assemblyai_ass_subtitles(
     drop_screen_words: bool = False,
     caption_rows: Optional[Sequence[Tuple[float, float, int]]] = None,
     caption_rows_after_hook: bool = False,
+    hook_heads: Optional[Sequence[Tuple[float, Sequence[Sequence[float]]]]] = None,
+    follow_speech: bool = False,
 ) -> bool:
     """Generate animated word-synced ASS subtitles from cached AssemblyAI words.
 
@@ -769,6 +830,11 @@ def build_assemblyai_ass_subtitles(
     on that row instead of the clip's own (a stacked two-shot's seam, see ``video_utils``). A line that reaches
     past a row's ends keeps the clip's row. With ``caption_rows_after_hook`` the rows start once the hook title
     has gone (the title has the seam while it shows).
+
+    ``hook_heads`` are the heads in the composed picture during the title's seconds (``media.caption_placement``).
+    A title that would cover one at the top is placed beneath it; a title given the captions' own row
+    (``caption_rows_after_hook``) sits just above that row instead when no head is there, and the captions keep the
+    row from the first word. Without them, or with a position from the studio, nothing moves.
 
 
     Renders OpusClip-style captions: a per-word active highlight that pops, an
@@ -790,6 +856,10 @@ def build_assemblyai_ass_subtitles(
     ``point_labels`` are a recap's on-screen points (``build_point_label_ass``).
     ``drop_screen_words`` leaves out words the picture already shows (a game's own subtitles) and stray
     sounds heard as words (``media/screen_words.py``).
+    ``follow_speech`` cuts ``caption_words`` into lines the way transcript words are cut, ending a line at a
+    pause and at the end of a sentence, instead of into fixed groups: the edited caption of a generated clip
+    reads the way the clip did. Without effect when ``caption_placements`` are given, which are keyed by the
+    fixed groups.
 
     Dynamic edits only (both default to off, which leaves the output unchanged):
     ``time_map`` maps every event's start and end from edit to final seconds
@@ -836,6 +906,12 @@ def build_assemblyai_ass_subtitles(
         # next ones already readable, so a line ends at a pause and at the end of a sentence.
         jump_breaks = set(passage_breaks)
         hard_breaks = sorted({*passage_breaks, *_pause_breaks(relevant_words)})
+        passage_breaks = sorted({*hard_breaks, *_sentence_breaks(relevant_words)})
+        natural_lines = True
+    if follow_speech and include_captions and caption_words and not caption_placements:
+        # An edited caption carries the spoken words' own times, so its lines can end where speech does.
+        # In fixed groups a line with a pause inside it stays up for the whole pause.
+        hard_breaks = _pause_breaks(relevant_words)
         passage_breaks = sorted({*hard_breaks, *_sentence_breaks(relevant_words)})
         natural_lines = True
     if not relevant_words and not hook_title and not point_labels:
@@ -922,7 +998,20 @@ def build_assemblyai_ass_subtitles(
         output_duration = rendered_ranges_duration(keep_ranges)
     else:
         output_duration = max(0.0, clip_end - clip_start)
+    hook_placed: Dict[str, Any] = {}
     if hook_title:
+        # The highest caption line on screen while the title shows: the clip's row, or a row of its own.
+        hook_until = hook_title_window(output_duration)
+        caption_tops = [y_pos] + [
+            int(row_y) for row_start, row_end, row_y in (caption_rows or ())
+            if not caption_rows_after_hook and row_start < hook_until and row_end > 0
+        ]
+        # The caption row the title was given (``caption_rows_after_hook``): a stacked two-shot's seam.
+        shared_rows = [
+            int(row_y) for row_start, row_end, row_y in (caption_rows or ())
+            if caption_rows_after_hook and hook_center_y is not None and row_start < hook_until and row_end > 0
+            and abs(int(row_y) - video_height * hook_center_y) <= est_text_height
+        ]
         hook_style_line, hook_events = build_hook_title_ass(
             hook_title,
             template,
@@ -931,6 +1020,13 @@ def build_assemblyai_ass_subtitles(
             output_duration,
             font_name,
             font_px,
+            heads=hook_heads,
+            avoid_band=avoid_band,
+            caption_top=((min(caption_tops) - est_text_height / 2) / video_height
+                         if (relevant_words or include_captions) else None),
+            shared_row_top=((min(shared_rows) - est_text_height / 2) / video_height
+                            if shared_rows and include_captions and relevant_words else None),
+            placed=hook_placed,
             # An upper-third caption seam belongs to a reaction stack. Keep
             # the headline below the source subject, off the reactor's face.
             position_y=hook_position_y if hook_position_y is not None else (
@@ -941,6 +1037,8 @@ def build_assemblyai_ass_subtitles(
             center_y=hook_center_y,
         )
         hook_style_block = f"{hook_style_line}\n"
+        if caption_layout_report is not None and hook_placed:
+            caption_layout_report["hook_placement"] = dict(hook_placed)
     if point_labels:
         point_style_line, point_events = build_point_label_ass(
             point_labels,
@@ -1081,7 +1179,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     events: List[str] = []
     original_geometry = (outline_px, shadow_px, box_bord)
-    rows_from = hook_title_window(output_duration) if (caption_rows_after_hook and hook_title) else 0.0
+    # A title set above the row it shares leaves the row to the captions from the first word.
+    rows_from = (
+        hook_title_window(output_duration)
+        if (caption_rows_after_hook and hook_title and "above_row" not in hook_placed) else 0.0
+    )
     display_ends = _line_display_ends(
         [(float(relevant_words[a]["start"]), float(relevant_words[b - 1]["end"])) for a, b, _ in chunk_spans],
         [index for index, (_, stop, _) in enumerate(chunk_spans) if stop in jump_breaks],
