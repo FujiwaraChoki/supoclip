@@ -124,6 +124,8 @@
   "scheduleToAccounts": "Jadwalkan untuk {count} akun",
   "submittedHint": "Postingan yang sudah dikirim tidak akan dikirim ulang.",
   "submissionUnknown": "Permintaan ini belum dapat dikonfirmasi. Periksa daftar postingan klip sebelum mencoba lagi.",
+  "alreadyPosted": "Klip ini baru saja dikirim ke {account}, jadi kami tidak mempostingnya dua kali.",
+  "postAgain": "Posting lagi",
   "titleTooLong": "Batasi judul hingga {limit} karakter.",
   "chooseVisibility": "Pilih visibilitas",
   "refreshPrivacy": "Perbarui opsi",

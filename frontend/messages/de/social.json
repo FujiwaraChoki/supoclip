@@ -124,6 +124,8 @@
   "scheduleToAccounts": "Für {count} Konten planen",
   "submittedHint": "Bereits übermittelte Beiträge werden nicht erneut gesendet.",
   "submissionUnknown": "Die Anfrage konnte nicht bestätigt werden. Prüfe vor einem erneuten Versuch die Beitragsliste des Clips.",
+  "alreadyPosted": "Dieser Clip wurde gerade erst an {account} gesendet, deshalb haben wir ihn nicht doppelt gepostet.",
+  "postAgain": "Erneut posten",
   "titleTooLong": "Der Titel darf höchstens {limit} Zeichen lang sein.",
   "chooseVisibility": "Sichtbarkeit wählen",
   "refreshPrivacy": "Optionen aktualisieren",

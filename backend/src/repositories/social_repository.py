@@ -523,8 +523,9 @@ class SocialRepository:
         source_file_path: Optional[str],
         clip_snapshot: Dict[str, Any],
         team_id: Optional[str] = None,
+        post_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        post_id = str(uuid4())
+        post_id = post_id or str(uuid4())
         await db.execute(
             text(
                 """
@@ -574,6 +575,92 @@ class SocialRepository:
         post = await SocialRepository.get_post(db, post_id)
         assert post is not None
         return post
+
+    @staticmethod
+    async def create_post_once(
+        db: AsyncSession,
+        *,
+        post_id: str,
+        duplicate_window: Optional[timedelta],
+        keyed: bool = False,
+        **fields: Any,
+    ) -> tuple[Dict[str, Any], bool]:
+        """Insert a post unless this request already made one: ``(post, created)``.
+
+        A transaction-scoped advisory lock per user serializes creates, so two
+        racing requests see each other's row. The lock is held until
+        ``create_post`` commits. An existing ``post_id`` (an idempotency key
+        replay) is returned as is. With ``duplicate_window``, a live post of the
+        same clip to the same account and time made inside the window is
+        returned instead of a second one. When ``keyed`` (``post_id`` came from
+        an idempotency key), that key is remembered for the returned post so a
+        later replay of it gets the same post, not a new one.
+        """
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"social_post_create:{fields['user_id']}"},
+        )
+        existing = await SocialRepository.get_post_for_key(db, post_id)
+        if existing is not None:
+            await db.commit()
+            return existing, False
+        if duplicate_window is not None:
+            result = await db.execute(
+                text(
+                    """
+                    SELECT id FROM social_posts
+                    WHERE user_id = :user_id
+                      AND clip_id = :clip_id
+                      AND social_account_id = :social_account_id
+                      AND provider = :provider
+                      AND scheduled_for IS NOT DISTINCT FROM CAST(:scheduled_for AS TIMESTAMPTZ)
+                      AND status IN ('scheduled', 'queued', 'publishing', 'published')
+                      AND created_at > NOW() - make_interval(secs => :window)
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    """
+                ),
+                {
+                    "user_id": fields["user_id"],
+                    "clip_id": fields["clip_id"],
+                    "social_account_id": fields["social_account_id"],
+                    "provider": fields["provider"],
+                    "scheduled_for": fields["scheduled_for"],
+                    "window": duplicate_window.total_seconds(),
+                },
+            )
+            duplicate_id = result.scalar()
+            if duplicate_id is not None:
+                duplicate = await SocialRepository.get_post(db, duplicate_id)
+                if keyed:
+                    await db.execute(
+                        text(
+                            """
+                            INSERT INTO social_post_idempotency_keys (key_id, user_id, post_id)
+                            VALUES (:key_id, :user_id, :post_id)
+                            ON CONFLICT (key_id) DO NOTHING
+                            """
+                        ),
+                        {"key_id": post_id, "user_id": fields["user_id"], "post_id": duplicate_id},
+                    )
+                await db.commit()
+                assert duplicate is not None
+                return duplicate, False
+        post = await SocialRepository.create_post(db, post_id=post_id, **fields)
+        return post, True
+
+    @staticmethod
+    async def get_post_for_key(db: AsyncSession, key_id: str) -> Optional[Dict[str, Any]]:
+        """The post an idempotency key made, or the one it was answered with."""
+        post = await SocialRepository.get_post(db, key_id)
+        if post is not None:
+            return post
+        result = await db.execute(
+            text("SELECT post_id FROM social_post_idempotency_keys WHERE key_id = :key_id"),
+            {"key_id": key_id},
+        )
+        mapped = result.scalar()
+        return await SocialRepository.get_post(db, mapped) if mapped else None
 
     @staticmethod
     async def get_post(db: AsyncSession, post_id: str) -> Optional[Dict[str, Any]]:
