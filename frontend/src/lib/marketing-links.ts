@@ -28,7 +28,7 @@ export const marketingLinks: MarketingLink[] = [
   {
     href: "/blog/how-to-make-money-clipping", languages: ["en"], group: "guide", eyebrow: "Make money clipping",
     title: "How to make money clipping", label: "Make money clipping",
-    description: "How Whop Content Rewards, client retainers, and platform rules actually pay—with an interactive calculator.",
+    description: "How Content Rewards, client retainers, and platform rules actually pay—with an interactive calculator.",
     related: ["/blog/how-to-clip-gta-6", "/blog/podcast-to-shorts", "/blog/find-best-moments-in-video"],
   },
   {

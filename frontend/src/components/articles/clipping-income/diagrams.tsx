@@ -16,7 +16,7 @@ import {
 
 const MONETIZATION_PATHS = [
   {
-    model: "Whop / Content Rewards (CPM)",
+    model: "Content Rewards (CPM)",
     pay: "$0.20–$5.00 / 1K views (median ~$1.00–$1.50)",
     barStart: 12,
     barWidth: 46,
@@ -108,7 +108,7 @@ export function MonetizationComparisonVisual() {
   );
 }
 
-/** Visual flow of a Whop / Content Rewards CPM campaign from brand pool to wallet withdrawal. */
+/** Visual flow of a Content Rewards CPM campaign from brand pool to wallet withdrawal. */
 export function WhopPayoutFlowDiagram() {
   return (
     <figure className="not-prose space-y-4 rounded-2xl border bg-muted/20 p-5 sm:p-7" aria-labelledby="whop-flow-title">
@@ -123,9 +123,9 @@ export function WhopPayoutFlowDiagram() {
         aria-labelledby="whop-flow-svg-title whop-flow-svg-desc"
         className="h-auto w-full"
       >
-        <title id="whop-flow-svg-title">Whop Content Rewards payout pipeline</title>
+        <title id="whop-flow-svg-title">Content Rewards payout pipeline</title>
         <desc id="whop-flow-svg-desc">
-          Five stages of a Whop Content Rewards CPM campaign: 1) Brand funds a fixed budget pool and brief, 2) Clipper posts vertical clips to TikTok, Reels, Shorts, or X, 3) Clip clears the minimum view threshold and enters brand and anti-bot review, 4) Approved views earn across a 7-day earning window plus 3-day hold up to 30 days or the per-clip cap, 5) Content Rewards deducts a 10% creator fee on CPM campaigns and settles the remaining 90% to your Whop balance.
+          Five stages of a Content Rewards CPM campaign: 1) Brand funds a fixed budget pool and brief, 2) Clipper posts vertical clips to TikTok, Reels, Shorts, or X, 3) Clip clears the minimum view threshold and enters brand and anti-bot review, 4) Approved views earn across a 7-day earning window plus 3-day hold up to 30 days or the per-clip cap, 5) Content Rewards deducts a 10% creator fee on CPM campaigns and settles the remaining 90% to your Whop balance.
         </desc>
 
         {/* Stage 1 */}
@@ -304,7 +304,7 @@ const RULE_CARDS = [
     ],
   },
   {
-    platform: "Whop / Content Rewards",
+    platform: "Content Rewards",
     tone: "ok" as const,
     Icon: CircleCheck,
     requirements: [
