@@ -122,6 +122,7 @@
     "shareability": "Compartilhamento"
   },
   "openInEditor": "Abrir no editor",
+  "editHint": "O enquadramento ou os cortes não ficaram bons? Abra o editor para reenquadrar, cortar ou corrigir legendas, e depois salve o clipe.",
   "steps": {
     "fetching": "Buscando vídeo",
     "transcribing": "Transcrevendo",

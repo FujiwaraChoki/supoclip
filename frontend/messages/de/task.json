@@ -122,6 +122,7 @@
     "shareability": "Teilbarkeit"
   },
   "openInEditor": "Im Editor öffnen",
+  "editHint": "Bildausschnitt oder Schnitte passen nicht? Öffne den Editor, um den Ausschnitt zu ändern, zu kürzen oder Untertitel zu korrigieren, und speichere dann den Clip.",
   "steps": {
     "fetching": "Video wird geholt",
     "transcribing": "Wird transkribiert",

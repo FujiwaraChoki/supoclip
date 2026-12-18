@@ -122,6 +122,7 @@
     "shareability": "Kelayakan dibagikan"
   },
   "openInEditor": "Buka di editor",
+  "editHint": "Framing atau potongannya kurang pas? Buka editor untuk mengatur framing, memotong, atau memperbaiki teks, lalu simpan klipnya.",
   "steps": {
     "fetching": "Mengambil video",
     "transcribing": "Mentranskripsi",

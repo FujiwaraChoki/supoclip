@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   activeWordIdAt,
   activeWordIndex,
+  beyondFootage,
   captionAt,
   captionGroups,
   editDuration,
   frameRect,
+  framingRoom,
   locate,
+  manualFraming,
   mappedWords,
   outputSize,
   outputTime,
@@ -17,6 +20,8 @@ import {
   setCaptionVisualSize,
   renderSegments,
   splitSegment,
+  trimSegment,
+  usesGeneratedLayout,
 } from "./document";
 import { draft } from "./document.test-fixture";
 
@@ -179,5 +184,54 @@ describe("non-destructive edits", () => {
     };
     expect(activeWordIdAt(overlapping, 0.7)).toBe("a");
     expect(captionAt(overlapping, 0.7)?.[0].id).toBe("a");
+  });
+});
+
+describe("framing a generated clip by hand", () => {
+  // A landscape source whose generated 9:16 layout is kept beside it, as a clip opens in the studio.
+  const asset = { hasLayout: true, width: 1920, height: 1080 };
+  const generated = { ...draft, framing: { ...draft.framing, fit: "auto" as const } };
+
+  it("knows when the clip still plays its generated layout", () => {
+    expect(usesGeneratedLayout(generated, asset)).toBe(true);
+    expect(usesGeneratedLayout(generated, { hasLayout: false })).toBe(false);
+    expect(usesGeneratedLayout({ framing: { ...generated.framing, aspect: "square" } }, asset)).toBe(false);
+    expect(usesGeneratedLayout(draft, asset)).toBe(false);
+  });
+
+  it("finds no room to move the generated layout until it is zoomed", () => {
+    // The layout is already the size of the frame: x and y change nothing, so the studio must not offer them.
+    expect(framingRoom(generated, asset)).toEqual({ x: false, y: false });
+    expect(framingRoom({ framing: { ...generated.framing, zoom: 1.2 } }, asset)).toEqual({ x: true, y: true });
+  });
+
+  it("gives the whole source back, with room to drag sideways, when the framing is taken over", () => {
+    const manual = { framing: manualFraming({ ...generated.framing, zoom: 1.4, x: 0.1, y: 0.9 }) };
+    expect(manual.framing).toEqual({ aspect: "vertical", fit: "cover", zoom: 1, x: 0.5, y: 0.5 });
+    expect(usesGeneratedLayout(manual, asset)).toBe(false);
+    // A landscape video filling a vertical frame overflows left and right only.
+    expect(framingRoom(manual, asset)).toEqual({ x: true, y: false });
+    // Fitted whole, it has bars above and below and nothing to move until zoomed.
+    expect(framingRoom({ framing: { ...manual.framing, fit: "contain" } }, asset)).toEqual({ x: false, y: true });
+    expect(framingRoom({ framing: { ...manual.framing, fit: "contain", zoom: 1.5 } }, asset)).toEqual({ x: true, y: true });
+  });
+});
+
+describe("cut boundaries and the clip's own footage", () => {
+  it("names the end of the footage a requested cut lies beyond", () => {
+    expect(beyondFootage(-2, 30)).toBe("start");
+    expect(beyondFootage(33, 30)).toBe("end");
+    // Inside, at the ends, and within rounding of them: nothing to report.
+    for (const value of [0, 12.5, 30, 30.004, -0.004]) expect(beyondFootage(value, 30)).toBeNull();
+    expect(beyondFootage(Number.NaN, 30)).toBeNull();
+    // A drag reports only a clear pull past the end.
+    expect(beyondFootage(30.15, 30, 0.2)).toBeNull();
+    expect(beyondFootage(30.25, 30, 0.2)).toBe("end");
+  });
+
+  it("keeps a cut inside the footage however far it is asked to go", () => {
+    const doc = { ...draft, segments: [{ id: "s", start: 4, end: 20 }] };
+    expect(trimSegment(doc, "s", "end", 33, 30).segments[0]).toEqual({ id: "s", start: 4, end: 30 });
+    expect(trimSegment(doc, "s", "start", -2, 30).segments[0]).toEqual({ id: "s", start: 0, end: 20 });
   });
 });

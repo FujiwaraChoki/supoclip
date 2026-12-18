@@ -122,6 +122,7 @@
     "shareability": "分享性"
   },
   "openInEditor": "在编辑器中打开",
+  "editHint": "构图或剪切点不合适？打开编辑器重新构图、修剪或修改字幕，然后保存片段。",
   "steps": {
     "fetching": "获取视频",
     "transcribing": "转录中",

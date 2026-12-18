@@ -184,6 +184,19 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
     ],
   },
   {
+    // The three things people fix most on a generated clip, on the studio's own controls. Its targets exist
+    // only in the studio, so it waits until someone opens a clip there.
+    // Placeholder: set to the day this reaches users.
+    id: "studio-editing",
+    releasedAt: "2026-12-18T00:00:00Z",
+    steps: [
+      { target: "studio-framing-tab", message: "intro", side: "left", intro: true, inspectorTab: "framing" },
+      { target: "studio-framing-tab", message: "framing", side: "left", inspectorTab: "framing" },
+      { target: "studio-cuts", message: "cuts", side: "top" },
+      { target: "studio-save-clip", message: "save", side: "bottom" },
+    ],
+  },
+  {
     id: "dynamic-edits-studio",
     releasedAt: "2026-11-21T00:00:00Z",
     requiresFlag: "dynamic_edits",

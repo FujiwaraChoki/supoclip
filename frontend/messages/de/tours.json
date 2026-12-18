@@ -151,6 +151,24 @@
       "body": "Jeder Zoom und jeder Sound ist hier ein Block, und die Musikspur zeigt die Musik unter der Stimme. Zieh einen Block, um ihn zu verschieben, doppelklicke, um ihn zu ändern, oder wähl ihn aus und drück Entf. Doppelklicke auf eine leere Stelle, um einen Sound hinzuzufügen."
     }
   },
+  "studio-editing": {
+    "intro": {
+      "title": "Einen Clip im Studio korrigieren",
+      "body": "Bildausschnitt daneben, ein Schnitt zu früh, ein Untertitel falsch? Jeden generierten Clip kannst du hier ändern. Ein kurzer Blick auf die drei Dinge, die am häufigsten korrigiert werden."
+    },
+    "framing": {
+      "title": "Den Ausschnitt ändern",
+      "body": "Ein Clip öffnet sich mit dem Bildausschnitt, den SupoClip für jede Einstellung gewählt hat. Drück in diesem Tab auf „Ausschnitt selbst wählen“: Das ganze Video ist wieder da, und du ziehst es an die richtige Stelle oder zoomst."
+    },
+    "cuts": {
+      "title": "Die Schnitte verschieben",
+      "body": "Zieh ein Ende des Clips auf der Timeline, oder drück am Abspielkopf auf In setzen oder Out setzen. Bereich markieren entfernt einen Teil aus der Mitte. Schnitte kürzen einen Clip; über das Video hinaus, aus dem er gemacht wurde, reichen sie nicht."
+    },
+    "save": {
+      "title": "Clip speichern aktualisiert deinen Clip",
+      "body": "Während du arbeitest, bleiben deine Änderungen ein Entwurf. Drück auf Clip speichern, um sie in den Clip in deiner Bibliothek zu übernehmen. Exportieren lädt eine Kopie herunter und lässt deinen Clip, wie er ist."
+    }
+  },
   "skip": "Überspringen",
   "live-clipping": {
     "intro": {

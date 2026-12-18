@@ -29,6 +29,7 @@ import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import {
+  beyondFootage,
   canSplitSegment,
   captionGroups,
   clamp,
@@ -542,8 +543,16 @@ export const Timeline = memo(function Timeline({
     selectBroll(null);
     selectFxCue?.(null);
   };
-  const setEdge = (edge: "start" | "end", value: number) =>
+  // A session holds exactly the footage the clip was made from: say so when a cut is asked to go past it,
+  // instead of quietly snapping back.
+  const noteFootageLimit = useCallback((edge: "start" | "end") => {
+    toast.info(t(edge === "start" ? "timeline.footageStart" : "timeline.footageEnd"), { id: "footage-limit" });
+  }, [t]);
+  const setEdge = (edge: "start" | "end", value: number) => {
+    const beyond = beyondFootage(value, asset.duration);
+    if (beyond) noteFootageLimit(beyond);
     update(d => trimSegment(d, active.id, edge, value, asset.duration), `trim-${active.id}-${edge}`);
+  };
   const move = (direction: number) => {
     const target = index + direction;
     if (target < 0 || target >= doc.segments.length) return;
@@ -586,7 +595,7 @@ export const Timeline = memo(function Timeline({
   }), [pause, seekOut]);
 
   // Trim a clip by dragging its edge; the clips after it ripple.
-  const trim = useRef<{ id: string; edge: "start" | "end"; x: number; start: number; end: number; scale: number; group: string } | null>(null);
+  const trim = useRef<{ id: string; edge: "start" | "end"; x: number; start: number; end: number; scale: number; group: string; noted: boolean } | null>(null);
   const beginTrim = useCallback((e: React.PointerEvent, segmentIndex: number, edge: "start" | "end") => {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -601,6 +610,7 @@ export const Timeline = memo(function Timeline({
       end: segment.end,
       scale: secondsPerPixel(),
       group: `gesture:${uid()}`,
+      noted: false,
     };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }, [pause, secondsPerPixel, select]);
@@ -612,8 +622,13 @@ export const Timeline = memo(function Timeline({
       return;
     }
     const delta = (e.clientX - d.x) * d.scale;
+    // Pulling an edge outwards past the footage: once per drag, and only on a clear pull.
+    if (!d.noted && beyondFootage(d[d.edge] + delta, assetDurationRef.current, 0.2) === d.edge) {
+      d.noted = true;
+      noteFootageLimit(d.edge);
+    }
     update(current => trimSegment(current, d.id, d.edge, d[d.edge] + delta, assetDurationRef.current), d.group);
-  }, [update]);
+  }, [noteFootageLimit, update]);
   const endTrim = useCallback(() => {
     trim.current = null;
   }, []);
@@ -651,7 +666,7 @@ export const Timeline = memo(function Timeline({
 
   return (
     <Panel aria-label={t("timeline.region")} className="flex min-h-0 flex-col lg:h-full">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-3 pt-2 pb-1">
+      <div data-tour="studio-cuts" className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-3 pt-2 pb-1">
         {range ? (
           <>
             <ToolButton label={t("timeline.clearRange")} shortcut="Esc" size="icon-sm" onClick={toggleMark}>
@@ -742,7 +757,12 @@ export const Timeline = memo(function Timeline({
             </ToolButton>
             <Separator orientation="vertical" className="mx-1.5 !h-4" />
             {(["in", "out"] as const).map((edge) => (
-              <label key={edge} htmlFor={`studio-${edge}`} className="flex items-center gap-1 text-xs text-muted-foreground">
+              <label
+                key={edge}
+                htmlFor={`studio-${edge}`}
+                title={t("timeline.footageRange", { duration: timecode(asset.duration) })}
+                className="flex items-center gap-1 text-xs text-muted-foreground"
+              >
                 {t(`timeline.${edge}`)}
                 <TrimInput
                   id={`studio-${edge}`}
@@ -760,6 +780,7 @@ export const Timeline = memo(function Timeline({
             ))}
             <ToolButton
               label={t("timeline.setIn")}
+              hint={t("timeline.setInHint")}
               shortcut="I"
               size="sm"
               className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
@@ -769,6 +790,7 @@ export const Timeline = memo(function Timeline({
             </ToolButton>
             <ToolButton
               label={t("timeline.setOut")}
+              hint={t("timeline.setOutHint")}
               shortcut="O"
               size="sm"
               className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
@@ -776,7 +798,7 @@ export const Timeline = memo(function Timeline({
             >
               {t("timeline.setOut")}
             </ToolButton>
-            <ToolButton label={t("timeline.mark")} shortcut="M" size="sm"
+            <ToolButton label={t("timeline.mark")} hint={t("timeline.markHint")} shortcut="M" size="sm"
               className="h-7 rounded-md px-2 text-xs" onClick={toggleMark}>
               <Flag />{t("timeline.mark")}
             </ToolButton>

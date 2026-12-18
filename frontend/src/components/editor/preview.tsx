@@ -34,12 +34,14 @@ import {
   footageKey,
   footageUrl,
   frameRect,
+  framingRoom,
   fxWarp,
   locate,
   mappedFx,
   outputSize,
   outputTime,
   timecode,
+  usesGeneratedLayout,
   type BRollFootage,
   type EditDocument,
   type EditorState,
@@ -169,6 +171,8 @@ interface Props {
   fxAudio?: PreviewFxAudioFactory;
   /** Optional ref populated with a pause function that also stops warped freeze playback. */
   pauseRef?: React.MutableRefObject<(() => void) | null>;
+  /** The user tried to drag a picture that has nowhere to go; `generated` when it is the generated layout. */
+  onReframeBlocked?: (generated: boolean) => void;
 }
 export const Preview = memo(function Preview({
   doc,
@@ -187,6 +191,7 @@ export const Preview = memo(function Preview({
   footer,
   fxAudio,
   pauseRef,
+  onReframeBlocked,
 }: Props) {
   const t = useTranslations("editor");
   const stageRef = useRef<HTMLDivElement>(null);
@@ -206,7 +211,10 @@ export const Preview = memo(function Preview({
   useEffect(() => onEditorFxResources(() => setFxResources((v) => v + 1)), []);
   // Dynamic edits: the person matte and reaction GIFs are hidden players synced like B-roll.
   const needsFx = documentNeedsFx(doc);
-  const base: "layout" | "clean" = asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical" ? "layout" : "clean";
+  const base: "layout" | "clean" = usesGeneratedLayout(doc, asset) ? "layout" : "clean";
+  // Dragging moves the picture only where it has room; the generated layout at 1× has none.
+  const room = framingRoom(doc, asset);
+  const movable = room.x || room.y;
   const mapped = useMemo(() => (needsFx ? mappedFx(doc) : []), [doc.segments, doc.fx, needsFx]); // eslint-disable-line react-hooks/exhaustive-deps
   const matteUrl = asset.matteVersion && (!asset.faceTrack || asset.faceTrack.base === base)
     && mapped.some((cue) => cue.kind === "accent" && cue.variant === "behind")
@@ -666,7 +674,7 @@ export const Preview = memo(function Preview({
   const hint = fontError
     ? t("preview.fontError")
     : tab === "framing"
-      ? t("preview.framingHint")
+      ? t(movable ? "preview.framingHint" : base === "layout" ? "preview.framingGeneratedHint" : "preview.framingNoRoomHint")
       : tab === "captions"
         ? t("preview.captionHint")
         : null;
@@ -804,9 +812,13 @@ export const Preview = memo(function Preview({
             width={resolution.width}
             height={resolution.height}
             aria-label={t("preview.canvas")}
-            className={`block h-full w-full touch-none ${tab === "framing" ? "cursor-move" : "cursor-default"}`}
+            className={`block h-full w-full touch-none ${tab === "framing" && movable ? "cursor-move" : "cursor-default"}`}
             onPointerDown={(e) => {
               if (tab !== "framing") return;
+              if (!movable) {
+                onReframeBlocked?.(base === "layout");
+                return;
+              }
               drag.current = {
                 x: e.clientX,
                 y: e.clientY,

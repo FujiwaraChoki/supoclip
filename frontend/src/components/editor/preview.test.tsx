@@ -412,4 +412,58 @@ describe("Preview animation loop & paused redraws", () => {
     expect(setDocument).toHaveBeenCalledWith(editedWordsDoc);
     vi.unstubAllGlobals();
   });
+
+  it("reframes by dragging only where the picture can move, and says so when it can't", () => {
+    setupRafQueue();
+    mockCanvasContext();
+    vi.spyOn(renderMod, "drawEditorFrame").mockImplementation(() => {});
+    vi.spyOn(renderMod, "drawEditorTextLayer").mockImplementation(() => {});
+    vi.spyOn(renderMod, "isEditorFontLoaded").mockReturnValue(true);
+    vi.spyOn(renderMod, "loadEditorFont").mockResolvedValue();
+    // A generated clip: landscape source, with the generated 9:16 layout the studio opens on.
+    const asset = { ...baseAsset, width: 1920, height: 1080, hasLayout: true } as unknown as EditorState;
+    const generated: EditDocument = { ...draft, framing: { ...draft.framing, fit: "auto" } };
+    const update = vi.fn();
+    const onReframeBlocked = vi.fn();
+    const props = {
+      asset, endpoint: "/api/tasks/t/clips/c/editor", videoRef: { current: null as HTMLVideoElement | null },
+      segmentIndex: 0, time: 0, seekRequest: { time: 0, nonce: 0 }, select: vi.fn(), onTime: vi.fn(),
+      navigate: vi.fn(), update, tab: "framing" as const, onReframeBlocked,
+    };
+    const view = render(<TooltipProvider><Preview {...props} doc={generated} /></TooltipProvider>);
+    const drag = (canvas: HTMLElement) => {
+      canvas.setPointerCapture = vi.fn();
+      vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+        left: 0, right: 270, top: 0, bottom: 480, width: 270, height: 480, x: 0, y: 0, toJSON: () => {},
+      });
+      fireEvent.pointerDown(canvas, { clientX: 135, clientY: 240, pointerId: 1 });
+      fireEvent.pointerMove(canvas, { clientX: 95, clientY: 240, pointerId: 1 });
+      fireEvent.pointerUp(canvas, { pointerId: 1 });
+    };
+
+    // The generated layout fills the frame: no promise that dragging reframes, and a drag explains itself.
+    expect(view.queryByText("Drag the video to reframe · captions stay in place")).toBeNull();
+    expect(view.getByText("Generated layout · choose “Reframe by hand” to move the video")).toBeInTheDocument();
+    const canvas = view.getByLabelText("Edited video preview");
+    expect(canvas.className).not.toContain("cursor-move");
+    expect(view.container.querySelector("video")!.getAttribute("src")).toContain("/media/layout.mp4");
+    drag(canvas);
+    expect(onReframeBlocked).toHaveBeenCalledExactlyOnceWith(true);
+    expect(update).not.toHaveBeenCalled();
+
+    // Taken over by hand, the whole source is back and the same drag moves it.
+    const manual: EditDocument = { ...generated, framing: { ...generated.framing, fit: "cover" } };
+    view.rerender(<TooltipProvider><Preview {...props} doc={manual} /></TooltipProvider>);
+    expect(view.getByText("Drag the video to reframe · captions stay in place")).toBeInTheDocument();
+    expect(view.container.querySelector("video")!.getAttribute("src")).toContain("/media/clean.mp4");
+    const movable = view.getByLabelText("Edited video preview");
+    expect(movable.className).toContain("cursor-move");
+    drag(movable);
+    expect(onReframeBlocked).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalled();
+    const change = update.mock.calls.at(-1)![0] as (doc: EditDocument) => EditDocument;
+    // Dragging left shows more of the right-hand side of the source.
+    expect(change(manual).framing.x).toBeGreaterThan(0.5);
+    expect(change(manual).framing.y).toBe(0.5);
+  });
 });

@@ -165,3 +165,52 @@ it("updates active word highlight on playhead ticks when Edits tab falls back to
   expect(screen.getByLabelText("Word 2").closest("li")).toHaveClass("bg-accent");
   expect(screen.getByLabelText("Word 1").closest("li")).not.toHaveClass("bg-accent");
 });
+
+// A generated clip in the studio: a landscape source with its generated 9:16 layout kept beside it.
+const generatedAsset = { ...asset, width: 1920, height: 1080, hasLayout: true } as unknown as EditorState;
+const generatedDoc: EditDocument = { ...draft, framing: { ...draft.framing, fit: "auto" } };
+
+function framing(doc: EditDocument, withAsset = generatedAsset) {
+  const update = vi.fn((change: (d: EditDocument) => EditDocument) => change(doc));
+  render(
+    <Inspector
+      doc={doc} asset={withAsset} tab="framing" onTabChange={vi.fn()} time={0} editTime={0} seek={vi.fn()}
+      update={update} applyAll={vi.fn(async () => {})} endpoint="/editor" brollId={null} selectBroll={vi.fn()}
+    />,
+  );
+  return update;
+}
+
+it("says the generated layout can't be moved and offers to reframe by hand", () => {
+  const update = framing(generatedDoc);
+  // The old tab told people to drag the video while nothing they dragged or slid could move it.
+  expect(screen.queryByText("Drag the video in the preview to keep your subject in focus.")).toBeNull();
+  expect(screen.getByText("This clip keeps the framing SupoClip picked for each shot.")).toBeInTheDocument();
+  expect(screen.getByRole("slider", { name: "Horizontal position" })).toHaveAttribute("data-disabled");
+  expect(screen.getByRole("slider", { name: "Vertical position" })).toHaveAttribute("data-disabled");
+  expect(screen.getByRole("slider", { name: "Zoom" })).not.toHaveAttribute("data-disabled");
+  expect(screen.getByRole("button", { name: "Center subject" })).toBeDisabled();
+  expect(screen.getByText("The generated layout fills the frame exactly. Zoom in to move it, or reframe by hand.")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Reframe by hand" }));
+  expect(update).toHaveBeenCalledTimes(1);
+  // One undoable change: the whole source, filling the frame, centred.
+  expect(update.mock.results[0].value.framing).toEqual({ aspect: "vertical", fit: "cover", zoom: 1, x: 0.5, y: 0.5 });
+});
+
+it("offers only the directions a hand-framed video can move in", () => {
+  framing({ ...generatedDoc, framing: { ...generatedDoc.framing, fit: "cover" } });
+  expect(screen.queryByTestId("reframe-notice")).toBeNull();
+  expect(screen.getByText("Drag the video in the preview to keep your subject in focus.")).toBeInTheDocument();
+  // A landscape video filling a vertical frame overflows sideways only.
+  expect(screen.getByRole("slider", { name: "Horizontal position" })).not.toHaveAttribute("data-disabled");
+  expect(screen.getByRole("slider", { name: "Vertical position" })).toHaveAttribute("data-disabled");
+  expect(screen.getByText("The video has no room to move this way. Zoom in first.")).toBeInTheDocument();
+});
+
+it("leaves the framing tab as it was for clips without a generated layout", () => {
+  framing({ ...draft, framing: { ...draft.framing, zoom: 1.3 } }, asset);
+  expect(screen.queryByTestId("reframe-notice")).toBeNull();
+  expect(screen.getByRole("slider", { name: "Horizontal position" })).not.toHaveAttribute("data-disabled");
+  expect(screen.getByRole("tab", { name: "Framing" })).toHaveAttribute("data-tour", "studio-framing-tab");
+});

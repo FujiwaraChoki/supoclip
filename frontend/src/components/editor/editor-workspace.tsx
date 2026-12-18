@@ -34,6 +34,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -47,6 +48,7 @@ import {
   clamp,
   editDuration,
   locate,
+  manualFraming,
   outputTime,
   remapCaptionTransforms,
   trimSegment,
@@ -171,7 +173,8 @@ export function EditorWorkspace({
     [restoreOpen, setRestoreOpen] = useState(false),
     [reloadOpen, setReloadOpen] = useState(false),
     [rebuildOpen, setRebuildOpen] = useState(false),
-    [backupsOpen, setBackupsOpen] = useState(false);
+    [backupsOpen, setBackupsOpen] = useState(false),
+    [leaveOpen, setLeaveOpen] = useState(false);
   const [savingClip, setSavingClip] = useState<{ progress: number } | null>(null);
   const backWarnedRef = useRef(false);
   const saveClipControlRef = useRef<AbortController | null>(null);
@@ -335,6 +338,10 @@ export function EditorWorkspace({
     },
     [adoptBasis, clip.id, queryClient, refreshClips, taskId],
   );
+  const leave = () => {
+    void queryClient?.invalidateQueries({ queryKey: taskDetailKeys.detail(taskId) });
+    router.push(`/tasks/${taskId}`);
+  };
   const handleBack = async () => {
     try {
       await editor.save();
@@ -345,11 +352,17 @@ export function EditorWorkspace({
         return;
       }
     }
-    void queryClient?.invalidateQueries({ queryKey: taskDetailKeys.detail(taskId) });
-    router.push(`/tasks/${taskId}`);
+    // The draft is safe, but the clip on the results page is still the old render: say so before leaving.
+    // Only after editing in this visit (something to undo): an older draft that was left as a draft on
+    // purpose is not asked about every time the studio is opened.
+    if (editor.hasUnappliedEdits && editor.canUndo && !editor.error) {
+      setLeaveOpen(true);
+      return;
+    }
+    leave();
   };
-  const saveToClip = async () => {
-    if (!doc || !asset || savingClip) return;
+  const saveToClip = async (): Promise<boolean> => {
+    if (!doc || !asset || savingClip) return false;
     saveClipControlRef.current?.abort();
     const control = new AbortController();
     saveClipControlRef.current = control;
@@ -430,7 +443,7 @@ export function EditorWorkspace({
             }
           }
           toast.success(t("workspace.clipSaved"));
-          break;
+          return true;
         }
         if (typeof job.progress === "number") {
           setSavingClip({ progress: job.progress });
@@ -444,6 +457,7 @@ export function EditorWorkspace({
       if (!control.signal.aborted) {
         toast.error(editorMessage(t, (e as Error).message));
       }
+      return false;
     } finally {
       if (saveClipControlRef.current === control) {
         saveClipControlRef.current = null;
@@ -451,6 +465,17 @@ export function EditorWorkspace({
       }
     }
   };
+  // Dragging the generated layout does nothing: offer the way to take the framing over.
+  const reframeByHand = useCallback(() => {
+    updateEditor((current) => ({ ...current, framing: manualFraming(current.framing) }));
+    toast.dismiss("reframe-blocked");
+  }, [updateEditor]);
+  const explainBlockedReframe = useCallback((generated: boolean) => {
+    toast(t(generated ? "framing.blockedGenerated" : "framing.blocked"), {
+      id: "reframe-blocked",
+      ...(generated ? { action: { label: t("framing.reframe"), onClick: reframeByHand } } : {}),
+    });
+  }, [reframeByHand, t]);
   const switchClip = async (id: string) => {
     if (id === clip.id || combining) return;
     try {
@@ -574,6 +599,7 @@ export function EditorWorkspace({
     reloadOpen,
     rebuildOpen,
     backupsOpen,
+    leaveOpen,
     t,
   });
   shortcutStateRef.current = {
@@ -587,6 +613,7 @@ export function EditorWorkspace({
     reloadOpen,
     rebuildOpen,
     backupsOpen,
+    leaveOpen,
     t,
   };
   useEffect(() => {
@@ -604,6 +631,7 @@ export function EditorWorkspace({
         s.reloadOpen ||
         s.rebuildOpen ||
         s.backupsOpen ||
+        s.leaveOpen ||
         Boolean(target.closest("[role=dialog]"));
       if (modalOpen || !currentDoc || !currentAsset) return;
       if (event.metaKey || event.ctrlKey) {
@@ -827,7 +855,11 @@ export function EditorWorkspace({
           ) : editor.error ? (
             <CloudOff className="size-3.5" />
           ) : null}
-          <span className="max-sm:sr-only">{editorStatus(t, editor.status)}</span>
+          <span className="max-sm:sr-only">
+            {editorStatus(t, editor.status)}
+            {/* "All changes saved" alone reads as "my clip is updated": the draft is saved, the clip is not. */}
+            {saved && editor.hasUnappliedEdits && <> · {t("status.notInClip")}</>}
+          </span>
         </span>
         <div className="flex items-center">
           <ToolButton
@@ -893,36 +925,49 @@ export function EditorWorkspace({
           </DropdownMenu>
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            className="rounded-full px-4"
-            variant={editor.hasUnappliedEdits ? "default" : "outline"}
-            disabled={!doc || Boolean(savingClip) || Boolean(editor.error)}
-            onClick={() => void saveToClip()}
-          >
-            {savingClip ? (
-              <Loader2 className="animate-spin" />
-            ) : !editor.hasUnappliedEdits ? (
-              <Check />
-            ) : (
-              <Save />
-            )}
-            {savingClip
-              ? savingClip.progress > 0
-                ? t("workspace.savingClipProgress", { progress: savingClip.progress })
-                : t("workspace.savingClip")
-              : editor.hasUnappliedEdits
-                ? t("workspace.saveClip")
-                : t("workspace.clipUpToDate")}
-          </Button>
-          <Button
-            className="rounded-full px-4"
-            variant={editor.hasUnappliedEdits ? "outline" : "default"}
-            disabled={!doc || Boolean(savingClip)}
-            onClick={() => setExportOpen(true)}
-          >
-            <Download />
-            {t("workspace.export")}
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                data-tour="studio-save-clip"
+                className="rounded-full px-4"
+                variant={editor.hasUnappliedEdits ? "default" : "outline"}
+                disabled={!doc || Boolean(savingClip) || Boolean(editor.error)}
+                onClick={() => void saveToClip()}
+              >
+                {savingClip ? (
+                  <Loader2 className="animate-spin" />
+                ) : !editor.hasUnappliedEdits ? (
+                  <Check />
+                ) : (
+                  <Save />
+                )}
+                {savingClip
+                  ? savingClip.progress > 0
+                    ? t("workspace.savingClipProgress", { progress: savingClip.progress })
+                    : t("workspace.savingClip")
+                  : editor.hasUnappliedEdits
+                    ? t("workspace.saveClip")
+                    : t("workspace.clipUpToDate")}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-64">
+              {t(editor.hasUnappliedEdits ? "workspace.saveClipHint" : "workspace.clipUpToDateHint")}
+            </TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                className="rounded-full px-4"
+                variant={editor.hasUnappliedEdits ? "outline" : "default"}
+                disabled={!doc || Boolean(savingClip)}
+                onClick={() => setExportOpen(true)}
+              >
+                <Download />
+                {t("workspace.export")}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-64">{t("workspace.exportHint")}</TooltipContent>
+          </Tooltip>
         </div>
       </header>
       {(editor.error || editor.storageError || asset?.sourceIncomplete) && (
@@ -1026,6 +1071,7 @@ export function EditorWorkspace({
                 pauseRef={pauseRef}
                 fxAudio={createPreviewFxAudio}
                 footer={previewFooter}
+                onReframeBlocked={explainBlockedReframe}
               />
             </main>
             <div className="shrink-0 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
@@ -1173,10 +1219,58 @@ export function EditorWorkspace({
           reloadOpen ||
           rebuildOpen ||
           backupsOpen ||
+          leaveOpen ||
           combining
         }
         onInspectorTab={openInspectorTab}
       />
+      <Dialog open={leaveOpen} onOpenChange={(open) => { if (!savingClip) setLeaveOpen(open); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("workspace.leaveTitle")}</DialogTitle>
+            <DialogDescription>{t("workspace.leaveDescription")}</DialogDescription>
+          </DialogHeader>
+          {/* Three choices with long labels in some languages: stacked, full width, free to wrap. */}
+          <DialogFooter className="flex-col gap-2 sm:flex-col sm:justify-start">
+            <Button
+              className="h-auto min-h-9 w-full whitespace-normal py-2"
+              disabled={Boolean(savingClip)}
+              onClick={async () => {
+                if (await saveToClip()) {
+                  setLeaveOpen(false);
+                  leave();
+                }
+              }}
+            >
+              {savingClip ? <Loader2 className="animate-spin" /> : <Save />}
+              {savingClip
+                ? savingClip.progress > 0
+                  ? t("workspace.savingClipProgress", { progress: savingClip.progress })
+                  : t("workspace.savingClip")
+                : t("workspace.saveClipAndLeave")}
+            </Button>
+            <Button
+              variant="outline"
+              className="h-auto min-h-9 w-full whitespace-normal py-2"
+              disabled={Boolean(savingClip)}
+              onClick={() => {
+                setLeaveOpen(false);
+                leave();
+              }}
+            >
+              {t("workspace.leaveWithDraft")}
+            </Button>
+            <Button
+              variant="ghost"
+              className="h-auto min-h-9 w-full whitespace-normal py-2"
+              disabled={Boolean(savingClip)}
+              onClick={() => setLeaveOpen(false)}
+            >
+              {t("workspace.keepEditing")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={restoreOpen} onOpenChange={setRestoreOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>

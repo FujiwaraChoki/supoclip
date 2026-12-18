@@ -122,6 +122,7 @@
     "shareability": "Compartibilidad"
   },
   "openInEditor": "Abrir en el editor",
+  "editHint": "¿El encuadre o los cortes no están bien? Abre el editor para reencuadrar, recortar o corregir subtítulos, y luego guarda el clip.",
   "steps": {
     "fetching": "Obteniendo video",
     "transcribing": "Transcribiendo",

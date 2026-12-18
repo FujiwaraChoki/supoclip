@@ -122,6 +122,7 @@
     "shareability": "Shareability"
   },
   "openInEditor": "Open in editor",
+  "editHint": "Framing or cuts not right? Open the editor to reframe, trim or fix captions, then save the clip.",
   "steps": {
     "fetching": "Fetching video",
     "transcribing": "Transcribing",

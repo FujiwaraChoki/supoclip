@@ -151,6 +151,24 @@
       "body": "Every zoom and sound is a block here, and the music lane shows the bed under the voice. Drag a block to move it, double-click to change it, or select it and press Delete. Double-click an empty spot to add a sound."
     }
   },
+  "studio-editing": {
+    "intro": {
+      "title": "Fix a clip in the studio",
+      "body": "Framing off, a cut too early, a caption wrong? Every generated clip can be changed here. A quick look at the three things people fix most."
+    },
+    "framing": {
+      "title": "Reframe it",
+      "body": "A clip opens on the framing SupoClip picked for each shot. Press “Reframe by hand” in this tab to take over: the whole video comes back, and you drag it into place or zoom."
+    },
+    "cuts": {
+      "title": "Move the cuts",
+      "body": "Drag either end of the clip on the timeline, or press Set In or Set Out at the playhead. Mark range removes a part from the middle. Cuts shorten a clip; they can't reach past the video it was made from."
+    },
+    "save": {
+      "title": "Save clip updates your clip",
+      "body": "Your edits are kept as a draft while you work. Press Save clip to put them into the clip in your library. Export downloads a copy and leaves your clip as it is."
+    }
+  },
   "skip": "Skip",
   "live-clipping": {
     "intro": {

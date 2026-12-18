@@ -308,7 +308,7 @@ export function timecode(time: number) {
   return `${Math.floor(hundredths / 6000)}:${((hundredths % 6000) / 100).toFixed(2).padStart(5, "0")}`;
 }
 export const uid = () => crypto.randomUUID();
-export function outputSize(doc: EditDocument, width: number, height: number) {
+export function outputSize(doc: Pick<EditDocument, "framing">, width: number, height: number) {
   if (doc.framing.aspect === "vertical") return { width: 1080, height: 1920 };
   if (doc.framing.aspect === "square") return { width: 1080, height: 1080 };
   const safeW = Number.isFinite(width) && width > 0 ? width : 1080;
@@ -340,6 +340,43 @@ export function frameRect(
     height: h,
   };
 }
+/**
+ * The clip plays the framing it was generated with (layout.mp4): one composed vertical picture, already cropped
+ * shot by shot. Any other fit or aspect draws the uncropped source (clean.mp4) through `doc.framing`.
+ */
+export function usesGeneratedLayout(doc: Pick<EditDocument, "framing">, asset: Pick<EditorState, "hasLayout">) {
+  return !!asset.hasLayout && doc.framing.fit === "auto" && doc.framing.aspect === "vertical";
+}
+
+/**
+ * Whether the picture has room to move in the output frame. A picture that exactly fills (or fits) one direction
+ * has nowhere to go that way, so `x` or `y` changes nothing there: the generated layout at 1× has no room at all.
+ */
+export function framingRoom(doc: Pick<EditDocument, "framing">, asset: Pick<EditorState, "hasLayout" | "width" | "height">) {
+  const out = outputSize(doc, asset.width, asset.height);
+  // The generated layout is drawn from its own picture, which is already the size of the frame.
+  const picture = usesGeneratedLayout(doc, asset) ? out : { width: asset.width, height: asset.height };
+  const rect = frameRect(doc.framing, picture.width, picture.height, out.width, out.height);
+  // frameRect rounds to even pixels: a pixel or two is rounding, not room.
+  return { x: Math.abs(out.width - rect.width) > 2, y: Math.abs(out.height - rect.height) > 2 };
+}
+
+/** Take the framing over by hand: the uncropped source filling the frame, centred, ready to drag. */
+export function manualFraming(framing: Framing): Framing {
+  return { ...framing, fit: "cover", zoom: 1, x: 0.5, y: 0.5 };
+}
+
+/**
+ * Which end of the clip's footage a requested cut time lies beyond, if any. A session holds exactly the footage the
+ * clip was made from (`0..duration`), so a cut can move inside it and never past it.
+ */
+export function beyondFootage(value: number, duration: number, tolerance = 0.005): "start" | "end" | null {
+  if (!Number.isFinite(value)) return null;
+  if (value < -tolerance) return "start";
+  if (value > duration + tolerance) return "end";
+  return null;
+}
+
 const sortedWordsCache = new WeakMap<CaptionWord[], { words: CaptionWord[]; maxDuration: number; nonOverlapping: boolean }>();
 function sortedWordsInfo(words: CaptionWord[]) {
   const cached = sortedWordsCache.get(words);

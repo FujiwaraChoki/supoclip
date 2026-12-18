@@ -10,6 +10,7 @@
   "status": {
     "preparing": "Vorschau wird vorbereitet…",
     "saved": "Alle Änderungen gespeichert",
+    "notInClip": "noch nicht in deinem Clip",
     "unsaved": "Ungespeicherte Änderungen",
     "saving": "Wird gespeichert…",
     "saveFailed": "Speichern fehlgeschlagen · Entwurf bleibt lokal",
@@ -110,6 +111,14 @@
   "framing": {
     "title": "Bildausschnitt",
     "description": "Zieh das Video in der Vorschau, damit deine Person im Fokus bleibt.",
+    "generatedDescription": "Dieser Clip behält den Bildausschnitt, den SupoClip für jede Einstellung gewählt hat.",
+    "noRoomDescription": "Das Video füllt den Rahmen genau aus. Zoome hinein und zieh es dann, um zu bestimmen, was im Bild bleibt.",
+    "reframeHint": "Wähle den Ausschnitt selbst: Das ganze Video ist wieder da und du ziehst es an die richtige Stelle. Dann gilt ein Ausschnitt für den ganzen Clip, und Rückgängig bringt dieses Layout zurück.",
+    "reframe": "Ausschnitt selbst wählen",
+    "generatedNoRoom": "Das generierte Layout füllt den Rahmen genau aus. Zoome hinein, um es zu verschieben, oder wähle den Ausschnitt selbst.",
+    "noRoom": "In dieser Richtung hat das Video keinen Platz zum Verschieben. Zoome zuerst hinein.",
+    "blockedGenerated": "Das generierte Layout lässt sich nicht ziehen. Wähle den Ausschnitt selbst, um das Video zu verschieben.",
+    "blocked": "Das Video passt genau in den Rahmen und lässt sich nirgendwohin ziehen. Zoome zuerst hinein.",
     "aspect": "Seitenverhältnis",
     "sourceRatio": "Quell",
     "aspects": {
@@ -150,6 +159,8 @@
   "preview": {
     "fontError": "Die Untertitelschrift konnte nicht geladen werden. Prüfe deine Verbindung vor dem Export.",
     "framingHint": "Zieh das Video zum Neuausschnitt · Untertitel bleiben an Ort und Stelle",
+    "framingGeneratedHint": "Generiertes Layout · „Ausschnitt selbst wählen“, um das Video zu verschieben",
+    "framingNoRoomHint": "Zoome hinein, um das Video zu verschieben",
     "captionHint": "Text zum Verschieben ziehen · Ecke zum Skalieren ziehen · zum Bearbeiten klicken",
     "region": "Videovorschau",
     "title": "Vorschau",
@@ -198,6 +209,12 @@
     "outPoint": "Out-Punkt in Sekunden",
     "setIn": "In setzen",
     "setOut": "Out setzen",
+    "setInHint": "Dieses Segment am Abspielkopf beginnen lassen",
+    "setOutHint": "Dieses Segment am Abspielkopf enden lassen",
+    "markHint": "Einen Bereich markieren, dann entfernen oder nur ihn behalten",
+    "footageRange": "Sekunden im Video dieses Clips, von 0 bis {duration}",
+    "footageStart": "Hier beginnt das Video des Clips, früher kann der Schnitt nicht liegen. Schnitte können einen Clip kürzen, nicht verlängern.",
+    "footageEnd": "Hier endet das Video des Clips, später kann der Schnitt nicht liegen. Schnitte können einen Clip kürzen, nicht verlängern.",
     "reversible": "Schnitte bleiben rückgängig",
     "segments": "Segmente",
     "segment": "Segment {n}",
@@ -328,7 +345,14 @@
     "savingClipProgress": "Clip wird gespeichert {progress} %",
     "clipSaved": "Clip gespeichert — bereit zum Veröffentlichen",
     "clipUpToDate": "Clip gespeichert",
-    "saveBeforeLeave": "Dein Entwurf konnte nicht gespeichert werden. Klicke erneut auf Zurück, um trotzdem zu verlassen."
+    "saveBeforeLeave": "Dein Entwurf konnte nicht gespeichert werden. Klicke erneut auf Zurück, um trotzdem zu verlassen.",
+    "saveClipHint": "Übernimmt diese Änderungen in den Clip in deiner Bibliothek, damit Downloads und Posts sie verwenden.",
+    "clipUpToDateHint": "Dein Clip enthält bereits alle Änderungen.",
+    "exportHint": "Lädt eine Kopie mit diesen Änderungen herunter. Der Clip in deiner Bibliothek bleibt, wie er ist.",
+    "leaveTitle": "Dein Clip enthält diese Änderungen noch nicht",
+    "leaveDescription": "Deine Änderungen sind als Entwurf gesichert, aber der Clip in deiner Bibliothek ist noch die frühere Version. Speichere den Clip, um ihn zu aktualisieren, oder geh und mach später mit dem Entwurf weiter.",
+    "leaveWithDraft": "Verlassen, Entwurf behalten",
+    "saveClipAndLeave": "Clip speichern und verlassen"
   },
   "shortcuts": {
     "cuts": "Vorheriger / nächster Schnitt",
