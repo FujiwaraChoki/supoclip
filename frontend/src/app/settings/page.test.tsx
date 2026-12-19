@@ -61,6 +61,25 @@ function mockFetches(summary: Record<string, unknown>) {
 }
 
 describe("settings plan section", () => {
+  it.each([
+    ["year", "$249.90/yr", "$24.99/mo"],
+    ["month", "$24.99/mo", "$249.90/yr"],
+  ])("shows the Creator upgrade price for a Pro subscriber billed by %s", async (interval, expected, other) => {
+    mockFetches(billing({
+      plan: "pro",
+      subscription_status: "active",
+      subscription_provider: "stripe",
+      billing_interval: interval,
+      minute_limit: 600,
+      can_create_task: true,
+      upgrade_required: false,
+    }));
+    render(<SettingsPage />);
+
+    expect(await screen.findByText(expected, { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText(other, { exact: false })).not.toBeInTheDocument();
+  });
+
   it("keeps cancellation available when a transfer holds the billing portal", async () => {
     const summary = billing({ plan: "pro", subscription_status: "active", subscription_provider: "stripe", billing_interval: "month" });
     const request = vi.fn(async (input: RequestInfo | URL) => {

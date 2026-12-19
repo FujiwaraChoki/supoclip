@@ -142,7 +142,7 @@
   },
   "minutesEach": "{minutes}/mes · {resolution} · hasta {length} cada uno",
   "perYear": "/año",
-  "monthlyEquivalent": "${price}/mes",
+  "monthlyEquivalent": "${price}/mes, facturado anualmente",
   "interval": {
     "label": "Periodo de facturación",
     "monthly": "Mensual",

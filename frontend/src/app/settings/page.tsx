@@ -136,6 +136,7 @@ export default function SettingsPage() {
   const teamConfig = getTeamBillingConfig();
   const isTeamWorkspace = billingSummary?.workspace_type === "team";
   const upgradeState = getUpgradeState(billingSummary);
+  const upgradeInterval = billingSummary?.billing_interval ?? "month";
   const paymentNeedsUpdate = upgradeState?.needsPayment ?? false;
   const currentPaidPlan = paidPlans.find((plan) => plan.id === billingSummary?.plan);
 
@@ -555,13 +556,14 @@ export default function SettingsPage() {
                             : t("plan.upgradeMore", { plan: plans.planName(upgradeState.nextPlan.id) })
                         }
                         description={t("plan.upgradeDescription", {
-                          price: upgradeState.nextPlan.priceMonthly,
+                          price: planPrice(upgradeState.nextPlan, upgradeInterval),
+                          period: plans.t(upgradeInterval === "year" ? "perYear" : "perMonth"),
                           minutes: plans.formatMinutes(upgradeState.nextPlan.minuteLimit),
                           resolution: upgradeState.nextPlan.resolution,
                           length: plans.formatMinutes(upgradeState.nextPlan.youtubeMaxMinutes),
                         })}
                         action={t("plan.upgrade")}
-                        onAction={() => handlePlanChange(upgradeState.nextPlan!.id, billingSummary.billing_interval ?? "month")}
+                        onAction={() => handlePlanChange(upgradeState.nextPlan!.id, upgradeInterval)}
                         loading={isBillingActionLoading}
                       />
                     )}

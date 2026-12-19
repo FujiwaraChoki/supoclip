@@ -142,7 +142,7 @@
   },
   "minutesEach": "{minutes}/Monat · {resolution} · bis zu {length} pro Video",
   "perYear": "/Jahr",
-  "monthlyEquivalent": "${price}/Monat",
+  "monthlyEquivalent": "${price}/Monat, jährlich abgerechnet",
   "interval": {
     "label": "Abrechnungszeitraum",
     "monthly": "Monatlich",

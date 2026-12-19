@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-19
+
+- **Fixed:** The upgrade dialog now labels monthly estimates for yearly plans as billed yearly. If you pay yearly for Pro, Settings shows the yearly Creator price when you upgrade. ([#714](https://github.com/FujiwaraChoki/supoclip/pull/714))
+
 ## 2026-12-18
 
 - **Fixed:** Clip Studio clears captions during long pauses. Fixing a flash of another shot at the start or end of a clip no longer makes the audio louder when you open it in Studio. ([#713](https://github.com/FujiwaraChoki/supoclip/pull/713))
