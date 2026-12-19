@@ -142,7 +142,7 @@
   },
   "minutesEach": "{minutes}/bln · {resolution} · sampai {length} tiap video",
   "perYear": "/thn",
-  "monthlyEquivalent": "${price}/bln",
+  "monthlyEquivalent": "${price}/bln, ditagih tahunan",
   "interval": {
     "label": "Periode tagihan",
     "monthly": "Bulanan",

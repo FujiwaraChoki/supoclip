@@ -142,7 +142,7 @@
   },
   "minutesEach": "每月 {minutes} · {resolution} · 单个视频最长 {length}",
   "perYear": "/年",
-  "monthlyEquivalent": "${price}/月",
+  "monthlyEquivalent": "${price}/月，按年计费",
   "interval": {
     "label": "计费周期",
     "monthly": "按月",

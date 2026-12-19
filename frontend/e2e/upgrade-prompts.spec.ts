@@ -82,7 +82,7 @@ test("free users explore first and see plans when they generate", async ({ page 
   );
   await dialog.getByRole("radio", { name: /Yearly/ }).click();
   await expect(dialog.getByText("$99.90")).toBeVisible();
-  await expect(dialog.getByText("$8.33/mo")).toBeVisible();
+  await expect(dialog.getByText("$8.33/mo, billed yearly")).toBeVisible();
   await page.waitForTimeout(2200);
   await page.screenshot({ path: "test-results/upgrade-dialog-free.png" });
 

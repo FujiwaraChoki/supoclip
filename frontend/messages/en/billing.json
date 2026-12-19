@@ -142,7 +142,7 @@
   },
   "minutesEach": "{minutes}/mo · {resolution} · up to {length} each",
   "perYear": "/yr",
-  "monthlyEquivalent": "${price}/mo",
+  "monthlyEquivalent": "${price}/mo, billed yearly",
   "interval": {
     "label": "Billing period",
     "monthly": "Monthly",
