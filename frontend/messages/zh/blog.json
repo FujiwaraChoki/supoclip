@@ -334,7 +334,7 @@
       },
       "1": {
         "question": "SupoClip 能完全不用云端 AI 服务吗？",
-        "answer": "可以，就短片分析而言。设置 TRANSCRIPTION_PROVIDER=whisper 以本地转写，并用 LLM=ollama:<model> 用本地模型选择短片。下载 YouTube 链接仍然需要联网；上传的文件不需要。可选的 B-roll 使用 Pexels API。"
+        "answer": "可以，就短片分析而言。设置 TRANSCRIPTION_PROVIDER=whisper 以本地转写，并用 LLM=ollama:'<model>' 用本地模型选择短片。下载 YouTube 链接仍然需要联网；上传的文件不需要。可选的 B-roll 使用 Pexels API。"
       },
       "2": {
         "question": "我需要 GPU 吗？",

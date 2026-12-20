@@ -71,6 +71,24 @@
     "read": "Read"
   },
   "links": {
+    "blog_klap_alternative": {
+      "eyebrow": "Podcast editing",
+      "title": "Klap vs SupoClip for interviews",
+      "label": "Klap alternative",
+      "description": "Compare framing and editing time per usable podcast clip."
+    },
+    "blog_vizard_alternative": {
+      "eyebrow": "Webinar review",
+      "title": "Vizard vs SupoClip for webinars",
+      "label": "Vizard alternative",
+      "description": "Keep a webinar edit ready for late corrections."
+    },
+    "blog_self_hosted_video_clipping": {
+      "eyebrow": "Self-hosting",
+      "title": "What leaves your clipping server?",
+      "label": "Local video clipping",
+      "description": "Check where audio, transcripts and exports go."
+    },
     "blog_tiktok_publishing_is_live": {
       "eyebrow": "Product update",
       "title": "TikTok publishing is now live in SupoClip",

@@ -30,6 +30,49 @@ export interface BlogPost {
 export const blogPosts: BlogPost[] = [
   {
     languages: ["en"],
+    slug: "klap-alternative",
+    image: { src: "/blog/supoclip-editor.webp", alt: "Clip Studio timeline and vertical preview in SupoClip", width: 1800, height: 1109 },
+    title: "A Klap Alternative for Two-Person Podcast Clips",
+    description: "Compare Klap and SupoClip on one interview. Test split screens, speaker changes and cut points, then calculate editing time per usable Short.",
+    eyebrow: "Klap vs SupoClip",
+    category: "Comparison",
+    publishedAt: "2026-12-20",
+    updatedAt: "2026-12-20",
+    readingTime: "3 min read",
+    author: "SupoClip Team",
+    keywords: ["Klap alternative", "Klap vs SupoClip", "two-person podcast clips"],
+    summary: "A guest delivers the punchline, but the host’s reaction sells it. Here’s how to tell which clipper keeps both halves of the joke without costing you an afternoon in the editor.",
+  },
+  {
+    languages: ["en"],
+    slug: "vizard-alternative",
+    title: "A Vizard Alternative for Weekly Webinar Edits",
+    description: "Need to revise a webinar clip after Vizard’s free project expires? Compare paid and self-hosted options and build a handoff you can reopen next week.",
+    eyebrow: "Vizard vs SupoClip",
+    category: "Comparison",
+    publishedAt: "2026-12-20",
+    updatedAt: "2026-12-20",
+    readingTime: "3 min read",
+    author: "SupoClip Team",
+    keywords: ["Vizard alternative", "Vizard free plan", "webinar clip review"],
+    summary: "The webinar ends on Thursday. The speaker sends a correction on Monday. What do you need to keep so one changed number doesn’t mean starting over?",
+  },
+  {
+    languages: ["en"],
+    slug: "self-hosted-video-clipping",
+    title: "Self-Hosted Video Clipping: What Leaves Your Server?",
+    description: "Trace a SupoClip upload through transcription, highlight selection and storage. Check local Whisper and Ollama settings and test for outbound requests.",
+    eyebrow: "Self-hosting",
+    category: "Guide",
+    publishedAt: "2026-12-20",
+    updatedAt: "2026-12-20",
+    readingTime: "3 min read",
+    author: "SupoClip Team",
+    keywords: ["self-hosted video clipping", "local AI video clipper", "Whisper and Ollama"],
+    summary: "Running the web app yourself tells you where the upload starts. Follow the audio, transcript and finished clip separately to find out where each one goes.",
+  },
+  {
+    languages: ["en"],
     slug: "how-to-make-money-clipping",
     image: {
       src: "/blog/how-to-make-money-clipping.webp",
@@ -235,6 +278,9 @@ export function applyBlogCopy(post: BlogPost, translate: (key: string) => string
 export function getBlogPostMetadata(post: BlogPost): Metadata {
   const siteUrl = getSiteUrl();
   const url = `${siteUrl}/blog/${post.slug}`;
+  const image = post.image ?? {
+    src: "/opengraph-image", width: 1200, height: 630, alt: "SupoClip video clipper",
+  };
 
   return {
     title: { absolute: `${post.title} | SupoClip` },
@@ -253,11 +299,11 @@ export function getBlogPostMetadata(post: BlogPost): Metadata {
       modifiedTime: post.updatedAt,
       authors: [post.author],
       tags: post.keywords,
-      images: post.image ? [{ url: post.image.src, width: post.image.width, height: post.image.height, alt: post.image.alt }] : undefined,
+      images: [{ url: image.src, width: image.width, height: image.height, alt: image.alt }],
     },
     twitter: {
       card: "summary_large_image",
-      images: post.image ? [{ url: post.image.src, alt: post.image.alt }] : undefined,
+      images: [{ url: image.src, alt: image.alt }],
       title: post.title,
       description: post.description,
     },

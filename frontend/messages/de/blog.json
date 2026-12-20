@@ -334,7 +334,7 @@
       },
       "1": {
         "question": "Kann SupoClip ohne Cloud-KI-Dienste laufen?",
-        "answer": "Ja, für die Clip-Analyse. Setze TRANSCRIPTION_PROVIDER=whisper für lokale Transkription und LLM=ollama:<model>, um Clips mit einem lokalen Modell zu wählen. YouTube-Links herunterladen braucht weiter Internet; hochgeladene Dateien nicht. Optionales B-Roll nutzt die Pexels-API."
+        "answer": "Ja, für die Clip-Analyse. Setze TRANSCRIPTION_PROVIDER=whisper für lokale Transkription und LLM=ollama:'<model>', um Clips mit einem lokalen Modell zu wählen. YouTube-Links herunterladen braucht weiter Internet; hochgeladene Dateien nicht. Optionales B-Roll nutzt die Pexels-API."
       },
       "2": {
         "question": "Brauche ich eine GPU?",

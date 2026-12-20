@@ -26,6 +26,24 @@ export const OPUSCLIP_COMPARISON_HREF = "/blog/supoclip-vs-opusclip";
 
 export const marketingLinks: MarketingLink[] = [
   {
+    href: "/blog/klap-alternative", languages: ["en"], group: "comparison", eyebrow: "Podcast editing",
+    title: "Klap vs SupoClip for interviews", label: "Klap alternative",
+    description: "Compare framing and editing time per usable podcast clip.",
+    related: ["/blog/podcast-to-shorts", "/blog/vizard-alternative", "/blog/supoclip-vs-opusclip-klap-vizard"],
+  },
+  {
+    href: "/blog/vizard-alternative", languages: ["en"], group: "comparison", eyebrow: "Webinar review",
+    title: "Vizard vs SupoClip for webinars", label: "Vizard alternative",
+    description: "Keep a webinar edit ready for late corrections.",
+    related: ["/blog/repurpose-webinar-clips", "/blog/klap-alternative", "/blog/self-hosted-video-clipping"],
+  },
+  {
+    href: "/blog/self-hosted-video-clipping", languages: ["en"], group: "guide", eyebrow: "Self-hosting",
+    title: "What leaves your clipping server?", label: "Local video clipping",
+    description: "Check where audio, transcripts and exports go.",
+    related: [SELF_HOSTING_GUIDE_HREF, "/blog/open-source-video-clippers", "/open-source-video-clipper"],
+  },
+  {
     href: "/blog/how-to-make-money-clipping", languages: ["en"], group: "guide", eyebrow: "Make money clipping",
     title: "How to make money clipping", label: "Make money clipping",
     description: "How Whop Content Rewards, client retainers, and platform rules actually pay—with an interactive calculator.",
@@ -86,13 +104,13 @@ export const marketingLinks: MarketingLink[] = [
     title: "Self-host SupoClip with Docker Compose",
     label: "Self-hosting guide",
     description: "Requirements, environment variables, first boot, a fully local setup, and production checks.",
-    related: ["/open-source-video-clipper", OPUSCLIP_COMPARISON_HREF, "/youtube-shorts-clipper"],
+    related: ["/open-source-video-clipper", "/blog/self-hosted-video-clipping", "/youtube-shorts-clipper"],
   },
   {
     href: "/blog/supoclip-vs-opusclip-klap-vizard", languages: ["en"], group: "comparison", eyebrow: "Comparison",
     title: "SupoClip vs OpusClip vs Klap vs Vizard", label: "SupoClip vs OpusClip, Klap, Vizard",
     description: "Free plans, price per hour or clip, exports and publishing across four AI clippers.",
-    related: ["/blog/free-opusclip-alternatives", OPUSCLIP_COMPARISON_HREF, "/demo"],
+    related: ["/blog/free-opusclip-alternatives", "/blog/klap-alternative", "/blog/vizard-alternative"],
   },
   {
     href: "/blog/free-opusclip-alternatives", languages: ["en"], group: "comparison", eyebrow: "Comparison",

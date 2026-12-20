@@ -7,6 +7,7 @@ import { Gta6ClippingArticle } from "@/components/articles/gta6/gta6-clipping-ar
 import { OpusClipComparisonArticle } from "@/components/articles/opusclip-comparison-article";
 import { SelfHostingGuideArticle } from "@/components/articles/self-hosting-guide-article";
 import { TikTokPublishingArticle } from "@/components/articles/tiktok-publishing-article";
+import { KlapAlternativeArticle, VizardAlternativeArticle, LocalClippingArticle } from "@/components/articles/clipping-decisions";
 import { RelatedGuides } from "@/components/marketing/related-guides";
 import { SiteFooter } from "@/components/marketing/site-footer";
 import { SupoLiveArticle } from "@/components/supo-live-article";
@@ -75,6 +76,9 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     notFound();
   }
 
+  if (slug === "klap-alternative") return <KlapAlternativeArticle post={basePost} />;
+  if (slug === "vizard-alternative") return <VizardAlternativeArticle post={basePost} />;
+  if (slug === "self-hosted-video-clipping") return <LocalClippingArticle post={basePost} />;
   if (slug === "how-to-make-money-clipping") {
     return <MakeMoneyClippingArticle post={basePost} />;
   }
