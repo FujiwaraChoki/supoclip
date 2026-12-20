@@ -334,7 +334,7 @@
       },
       "1": {
         "question": "Bisakah SupoClip berjalan tanpa layanan AI cloud sama sekali?",
-        "answer": "Ya, untuk analisis clip. Atur TRANSCRIPTION_PROVIDER=whisper untuk mentranskripsi secara lokal dan LLM=ollama:<model> untuk memilih clip dengan model lokal. Mengunduh tautan YouTube tetap butuh akses internet; file yang diunggah tidak. B-roll opsional memakai API Pexels."
+        "answer": "Ya, untuk analisis clip. Atur TRANSCRIPTION_PROVIDER=whisper untuk mentranskripsi secara lokal dan LLM=ollama:'<model>' untuk memilih clip dengan model lokal. Mengunduh tautan YouTube tetap butuh akses internet; file yang diunggah tidak. B-roll opsional memakai API Pexels."
       },
       "2": {
         "question": "Apakah saya butuh GPU?",

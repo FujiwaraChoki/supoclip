@@ -334,7 +334,7 @@
       },
       "1": {
         "question": "O SupoClip roda sem nenhum serviço de IA na nuvem?",
-        "answer": "Sim, para a análise de clipes. Defina TRANSCRIPTION_PROVIDER=whisper para transcrever localmente e LLM=ollama:<model> para escolher clipes com um modelo local. Baixar links do YouTube ainda precisa de internet; arquivos enviados não. O B-roll opcional usa a API do Pexels."
+        "answer": "Sim, para a análise de clipes. Defina TRANSCRIPTION_PROVIDER=whisper para transcrever localmente e LLM=ollama:'<model>' para escolher clipes com um modelo local. Baixar links do YouTube ainda precisa de internet; arquivos enviados não. O B-roll opcional usa a API do Pexels."
       },
       "2": {
         "question": "Preciso de uma GPU?",
