@@ -108,6 +108,9 @@ export function SiteFooter() {
           <nav key={column.id} aria-label={t("footer.columnLinks", { heading: column.heading })}>
             <p className="text-sm font-medium">{column.heading}</p>
             <ul className="mt-4 space-y-2.5 text-xs text-muted-foreground">
+              {column.id === "product" && (
+                <li><Link href="/tools" lang="en" className={linkClassName}>Free tools</Link></li>
+              )}
               {column.hrefs.map((href) => (
                 <li key={href}>
                   <Link href={href} lang={contentLangAttr(getMarketingLink(href)?.languages, locale)} className={linkClassName}>{t(`links.${catalogKey(href)}.label`)}</Link>

@@ -7,6 +7,7 @@ import { DEMO_CLIPS, DEMO_PUBLISHED_AT, DEMO_SOURCE } from "@/lib/demo";
 import { exampleClips, getExamplesCatalog } from "@/lib/examples";
 import { seoPages } from "@/lib/seo-pages";
 import { getSiteUrl } from "@/lib/site";
+import { freeTools } from "@/lib/free-tools";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const siteUrl = getSiteUrl();
@@ -20,6 +21,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const latestBlogUpdate = new Date(Math.max(...blogPosts.map(post => new Date(`${post.updatedAt}T00:00:00.000Z`).getTime())));
 
   return [
+    { url: `${siteUrl}/tools` },
+    ...freeTools.map(({ slug }) => ({ url: `${siteUrl}/tools/${slug}` })),
     {
       url: siteUrl,
       lastModified: new Date("2026-10-26T00:00:00.000Z"),
