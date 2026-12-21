@@ -408,6 +408,8 @@ def test_a_caption_track_in_the_middle_is_painted_though_one_read_missed_it(tmp_
     # Ours take its row in a full-height crop; a stacked layout moves rows, and the bottom strip is too low.
     assert source_captions.painted_caption_row(followed, "crop") == pytest.approx(0.51)
     assert source_captions.painted_caption_row(followed, "interview") is None
+    # Fitted shots between the crops shrink the picture, so the row is not the same all through.
+    assert source_captions.painted_caption_row(followed, "compositor") is None
     low = SourceCaptions(band=(0.86, 0.94), left=0.2, right=0.8, kind="speech", coverage=0.95, match=1.0)
     assert source_captions.painted_caption_row(low, "crop") is None
 

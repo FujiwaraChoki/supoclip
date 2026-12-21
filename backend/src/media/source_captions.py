@@ -1625,8 +1625,10 @@ PAINTED_ROW_RANGE = (0.45, 0.80)
 
 
 def painted_caption_row(captions: SourceCaptions, layout_kind: Optional[str]) -> Optional[float]:
-    """Where ours go in the output when ``captions`` were painted out of a full-height crop, or None to stay."""
-    if layout_kind not in {"crop", "speaker", "compositor"} or not captions.captions_the_speech:
+    """Where ours go in the output when ``captions`` were painted out of a full-height crop, or None to stay.
+
+    A compositor switches between crops and fitted shots, where the source's rows land elsewhere: it stays too."""
+    if layout_kind not in {"crop", "speaker"} or not captions.captions_the_speech:
         return None
     centre = (captions.band[0] + captions.band[1]) / 2
     return centre if PAINTED_ROW_RANGE[0] <= centre <= PAINTED_ROW_RANGE[1] else None
