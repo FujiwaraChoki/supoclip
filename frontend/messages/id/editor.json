@@ -635,7 +635,7 @@
     },
     "face": {
       "title": "Pelacakan wajah",
-      "body": "Zoom, coretan, dan penutup mulut mengikuti wajah pembicara. Analisis klip sekali agar posisinya tepat.",
+      "body": "Zoom, coretan, dan penutup mulut mengikuti wajah pembicara, dan judul tidak menutupinya. Analisis klip sekali agar posisinya tepat.",
       "action": "Analisis wajah",
       "running": "Menganalisis… sekitar satu menit",
       "ready": "Pelacakan wajah siap.",

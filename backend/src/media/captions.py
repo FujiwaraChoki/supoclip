@@ -505,6 +505,8 @@ def build_hook_title_ass(
     avoid_band: Optional[Tuple[float, float]] = None,
     shared_row_top: Optional[float] = None,
     placed: Optional[Dict[str, Any]] = None,
+    caption_bands: Sequence[Tuple[float, float]] = (),
+    seams: Sequence[float] = (),
 ) -> Tuple[str, List[str]]:
     """Build the (style_line, dialogue_events) for a burned-in hook title.
 
@@ -513,14 +515,19 @@ def build_hook_title_ass(
     A title that would cover one at the top goes right beneath it, clear of
     the captions (``caption_top``, a height fraction) and of text the source
     burned in (``avoid_band``), or leaves at the camera cut that ends its
-    room. A position given by the layout or the user (``center_y``,
-    ``position_y``, ``editor_style``) is never moved, with one exception:
-    ``shared_row_top`` says the captions want the row ``center_y`` names (a
-    stacked two-shot's seam) and gives the top edge of their line there. The
-    title then sits just above that line when it covers no head, and
-    ``placed`` receives ``{"above_row": top}`` so the caller gives the
-    captions the row. ``placed`` receives ``{"beneath_head": {...}}`` for a
-    title moved beneath a head.
+    room. Without room there it takes the place that hides least of any
+    face, clear of the rows the captions use (``caption_bands``), if need be
+    a size smaller. ``placed`` receives ``{"beneath_head": {...}}`` or
+    ``{"clear": {...}}``. ``seams`` are heights where stacked panels meet.
+
+    A place given by the layout (``center_y``) is left only when the title
+    would cover a face there; one given by the user (``position_y``,
+    ``editor_style``) never. ``shared_row_top`` says the captions want the
+    row ``center_y`` names (a stacked two-shot's seam) and gives the top
+    edge of their line there. The title then sits just above that line when
+    it covers no head, and ``placed`` receives ``{"above_row": top}`` (or
+    ``"row_free"`` when it went elsewhere) so the caller gives the captions
+    the row.
 
     ``heavy`` is the title of a Dynamic edits clip rendered without the drawing
     stage (fx-core draws the real one, a white card): heavy white type about
@@ -618,32 +625,15 @@ def build_hook_title_ass(
         start = max(0.0, min(float(editor_style["start"]), max(0.0, output_duration - .04)))
         end = max(start + min(.04, output_duration), min(float(editor_style["end"]), output_duration))
     beneath_top: Optional[float] = None
+    title_scale = 1.0
     if heads and editor_style is None and position_y is None:
-        from .caption_placement import place_title, title_above_row
+        from .caption_placement import SMALLER, place_title, title_above_row
 
         # The block as libass draws it: the widest line, with the outline or the backing box around it.
         pad = outline_px + shadow_px
         block_width = (min(usable_width, min(longest, max_chars) * hook_px * TITLE_CHAR_EM) + 2 * pad) / video_width
         block_height = (len(lines) * hook_px * HOOK_TITLE_LINE_HEIGHT + 2 * pad) / video_height
-        if center_y is None:
-            slot = place_title(
-                heads,
-                home_top=margin_v / video_height,
-                block_width=block_width,
-                block_height=block_height,
-                start=start,
-                end=end,
-                caption_top=caption_top,
-                avoid=[avoid_band] if avoid_band is not None else (),
-                aspect=video_width / video_height,
-            )
-            if slot.slot == "beneath":
-                beneath_top, end = slot.top, max(start + 0.04, slot.end)
-                logger.info("Hook title placed beneath a head: top at %.2f of the height, until %.2f s",
-                            beneath_top, end)
-                if placed is not None:
-                    placed["beneath_head"] = {"top_y": round(slot.top, 4), "end": round(end, 3)}
-        elif shared_row_top is not None:
+        if shared_row_top is not None:
             beneath_top = title_above_row(
                 heads, row_top=shared_row_top, block_width=block_width, block_height=block_height,
                 start=start, end=end)
@@ -651,11 +641,44 @@ def build_hook_title_ass(
                 logger.info("Hook title placed above the caption row it shares: top at %.2f of the height", beneath_top)
                 if placed is not None:
                     placed["above_row"] = round(beneath_top, 4)
+        if beneath_top is None:
+            slot = place_title(
+                heads,
+                home_top=margin_v / video_height if center_y is None else center_y - block_height / 2,
+                block_width=block_width,
+                block_height=block_height,
+                start=start,
+                end=end,
+                caption_top=caption_top,
+                caption_rows=caption_bands,
+                avoid=[avoid_band] if avoid_band is not None else (),
+                seams=[*seams, *([center_y] if center_y is not None else [])],
+                smaller=(SMALLER,),
+                leave_hair=center_y is None,
+                aspect=video_width / video_height,
+            )
+            end = max(start + 0.04, slot.end)
+            if slot.slot != "top":
+                beneath_top, title_scale = slot.top, slot.scale
+                logger.info("Hook title moved off a face (%s): top at %.2f of the height, until %.2f s",
+                            slot.slot, beneath_top, end)
+                if placed is not None:
+                    placed["beneath_head" if slot.slot == "beneath" else "clear"] = {
+                        "top_y": round(slot.top, 4), "end": round(end, 3),
+                        **({"scale": slot.scale} if slot.scale != 1.0 else {}),
+                    }
+                    if shared_row_top is not None and (
+                            slot.top + block_height * slot.scale <= shared_row_top
+                            or slot.top >= 2 * center_y - shared_row_top):
+                        placed["row_free"] = True
     span = max(0.001, end - start)
     fade_in, fade_out = min(.16, span / 3), min(.24, span / 3)
     entrance = f"\\fad({round(fade_in * 1000)},{round(fade_out * 1000)})"
     if beneath_top is not None:
         entrance += f"\\an8\\pos({video_width // 2},{round(video_height * beneath_top)})"
+        if title_scale != 1.0:
+            hook_px, outline_px, shadow_px = (round(px * title_scale) for px in (hook_px, outline_px, shadow_px))
+            entrance += f"\\fs{hook_px}\\bord{outline_px}\\shad{shadow_px}"
     elif editor_style is not None:
         x = video_width * (0.5 + float(editor_style.get("x", 0)))
         y = margin_v + original_px * 1.2 * len(lines) / 2 + video_height * float(editor_style.get("y", 0))
@@ -869,6 +892,7 @@ def build_assemblyai_ass_subtitles(
     drop_screen_words: bool = False,
     caption_rows: Optional[Sequence[Tuple[float, float, int]]] = None,
     caption_rows_after_hook: bool = False,
+    hook_seams: Sequence[float] = (),
     hook_heads: Optional[Sequence[Tuple[float, Sequence[Sequence[float]]]]] = None,
     follow_speech: bool = False,
 ) -> bool:
@@ -1075,6 +1099,11 @@ def build_assemblyai_ass_subtitles(
             shared_row_top=((min(shared_rows) - est_text_height / 2) / video_height
                             if shared_rows and include_captions and relevant_words else None),
             placed=hook_placed,
+            caption_bands=[
+                ((row - est_text_height / 2) / video_height, (row + est_text_height / 2) / video_height)
+                for row in dict.fromkeys([*caption_tops, *shared_rows])
+            ] if (relevant_words or include_captions) else (),
+            seams=hook_seams,
             # An upper-third caption seam belongs to a reaction stack. Keep
             # the headline below the source subject, off the reactor's face.
             position_y=hook_position_y if hook_position_y is not None else (
@@ -1252,7 +1281,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     # A title set above the row it shares leaves the row to the captions from the first word.
     rows_from = (
         hook_title_window(output_duration)
-        if (caption_rows_after_hook and hook_title and "above_row" not in hook_placed) else 0.0
+        if (caption_rows_after_hook and hook_title and not {"above_row", "row_free"} & hook_placed.keys()) else 0.0
     )
     display_ends = _line_display_ends(
         [(float(relevant_words[a]["start"]), float(relevant_words[b - 1]["end"])) for a, b, _ in chunk_spans],

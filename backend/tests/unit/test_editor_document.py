@@ -395,6 +395,28 @@ def test_text_transforms_persist_and_reject_invalid_values(tmp_path, layer):
         document(textTransforms={"unknown": {"scale": 1}})
 
 
+def test_a_title_anchor_persists_only_when_set():
+    anchor = {"top": .52, "scale": .8, "end": 3.1}
+    moved = document(textTransforms={"hook": {"x": 0, "y": .01, "scale": 1, "anchor": anchor}})
+    stored = EditDocument.model_validate(moved.model_dump()).model_dump()
+    assert stored["textTransforms"]["hook"] == {"x": 0, "y": .01, "scale": 1, "anchor": anchor}
+    whole = document(textTransforms={"hook": {"anchor": {"top": .5}}}).model_dump()
+    assert whole["textTransforms"]["hook"]["anchor"] == {"top": .5, "scale": 1}
+    for bad in ({"top": 2}, {"top": .5, "scale": 3}, {"scale": 1}, {"top": .5, "left": 1}):
+        with pytest.raises(ValidationError):
+            document(textTransforms={"hook": {"anchor": bad}})
+
+
+def test_a_classic_title_ignores_the_anchor(tmp_path):
+    def ass(**extra):
+        hook = {"x": .1, "y": .2, "scale": 1.3, **extra}
+        write_ass(tmp_path / "title.ass", document(hookTitle="The big secret", textTransforms={"hook": hook}), 1080, 1920)
+        return (tmp_path / "title.ass").read_text()
+
+    plain, anchored = ass(), ass(anchor={"top": .5})
+    assert "secret" in plain.lower() and plain == anchored
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
 @pytest.mark.parametrize("layer", ["hook", "captions"])
 def test_export_moves_and_resizes_text_independently(tmp_path, layer):

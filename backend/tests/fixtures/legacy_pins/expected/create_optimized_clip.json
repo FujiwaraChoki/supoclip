@@ -290,6 +290,37 @@
             "text": true,
             "timeout": 120
           }
+        },
+        {
+          "args": [
+            [
+              "ffmpeg",
+              "-v",
+              "error",
+              "-nostdin",
+              "-t",
+              "4.500",
+              "-i",
+              "<RENDER>/source.mp4",
+              "-an",
+              "-sn",
+              "-threads",
+              "4",
+              "-filter_complex",
+              "[0:v]fps=8[tprobe];[tprobe]null,fps=4,scale=640:360:flags=bilinear,format=bgr24[title_probe]",
+              "-map",
+              "[title_probe]",
+              "-frames:v",
+              "16",
+              "-f",
+              "rawvideo",
+              "-"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "timeout": 120
+          }
         }
       ]
     },
@@ -765,6 +796,37 @@
             "text": true,
             "timeout": 120
           }
+        },
+        {
+          "args": [
+            [
+              "ffmpeg",
+              "-v",
+              "error",
+              "-nostdin",
+              "-t",
+              "4.500",
+              "-i",
+              "<RENDER>/source.mp4",
+              "-an",
+              "-sn",
+              "-threads",
+              "4",
+              "-filter_complex",
+              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=4,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
+              "-map",
+              "[title_probe]",
+              "-frames:v",
+              "16",
+              "-f",
+              "rawvideo",
+              "-"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "timeout": 120
+          }
         }
       ]
     },
@@ -1150,6 +1212,37 @@
             "text": true,
             "timeout": 120
           }
+        },
+        {
+          "args": [
+            [
+              "ffmpeg",
+              "-v",
+              "error",
+              "-nostdin",
+              "-t",
+              "4.500",
+              "-i",
+              "<RENDER>/source.mp4",
+              "-an",
+              "-sn",
+              "-threads",
+              "4",
+              "-filter_complex",
+              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=4,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
+              "-map",
+              "[title_probe]",
+              "-frames:v",
+              "16",
+              "-f",
+              "rawvideo",
+              "-"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "timeout": 120
+          }
         }
       ]
     },
@@ -1224,6 +1317,18 @@
           }
         }
       ],
+      "build_vertical_filter_plan": [
+        {
+          "args": [
+            "<RENDER>/source.mp4",
+            1920,
+            1080,
+            [],
+            []
+          ],
+          "kwargs": {}
+        }
+      ],
       "render_reframed_clip_ffmpeg": [
         {
           "args": [
@@ -1237,7 +1342,10 @@
             "speaker_turns": [],
             "speaker_words": [],
             "subtitle_ass_path": "<RENDER>/captions.ass",
-            "vertical_plan": null
+            "vertical_plan": [
+              "crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1",
+              "vf"
+            ]
           }
         }
       ],
@@ -1280,6 +1388,56 @@
           "kwargs": {
             "capture_output": true,
             "text": true,
+            "timeout": 120
+          }
+        },
+        {
+          "args": [
+            [
+              "ffprobe",
+              "-v",
+              "error",
+              "-show_format",
+              "-show_streams",
+              "-of",
+              "json",
+              "<RENDER>/source.mp4"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
+            "text": true,
+            "timeout": 60
+          }
+        },
+        {
+          "args": [
+            [
+              "ffmpeg",
+              "-v",
+              "error",
+              "-nostdin",
+              "-t",
+              "4.500",
+              "-i",
+              "<RENDER>/source.mp4",
+              "-an",
+              "-sn",
+              "-threads",
+              "4",
+              "-filter_complex",
+              "[0:v]fps=8[tprobe];[tprobe]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,fps=4,scale=360:640:flags=bilinear,format=bgr24[title_probe]",
+              "-map",
+              "[title_probe]",
+              "-frames:v",
+              "16",
+              "-f",
+              "rawvideo",
+              "-"
+            ]
+          ],
+          "kwargs": {
+            "capture_output": true,
             "timeout": 120
           }
         }

@@ -41,8 +41,19 @@ def test_a_title_on_a_head_goes_right_beneath_it():
 
 def test_a_head_seen_for_a_moment_does_not_move_the_title():
     # Three of sixteen samples (under a quarter): a head bobbing into the title's rows, a flash cut.
+    samples = _shot(HEAD_BELOW, 0, 2.5) + _shot(HEAD_AT_TOP, 2.5, 3.25) + _shot(HEAD_BELOW, 3.25, 4.0)
+    assert place_title(samples, **BLOCK) == TitlePlacement(0.12, "top", 4.0)
+
+
+def test_a_title_leaves_before_a_last_shot_that_puts_a_face_under_it():
     samples = _shot(HEAD_BELOW, 0, 3.25) + _shot(HEAD_AT_TOP, 3.25, 4.0)
-    assert place_title(samples, **BLOCK).slot == "top"
+    assert place_title(samples, **BLOCK) == TitlePlacement(0.12, "top", 3.25)
+    # Also when the first shot's hair reaches the title and there is no room beneath that head.
+    samples = _shot((0.30, 0.20, 0.40, 0.32), 0, 3.25) + _shot(HEAD_AT_TOP, 3.25, 4.0)
+    assert place_title(samples, caption_top=0.55, **BLOCK) == TitlePlacement(0.12, "top", 3.25)
+    # One sample is a detector slip as likely as a shot.
+    samples = _shot(HEAD_BELOW, 0, 3.75) + _shot(HEAD_AT_TOP, 3.75, 4.0)
+    assert place_title(samples, **BLOCK).end == 4.0
 
 
 def test_people_in_the_background_do_not_move_the_title():
@@ -56,12 +67,59 @@ def test_a_title_barely_touching_a_head_stays():
     assert place_title(_shot(grazing), **BLOCK).slot == "top"
 
 
-def test_without_room_beneath_the_title_stays_at_the_top():
-    # An extreme close-up: the chin is at 62 %, a title beneath would end past the limit.
-    assert place_title(_shot((0.1, 0.02, 0.8, 0.60)), **BLOCK).slot == "top"
-    # Captions so high that a title above them would still be on the face.
-    assert place_title(_shot(HEAD_AT_TOP), caption_top=0.24, **BLOCK).slot == "top"
+def _card(placed, block_height=0.08):
+    return (0.1, placed.top, 0.8, block_height * placed.scale)
+
+
+def test_without_room_beneath_the_title_goes_where_it_hides_least():
+    # An extreme close-up: the chin is at 58 %, a title beneath would end past the limit for one beneath a head. Below
+    # the chin is still the clear place, above the platform's own controls.
+    close_up = (0.1, -0.02, 0.8, 0.60)
+    placed = place_title(_shot(close_up), **BLOCK)
+    assert placed.slot != "top" and placed.top >= 0.50 and placed.top + 0.08 <= cp.BOTTOM_MAX
+    assert not cp.covers(_card(placed), close_up)
+    # Captions just under the chin: the title goes below them, never on them.
+    captions_at = (0.49, 0.55)
+    close_up = (0.15, 0.02, 0.7, 0.46)
+    placed = place_title(_shot(close_up), caption_top=captions_at[0], caption_rows=[captions_at], **BLOCK)
+    assert placed.slot == "clear" and placed.top >= captions_at[1] + cp.GAP - 1e-6
+    # Nothing is known about how far down the captions reach: everything from their top on is taken.
+    assert place_title(_shot(HEAD_AT_TOP), caption_top=0.21, **BLOCK).slot == "top"
     assert place_title(_shot(HEAD_AT_TOP), caption_top=0.34, **BLOCK).slot == "beneath"
+
+
+def test_a_face_filling_the_frame_gets_the_title_on_its_forehead_not_its_eyes():
+    face = (0.0, 0.10, 1.0, 0.80)          # eyes at 32-50 %, nose and mouth at 50-84 %
+    placed = place_title(_shot(face), caption_top=0.74, caption_rows=[(0.74, 0.80)], **{**BLOCK, "home_top": 0.38})
+    eyes = (face[1] + cp.EYES[0] * face[3], face[1] + cp.EYES[1] * face[3])
+    assert placed.slot == "clear" and placed.top + 0.08 <= eyes[0] + 1e-6
+
+
+def test_a_title_across_the_eyes_of_a_large_face_counts_as_covering_it():
+    # The title hides 13 % of the face, under the share that counts for a whole face, and both eyes.
+    face = (0.15, -0.09, 0.70, 0.60)
+    card = (0.1, 0.12, 0.8, 0.08)
+    assert cp._covered_share(card, face) < cp.COVER_SHARE and cp.covers(card, face)
+    assert place_title(_shot(face), **BLOCK).slot == "beneath"
+
+
+def test_the_title_shrinks_when_only_a_smaller_one_fits_clear_of_the_face():
+    # Three lines do not fit between the mouth and the captions; a size smaller they only touch the chin.
+    face, rows = (0.1, -0.05, 0.8, 0.45), [(0.52, 1.0)]
+    block = {**BLOCK, "block_height": 0.18}
+    placed = place_title(_shot(face), caption_top=0.52, caption_rows=rows, smaller=(cp.SMALLER,), **block)
+    assert placed.scale == cp.SMALLER and placed.top + 0.18 * placed.scale <= 0.50 + 1e-6
+    assert not cp.covers(_card(placed, 0.18), face)
+
+
+def test_a_title_over_the_hair_goes_beneath_when_there_is_room_and_stays_otherwise():
+    low_brow = (0.30, 0.19, 0.40, 0.24)                                     # hair from 11 % of the height
+    placed = place_title(_shot(low_brow), **BLOCK)
+    assert placed.slot == "beneath" and placed.top == pytest.approx(0.45)
+    assert place_title(_shot(low_brow), leave_hair=False, **BLOCK).slot == "top"   # a title on a panel seam
+    # No room beneath: over the hair, at full size and for its whole time.
+    assert place_title(_shot(low_brow), caption_top=0.42, caption_rows=[(0.42, 0.48)], smaller=(cp.SMALLER,),
+                       **BLOCK) == TitlePlacement(0.12, "top", 4.0)
 
 
 def test_a_large_head_above_the_captions_gets_the_title_as_low_as_the_captions_allow():
@@ -71,14 +129,18 @@ def test_a_large_head_above_the_captions_gets_the_title_as_low_as_the_captions_a
     # Right beneath the chin (37 %) the title would run into the captions: it ends a gap above them instead,
     # touching the chin (under 18 % of the face), with the eyes and the mouth clear.
     assert placed.slot == "beneath" and placed.top == pytest.approx(0.476 - cp.GAP - 0.10)
-    # A head that such a title would still cover keeps the title at the top.
-    assert place_title(_shot((0.25, 0.10, 0.50, 0.34)), caption_top=0.476, **{**BLOCK, "block_height": 0.10}).slot == "top"
+    # A head that such a title would still cover: the title goes below the captions.
+    placed = place_title(_shot((0.25, 0.10, 0.50, 0.34)), caption_top=0.476, caption_rows=[(0.476, 0.524)],
+                         **{**BLOCK, "block_height": 0.10})
+    assert placed.slot == "clear" and placed.top >= 0.524 + cp.GAP - 1e-6
 
 
 def test_beneath_one_head_is_never_on_another():
     # A second person lower in the frame, where "beneath" would be.
-    both = [(index / 4, [HEAD_AT_TOP, (0.30, 0.20, 0.40, 0.16)]) for index in range(16)]
-    assert place_title(both, **BLOCK).slot == "top"
+    lower = (0.30, 0.20, 0.40, 0.16)
+    both = [(index / 4, [HEAD_AT_TOP, lower]) for index in range(16)]
+    placed = place_title(both, **BLOCK)
+    assert placed.slot == "beneath" and placed.top == pytest.approx(0.38)
 
 
 def test_beneath_a_head_the_title_goes_below_text_the_source_burned_in():
@@ -97,13 +159,21 @@ def test_beneath_a_head_the_title_goes_below_text_the_source_burned_in():
 
 def test_a_title_that_fits_until_a_cut_leaves_at_the_cut():
     # A close-up for 3 s, then a shot whose head is where "beneath" would be.
-    samples = _shot(HEAD_AT_TOP, 0, 3.0) + _shot((0.30, 0.20, 0.40, 0.16), 3.0, 4.0)
+    samples = _shot(HEAD_AT_TOP, 0, 3.0) + _shot((0.30, 0.26, 0.40, 0.16), 3.0, 4.0)
     assert head_cuts(samples) == [3.0]
     placed = place_title(samples, **BLOCK)
     assert placed == TitlePlacement(pytest.approx(0.22), "beneath", 3.0)
-    # A cut in the first 2.2 s would take the title away too early: it stays at the top to the end.
-    early = _shot(HEAD_AT_TOP, 0, 1.5) + _shot((0.30, 0.20, 0.40, 0.16), 1.5, 4.0)
-    assert place_title(early, **BLOCK) == TitlePlacement(0.12, "top", 4.0)
+    # A cut in the first 2.2 s would take the title away too early: one place for both shots, to the end.
+    late_head = (0.30, 0.26, 0.40, 0.16)
+    placed = place_title(_shot(HEAD_AT_TOP, 0, 1.5) + _shot(late_head, 1.5, 4.0), **BLOCK)
+    assert placed.end == 4.0 and not any(cp.covers(_card(placed), head) for head in (HEAD_AT_TOP, late_head))
+
+
+def test_a_title_clear_until_a_cut_leaves_before_the_face_that_fills_the_frame():
+    # Nobody under the title for 3 s; then a face that leaves no clear place in any shot-wide compromise.
+    samples = _shot((0.30, 0.45, 0.40, 0.40), 0, 3.0) + _shot((0.0, -0.05, 1.0, 0.60), 3.0, 4.0)
+    placed = place_title(samples, caption_top=0.62, caption_rows=[(0.62, 1.0)], **BLOCK)
+    assert placed == TitlePlacement(0.12, "top", 3.0)
 
 
 def test_a_wide_opening_shot_then_a_close_up_moves_the_title_for_the_close_up():
@@ -140,12 +210,30 @@ def test_the_burned_title_is_drawn_beneath_the_head():
     assert strip(event) == _title_event()
 
 
-def test_a_position_given_by_the_layout_or_the_user_is_never_moved():
+def test_a_clear_position_given_by_the_layout_and_any_given_by_the_user_is_kept():
     heads = _shot(HEAD_AT_TOP)
-    assert _title_event(heads=heads, center_y=0.5) == _title_event(center_y=0.5)             # a stacked seam
+    assert _title_event(heads=heads, center_y=0.5) == _title_event(center_y=0.5)             # a clear stacked seam
     assert _title_event(heads=heads, position_y=0.94) == _title_event(position_y=0.94)       # under a reaction panel
     style = {"base_px": 80, "x": 0.0, "y": 0.0, "scale": 1}
     assert _title_event(heads=heads, editor_style=style) == _title_event(editor_style=style)  # the studio
+
+
+def test_a_camera_panel_title_leaves_the_edge_for_a_face_that_reaches_it():
+    # The title sits on the camera panel's lower edge (32 %), where this face's mouth is.
+    report = {}
+    event = _title_event(heads=_shot((0.35, 0.08, 0.30, 0.26)), center_y=0.32, caption_top=0.76, placed=report)
+    top = int(re.search(r"\\an8\\pos\(540,(\d+)\)", event).group(1)) / 1920
+    assert top >= 0.34 and report["beneath_head"]["top_y"] == pytest.approx(top, abs=1e-3)
+
+
+def test_a_smaller_title_is_drawn_smaller_with_its_outline():
+    kwargs = dict(heads=_shot((0.1, -0.05, 0.8, 0.45)), caption_top=0.45, caption_bands=[(0.45, 1.0)])
+    report = {}
+    event = _title_event(placed=report, **kwargs)
+    size = int(re.search(r"\\fs(\d+)", event).group(1))
+    assert report["clear"]["scale"] == cp.SMALLER and "\\bord" in event
+    assert size == round(int(build_hook_title_ass("Seven small habits that change a morning", get_template("default"), 1080,
+                                                  1920, 48.0, "TikTokSans-Bold", 60)[0].split(",")[2]) * cp.SMALLER)
 
 
 def _ass(tmp_path, monkeypatch, **kwargs):
@@ -171,7 +259,7 @@ def test_the_title_beneath_a_head_stays_clear_of_the_captions(tmp_path, monkeypa
     assert top < 576 and top + 84 + 2 * 14 == pytest.approx(caption_line_top - cp.GAP * 1920, abs=2)
     # A caption row of its own inside the title's seconds (a stacked two-shot's seam) counts as well ...
     seam = _ass(tmp_path, monkeypatch, hook_title="A title", hook_heads=heads, caption_rows=[(0.0, 10.0, 500)])
-    assert "\\an8" not in seam
+    assert int(re.search(r"\\an8\\pos\(540,(\d+)\)", seam).group(1)) >= 500 + int(62 * 1.5) // 2 + cp.GAP * 1920 - 1
     # ... unless that row only starts once the title has gone.
     later = _ass(tmp_path, monkeypatch, hook_title="A title", hook_heads=heads, caption_rows=[(0.0, 10.0, 500)],
                  caption_rows_after_hook=True)
@@ -245,45 +333,17 @@ def test_a_seam_title_without_seam_captions_is_not_moved(tmp_path, monkeypatch):
     assert "\\an5\\pos(540,960)" in off and "\\an8" not in off
 
 
-def test_a_stacked_interview_opening_is_looked_at_and_a_camera_panel_title_is_not(monkeypatch, tmp_path):
-    seen = []
-    monkeypatch.setattr(cp, "heads_in_composed_picture", lambda *args, **kwargs: seen.append(args) or PAIR_HEADS)
-    plan = ("[0:v]null[vout]", "complex")
-    interview = {"kind": "interview", "hook_center_y": 0.5, **FACES}
-    ranges = [(0.0, 30.0)]
-    assert video_utils._hook_title_heads(tmp_path / "s.mp4", plan, interview, ranges, None, {}) == PAIR_HEADS
-    assert video_utils._hook_title_heads(tmp_path / "s.mp4", plan, {"kind": "gaming", "hook_center_y": 0.3, **FACES}, ranges, None, {}) is None
-    assert len(seen) == 1
+def test_a_seam_title_on_a_face_moves_and_leaves_the_captions_the_seam(tmp_path, monkeypatch):
+    # A close-up fills the opening, then the two-shot: the seam and the row above it are on the first face's mouth.
+    samples = _shot((0.1, 0.05, 0.8, 0.62), 0, 2.0) + [(t + 2.0, heads) for t, heads in PAIR_HEADS if t < 2.0]
+    report = {}
+    text = _ass(tmp_path, monkeypatch, hook_heads=samples, caption_layout_report=report, **SEAM)
+    top = int(re.search(r"\\an8\\pos\(540,(\d+)\)", text).group(1)) / 1920
+    assert report["hook_placement"]["row_free"] is True and set(_caption_rows(text)) == {960}
+    assert not cp.covers((0.2, top, 0.6, 0.058), (0.1, 0.05, 0.8, 0.62))
 
 
 # --- looking at the composed picture ---------------------------------------------------------------------------
-
-# What the plan reports when somebody is on screen in the title's seconds.
-FACES = {"faces_at_opening": True}
-
-
-def test_the_plan_reports_whether_anybody_is_on_screen_while_the_title_shows(monkeypatch, tmp_path):
-    from src.media import reframing
-
-    described = {"kind": "crop", "video_filter": "crop=608:1080:656:0", "mode": "vf", "caption_y": None}
-
-    def plan_with(samples):
-        def describe(*_args, **_kwargs):
-            if samples is not None:
-                reframing._PLANNED_FACES.samples = samples
-            return dict(described)
-        monkeypatch.setattr(reframing, "describe_vertical_layout", describe)
-        report = {}
-        reframing.build_vertical_filter_plan(tmp_path / "s.mp4", 1920, 1080, report=report)
-        return report
-
-    box = (800.0, 60.0, 300.0, 340.0)
-    assert plan_with([(0.0, []), (0.33, [box]), (0.66, [box])]) == {"kind": "crop", "faces_at_opening": True}
-    assert plan_with([(0.0, []), (6.0, [box])]) == {"kind": "crop"}          # a face only after the title has gone
-    assert plan_with([(0.0, []), (0.33, [])]) == {"kind": "crop"}
-    # A plan made without the face analysis (a game) reports nothing, whatever the plan before it saw.
-    plan_with([(0.33, [box])])
-    assert plan_with(None) == {"kind": "crop"}
 
 def _blob_detector(frame):
     """Stands in for the face detector: the bounding box of the bright red patch in a BGR frame."""
@@ -338,7 +398,7 @@ def test_a_clip_inside_a_longer_source_and_a_stacked_graph_are_read_on_the_clip_
     assert max(head[1] + head[3] for head in samples[8][1]) > 0.5                        # second range: lower panel
 
 
-def test_a_failed_look_or_a_layout_with_its_own_title_place_leaves_the_title_alone(monkeypatch, tmp_path):
+def test_a_failed_look_leaves_the_title_alone(monkeypatch, tmp_path):
     calls = []
 
     def look(*args, **kwargs):
@@ -348,20 +408,47 @@ def test_a_failed_look_or_a_layout_with_its_own_title_place_leaves_the_title_alo
     monkeypatch.setattr(cp, "heads_in_composed_picture", look)
     plan = ("crop=608:1080:656:0", "vf")
     ranges = [(5.0, 35.0)]
-    assert video_utils._hook_title_heads(tmp_path / "s.mp4", plan, FACES, ranges, None, {"clip_start": 5.0, "clip_duration": 30.0}) is None
-    assert calls and calls[0][0][3] == 4.0 and calls[0][1] == {"clip_start": 5.0, "clip_duration": 30.0}
+    sliced = {"clip_start": 5.0, "clip_duration": 30.0}
+    assert video_utils._hook_title_heads(tmp_path / "s.mp4", plan, ranges, None, sliced) is None
+    assert calls and calls[0][0][3] == 4.0 and calls[0][1] == {"size": (360, 640), **sliced}
     calls.clear()
-    assert video_utils._hook_title_heads(tmp_path / "s.mp4", plan, {**FACES, "hook_center_y": 0.32, "kind": "gaming"}, ranges, None, {}) is None
-    assert video_utils._hook_title_heads(tmp_path / "s.mp4", None, FACES, ranges, None, {}) is None
-    # The plan saw nobody while the title shows (a game, a slide): nothing to look for, so nothing is run.
-    assert video_utils._hook_title_heads(tmp_path / "s.mp4", plan, {"kind": "crop"}, ranges, None, {}) is None
+    assert video_utils._hook_title_heads(tmp_path / "s.mp4", None, ranges, None, {}) is None
     assert not calls
+    # A landscape clip is looked at in its own shape.
+    video_utils._hook_title_heads(tmp_path / "s.mp4", plan, ranges, None, {}, size=(1920, 1080))
+    assert calls[0][1]["size"] == (640, 360)
+
+
+def test_every_output_format_has_a_picture_to_look_at(monkeypatch, tmp_path):
+    from src.media import reframing
+
+    region = {"tile_w": 960, "tile_h": 852, "tile_x": 0, "tile_y": 0}
+    split = {"mode": "split", "regions": {"left": region, "right": {**region, "tile_x": 960}}}
+    planned = []
+    found = {"plan": split}
+    monkeypatch.setattr(reframing, "detect_speaker_reframe_plan", lambda *_a: planned.append(1) or found["plan"])
+    monkeypatch.setattr(video_utils, "build_vertical_filter_plan", lambda *_a, **_k: ("crop=608:1080:656:0", "vf", None))
+    vertical = ("[0:v]null[vout]", "complex")
+
+    def opening(fmt, plan=None):
+        return video_utils._opening_picture(fmt, tmp_path / "s.mp4", (1920, 1080), plan, [], [])
+
+    assert opening("vertical", vertical) == (vertical, {}, ())
+    assert opening("original")[0] == ("null", "vf")
+    assert opening("vertical_fit")[0][1] == "complex"
+    # The split plan is made once and handed to the render; its panels meet in the middle.
+    picture, plan, seams = opening("vertical_split")
+    assert "vstack" in picture[0] and plan == {"speaker_plan": split} and seams == (0.5,) and len(planned) == 1
+    # Nobody to split between: the plain vertical plan the render would fall back to, also made once.
+    found["plan"] = None
+    picture, plan, seams = opening("vertical_pan")
+    assert picture == ("crop=608:1080:656:0", "vf") and plan == {"vertical_plan": picture} and seams == ()
 
 
 def test_the_title_window_of_a_short_clip_comes_from_its_ranges(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(cp, "heads_in_composed_picture", lambda *args, **kwargs: seen.append(args[3]) or [])
     plan = ("crop=608:1080:656:0", "vf")
-    video_utils._hook_title_heads(tmp_path / "s.mp4", plan, FACES, [(10.0, 12.0)], None, {})                  # 2 s
-    video_utils._hook_title_heads(tmp_path / "s.mp4", plan, FACES, [(10.0, 11.0), (20.0, 21.5)], [0.0, 1.0], {})  # 2.5 s
+    video_utils._hook_title_heads(tmp_path / "s.mp4", plan, [(10.0, 12.0)], None, {})                  # 2 s
+    video_utils._hook_title_heads(tmp_path / "s.mp4", plan, [(10.0, 11.0), (20.0, 21.5)], [0.0, 1.0], {})  # 2.5 s
     assert seen == [1.75, 2.25]

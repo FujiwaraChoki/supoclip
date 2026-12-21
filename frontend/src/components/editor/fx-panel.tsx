@@ -23,8 +23,10 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ApiRequestError } from "@/lib/api-error";
 import {
   DEFAULT_DOC_FX,
+  documentNeedsFx,
   editDuration,
   fxWarp,
+  hookTitleSuppressed,
   inertDocFx,
   mappedFx,
   mappedFxBeats,
@@ -658,8 +660,10 @@ function CueEditor({ doc, cue, update, seek, onClose }: {
 
 // ------------------------------------------------------------------------------------------------ face analysis
 
-/** True when something in the draft follows the speaker's face (zooms, doodles, mouth covers, behind text). */
+/** True when something in the draft follows the speaker's face (zooms, doodles, mouth covers, behind text, or a drawn
+ *  title, which only moves off a face it knows about). */
 function needsFace(doc: EditDocument, cues: readonly FxCue[]): boolean {
+  if (documentNeedsFx(doc) && doc.hookTitle?.trim() && !hookTitleSuppressed(doc)) return true;
   if (isFxTemplate(doc.captions.template) && FX_NEEDS_FACE.has(doc.captions.template)) return true;
   return cues.some((c) => (c.kind === "zoom" && c.anchor === "face")
     || (c.kind === "accent" && (c.variant === "doodle" || c.variant === "behind"))

@@ -4,7 +4,7 @@ import type { TextBounds } from "./render";
 export type TextCorner = "nw" | "ne" | "sw" | "se";
 export const TEXT_CORNERS: TextCorner[] = ["nw", "ne", "sw", "se"];
 
-export function keepTextInFrame(transform: TextTransform, bounds: TextBounds, width: number, height: number): TextTransform {
+export function keepTextInFrame<T extends TextTransform>(transform: T, bounds: TextBounds, width: number, height: number): T {
   const shift = (start: number, length: number, limit: number) => length > limit - 16
     ? (limit - length) / 2 - start
     : clamp(start, 8, limit - length - 8) - start;

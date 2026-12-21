@@ -697,7 +697,7 @@
     },
     "face": {
       "title": "Face tracking",
-      "body": "Zooms, doodles and mouth covers follow the speaker's face. Analyse the clip once so they land in the right place.",
+      "body": "Zooms, doodles and mouth covers follow the speaker's face, and the title stays off it. Analyse the clip once so they land in the right place.",
       "action": "Analyse face",
       "running": "Analysing… about a minute",
       "ready": "Face tracking is ready.",

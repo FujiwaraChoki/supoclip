@@ -14,7 +14,8 @@
 // Size: follows the title. A few words on one line grow up to 1.2 times the style's size, most titles take two lines,
 // a long one shrinks before it takes a third.
 // Placement: the top of the frame (top edge at 11 % of the height) on every clip. Only when the title would cover a
-// head there does it move, to right beneath that head; nothing else moves it but the studio's offset.
+// head there does it move: right beneath that head, or without room there to the place that hides least of any face.
+// Nothing else moves it but the studio's offset.
 import type { DrawOp, Shadow } from "./host.ts";
 import type { Rect } from "./constants.ts";
 import { clamp, clamp01, easeOutCubic, keyframes, easeOutQuad } from "./easing.ts";
@@ -23,7 +24,7 @@ import { registerGlobal } from "./registry.ts";
 import type { PreparedScene } from "./scene.ts";
 import { readsRightToLeft, trimAfterWord } from "./script.ts";
 import { wordLefts } from "./spacing.ts";
-import { rowCuts, type FxHookTitle } from "./types.ts";
+import { rowCuts, type FxHookAnchor, type FxHookTitle } from "./types.ts";
 import { pictureStateAt, type FxClock } from "./frame.ts";
 
 /** How a title is drawn. Lengths in em of the title size unless stated. */
@@ -102,6 +103,18 @@ export const HOOK_PLACE = {
   jump: 0.1,                 // the main head moving this far between two samples is a camera cut
   minShown: 2.2,             // a title that leaves at a camera cut still shows this long (s)
   beneathMax: 0.64,          // a title beneath a head ends no lower than this (classic captions start under it)
+  // == media/caption_placement.py from here. Parts of a face, as height fractions of the detector's box (brow to chin).
+  eyes: [0.28, 0.5], lower: [0.5, 0.92],
+  feature: 0.3,              // covered too when this share of the eyes, or of the nose and mouth, is hidden
+  onFace: 0.5,               // ... or this share of the title lies between brow and chin (a face larger than it)
+  hair: 0.35,                // the hair above the box, as a share of its height
+  head: 0.22,                // at home, a head whose hair and forehead are hidden this much is left too
+  cost: { eyes: 1, lower: 0.8, face: 0.4, hair: 0.12, onFace: 0.5, away: 0.05, smaller: 0.06 },
+  clearCost: 0.08,           // a place this cheap hides nothing that matters
+  minGain: 0.1,              // the title leaves its home only for a place at least this much cheaper
+  smaller: 0.8,              // the size it may shrink to for one
+  bottomMax: 0.8,            // the platforms' own controls start under this
+  step: 0.01,
 } as const;
 
 /** Superlatives, absolutes and hype words (== emoji_captions.POWER_WORDS). */
@@ -168,8 +181,10 @@ export interface HookLayout {
   /** The card (output px, before tilt and motion). */
   w: number; h: number; cx: number; cy: number;
   start: number; end: number; tilt: number; look: FxHookTitle["look"]; mark: string; variant: HookVariant;
-  /** Home at the top, or beneath a head it would have covered. */
-  slot: "top" | "beneath";
+  /** Home at the top, beneath a head it would have covered, where it hides least of any face, or moved by hand. */
+  slot: "top" | "beneath" | "clear" | "anchor";
+  /** The automatic size: 1, or `HOOK_PLACE.smaller`. */
+  size: number;
 }
 
 type Measure = (text: string) => number;
@@ -313,48 +328,133 @@ function headCuts(samples: readonly { t: number; heads: Rect[] }[], H: number): 
   return cuts;
 }
 
-/** The top edge of the highest caption line fx-core draws between `start` and `end` (Infinity without one). */
-function captionTop(p: PreparedScene, start: number, end: number): number {
-  let top = Infinity;
+type Band = [number, number];
+
+/** The rows ([top, bottom] px) of the caption lines fx-core draws between `start` and `end`. */
+function captionBands(p: PreparedScene, start: number, end: number): Band[] {
+  const bands: Band[] = [];
   for (const chunk of p.chunks) {
-    if (chunk.end <= start || chunk.start >= end) continue;
-    for (const w of chunk.words) top = Math.min(top, w.y - 0.15 * chunk.px);
+    if (chunk.end <= start || chunk.start >= end || !chunk.words.length) continue;
+    bands.push([
+      Math.min(...chunk.words.map((w) => w.y)) - 0.15 * chunk.px,
+      Math.max(...chunk.words.map((w) => w.y + w.h)) + 0.15 * chunk.px,
+    ]);
   }
-  return top;
+  return bands;
 }
+
+/** Share of `head`'s rows `from`..`to` (fractions of its height) hidden by `card`. */
+const hiddenShare = (card: Rect, head: Rect, from = 0, to = 1): number => {
+  const part: Rect = { x: head.x, y: head.y + from * head.h, w: head.w, h: (to - from) * head.h };
+  return part.w > 0 && part.h > 0 ? overlapArea(card, part) / (part.w * part.h) : 0;
+};
+const [EYES_TOP, EYES_END] = HOOK_PLACE.eyes, [LOWER_TOP, LOWER_END] = HOOK_PLACE.lower;
+
+/** Share of the title's height that lies between a face's brow and chin, times the share of its width reached. */
+const onFace = (card: Rect, r: Rect): number => {
+  const rows = Math.min(card.y + card.h, r.y + LOWER_END * r.h) - Math.max(card.y, r.y + EYES_TOP * r.h);
+  return (Math.max(0, rows) / card.h) * Math.max(0, Math.min(card.x + card.w, r.x + r.w) - Math.max(card.x, r.x)) / r.w;
+};
+
+/** Whether a title there hides a face: a good share of it, its eyes, its mouth, or the middle of a large one. */
+export const hidesFace = (card: Rect, head: Rect): boolean => hiddenShare(card, head) > HOOK_PLACE.cover
+  || hiddenShare(card, head, EYES_TOP, EYES_END) > HOOK_PLACE.feature
+  || hiddenShare(card, head, LOWER_TOP, LOWER_END) > HOOK_PLACE.feature
+  || onFace(card, head) > HOOK_PLACE.onFace;
+
+/** What a title there hides of the worst-off face (1: a pair of eyes). */
+const faceCost = (card: Rect, heads: readonly Rect[]): number => Math.max(0, ...heads.map((r) => Math.max(
+  HOOK_PLACE.cost.onFace * onFace(card, r),
+  HOOK_PLACE.cost.eyes * hiddenShare(card, r, EYES_TOP, EYES_END)
+  + HOOK_PLACE.cost.lower * hiddenShare(card, r, LOWER_TOP, LOWER_END)
+  + HOOK_PLACE.cost.face * hiddenShare(card, r)
+  + HOOK_PLACE.cost.hair * hiddenShare(card, r, -HOOK_PLACE.hair, 0))));
 
 /**
  * Where a title goes: its home at the top (`HOOK_PLACE.top`) on every clip, and only when it would cover a head there
  * (for more than a moment), right beneath that head. Beneath needs room: clear of the captions fx-core draws, of other
  * heads, and no lower than `beneathMax`. When that only holds until a camera cut, the title is judged on its opening
- * shot and leaves at the cut (never before `minShown`); without room it stays at home.
+ * shot and leaves at the cut (never before `minShown`). Without room it takes the place that hides least of any face
+ * (hair and chest before eyes and mouth), also below the captions, or as `small` when that clears one; it stays at
+ * home when nowhere is clearly better.
+ *
+ * A studio offset or scale saved without an anchor was made against the first placement rule, so that rule still places
+ * it: only a face hidden for more than `cover` of its box moves the title, only to beneath it, else it stays at home.
  */
-export function placeHook(p: PreparedScene, hook: FxHookTitle, block: Pick<Block, "w" | "h">): { cy: number; slot: HookLayout["slot"]; end: number } {
+export function placeHook(p: PreparedScene, hook: FxHookTitle, block: Pick<Block, "w" | "h">, small?: Pick<Block, "w" | "h"> | null):
+{ cy: number; slot: HookLayout["slot"]; end: number; small: boolean } {
   const W = p.width, H = p.height;
+  const first = !hook.anchor && ((hook.x ?? 0) !== 0 || (hook.y ?? 0) !== 0 || (hook.scale ?? 1) !== 1);
+  const hides = first ? (card: Rect, r: Rect) => hiddenShare(card, r) > HOOK_PLACE.cover : hidesFace;
   const home = HOOK_PLACE.top * H, x = (W - block.w) / 2;
   const at = (top: number): Rect => ({ x, y: top, w: block.w, h: block.h });
   const all = headsDuring(p, hook);
-  const stay = { cy: home + block.h / 2, slot: "top" as const, end: hook.end };
+  const stay = { cy: home + block.h / 2, slot: "top" as const, end: hook.end, small: false };
   if (!all.length) return stay;
   /** The heads `card` covers until `end`, and whether that is more than a moment. */
-  const covered = (card: Rect, end: number) => {
+  const covered = (card: Rect, end: number, hair = false) => {
     const samples = all.filter((s) => s.t < end);
-    const hits = samples.map((s) => s.heads.filter((r) => overlapArea(card, r) > HOOK_PLACE.cover * r.w * r.h)).filter((heads) => heads.length);
+    const hits = samples.map((s) => s.heads.filter((r) => hides(card, r)
+      || (hair && !first && hiddenShare(card, r, -HOOK_PLACE.hair, 1) > HOOK_PLACE.head))).filter((heads) => heads.length);
     return { heads: hits.flat(), covers: samples.length > 0 && hits.length >= HOOK_PLACE.share * samples.length };
   };
   const cuts = [...rowCuts(p.scene.caption?.rows), ...headCuts(all, H)].sort((a, b) => b - a);
   const ends = [hook.end, ...cuts.filter((cut) => cut - hook.start >= HOOK_PLACE.minShown && cut < hook.end - 0.1)];
-  if (!covered(at(home), hook.end).covers) return stay;
+  // Fine at home but for a last shot that puts a face under it: it leaves at that cut.
+  const last = ends.slice(1).reverse().find((cut) => {
+    const shot = all.filter((s) => s.t >= cut);
+    return shot.length >= 2 && shot.every((s) => s.heads.some((r) => hidesFace(at(home), r))) && !covered(at(home), cut).covers;
+  });
+  if (last !== undefined && !first) stay.end = last;
+  if (!covered(at(home), hook.end, true).covers) return stay;
+  const gap = HOOK_PLACE.gap * H;
+  const avoid = (hook.avoid ?? []).map(([top, bottom]): Band => [top * H, bottom * H]);
+  const clearOf = (bands: readonly Band[], top: number, h: number) => bands.every(([a, b]) => top >= b + gap || top + h <= a - gap);
   for (const end of ends) {
-    const there = covered(at(home), end);
+    const there = covered(at(home), end, true);
     if (!there.covers) continue;   // this shot alone would not have moved it
     // Under the lowest chin of the heads it would cover.
     const top = Math.max(...there.heads.map((r) => r.y + r.h)) + HOOK_PLACE.gap * H;
-    const clear = top + block.h <= Math.min(HOOK_PLACE.beneathMax * H, captionTop(p, hook.start, end) - HOOK_PLACE.gap * H)
-      && !covered(at(top), end).covers;
-    if (clear) return { cy: top + block.h / 2, slot: "beneath", end };
+    const lowest = Math.min(HOOK_PLACE.beneathMax * H, ...captionBands(p, hook.start, end).map(([a]) => a - gap));
+    const clear = top + block.h <= lowest && clearOf(avoid, top, block.h) && !covered(at(top), end).covers;
+    if (clear) return { cy: top + block.h / 2, slot: "beneath", end, small: false };
   }
-  return stay;
+
+  if (first || !covered(at(home), hook.end).covers) return stay;   // only hair: not worth a smaller or a shorter title
+  // Classic captions are the ASS layer's; without fx-core captions in the scene the title stays above their usual row.
+  const bottom = (p.scene.caption ? HOOK_PLACE.bottomMax : HOOK_PLACE.beneathMax) * H;
+  const cost = (b: Pick<Block, "w" | "h">, top: number, end: number) => {
+    const card: Rect = { x: (W - b.w) / 2, y: top, w: b.w, h: b.h };
+    const shown = all.filter((s) => s.t < end);
+    if (!shown.length) return Infinity;
+    return shown.reduce((sum, s) => sum + faceCost(card, s.heads), 0) / shown.length
+      + HOOK_PLACE.cost.away * Math.abs(top - home) / H + (b === small ? HOOK_PLACE.cost.smaller : 0);
+  };
+  const best = (end: number) => {
+    let found: { cost: number; top: number; b: Pick<Block, "w" | "h"> } | null = null;
+    const taken = [...captionBands(p, hook.start, end), ...avoid];
+    for (const b of small ? [block, small] : [block]) {
+      for (let i = 0; home + i * HOOK_PLACE.step * H + b.h <= bottom + 1e-6; i++) {
+        const top = home + i * HOOK_PLACE.step * H;
+        if (!clearOf(taken, top, b.h)) continue;
+        const c = cost(b, top, end);
+        if (!found || c < found.cost - 1e-9) found = { cost: c, top, b };
+      }
+    }
+    return found;
+  };
+  const placed = (spot: NonNullable<ReturnType<typeof best>>, end: number) =>
+    ({ cy: spot.top + spot.b.h / 2, slot: "clear" as const, end, small: spot.b === small });
+  const whole = best(hook.end), good = HOOK_PLACE.clearCost + HOOK_PLACE.cost.smaller;
+  if (!whole || whole.cost > HOOK_PLACE.clearCost) {
+    // Clear until a camera cut is better than half clear for the whole time.
+    for (const end of ends.slice(1)) {
+      if (cost(block, home, end) <= HOOK_PLACE.clearCost) return { ...stay, end };
+      const shot = best(end);
+      if (shot && shot.cost <= good && cost(block, home, end) - shot.cost >= HOOK_PLACE.minGain) return placed(shot, end);
+    }
+  }
+  return whole && cost(block, home, hook.end) - whole.cost >= HOOK_PLACE.minGain ? placed(whole, hook.end) : stay;
 }
 
 // ----------------------------------------------------------------------------------------------- layout and drawing
@@ -387,21 +487,43 @@ export function hookLayout(p: PreparedScene, text?: string): HookLayout | null {
   const scale = clamp(hook.scale ?? 1, 0.2, 4);
   const family = p.family(hook.font);
   const variant = hookVariant(hook.template);
-  const block = hookBlock(title, variant.sizeU * u * HOOK.lookSize[look] * scale, variant.minSizeU * u * HOOK.lookSize[look] * scale,
+  const blockAt = (size: number) => hookBlock(title, variant.sizeU * u * HOOK.lookSize[look] * size, variant.minSizeU * u * HOOK.lookSize[look] * size,
     HOOK.maxWidth * W, (t, px) => (p.measure(t, family, 100) * px) / 100, variant,
-    variant.sizeU * u * HOOK.lookSize[look] * scale * HOOK.grow);
+    variant.sizeU * u * HOOK.lookSize[look] * size * HOOK.grow);
+  let block = blockAt(scale);
   let layout: HookLayout | null = null;
   if (block && hook.end > hook.start) {
-    const placed = placeHook(p, hook, block);
+    let placed: { cy: number; slot: HookLayout["slot"]; end: number };
+    let size = 1;
+    if (hook.anchor) {
+      size = hook.anchor.scale;
+      if (size !== 1) block = blockAt(scale * size) ?? block;
+      const left = hook.anchor.end;
+      placed = { cy: hook.anchor.top * H + block.h / 2, slot: "anchor",
+        end: left !== undefined && left > hook.start ? Math.min(hook.end, left) : hook.end };
+    } else {
+      const small = blockAt(scale * HOOK_PLACE.smaller);
+      const auto = placeHook(p, hook, block, small);
+      if (auto.small && small) { block = small; size = HOOK_PLACE.smaller; }
+      placed = auto;
+    }
     layout = {
       text: title, family, px: block.px, lines: block.lines, w: block.w, h: block.h,
       cx: W * (0.5 + (hook.x ?? 0)), cy: placed.cy + H * (hook.y ?? 0),
       start: hook.start, end: placed.end, tilt: ((HOOK.tiltDeg[look] + variant.tiltDeg) * Math.PI) / 180, look,
-      mark: hookKeyColor(hook.accent, variant), variant, slot: placed.slot,
+      mark: hookKeyColor(hook.accent, variant), variant, slot: placed.slot, size,
     };
   }
   cache.set(title, layout);
   return layout;
+}
+
+/** What a studio offset made now starts from: the title stays exactly where, as large and as long as it is shown. */
+export function hookAnchor(p: PreparedScene): FxHookAnchor | null {
+  const l = hookLayout(p), hook = p.scene.hook;
+  if (!l || !hook) return null;
+  if (hook.anchor) return hook.anchor;
+  return { top: clamp((l.cy - l.h / 2) / p.height - (hook.y ?? 0), 0, 1), scale: l.size, ...(l.end < hook.end ? { end: l.end } : {}) };
 }
 
 /** The card's box on screen (output px), for the studio's selection frame; null outside a title. */
