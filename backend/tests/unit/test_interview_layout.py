@@ -626,6 +626,29 @@ def test_b_roll_showing_a_paragraph_keeps_the_whole_frame_only_when_it_reads_as_
     assert b_roll(still) == ("fit", "graphic") and "gblur" in still["video_filter"]
 
 
+def test_a_portrait_behind_moving_people_is_not_the_subject():
+    # A handheld camera goes from one person at a table to the next. None of them keeps one place for half of the
+    # shot; the portrait on the wall does. The crop goes along with the people.
+    portrait = (300.0, 120.0, 90.0, 120.0)
+    shots = [PAIR_SHOT]
+    for i in range(24):
+        a, b = round(4 + i / FPS, 6), round(4 + (i + 1) / FPS, 6)
+        shots.append((a, b, [portrait, (650.0 + 360 * (i // 8), 420.0, 170.0, 220.0)]))
+    faces, context = samples(shots)
+    result, segments = composed(faces, context, [4], 12)
+    assert (segments[1].kind, segments[1].reason) == ("cover", "people_in_front")
+    path = segments[1].cover_path
+    assert path and path[-1][1] > path[0][1] + 300
+    for t, boxes in faces:
+        if 4 < t and min(abs(t - change) for change in (20 / 3, 28 / 3)) > 0.7:      # whoever is there now
+            left = float(np.interp(t, [k for k, _ in path], [x for _, x in path]))
+            assert left < boxes[1][0] + boxes[1][2] / 2 < left + 606
+    # The portrait alone is what the shot is about.
+    faces, context = samples([PAIR_SHOT, (4, 10, [portrait])])
+    _, segments = composed(faces, context, [4], 10)
+    assert segments[1].reason != "people_in_front"
+
+
 def test_a_small_lone_face_in_live_footage_is_covered_around_it():
     small = (1300.0, 300.0, 80.0, 100.0)
     faces, context = live([PAIR_SHOT, (4, 8, [small])])

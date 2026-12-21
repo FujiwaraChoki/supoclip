@@ -58,6 +58,7 @@ from .motion_crop import precision_crop
 from .common import HOOK_TITLE_SECONDS, UPSCALE_SHARPEN_FILTER, logger
 from .ffmpeg import clamp_even, round_to_even
 from .framing_report import foreground
+from .people_path import people_path
 from .scene_context import COVER_MIN_CAMERA_MOTION, content_reason
 
 Box = Tuple[float, float, float, float]
@@ -184,6 +185,9 @@ PAIR_MIN_TOGETHER = 0.3
 # even where the motion measurement gave up (a whip pan, a fast handheld move).
 # A face cluster this steady in a shot without a close subject is its subject.
 COVER_FACE_SUPPORT = 0.6
+# A lone subject is background when this share of its samples also show a face this many times its height.
+BACKGROUND_SIZE_RATIO = 1.25
+BACKGROUND_RATE = 0.6
 
 # Over the shoulder at equal size: the person facing the lens has both eyes apart (their spacing is
 # FACING_MIN_EYE_RATIO of the face's width or more). On the back of a head the detector still fires,
@@ -228,6 +232,8 @@ class Segment:
     graphic: bool = False
     # Centre (0-1 of the width) of a ``cover`` crop.
     cover_x: float = 0.5
+    # Keyframes (time, left edge) of a ``cover`` crop that follows the shot's people (``people_path``).
+    cover_path: List[Tuple[float, float]] = field(default_factory=list)
     # Per stacked panel, the face track of every person in it (``tracks`` holds one box around them all).
     members: List[List[Dict[float, Box]]] = field(default_factory=list)
     # A single crop ``_settle_pair`` cut out of a two-shot: its panels were checked and must not come back.
@@ -610,6 +616,11 @@ def _classify(
             segment.kind, segment.reason = "fit", found
             return segment
         segment.kind, segment.reason, segment.cover_x = "cover", reason, x
+        path = people_path(samples, segment.start, segment.end, width, crop_w)
+        if isinstance(path, list):
+            segment.cover_path = path
+        elif path is not None:
+            segment.cover_x = (path + crop_w / 2) / max(width, 1)
         return segment
 
     if not people:
@@ -665,13 +676,13 @@ def _classify(
         else:
             # Over the shoulder: the near person is a huge, edge-cut blur facing
             # away; the subject is the face looking into the lens.
-            def foreground(c: Dict[str, Any]) -> bool:
-                x, _, w, h = c["box"]
-                return h > height * 0.5 or x < width * 0.04 or x + w > width * 0.96
-
-            facing = [c for c in people if not foreground(c)] or people
+            facing = [c for c in people if not _near_shoulder(c["box"], width, height)] or people
             people = [max(facing, key=lambda c: c["box"][3])]
     subject = people[0]
+    if _in_the_background(subject, samples, width, height):
+        # A portrait on the wall behind a table, or somebody far behind the people the shot is about, whom the
+        # moving camera carries across the frame too fast for one steady place each: go where they are.
+        return cover("people_in_front")
     if subject["box"][3] < height * SINGLE_MIN_FACE_H_FRAC:
         # A distant figure, a game character or a false detection in b-roll:
         # a tight crop would invent a subject. Live footage gets a full-height
@@ -680,6 +691,23 @@ def _classify(
     segment.kind, segment.reason = "single", "one_person"
     segment.people, segment.tracks = [subject["box"]], [subject["track"]]
     return segment
+
+
+def _near_shoulder(box: Box, width: int, height: int) -> bool:
+    """A huge or edge-cut blur in front of the camera, facing away from it."""
+    x, _, w, h = box
+    return h > height * 0.5 or x < width * 0.04 or x + w > width * 0.96
+
+
+def _in_the_background(subject: Dict[str, Any], samples: Sequence[FaceFrame], width: int, height: int) -> bool:
+    """Whether a lone subject is mostly seen beside a clearly larger face that is whole in the frame."""
+    outranked = sum(
+        1 for t, faces in samples
+        if t in subject["track"] and any(
+            box[3] >= BACKGROUND_SIZE_RATIO * subject["track"][t][3] and not _near_shoulder(box, width, height)
+            for box in faces)
+    )
+    return outranked >= BACKGROUND_RATE * len(subject["track"])
 
 
 def _panel_window(
@@ -1418,10 +1446,16 @@ def _single_chain(segment: Segment, width: int, height: int, windows=None) -> Tu
 
 
 def _cover_chain(segment: Segment, width: int, height: int, windows=None) -> str:
-    """Still full-height 9:16 crop centred on ``segment.cover_x``."""
-    from .reframing import compute_vertical_crop_dims
+    """Full-height 9:16 crop: still, centred on ``segment.cover_x``, or along ``segment.cover_path``."""
+    from .reframing import build_smooth_pan_expression, compute_vertical_crop_dims
 
     crop_w, crop_h = compute_vertical_crop_dims(width, height)
+    if segment.cover_path:
+        x = build_smooth_pan_expression(segment.cover_path)
+        if windows is not None:
+            windows.append([x, 0, crop_w, crop_h])
+        crop = precision_crop(width, height, crop_w, crop_h, x)
+        return f"{crop},scale={OUT_W}:{OUT_H}:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1"
     x = clamp_even(int(segment.cover_x * width - crop_w / 2), 0, max(0, width - crop_w))
     y = clamp_even(int((height - crop_h) / 2), 0, max(0, height - crop_h))
     if windows is not None:

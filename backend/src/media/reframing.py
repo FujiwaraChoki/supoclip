@@ -7,6 +7,7 @@ from typing import Optional
 from typing import Sequence
 from pathlib import Path
 from typing import Tuple
+from typing import Union
 import cv2
 import numpy as np
 import re
@@ -41,6 +42,7 @@ from .common import (
 )
 from .framing_report import foreground, scene_foregrounds
 from .motion_crop import pan_curve, precision_crop, simplify_path
+from .people_path import follow_people
 from .face_detection import open_haar_cascade, open_yunet_detector
 from .scene_context import (
     ContextAnalyzer,
@@ -1505,7 +1507,7 @@ FIT_CHAIN = (
 )
 
 
-FitWindow = Tuple[float, float, Optional[int], int]
+FitWindow = Tuple[float, float, Optional[int], Union[int, str]]
 
 
 def plan_fit_windows(
@@ -1751,6 +1753,7 @@ def keep_crops_inside_picture(
         else:
             centre = (left + right) / 2
         inside = {"x": centre, "fill_x": centre, "inner_picture": [round(left, 4), round(right, 4)]}
+        shot = {key: value for key, value in shot.items() if key != "path"}
         if shot["kind"] == "face":
             if right - left > share * INNER_TRACKING_ROOM:
                 kept.append(shot)          # a picture wide enough to follow somebody in
@@ -1776,17 +1779,20 @@ def crop_windows(plan: List[Dict[str, Any]], share: float) -> List[Tuple[float, 
         if shot["kind"] not in ("cover", "face") or not 0 < share < 1:
             continue
         centre = min(max(float(shot.get("x", shot.get("fill_x", 0.5))), share / 2), 1 - share / 2)
-        half = share / 2 - (FACE_CROP_DRIFT if shot["kind"] == "face" else 0.0)
+        half = share / 2 - (FACE_CROP_DRIFT if shot["kind"] == "face" or shot.get("path") else 0.0)
         windows.append((float(shot["start"]), float(shot["end"]), centre - half, centre + half))
     return windows
 
 
 def cover_windows(plan: List[Dict[str, Any]], width: int, crop_w: int) -> List[FitWindow]:
-    """Full-height 9:16 crops (start, end, crop_w, x) for the plan's ``cover`` shots, centred on their ``x``."""
+    """Full-height 9:16 crops (start, end, crop_w, x) for the plan's ``cover`` shots, centred on their ``x``.
+
+    ``x`` is an expression of time where the crop follows the shot's people (``people_path``)."""
     if crop_w >= width:
         return []
     return [
         (shot["start"], shot["end"], crop_w,
+         build_smooth_pan_expression(shot["path"]) if shot.get("path") else
          clamp_even(int(float(shot["x"]) * width - crop_w / 2), 0, width - crop_w))
         for shot in plan if shot["kind"] == "cover"
     ]
@@ -1795,8 +1801,12 @@ def cover_windows(plan: List[Dict[str, Any]], width: int, crop_w: int) -> List[F
 def build_fit_layers(
     fit_intervals: List[Tuple[float, float]],
     windows: Optional[List[FitWindow]] = None,
+    source: Optional[Tuple[int, int]] = None,
 ) -> List[Tuple[str, List[Tuple[float, float]]]]:
-    """Fitted foreground layers as (filter chain, intervals), one per crop size."""
+    """Fitted foreground layers as (filter chain, intervals), one per crop size.
+
+    ``source`` is the picture's width and height, needed where a window moves (``cover_windows``).
+    """
     if not windows:
         return [(FIT_CHAIN, fit_intervals)]
     layers = []
@@ -1810,6 +1820,14 @@ def build_fit_layers(
         for _, end, _, x in reversed(mine[:-1]):
             x_expr = f"if(lt(t\\,{end:.3f})\\,{x}\\,{x_expr})"
         sharpen = f"{UPSCALE_SHARPEN_FILTER}," if crop_w < 1080 else ""
+        if source and any(isinstance(x, str) for _, _, _, x in mine):
+            width, height = source
+            layers.append((
+                f"{precision_crop(width, height, crop_w, height, x_expr)},"
+                f"scale=1080:1920:flags=lanczos,{sharpen}setsar=1",
+                intervals,
+            ))
+            continue
         layers.append((
             f"crop={crop_w}:ih:x='{x_expr}':y=0,scale=1080:-2:flags=lanczos,{sharpen}setsar=1",
             intervals,
@@ -1854,7 +1872,8 @@ def _fit_frame_chain(blur_sigma: int, tag: str = "") -> str:
 
 
 def build_full_frame_filter(
-    blur_sigma: int = 14, fit_windows: Optional[List[FitWindow]] = None
+    blur_sigma: int = 14, fit_windows: Optional[List[FitWindow]] = None,
+    source: Optional[Tuple[int, int]] = None,
 ) -> str:
     """Preserve the complete source on a vertical canvas, without a crop branch.
 
@@ -1871,7 +1890,7 @@ def build_full_frame_filter(
         (start, max(end, 1e6) if i == last else end, crop_w, x)
         for i, (start, end, crop_w, x) in enumerate(fit_windows)
     ]
-    layers = build_fit_layers([(0.0, fit_windows[last][1])], fit_windows)
+    layers = build_fit_layers([(0.0, fit_windows[last][1])], fit_windows, source)
     sources = "".join(f"[ft{i}]" for i in range(len(layers)))
     return (
         f"[0:v]split={1 + len(layers)}[bgsrc]{sources};"
@@ -1886,6 +1905,7 @@ def build_vertical_compositor_filter(
     fit_intervals: List[Tuple[float, float]],
     blur_sigma: int = 14,
     fit_windows: Optional[List[FitWindow]] = None,
+    source: Optional[Tuple[int, int]] = None,
 ) -> str:
     """filter_complex switching between a tracked face crop and a blurred-
     background full-frame fit over time. Produces a labelled [vout] stream.
@@ -1914,7 +1934,7 @@ def build_vertical_compositor_filter(
             f"[bg][face]overlay=0:0:enable='{face_en}'[t1];"
             f"[t1][fit]overlay=(W-w)/2:(H-h)/2:enable='{fit_en}'[vout]"
         )
-    layers = build_fit_layers(fit_intervals, fit_windows)
+    layers = build_fit_layers(fit_intervals, fit_windows, source)
     sources = "".join(f"[ft{i}]" for i in range(len(layers)))
     return (
         f"[0:v]split={2 + len(layers)}[bgsrc][crsrc]{sources};"
@@ -2248,6 +2268,11 @@ def _describe_vertical_layout(
         build_context_layout_plan(context, scene_cuts, duration, crop_w / width, reader)
         if context else build_layout_plan(track, scene_cuts, duration)
     )
+    if crop_w < width and face_samples:
+        try:
+            plan = follow_people(plan, face_samples, scene_cuts, width, crop_w)
+        except Exception as exc:  # noqa: BLE001 - the plan stands as it is
+            logger.warning("Following the people of wide shots failed (%s); keeping still crops", exc)
     if context and crop_w < width and any(shot["kind"] in ("cover", "face") for shot in plan):
         try:
             small_frames = (
@@ -2258,7 +2283,7 @@ def _describe_vertical_layout(
             plan = keep_crops_inside_picture(plan, small_frames, crop_w / width)
         except Exception as exc:  # noqa: BLE001 - the plan stands as it is
             logger.debug("Inner picture not looked for (%s)", exc)
-    logger.info("Vertical scene layout: %s", plan)
+    logger.info("Vertical scene layout: %s", [{k: v for k, v in shot.items() if k != "path"} for shot in plan])
     try:
         fit_windows = plan_fit_windows(plan, context, width, height) if context else []
     except Exception as exc:
@@ -2419,7 +2444,8 @@ def _describe_vertical_layout(
             if fit_windows and len(cover_widths) == 1:
                 cw_val = next(iter(cover_widths))
                 ordered = sorted(fit_windows, key=lambda item: item[0])
-                if len(ordered) == 1 and not scene_cuts and not plan[0].get("inner_picture"):
+                if (len(ordered) == 1 and not scene_cuts and not plan[0].get("inner_picture")
+                        and not plan[0].get("path")):
                     pan = _action_pan(context, width, cw_val)
                     if pan:
                         crop = precision_crop(width, height, cw_val, crop_h, pan)
@@ -2432,15 +2458,18 @@ def _describe_vertical_layout(
                 for _, w_end, _, wx in reversed(ordered[:-1]):
                     x_expr = f"if(lt(t\\,{w_end:.3f})\\,{wx}\\,{x_expr})"
                 sharpen_tail = f",{UPSCALE_SHARPEN_FILTER}" if cw_val < 1080 else ""
+                if any(shot.get("path") for shot in plan):
+                    crop = precision_crop(width, height, cw_val, crop_h, x_expr)
+                    return with_shots(described("crop", f"[0:v]{crop},{VERTICAL_SCALE_CHAIN}[vout]", "complex", None))
                 direct_chain = (
                     f"[0:v]crop={cw_val}:ih:x='{x_expr}':y=0,"
                     f"scale=1080:-2:flags=lanczos,crop=1080:1920{sharpen_tail},setsar=1[vout]"
                 )
                 return with_shots(described("crop", direct_chain, "complex", None))
-            return with_shots(described("crop", build_full_frame_filter(fit_windows=fit_windows), "complex", None))
+            return with_shots(described("crop", build_full_frame_filter(fit_windows=fit_windows, source=(width, height)), "complex", None))
         if covers:
             return with_shots(described(
-                "compositor", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
+                "compositor", build_full_frame_filter(fit_windows=fit_windows, source=(width, height)), "complex", 0.80))
         return with_shots(described("fit", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
 
     # choose_talking_head_layout already refuses cut-heavy clips (more than
@@ -2553,7 +2582,7 @@ def _describe_vertical_layout(
     return with_shots(described(
         "compositor",
         build_vertical_compositor_filter(
-            crop_chain, face_intervals, fit_intervals, fit_windows=fit_windows
+            crop_chain, face_intervals, fit_intervals, fit_windows=fit_windows, source=(width, height)
         ),
         "complex",
         bleed_caption(face_samples),
