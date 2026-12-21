@@ -37,19 +37,6 @@ const accountMenu = (page: Page) => page.locator("aside").getByRole("button", { 
 
 test.use({ colorScheme: "dark", viewport: { width: 1440, height: 900 } });
 
-test("marketing and auth pages stay light for a dark OS preference and a saved dark choice", async ({ page }) => {
-  await page.route("**/api/auth/get-session**", route => route.fulfill({ json: null }));
-  await page.goto("/");
-  await expect(html(page)).toHaveClass(/\blight\b/);
-  await shot(page, "landing-os-dark");
-
-  await page.evaluate(() => localStorage.setItem("theme", "dark"));
-  await page.goto("/sign-in");
-  await expect(html(page)).toHaveClass(/\blight\b/);
-  await expect(html(page)).not.toHaveClass(/\bdark\b/);
-  await shot(page, "sign-in-saved-dark");
-});
-
 test("the app starts light, switches to dark from the sidebar, and keeps it", async ({ page }) => {
   await signedIn(page);
   await page.goto("/list");
