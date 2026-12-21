@@ -230,6 +230,7 @@ test("cancellation works with only a keyboard on a phone", async ({ page }, test
   const dialog = page.getByRole("dialog");
   // Annual Creator has no relevant offer, so the flow is two steps.
   await expect(dialog.getByText("Step 1 of 2")).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toBeFocused();
   await page.keyboard.type("Taking a break for a few months.");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(dialog.getByText("Step 2 of 2")).toBeVisible();
@@ -245,10 +246,13 @@ test("cancellation works with only a keyboard on a phone", async ({ page }, test
   await cancel.focus();
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("textbox")).toHaveValue("Taking a break for a few months.");
+  await expect(dialog.getByRole("textbox")).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "Continue", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
+  // The dialog moves focus on the next animation frame after each step change.
+  await expect(dialog.getByRole("heading", { name: "Confirm cancellation" })).toBeFocused();
   const confirm = dialog.getByRole("button", { name: "Cancel subscription" });
   await confirm.focus();
   await page.keyboard.press("Enter");
