@@ -15,6 +15,7 @@ import type { PreparedScene } from "../scene.ts";
 import type { CaptionLook } from "../types.ts";
 import { rectOp, scaleAbout, textOp } from "../layout.ts";
 import { cssColor } from "./base.ts";
+import { needsSpace } from "../spacing.ts";
 
 export type ActiveLook = Exclude<CaptionLook, "template">;
 
@@ -77,12 +78,13 @@ export function visibleLayout(chunk: CaptionChunk, t: number): LaidWord[] {
   for (const w of shown) byLine.set(w.line, [...(byLine.get(w.line) ?? []), w]);
   const out: LaidWord[] = [];
   for (const line of byLine.values()) {
-    const total = line.reduce((sum, w) => sum + w.w, 0) + space * (line.length - 1);
+    const gapAfter = (i: number) => (i + 1 < line.length && needsSpace(line[i].text, line[i + 1].text) ? space : 0);
+    const total = line.reduce((sum, w, i) => sum + w.w + gapAfter(i), 0);
     let x = chunk.centerX - total / 2;
-    for (const w of line) {
+    line.forEach((w, i) => {
       out.push({ ...w, x });
-      x += w.w + space;
-    }
+      x += w.w + gapAfter(i);
+    });
   }
   return out;
 }

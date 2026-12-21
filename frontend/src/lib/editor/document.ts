@@ -1,4 +1,5 @@
 import { censoredWords } from "@/lib/fx/core/censor";
+import { joinWords, splitWords } from "@/lib/fx/core/spacing";
 import { mappedBeats, mappedCues } from "@/lib/fx/core/mapping";
 import {
   DEFAULT_EDIT_STYLE,
@@ -669,7 +670,7 @@ export function replaceWords(
   text: string,
   duration: number,
 ): CaptionWord[] {
-  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  const tokens = splitWords(text, words.map((word) => word.text));
   // LCS anchors preserve unchanged words, including those after an insertion/deletion.
   const rows = words.length + 1,
     cols = tokens.length + 1;
@@ -730,7 +731,7 @@ export function replaceCaptionGroup(doc: EditDocument, ids: string[], text: stri
   const displayed = ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
   if (!displayed.length) return doc;
   const normalizedInput = text.trim().replace(/\s+/g, " ");
-  const normalizedDisplayed = displayed.map(w => w.text).join(" ").trim().replace(/\s+/g, " ");
+  const normalizedDisplayed = joinWords(displayed.map(w => w.text)).trim().replace(/\s+/g, " ");
   if (normalizedInput === normalizedDisplayed) return doc;
 
   const selected = new Set(ids);
