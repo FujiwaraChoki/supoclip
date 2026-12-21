@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-21
 
+- **Fixed:** Captions and titles with dynamic edits now show Tamil, Malayalam, Gujarati, Bengali, Telugu, Hebrew and other scripts that appeared as empty boxes. Hindi words stay whole in animated captions, and Arabic and Hebrew lines start on the right, also in Clip Studio's preview. ([#745](https://github.com/FujiwaraChoki/supoclip/pull/745))
 - **Improved:** Clips that switch between speakers or full-frame content skip hidden layers during rendering and cut cleanly between shots. ([#740](https://github.com/FujiwaraChoki/supoclip/pull/740))
 
 ## 2026-12-20
