@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-21
 
+- **New:** Stacked interviews can place each speaker’s captions in their own panel, including when they talk over each other. ([#739](https://github.com/FujiwaraChoki/supoclip/pull/739))
 - **Improved:** Vertical clips keep closing titles readable and frame presenters and roundtable speakers more reliably. ([#738](https://github.com/FujiwaraChoki/supoclip/pull/738))
 
 ## 2026-12-20
