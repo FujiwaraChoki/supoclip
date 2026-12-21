@@ -2,7 +2,12 @@
 
 import numpy as np
 
-from src.media.reframing import LOOK_CUT_MIN_SHIFT, _scene_cuts_from_diffs, _scene_cuts_from_look
+from src.media.reframing import (
+    LOOK_CUT_MIN_SHIFT,
+    _scene_cuts_from_diffs,
+    _scene_cuts_from_look,
+    _scene_cuts_from_shape,
+)
 
 RATE = 3.0
 
@@ -122,3 +127,43 @@ def test_a_cut_from_a_dark_street_to_busy_bright_footage_reaches_the_layout(tmp_
     assert writer.wait() == 0
     cuts = analyze_vertical_clip(clip_path, analyze_context=False)[1]
     assert any(5.9 <= cut <= 6.4 for cut in cuts), cuts
+
+
+def scene(light_from, light_to, base, contrast):
+    """A picture lit between two columns, for the arrangement of light and dark."""
+    frame = np.full((18, 32, 3), base, dtype=np.int16)
+    frame[4:14, light_from:light_to] += contrast
+    return frame
+
+
+def shaky(frame, count, noise, seed=5):
+    rng = np.random.default_rng(seed)
+    return [np.clip(frame + rng.integers(-noise, noise + 1, frame.shape), 0, 255).astype(np.int16) for _ in range(count)]
+
+
+def test_a_cut_between_two_dark_scenes_is_found_by_its_shapes():
+    # Two night shots: hardly any change in brightness, and other parts of the picture are lit.
+    frames = shaky(scene(3, 12, 12, 22), 12, 3) + shaky(scene(20, 29, 12, 22), 12, 3)
+    times = [i / RATE for i in range(len(frames))]
+    assert _scene_cuts_from_diffs(diffs_of(times, frames)) == [] and _scene_cuts_from_look(times, frames) == []
+    assert _scene_cuts_from_shape(times, frames) == [times[12]]
+
+
+def test_shapes_of_one_moving_shot_are_no_cut():
+    pan = [scene(2 + i // 2, 12 + i // 2, 30, 90) for i in range(30)]
+    times = [i / RATE for i in range(30)]
+    assert _scene_cuts_from_shape(times, pan) == []
+    # Fast handheld footage has no steady arrangement at all: no single step stands out.
+    rng = np.random.default_rng(1)
+    wild = [np.repeat(rng.integers(0, 200, (18, 32, 1)), 3, axis=2).astype(np.int16) for _ in range(30)]
+    assert _scene_cuts_from_shape(times, wild) == []
+
+
+def test_brightness_alone_and_black_frames_are_no_change_of_shape():
+    lamp = shaky(scene(3, 12, 12, 22), 12, 2) + shaky(scene(3, 12, 60, 80), 12, 2)
+    black = [np.zeros((18, 32, 3), dtype=np.int16)] * 6
+    times = [i / RATE for i in range(24)]
+    assert _scene_cuts_from_shape(times, lamp) == []
+    assert _scene_cuts_from_shape(times[:18], shaky(scene(3, 12, 12, 22), 6, 2) + black + shaky(
+        scene(3, 12, 12, 22), 6, 2)) == []
+    assert _scene_cuts_from_shape(times[:3], lamp[:3]) == []

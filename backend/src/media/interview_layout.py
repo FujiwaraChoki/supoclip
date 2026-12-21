@@ -180,6 +180,8 @@ EDGE_CUT_FRAC = 0.015
 CLUSTER_MIN_SAMPLES = 2
 # The two people of a pair are on screen together in this share of the shot.
 PAIR_MIN_TOGETHER = 0.3
+# Two faces this many times the height of every other one are a two-shot with small faces around it.
+PROMINENT_SIZE_RATIO = 1.25
 # Cover: mean 8-bit change between analysis samples that marks live footage
 # even where the motion measurement gave up (a whip pan, a fast handheld move).
 # A face cluster this steady in a shot without a close subject is its subject.
@@ -238,6 +240,12 @@ class Segment:
 def _median_box(boxes: Sequence[Box]) -> Box:
     arr = np.asarray(boxes, dtype=float)
     return tuple(float(v) for v in np.median(arr, axis=0))  # type: ignore[return-value]
+
+
+def _two_sizes(person: Dict[str, Any]) -> bool:
+    """Whether a quarter of a "face"'s samples are under half its usual height: a camera inset and what is around it."""
+    heights = [box[3] for box in person["track"].values()]
+    return bool(np.percentile(heights, 25) < 0.5 * np.median(heights))
 
 
 def _centre(box: Box) -> Tuple[float, float]:
@@ -625,6 +633,16 @@ def _classify(
                 break
             people = [c for c in people if c is not weakest]
             panels = _group_panels(people, width, height)
+        if panels is None:
+            # Two people and the small faces around them (portraits on the wall, onlookers, a camera inset)
+            # are a two-shot, not a crowd.
+            tallest = max(c["box"][3] for c in people)
+            prominent = [c for c in people if c["box"][3] * PROMINENT_SIZE_RATIO >= tallest]
+            if len(prominent) == 2 and all(
+                c["box"][3] * PROMINENT_SIZE_RATIO <= min(p["box"][3] for p in prominent)
+                for c in people if not any(c is p for p in prominent)
+            ):
+                people = prominent
     if len(people) >= 3:
         if panels is None:
             # A crowd, a call grid, people at different heights: no two panels hold them. The frame fills
@@ -650,7 +668,7 @@ def _classify(
             segment.people, segment.tracks = [_union([lb, rb])], [_union_track([left, right])]
             return segment
         elif (small >= large * PAIR_MIN_SIZE_RATIO and dy <= height * PAIR_MAX_DY_FRAC
-              and not any(_edge_cut(c["box"], width) for c in people)):
+              and not any(_edge_cut(c["box"], width) or _two_sizes(c) for c in people)):
             turned = turned_away(facing(segment.start, segment.end, [lb, rb]) if facing else None)
             if turned is None:
                 segment.kind, segment.reason = "pair", "two_people"
