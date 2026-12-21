@@ -1,0 +1,42 @@
+name: Desktop installers
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.28.0
+      - run: pnpm install --frozen-lockfile
+        working-directory: desktop
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - run: pnpm test
+        working-directory: desktop
+      - run: pnpm run dist
+        working-directory: desktop
+      - name: Verify first launch and the local setup switch
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: xvfb-run -a node startup.smoke.cjs dist/linux-unpacked/supoclip-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SupoClip-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/*.AppImage

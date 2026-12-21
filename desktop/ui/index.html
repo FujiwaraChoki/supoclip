@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SupoClip · Local setup</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="titlebar" id="titlebar">
+    <div class="titlebar-side">
+      <span class="traffic-space" aria-hidden="true"></span>
+    </div>
+    <div class="titlebar-center">
+      <img class="mark" src="assets/logo.svg" alt="" width="22" height="22" draggable="false">
+      <span class="brand">SupoClip</span>
+      <span class="title-sep" aria-hidden="true"></span>
+      <span class="title">Local setup</span>
+    </div>
+    <div class="titlebar-side titlebar-right">
+      <button class="chip" type="button" data-action="hosted" title="Open your hosted SupoClip account instead">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.5 9.6 4.5 4.5 0 0 0 7 18.5z"/></svg>
+        <span>Use hosted</span>
+      </button>
+      <span class="controls-space" aria-hidden="true"></span>
+    </div>
+  </header>
+
+  <main class="main" id="main" tabindex="-1">
+    <div class="banner" id="banner" role="alert" hidden>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+      <span class="banner-text" id="banner-text"></span>
+      <button class="btn btn-secondary btn-sm" type="button" data-action="hosted">Try again</button>
+      <button class="icon-btn" id="banner-close" type="button" aria-label="Dismiss">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <!-- Loading -->
+    <section class="view" data-view="loading">
+      <div class="column column-center">
+        <span class="spinner" aria-hidden="true"></span>
+        <p class="muted" role="status">Loading setup…</p>
+      </div>
+    </section>
+
+    <!-- Saved setup -->
+    <section class="view" id="view-saved" data-view="saved" hidden>
+      <div class="column">
+        <header class="head">
+          <h1 tabindex="-1">Local workspace</h1>
+          <p class="lead">SupoClip runs on this computer in Docker and opens at <span class="mono">localhost:13107</span>. Your local account and projects are separate from hosted SupoClip.</p>
+        </header>
+
+        <dl class="panel facts">
+          <div class="fact">
+            <span class="fact-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg></span>
+            <div class="fact-body">
+              <dt>API keys</dt>
+              <dd id="saved-keys">Saved and encrypted with your system keychain.</dd>
+            </div>
+            <button class="btn btn-ghost btn-sm" type="button" data-goto="keys">Replace</button>
+          </div>
+          <div class="fact">
+            <span class="fact-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="6" rx="2"/><rect x="3.5" y="13" width="17" height="6" rx="2"/><path d="M7.5 8h.01M7.5 16h.01"/></svg></span>
+            <div class="fact-body">
+              <dt>Background services</dt>
+              <dd>Database, queue, API, video workers and web app. Once started they keep running, and come back with Docker, until you stop them.</dd>
+            </div>
+            <button class="btn btn-ghost btn-sm" type="button" data-action="stop">Stop</button>
+          </div>
+          <div class="fact">
+            <span class="fact-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></svg></span>
+            <div class="fact-body">
+              <dt>Storage</dt>
+              <dd>Uploads, clips and the database live in Docker volumes on this computer. Stopping the services keeps them.</dd>
+            </div>
+          </div>
+        </dl>
+
+        <div class="actions">
+          <button class="btn btn-ghost" type="button" data-goto="system">Check this computer</button>
+          <span class="spacer"></span>
+          <button class="btn btn-primary" type="button" data-action="start-saved">
+            Open local workspace
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+        <p class="fine right">Starts the services first if they are stopped.</p>
+      </div>
+    </section>
+
+    <!-- System check -->
+    <section class="view" id="view-system" data-view="system" hidden>
+      <div class="column column-wide">
+        <header class="head">
+          <ol class="stepper" aria-label="Setup steps"></ol>
+          <h1 tabindex="-1">Check this computer</h1>
+          <p class="lead">The local workspace runs in Docker. SupoClip checks what it needs.</p>
+        </header>
+
+        <ul class="panel checks" id="checks" aria-label="System checks">
+          <li class="check" data-check="docker">
+            <span class="status" data-state="pending"></span>
+            <div class="check-body">
+              <p class="check-title">Docker with Compose 2.17+</p>
+              <p class="check-detail">Docker Desktop on macOS and Windows, or Docker Engine on Linux.</p>
+              <div class="recovery" hidden></div>
+            </div>
+          </li>
+          <li class="check" data-check="keychain">
+            <span class="status" data-state="pending"></span>
+            <div class="check-body">
+              <p class="check-title">System keychain</p>
+              <p class="check-detail">Encrypts your API keys on this computer.</p>
+              <div class="recovery" hidden></div>
+            </div>
+          </li>
+          <li class="check" data-check="ports">
+            <span class="status" data-state="pending"></span>
+            <div class="check-body">
+              <p class="check-title">Local ports 13107 and 18000</p>
+              <p class="check-detail">The web app and API listen only on this computer.</p>
+              <div class="recovery" hidden></div>
+            </div>
+          </li>
+          <li class="check" data-check="disk">
+            <span class="status" data-state="pending"></span>
+            <div class="check-body">
+              <p class="check-title">Disk space</p>
+              <p class="check-detail">Images, uploads and clips grow over time.</p>
+              <div class="recovery" hidden></div>
+            </div>
+          </li>
+        </ul>
+
+        <p class="also">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>Also needed: internet access for the build, YouTube downloads, transcripts and AI. The first start builds everything and can take several minutes.</span>
+        </p>
+
+        <p class="sr-only" id="check-summary" role="status" aria-live="polite"></p>
+
+        <div class="actions">
+          <button class="btn btn-ghost" type="button" id="system-back" data-back hidden>Back</button>
+          <span class="spacer"></span>
+          <button class="btn btn-secondary" type="button" id="check-btn" data-action="check">Check again</button>
+          <button class="btn btn-primary" type="button" id="system-next" data-goto="keys" disabled>
+            Continue
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Keys -->
+    <section class="view" id="view-keys" data-view="keys" hidden>
+      <div class="column">
+        <header class="head">
+          <ol class="stepper" aria-label="Setup steps"></ol>
+          <h1 tabindex="-1" id="keys-title">Add your API keys</h1>
+          <p class="lead">AssemblyAI turns each video's speech into a transcript. Your AI provider reads it and picks the clips.</p>
+        </header>
+
+        <form class="panel form" id="keys-form" novalidate autocomplete="off">
+          <div class="field">
+            <div class="label-row">
+              <label for="assembly-key">AssemblyAI API key</label>
+              <a href="https://www.assemblyai.com/dashboard/signup" target="_blank" rel="noopener noreferrer">Get a key</a>
+            </div>
+            <div class="input-wrap">
+              <input class="input" id="assembly-key" name="assemblyKey" type="password" spellcheck="false" autocapitalize="off" placeholder="Paste your AssemblyAI key" aria-describedby="assembly-error" required>
+              <button class="reveal" type="button" data-reveal="assembly-key" aria-label="Show AssemblyAI key" aria-pressed="false">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>
+              </button>
+            </div>
+            <p class="field-error" id="assembly-error" hidden>Paste your AssemblyAI key.</p>
+          </div>
+
+          <fieldset class="field" aria-describedby="provider-note">
+            <legend>AI provider</legend>
+            <div class="segmented">
+              <label><input type="radio" name="provider" value="openai" checked><span>OpenAI</span></label>
+              <label><input type="radio" name="provider" value="google"><span>Gemini</span></label>
+              <label><input type="radio" name="provider" value="anthropic"><span>Anthropic</span></label>
+              <label><input type="radio" name="provider" value="openrouter"><span>OpenRouter</span></label>
+            </div>
+            <p class="hint" id="provider-note"></p>
+          </fieldset>
+
+          <div class="field">
+            <div class="label-row">
+              <label for="provider-key" id="provider-label">OpenAI API key</label>
+              <a id="provider-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Get a key</a>
+            </div>
+            <div class="input-wrap">
+              <input class="input" id="provider-key" name="apiKey" type="password" spellcheck="false" autocapitalize="off" placeholder="Paste your OpenAI key" aria-describedby="provider-error" required>
+              <button class="reveal" type="button" data-reveal="provider-key" aria-label="Show provider key" aria-pressed="false">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>
+              </button>
+            </div>
+            <p class="field-error" id="provider-error" hidden>Paste your provider key.</p>
+          </div>
+
+          <ul class="notes">
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v17M16 7H10a2.5 2.5 0 0 0 0 5h4a2.5 2.5 0 0 1 0 5H7.5"/></svg>
+              <span id="charges-note">AssemblyAI and OpenAI bill your own accounts for what you use. Audio goes to AssemblyAI, transcripts to OpenAI.</span>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>
+              <span>Encrypted with your system keychain and passed only to the local containers. Anyone with Docker admin access on this computer can read them.</span>
+            </li>
+            <li id="replace-note" hidden>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 11.5a7.5 7.5 0 1 0-2.2 5.3M19.5 4.5v7h-7"/></svg>
+              <span>Saving restarts the services with the new keys. Let running jobs finish first. Your projects and clips stay.</span>
+            </li>
+          </ul>
+
+          <div class="actions">
+            <button class="btn btn-ghost" type="button" data-back>Back</button>
+            <span class="spacer"></span>
+            <button class="btn btn-primary" type="submit">Save and start</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- Start: progress and failure -->
+    <section class="view" id="view-run" data-view="run" hidden>
+      <div class="column">
+        <header class="head">
+          <ol class="stepper" aria-label="Setup steps"></ol>
+          <h1 tabindex="-1" id="run-title">Starting SupoClip</h1>
+          <p class="lead" id="run-lead">Keep this window open. SupoClip opens on its own when everything is healthy.</p>
+        </header>
+
+        <ol class="panel phases" id="phases" aria-label="Start progress">
+          <li class="phase" data-phase="check">
+            <span class="status" data-state="pending"></span>
+            <div class="phase-body">
+              <p class="phase-title">Check Docker</p>
+              <p class="phase-detail">Local engine, Linux containers and Compose.</p>
+            </div>
+          </li>
+          <li class="phase" data-phase="build">
+            <span class="status" data-state="pending"></span>
+            <div class="phase-body">
+              <p class="phase-title">Build images</p>
+              <p class="phase-detail">First start only. Downloads and builds SupoClip, which can take several minutes.</p>
+            </div>
+          </li>
+          <li class="phase" data-phase="start">
+            <span class="status" data-state="pending"></span>
+            <div class="phase-body">
+              <p class="phase-title">Start services</p>
+              <p class="phase-detail">Database, queue, API, video workers and web app, then health checks.</p>
+            </div>
+          </li>
+          <li class="phase" data-phase="open">
+            <span class="status" data-state="pending"></span>
+            <div class="phase-body">
+              <p class="phase-title">Open SupoClip</p>
+              <p class="phase-detail">Sign up for a local account the first time.</p>
+            </div>
+          </li>
+        </ol>
+
+        <div class="failure" id="run-failure" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.9V16h5v-.2c0-.8.4-1.5 1-1.9A6 6 0 0 0 12 3z"/></svg>
+          <div class="recovery" id="run-recovery" hidden></div>
+        </div>
+
+        <div class="actions" id="run-busy">
+          <p class="fine" id="run-elapsed" aria-hidden="true"></p>
+          <span class="spacer"></span>
+          <p class="sr-only" id="run-status" role="status" aria-live="polite"></p>
+        </div>
+        <div class="actions" id="run-actions" hidden>
+          <button class="btn btn-ghost" type="button" data-goto="system">Check this computer</button>
+          <button class="btn btn-ghost" type="button" data-goto="keys">Replace keys</button>
+          <span class="spacer"></span>
+          <button class="btn btn-secondary" type="button" id="run-stop" data-action="stop" hidden>Stop services</button>
+          <button class="btn btn-primary" type="button" data-action="retry">Try again</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Error outside the desktop app -->
+    <section class="view" data-view="error" hidden>
+      <div class="column column-center">
+        <h1 tabindex="-1" id="error-title">Something went wrong</h1>
+        <p class="lead" id="error-text"></p>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

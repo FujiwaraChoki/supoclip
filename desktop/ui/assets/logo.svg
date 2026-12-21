@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" fill="none" role="img" aria-label="SupoClip">
+  <g stroke="#a4a6a5" stroke-width="82">
+    <circle cx="222" cy="303" r="124"/>
+    <path d="M222 429H500"/>
+    <path d="M750 429H902" stroke-linecap="round"/>
+  </g>
+  <g stroke="#1f2123" stroke-width="82">
+    <path d="M778 165L298 645" stroke-linecap="round"/>
+    <circle cx="388" cy="735" r="125"/>
+  </g>
+</svg>
