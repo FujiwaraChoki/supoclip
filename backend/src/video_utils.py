@@ -1010,7 +1010,6 @@ def _resolve_source_captions(
     if action == "suppress" and keep_ours:
         action = "avoid"
     if action == "mask":
-        painted_row = painted_caption_row(found, kind)
         # A streamer's or a reactor's camera sits in this same frame: the paint goes around it, never over the face.
         cameras = [tuple(box) for box in plan_report.get("camera_boxes") or ()] if kind is not None else []
         if inline_mask_out is not None:
@@ -1024,8 +1023,7 @@ def _resolve_source_captions(
             if mask_graph is not None:
                 inline_mask_out["graph"] = mask_graph
                 logger.info("Source captions painted out inline during final render; one caption layer remains")
-                if painted_row is not None:
-                    plan_report["painted_caption_y"] = painted_row
+                plan_report["painted_caption_y"] = painted_caption_row(found, kind)
                 return None, "mask"
             action = "avoid"
         else:
@@ -1033,8 +1031,7 @@ def _resolve_source_captions(
             if mask_caption_band(mask_target, found, cropped or [],
                                  **({"exclude_boxes": cameras} if cameras else {})):
                 logger.info("Source captions painted out of the cropped shots; one caption layer remains")
-                if painted_row is not None:
-                    plan_report["painted_caption_y"] = painted_row
+                plan_report["painted_caption_y"] = painted_caption_row(found, kind)
                 return None, "mask"
             action = "avoid"
     if action == "suppress":
