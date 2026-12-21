@@ -155,6 +155,19 @@ class TextTransform(Model):
     scale: float = Field(default=1, ge=0.25, le=4)
 
 
+class TitleAnchor(Model):
+    """The automatic place, size and early end a hand-moved title's offset was made from (``contracts.FxHookAnchor``)."""
+    top: float = Field(ge=0, le=1)
+    scale: float = Field(default=1, ge=0.2, le=1)
+    end: float | None = Field(default=None, ge=0, le=86400, exclude_if=lambda value: value is None)
+
+
+class LayerTransform(TextTransform):
+    # Hook title only, set by a drag while fx-core draws it. None <=> the key is absent: the offset is older, or was made
+    # on a classic title, and fx-core keeps the placement rule those offsets were made against.
+    anchor: TitleAnchor | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class CaptionTransform(TextTransform):
     size: float | None = Field(default=None, ge=5, le=528)
 
@@ -214,7 +227,7 @@ class EditDocument(Model):
     # AI headline burned into the top safe area for the first seconds, as generated.
     hookTitle: str = Field(default="", max_length=200)
     hookTiming: HookTiming | None = None
-    textTransforms: dict[Literal["hook", "captions"], TextTransform] = Field(default_factory=dict)
+    textTransforms: dict[Literal["hook", "captions"], LayerTransform] = Field(default_factory=dict)
     captionTransforms: dict[Annotated[str, Field(max_length=300)], CaptionTransform] = Field(default_factory=dict, max_length=5000)
     broll: list[BRollClip] = Field(default_factory=list, max_length=60)
     # Dynamic edits (§5.1). None <=> the key is absent: it is never serialised as null, so every
@@ -742,7 +755,7 @@ def write_ass(
         center_y_override=round((style.y + caption_transform.y) * height),
         center_x_override=round((0.5 + caption_transform.x) * width),
         hook_editor_style={
-            **hook_transform.model_dump(),
+            **hook_transform.model_dump(include={"x", "y", "scale"}),
             "base_px": max(34, min(66, int(original_font_px * 0.82))),
             **(document.hookTiming.model_dump() if document.hookTiming else {}),
         },

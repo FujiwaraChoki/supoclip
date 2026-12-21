@@ -2,6 +2,8 @@
 // word per entry so each can light up on its own; Chinese, Japanese, Thai, Lao, Khmer and Burmese put no space between
 // them. A word in another script (or a number) next to one of these keeps its spaces.
 
+import { letterSpacingFor, visualOrder } from "./script.ts";
+
 const NO_SPACE = "\\u3005\\u3007\\u3040-\\u30ff\\u31f0-\\u31ff\\uff66-\\uff9f\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff"
   + "\\u{20000}-\\u{2fa1f}\\u0e00-\\u0eff\\u1780-\\u17ff\\u1000-\\u109f";
 /** Full-width marks bring their own blank, so no space goes next to them. */
@@ -34,9 +36,26 @@ export const joinWords = (words: readonly string[]): string =>
 export const lineWidth = (line: readonly number[], widths: readonly number[], gaps: readonly number[]): number =>
   line.reduce((sum, i, k) => sum + widths[i] + (k ? gaps[line[k - 1]] : 0), 0);
 
-/** The gap after each word: `space`, or `tight` where the script writes none (the last word has none either way). */
+/** The gap after each word: `space`, or the letter spacing `tight` where the script writes none (not for joined letters). */
 export const wordGaps = (texts: readonly string[], space: number, tight = 0): number[] =>
-  texts.map((text, i) => (i + 1 < texts.length && !needsSpace(text, texts[i + 1]) ? tight : space));
+  texts.map((text, i) => (i + 1 < texts.length && !needsSpace(text, texts[i + 1]) ? letterSpacingFor(text + texts[i + 1], tight) : space));
+
+/**
+ * Left edge of each word (in reading order) on a line that starts at `left`; `gaps[i]` stands after word i. Words
+ * written without a space between them stay together, left to right, wherever a right-to-left line puts them.
+ */
+export function wordLefts(words: readonly string[], widths: readonly number[], gaps: readonly number[], left: number): number[] {
+  const runs: number[][] = [];
+  words.forEach((word, i) => { if (i && !needsSpace(words[i - 1], word)) runs[runs.length - 1].push(i); else runs.push([i]); });
+  const between = runs.map((run) => gaps[run[run.length - 1]]);
+  const lefts: number[] = [];
+  let x = left;
+  visualOrder(runs.map((run) => run.map((i) => words[i]).join(""))).forEach((r, at) => {
+    runs[r].forEach((i, k) => { lefts[i] = x; x += widths[i] + (k + 1 < runs[r].length ? gaps[i] : 0); });
+    x += between[at];
+  });
+  return lefts;
+}
 
 /** `text` without the spaces its script does not write ("今 天 用 iPhone" → "今天用 iPhone"). */
 export function writtenText(text: string): string {
