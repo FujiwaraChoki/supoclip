@@ -1122,6 +1122,12 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 clip_width,
                 clip_height,
             )
+            # Ignore stale placements if a trim or transcript edit changed the clock.
+            panel_offsets = {
+                i: offset for i, start, end, offset in caption_settings.get("panel_offsets", [])
+                if 0 <= i < len(words)
+                and abs(words[i]["start"] - start) < .01 and abs(words[i]["end"] - end) < .01
+            }
             # Interview clips: the look captions keep a row per shot, as generated.
             caption_rows = None if original_format else editor_caption_rows(layout_report, initial_captions, duration)
             initial = (
@@ -1139,6 +1145,7 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                                 "end": w_end,
                                 "text": w["text"][:120],
                                 "highlight": i in emphasis,
+                                "panelOffset": panel_offsets.get(i, 0),
                             }
                             for i, w in enumerate(words)
                             if w["start"] < duration and w["end"] > 0

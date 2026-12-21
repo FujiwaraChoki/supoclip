@@ -783,6 +783,61 @@ def _chunk_bounds(word_count: int, chunk_size: int, breaks: List[int], balanced:
             start = stop
 
 
+def _phrase_bounds(
+    words: List[Dict[str, Any]], widths: List[float], space: float, available: float,
+    max_words: int, breaks: List[int], language: Optional[str],
+) -> List[Tuple[int, int]]:
+    """Fit automatic captions to spoken phrases, without changing word timings.
+
+    Work backwards so each line accounts for how many words will be left
+    on the next one. A few shorter lines can avoid flashing a stray word.
+    """
+    from ..workflows.language import ends_sentence as phrase_ends_sentence
+
+    count = len(words)
+    edges = set(breaks)
+    for i in range(1, count):
+        left, right = words[i - 1], words[i]
+        gap = right["start"] - left["end"]
+        if (gap >= .55 or phrase_ends_sentence(left["text"], right["text"], gap, language)
+                or (left.get("speaker") and right.get("speaker") and left["speaker"] != right["speaker"])):
+            edges.add(i)
+    edges.add(count)
+    costs = [float("inf")] * count + [0.]
+    stops = [0] * count
+    english = (language or "").lower().split("-")[0] == "en"
+    for start in range(count - 1, -1, -1):
+        width = 0.
+        for end in range(start + 1, min(count, start + max_words) + 1):
+            size = end - start
+            width += widths[end - 1] + (space if size > 1 else 0)
+            if size > 1 and width > available:
+                break
+            word = words[end - 1]
+            # Prefer full lines and natural breaths to extra changes of text.
+            cost = costs[end] + 1 + .13 * (max_words - size) ** 2
+            if size == 1 or word["end"] - words[start]["start"] < .32:
+                cost += 2
+            if end not in edges:
+                if word["text"].endswith((",", "，", "、", ":", "—", ";")):
+                    cost -= .8
+                elif english and word["text"].strip().casefold() in {
+                    "the", "a", "an", "my", "our", "your", "their", "to", "of", "and", "but",
+                }:
+                    cost += 1.7
+            if cost <= costs[start]:
+                costs[start], stops[start] = cost, end
+            if end in edges:
+                break
+
+    spans = []
+    start = 0
+    while start < count:
+        spans.append((start, stops[start]))
+        start = stops[start]
+    return spans
+
+
 def build_assemblyai_ass_subtitles(
     video_path: Path,
     clip_start: float,
@@ -811,6 +866,7 @@ def build_assemblyai_ass_subtitles(
     hook_center_y: Optional[float] = None,
     hook_position_y: Optional[float] = None,
     hook_heavy: bool = False,
+    panel_positions: Optional[List[Optional[float]]] = None,
     caption_placements: Optional[List[Optional[Dict[str, Any]]]] = None,
     avoid_band: Optional[Tuple[float, float]] = None,
     caption_layout_report: Optional[Dict[str, Any]] = None,
@@ -897,7 +953,7 @@ def build_assemblyai_ass_subtitles(
                 logger.warning("Screen-word check failed (%s); captioning every word", exc)
         if keep_ranges:
             relevant_words = get_words_for_keep_ranges(transcript_data, keep_ranges, output_offsets)
-            if output_offsets is not None:
+            if len(keep_ranges) > 1:
                 passage_breaks = _passage_breaks(transcript_data, keep_ranges)
         else:
             relevant_words = get_words_in_range(transcript_data, clip_start, clip_end)
@@ -1102,8 +1158,40 @@ def build_assemblyai_ass_subtitles(
         passage_breaks = sorted(set(_pause_breaks(relevant_words)).union(
             range(chunk_size, len(relevant_words), chunk_size)
         ))
+    if panel_positions and len(panel_positions) == len(relevant_words) and center_y_override is None:
+        offsets = []
+        for i, (word, panel) in enumerate(zip(relevant_words, panel_positions)):
+            if panel is None:
+                continue
+            if (hook_title and hook_center_y is not None and word["start"] < HOOK_TITLE_SECONDS
+                    and abs(panel - hook_center_y) < .12):
+                if panel >= .5:
+                    continue
+                # Keep the top speaker's line above a two-line title on the seam.
+                panel = hook_center_y - .125
+            center = round(panel * video_height)
+            half = est_text_height // 2
+            if center + half > video_height * (.48 if panel < .5 else .90):
+                continue
+            if avoid_band and caption_center_clear_of_band(center, est_text_height, avoid_band, video_height) != center:
+                continue
+            offset = (center - y_pos) / video_height
+            relevant_words[i] = {**word, "panelOffset": offset}
+            offsets.append([i, word["start"], word["end"], offset])
+        if offsets and caption_layout_report is not None:
+            caption_layout_report["panel_offsets"] = offsets
+    panel_breaks = [
+        i for i in range(1, len(relevant_words))
+        if relevant_words[i].get("panelOffset") != relevant_words[i - 1].get("panelOffset")
+    ]
+    if panel_breaks:
+        passage_breaks = sorted(set(passage_breaks).union(panel_breaks))
+        hard_breaks = sorted(set(hard_breaks).union(panel_breaks))
     line_bounds = list(_chunk_bounds(len(relevant_words), chunk_size, passage_breaks, natural_lines))
-    if natural_lines:
+    if natural_lines and panel_breaks:
+        line_bounds = _phrase_bounds(relevant_words, word_widths, space_width, available_width,
+                                     chunk_size, passage_breaks, (transcript_data or {}).get("language"))
+    elif natural_lines:
         line_bounds = _merge_flash_lines(line_bounds, relevant_words, chunk_size, hard_breaks)
     for chunk_start, chunk_stop in line_bounds:
         if wrap_lines:
@@ -1193,17 +1281,23 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     display_ends = _line_display_ends(
         [(float(relevant_words[a]["start"]), float(relevant_words[b - 1]["end"])) for a, b, _ in chunk_spans],
         [index for index, (_, stop, _) in enumerate(chunk_spans) if stop in jump_breaks],
-    ) if natural_lines else None
+    ) if natural_lines and not panel_breaks else None
+    group_index = -1
+    group_start = -chunk_size
     for line_index, (chunk_start, chunk_stop, chunk_scale) in enumerate(chunk_spans):
         chunk = relevant_words[chunk_start:chunk_stop]
         indices = list(range(chunk_start, chunk_stop))
         chunk_end = display_ends[line_index] if display_ends is not None else float(chunk[-1]["end"])
-        prefix = line_prefix(chunk_scale)
+        offset = chunk[0].get("panelOffset") or 0
+        prefix = line_prefix(chunk_scale, y_pos + round(offset * video_height))
         entrance_tags = line_entrance(chunk_scale)
         outline_px, shadow_px, box_bord = original_geometry
-        placement = (caption_placements[chunk_start // chunk_size]
-                     if caption_placements and chunk_start // chunk_size < len(caption_placements) else None)
-        if placement is None and caption_rows and time_map is None:
+        if chunk_start in panel_breaks or chunk_start >= group_start + chunk_size:
+            group_index += 1
+            group_start = chunk_start
+        placement = (caption_placements[group_index]
+                     if caption_placements and group_index < len(caption_placements) else None)
+        if placement is None and not offset and caption_rows and time_map is None:
             line_start = float(chunk[0]["start"])
             for row_start, row_end, row_y in caption_rows:
                 if (line_start >= max(row_start - CAPTION_ROW_EDGE_SECONDS, rows_from)

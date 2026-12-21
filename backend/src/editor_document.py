@@ -50,6 +50,7 @@ class Word(Model):
     end: float = Field(gt=0)
     text: str = Field(max_length=120)
     highlight: bool = False
+    panelOffset: float = Field(default=0, ge=-1, le=1, exclude_if=lambda v: v == 0)
 
     @model_validator(mode="after")
     def ordered(self):
@@ -336,6 +337,15 @@ def continuous_segments(segments: list[Segment]) -> list[Segment]:
         else:
             result.append(segment)
     return result
+
+
+def caption_groups(words: list[dict], size: int):
+    """Group words like the Studio preview, splitting at panel changes."""
+    start = 0
+    for i in range(1, len(words) + 1):
+        if i == len(words) or i - start == size or words[i].get("panelOffset") != words[start].get("panelOffset"):
+            yield start, words[start:i]
+            start = i
 
 
 def caption_key(document: EditDocument, words: list[dict]) -> str:
@@ -718,8 +728,7 @@ def write_ass(
     original_font_px = max(1, round(style.size * width / 1080))
     font_px = max(1, round(style.size * width * caption_transform.scale / 1080))
     placements = []
-    for index in range(0, len(words), style.wordsPerLine):
-        group = words[index:index + style.wordsPerLine]
+    for _, group in caption_groups(words, style.wordsPerLine):
         placement = document.captionTransforms.get(caption_key(document, group))
         placements.append(None if placement is None else {
             "font_px": max(1, round((placement.size if placement.size is not None else style.size) * width * placement.scale / 1080)),

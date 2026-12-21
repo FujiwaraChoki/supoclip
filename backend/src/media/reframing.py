@@ -2013,6 +2013,8 @@ def build_vertical_filter_plan(
             report["foregrounds"] = described["foregrounds"]
         if "kenburns_eligible" in described:
             report["kenburns_eligible"] = described["kenburns_eligible"]
+        if described.get("caption_panels"):
+            report["caption_panels"] = described["caption_panels"]
         if described.get("hook_center_y") is not None:
             report["hook_center_y"] = described["hook_center_y"]
         if described.get("panel_windows"):
@@ -2405,6 +2407,8 @@ def _describe_vertical_layout(
             "interview", interview["video_filter"], "complex",
             caption_y_below_subject(interview["face_bottom"]),
         )
+        if interview.get("caption_panels"):
+            result["caption_panels"] = interview["caption_panels"]
         if interview.get("hook_center_y") is not None:
             result["hook_center_y"] = interview["hook_center_y"]
         pairs = [(s["start"], s["end"]) for s in interview.get("segments", ()) if s["kind"] == "pair"]

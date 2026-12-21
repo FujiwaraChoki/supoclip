@@ -1,6 +1,6 @@
 import {
   activeWordIndex,
-  captionGroupAt,
+  visibleCaptionGroups,
   captionPhraseAt,
   captionAt,
   captionKey,
@@ -630,10 +630,20 @@ function drawCaptions(
   look: ReturnType<typeof resolveLook>,
   draft?: TextDraft,
 ) {
-  // Bleeped words are censored like the server's captions ("f***"), so preview and export agree.
-  // Share overlap-aware group lookup with captionAt() so editor, preview, and export pick the same group.
-  const original = captionGroupAt(censoredMappedWords(doc), doc.captions.wordsPerLine, time);
-  if (!original) return;
+  for (const original of visibleCaptionGroups(censoredMappedWords(doc), doc.captions.wordsPerLine, time)) {
+    drawCaptionGroup(ctx, doc, { width, height }, time, look, original, draft);
+  }
+}
+
+function drawCaptionGroup(
+  ctx: CanvasRenderingContext2D,
+  doc: EditDocument,
+  { width, height }: { width: number; height: number },
+  time: number,
+  look: ReturnType<typeof resolveLook>,
+  original: CaptionWord[],
+  draft?: TextDraft,
+) {
   const draftMatches = draft?.captionWords !== undefined && (!draft.captionKey || draft.captionKey === captionKey(doc, original));
   const group = draftMatches ? draft.captionWords : captionPhraseAt(original, time);
   if (!group?.length) return;

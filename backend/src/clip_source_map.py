@@ -121,6 +121,15 @@ def load_clip_source_ranges(clip_path: Path) -> List[SourceRange] | None:
     return normalized or None
 
 
+def generated_caption_settings(report: dict) -> dict:
+    settings = {"position_y": report["caption_y"], "position_is_center": True}
+    if report.get("corrected_words"):
+        settings["corrected_words"] = report["corrected_words"]
+    if report.get("panel_offsets"):
+        settings["panel_offsets"] = report["panel_offsets"]
+    return settings
+
+
 def save_clip_caption_settings(clip_path: Path, settings: dict) -> None:
     """Store editor settings alongside the existing source mapping."""
     path = clip_source_map_path(clip_path)

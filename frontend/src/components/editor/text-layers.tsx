@@ -255,7 +255,7 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
     />}
     {doc.captions.enabled && group && activeCaptionKey && bounds.captions && <TransformableText
       {...shared} key={activeCaptionKey} captionId={activeCaptionKey} layer="captions" label={t("timeline.tracks.captions")}
-      rowShift={fxCaptionRowShift(doc, size.width, size.height, at, asset.captionLooks)}
+      rowShift={group[0].panelOffset ?? fxCaptionRowShift(doc, size.width, size.height, at, asset.captionLooks)}
       value={group.map(word => word.text).join(" ")} bounds={bounds.captions}
       buttonLabel={`${t("preview.region")}: ${group.map(word => word.text).join(" ")}`}
       measure={document => measure(document, "captions")}

@@ -23,6 +23,7 @@ export interface Segment {
   end: number;
 }
 export interface CaptionWord {
+  panelOffset?: number;
   id: string;
   start: number;
   end: number;
@@ -183,7 +184,11 @@ export const textTransform = (doc: EditDocument, layer: TextLayer): TextTransfor
 /** Keep the inspector's size in output units, including extreme legacy base sizes. */
 export function setCaptionVisualSize(doc: EditDocument, size: number, captionId?: string): EditDocument {
   size = clamp(size, 5, 528);
-  if (captionId) return { ...doc, captionTransforms: { ...doc.captionTransforms, [captionId]: { ...(doc.captionTransforms?.[captionId] ?? textTransform(doc, "captions")), size, scale: 1 } } };
+  if (captionId) {
+    const group = captionGroups(mappedWords(doc), doc.captions.wordsPerLine).find(g => captionKey(doc, g) === captionId);
+    const base = group ? captionTransform(doc, group) : doc.captionTransforms?.[captionId] ?? textTransform(doc, "captions");
+    return { ...doc, captionTransforms: { ...doc.captionTransforms, [captionId]: { ...base, size, scale: 1 } } };
+  }
   const base = clamp(doc.captions.size, Math.max(20, Math.ceil(size / 4)), Math.min(132, Math.floor(size / 0.25)));
   return { ...doc, captions: { ...doc.captions, size: base }, textTransforms: { ...doc.textTransforms, captions: { ...textTransform(doc, "captions"), scale: size / base } } };
 }
@@ -487,8 +492,11 @@ function captionGroupsIndexed(words: CaptionWord[], count: number) {
   let nonOverlapping = true;
   let prevStart = -Infinity;
   let prevEnd = -Infinity;
-  for (let i = 0; i < words.length; i += size) {
-    const group = words.slice(i, i + size);
+  for (let i = 0; i < words.length;) {
+    let stop = i + 1;
+    while (stop < words.length && stop - i < size && (words[stop].panelOffset ?? 0) === (words[i].panelOffset ?? 0)) stop++;
+    const group = words.slice(i, stop);
+    i = stop;
     const start = group[0].start;
     const end = group[group.length - 1].end;
     if (start < prevStart || start < prevEnd) nonOverlapping = false;
@@ -539,7 +547,10 @@ export function captionKey(doc: EditDocument, group: CaptionWord[]): string {
   return JSON.stringify([id, group[0].id]);
 }
 export function captionTransform(doc: EditDocument, group: CaptionWord[]): CaptionTransform {
-  return doc.captionTransforms?.[captionKey(doc, group)] ?? textTransform(doc, "captions");
+  const own = doc.captionTransforms?.[captionKey(doc, group)];
+  if (own) return own;
+  const base = textTransform(doc, "captions");
+  return { ...base, y: base.y + (group[0]?.panelOffset ?? 0) };
 }
 /** The part of a fixed Studio group visible between pauses. Keep the original
  * group for editing and placement. Match CAPTION_LINE_MAX_PAUSE_SECONDS in the renderer. */
@@ -578,6 +589,16 @@ export function captionGroupAt(words: CaptionWord[], count: number, time: number
   }
   return groups.find((group) => time >= group[0].start && time < group[group.length - 1].end && captionPhraseAt(group, time));
 }
+export function visibleCaptionGroups(words: CaptionWord[], count: number, time: number) {
+  const { groups, nonOverlapping } = captionGroupsIndexed(words, count);
+  const first = captionGroupAt(words, count, time);
+  if (!first) return [];
+  if (nonOverlapping || !first[0].panelOffset) return [first];
+  const other = groups.find(g => g[0].panelOffset && g[0].panelOffset !== first[0].panelOffset
+    && time >= g[0].start && time < g[g.length - 1].end && captionPhraseAt(g, time));
+  return other ? [first, other] : [first];
+}
+
 export function captionAt(doc: EditDocument, time: number) {
   return captionGroupAt(mappedWords(doc), doc.captions.wordsPerLine, time);
 }
@@ -764,6 +785,8 @@ export function replaceCaptionGroup(doc: EditDocument, ids: string[], text: stri
       return { ...word, start, end: Math.max(start + minimum, source.start + clamp(word.end - index, 0, 1) * span) };
     });
   }
+  if (words[0].panelOffset !== undefined && words.every(w => w.panelOffset === words[0].panelOffset))
+    replacement = replacement.map(word => ({ ...word, panelOffset: words[0].panelOffset }));
   replacement.sort((a, b) => a.start - b.start);
   let inserted = false;
   return remapCaptionTransforms(doc, { ...doc, words: doc.words.flatMap(word => {
