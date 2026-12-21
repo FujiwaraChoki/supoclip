@@ -249,6 +249,11 @@ def detect_script_language(text: str) -> Optional[str]:
     return _SCRIPT_LANGUAGE.get(script)
 
 
+def is_no_space_char(char: str) -> bool:
+    """Whether one character belongs to a script written without spaces."""
+    return _script(char) in _NO_SPACE_SCRIPTS
+
+
 def is_no_space(language: Optional[str], sample_text: str) -> bool:
     """Whether words are written without spaces: the language, or > 50% CJK/Thai letters."""
     if normalize_language_code(language) in NO_SPACE_LANGS:

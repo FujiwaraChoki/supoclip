@@ -11,6 +11,7 @@ import { placeAt, textOp } from "../layout.ts";
 import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
 import { registerAccent, registerCaptionStyle } from "../registry.ts";
 import { widthAt } from "./anchor.ts";
+import { writtenText } from "../spacing.ts";
 
 const DEG = Math.PI / 180;
 
@@ -33,7 +34,7 @@ export const slamScale = (local: number): number =>
   keyframes([{ t: 0, v: 1.6 }, { t: 0.11, v: 0.95, ease: easeOutQuad }, { t: 0.18, v: 1, ease: easeOutQuad }], local);
 
 /** The keyword as drawn: upper case, whitespace collapsed. */
-export const slamText = (text: string): string => text.trim().replace(/\s+/g, " ").toLocaleUpperCase();
+export const slamText = (text: string): string => writtenText(text.trim().replace(/\s+/g, " ")).toLocaleUpperCase();
 
 /** Font size (px) for the keyword: 60 % of the width at rest, capped at 35 % of the height. */
 export function slamPx(width: number, height: number, u: number, textWidthAtPx: (px: number) => number): number {

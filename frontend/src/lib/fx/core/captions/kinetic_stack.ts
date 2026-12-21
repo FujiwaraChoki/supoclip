@@ -11,6 +11,7 @@ import { BASE_LOOKS, baseCaptionOps, cssColor } from "./base.ts";
 import { registerAccent, registerCaptionStyle, type DrawerContext } from "../registry.ts";
 import type { AccentCue, FxWord } from "../types.ts";
 import { captionSafe } from "../constants.ts";
+import { wordGaps } from "../spacing.ts";
 import { clamp01, easeOutCubic, progress } from "../easing.ts";
 import { pictureMatrix, textOp, transformRect } from "../layout.ts";
 import type { PreparedScene } from "../scene.ts";
@@ -146,9 +147,9 @@ export function kineticLayout(p: PreparedScene, cue: AccentCue): KineticLayout {
   kineticRows(words).forEach((group, index) => {
     // Width at 100 px per unit of size, then the size that fills 88 % of the width.
     const ref = 100;
-    const space = p.measure(" ", family, ref) / ref;
+    const gaps = wordGaps(group.map((w) => w.text), p.measure(" ", family, ref) / ref);
     const units = group.reduce((sum, w) => sum + (p.measure(w.text, family, ref) / ref) * (w.emphasis ? KINETIC_EMPHASIS : 1), 0)
-      + space * (group.length - 1);
+      + gaps.slice(0, -1).reduce((sum, gap) => sum + gap, 0);
     const maxMul = Math.max(...group.map((w) => (w.emphasis ? KINETIC_EMPHASIS : 1)));
     const fillPx = (KINETIC_FILL * W) / Math.max(units, 1e-6);
     const px = Math.min(fillPx, (KINETIC_MAX_ROW * H) / maxMul, (bottom - top) / (CAP_BOX * maxMul));
@@ -157,11 +158,11 @@ export function kineticLayout(p: PreparedScene, cue: AccentCue): KineticLayout {
     const width = units * px;
     let x = (W - width) / 2;
     const baseline = y + BASELINE * px * maxMul;
-    const laid = group.map((w): KineticWord => {
+    const laid = group.map((w, i): KineticWord => {
       const size = px * (w.emphasis ? KINETIC_EMPHASIS : 1);
       const ww = (p.measure(w.text, family, ref) / ref) * size;
       const word = { text: w.text, x, y: baseline - CENTER_ABOVE_BASELINE * size, px: size, w: ww, emphasis: w.emphasis };
-      x += ww + space * px;
+      x += ww + gaps[i] * px;
       return word;
     });
     rows.push({ words: laid, start: group[0].start, top: y, height, width, x: (W - width) / 2, screen, filled: px >= fillPx - 1e-9, color: index % 2 === 0 ? "white" : "accent" });

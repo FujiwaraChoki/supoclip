@@ -6,6 +6,7 @@ import { cssColor } from "./base.ts";
 import type { AccentCue } from "../types.ts";
 import type { Rect } from "../constants.ts";
 import { hash01 } from "../rng.ts";
+import { writtenText } from "../spacing.ts";
 import { clamp01, easeInQuad, progress } from "../easing.ts";
 import { clampBox, inflate, overlapArea, placeAvoiding, safeRect } from "../layout.ts";
 import type { PreparedScene } from "../scene.ts";
@@ -36,7 +37,7 @@ export interface StickerPlacement {
 
 /** Uppercase label, wrapped onto two lines at the space nearest the middle when it is long. */
 export function stickerLabel(text: string): string {
-  const clean = text.replace(/\s+/g, " ").trim().toLocaleUpperCase();
+  const clean = writtenText(text.replace(/\s+/g, " ").trim()).toLocaleUpperCase();
   if (Array.from(clean).length <= WRAP_AT || !clean.includes(" ")) return clean;
   const mid = clean.length / 2;
   let cut = -1;

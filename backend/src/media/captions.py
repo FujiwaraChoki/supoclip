@@ -13,6 +13,7 @@ from ..emoji_captions import POWER_WORDS
 from pathlib import Path
 from typing import Sequence
 from typing import Tuple
+from typing import Union
 from ..edit_fx.censor import censored_words
 from ..emoji_captions import annotate_caption_words
 from ..font_registry import find_font_path
@@ -22,6 +23,7 @@ from ..font_registry import get_font_family_name
 from ..caption_templates import get_template
 from ..clip_source_map import normalize_source_ranges
 from ..emoji_captions import normalize_token
+from ..word_spacing import needs_space
 import cv2
 import numpy as np
 import tempfile
@@ -83,7 +85,7 @@ def caption_text_measurer(font_family: Optional[str], font_px: int):
 
 
 def split_caption_chunk(
-    widths: List[float], space_width: float, max_width: float
+    widths: List[float], space_width: Union[float, Sequence[float]], max_width: float
 ) -> List[Tuple[int, int]]:
     """Split one caption chunk into ``(start, end)`` runs that fit ``max_width``.
 
@@ -91,10 +93,12 @@ def split_caption_chunk(
     narrowest, and each part again, so "5,000 MILLIAMP-HOUR RECHARGEABLE
     BATTERY" becomes two balanced lines instead of one that leaves the frame.
     A single word wider than the line stays alone; the caller scales it down.
+    ``space_width`` is one width for every gap, or the gap after each word.
     """
+    gaps = space_width if not isinstance(space_width, (int, float)) else [space_width] * len(widths)
 
     def width(start: int, end: int) -> float:
-        return sum(widths[start:end]) + space_width * max(0, end - start - 1)
+        return sum(widths[start:end]) + sum(gaps[start:max(start, end - 1)])
 
     def split(start: int, end: int) -> List[Tuple[int, int]]:
         if end - start <= 1 or width(start, end) <= max_width:
@@ -1094,7 +1098,16 @@ def build_assemblyai_ass_subtitles(
         width = measure(text.upper() if uppercase else text)
         return width + (emoji_width if emoji_by_idx.get(index) else 0.0)
 
+    def separator(index: int) -> str:
+        """What stands between a word and the next one: nothing in scripts written without spaces."""
+        if index + 1 >= len(relevant_words) or emoji_by_idx.get(index):
+            return " "
+        texts = (str(relevant_words[at].get("text", "")).strip() for at in (index, index + 1))
+        return " " if needs_space(*texts) else ""
+
     word_widths = [display_width(index, word) for index, word in enumerate(relevant_words)]
+    separators = [separator(index) for index in range(len(relevant_words))]
+    gap_widths = [space_width if gap else 0.0 for gap in separators]
     chunk_spans: List[Tuple[int, int, float]] = []
     if caption_placements and not natural_lines:
         # Studio saves one placement per fixed group. Split its display at long gaps
@@ -1110,8 +1123,9 @@ def build_assemblyai_ass_subtitles(
             chunk_spans.append((chunk_start, chunk_stop, 1.0))
             continue
         widths = word_widths[chunk_start:chunk_stop]
-        for start, end in split_caption_chunk(widths, space_width, available_width):
-            line_width = sum(widths[start:end]) + space_width * (end - start - 1)
+        gaps = gap_widths[chunk_start:chunk_stop]
+        for start, end in split_caption_chunk(widths, gaps, available_width):
+            line_width = sum(widths[start:end]) + sum(gaps[start:end - 1])
             scale = min(1.0, available_width / line_width) if line_width > 0 else 1.0
             chunk_spans.append((chunk_start + start, chunk_start + end, scale))
 
@@ -1183,6 +1197,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         small, full = scaled(92, scale), scaled(100, scale)
         return f"\\fscx{small}\\fscy{small}\\t(0,140,\\fscx{full}\\fscy{full})"
 
+    def joined(indices: List[int], parts: List[str]) -> str:
+        return "".join(
+            part + (separators[index] if position + 1 < len(parts) else "")
+            for position, (index, part) in enumerate(zip(indices, parts))
+        )
+
     events: List[str] = []
     original_geometry = (outline_px, shadow_px, box_bord)
     # A title set above the row it shares leaves the row to the captions from the first word.
@@ -1235,7 +1255,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     gj = indices[local_j]
                     disp = render_text(gj, other)
                     parts.append(active_span(disp) if local_j == local_i else idle_span(gj, disp))
-                line = " ".join(parts)
+                line = joined(indices, parts)
                 # Entrance only on the first word's event so it plays once, not
                 # once per word.
                 entrance = f"{{{entrance_tags}}}" if (entrance_tags and local_i == 0) else ""
@@ -1255,7 +1275,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 disp = render_text(gj, word)
                 color = emphasis_color if (enable_emphasis and gj in emphasis_idx) else primary
                 spans.append(f"{{{font_tag}\\c{color}}}{disp}")
-            chunk_text = " ".join(spans)
+            chunk_text = joined(indices, spans)
 
             effect = ""
             # (from %, peak %, ms to peak, ms to settle) of the scale animation

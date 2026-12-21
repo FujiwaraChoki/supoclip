@@ -59,6 +59,7 @@ import { HookTrack } from "./hook-track";
 import { FxTrack } from "./fx-track";
 import { MusicTrack } from "./music-track";
 import { prepareTextDraft, type TextDraft } from "@/lib/editor/render";
+import { joinWords } from "@/lib/fx/core/spacing";
 
 interface Props {
   doc: EditDocument;
@@ -364,7 +365,7 @@ const CaptionLane = memo(function CaptionLane({
   return (
     <div className={cn("relative", TRACK.captions, !doc.captions.enabled && "opacity-40")} {...scrubbing}>
       {groups.map((group) => {
-        const label = group.map((w) => w.text).join(" ");
+        const label = joinWords(group.map((w) => w.text));
         const wordIdsKey = group.map((w) => w.id).join("\u0000");
         return (
           <CaptionGroupPill
