@@ -32,6 +32,9 @@ MIN_FACE_RATE = 0.4
 MOVE_COST = 3.0
 # Reward for centring the people shown, against showing them at all.
 CENTRE_WEIGHT = 0.3
+# A face two thirds the height of the largest counts a fifth of it: showing it too is not worth pushing the
+# larger one to the edge of the crop.
+SIZE_POWER = 4
 # Room between a face and the crop's edge, as a share of the crop.
 FACE_MARGIN = 0.05
 # A face cut off by the frame (its box touches the left or right edge) is half a person.
@@ -68,7 +71,7 @@ def _scores(samples: Sequence[FaceFrame], centres: np.ndarray, width: int, crop_
         strength = np.zeros(len(centres))
         weighted = np.zeros(len(centres))
         for x, _, w, h in faces:
-            weight = (h / largest) ** 3
+            weight = (h / largest) ** SIZE_POWER
             if x < width * EDGE_FRAC or x + w > width * (1 - EDGE_FRAC):
                 weight *= EDGE_WEIGHT
             distance = np.abs(centres - (x + w / 2))

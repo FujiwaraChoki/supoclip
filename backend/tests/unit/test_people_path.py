@@ -68,6 +68,13 @@ def test_prominent_people_outweigh_a_portrait_behind_them():
     assert isinstance(alone, float) and alone < 300 and 400 < alone + CROP
 
 
+def test_a_small_face_nearby_does_not_push_the_large_one_to_the_edge():
+    # The crop could just hold both, with the person against its left edge.
+    left = people_path(shot(lambda t: [face(1230 + t, 290.0), face(1650 + t, 185.0)]), 0, 10, W, CROP)
+    assert isinstance(left, float)
+    assert left + CROP / 2 == pytest.approx(1230, abs=30)
+
+
 def test_nobody_to_go_by():
     assert people_path(shot(lambda t: []), 0, 10, W, CROP) is None
     assert people_path(shot(lambda t: [face(500)] if t < 2 else []), 0, 10, W, CROP) is None      # a fifth of it
