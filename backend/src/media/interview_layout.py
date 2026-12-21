@@ -55,7 +55,7 @@ import numpy as np
 
 from .motion_crop import precision_crop
 
-from .common import HOOK_TITLE_SECONDS, UPSCALE_SHARPEN_FILTER, logger
+from .common import HOOK_TITLE_SECONDS, HOOK_TITLE_TOP_MARGIN_FRAC, UPSCALE_SHARPEN_FILTER, logger
 from .ffmpeg import clamp_even, round_to_even
 from .framing_report import foreground
 from .scene_context import COVER_MIN_CAMERA_MOTION, content_reason
@@ -1241,6 +1241,51 @@ def _hold_content(segments: List[Segment]) -> List[Segment]:
     return segments
 
 
+def _frame_roundtable(segment: Segment, width: int, height: int) -> None:
+    """Recognize the far side of a table between two nearer, lower faces.
+
+    Only used beside a close-up. The far pair must share an eyeline and stay
+    visible together through the shot. Keep ordinary group panels for rows,
+    call grids and shots where a person on the far side disappears.
+    """
+    if len(segment.times) < FACE_STATE_MIN_SAMPLES:
+        return
+    tracks = [track for side in segment.members for track in side if track]
+    if len(tracks) != 4:
+        return
+    people = [(_median_box(list(track.values())), track) for track in tracks]
+    people.sort(key=lambda person: _centre(person[0])[0])
+    (near_l, _), (left, lt), (right, rt), (near_r, _) = people
+    lx, ly = _centre(left)
+    rx, ry = _centre(right)
+    if not (0.24 * width < lx < width / 2 < rx < 0.76 * width and rx - lx >= 0.22 * width):
+        return
+    if abs(ly - ry) > 0.08 * height or max(ly, ry) > 0.45 * height:
+        return
+    if min(left[3], right[3]) < 0.75 * max(left[3], right[3]):
+        return
+    for near, far, other in ((near_l, left, right), (near_r, right, left)):
+        x, y = _centre(near)
+        if abs(x - width / 2) < 0.26 * width or y - _centre(far)[1] < 0.15 * height:
+            return
+        if near[3] < 1.25 * far[3]:
+            return
+        # A crop that slices through a foreground face is worse than
+        # sharing the panel, particularly on lower-resolution sources.
+        panel_w, _ = _panel_size(far, other, width, height)
+        if abs(_centre(far)[0] - x) < (panel_w + near[2]) / 2:
+            return
+    together = sorted(lt.keys() & rt.keys())
+    if len(together) < 0.85 * len(segment.times):
+        return
+    if max(np.diff([segment.start, *together, segment.end])) > PAIR_BRIDGE_SECONDS:
+        return
+    segment.reason = "roundtable"
+    segment.people = [left, right]
+    segment.tracks = [lt, rt]
+    segment.members = [[lt], [rt]]
+
+
 def _same_setup(a: Sequence[Box], b: Sequence[Box], width: int) -> bool:
     if len(a) != len(b):
         return False
@@ -1402,6 +1447,33 @@ def _crop(segment: Segment, index: int, size: Tuple[int, int], face_y: float, wi
         windows.append([int(x) if x.isdigit() else x, int(y) if y.isdigit() else y, w, h])
     bottom = (box[1] + box[3] - clamp_even(int(still_y), 0, max(0, height - h))) / h
     return precision_crop(width, height, w, h, x, y, out_h=OUT_H if segment.kind == "single" else PANEL_H), bottom
+
+
+def _chest_title_fits(shot: Segment, width: int, height: int) -> bool:
+    """Keep one title position throughout a close-up with a crowded top margin."""
+    if (shot.kind != "single" or shot.reason != "one_person"
+            or shot.end < HOOK_TITLE_SECONDS or len(shot.tracks) != 1):
+        return False
+    # Only full-height crops have an invariant source-to-output y mapping.
+    if _single_size(shot.people[0], width, height)[1] != height:
+        return False
+    return crowded_headroom(shot.tracks[0], height)
+
+
+def crowded_headroom(track: Dict[float, Box], height: int, until: float = HOOK_TITLE_SECONDS) -> bool:
+    """Check the opening face track in full-height crops."""
+    times = sorted(t for t in track if t < until)
+    if (len(times) < 4 or times[0] > .5 or times[-1] < until - .5
+            or any(b - a > .75 for a, b in zip(times, times[1:]))):
+        return False
+    boxes = [track[t] for t in times]
+    # Reserve a quarter face height for hair. Require a sustained overlap
+    # with even a one-line title, so a single bad detection cannot move it.
+    crowded = sum(y - .25 * h < height * (HOOK_TITLE_TOP_MARGIN_FRAC + .05)
+                  for _, y, _, h in boxes)
+    # A two-line title at 60% extends to about 53–67%, leaving a gap both
+    # below the lowest observed chin and above the default captions at 80%.
+    return crowded >= len(boxes) / 2 and max(y + h for _, y, _, h in boxes) <= .50 * height
 
 
 def _single_placement(box: Box, width: int, height: int) -> Tuple[float, float]:
@@ -1976,7 +2048,18 @@ def plan_interview_layout(
         # A divided group does not make a clip an interview by itself: a
         # three-host podcast or a call gallery keeps speaker framing and the
         # gallery layouts. Beside a real two-shot it is composed like one.
-        pairs = [s for s in segments if s.kind == "pair" and s.reason == "two_people"]
+        # A group alone doesn't establish who is speaking. Look for a
+        # camera change to or from a close-up before narrowing a wide shot.
+        for index, shot in enumerate(segments):
+            if shot.kind != "pair" or shot.reason != "group":
+                continue
+            if any(
+                other.reason == "one_person" and other.people[0][3] >= 0.18 * height
+                and any(abs(max(other.start, shot.start) - t) <= CUT_GUARD_SECONDS for t in cuts)
+                for other in segments[max(0, index - 1):index + 2]
+            ):
+                _frame_roundtable(shot, width, height)
+        pairs = [s for s in segments if s.kind == "pair" and s.reason in {"two_people", "roundtable"}]
         # An over-the-shoulder shot is a two-shot too, framed on the person facing the lens.
         two_shots = pairs + [s for s in segments if s.kind == "single" and s.reason == "over_shoulder"]
         if sum(s.end - s.start for s in two_shots) < PAIR_MIN_SECONDS:
@@ -2002,6 +2085,12 @@ def plan_interview_layout(
         "video_filter": video_filter,
         "segments": summary,
         "face_bottom": lowest,
+        "caption_panels": [
+            {"start": s.start, "end": s.end, "faces": sorted(s.people, key=lambda b: _centre(b)[0])}
+            for s in segments
+            if s.kind == "pair" and s.reason in {"two_people", "roundtable"}
+            and len(s.people) == 2 and not any(len(side) > 1 for side in s.members)
+        ],
     }
     # The hook title sits in the top safe area, which in a stacked two-shot is
     # the top person's face. Opening on a pair, put it on the panel seam. The
@@ -2010,6 +2099,10 @@ def plan_interview_layout(
     # the two-shot fills most of the title's time, the top otherwise.
     shown = min(duration, HOOK_TITLE_SECONDS)
     paired = sum(min(s.end, shown) - s.start for s in segments if s.kind == "pair" and s.start < shown)
-    if paired > shown / 2:
+    verified = bool("probe" in fine and fine["probe"][0])
+    if paired > shown / 2 or (paired and verified and segments[0].kind == "single"
+                              and crowded_headroom(segments[0].tracks[0], height, segments[0].end)):
         result["hook_center_y"] = PAIR_SEAM_Y
+    elif verified and _chest_title_fits(segments[0], width, height):
+        result["hook_center_y"] = .60
     return result

@@ -8,12 +8,56 @@ from typing import TYPE_CHECKING, Sequence
 import cv2
 import numpy as np
 
+from .common import FACE_PRESENCE_MIN_AREA
 from .ffmpeg import clamp_even
 
 if TYPE_CHECKING:
     from .scene_context import SceneEvidence
 
 Box = tuple[float, float, float, float]
+
+
+def distant_subject(frame: np.ndarray, detector) -> tuple[float | None, Box | None]:
+    """Look for a lone speaker too small to enter the regular face tracks."""
+    height, width = frame.shape[:2]
+    detail = cv2.resize(frame, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    found = detector.detect(detail)
+    if len(found) != 1:
+        return None, None
+    x, y, w, h, score = found[0]
+    if (score < .72 or w < 9 or h < 12 or not .08 < y / (2 * height) < .65
+            or w * h >= 4 * width * height * FACE_PRESENCE_MIN_AREA):
+        return None, None
+    center = (x + w / 2) / (2 * width)
+    return center, _backdrop(frame, center)
+
+
+def _backdrop(frame: np.ndarray, center: float) -> Box | None:
+    """Find a broad field of colour beside the speaker on a wide stage.
+
+    A person often obscures the edge of the screen. This weaker evidence
+    can only widen a crop, never produce an enlarged slide or a face panel.
+    """
+    height, width = frame.shape[:2]
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    x = int((.68 if center < .5 else .32) * width)
+    radius = int(.11 * width)
+    area = hsv[int(.35 * height):int(.68 * height):3, x-radius:x+radius:3]
+    colors = area[(area[:, :, 1] > 70) & (area[:, :, 2] > 45), 0]
+    if not len(colors) or len(colors) < .32 * area.shape[0] * area.shape[1]:
+        return None
+    hue, saturation, value = cv2.split(hsv)
+    delta = cv2.absdiff(hue, float(np.bincount(colors).argmax()))
+    mask = ((saturation > 54) & (value > 23) & ((delta < 22) | (delta > 158))).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in contours:
+        left, top, w, h = cv2.boundingRect(contour)
+        if (.28 * width < w < .8 * width and .28 * height < h < .85 * height
+                and 1.1 < w / h < 2.5 and cv2.contourArea(contour) > .52 * w * h
+                and left <= x <= left + w and abs((left + w / 2) / width - center) > .18):
+            return left / width, top / height, w / width, h / height
+    return None
 
 
 def find_display(edges: np.ndarray, center: float) -> Box | None:
@@ -83,7 +127,7 @@ def presentations(
         if group and (sample.time - group[-1].time > .85 or sample.face_count > 1
                       or any(group[-1].time < c <= sample.time for c in cuts)):
             flush()
-        if sample.display is None or sample.time not in boxes:
+        if sample.display is None or sample.distant_center is not None or sample.time not in boxes:
             continue
         if group and np.max(np.abs(np.subtract(sample.display, group[0].display))) > .04:
             flush()

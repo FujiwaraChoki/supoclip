@@ -1153,7 +1153,18 @@ def analyze_vertical_clip(
                     boxes = _detect_face_boxes(frame, face_detector, haar)
                 prev_boxes = boxes
             if context_analyzer is not None:
-                context.append(context_analyzer.measure(frame, boxes, t))
+                sample = context_analyzer.measure(frame, boxes, t)
+                if not boxes and face_detector is not None and len(context) % 3 == 0 and len(context) < 180:
+                    from dataclasses import replace
+                    try:
+                        from .presenter_layout import distant_subject
+
+                        center, display = distant_subject(frame, face_detector)
+                        if center is not None:
+                            sample = replace(sample, distant_center=center, display=display)
+                    except Exception as exc:
+                        logger.debug("Distant subject detection unavailable: %s", exc)
+                context.append(sample)
             if not boxes:
                 track.append((t, None, 0.0))
                 face_samples.append((t, []))
@@ -1552,6 +1563,25 @@ def plan_fit_windows(
     for shot in plan:
         if shot["kind"] != "fit":
             continue
+        if shot.get("reason") == "wide_presentation":
+            inside = [s for s in samples if shot["start"] <= s.time < shot["end"]]
+            people = [s.distant_center for s in inside if s.distant_center is not None]
+            boards = [s.display for s in inside if s.display is not None]
+            if people and boards:
+                left = min(min(people) - .08, min(box[0] for box in boards))
+                right = max(max(people) + .08, max(box[0] + box[2] for box in boards))
+                add(shot["start"], shot["end"], left, right)
+            else:
+                add(shot["start"], shot["end"], 0., 1.)
+            continue
+        if shot.get("reason") == "closing_title":
+            # The centred result is the subject. Keep about 10% breathing
+            # room per side and never zoom past a full-height portrait crop.
+            left, right = shot["title_left"], shot["title_right"]
+            level = min(1.0, max((right - left) / .80, height * 9 / 16 / width))
+            runs.append({"start": shot["start"], "end": shot["end"], "left": left, "right": right,
+                         "level": level, "settled": True})
+            continue
         if shot.get("protected"):
             left, right = shot["protected"]
             left, right = max(0.0, left - FIT_DETAIL_MARGIN_FRAC), min(1.0, right + FIT_DETAIL_MARGIN_FRAC)
@@ -1835,7 +1865,8 @@ def _fit_overlays(base: str, layers: List[Tuple[str, List[Tuple[float, float]]]]
 
 
 def build_full_frame_filter(
-    blur_sigma: int = 14, fit_windows: Optional[List[FitWindow]] = None
+    blur_sigma: int = 14, fit_windows: Optional[List[FitWindow]] = None,
+    black_from: Optional[float] = None,
 ) -> str:
     """Preserve the complete source on a vertical canvas, without a crop branch.
 
@@ -1843,9 +1874,10 @@ def build_full_frame_filter(
     leaves empty margins; without them the whole frame is letterboxed.
     """
     bg_sigma = max(1, blur_sigma // 2)
+    fade = f"fade=t=out:st={black_from:.3f}:d=0.04," if black_from is not None else ""
     background = (
         "[bgsrc]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,"
-        f"gblur=sigma={bg_sigma}:steps=2,scale=1080:1920:flags=bilinear,setsar=1[bg];"
+        f"gblur=sigma={bg_sigma}:steps=2,{fade}scale=1080:1920:flags=bilinear,setsar=1[bg];"
     )
     if not fit_windows:
         return (
@@ -2275,6 +2307,8 @@ def _describe_vertical_layout(
 
     face_crop = None
 
+    black_from = plan[-1]["start"] if plan and plan[-1].get("on_black") else None
+
     def with_shots(result: Dict[str, Any]) -> Dict[str, Any]:
         # A clip that switches between frame-filling crops and fitted content gets its shots, in the interview
         # layout's terms (crop or cover = "single", fit = "fit"), so the look captions sit at mid-chest on a crop
@@ -2427,11 +2461,11 @@ def _describe_vertical_layout(
                     f"scale=1080:-2:flags=lanczos,crop=1080:1920{sharpen_tail},setsar=1[vout]"
                 )
                 return with_shots(described("crop", direct_chain, "complex", None))
-            return with_shots(described("crop", build_full_frame_filter(fit_windows=fit_windows), "complex", None))
+            return with_shots(described("crop", build_full_frame_filter(fit_windows=fit_windows, black_from=black_from), "complex", None))
         if covers:
             return with_shots(described(
-                "compositor", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
-        return with_shots(described("fit", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
+                "compositor", build_full_frame_filter(fit_windows=fit_windows, black_from=black_from), "complex", 0.80))
+        return with_shots(described("fit", build_full_frame_filter(fit_windows=fit_windows, black_from=black_from), "complex", 0.80))
 
     # choose_talking_head_layout already refuses cut-heavy clips (more than
     # four cuts). One jump cut must not drop stage, stack, or gallery layouts.
@@ -2486,7 +2520,7 @@ def _describe_vertical_layout(
             result["foregrounds"] = talking["foregrounds"]
         return result
     if all(s["kind"] == "fit" for s in plan):
-        return with_shots(described("fit", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
+        return with_shots(described("fit", build_full_frame_filter(fit_windows=fit_windows, black_from=black_from), "complex", 0.80))
 
     face_widths = {t: max(boxes, key=lambda box: box[2] * box[3])[2] for t, boxes in face_samples if boxes}
     keys = build_crop_trajectory(track, width, crop_w, face_widths=face_widths) if track else []
@@ -2516,11 +2550,21 @@ def _describe_vertical_layout(
     face_shots = [foreground(s["start"], s["end"], "face", s.get("reason", "face"), 1920, face_crop)
                   for s in plan if s["kind"] == "face"]
     if not fit_intervals:
+        from .interview_layout import crowded_headroom
+
+        cuts = [t for t in scene_cuts if t > .5 or any(b for s, b in face_samples if s < t)]
+        until = min([HOOK_TITLE_SECONDS, duration, *cuts])
+        opening = {t: boxes[0] for t, boxes in face_samples if t < until and len(boxes) == 1}
+        title = {}
+        if (until >= .8 * HOOK_TITLE_SECONDS and crowded_headroom(opening, height, until)
+                and all(len(boxes) <= 1 and (t < until or not boxes)
+                        for t, boxes in face_samples if t < HOOK_TITLE_SECONDS)):
+            title["hook_center_y"] = .60
         # Static, all-face clip: add the slow Ken Burns punch-in. (The moving
         # tracked crop and the compositor path keep the plain chain — they
         # already have motion, and zoompan's re-timing would fight overlays.)
         if not moving:
-            still = {"foregrounds": face_shots, "crop_windows": [(0.0, float(duration), static_x / width, (static_x + crop_w) / width)]}
+            still = {**title, "foregrounds": face_shots, "crop_windows": [(0.0, float(duration), static_x / width, (static_x + crop_w) / width)]}
             zoom = kenburns_zoom_fragment(duration)
             if not allow_kenburns:
                 return {**described("crop", crop_chain, "vf", bleed_caption(face_samples), zoom is not None),
@@ -2533,7 +2577,7 @@ def _describe_vertical_layout(
                     bleed_caption(face_samples),
                 ), **still}
             return {**described("crop", crop_chain, "vf", bleed_caption(face_samples)), **still}
-        return {**described("crop", crop_chain, "vf", bleed_caption(face_samples)), "foregrounds": face_shots}
+        return {**described("crop", crop_chain, "vf", bleed_caption(face_samples)), **title, "foregrounds": face_shots}
 
     face_intervals = [(s["start"], s["end"]) for s in plan if s["kind"] == "face"]
     logger.info(
