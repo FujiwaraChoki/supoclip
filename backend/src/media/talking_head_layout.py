@@ -57,16 +57,6 @@ def _median(values: Sequence[float]) -> float:
     return ordered[len(ordered) // 2]
 
 
-def _even_box(box: Box) -> Tuple[int, int, int, int]:
-    x, y, w, h = box
-    return (
-        int(round(x)),
-        int(round(y)),
-        max(2, int(round(w))),
-        max(2, int(round(h))),
-    )
-
-
 def dominant_face_bottom(samples: Sequence[FaceFrame], height: int) -> Optional[float]:
     """Median bottom edge of the largest face, as a fraction of the source height."""
     if height <= 0:

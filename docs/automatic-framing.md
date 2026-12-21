@@ -115,7 +115,7 @@ garbled letter, "507" for "50?").
 
 A subtitle that is up for under a second is in none of the sampled frames. The
 bottom strip is therefore watched four times a second for light glyphs with
-dark edges arriving (`strip_text_moments`), and the strongest arrivals are
+dark edges arriving (`strip_jumps`), and the strongest arrivals are
 read up to three times each, the strip alone and enlarged. Rows a subtitle
 shares with a score bar or a title count as captions only where the subtitle
 was read (`mixed`), and only those moments are painted. Up to five heights

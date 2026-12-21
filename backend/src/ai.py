@@ -2,7 +2,6 @@
 AI-related functions for transcript analysis with enhanced precision and virality scoring.
 """
 
-from pathlib import Path
 from typing import List, Dict, Any, Optional, Literal
 import asyncio
 import logging
@@ -2538,8 +2537,3 @@ async def get_most_relevant_parts_by_transcript(
     except Exception as e:
         logger.error(f"Error in transcript analysis: {e}")
         raise RuntimeError(f"Transcript analysis failed: {str(e)}") from e
-
-
-def get_most_relevant_parts_sync(transcript: str) -> TranscriptAnalysis:
-    """Synchronous wrapper for the async function."""
-    return asyncio.run(get_most_relevant_parts_by_transcript(transcript))

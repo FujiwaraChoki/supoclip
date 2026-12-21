@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
-from typing import Optional, Dict, Any  # Dict/Any kept for return type hints
+from typing import Optional
 import logging
 
 logger = logging.getLogger(__name__)
@@ -60,28 +60,6 @@ class SourceRepository:
 
         logger.info(f"Created source {source_id}: {title} ({source_type})")
         return source_id
-
-    @staticmethod
-    async def get_source_by_id(
-        db: AsyncSession, source_id: str
-    ) -> Optional[Dict[str, Any]]:
-        """Get source by ID."""
-        result = await db.execute(
-            text("SELECT * FROM sources WHERE id = :source_id"),
-            {"source_id": source_id},
-        )
-        row = result.fetchone()
-
-        if not row:
-            return None
-
-        return {
-            "id": row.id,
-            "type": row.type,
-            "title": row.title,
-            "url": getattr(row, "url", None),
-            "created_at": row.created_at,
-        }
 
     @staticmethod
     async def delete_unused_source(db: AsyncSession, source_id: str) -> None:

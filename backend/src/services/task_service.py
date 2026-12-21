@@ -48,14 +48,14 @@ from .task_completion_email_service import (
 )
 from ..config import Config, get_config
 from ..transcription_profile import transcription_profile
-from ..youtube_utils import cleanup_downloaded_files, extract_video_id
+from ..youtube_utils import cleanup_downloaded_files, get_youtube_video_id
 from ..youtube_proxy import YouTubeGeoRestrictedError, is_age_restricted_error
 from ..source_range import SourceRange, media_duration, public_range_fields
 from ..youtube_source import load_time_map, localize_segment, restore_clip_timeline, transcript_source_for
 from ..clip_cleanup import normalize_clip_cleanup_settings
 from ..clip_duration import clip_duration, validate_clip_length
 from ..ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION, sanitize_hook_title
-from ..clip_source_map import load_clip_caption_settings, normalize_source_ranges, source_range_bounds
+from ..clip_source_map import normalize_source_ranges, source_range_bounds
 from ..media.timeline import seconds_to_mmss
 from ..workflows.boundaries import cleanup_key
 from ..onboarding.preview import is_locked_preview, locked_moments, mark_preview_used, pick_preview
@@ -337,7 +337,7 @@ class TaskService(ClipEditingMixin):
 
         if source_type == "youtube":
             try:
-                video_id = extract_video_id(url)
+                video_id = get_youtube_video_id(url)
                 if video_id:
                     try:
                         if not range_dir:
@@ -1387,7 +1387,7 @@ class TaskService(ClipEditingMixin):
         source = await run_in_thread(
             source_preview,
             source_path=source_path,
-            youtube_video_id=extract_video_id(url) if source_type == "youtube" and url else None,
+            youtube_video_id=get_youtube_video_id(url) if source_type == "youtube" and url else None,
         )
         previews = TaskPreviews(source=source, clips=clip_previews)
 
@@ -1588,7 +1588,7 @@ class TaskService(ClipEditingMixin):
                 path = str(self.video_service.resolve_local_video_path(source_url))
             await queue_delete(self.db, path)
         elif source_url and MediaStorage().enabled:
-            video_id = extract_video_id(source_url)
+            video_id = get_youtube_video_id(source_url)
             if video_id:
                 await queue_delete(self.db, MediaStorage().youtube_metadata_reference(video_id))
         # Delete all clips for this task

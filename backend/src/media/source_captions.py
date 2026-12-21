@@ -504,16 +504,6 @@ def _frame_lines_from_words_and_frame(
     return [line for line in lines if READ_TOP <= (line["top"] + line["bottom"]) / 2 <= SEARCH_BOTTOM]
 
 
-def _frame_lines(
-    video_path: Path, capture: Any, moment: float, read: Any, region: Tuple[float, float] = (READ_TOP, 1.0),
-) -> List[Dict[str, Any]]:
-    """Text lines of one frame: what the OCR reads anywhere in it (a creator's captions sit at the top as
-    often as at the bottom), plus outlined glyph rows in the lower part that it cannot read."""
-    words = read(video_path, moment, region) if read else None
-    frame = _frame_at(capture, moment) if capture is not None else None
-    return _frame_lines_from_words_and_frame(words, frame)
-
-
 def _band_from_frames(frames: Sequence[Sequence[Dict[str, Any]]]) -> Optional[Tuple[float, List[List[Dict[str, Any]]]]]:
     """The height most frames write at: (centre, the lines there per frame), or None."""
     centres = [(line["top"] + line["bottom"]) / 2 for frame in frames for line in frame]
@@ -688,51 +678,6 @@ def captions_from_frames(
     return SourceCaptions(**{**first.__dict__, "more": rest})
 
 
-def outlined_text_moments(video_path: Path, duration: float) -> List[float]:
-    """Moments (clip seconds) at which the lower part of the picture shows an outlined row of glyphs.
-
-    One cheap pass over the whole clip (SCAN_FPS frames a second, small): a subtitle that is up for a second
-    in a minute falls between sixteen sampled frames, but not between these. Each run of such frames gives
-    its middle, and a second moment when it lasts.
-    """
-    out_w = ANALYSIS_WIDTH
-    probe = cv2.VideoCapture(str(video_path))
-    try:
-        width = int(probe.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        height = int(probe.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-    finally:
-        probe.release()
-    if width <= 0 or height <= 0 or duration <= 0:
-        return []
-    out_h = max(2, int(round(height * out_w / width)) // 2 * 2)
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(video_path), "-an", "-sn",
-         "-vf", f"fps={SCAN_FPS},scale={out_w}:{out_h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
-        capture_output=True, timeout=max(120, int(duration * 4)),
-    )
-    size = out_w * out_h * 3
-    count = len(result.stdout) // size if result.returncode == 0 else 0
-    if count < 1:
-        return []
-    frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, out_h, out_w, 3)
-    hits = [bool(caption_lines_in_frame(frame)) for frame in frames]
-    moments: List[float] = []
-    index = 0
-    while index < count:
-        if not hits[index]:
-            index += 1
-            continue
-        stop = index
-        while stop + 1 < count and hits[stop + 1]:
-            stop += 1
-        first, last = (index + 0.5) / SCAN_FPS, (stop + 0.5) / SCAN_FPS
-        moments.append((first + last) / 2)
-        if last - first >= SCAN_SECOND_READ_SECONDS:
-            moments.append(first + (last - first) * 0.15)
-        index = stop + 1
-    return [min(moment, max(0.0, duration - 0.05)) for moment in moments]
-
-
 # A subtitle that is up for under a second (a single short line in a minute-long clip) is never among the
 # sampled frames and, plain white on a busy picture, not an outlined row either. Text arriving in the bottom
 # strip is a jump in hard edges there: the strip is watched at STRIP_FPS, and its strongest jumps are read,
@@ -745,36 +690,6 @@ STRIP_MIN_ENERGY = 0.05
 STRIP_BRIGHT_LEVEL = 200         # subtitles are light: only hard edges next to pixels this bright count
 STRIP_MAX_READS = 9
 STRIP_READ_REGION = (0.76, 1.0)
-
-
-def strip_text_moments(video_path: Path, duration: float) -> List[float]:
-    """Moments (clip seconds) at which text seems to come up in the bottom strip, the strongest appearance
-    first; up to three per appearance."""
-    out_w = ANALYSIS_WIDTH
-    probe = cv2.VideoCapture(str(video_path))
-    try:
-        width = int(probe.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        height = int(probe.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-    finally:
-        probe.release()
-    if width <= 0 or height <= 0 or duration <= 0:
-        return []
-    out_h = max(2, int(round(height * out_w / width)) // 2 * 2)
-    top, bottom = int(STRIP_ROWS[0] * out_h), int(STRIP_ROWS[1] * out_h)
-    left, right = int(STRIP_COLUMNS[0] * out_w), int(STRIP_COLUMNS[1] * out_w)
-    strip_w, strip_h = (right - left) // 2 * 2, (bottom - top) // 2 * 2
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(video_path), "-an", "-sn",
-         "-vf", f"fps={STRIP_FPS},scale={out_w}:{out_h},crop={strip_w}:{strip_h}:{left}:{top},format=gray",
-         "-f", "rawvideo", "-"],
-        capture_output=True, timeout=max(120, int(duration * 4)),
-    )
-    size = strip_w * strip_h
-    count = len(result.stdout) // size if result.returncode == 0 and size else 0
-    if count < 4:
-        return []
-    frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, strip_w)
-    return strip_jumps([bright_edge_energy(frame) for frame in frames], duration)
 
 
 def bright_edge_energy(gray: np.ndarray) -> float:
@@ -792,7 +707,7 @@ def bright_edge_energy(gray: np.ndarray) -> float:
 
 
 def strip_jumps(energies: Sequence[float], duration: float) -> List[float]:
-    """The moments of ``strip_text_moments`` from the strip's edge energy, one value per 1/STRIP_FPS seconds."""
+    """Find subtitle arrivals from the strip energy sampled at STRIP_FPS."""
     if len(energies) < 4:
         return []
     usual = float(np.median(energies))
@@ -1002,12 +917,12 @@ def analyze_source_captions(
 
     ``words`` are the clip's spoken words on its own timeline (text, start, end): frames are sampled while
     they are said and what is written is compared with them. A pass over the whole clip adds the moments an
-    outlined row of glyphs is on screen (``outlined_text_moments``), so captions that come and go are read
+    outlined row of glyphs is on screen (``_scan_text_moments``), so captions that come and go are read
     where they are. ``read`` defaults to the local OCR; without a working OCR only outlined captions are
     found and their kind is "text".
     """
     from .ffmpeg import ffprobe_duration, rendered_ranges_duration
-    from .screen_text import ocr_available, read_frame_words, read_frame_words_cached, read_frame_words_from_image
+    from .screen_text import ocr_available, read_frame_words, read_frame_words_cached
 
     if read is None:
         read = read_frame_words if ocr_available() else None
