@@ -31,7 +31,7 @@ overrides:
 
 patchedDependencies:
   distortion-waves@0.1.0:
-    hash: aa8f351d8ddea462f31473240b39fb05993977e54eb7cbb75edb5d4040a180f5
+    hash: 865254eb0f20b800a6ba17b51bfeb0c474fc38d262db23be829906a8f9a63c06
     path: patches/distortion-waves@0.1.0.patch
 
 importers:
@@ -88,7 +88,7 @@ importers:
         version: 2.1.1
       distortion-waves:
         specifier: 0.1.0
-        version: 0.1.0(patch_hash=aa8f351d8ddea462f31473240b39fb05993977e54eb7cbb75edb5d4040a180f5)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
+        version: 0.1.0(patch_hash=865254eb0f20b800a6ba17b51bfeb0c474fc38d262db23be829906a8f9a63c06)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
       lucide-react:
         specifier: ^0.532.0
         version: 0.532.0(react@19.1.10)
@@ -7851,7 +7851,7 @@ snapshots:
 
   detect-node-es@1.1.0: {}
 
-  distortion-waves@0.1.0(patch_hash=aa8f351d8ddea462f31473240b39fb05993977e54eb7cbb75edb5d4040a180f5)(react-dom@19.1.10(react@19.1.10))(react@19.1.10):
+  distortion-waves@0.1.0(patch_hash=865254eb0f20b800a6ba17b51bfeb0c474fc38d262db23be829906a8f9a63c06)(react-dom@19.1.10(react@19.1.10))(react@19.1.10):
     dependencies:
       react: 19.1.10
       react-dom: 19.1.10(react@19.1.10)

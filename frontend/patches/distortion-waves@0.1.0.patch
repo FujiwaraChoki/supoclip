@@ -1,5 +1,5 @@
 diff --git a/dist/index.es.js b/dist/index.es.js
-index ddef5414a5ca6306e5a625b74aba7812928986b7..d0e8dcadf9da6968e71b4127322afc76081dcc20 100644
+index ddef5414a5ca6306e5a625b74aba7812928986b7..feb6c6c74e96063a6277f1c40b9335c942a6d905 100644
 --- a/dist/index.es.js
 +++ b/dist/index.es.js
 @@ -633,15 +633,30 @@ void main() {
@@ -71,7 +71,7 @@ index ddef5414a5ca6306e5a625b74aba7812928986b7..d0e8dcadf9da6968e71b4127322afc76
 +      this.dots = gl.createBuffer();
 +      if (!this.quad || !this.dots) throw new Error("WebGL buffer unavailable");
 +      gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
-+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]), gl.STATIC_DRAW);
++      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 +      this.ok = true;
 +    } catch {
 +      for (const program of [this.main, this.blur, this.copy, this.dot]) {

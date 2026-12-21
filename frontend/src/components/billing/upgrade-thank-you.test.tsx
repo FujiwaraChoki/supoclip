@@ -48,6 +48,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("uploads all four corners in triangle strip order for the full-screen passes", () => {
+  const bufferData = vi.fn();
+  getContext.mockReturnValue(Object.assign(lostContext(), {
+    isContextLost: () => false,
+    createProgram: () => ({}),
+    createShader: () => ({}),
+    createBuffer: () => ({}),
+    getShaderParameter: () => true,
+    getProgramParameter: () => true,
+    bufferData,
+  }));
+
+  const renderer = new WaveRenderer(document.createElement("canvas"), { alpha: true });
+  expect(renderer.ok).toBe(true);
+  expect(bufferData.mock.calls[0][1]).toEqual(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
+  renderer.dispose();
+});
+
 describe("a lost WebGL context", () => {
   it("leaves the renderer not ok instead of throwing", () => {
     let renderer: WaveRenderer | undefined;
