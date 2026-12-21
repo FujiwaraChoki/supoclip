@@ -365,6 +365,63 @@ def test_captions_shown_only_on_stressed_phrases_are_found_from_two_frames():
     assert captions_from_frames(frames, spoken) is None
 
 
+def test_captions_of_one_word_at_a_time_are_captions_only_when_they_follow_the_speech(tmp_path, monkeypatch):
+    # One small word at a time: the OCR read four of sixteen, which used to be nothing, so ours went on top.
+    texts = ["the", "harbour", "was", "quiet", "until", "seven", "boats", "came", "home", "with", "lanterns",
+             "lit", "along", "every", "wooden", "rail"]
+    words = [{"text": text, "start": index * 1.0, "end": index + 0.8} for index, text in enumerate(texts)]
+    frames = [[] for _ in texts]
+    for index in (1, 6, 10, 14):
+        frames[index] = [_line(texts[index], top=0.70, bottom=0.73, left=0.45, right=0.55)]
+    found = captions_from_frames(frames, [[text] for text in texts], moments=[index + 0.4 for index in range(16)])
+    assert found is not None and found.kind == "speech" and found.unsure
+
+    def followed(boxes):
+        monkeypatch.setattr("src.media.ffmpeg.ffprobe_video_size", lambda _p: (1920, 1080))
+        monkeypatch.setattr(source_captions, "track_caption_boxes", lambda *_a, **_k: boxes)
+        return source_captions._with_followed_coverage(found, tmp_path / "clip.mp4", words, 16.0, {})
+
+    track = followed([_paint(index, index + 0.9, 0.44, 0.56, 0.69, 0.74) for index in range(16)])
+    assert track.coverage == 1.0
+    # The crop holds them whole: the source already captions the speech.
+    assert plan_caption_action(track, [(0.0, 16.0)], 16.0, cut=[]) == "suppress"
+    # An explainer's key words, said while they show now and then, are part of the picture.
+    assert followed([_paint(6.0, 7.0, 0.44, 0.56, 0.69, 0.74), _paint(10.0, 11.0, 0.44, 0.56, 0.69, 0.74)]) is None
+    # The words must be the speech, and different ones.
+    frames[6] = frames[10] = frames[14] = frames[1]
+    assert captions_from_frames(frames, [["harbour"]] * 16) is None
+
+
+def test_a_caption_track_in_the_middle_is_painted_though_one_read_missed_it(tmp_path, monkeypatch):
+    # Four quick reads, one of them between two lines: "three quarters of the speech", so a sentence cut at both
+    # ends stayed in the picture and ours were drawn below it.
+    quick = SourceCaptions(band=(0.48, 0.54), left=0.14, right=0.86, kind="speech", coverage=0.75, match=1.0,
+                           subtitle_like=False)
+    assert plan_caption_action(quick, [(0.0, 20.0)], 20.0) == "avoid"
+    monkeypatch.setattr("src.media.ffmpeg.ffprobe_video_size", lambda _p: (1920, 1080))
+    monkeypatch.setattr(source_captions, "track_caption_boxes",
+                        lambda *_a, **_k: [_paint(0.0, 9.0, 0.1, 0.9, 0.47, 0.55), _paint(9.6, 19.0, 0.1, 0.9, 0.47, 0.55)])
+    words = [{"text": "word", "start": float(index), "end": index + 0.5} for index in range(20)]
+    followed = source_captions._with_followed_coverage(quick, tmp_path / "clip.mp4", words, 20.0, {})
+    assert followed.coverage >= 0.9
+    assert plan_caption_action(followed, [(0.0, 20.0)], 20.0) == "mask"
+    # Ours take its row in a full-height crop; a stacked layout moves rows, and the bottom strip is too low.
+    assert source_captions.painted_caption_row(followed, "crop") == pytest.approx(0.51)
+    assert source_captions.painted_caption_row(followed, "interview") is None
+    low = SourceCaptions(band=(0.86, 0.94), left=0.2, right=0.8, kind="speech", coverage=0.95, match=1.0)
+    assert source_captions.painted_caption_row(low, "crop") is None
+
+
+def test_the_text_detector_says_where_to_look_when_nothing_could_be_read(tmp_path):
+    video = tmp_path / "words.mp4"
+    _caption_clip(video, ["harbour", "quiet", "seven", "boats"], row=390)
+    pictures = [_frame_of(video, index + 0.5) for index in range(4)]
+    top, bottom = source_captions._centred_text_row(pictures)
+    assert top < 390 / 540 < bottom + 0.02 and bottom - top < 0.12
+    _caption_clip(video, ["harbour", "", "", ""], row=390)
+    assert source_captions._centred_text_row([_frame_of(video, index + 0.5) for index in range(4)]) is None
+
+
 def test_a_subtitle_for_a_voice_the_transcript_missed_is_found_from_the_two_frames_it_is_up():
     # A big yellow line for somebody off-camera, on screen for a second. The scan for outlined rows put two
     # reads on it; it is not what the transcript says at that moment.
