@@ -58,6 +58,9 @@ vi.mock("@/server/workspace", async (importOriginal) => {
 vi.mock("@/server/stripe-team-billing", () => stripeTeamMocks);
 vi.mock("@/lib/monetization", () => ({ monetizationEnabled: true }));
 
+import { BillingAccountHoldError } from "@/lib/stripe-accounts";
+import { TeamError } from "@/server/teams";
+import * as invitationRoute from "./[teamId]/invitations/[invitationId]/route";
 import * as teamsRoute from "./route";
 import * as activeRoute from "./active/route";
 import * as teamDetailRoute from "./[teamId]/route";
@@ -295,6 +298,45 @@ describe("Next.js Team API routes", () => {
     const body = await res.json();
     expect(body.emailSent).toBe(false);
     expect(body.inviteUrl).toContain("/invite/");
+  });
+
+  it("sends the rotated link when resending an invitation", async () => {
+    const team = { id: "t1", name: "Crew", plan: "team", subscription_status: "active" };
+    const invitation = {
+      id: "invite", email: "editor@example.com", role: "member",
+      expires_at: new Date(Date.now() + 86400000), updated_at: new Date(0), team,
+    };
+    prismaMock.teamMember.findUnique.mockResolvedValue({ role: "owner" });
+    prismaMock.teamInvitation.findFirst.mockResolvedValue(invitation);
+    prismaMock.teamInvitation.update.mockResolvedValue(invitation);
+    fetchBackendMock.mockResolvedValue(Response.json({ status: "ok" }));
+
+    const res = await invitationRoute.POST(jsonReq({}), ctx({ teamId: team.id, invitationId: invitation.id }));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.emailSent).toBe(true);
+    expect(body.invitation).not.toHaveProperty("createdAt");
+    const [path, init] = fetchBackendMock.mock.calls[0];
+    expect(path).toBe("/teams/invite-email");
+    expect(init).toMatchObject({ userId: "u-owner", teamId: team.id });
+    expect(JSON.parse(init.body)).toMatchObject({ invite_url: body.inviteUrl, recipient_email: invitation.email });
+  });
+
+  it("keeps seat details out of checkout errors and maps billing holds to conflicts", async () => {
+    prismaMock.teamMember.findUnique.mockResolvedValue({ role: "owner" });
+    const error = new TeamError("Seats full", 409, "seat_limit_reached", { occupiedSeats: 5 });
+    stripeTeamMocks.updateTeamSeats.mockRejectedValue(error);
+    stripeTeamMocks.createTeamCheckoutSession.mockRejectedValue(error);
+    stripeTeamMocks.createTeamBillingPortalSession.mockRejectedValue(new BillingAccountHoldError());
+    const team = ctx({ teamId: "t1" });
+
+    const seats = await seatsRoute.POST(jsonReq({ seats: 3 }), team);
+    expect(await seats.json()).toMatchObject({ occupiedSeats: 5 });
+    const checkout = await checkoutRoute.POST(jsonReq({}), team);
+    expect(await checkout.json()).toEqual({ error: error.message, code: error.code });
+    const portal = await portalRoute.POST(jsonReq({}), team);
+    expect(portal.status).toBe(409);
+    expect(await portal.json()).toMatchObject({ code: "billing_transfer_pending" });
   });
 
   it("enforces owner-only billing & seat routes and clears cookie when a member leaves", async () => {

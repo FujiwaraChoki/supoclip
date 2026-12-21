@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { teamErrorResponse } from "@/app/api/teams/responses";
 import { monetizationEnabled } from "@/lib/monetization";
 import { fetchBackend } from "@/server/backend-api";
 import { getPrismaClient } from "@/server/prisma";
@@ -10,11 +11,10 @@ import {
 import {
   canManageBilling,
   canManageMembers,
-  TeamError,
   transferTeamOwnership,
   validateTeamName,
 } from "@/server/teams";
-import { WORKSPACE_COOKIE } from "@/server/workspace";
+import { setWorkspaceCookie } from "@/server/workspace";
 
 const BILLABLE_STATUSES = new Set(["active", "trialing", "past_due", "unpaid"]);
 
@@ -201,14 +201,7 @@ export async function PATCH(
     });
     return NextResponse.json({ team: updated });
   } catch (error) {
-    if (error instanceof TeamError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: error.status },
-      );
-    }
-    console.error("Failed to update team", error);
-    return NextResponse.json({ error: "Failed to update team" }, { status: 500 });
+    return teamErrorResponse(error, "Failed to update team");
   }
 }
 
@@ -301,12 +294,6 @@ export async function DELETE(
   });
 
   const response = NextResponse.json({ deleted: true });
-  response.cookies.set(WORKSPACE_COOKIE, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 0,
-  });
+  setWorkspaceCookie(response, null);
   return response;
 }

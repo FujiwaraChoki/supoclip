@@ -1,16 +1,15 @@
 import { NextResponse } from "next/server";
+import { teamErrorResponse } from "@/app/api/teams/responses";
 import { monetizationEnabled } from "@/lib/monetization";
 import { teamPlanAvailable } from "@/server/billing-plans";
 import { getPrismaClient } from "@/server/prisma";
 import { getServerSession } from "@/server/session";
-import { createTeamForUser, TeamError } from "@/server/teams";
+import { createTeamForUser } from "@/server/teams";
 import {
   getActiveTeamIdFromCookies,
   getVerifiedActiveTeamId,
-  WORKSPACE_COOKIE,
+  setWorkspaceCookie,
 } from "@/server/workspace";
-
-const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
 export async function GET() {
   const session = await getServerSession();
@@ -65,13 +64,7 @@ export async function GET() {
   // A cookie left behind by a removed membership, a deleted team or another
   // account on this browser is dropped, so it is not carried for a year.
   if (!activeTeamId && (await getActiveTeamIdFromCookies())) {
-    response.cookies.set(WORKSPACE_COOKIE, "", {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 0,
-    });
+    setWorkspaceCookie(response, null);
   }
   return response;
 }
@@ -116,22 +109,9 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     );
-    response.cookies.set(WORKSPACE_COOKIE, team.id, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: COOKIE_MAX_AGE_SECONDS,
-    });
+    setWorkspaceCookie(response, team.id);
     return response;
   } catch (error) {
-    if (error instanceof TeamError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code, ...(error.details ?? {}) },
-        { status: error.status },
-      );
-    }
-    console.error("Failed to create team", error);
-    return NextResponse.json({ error: "Failed to create team" }, { status: 500 });
+    return teamErrorResponse(error, "Failed to create team", { includeDetails: true });
   }
 }
