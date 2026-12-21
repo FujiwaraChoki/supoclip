@@ -60,6 +60,26 @@ The event has no account id. A job that waited only because that account was
 already rendering does not use this clock: it is queued again with a new
 enqueue time.
 
+## Checks on finished clips
+
+After a render the worker looks at the finished clip (`backend/src/media/clip_checks.py`) and writes one
+`Clip checked` line. It only flags defects: it never changes, delays or fails a clip.
+
+| Flag | What a viewer sees |
+|------|--------------------|
+| `caption_glyphs` | Caption or title letters drawn wrong: empty boxes, unjoined Arabic, misplaced Indic vowel signs, letters no font has. |
+| `source_smear` | Streaks where the source's own captions were painted out. |
+| `title_over_face` | The hook title covers eyes, nose or mouth for at least half a second. Titles drawn by the Dynamic edits stage are not checked. |
+
+Fields: `clip_check_revision` (the build), `clip_check_flags`, `clip_check_flag_count`, `clip_check_ran` (checks
+that applied to this clip), `clip_check_errors` (checks that could not run), `clip_check_ms`, and
+`clip_check_compromised_share`: the share of the clip where the layout planner noted that the crop leaves
+something out. That last one is a trend to watch, not a defect; most such shots look fine.
+
+For a defect rate, count the lines whose `clip_check_flags` holds a name, divided by the lines whose
+`clip_check_ran` holds it, per `clip_check_revision`. The numbers behind each flag are in the clip's sidecar
+(`vertical_layout.framing.checks`), when the format has a framing report. No clip text is logged or stored.
+
 ## Product funnel events
 
 Custom events measure signup → first generation → payment → retention. Each
