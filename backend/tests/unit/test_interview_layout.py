@@ -552,6 +552,14 @@ def test_small_faces_around_two_people_do_not_make_a_crowd():
     assert [(s["kind"], s["reason"]) for s in result["segments"]] == [("pair", "two_people")] * 2
 
 
+def test_people_a_little_further_away_still_make_a_group():
+    # Two rows at a table: the back row is smaller, and belongs to the shot.
+    back = [(80.0, 60.0, 95.0, 125.0), (1700.0, 60.0, 95.0, 125.0)]
+    faces, context = samples([PAIR_SHOT, (4, 10, [HOST, GUEST, *back])])
+    _, segments = composed(faces, context, [4], 10)
+    assert segments[1].reason != "two_people"
+
+
 def test_a_camera_inset_whose_face_changes_size_is_no_second_person():
     # The detector sees the small face in the inset, or a large one in the inset and the picture around it.
     shots = [PAIR_SHOT]
