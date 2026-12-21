@@ -10,11 +10,11 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 import subprocess
 import tempfile
 import threading
-import unicodedata
 import uuid
 
 from .caption_templates import get_template
-from .workflows.language import is_no_space
+from .word_spacing import split_words
+from .workflows.language import is_no_space_char
 from .media.ffmpeg import audio_edge_fades, ffprobe_video_size, subtitles_filter_fragment
 from .media.source_limits import FPS_EPSILON, MAX_OUTPUT_FPS, probe_video_geometry
 from .video_utils import (
@@ -311,23 +311,17 @@ def caption_tokens(text: str, timed_words: List[Dict[str, Any]]) -> List[str]:
 
     Chinese, Japanese and Thai clips store text without spaces, which would
     otherwise read as a single word held for the whole clip. Unedited text gets
-    the transcript's own words back; edited text is split by character.
+    the transcript's own words back; edited text is split by character, and a
+    word in another script between them stays whole.
     """
     tokens = text.split()
-    if not is_no_space(None, "".join(tokens)):
+    if not any(is_no_space_char(char) for char in text):
         return tokens
     spoken = [str(word.get("text", "")).strip() for word in timed_words]
     spoken = [word for word in spoken if word]
     if "".join(spoken) == "".join(tokens):
         return spoken
-    characters: List[str] = []
-    for character in "".join(tokens):
-        # Combining marks (Thai vowels and tones) stay on their base character.
-        if characters and unicodedata.category(character).startswith("M"):
-            characters[-1] += character
-        else:
-            characters.append(character)
-    return characters
+    return split_words(text)
 
 
 def _caption_words_with_timings(
