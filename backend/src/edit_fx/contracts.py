@@ -418,6 +418,14 @@ class FxCaptionStyle(_Strict):
     rows: tuple[CaptionRow, ...] = Field(default=(), max_length=400)
 
 
+class FxHookAnchor(_Strict):
+    """Where a title moved by hand was standing: its top edge (fraction of H), its automatic size (1, or smaller to clear
+    a face) and the E time it left at, when that was before its window's end."""
+    top: float = Field(ge=0, le=1)
+    scale: float = Field(default=1, ge=0.2, le=1)
+    end: Optional[float] = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+
+
 class FxHookTitle(_Strict):
     """The hook title drawn by fx-core (``hook.ts``): a white label hugging each line or big outlined type, by the
     clip's caption template, with the numbers and power words marked. fx-core lays it out and places it; see
@@ -432,6 +440,9 @@ class FxHookTitle(_Strict):
     x: float = Field(default=0, ge=-1, le=1)   # studio offset from the automatic position (fractions of W and H)
     y: float = Field(default=0, ge=-1, le=1)
     scale: float = Field(default=1, ge=0.2, le=4)
+    # The offset starts here and the title is not placed again. Absent with an offset or a scale: fx-core places the title
+    # by the rule those were made against (hook.ts ``placeHook``).
+    anchor: Optional[FxHookAnchor] = Field(default=None, exclude_if=lambda value: value is None)
     # Rows (top, bottom; fractions of H) holding text fx-core does not draw: captions the ASS layer burns and lines
     # burned into the source. Left out of the scene when there are none.
     avoid: tuple[tuple[float, float], ...] = Field(default=(), max_length=20, exclude_if=lambda rows: not rows)

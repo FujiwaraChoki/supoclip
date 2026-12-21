@@ -22,7 +22,7 @@ import { clamp, clamp01, easeOutCubic, keyframes, easeOutQuad } from "./easing.t
 import { overlapArea, pathOp, pictureMatrix, placeAt, rectOp, round3, textOp, transformRect } from "./layout.ts";
 import { registerGlobal } from "./registry.ts";
 import type { PreparedScene } from "./scene.ts";
-import { rowCuts, type FxHookTitle } from "./types.ts";
+import { rowCuts, type FxHookAnchor, type FxHookTitle } from "./types.ts";
 import { pictureStateAt, type FxClock } from "./frame.ts";
 
 /** How a title is drawn. Lengths in em of the title size unless stated. */
@@ -179,8 +179,10 @@ export interface HookLayout {
   /** The card (output px, before tilt and motion). */
   w: number; h: number; cx: number; cy: number;
   start: number; end: number; tilt: number; look: FxHookTitle["look"]; mark: string; variant: HookVariant;
-  /** Home at the top, beneath a head it would have covered, or where it hides least of any face. */
-  slot: "top" | "beneath" | "clear";
+  /** Home at the top, beneath a head it would have covered, where it hides least of any face, or moved by hand. */
+  slot: "top" | "beneath" | "clear" | "anchor";
+  /** The automatic size: 1, or `HOOK_PLACE.smaller`. */
+  size: number;
 }
 
 type Measure = (text: string) => number;
@@ -367,10 +369,15 @@ const faceCost = (card: Rect, heads: readonly Rect[]): number => Math.max(0, ...
  * shot and leaves at the cut (never before `minShown`). Without room it takes the place that hides least of any face
  * (hair and chest before eyes and mouth), also below the captions, or as `small` when that clears one; it stays at
  * home when nowhere is clearly better.
+ *
+ * A studio offset or scale saved without an anchor was made against the first placement rule, so that rule still places
+ * it: only a face hidden for more than `cover` of its box moves the title, only to beneath it, else it stays at home.
  */
 export function placeHook(p: PreparedScene, hook: FxHookTitle, block: Pick<Block, "w" | "h">, small?: Pick<Block, "w" | "h"> | null):
 { cy: number; slot: HookLayout["slot"]; end: number; small: boolean } {
   const W = p.width, H = p.height;
+  const first = !hook.anchor && ((hook.x ?? 0) !== 0 || (hook.y ?? 0) !== 0 || (hook.scale ?? 1) !== 1);
+  const hides = first ? (card: Rect, r: Rect) => hiddenShare(card, r) > HOOK_PLACE.cover : hidesFace;
   const home = HOOK_PLACE.top * H, x = (W - block.w) / 2;
   const at = (top: number): Rect => ({ x, y: top, w: block.w, h: block.h });
   const all = headsDuring(p, hook);
@@ -379,8 +386,8 @@ export function placeHook(p: PreparedScene, hook: FxHookTitle, block: Pick<Block
   /** The heads `card` covers until `end`, and whether that is more than a moment. */
   const covered = (card: Rect, end: number, hair = false) => {
     const samples = all.filter((s) => s.t < end);
-    const hits = samples.map((s) => s.heads.filter((r) => hidesFace(card, r)
-      || (hair && hiddenShare(card, r, -HOOK_PLACE.hair, 1) > HOOK_PLACE.head))).filter((heads) => heads.length);
+    const hits = samples.map((s) => s.heads.filter((r) => hides(card, r)
+      || (hair && !first && hiddenShare(card, r, -HOOK_PLACE.hair, 1) > HOOK_PLACE.head))).filter((heads) => heads.length);
     return { heads: hits.flat(), covers: samples.length > 0 && hits.length >= HOOK_PLACE.share * samples.length };
   };
   const cuts = [...rowCuts(p.scene.caption?.rows), ...headCuts(all, H)].sort((a, b) => b - a);
@@ -390,7 +397,7 @@ export function placeHook(p: PreparedScene, hook: FxHookTitle, block: Pick<Block
     const shot = all.filter((s) => s.t >= cut);
     return shot.length >= 2 && shot.every((s) => s.heads.some((r) => hidesFace(at(home), r))) && !covered(at(home), cut).covers;
   });
-  if (last !== undefined) stay.end = last;
+  if (last !== undefined && !first) stay.end = last;
   if (!covered(at(home), hook.end, true).covers) return stay;
   const gap = HOOK_PLACE.gap * H;
   const avoid = (hook.avoid ?? []).map(([top, bottom]): Band => [top * H, bottom * H]);
@@ -405,7 +412,7 @@ export function placeHook(p: PreparedScene, hook: FxHookTitle, block: Pick<Block
     if (clear) return { cy: top + block.h / 2, slot: "beneath", end, small: false };
   }
 
-  if (!covered(at(home), hook.end).covers) return stay;   // only hair: not worth a smaller or a shorter title
+  if (first || !covered(at(home), hook.end).covers) return stay;   // only hair: not worth a smaller or a shorter title
   // Classic captions are the ASS layer's; without fx-core captions in the scene the title stays above their usual row.
   const bottom = (p.scene.caption ? HOOK_PLACE.bottomMax : HOOK_PLACE.beneathMax) * H;
   const cost = (b: Pick<Block, "w" | "h">, top: number, end: number) => {
@@ -478,18 +485,37 @@ export function hookLayout(p: PreparedScene, text?: string): HookLayout | null {
   let block = blockAt(scale);
   let layout: HookLayout | null = null;
   if (block && hook.end > hook.start) {
-    const small = blockAt(scale * HOOK_PLACE.smaller);
-    const placed = placeHook(p, hook, block, small);
-    if (placed.small && small) block = small;
+    let placed: { cy: number; slot: HookLayout["slot"]; end: number };
+    let size = 1;
+    if (hook.anchor) {
+      size = hook.anchor.scale;
+      if (size !== 1) block = blockAt(scale * size) ?? block;
+      const left = hook.anchor.end;
+      placed = { cy: hook.anchor.top * H + block.h / 2, slot: "anchor",
+        end: left !== undefined && left > hook.start ? Math.min(hook.end, left) : hook.end };
+    } else {
+      const small = blockAt(scale * HOOK_PLACE.smaller);
+      const auto = placeHook(p, hook, block, small);
+      if (auto.small && small) { block = small; size = HOOK_PLACE.smaller; }
+      placed = auto;
+    }
     layout = {
       text: title, family, px: block.px, lines: block.lines, w: block.w, h: block.h,
       cx: W * (0.5 + (hook.x ?? 0)), cy: placed.cy + H * (hook.y ?? 0),
       start: hook.start, end: placed.end, tilt: ((HOOK.tiltDeg[look] + variant.tiltDeg) * Math.PI) / 180, look,
-      mark: hookKeyColor(hook.accent, variant), variant, slot: placed.slot,
+      mark: hookKeyColor(hook.accent, variant), variant, slot: placed.slot, size,
     };
   }
   cache.set(title, layout);
   return layout;
+}
+
+/** What a studio offset made now starts from: the title stays exactly where, as large and as long as it is shown. */
+export function hookAnchor(p: PreparedScene): FxHookAnchor | null {
+  const l = hookLayout(p), hook = p.scene.hook;
+  if (!l || !hook) return null;
+  if (hook.anchor) return hook.anchor;
+  return { top: clamp((l.cy - l.h / 2) / p.height - (hook.y ?? 0), 0, 1), scale: l.size, ...(l.end < hook.end ? { end: l.end } : {}) };
 }
 
 /** The card's box on screen (output px), for the studio's selection frame; null outside a title. */

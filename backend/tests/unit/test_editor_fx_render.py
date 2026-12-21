@@ -308,6 +308,18 @@ def test_request_and_scene_carry_the_documents_progress_colour():
     assert fx_chain._progress_color("orange") == fx_chain.FX_PROGRESS_COLOR
 
 
+def test_an_older_title_offset_reaches_fx_core_unchanged_and_a_new_one_with_its_anchor():
+    def hook(transform):
+        document = doc([("a", 0.0, 5.0)], [cue("flash", "f", 0.5, 0.8)], hookTitle="The big secret",
+                       textTransforms={"hook": transform})
+        return studio.studio_scene(document, source_w=360, source_h=640, base="clean").model_dump(mode="json")["hook"]
+
+    old = hook({"x": 0.1, "y": 0.2, "scale": 1.5})
+    assert (old["x"], old["y"], old["scale"]) == (0.1, 0.2, 1.5) and "anchor" not in old
+    assert hook({"x": 0.1, "y": 0.2, "scale": 1.5, "anchor": {"top": 0.5, "scale": 0.8, "end": 3.1}}) == {
+        **old, "anchor": {"top": 0.5, "scale": 0.8, "end": 3.1}}
+
+
 def test_caption_layer_x_moves_fx_captions_and_own_transforms_replace_it():
     document = doc([("a", 0.0, 2.0)], captions={"enabled": True, "template": "slam", "y": 0.6},
                    textTransforms={"captions": {"x": 0.15, "y": 0.1, "scale": 2.0}},

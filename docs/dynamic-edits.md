@@ -227,7 +227,10 @@ lowest chin, if there is room: clear of the captions fx-core draws, of any other
 the title is judged on its opening shot and leaves at the cut, as long as it showed for 2.2 s. Without room it
 takes the place between 11 % and 80 % H that hides least of any face (hair and chest before eyes and mouth), also below
 the captions, at 80 % of its size when only that clears a face, or it leaves at the cut that brings the face; it stays
-at home when nowhere is clearly better. `hook.avoid` names rows of text fx-core does not draw (libass captions, lines
+at home when nowhere is clearly better. A title moved or resized by hand keeps where it was standing: the drag
+saves `textTransforms.hook.anchor` (`top`, the automatic `scale`, and `end` when it left early), the offset starts there,
+and later face or caption changes no longer place it. An offset without an anchor is older (or was made on a classic
+title) and keeps the first rule: only the 18 % test, only beneath the head, otherwise home. `hook.avoid` names rows of text fx-core does not draw (libass captions, lines
 burned into the source); the title keeps off them. Captions, letterbox bands and stickers never move it (a placed sticker keeps off it), and the studio's
 offset adds to wherever it sits. A title needs the face track, so a render with a title runs the face analysis even
 when no cue needs it.

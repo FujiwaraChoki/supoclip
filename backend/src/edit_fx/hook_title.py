@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from .caption_style import LOOKS, _hex6, look_accent
-from .contracts import FxCaptionStyle, FxHookTitle, LISTED_FX_CAPTION_TEMPLATES, caption_look_for
+from .contracts import FxCaptionStyle, FxHookAnchor, FxHookTitle, LISTED_FX_CAPTION_TEMPLATES, caption_look_for
 
 # The card's type for the listed animated styles, whatever the intensity (their caption fonts are the looks' own).
 HOOK_FONT = "Poppins-ExtraBold"
@@ -68,7 +68,8 @@ def hook_accent(template_id: str | None, look: str, caption: FxCaptionStyle | No
 
 def build_hook(title: str | None, *, template_id: str | None, look: str, font: str | None, accent: str,
                window: Sequence[float] | None, uppercase: bool = False, x: float = 0.0, y: float = 0.0,
-               scale: float = 1.0, avoid: Sequence[Sequence[float]] = ()) -> FxHookTitle | None:
+               scale: float = 1.0, avoid: Sequence[Sequence[float]] = (),
+               anchor: FxHookAnchor | None = None) -> FxHookTitle | None:
     """The scene's hook title, or None without a title or a window."""
     text = hook_text(title or "", template_id, uppercase)
     if not text or not window or float(window[1]) <= float(window[0]):
@@ -84,5 +85,6 @@ def build_hook(title: str | None, *, template_id: str | None, look: str, font: s
         x=max(-1.0, min(1.0, float(x))),
         y=max(-1.0, min(1.0, float(y))),
         scale=max(0.2, min(4.0, float(scale))),
+        anchor=anchor,
         avoid=tuple((round(float(top), 4), round(float(bottom), 4)) for top, bottom in avoid),
     )

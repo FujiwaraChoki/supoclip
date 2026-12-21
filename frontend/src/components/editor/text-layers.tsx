@@ -2,7 +2,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { captionAt, captionKey, documentNeedsFx, hookRange, hookTitleSuppressed, outputSize, outputTime, replaceCaptionGroup, type EditDocument, type EditorState, type TextLayer } from "@/lib/editor/document";
-import { drawEditorTextLayer, formatHookEditorText, fxCaptionRowShift, isEditorFontLoaded, loadEditorFont, onEditorFxResources, prepareTextDraft, textEditorLayout, textLayerBounds, type EditorFxSession, type HookFx, type TextBounds, type TextDraft, type TextEditorLayout } from "@/lib/editor/render";
+import { drawEditorTextLayer, formatHookEditorText, fxCaptionRowShift, hookDragTransform, isEditorFontLoaded, loadEditorFont, onEditorFxResources, prepareTextDraft, textEditorLayout, textLayerBounds, type EditorFxSession, type HookFx, type TextBounds, type TextDraft, type TextEditorLayout } from "@/lib/editor/render";
 import { joinWords } from "@/lib/fx/core/spacing";
 import { isFxTemplate } from "@/lib/fx/core/types";
 import { TransformableText } from "./transformable-text";
@@ -249,6 +249,7 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
       {...shared} layer="hook" label={t("captions.hookTitle")} value={doc.hookTitle} bounds={bounds.hook}
       buttonLabel={`${t("preview.region")}: ${t("captions.hookTitle")}: ${doc.hookTitle}`}
       measure={document => measure(document, "hook")}
+      dragTransform={document => hookDragTransform(document, size.width, size.height, hookFx)}
       editorLayout={layouts.hook}
       formatValue={text => formatHookEditorText(doc, size.width, size.height, text, hookFx)}
       onDraft={text => editDraft("hook", text)}

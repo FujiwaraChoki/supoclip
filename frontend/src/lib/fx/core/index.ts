@@ -7,7 +7,7 @@ export { censorText, censoredWords } from "./censor.ts";                        
 export { gradeOps, gradeMatrix, type GradeSpec } from "./grades.ts";
 export { prepareScene, type PreparedScene } from "./scene.ts";
 export { frameOps, isPassthrough, captionHitBoxes, type FxClock } from "./frame.ts";
-export { hookBounds, hookLayout, hookOps, type HookLayout } from "./hook.ts";
+export { hookAnchor, hookBounds, hookLayout, hookOps, type HookLayout } from "./hook.ts";
 export { rasterize } from "./raster.ts";
 export { renderFrame } from "./render.ts";
 export type { FxHost, FxCanvas, FxContext2D, FxImage, EmojiAtlas, DrawOp, Mat2D, Blend } from "./host.ts";

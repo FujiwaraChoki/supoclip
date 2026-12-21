@@ -1,4 +1,4 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_DOC_FX, captionKey, type EditDocument, type EditorState } from "@/lib/editor/document";
 import { draft } from "@/lib/editor/document.test-fixture";
@@ -243,5 +243,34 @@ describe("TextLayers paused redraws", () => {
     const heightPct = Number.parseFloat(box!.style.height);
     const centerPct = topPct + heightPct / 2;
     expect(centerPct).toBeCloseTo(80, 0);
+  });
+});
+
+describe("moving the title of a dynamic-edits draft", () => {
+  it("saves the place the title was standing in, so the nudge is all that moves it", () => {
+    const { flush } = setupRafQueue();
+    makeCanvasMock();
+    vi.spyOn(renderMod, "drawEditorTextLayer").mockImplementation(() => undefined);
+    vi.spyOn(renderMod, "isEditorFontLoaded").mockReturnValue(true);
+    vi.spyOn(renderMod, "loadEditorFont").mockResolvedValue();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 1080, height: 1920, left: 0, top: 0, right: 1080, bottom: 1920, x: 0, y: 0, toJSON: () => ({}) });
+    let doc: EditDocument = {
+      ...draft, segments: [{ id: "s", start: 0, end: 3 }], hookTitle: "The big secret", fx: { ...DEFAULT_DOC_FX, progressBar: true },
+      captions: { ...draft.captions, template: "default" },
+    };
+    const props = { asset, time: 1, index: 0, playing: false, videoRef: { current: null }, resolution: { width: 540, height: 960 },
+      update: (change: (d: EditDocument) => EditDocument) => { doc = change(doc); } };
+    const view = render(<TextLayers {...props} doc={doc} />);
+    act(() => flush());
+    const nudge = () => fireEvent.keyDown(view.getByRole("button", { name: /: The big secret$/ }), { key: "ArrowDown" });
+    act(() => { nudge(); });
+    const first = doc.textTransforms!.hook!;
+    expect(first.anchor).toEqual({ top: expect.closeTo(0.11, 6), scale: 1 });
+    expect(first.y).toBeGreaterThan(0);
+    view.rerender(<TextLayers {...props} doc={doc} />);
+    act(() => flush());
+    act(() => { nudge(); });
+    expect(doc.textTransforms!.hook!.anchor).toEqual(first.anchor);
+    expect(doc.textTransforms!.hook!.y).toBeCloseTo(2 * first.y, 6);
   });
 });

@@ -10,6 +10,7 @@ import {
   frameRect,
   hookRange,
   hookTitleSuppressed,
+  type LayerTransform,
   outputSize,
   replaceCaptionGroup,
   replaceWords,
@@ -26,7 +27,7 @@ import { loadFxAtlas } from "@/lib/fx/assets-client";
 import { createBrowserHost, createFxCanvas, loadFxFont, type BrowserHost } from "@/lib/fx/browser-host";
 import { reactionRect } from "@/lib/fx/core/constants";
 import { captionHitBoxes, clockAt, type FxClock } from "@/lib/fx/core/frame";
-import { HOOK, hookBounds, hookLayout, hookOps, hookVariant } from "@/lib/fx/core/hook";
+import { HOOK, hookAnchor, hookBounds, hookLayout, hookOps, hookVariant } from "@/lib/fx/core/hook";
 import type { EmojiAtlas, FxCanvas, FxContext2D, FxImage } from "@/lib/fx/core/host";
 import { rasterize } from "@/lib/fx/core/raster";
 import { renderFrame } from "@/lib/fx/core/render";
@@ -174,6 +175,15 @@ export interface TextEditorLayout {
 export interface HookFx { session?: EditorFxSession; sourceWidth: number; sourceHeight: number; looks?: Record<string, CaptionLook> }
 const hookScene = (doc: EditDocument, looks: Record<string, CaptionLook> | undefined, width: number, height: number, fx?: HookFx) =>
   editorFxScene(doc, fx?.looks ?? looks, width, height, fx?.sourceWidth ?? width, fx?.sourceHeight ?? height, fx?.session);
+
+/** The title's transform as a drag starts from it: tied to the place, size and end the title has now, so that nothing but
+ *  the drag moves it. Classic titles have one fixed place; an offset made there drops the tie. */
+export function hookDragTransform(doc: EditDocument, width: number, height: number, fx?: HookFx): LayerTransform {
+  const { anchor, ...transform } = textTransform(doc, "hook");
+  if (!documentNeedsFx(doc)) return transform;
+  const now = anchor ?? hookAnchor(hookScene(doc, undefined, width, height, fx));
+  return now ? { ...transform, anchor: now } : transform;
+}
 
 export function formatHookEditorText(doc: EditDocument, width: number, height: number, text: string, fx?: HookFx) {
   const words = text.trim().split(/\s+/).filter(Boolean);
