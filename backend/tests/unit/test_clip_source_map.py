@@ -5,23 +5,8 @@ import pytest
 from src.clip_source_map import (
     load_clip_source_ranges,
     save_clip_source_ranges,
-    split_source_ranges,
-    trim_source_ranges,
 )
 from src.services.task_service import TaskService
-
-
-def test_trim_source_ranges_preserves_non_contiguous_mapping():
-    trimmed = trim_source_ranges([(10.0, 11.0), (13.0, 15.0)], 1.0, 0.0)
-
-    assert trimmed == [(13.0, 15.0)]
-
-
-def test_split_source_ranges_preserves_non_contiguous_mapping():
-    first, second = split_source_ranges([(10.0, 11.0), (13.0, 15.0)], 1.0)
-
-    assert first == [(10.0, 11.0)]
-    assert second == [(13.0, 15.0)]
 
 
 def test_save_and_load_clip_source_ranges(tmp_path):

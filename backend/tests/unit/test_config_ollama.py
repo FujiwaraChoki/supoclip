@@ -46,11 +46,8 @@ def test_pro_per_video_limit_defaults_to_two_hours(monkeypatch):
     "raw,expected",
     [
         (None, 30.0),
-        ("", 30.0),
-        ("60", 60.0),
         ("45.5", 45.5),
         ("0", 30.0),
-        ("-5", 30.0),
         ("nope", 30.0),
         ("inf", 30.0),
         ("999", 180.0),

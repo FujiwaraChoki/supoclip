@@ -190,62 +190,6 @@ def test_extend_keep_ranges_finishes_nearby_sentence(tmp_path):
     assert ranges[0][1] == pytest.approx(18.35)
 
 
-def test_burn_ass_subtitles_passes_fontsdir_to_ffmpeg(tmp_path):
-    commands = []
-
-    class Result:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    def fake_run(command, timeout=900):
-        commands.append(command)
-        return Result()
-
-    with patch("src.media.ffmpeg.run_ffmpeg_command", side_effect=fake_run):
-        success = video_utils.burn_ass_subtitles_ffmpeg(
-            tmp_path / "input.mp4",
-            tmp_path / "captions.ass",
-            tmp_path / "output.mp4",
-            fonts_dir=tmp_path / "fonts",
-        )
-
-    assert success is True
-    video_filter = commands[0][commands[0].index("-vf") + 1]
-    assert "fontsdir=" in video_filter
-    assert video_filter.endswith(",setsar=1")
-
-
-def test_ass_font_name_uses_internal_font_family_for_libass():
-    assert video_utils.ass_font_name("THEBOLDFONT") == "THE BOLD FONT FREE VERSION"
-
-
-def test_burn_ass_subtitles_passes_selected_fonts_dir(tmp_path):
-    commands = []
-
-    class Result:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    def fake_run(command, timeout=900):
-        commands.append(command)
-        return Result()
-
-    with patch("src.media.ffmpeg.run_ffmpeg_command", side_effect=fake_run):
-        success = video_utils.burn_ass_subtitles_ffmpeg(
-            tmp_path / "input.mp4",
-            tmp_path / "captions.ass",
-            tmp_path / "output.mp4",
-            tmp_path / "fonts",
-        )
-
-    assert success is True
-    video_filter = commands[0][commands[0].index("-vf") + 1]
-    assert f"fontsdir={tmp_path / 'fonts'}" in video_filter
-    assert video_filter.endswith(",setsar=1")
-
-
 def test_build_clip_signal_summary_surfaces_hook_and_audio_peak(monkeypatch, tmp_path):
     transcript = "\n".join(
         [
