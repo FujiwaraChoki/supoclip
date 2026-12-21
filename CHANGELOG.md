@@ -6,8 +6,9 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-21
 
-- **Fixed:** Vertical clips from videos with their own subtitles no longer show streaks across the bottom of the picture. Only the subtitle lines are painted out, and only while they are on screen. ([#747](https://github.com/FujiwaraChoki/supoclip/pull/747))
 - **Improved:** Clips that switch between speakers or full-frame content skip hidden layers during rendering and cut cleanly between shots. ([#740](https://github.com/FujiwaraChoki/supoclip/pull/740))
+
+- **Fixed:** Vertical clips from videos with their own subtitles no longer show streaks across the bottom of the picture. Only the subtitle lines are painted out, and only while they are on screen. ([#747](https://github.com/FujiwaraChoki/supoclip/pull/747))
 
 ## 2026-12-20
 
