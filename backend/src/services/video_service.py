@@ -99,7 +99,12 @@ from ..clip_source_map import (
     save_clip_vertical_layout,
     normalize_source_ranges,
 )
+from ..media.highlights import Moment, action_windows, outcome_windows, scan_moments, spoken_fallback
+from ..highlight_review import review_highlights
+from ..highlight_hooks import finish_hooks
+from ..visual_review import review_visual_windows
 from ..ai import (
+    TranscriptAnalysis,
     get_most_relevant_parts_by_transcript,
     hook_title_for_speech,
     max_final_clips_for_duration,
@@ -657,6 +662,47 @@ def cached_scores_were_lost(segments: List[Any]) -> bool:
 
 # Clips per task whose edges the model reviews (one small call each).
 EDGE_REVIEW_MAX_CLIPS = 24
+
+
+def _action_segment(
+    duration: float, start: float, end: float, moment: Moment, data: dict | None,
+) -> dict:
+    segment = {
+        **VideoService._build_fallback_segment(duration, "", end - start),
+        "start_time": seconds_to_mmss(start),
+        "end_time": seconds_to_mmss(end),
+        "source_ranges": [[start, end]],
+        "hook_type": "action",
+        "motion_detected": moment.motion,
+        "opening_reviewed": True,
+        "reasoning": f"Kept the lead-up and aftermath around {moment.evidence}.",
+    }
+    segment.pop("fallback_seconds", None)
+    if moment.reveal is not None:
+        segment["action_reveal"] = moment.reveal
+    if moment.settled is not None:
+        segment["visual_result_time"] = moment.settled
+    _attach_action_speech(segment, data, start, end)
+    return segment
+
+
+def _repeats_outcome(segment: dict, start: float, end: float) -> bool:
+    ranges = segment.get("source_ranges") or [segment_bounds(segment)]
+    played = sum(b - a for a, b in ranges)
+    shared = sum(max(0, min(end, b) - max(start, a)) for a, b in ranges)
+    return shared > .5 * min(end - start, played)
+
+
+def _attach_action_speech(segment: dict, data: dict | None, start: float, end: float) -> None:
+    """Preserve commentary, but avoid captioning unreliable ASR over game audio."""
+    scores = [
+        w["confidence"] for w in (data or {}).get("words") or []
+        if isinstance(w.get("confidence"), (float, int)) and start <= w["start"] / 1000 < end
+    ]
+    if len(scores) >= 8 and sum(value < .2 for value in scores) >= max(4, len(scores) * .1):
+        segment["unreliable_action_speech"] = True
+    elif data:
+        segment["text"] = get_transcript_text_in_range(data, start, end).strip()
 
 
 class VideoService:
@@ -2071,6 +2117,7 @@ class VideoService:
     async def _select_highlight_segments(
         *,
         video_path: Path,
+        audio_first: bool = False,
         transcript: str,
         cached_analysis_json: Optional[str],
         performance_context: Optional[str],
@@ -2140,6 +2187,19 @@ class VideoService:
             except Exception:
                 relevant_parts = None
 
+        needs_review = relevant_parts is None or bool(checkpoint.get("analysis"))
+        enabled = getattr(runtime_config, "highlight_review", False)
+        moments = []
+        if enabled and needs_review and file_duration and not (checkpoint.get("segments") or checkpoint.get("candidates")):
+            try:
+                moments = await run_in_thread(scan_moments, video_path, file_duration, picture=not audio_first) or []
+            except Exception as exc:
+                logger.warning("Highlight scan unavailable (%s)", type(exc).__name__)
+            if should_cancel and await should_cancel():
+                raise Exception("Task cancelled")
+
+        if enabled and relevant_parts is None and not transcript.strip():
+            relevant_parts = TranscriptAnalysis(summary="", key_topics=[], most_relevant_segments=[])
         if relevant_parts is None:
             try:
                 clip_signals = await run_in_thread(
@@ -2185,6 +2245,9 @@ class VideoService:
         transcript_data = load_cached_transcript_data(video_path)
         for segment in ([] if prepared_segments else raw_segments):
             if isinstance(segment, dict):
+                if enabled and "virality_score" in segment and segment.get("opening_reviewed"):
+                    segments_json.append(dict(segment))
+                    continue
                 segment_payload = {
                     "start_time": segment.get("start_time"),
                     "end_time": segment.get("end_time"),
@@ -2253,10 +2316,12 @@ class VideoService:
             segments_json = segments_json[: min(24, max(1, clip_limit) * 2)]
             # Cached highlights predate the language check in transcript analysis.
             for segment in segments_json:
+                if not segment.get("hook_title"):
+                    continue
                 segment["hook_title"] = hook_title_for_speech(segment.get("hook_title"), segment.get("text") or "")
 
         try:
-            if not prepared_segments:
+            if not enabled and not prepared_segments:
                 segments_json = await VideoService._review_segment_edges(segments_json, video_path, clip_length)
         except Exception:
             # Never fail the task over an edge: the rule-based sentence edges stand.
@@ -2267,6 +2332,70 @@ class VideoService:
             # search now. The search is cheap next to a second analysis, and finds the opening again if
             # there is nothing better.
             segments_json = []
+
+        if enabled and not prepared_segments:
+            reserve_limit = min(24, max(1, clip_limit) * 2)
+            segments_json = segments_json[:reserve_limit]
+            lines = []
+            if file_duration and transcript and not instructions and (moments or not segments_json):
+                lines = await run_in_thread(parse_transcript_lines, transcript) or []
+            speech = [(line["start"], line["end"]) for line in lines]
+            allow_action = bool(moments and file_duration and not instructions and (lines or not transcript.strip()))
+            outcomes = []
+            if allow_action:
+                outcomes = outcome_windows(moments, file_duration, clip_duration(clip_length), speech, 1)
+                # An action clip already owns this passage. Avoid reviewing
+                # game chatter or spurious ASR from it as a dialogue clip.
+                for start, end, _ in outcomes:
+                    segments_json = [
+                        segment for segment in segments_json
+                        if not _repeats_outcome(segment, start, end)
+                    ]
+            if needs_review and segments_json:
+                segments_json = await review_highlights(
+                    segments_json, transcript_data, None if audio_first else video_path,
+                    clip_length, instructions, runtime_config,
+                )
+                if should_cancel and await should_cancel():
+                    raise Exception("Task cancelled")
+            if not segments_json and not outcomes and lines:
+                recovered = await run_in_thread(
+                    spoken_fallback, lines, moments, clip_duration(clip_length), file_duration,
+                )
+                if recovered:
+                    start, end, text = recovered
+                    segments_json.append({
+                        **VideoService._build_fallback_segment(file_duration, "", end - start),
+                        "start_time": seconds_to_mmss(start),
+                        "end_time": seconds_to_mmss(end),
+                        "text": text,
+                        "source_ranges": [[start, end]],
+                        "opening_reviewed": True,
+                        "reasoning": "Selected a complete passage using speech timing and sentence boundaries.",
+                    })
+                    segments_json[-1].pop("fallback_seconds", None)
+            # Never pad a creator-directed search with unrelated action.
+            if allow_action:
+                for start, end, moment in outcomes:
+                    # A reviewed cut can now reach into the action.
+                    segments_json = [
+                        segment for segment in segments_json
+                        if not _repeats_outcome(segment, start, end)
+                    ]
+                    reveal = _action_segment(file_duration, start, end, moment, transcript_data)
+                    segments_json.insert(0, reveal)
+                segments_json = segments_json[:reserve_limit]
+                windows = await run_in_thread(
+                    action_windows, moments, file_duration, clip_duration(clip_length),
+                    [segment_bounds(segment) for segment in segments_json], speech,
+                    reserve_limit - len(segments_json),
+                )
+                if windows and not audio_first and not outcomes:
+                    windows = await review_visual_windows(
+                        video_path, windows, clip_duration(clip_length), runtime_config,
+                    )
+                for start, end, moment in windows:
+                    segments_json.append(_action_segment(file_duration, start, end, moment, transcript_data))
 
         if not segments_json:
             logger.warning(
@@ -2293,6 +2422,12 @@ class VideoService:
                 )
             segments_json = [fallback]
 
+        if enabled and needs_review and not prepared_segments:
+            if should_cancel and await should_cancel():
+                raise Exception("Task cancelled")
+            segments_json = await finish_hooks(
+                segments_json, None if audio_first else video_path, instructions, runtime_config,
+            )
         return relevant_parts, segments_json, clip_limit, final_plan
 
     @staticmethod
@@ -2672,6 +2807,12 @@ class VideoService:
                 and not timings.get("words")
             )
             needs_transcription = not transcript or mismatched or needs_word_timings
+            if (needs_transcription and not audio_first and getattr(runtime_config, "highlight_review", False)
+                    and (workflow_spec is None or workflow_spec.workflow == "highlights")):
+                from ..media.ffmpeg import select_audio_stream_index
+                if await asyncio.to_thread(select_audio_stream_index, video_path) is None:
+                    needs_transcription = False
+                    transcript = ""
 
             if should_cancel and await should_cancel():
                 raise Exception("Task cancelled")
@@ -2805,6 +2946,7 @@ class VideoService:
             elif workflow == "highlights":
                 requested_clips = workflow_spec.setting("max_clips") if workflow_spec is not None else None
                 relevant_parts, segments_json, clip_limit, final_plan = await VideoService._select_highlight_segments(
+                    audio_first=audio_first,
                     video_path=video_path,
                     transcript=transcript,
                     cached_analysis_json=cached_analysis_json,

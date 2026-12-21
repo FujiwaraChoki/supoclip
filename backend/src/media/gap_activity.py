@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+import cv2
 import numpy as np
 
 from .common import logger
@@ -203,16 +204,41 @@ def _local_motion(first: np.ndarray, second: np.ndarray) -> float:
     """Measure changing content after removing a confident global camera translation."""
     import cv2
     first, second = first.astype(np.float32), second.astype(np.float32)
-    raw_diff = float(np.abs(first - second).mean()) if first.size else 0.0
-    if raw_diff < GAP_MOTION_THRESHOLD * 0.5:
-        return raw_diff
-    shift, response = cv2.phaseCorrelate(first, second)
-    if response > .25 and .3 < np.hypot(*shift) < min(first.shape) / 3:
-        dx, dy = shift
-        aligned = cv2.warpAffine(second, np.array([[1, 0, -dx], [0, 1, -dy]], dtype=np.float32), (first.shape[1], first.shape[0]))
-        border = int(np.ceil(max(abs(dx), abs(dy)))) + 1
-        first, second = first[border:-border, border:-border], aligned[border:-border, border:-border]
-    return float(np.abs(first - second).mean()) if first.size else 0.0
+    if not first.size:
+        return 0.0
+    diff = np.abs(first - second)
+    raw_diff = float(diff.mean())
+    if raw_diff >= GAP_MOTION_THRESHOLD * 0.5:
+        shift, response = cv2.phaseCorrelate(first, second)
+        if response > .25 and .3 < np.hypot(*shift) < min(first.shape) / 3:
+            dx, dy = shift
+            transform = np.array([[1, 0, -dx], [0, 1, -dy]], dtype=np.float32)
+            aligned = cv2.warpAffine(second, transform, (first.shape[1], first.shape[0]))
+            border = int(np.ceil(max(abs(dx), abs(dy)))) + 1
+            diff = np.abs(first - aligned)[border:-border, border:-border]
+            if not diff.size:
+                return 0.0
+    # A small moving subject can change a substantial part of one tile
+    # without changing much of the frame. Ignore isolated noisy pixels.
+    local = cv2.resize(diff, (4, 3), interpolation=cv2.INTER_AREA)
+    return max(float(diff.mean()), float(local.max()) / 3)
+
+
+def moving_lead_in(path: Path, start: float, first_word: float) -> bool:
+    """Check for continuous activity through the start of an on-camera setup."""
+    try:
+        raw = _decode([
+            "ffmpeg", "-v", "error", "-nostdin", "-threads", "2", "-ss", str(start),
+            "-t", str(first_word - start + .2), "-i", str(path), "-map", "0:V:0",
+            "-vf", "fps=10,scale=96:54,format=gray", "-f", "rawvideo", "-",
+        ], timeout=6)
+        frames = np.frombuffer(raw, np.uint8).reshape(-1, 54, 96)
+        changes = [_local_motion(a, b) for a, b in zip(frames, frames[1:])]
+        return (len(changes) >= 5 and max(changes) < 22
+                and min(np.median(changes[:3]), np.median(changes[-3:])) >= 4)
+    except Exception as exc:
+        logger.debug("Opening picture unavailable (%s)", type(exc).__name__)
+        return False
 
 
 def _video_motion_windows(
@@ -333,3 +359,74 @@ def active_gap_ranges(video_path: Path, gaps: Sequence[Tuple[float, float]], spe
         with ThreadPoolExecutor(max_workers=workers) as pool:
             return list(pool.map(lambda item: _evaluate_gap_video(video_path, item[0], item[1], item[2]), per_gap_inputs))
     return [_evaluate_gap_video(video_path, start, end, windows) for start, end, windows in per_gap_inputs]
+
+
+def reaction_windows(levels: np.ndarray, origin: float, speech_db: float,
+                     start: float, end: float) -> list[tuple[float, float]]:
+    """Keep softer pulses in a cluster, or a breath right next to speech."""
+    step = _AUDIO_WINDOW_SECONDS
+    first = max(0, round((start - origin) / step))
+    samples = levels[first:round((end - origin) / step)]
+    if len(samples) < 8:
+        return []
+    threshold = max(-50, speech_db - 18, np.percentile(samples, 15) + 8)
+    active = np.flatnonzero(samples >= threshold)
+    pulses = []
+    for run in np.split(active, np.flatnonzero(np.diff(active) > 1) + 1):
+        if 2 <= len(run) <= 14:
+            pulses.append((origin + (first + int(run[0])) * step,
+                           origin + (first + int(run[-1]) + 1) * step))
+    return [
+        (max(start, a), min(end, b)) for i, (a, b) in enumerate(pulses)
+        if (i > 0 and a - pulses[i-1][1] <= .45)
+        or (i+1 < len(pulses) and pulses[i+1][0] - b <= .45)
+        or (b - a >= .14 and min(a - start, end - b) <= .28)
+    ]
+
+
+def payoff_intensity(path: Path, beat: float, ranges: Sequence[tuple[float, float]],
+                     offsets: Sequence[float]) -> float:
+    """Compare the reaction to its own lead-in, without crossing a jump cut."""
+    for (a, b), offset in reversed(list(zip(ranges, offsets))):
+        source = a + beat - offset
+        if not a + .8 <= source <= b - .55:
+            continue
+        try:
+            stream = select_audio_stream_index(path)
+            if stream is None:
+                break
+            origin = max(a, source - 2)
+            levels = _window_levels_db(path, stream, origin, min(b, source + 1.35))
+            split = round((source - origin) / _AUDIO_WINDOW_SECONDS)
+            if len(levels) < split + 8:
+                break
+            base, peak = (np.percentile(section, 80) for section in (levels[:split], levels[split:]))
+            if peak < -48:
+                return 0.
+            return float(np.clip(.45 + (peak - max(base, -45)) / 16, 0, 1))
+        except Exception as exc:
+            logger.debug("Reaction level unavailable (%s)", type(exc).__name__)
+            break
+    return .5
+
+
+def closing_reaction(path: Path, line_start: float, line_end: float, limit: float) -> float:
+    """Follow a reaction contiguous with the closing line, within the word gap."""
+    try:
+        stream = select_audio_stream_index(path)
+        if stream is None:
+            return line_end
+        origin = max(line_start, line_end - 3)
+        levels = _window_levels_db(path, stream, origin, limit)
+        speech = _speech_level_db(levels, origin, [(origin, line_end)])
+        if speech is None:
+            return line_end
+        cursor = line_end
+        for a, b in reaction_windows(levels, origin, speech, line_end, limit):
+            if a - cursor > .55:
+                break
+            cursor = b
+        return min(limit, cursor + .2)
+    except Exception as exc:
+        logger.debug("Closing audio unavailable (%s)", type(exc).__name__)
+        return line_end

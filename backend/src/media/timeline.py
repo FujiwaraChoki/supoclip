@@ -28,7 +28,6 @@ from .common import (
     PAUSE_EDGE_PADDING_SECONDS,
     PAUSE_LEAD_IN_SECONDS,
     PAUSE_TAIL_SECONDS,
-    SENTENCE_END_RE,
     SENTENCE_PAUSE_BOUNDARY_SECONDS,
     get_config,
     logger,
@@ -38,6 +37,7 @@ from .ffmpeg import (
     output_offsets_for_ranges,
     select_audio_stream_index,
 )
+from ..workflows.language import SENTENCE_END_RE
 from .gap_activity import active_gap_ranges
 from .transcription import (
     _join_transcript_tokens,
@@ -606,6 +606,8 @@ def _opening_is_weak(words: List[Dict[str, Any]], index: int) -> bool:
     if first in _WEAK_OPENERS:
         return True
     phrase = _opening_phrase(words, content)
+    if phrase.startswith(("and he ", "and she ", "and they ", "and then he ", "and then she ", "you know ")):
+        return True
     return any(reference in phrase for reference in _BACK_REFERENCES)
 
 
@@ -1386,11 +1388,33 @@ def _subtract_intervals(
     return result
 
 
+def _pause_padding(words: list[dict], index: int, pace: float) -> float:
+    """Allow a suspense beat or a speaker handoff to breathe."""
+    base = PAUSE_EDGE_PADDING_SECONDS
+    if index == 0 or index == len(words):
+        return base
+    left, right = words[max(0, index-5):index], words[index:index+5]
+    if len(left) < 3 or len(right) < 3:
+        return base
+    a, b = left[-1], right[0]
+    duration = a["end"] - left[0]["start"] + right[-1]["end"] - b["start"]
+    rate = (len(left) + len(right)) / max(.1, duration)
+    padding = base + min(.09, max(-.065, (2.9 - rate) * .055)) - .07 * pace
+    if a["text"].rstrip().endswith(("?", "!", "…", "...", "？", "！")):
+        padding = max(padding, .435)
+    elif a.get("speaker") is not None and b.get("speaker") is not None and a["speaker"] != b["speaker"]:
+        padding = max(padding, .34)
+    # Leave silence beyond the 150 ms junction crossfade at either edge.
+    return max(.175, padding)
+
+
 def build_clip_keep_ranges(
     video_path: Path,
     clip_start: float,
     clip_end: float,
     cleanup_settings: Optional[Dict[str, Any]] = None,
+    *,
+    preserve_action: bool = False,
 ) -> List[Tuple[float, float]]:
     """Build source-video keep ranges after removing pauses and filtered words."""
     if clip_end <= clip_start:
@@ -1453,10 +1477,10 @@ def build_clip_keep_ranges(
     spoken_words = [
         word for index, word in enumerate(relevant_words) if index not in filler_indices
     ]
-    if not spoken_words:
+    if not spoken_words and not preserve_action:
         # Nothing but filtered words: cutting them would leave only dead air.
         return [(clip_start, clip_end)]
-    if cut_long_pauses:
+    if cut_long_pauses and not preserve_action:
         # Compress long pauses instead of cutting them out entirely: keep a
         # short breath of silence on each side so the edit doesn't sound
         # clipped and the junction crossfade only blends silence.
@@ -1476,8 +1500,10 @@ def build_clip_keep_ranges(
         if spoken_words[0]["start"] - clip_start >= pause_threshold_seconds:
             gaps.append((clip_start, spoken_words[0]["start"], 0.0, PAUSE_LEAD_IN_SECONDS))
         gaps.extend(
-            (current["end"], nxt["start"], PAUSE_EDGE_PADDING_SECONDS, PAUSE_EDGE_PADDING_SECONDS)
-            for current, nxt in zip(spoken_words, spoken_words[1:])
+            (current["end"], nxt["start"], pad, pad)
+            for position, (current, nxt) in enumerate(zip(spoken_words, spoken_words[1:]), 1)
+            for pad in [_pause_padding(spoken_words, position, settings.get("pace_bias", 0))
+                        if settings.get("adaptive_pacing") else PAUSE_EDGE_PADDING_SECONDS]
             if nxt["start"] - current["end"] >= pause_threshold_seconds
         )
         if clip_end - spoken_words[-1]["end"] >= pause_threshold_seconds:

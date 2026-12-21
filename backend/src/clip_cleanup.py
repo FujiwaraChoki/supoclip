@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .edit_preferences import normalize_profile
+
 # Pauses shorter than this stay in the cut. 700ms was eating ordinary breaths
 # in a conversation (about a fifth of a talking-head clip) and the junctions
 # sounded chopped. 1.2s still removes real dead air.
@@ -86,12 +88,15 @@ def normalize_clip_cleanup_settings(
     pause_threshold_ms: Any = DEFAULT_PAUSE_THRESHOLD_MS,
     remove_filler_words: Any = False,
     filtered_words: Any = None,
+    edit_profile: Any = None,
 ) -> dict[str, Any]:
+    profile = normalize_profile(edit_profile)
     return {
         "cut_long_pauses": bool(cut_long_pauses),
         "pause_threshold_ms": normalize_pause_threshold_ms(pause_threshold_ms),
         "remove_filler_words": bool(remove_filler_words),
         "filtered_words": normalize_filtered_words(filtered_words),
+        **({"edit_profile": profile} if profile else {}),
     }
 
 
@@ -106,6 +111,7 @@ def new_task_cleanup_settings(data: dict[str, Any]) -> dict[str, Any]:
         data.get("pause_threshold_ms"),
         data.get("remove_filler_words", NEW_TASK_REMOVE_FILLER_WORDS),
         data.get("filtered_words"),
+        data.get("edit_profile"),
     )
 
 
@@ -123,6 +129,7 @@ def updated_cleanup_settings(
         value("pause_threshold_ms"),
         value("remove_filler_words"),
         value("filtered_words"),
+        value("edit_profile"),
     )
 
 

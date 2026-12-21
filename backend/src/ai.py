@@ -29,7 +29,7 @@ from .config import Config, get_config
 from .clip_duration import clip_duration
 from .runtime_settings import apply_settings_to_process_env
 from .spoken_passages import Passage, SpeechMap, build_speech_map
-from .workflows.language import SENTENCE_END_RE, title_script_mismatch
+from .workflows.language import ends_question, ends_sentence, is_no_space, SENTENCE_END_RE, title_script_mismatch
 from .workflows.prompts import TITLE_LANGUAGE_RULE, instructions_block
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ SPEAKER_PREFIX_PATTERN = re.compile(r"^Speaker [^:]+:\s*")
 
 
 def _normalize_transcript_text(value: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9']+", " ", value.lower())).strip()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w']+", " ", value.casefold())).strip()
 
 
 def _parse_transcript_lines(transcript: str) -> List[Dict[str, Any]]:
@@ -97,7 +97,9 @@ def _parse_transcript_lines(transcript: str) -> List[Dict[str, Any]]:
         match = TRANSCRIPT_LINE_PATTERN.match(raw_line.strip())
         if not match:
             continue
-        line_text = SPEAKER_PREFIX_PATTERN.sub("", match.group(3).strip())
+        raw_text = match.group(3).strip()
+        speaker = SPEAKER_PREFIX_PATTERN.match(raw_text)
+        line_text = raw_text[speaker.end():] if speaker else raw_text
         lines.append(
             {
                 "start_time": match.group(1),
@@ -105,6 +107,7 @@ def _parse_transcript_lines(transcript: str) -> List[Dict[str, Any]]:
                 "start_seconds": _parse_transcript_timestamp_seconds(match.group(1)),
                 "end_seconds": _parse_transcript_timestamp_seconds(match.group(2)),
                 "text": line_text,
+                "speaker": speaker.group().split(":", 1)[0] if speaker else None,
             }
         )
     return lines
@@ -600,6 +603,10 @@ def get_transcript_agent(clip_length: str = "auto") -> Agent[None, CompactTransc
                 else CompactTranscriptAnalysis
             ),
             system_prompt=build_transcript_system_prompt(clip_length),
+            model_settings=(
+                {"openai_reasoning_effort": "none", "temperature": 0}
+                if model_name.lower().startswith("ollama:qwen3.8:") else None
+            ),
             # Some local Ollama/OpenAI-compatible endpoints can return formatted
             # prose before settling on schema-valid JSON. Keep retries limited
             # while still allowing enough repair attempts for local models.
@@ -1820,6 +1827,21 @@ def _covered_ratio(bounds: tuple[int, int], others: List[tuple[int, int]]) -> fl
     return covered / (end - start)
 
 
+def _passage_phrases(text: str) -> set[tuple[str, ...]]:
+    """Ordered phrases distinguish repeated footage from the same subject."""
+    normalized = _normalize_transcript_text(text)
+    if is_no_space(None, normalized):
+        tokens = list(normalized.replace(" ", ""))
+        size = 8
+    else:
+        tokens = normalized.split()
+        size = 5
+    # Repetitive chants and short refrains are weak evidence of replayed footage.
+    if len(tokens) < size * 3 or len(set(tokens)) < len(tokens) * .4:
+        return set()
+    return {tuple(tokens[i:i + size]) for i in range(len(tokens) - size + 1)}
+
+
 def dedupe_overlapping_segments(
     segments: List[TranscriptSegment],
     max_overlap_ratio: float = CANDIDATE_DEDUPE_OVERLAP_RATIO,
@@ -1835,6 +1857,7 @@ def dedupe_overlapping_segments(
     def rank_key(segment: TranscriptSegment) -> tuple:
         return (_carried_by_speech(segment, speech_map), *_segment_rank_key(segment))
 
+    passages = []
     kept: List[tuple[TranscriptSegment, tuple[int, int]]] = []
     for segment in sorted(segments, key=rank_key, reverse=True):
         bounds = _segment_bounds_seconds(segment)
@@ -1846,6 +1869,14 @@ def dedupe_overlapping_segments(
                 "Dropping overlapping candidate %s-%s", segment.start_time, segment.end_time
             )
             continue
+        phrases = _passage_phrases(segment.text)
+        if phrases and any(
+            len(phrases & prior) >= .8 * min(len(phrases), len(prior))
+            for prior in passages
+        ):
+            continue
+        if phrases:
+            passages.append(phrases)
         kept.append((segment, bounds))
     return [segment for segment, _ in kept]
 
@@ -2086,6 +2117,33 @@ def _snap_segment_bounds(
     return start_line["start_seconds"], end_line["end_seconds"]
 
 
+def _include_short_answer(
+    lines: List[Dict[str, Any]], segment: TranscriptSegment, latest: int,
+) -> None:
+    """If the cut stops on an interview question, keep a complete immediate reply."""
+    for index, line in enumerate(lines):
+        if line["end_time"] != segment.end_time:
+            continue
+        if not line.get("speaker") or not ends_question(line["text"]):
+            return
+        previous = line
+        for reply in lines[index + 1:index + 4]:
+            if (
+                not reply.get("speaker") or reply["speaker"] == line["speaker"]
+                or (previous is not line and reply["speaker"] != previous["speaker"])
+                or reply["end_seconds"] <= previous["end_seconds"]
+                or reply["start_seconds"] - previous["end_seconds"] > 2
+                or reply["end_seconds"] > min(latest, line["end_seconds"] + 12)
+                or ends_question(reply["text"])
+            ):
+                return
+            if ends_sentence(reply["text"]):
+                segment.end_time = reply["end_time"]
+                return
+            previous = reply
+        return
+
+
 def _validate_segments(
     segments: List[TranscriptSegment | CompactTranscriptSegment],
     transcript_lines: List[Dict[str, Any]],
@@ -2105,7 +2163,7 @@ def _validate_segments(
         is_compact = isinstance(raw_segment, CompactTranscriptSegment)
         segment = raw_segment.to_transcript_segment("") if is_compact else raw_segment
         # Validate text content when explicitly supplied by legacy TranscriptSegment
-        if not is_compact and (not segment.text.strip() or len(segment.text.split()) < 3):
+        if not is_compact and (not segment.text.strip() or (len(segment.text.split()) < 3 and not is_no_space(None, segment.text))):
             logger.warning(
                 f"Skipping segment with insufficient content: '{segment.text[:50]}...'"
             )
@@ -2166,6 +2224,9 @@ def _validate_segments(
                 )
                 continue
 
+            _include_short_answer(transcript_lines, segment, start_seconds + bounds.maximum)
+            end_seconds = _parse_transcript_timestamp_seconds(segment.end_time)
+            duration = end_seconds - start_seconds
             grounded_text = _extract_transcript_text_for_segment(
                 transcript_lines,
                 segment.start_time,
@@ -2179,7 +2240,7 @@ def _validate_segments(
                 )
                 continue
             if is_compact:
-                if not grounded_text.strip() or len(grounded_text.split()) < 3:
+                if not grounded_text.strip() or (len(grounded_text.split()) < 3 and not is_no_space(None, grounded_text)):
                     logger.warning(
                         "Skipping compact segment with insufficient hydrated content: %s-%s",
                         segment.start_time,

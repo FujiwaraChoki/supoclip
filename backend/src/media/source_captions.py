@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 import math
 import os
 import re
+import shutil
 import subprocess
 import unicodedata
 from difflib import SequenceMatcher
@@ -1767,3 +1768,54 @@ def band_in_output(
     if height * 9 / 16 >= width - 2 or layout_kind in {"crop", "speaker", "compositor"}:
         return band_through_full_height_crop(captions.band)
     return None
+
+
+def _read_caption(binary: str, frame: np.ndarray, band: Band) -> str:
+    height = frame.shape[0]
+    top = max(0, int(height * (band[0] - .012)))
+    bottom = min(height, int(height * (band[1] + .012)))
+    strip = cv2.resize(frame[top:bottom], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    ok, image = cv2.imencode(".bmp", strip)
+    if not ok:
+        return ""
+    result = subprocess.run(
+        [binary, "stdin", "stdout", "-l", "eng", "--psm", "7"],
+        input=image.tobytes(), capture_output=True, timeout=4,
+        env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+    )
+    return result.stdout.decode("utf-8", "replace") if not result.returncode else ""
+
+def matches_spoken_captions(
+    frames: Sequence[np.ndarray], band: Band, words: Sequence[dict], duration: float,
+) -> bool:
+    """Confirm repeating, time-aligned speech on the actual composed picture.
+
+    Distinct ordered word pairs must match across the clip. A scoreboard,
+    watermark, translated subtitles or a brief quote should leave captions on.
+    """
+    binary = shutil.which("tesseract")
+    if not binary or len(frames) != SAMPLE_COUNT or len(words) < 12 or duration <= 0:
+        return False
+
+    def pairs(text: str) -> set[tuple[str, str]]:
+        tokens = re.findall(r"[a-z0-9]+", text.casefold().replace("'", "").replace("’", ""))
+        return set(zip(tokens, tokens[1:]))
+
+    seen = set()
+    hits = 0
+    try:
+        for index in (0, 3, 6, 8, 11):
+            time = (index + .5) * duration / SAMPLE_COUNT
+            spoken = pairs(" ".join(
+                word["text"] for word in words
+                if word["start"] < time + 1.25 and word["end"] > time - 1.25
+            ))
+            if spoken:
+                visible = pairs(_read_caption(binary, frames[index], band))
+                matched = spoken & visible
+                if matched - seen and len(matched) * 2 >= len(visible):
+                    hits += 1
+                    seen.update(matched)
+    except (OSError, cv2.error, subprocess.SubprocessError):
+        return False
+    return hits >= 4

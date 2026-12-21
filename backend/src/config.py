@@ -33,6 +33,9 @@ class Config:
         )
         self.llm = self._get_runtime_setting("LLM") or self._infer_default_llm()
         # Optional faster model for bulk extraction / B-roll passes (None falls back to self.llm).
+        self.highlight_review = self._get_bool_env("HIGHLIGHT_REVIEW", False)
+        self.highlight_hooks = self._get_bool_env("HIGHLIGHT_HOOKS", False)
+        self.highlight_review_frames = os.getenv("HIGHLIGHT_REVIEW_FRAMES", "auto").strip().lower()
         self.fast_llm = self._get_optional_env("FAST_LLM")
         # OpenRouter reasoning effort for bulk extraction passes ("none" skips CoT overhead).
         self.openrouter_fast_reasoning = (

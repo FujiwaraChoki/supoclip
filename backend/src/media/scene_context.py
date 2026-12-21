@@ -1040,6 +1040,11 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
                 entry["protected"] = item["protected"]
         elif not item["shot"]:
             entry = {"start": start, "end": end, "kind": "cover", "reason": "analysis_unavailable", "x": x}
+        elif (not any(s.face_count for s in item["shot"]) and
+              sum(s.action_width > crop_fraction * 1.5 and s.outside_motion > .5
+                  and s.camera_motion < COVER_MIN_CAMERA_MOTION and s.motion < .25
+                  for s in item["shot"]) >= max(3, len(item["shot"]) * .4)):
+            entry = {"start": start, "end": end, "kind": "fit", "reason": "separated_action"}
         elif not item["risky"]:
             entry = {"start": start, "end": end, "kind": "face", "reason": "confident_subject"}
         elif item["reason"] == "no_reliable_close_subject" and _moving_subject(item["shot"], crop_fraction):

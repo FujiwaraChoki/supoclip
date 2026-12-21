@@ -39,6 +39,19 @@ without one. The title check does not inspect video frames.
 Stitched clips use exact frame counts. A spoken sliver shorter than 0.12 seconds
 between cuts is preserved with a hard cut. Source chapter markers are omitted.
 
+### Optional highlight review
+
+Set `HIGHLIGHT_REVIEW=true` to scan for action and review the rough cuts before
+saving candidates. This replaces the usual edge review for new highlight picks.
+Silent uploads can use movement, transitions and the visible result. A request
+with instructions skips automatic action picks. The review can make additional
+model calls. Enable `HIGHLIGHT_HOOKS=true` to review titles as well.
+
+`HIGHLIGHT_REVIEW_FRAMES=auto` checks for a vision model on local Ollama.
+Use `off` for text only. Choosing `on` sends sampled video frames to the
+configured model, which may be hosted. Keep this setting off if source frames
+must stay on the processing machine.
+
 ## Access
 
 | Variable | Default | Meaning |
