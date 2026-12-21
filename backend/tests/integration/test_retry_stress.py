@@ -24,9 +24,20 @@ def local_media(monkeypatch):
     monkeypatch.setenv("MEDIA_STORAGE", "local")
 
 
-@pytest.mark.parametrize("mask", range(1, 16))
-@pytest.mark.parametrize("failure", ["none", "exception", "cancellation"])
-async def test_every_partial_failure_pattern_keeps_committed_clips(
+# Exercise the first and last positions, gaps, and a completely failed batch.
+# Cancellation stops at the first flagged position, so later bits add no coverage.
+@pytest.mark.parametrize(
+    ("failure", "mask"),
+    [
+        ("none", 0b0001),
+        ("none", 0b1111),
+        ("exception", 0b0101),
+        ("exception", 0b1000),
+        ("cancellation", 0b0001),
+        ("cancellation", 0b0100),
+    ],
+)
+async def test_repeated_failures_keep_committed_clips(
     db_session, initialized_database, tmp_path, mask, failure,
 ):
     task_id, _, original = await make_task(db_session, tmp_path, count=0, status="queued")

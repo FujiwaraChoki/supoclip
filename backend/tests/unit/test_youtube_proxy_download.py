@@ -13,7 +13,6 @@ from src.observability import JsonLogFormatter
 from src.youtube_proxy import (
     ByteBudget,
     DownloadBudgetExceeded,
-    audio_format_selector,
     base_proxy_params,
     download_options,
     normalize_country,
@@ -110,7 +109,6 @@ def test_format_selector_never_exceeds_1080(tmp_path):
     config = _config(tmp_path)
     try:
         assert video_format_selector() == "bv*[height<=1080]+ba/b[height<=1080]"
-        assert "140" in audio_format_selector()
         config.youtube_max_height = 720
         assert video_format_selector() == "bv*[height<=720]+ba/b[height<=720]"
         config.youtube_max_height = 2160

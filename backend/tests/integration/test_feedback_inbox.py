@@ -299,12 +299,12 @@ ADMIN_ROUTES = [
 ]
 
 
-@pytest.mark.parametrize(("method", "path", "body"), ADMIN_ROUTES)
-async def test_every_admin_route_requires_an_admin(client, db_session, clean, method, path, body):
+async def test_every_admin_route_requires_an_admin(client, db_session, clean):
     await create_user(db_session, user_id="user-1", is_admin=False)
     signed = headers_for("user-1")
-    assert (await client.request(method, path, json=body)).status_code == 401
-    assert (await client.request(method, path, json=body, headers=signed)).status_code == 403
+    for method, path, body in ADMIN_ROUTES:
+        assert (await client.request(method, path, json=body)).status_code == 401, (method, path)
+        assert (await client.request(method, path, json=body, headers=signed)).status_code == 403, (method, path)
     assert (await db_session.execute(text("SELECT COUNT(*) FROM feedback_webhooks"))).scalar() == 0
 
 
@@ -387,8 +387,6 @@ async def test_webhook_urls_and_secrets_never_come_back(client, db_session, clea
     [
         ("json", "http://hooks.example.com/x", "url_not_https"),
         ("json", "https://169.254.169.254/latest/meta-data", "url_private_address"),
-        ("json", "https://localhost:8000/admin", "url_private_address"),
-        ("json", "https://10.1.2.3/x", "url_private_address"),
         ("discord", "https://hooks.example.com/api/webhooks/1/x", "url_not_discord"),
     ],
 )

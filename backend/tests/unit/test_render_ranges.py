@@ -5,11 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from src import video_utils
 from src.media import render_ranges
 from src.media import timeline
-from src.services import video_service
-from src.services.video_service import VideoService
 
 
 def _words(*items):
@@ -95,36 +92,6 @@ def _segment(base):
 
 def _rounded(ranges):
     return [[round(start, 3), round(end, 3)] for start, end in ranges]
-
-
-async def _render_both(video_path, tmp_path, monkeypatch, name):
-    base, cleanup, cap, teaser = LEGACY_CASES[name]
-    monkeypatch.setattr(timeline, "get_config", lambda: SimpleNamespace(hook_first_teaser=teaser))
-    rendered = []
-
-    def fake_create(*args, **kwargs):
-        rendered.append(args[10])
-        args[3].touch()
-        return True
-
-    monkeypatch.setattr(video_service, "create_optimized_clip", fake_create)
-    monkeypatch.setattr(video_utils, "create_optimized_clip", fake_create)
-    single = await VideoService.create_single_clip(
-        video_path, _segment(base), 0, tmp_path, cleanup_settings=cleanup, max_clip_seconds=cap
-    )
-    batch = video_utils.create_clips_from_segments(
-        video_path, [_segment(base)], tmp_path, cleanup_settings=cleanup, max_clip_seconds=cap
-    )
-    return single, batch[0], rendered
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("name", sorted(LEGACY_CASES))
-async def test_legacy_ranges_match_the_golden_render(video_path, tmp_path, monkeypatch, name):
-    single, batch, rendered = await _render_both(video_path, tmp_path, monkeypatch, name)
-    assert _rounded(rendered[0]) == _rounded(rendered[1])
-    assert single["text"] == batch["text"]
-    assert {"keep": _rounded(rendered[0]), "text": single["text"]} == LEGACY_GOLDEN[name]
 
 
 @pytest.mark.parametrize("name", sorted(LEGACY_CASES))

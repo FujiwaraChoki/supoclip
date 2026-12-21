@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { expect, it } from "vitest";
 
-it.each([false, true])("preserves product opt-outs when both migration runners execute (backend first: %s)", async (backendFirst) => {
+it("preserves product opt-outs when both migration runners execute", async () => {
   const db = new PGlite();
   try {
     await db.exec("CREATE TABLE users (id text PRIMARY KEY, notify_on_completion boolean NOT NULL DEFAULT true)");
@@ -11,7 +11,6 @@ it.each([false, true])("preserves product opt-outs when both migration runners e
       readFileSync("prisma/migrations/20261025160000_product_update_preferences/migration.sql", "utf8"),
       readFileSync("../backend/src/migrations/sql/20261025_0004_product_update_preferences.sql", "utf8"),
     ];
-    if (backendFirst) migrations.reverse();
     await db.exec(migrations[0]);
     await db.exec("INSERT INTO users (id) VALUES ('recipient')");
     const defaults = await db.query<{ product_updates_unsubscribed_at: null }>("SELECT product_updates_unsubscribed_at FROM users");

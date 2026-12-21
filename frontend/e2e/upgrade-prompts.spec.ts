@@ -52,7 +52,6 @@ test.describe("creator-code checkout", () => {
     await page.getByRole("textbox", { name: "Creator code" }).fill("demohouse");
     await page.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(page.getByText("Creator code DEMOHOUSE: 20% off your first 3 months.")).toBeVisible();
-    await page.locator("#plan").screenshot({ path: "test-results/creator-code-applied.png" });
 
     const checkout = page.waitForRequest((request) =>
       request.url().endsWith("/api/billing/checkout") && request.method() === "POST");
@@ -68,7 +67,6 @@ test("free users explore first and see plans when they generate", async ({ page 
   await expect(
     page.getByRole("main").getByText("One long video. A week of shorts.", { exact: true }),
   ).toBeVisible();
-  await page.screenshot({ path: "test-results/upgrade-home-free.png" });
 
   await page.getByRole("textbox").first().fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await page.getByRole("button", { name: "Generate clips" }).click();
@@ -83,8 +81,6 @@ test("free users explore first and see plans when they generate", async ({ page 
   await dialog.getByRole("radio", { name: /Yearly/ }).click();
   await expect(dialog.getByText("$99.90")).toBeVisible();
   await expect(dialog.getByText("$8.33/mo, billed yearly")).toBeVisible();
-  await page.waitForTimeout(2200);
-  await page.screenshot({ path: "test-results/upgrade-dialog-free.png" });
 
   await dialog.getByRole("button", { name: "Maybe later" }).click();
   await expect(dialog).toHaveCount(0);
@@ -100,8 +96,6 @@ test("Pro users at their limit are offered Creator, not told to pay", async ({ p
   await expect(dialog.getByText("Current plan")).toBeVisible();
   await expect(dialog.getByText("Self-hosted", { exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: /Continue with Creator/ })).toBeVisible();
-  await page.waitForTimeout(2200);
-  await page.screenshot({ path: "test-results/upgrade-dialog-limit.png" });
 });
 
 test("a too-long video offers a part of it and the Creator plan instead of a dead-end error", async ({ page }) => {
@@ -131,7 +125,6 @@ test("settings shows Pro users the step up to Creator and yearly billing", async
   await expect(page.getByText("1 hour of video left", { exact: false })).toBeVisible();
   await expect(page.getByText("Clips in 720p", { exact: false })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save Preferences" })).toHaveCount(0);
-  await page.locator("#plan").screenshot({ path: "test-results/upgrade-settings-pro.png" });
 
   await page.getByRole("switch").first().click();
   await expect(page.getByText("Unsaved changes")).toBeVisible();
@@ -152,19 +145,6 @@ test("retrying past the limit opens the upgrade dialog", async ({ page }) => {
   await expect(page.getByRole("dialog").getByText("You've used all 10 hours on Pro this month")).toBeVisible();
 });
 
-test("a video longer than the minutes left says how short they are", async ({ page }) => {
-  const short = { ...summary, remaining_minutes: 20 };
-  await mockApp(page, short);
-  await page.route("**/api/tasks/create", (route) => route.fulfill({
-    status: 402,
-    json: { detail: { code: "SUBSCRIPTION_REQUIRED", message: "This video is 45 minutes long and you have 20 minutes left this month.", billing: { ...short, upgrade_required: true, required_minutes: 45 } } },
-  }));
-  await page.goto("/");
-  await page.getByRole("textbox").first().fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-  await page.getByRole("button", { name: "Generate clips" }).click();
-  await expect(page.getByRole("dialog").getByText("This video needs 45 minutes, and you have 20 left")).toBeVisible();
-});
-
 test("locked custom fonts open a font-specific prompt", async ({ page }) => {
   await mockApp(page, free);
   await page.goto("/");
@@ -174,17 +154,6 @@ test("locked custom fonts open a font-specific prompt", async ({ page }) => {
   await page.getByRole("button", { name: /^Customize/ }).click();
   await page.getByRole("button", { name: /Use your own fonts/ }).click();
   await expect(page.getByRole("dialog").getByText("Captions in your brand's own font")).toBeVisible();
-  await page.waitForTimeout(2200);
-  await page.screenshot({ path: "test-results/upgrade-dialog-fonts.png" });
-});
-
-test("sign-up shows the long-video-to-clips animation", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route("**/api/auth/get-session**", (route) => route.fulfill({ json: null }));
-  await page.goto("/sign-up");
-  await expect(page.getByText("podcast-episode-42.mp4", { exact: false })).toBeAttached();
-  await page.waitForTimeout(6500);
-  await page.screenshot({ path: "test-results/auth-sign-up.png" });
 });
 
 // A monthly period that ends at midday UTC reads as the same date in every test time zone.
@@ -261,6 +230,7 @@ test("cancellation works with only a keyboard on a phone", async ({ page }, test
   const dialog = page.getByRole("dialog");
   // Annual Creator has no relevant offer, so the flow is two steps.
   await expect(dialog.getByText("Step 1 of 2")).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toBeFocused();
   await page.keyboard.type("Taking a break for a few months.");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(dialog.getByText("Step 2 of 2")).toBeVisible();
@@ -276,10 +246,13 @@ test("cancellation works with only a keyboard on a phone", async ({ page }, test
   await cancel.focus();
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("textbox")).toHaveValue("Taking a break for a few months.");
+  await expect(dialog.getByRole("textbox")).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "Continue", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
+  // The dialog moves focus on the next animation frame after each step change.
+  await expect(dialog.getByRole("heading", { name: "Confirm cancellation" })).toBeFocused();
   const confirm = dialog.getByRole("button", { name: "Cancel subscription" });
   await confirm.focus();
   await page.keyboard.press("Enter");

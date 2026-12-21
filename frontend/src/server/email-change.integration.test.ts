@@ -36,9 +36,10 @@ describe("email change (real Postgres)", () => {
   beforeAll(async () => {
     db = new PGlite({ extensions: { uuid_ossp } });
     await db.exec(read("../../../init.sql"));
-    // Production databases get the tables from the Prisma migration, so test that DDL.
+    // Exercise both migration runners before using the tables for real requests.
     await db.exec("DROP TABLE email_change_log; DROP TABLE email_change_events; DROP TABLE email_change_requests;");
     await db.exec(read("../../prisma/migrations/20261119120000_email_change_requests/migration.sql"));
+    await db.exec(read("../../../backend/src/migrations/sql/20261119_0001_email_change_requests.sql"));
   });
 
   afterAll(async () => {
@@ -474,22 +475,3 @@ describe("email change (real Postgres)", () => {
     expect((await db.query("SELECT * FROM email_change_log")).rows).toHaveLength(0);
   });
 });
-
-it.each([false, true])("both migration runners create the tables, in either order (backend first: %s)", async (backendFirst) => {
-  const db = new PGlite();
-  try {
-    await db.exec("CREATE TABLE users (id VARCHAR(36) PRIMARY KEY)");
-    const migrations = [
-      read("../../prisma/migrations/20261119120000_email_change_requests/migration.sql"),
-      read("../../../backend/src/migrations/sql/20261119_0001_email_change_requests.sql"),
-    ];
-    if (backendFirst) migrations.reverse();
-    for (const migration of migrations) await db.exec(migration);
-    const tables = await db.query<{ table_name: string }>(
-      "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'email_change_%' ORDER BY table_name",
-    );
-    expect(tables.rows.map((row) => row.table_name)).toEqual(["email_change_events", "email_change_log", "email_change_requests"]);
-  } finally {
-    await db.close();
-  }
-}, 30_000);

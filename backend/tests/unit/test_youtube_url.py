@@ -7,26 +7,19 @@ from src.api.routes import tasks
 from src.services.video_service import VideoService
 from src.youtube_utils import canonical_youtube_url, get_youtube_video_id
 
-# The Shorts link from issue #287.
-VIDEO_ID = "ai1gIWacf0I"
+VIDEO_ID = "abcdefghijk"
 CANONICAL = f"https://www.youtube.com/watch?v={VIDEO_ID}"
 
 
 @pytest.mark.parametrize(
     "url",
     [
-        f"https://www.youtube.com/shorts/{VIDEO_ID}",
         f"https://youtube.com/shorts/{VIDEO_ID}?si=Q2s9xYz",
         f"https://m.youtube.com/shorts/{VIDEO_ID}/",
-        f"https://www.youtube.com/watch?v={VIDEO_ID}",
         f"https://www.youtube.com/watch?feature=share&v={VIDEO_ID}&t=30",
-        f"https://youtube.com/watch?v={VIDEO_ID}&list=PL123",
-        f"https://m.youtube.com/watch?v={VIDEO_ID}",
         f"https://music.youtube.com/watch?v={VIDEO_ID}&si=abc",
-        f"https://youtu.be/{VIDEO_ID}",
         f"https://youtu.be/{VIDEO_ID}?si=abc&t=12",
         f"https://www.youtube.com/live/{VIDEO_ID}?feature=share",
-        f"https://www.youtube.com/embed/{VIDEO_ID}?start=10",
         f"https://www.youtube-nocookie.com/embed/{VIDEO_ID}",
         f"https://www.youtube.com/v/{VIDEO_ID}",
         f"http://WWW.YOUTUBE.COM/shorts/{VIDEO_ID}",

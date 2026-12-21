@@ -4,13 +4,12 @@ import tsconfigPaths from "vite-tsconfig-paths";
 
 // Only components and helpers that use browser APIs need jsdom and React setup.
 const uiTests = [
-  "src/app/sitemap.test.ts",
-  "src/lib/pending-generation.test.ts",
-  "src/lib/editor/{draft-cache,export-draft}.test.ts",
   "src/**/*.test.tsx",
+  "src/app/sitemap.test.ts",
+  "src/lib/editor/{draft-cache,export-draft}.test.ts",
   "src/{components,hooks}/**/*.test.ts",
   "src/lib/{analytics,attribution,clip-export*,confetti,copy-text,creator-code}.test.ts",
-  "src/lib/{dom-translation-guard,start-upgrade,trace-fetch,video-upload}.test.ts",
+  "src/lib/{dom-translation-guard,pending-generation,start-upgrade,trace-fetch,video-upload}.test.ts",
 ];
 
 export default defineConfig({

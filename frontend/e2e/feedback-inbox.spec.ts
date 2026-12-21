@@ -6,8 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { PrismaClient } from "../src/generated/prisma";
 
-// Demo data only. RECORD_PR_MEDIA=1 keeps the video for the pull request; screenshots go to
-// test-results/feedback-inbox. Saving a webhook resolves its host, so this needs DNS (docs/feedback.md).
+// RECORD_PR_MEDIA=1 saves demo screenshots and video. Webhook validation needs DNS.
 test.use({
   video: { mode: process.env.RECORD_PR_MEDIA ? "on" : "retain-on-failure", size: { width: 1280, height: 800 } },
   viewport: { width: 1280, height: 800 },
@@ -93,6 +92,10 @@ const firstVisit = { timeout: 60_000 };
 
 test("admins triage feedback and manage its webhooks", async ({ page }) => {
   test.setTimeout(240_000);
+  async function capture(filename: string, fullPage = true) {
+    if (process.env.RECORD_PR_MEDIA) await page.screenshot({ path: path.join(shots, filename), fullPage });
+  }
+
   const prisma = new PrismaClient();
   const ids = await seedFeedback(prisma);
   await signIn(page);
@@ -103,7 +106,7 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await page.goto("/admin/feedback", firstVisit);
   await expect(page.getByRole("heading", { name: "Feedback inbox" })).toBeVisible(firstVisit);
   await expect(page.getByText(/Captions drift/)).toBeVisible();
-  await page.screenshot({ path: `${shots}/inbox.png`, fullPage: true });
+  await capture("inbox.png");
 
   await page.getByLabel("Category").selectOption("bug");
   await page.getByRole("button", { name: "Apply" }).click();
@@ -115,7 +118,7 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await page.waitForURL(/q=maya/);
   await expect(page.getByRole("link", { name: /Captions drift/ })).toBeVisible();
   await expect(page.getByText(/Upload stalls/)).toHaveCount(0);
-  await page.screenshot({ path: `${shots}/inbox-filtered.png`, fullPage: true });
+  await capture("inbox-filtered.png");
 
   await page.getByRole("link", { name: /Captions drift/ }).click();
   await expect(page.getByRole("heading", { name: "Bug report" })).toBeVisible(firstVisit);
@@ -124,7 +127,7 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await page.getByLabel("Add a note").fill("Reproduced on a 45-minute upload. Fix is in review.");
   await page.getByRole("button", { name: "Add note" }).click();
   await expect(page.getByText("Note added.")).toBeVisible();
-  await page.screenshot({ path: `${shots}/detail.png`, fullPage: true });
+  await capture("detail.png");
 
   await page.goto("/admin/feedback/webhooks");
   await expect(page.getByRole("heading", { name: "Feedback webhooks" })).toBeVisible(firstVisit);
@@ -134,13 +137,13 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await page.getByLabel(/Webhook URL/).fill("https://169.254.169.254/latest/meta-data");
   await page.getByRole("button", { name: "Save webhook" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "public internet address" })).toBeVisible();
-  await page.screenshot({ path: `${shots}/webhook-refused.png` });
+  await capture("webhook-refused.png", false);
 
   await page.getByLabel(/Webhook URL/).fill("https://example.com/hooks/supoclip-demo");
   await page.getByLabel("Cancellation reason").uncheck();
   await page.getByRole("button", { name: "Save webhook" }).click();
   await expect(page.getByText(/Signing secret for Internal tools/)).toBeVisible();
-  await page.screenshot({ path: `${shots}/webhook-secret.png` });
+  await capture("webhook-secret.png", false);
   await page.getByRole("button", { name: "Done" }).click();
 
   await page.getByRole("button", { name: "Add webhook" }).click();
@@ -156,7 +159,7 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await card.getByRole("button", { name: "Deliveries" }).click();
   await expect(card.getByText("HTTP 502 → HTTP 502 → HTTP 503")).toBeVisible();
   await expect(page.getByText("demo-token")).toHaveCount(0);
-  await page.screenshot({ path: `${shots}/webhooks.png`, fullPage: true });
+  await capture("webhooks.png");
 
   // The Hermes assistant is configured on the server (HERMES_FEEDBACK_WEBHOOK_*); the row stands in for an API start.
   const hermesId = randomUUID();
@@ -174,11 +177,11 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await hermes.getByRole("button", { name: "Deliveries" }).click();
   await expect(hermes.getByText("HTTP 502 → HTTP 502 → HTTP 503")).toBeVisible();
   await hermes.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: `${shots}/webhooks-hermes.png`, fullPage: true });
+  await capture("webhooks-hermes.png");
   await hermes.getByRole("button", { name: "Hide deliveries" }).click();
 
   await page.getByRole("switch", { name: "Send feedback to Internal tools" }).click();
   await expect(page.getByText(/Internal tools is off/)).toBeVisible();
-  await page.screenshot({ path: `${shots}/webhooks-disabled.png`, fullPage: true });
+  await capture("webhooks-disabled.png");
   await prisma.$disconnect();
 });

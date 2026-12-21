@@ -47,8 +47,7 @@ const { notifyManager } = await import("@tanstack/react-query");
 notifyManager.setScheduler((callback) => callback());
 
 afterEach(() => {
+  cleanup();
   const clients = (globalThis as { __testQueryClients?: { clear(): void }[] }).__testQueryClients ?? [];
   for (const client of clients.splice(0)) client.clear();
 });
-
-afterEach(cleanup);
