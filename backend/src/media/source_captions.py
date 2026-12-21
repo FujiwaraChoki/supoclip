@@ -21,11 +21,13 @@ read). Frames are sampled while somebody speaks, which is when captions show.
 A band needs text at the same height in a good share of them.
 """
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import math
 import os
 import re
 import subprocess
+import threading
 import unicodedata
 from difflib import SequenceMatcher
 from dataclasses import dataclass, replace
@@ -35,7 +37,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from .caption_paint import PaintBox, clip_boxes, paint_filter, track_caption_boxes
+from .caption_paint import PaintBox, clip_boxes, detect_text_in_frame, paint_filter, track_caption_boxes
 from .common import KENBURNS_FOCUS_Y, KENBURNS_ZOOM_DELTA, logger
 
 Band = Tuple[float, float]  # (top, bottom) as fractions of the frame height
@@ -356,6 +358,11 @@ PAINT_MAX_HEIGHT = 0.16         # of the frame height
 PAINT_MAX_BANDS = 3
 # Outside the caption strips only a track that is up for nearly all of the speech is captions.
 CAPTION_TRACK_MIN_COVERAGE = 0.8
+# Captions of one word at a time: this many different spoken words at one height, nearly all of what was read
+# there. Key words a narrator says look the same in a few frames, so they count only as a track.
+SINGLE_WORD_MIN_FRAMES = 3
+SINGLE_WORD_MATCH_SHARE = 0.75
+TRACK_WORD_SLACK = 0.25         # seconds a caption may be up before or after its word
 PRESENCE_CELLS = 8              # columns of the bottom strip read separately
 PRESENCE_EDGE_LEVEL = 80        # horizontal gradient of a letter's edge
 PAINT_COLUMN_HALF = 0.3         # of the frame width each side of the centre where a subtitle's lines may be
@@ -382,6 +389,8 @@ class SourceCaptions:
     # The rows also hold text that is not captions (a score bar): ``shown`` are the caption lines only, and
     # only they are painted.
     mixed: bool = False
+    # Single spoken words, read in a few frames: captions only if the rows hold text for nearly all of the speech.
+    unsure: bool = False
 
     @property
     def bands(self) -> Tuple["SourceCaptions", ...]:
@@ -529,8 +538,6 @@ def _judge_band(
     hit_frames = [index for index, frame in enumerate(hits) if frame]
     enough = len(hit_frames) >= max(2, math.ceil(sampled * min_share))
     read_frames = [index for index in hit_frames if any(line["words"] >= 2 for line in hits[index])]
-    if not enough and len(read_frames) < MIN_READ_FRAMES:
-        return None
 
     def matching(index: int) -> Optional[bool]:
         tokens = [token for line in hits[index] for token in line["tokens"]]
@@ -542,6 +549,17 @@ def _judge_band(
     verdicts = {index: matching(index) for index in hit_frames}
     readable = [index for index in hit_frames if verdicts[index] is not None]
     matched = [index for index in readable if verdicts[index]]
+    unsure = False
+    if not enough and len(read_frames) < MIN_READ_FRAMES:
+        said_words = {token for index in matched for line in hits[index] for token in line["tokens"]}
+        middles = [(line["left"] + line["right"]) / 2 for index in readable for line in hits[index] if line["tokens"]]
+        unsure = (
+            len(matched) >= SINGLE_WORD_MIN_FRAMES and len(said_words) >= SINGLE_WORD_MIN_FRAMES
+            and len(matched) >= SINGLE_WORD_MATCH_SHARE * len(readable)
+            and all(abs(middle - 0.5) <= SUBTITLE_MAX_OFFSET for middle in middles)
+        )
+        if not unsure:
+            return None
     # A band is caption-like text, not stray marks: most of its frames show an outlined row, two words or more,
     # or a word that is being said.
     wordy = [
@@ -559,7 +577,7 @@ def _judge_band(
     kind = "text"
     spoken_lines = [index for index in matched if any(line["words"] >= 2 for line in hits[index])]
     mixed = False
-    if len(matched) >= 2 and match >= SPEECH_MATCH_SHARE and (enough or len(spoken_lines) >= MIN_READ_FRAMES):
+    if unsure or len(matched) >= 2 and match >= SPEECH_MATCH_SHARE and (enough or len(spoken_lines) >= MIN_READ_FRAMES):
         kind = "speech"
     elif len(readable) >= 2:
         # A label says the same thing in most of the frames. A subtitle line stays up for seconds, so two
@@ -608,6 +626,7 @@ def _judge_band(
         if moments else (),
         subtitle_like=subtitle_like,
         mixed=mixed,
+        unsure=unsure,
     )
 
 
@@ -899,6 +918,91 @@ def _scan_text_moments(
     return outlined_moments, strip_moments
 
 
+def _centred_text_row(pictures: Sequence[Optional[np.ndarray]]) -> Optional[Band]:
+    """The rows in which nearly every picture has a centred line of text (the detector's view), or None.
+
+    The OCR cannot read every line it is shown: one small word over a busy picture is often missed in a read
+    of the whole frame. Where it should look closer, the detector knows."""
+    seen = [
+        [(top, bottom) for left, top, right, bottom in detect_text_in_frame(picture)
+         if abs((left + right) / 2 - 0.5) <= SUBTITLE_MAX_OFFSET and bottom - top <= MAX_GLYPH_HEIGHT
+         and SEARCH_TOP <= (top + bottom) / 2 <= SEARCH_BOTTOM]
+        for picture in pictures if picture is not None
+    ]
+    best: Tuple[int, Optional[Band]] = (0, None)
+    for top, bottom in (line for lines in seen for line in lines):
+        near = [line for lines in seen for line in lines
+                if abs((line[0] + line[1]) - (top + bottom)) / 2 <= BAND_TOLERANCE / 2]
+        frames = sum(1 for lines in seen if any(line in near for line in lines))
+        if frames > best[0]:
+            best = (frames, (min(line[0] for line in near), max(line[1] for line in near)))
+    return best[1] if best[0] >= max(3, math.ceil(0.75 * len(seen))) else None
+
+
+_FOLLOWED: "OrderedDict[Tuple[Any, ...], List[PaintBox]]" = OrderedDict()
+_FOLLOWED_LOCK = threading.Lock()
+_FOLLOWED_MAX = 32
+
+
+def _follow_lines(
+    video_path: Path, band: SourceCaptions, width: int, height: int, duration: float, slice_kw: Dict[str, Any],
+) -> List[PaintBox]:
+    """The timed boxes of ``band``'s lines. Judging the captions and painting them out ask for the same ones,
+    so the last few answers are kept."""
+    from .screen_text import _ocr_file_sig
+
+    columns = (band.left - MASK_COLUMN_SLACK, band.right + MASK_COLUMN_SLACK)
+    if band.subtitle_like:
+        # The longest line may not be among the frames that were read; subtitles are centred lines.
+        columns = (min(columns[0], 0.5 - PAINT_COLUMN_HALF), max(columns[1], 0.5 + PAINT_COLUMN_HALF))
+    sig = _ocr_file_sig(video_path)
+    key = (sig, band.band, columns, band.subtitle_like, round(duration, 3), repr(sorted(slice_kw.items())))
+    with _FOLLOWED_LOCK:
+        if sig is not None and key in _FOLLOWED:
+            return list(_FOLLOWED[key])
+    boxes = track_caption_boxes(video_path, band.band, columns, width, height, duration, **slice_kw)
+    if band.subtitle_like:
+        boxes = [box for box in boxes if abs((box.x0 + box.x1) / 2 - 0.5) <= SUBTITLE_MAX_TRACK_OFFSET]
+    if sig is not None:
+        with _FOLLOWED_LOCK:
+            _FOLLOWED[key] = boxes
+            while len(_FOLLOWED) > _FOLLOWED_MAX:
+                _FOLLOWED.popitem(last=False)
+    return list(boxes)
+
+
+def _with_followed_coverage(
+    found: SourceCaptions, video_path: Path, words: Sequence[Dict[str, Any]], duration: float,
+    slice_kw: Dict[str, Any],
+) -> Optional[SourceCaptions]:
+    """``found`` with the coverage of its speech bands measured over every spoken word, not a few frames.
+
+    A handful of reads says what the lines are, but not how much of the speech they cover: a line the OCR
+    cannot read, or a probe that fell between two lines, counted as "no caption" and put a second layer
+    under a complete one. Bands of single words that turn out not to cover the speech are dropped."""
+    from .ffmpeg import ffprobe_video_size
+
+    spoken = [(float(word["start"]) + float(word["end"])) / 2 for word in words]
+    size: Optional[Tuple[int, int]] = None
+    kept: List[SourceCaptions] = []
+    for band in found.bands:
+        if (band.kind == "speech" and not band.mixed and band.coverage < CAPTION_TRACK_MIN_COVERAGE and spoken
+                and band.match >= SPEECH_MATCH_SHARE and band.band[1] - band.band[0] <= PAINT_MAX_HEIGHT):
+            size = size or ffprobe_video_size(video_path)
+            boxes = _follow_lines(video_path, band, *size, duration, slice_kw)
+            covered = sum(
+                1 for moment in spoken
+                if any(box.start - TRACK_WORD_SLACK <= moment <= box.end + TRACK_WORD_SLACK for box in boxes))
+            band = replace(band, coverage=max(band.coverage, covered / len(spoken)))
+        if band.unsure and band.coverage < CAPTION_TRACK_MIN_COVERAGE:
+            continue
+        kept.append(replace(band, more=()))
+    if not kept:
+        return None
+    kept.sort(key=lambda band: (band.kind != "speech", -band.coverage))
+    return replace(kept[0], more=tuple(kept[1:]))
+
+
 def analyze_source_captions(
     video_path: Path,
     words: Optional[Sequence[Dict[str, Any]]] = None,
@@ -969,6 +1073,7 @@ def analyze_source_captions(
         except ImportError:
             pass
     found: Optional[SourceCaptions] = None
+    centred_row: Optional[Band] = None
     capture: Optional[cv2.VideoCapture] = None
     capture_tried = False
     try:
@@ -1092,6 +1197,10 @@ def analyze_source_captions(
         if use_fast_ocr and len(first_all) >= 4:
             probe4 = sorted({first_all[int(len(first_all) * (step + 0.5) / 4)] for step in range(4)})
             frames.update(read_batch(probe4, (READ_TOP, 1.0), include_shape=True))
+            try:
+                centred_row = _centred_text_row([grabbed.get(moment) for moment in probe4])
+            except Exception as exc:  # noqa: BLE001 - the reads stand on their own
+                logger.debug("Text detector unavailable (%s)", exc)
             if any(frames.values()):
                 p_moments = sorted(frames)
                 early = captions_from_frames(
@@ -1137,7 +1246,7 @@ def analyze_source_captions(
             # Fast clean-clip exit: when the 4-frame full-clip OCR probe found zero text AND
             # the whole-clip scan found no outlined text rows, check only any bottom-strip jumps
             # (reusing scan frames in memory) and return None immediately if still empty.
-            if use_fast_ocr and len(frames) >= 4 and not any(frames.values()) and not extra:
+            if use_fast_ocr and len(frames) >= 4 and not any(frames.values()) and not extra and centred_row is None:
                 for moment, lines in read_batch(strip, STRIP_READ_REGION, include_shape=False).items():
                     if lines:
                         frames[moment] = lines
@@ -1152,7 +1261,7 @@ def analyze_source_captions(
             for moment, lines in read_batch(strip, STRIP_READ_REGION, include_shape=False).items():
                 if lines:
                     frames[moment] = lines
-            if not any(frames.values()) and not extra:
+            if not any(frames.values()) and not extra and centred_row is None:
                 return None
             # Check if first-look + strip already converged to a confident full-clip band
             # before OCRing the remaining 8-18 frames.
@@ -1173,11 +1282,14 @@ def analyze_source_captions(
                 moments = sorted(frames)
                 spoken = _spoken_for(moments)
                 found = captions_from_frames([frames[moment] for moment in moments], spoken, moments=moments)
-                if found and read is not None and found.coverage < 0.85:
+                look_at = found.band if found else None
+                if centred_row is not None and (found is None or found.kind != "speech"):
+                    look_at = centred_row
+                if look_at is not None and read is not None and (found is None or look_at != found.band or found.coverage < 0.85):
                     # Small text over a busy picture is missed in a read of the whole frame. Frames without a line at
                     # the main band's height get a second look at the band alone, enlarged.
-                    region = (max(0.0, found.band[0] - SECOND_LOOK_MARGIN), min(1.0, found.band[1] + SECOND_LOOK_MARGIN))
-                    centre = (found.band[0] + found.band[1]) / 2
+                    region = (max(0.0, look_at[0] - SECOND_LOOK_MARGIN), min(1.0, look_at[1] + SECOND_LOOK_MARGIN))
+                    centre = (look_at[0] + look_at[1]) / 2
                     second_look = [
                         moment for moment in moments
                         if not any(abs((line["top"] + line["bottom"]) / 2 - centre) <= BAND_TOLERANCE for line in frames[moment])
@@ -1194,6 +1306,19 @@ def analyze_source_captions(
         if capture is not None:
             capture.release()
             capture = None
+    if found is not None and use_fast_ocr:
+        slice_kw: Dict[str, Any] = {}
+        if multi_ranges is not None:
+            slice_kw = {"keep_ranges": multi_ranges, **({"output_offsets": output_offsets} if output_offsets is not None else {})}
+        elif clip_duration is not None:
+            slice_kw = {"clip_start": clip_start, "clip_duration": clip_duration}
+        try:
+            found = _with_followed_coverage(found, video_path, words or (), duration, slice_kw)
+        except Exception as exc:  # noqa: BLE001 - the sampled coverage stands
+            logger.debug("Could not follow the source captions (%s)", exc)
+    if found is not None and any(band.unsure and band.coverage < CAPTION_TRACK_MIN_COVERAGE for band in found.bands):
+        sure = [replace(band, more=()) for band in found.bands if not band.unsure]
+        found = replace(sure[0], more=tuple(sure[1:])) if sure else None
     for band in (found.bands if found else ()):
         logger.info(
             "Source text at %.2f-%.2f of the frame height: %s, in %.0f%% of speech moments, %.0f%% of it spoken",
@@ -1420,17 +1545,11 @@ def build_mask_caption_filter(
 
     boxes: List[PaintBox] = []
     for band in captions.paintable:
-        columns = (band.left - MASK_COLUMN_SLACK, band.right + MASK_COLUMN_SLACK)
-        if band.subtitle_like:
-            # The longest line may not be among the frames that were read; subtitles are centred lines.
-            columns = (min(columns[0], 0.5 - PAINT_COLUMN_HALF), max(columns[1], 0.5 + PAINT_COLUMN_HALF))
         try:
-            found = track_caption_boxes(video_path, band.band, columns, width, height, duration, **slice_kw)
+            found = _follow_lines(video_path, band, width, height, duration, slice_kw)
         except Exception as exc:  # noqa: BLE001 - our captions stay clear of the band instead
             logger.warning("Could not follow the source captions (%s); leaving them in the picture", exc)
             return None
-        if band.subtitle_like:
-            found = [box for box in found if abs((box.x0 + box.x1) / 2 - 0.5) <= SUBTITLE_MAX_TRACK_OFFSET]
         if band.mixed:
             # The rows are shared with a score bar or a title: only the lines that were read as speech.
             found = [box for box in found if any(box.start <= moment <= box.end for moment in band.shown)]
@@ -1498,6 +1617,21 @@ def mask_caption_band(
         return False
     masked.replace(video_path)
     return True
+
+
+# Ours take the row of a caption track that was painted out in the middle of the picture: the creator kept it
+# clear of what the shot shows, and ours cover what the paint left. Lower rows are under a phone app's buttons.
+PAINTED_ROW_RANGE = (0.45, 0.80)
+
+
+def painted_caption_row(captions: SourceCaptions, layout_kind: Optional[str]) -> Optional[float]:
+    """Where ours go in the output when ``captions`` were painted out of a full-height crop, or None to stay.
+
+    A compositor switches between crops and fitted shots, where the source's rows land elsewhere: it stays too."""
+    if layout_kind not in {"crop", "speaker"} or not captions.captions_the_speech:
+        return None
+    centre = (captions.band[0] + captions.band[1]) / 2
+    return centre if PAINTED_ROW_RANGE[0] <= centre <= PAINTED_ROW_RANGE[1] else None
 
 
 def band_in_output(

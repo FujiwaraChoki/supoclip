@@ -122,7 +122,11 @@ was read (`mixed`), and only those moments are painted. Up to five heights
 ("bands") are judged, at most three of them painted, and each is one of:
 
 - **speech**: captions of what is said. Two frames whose line says the speech
-  are enough, so captions that only appear on stressed phrases count.
+  are enough, so captions that only appear on stressed phrases count. Single
+  words (captions of one word at a time) count when the rows hold text for
+  nearly all of the speech; an explainer's key words do not.
+  How much of the speech they cover is measured by following the lines through
+  the clip with the text detector, not only from the frames the OCR read.
 - **text**: changing text that is not the speech. In the lower part of the
   frame and centred it is subtitles (a translation, a game's own lines); a few
   frames of it elsewhere is a prompt or a sign and is ignored.
@@ -156,7 +160,8 @@ looked at, across a face; ours then move clear of the band instead.
 
 It is kept to the strips at the top and the bottom where captions live; text in
 the middle of the picture is painted only when it is a caption track (it says
-the speech in 80% of speech moments or more). Captions
+the speech in 80% of speech moments or more). In a full-height crop ours then
+take that row. Captions
 the user edited are never left off. In the gameplay and reaction layouts, lines the picture still shows
 (nothing was painted) keep the older rule: no caption for words written on the
 screen (`media/screen_words.py`).

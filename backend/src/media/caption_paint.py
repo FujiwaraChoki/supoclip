@@ -93,6 +93,13 @@ def detect_text(strip: np.ndarray) -> List[Rect]:
     return found
 
 
+def detect_text_in_frame(frame: np.ndarray) -> List[Rect]:
+    """``detect_text`` on a whole BGR frame of any size."""
+    height, width = frame.shape[:2]
+    tall = max(32, int(round(height * TRACK_WIDTH / width / 32)) * 32)
+    return detect_text(cv2.resize(frame, (TRACK_WIDTH, tall), interpolation=cv2.INTER_AREA))
+
+
 def join_pieces(rects: Sequence[Rect], aspect: float) -> List[Rect]:
     """Pieces of one line (the detector splits at wide spaces and colour changes) as one box.
 

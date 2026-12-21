@@ -11,6 +11,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **Improved:** Clips that switch between speakers or full-frame content skip hidden layers during rendering and cut cleanly between shots. ([#740](https://github.com/FujiwaraChoki/supoclip/pull/740))
 - **Fixed:** Chinese, Japanese and Thai captions no longer have a space between every character, in finished clips, in Clip Studio and in the clip's text. ([#742](https://github.com/FujiwaraChoki/supoclip/pull/742))
 
+- **Fixed:** Videos that already have captions no longer get a second layer on top. Captions the vertical crop would cut in half are painted out, and yours take their place. ([#748](https://github.com/FujiwaraChoki/supoclip/pull/748))
 - **Fixed:** Vertical clips from videos with their own subtitles no longer show streaks across the bottom of the picture. Only the subtitle lines are painted out, and only while they are on screen. ([#747](https://github.com/FujiwaraChoki/supoclip/pull/747))
 
 ## 2026-12-20
