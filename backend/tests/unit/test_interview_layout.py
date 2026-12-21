@@ -558,9 +558,12 @@ def test_a_camera_inset_whose_face_changes_size_is_no_second_person():
     for i in range(18):
         a, b = round(4 + i / FPS, 6), round(4 + (i + 1) / FPS, 6)
         inset = (1600.0, 150.0, 75.0, 95.0) if i % 5 < 2 else (1560.0, 30.0, 190.0, 240.0)
-        shots.append((a, b, [(860.0, 210.0, 200.0, 265.0), inset]))
-    result = plan(shots, [4], 10)
+        shots.append((a, b, [(860.0, 210.0, 180.0, 225.0), inset]))
+    faces, context = samples(shots)
+    result, segments = composed(faces, context, [4], 10)
     assert result["segments"][1]["kind"] == "single"
+    # The person is the subject, although the inset's usual box is the larger one.
+    assert abs(segments[1].people[0][0] - 860) < 10
 
 
 def test_a_passer_by_does_not_turn_two_people_into_a_group():

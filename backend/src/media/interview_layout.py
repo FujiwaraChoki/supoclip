@@ -654,6 +654,10 @@ def _classify(
         segment.members = [[c["track"] for c in side] for side in panels]
         return segment
     if len(people) == 2:
+        steady = [c for c in people if not _two_sizes(c)]
+        if len(steady) == 1:
+            people = steady                 # neither a panel nor the whole frame for a camera inset
+    if len(people) == 2:
         left, right = sorted(people, key=lambda c: _centre(c["box"])[0])
         lb, rb = left["box"], right["box"]
         span = max(lb[0] + lb[2], rb[0] + rb[2]) - min(lb[0], rb[0])
@@ -668,7 +672,7 @@ def _classify(
             segment.people, segment.tracks = [_union([lb, rb])], [_union_track([left, right])]
             return segment
         elif (small >= large * PAIR_MIN_SIZE_RATIO and dy <= height * PAIR_MAX_DY_FRAC
-              and not any(_edge_cut(c["box"], width) or _two_sizes(c) for c in people)):
+              and not any(_edge_cut(c["box"], width) for c in people)):
             turned = turned_away(facing(segment.start, segment.end, [lb, rb]) if facing else None)
             if turned is None:
                 segment.kind, segment.reason = "pair", "two_people"
