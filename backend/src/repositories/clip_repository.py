@@ -7,6 +7,7 @@ from .clip_export_repository import ClipExportRepository
 from .edit_transaction import commit_unless_editing
 from .media_repository import persist_clip, queue_clip_delete
 from .social_repository import SocialRepository
+from ..word_spacing import written_text
 from sqlalchemy.exc import DBAPIError
 
 
@@ -152,7 +153,8 @@ class ClipRepository:
             "start_time": start_time,
             "end_time": end_time,
             "duration": duration,
-            "text": text,
+            # Words arrive joined with spaces; Chinese, Japanese and Thai are stored as they are written.
+            "text": written_text(text),
             "relevance_score": relevance_score,
             "reasoning": reasoning,
             "clip_order": clip_order,
@@ -444,7 +446,8 @@ class ClipRepository:
             "start_time": start_time,
             "end_time": end_time,
             "duration": duration,
-            "text": text,
+            # Words arrive joined with spaces; Chinese, Japanese and Thai are stored as they are written.
+            "text": written_text(text),
         }
         statement = """
                 UPDATE generated_clips

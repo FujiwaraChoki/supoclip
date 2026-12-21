@@ -132,6 +132,17 @@ describe("non-destructive edits", () => {
       end: 1.5,
     });
   });
+  it("edits Chinese captions word by word without spaces between them", () => {
+    const words = ["今天", "很", "好。", "OK", "走", "吧"].map((text, i) => ({ id: `z${i}`, start: i, end: i + 0.8, text, highlight: i === 1 }));
+    expect(replaceWords(words, "今天很好。OK 走吧", 6)).toEqual(words);
+    expect(replaceWords(words, "今天 很 好。 OK 走 吧", 6)).toEqual(words);
+    const next = replaceWords(words, "今天很冷。OK 走吧", 6);
+    expect(next.map((w) => w.text)).toEqual(["今天", "很", "冷。", "OK", "走", "吧"]);
+    expect(next.filter((w) => w.text !== "冷。")).toEqual(words.filter((w) => w.text !== "好。"));
+    expect(next[2]).toMatchObject({ start: 2, end: 2.8 });
+    const doc = { ...draft, words, segments: [{ id: "s", start: 0, end: 6 }] };
+    expect(replaceCaptionGroup(doc, words.map((w) => w.id), "今天很好。OK 走吧", 6)).toBe(doc);
+  });
   it("positions crop anchors and preserves original dimensions", () => {
     expect(
       frameRect({ ...draft.framing, x: 0 }, 1920, 1080, 1080, 1920).x,

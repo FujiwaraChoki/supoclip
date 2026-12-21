@@ -7,7 +7,10 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-21
 
 - **Fixed:** Opening titles stay off people's faces in every clip format, including stacked speakers, close-ups and clips with dynamic edits. ([#746](https://github.com/FujiwaraChoki/supoclip/pull/746))
+- **Fixed:** Captions and titles in Hindi, Tamil, Malayalam, Gujarati and other Indian languages now have their vowel signs in the right place, and Arabic and Urdu no longer show as empty boxes. Wide lines in these languages stay inside the frame. ([#743](https://github.com/FujiwaraChoki/supoclip/pull/743))
+- **Fixed:** Captions no longer split a word in two ("WH ERE'S") when the transcript mislabels its language or speaker, or puts a pause inside it. ([#741](https://github.com/FujiwaraChoki/supoclip/pull/741))
 - **Improved:** Clips that switch between speakers or full-frame content skip hidden layers during rendering and cut cleanly between shots. ([#740](https://github.com/FujiwaraChoki/supoclip/pull/740))
+- **Fixed:** Chinese, Japanese and Thai captions no longer have a space between every character, in finished clips, in Clip Studio and in the clip's text. ([#742](https://github.com/FujiwaraChoki/supoclip/pull/742))
 
 ## 2026-12-20
 

@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from ..clip_source_map import normalize_source_ranges, source_range_bounds
 from ..segment_edges import local_window, local_window_cuts, reviewed_edges
 from ..workflows.durations import WORKFLOW_RENDER_HARD_MAX_SECONDS
-from ..workflows.language import is_no_space
+from ..word_spacing import written_text
 from .common import logger
 from .fallback_window import fallback_window
 from .sentence_bounds import sentence_bounds
@@ -36,12 +36,10 @@ from .timeline import (
     build_keep_ranges_from_source_ranges,
     clamp_keep_ranges_to_max_duration,
     extend_keep_ranges_to_sentence_boundary,
-    get_words_for_keep_ranges,
     keep_ranges_transcript_text,
     parse_timestamp_to_seconds,
     snap_clip_start_to_sentence,
 )
-from .transcription import load_cached_transcript_data
 
 Range = Tuple[float, float]
 
@@ -249,20 +247,8 @@ def _resolve_planned(
 
 
 def _planned_text(video_path: Path, keep: Sequence[Range]) -> str:
-    """Spoken text of a planned clip, written the way its language writes it.
-
-    Chinese, Japanese and Thai words are joined without spaces, as the
-    planner joined its units; other languages read like highlights text.
-    """
-    transcript_data = load_cached_transcript_data(video_path) or {}
-    tokens = [
-        str(word["text"]).strip()
-        for word in get_words_for_keep_ranges(transcript_data, list(keep))
-        if str(word["text"]).strip()
-    ]
-    if tokens and is_no_space(transcript_data.get("language_code"), "".join(tokens[:60])):
-        return "".join(tokens)
-    return keep_ranges_transcript_text(video_path, list(keep))
+    """Spoken text of a planned clip, written the way its language writes it."""
+    return written_text(keep_ranges_transcript_text(video_path, list(keep))) or ""
 
 
 def expand_ranges_with_groups(

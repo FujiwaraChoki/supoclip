@@ -434,6 +434,8 @@ def optimized(source_video, tmp_path, monkeypatch, norm):
     calls: dict = {}
     state = {"band": None, "fail_broll": False}
     monkeypatch.setattr(video_utils.framing_report, "worker_revision", lambda: "fixture")
+    # The output here is a stand-in file; looking at finished clips has its own tests.
+    monkeypatch.setattr(video_utils.clip_checks, "check_clip", lambda *_args, **_kwargs: None)
     monkeypatch.setenv("GAMING_LAYOUT", "off")
 
     def record(name, result):

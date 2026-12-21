@@ -966,7 +966,7 @@ def render_document(
     ``editor_fx_render.render_document_fx`` and returns its outcome; any other
     draft renders exactly as before and returns None."""
     from .clip_editor import _ffprobe_size
-    from .media.ffmpeg import audio_edge_fades, ffmpeg_escape_filter_path
+    from .media.ffmpeg import audio_edge_fades, subtitles_filter_fragment
     from .media.broll_overlay import broll_input_args, broll_overlay_graph, normalize_broll_overlays
     from .video_utils import ass_fonts_dir
 
@@ -1071,7 +1071,7 @@ def render_document(
         + ("[audio]" if audio else "")
     )
     write_ass(ass, document, width, height)
-    subtitles = f"ass={ffmpeg_escape_filter_path(ass)}:fontsdir={ffmpeg_escape_filter_path(fonts or Path('fonts'))}"
+    subtitles = subtitles_filter_fragment(ass, fonts or Path("fonts"))
     if overlays:
         # Footage fills the output frame over the framed, graded picture and
         # under the captions, as in the preview.
