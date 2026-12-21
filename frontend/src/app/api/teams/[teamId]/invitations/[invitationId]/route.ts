@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
-import { getSiteUrl } from "@/lib/site";
-import { fetchBackend } from "@/server/backend-api";
+import { teamErrorResponse } from "@/app/api/teams/responses";
+import { sendInviteEmail } from "@/app/api/teams/invite-email";
 import { getServerSession } from "@/server/session";
 import {
   resendTeamInvitation,
   revokeTeamInvitation,
-  TeamError,
 } from "@/server/teams";
 
 export async function POST(
@@ -19,35 +18,13 @@ export async function POST(
 
   const { teamId, invitationId } = await context.params;
   try {
-    const { invitation, team, rawToken } = await resendTeamInvitation({
+    const result = await resendTeamInvitation({
       teamId,
       invitationId,
       actorUserId: session.user.id,
     });
-    const inviteUrl = `${getSiteUrl()}/invite/${encodeURIComponent(rawToken)}`;
-    let emailSent = false;
-    try {
-      const emailResp = await fetchBackend("/teams/invite-email", {
-        method: "POST",
-        userId: session.user.id,
-        teamId,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          team_id: team.id,
-          recipient_email: invitation.email,
-          team_name: team.name,
-          role: invitation.role,
-          invite_url: inviteUrl,
-        }),
-        cache: "no-store",
-      });
-      if (emailResp.ok) {
-        const data = (await emailResp.json().catch(() => ({}))) as { status?: string };
-        emailSent = data.status === "ok";
-      }
-    } catch (emailError) {
-      console.warn("Team invitation resend email failed", emailError);
-    }
+    const { invitation } = result;
+    const { inviteUrl, emailSent } = await sendInviteEmail(session.user.id, result);
 
     return NextResponse.json({
       invitation: {
@@ -60,14 +37,7 @@ export async function POST(
       emailSent,
     });
   } catch (error) {
-    if (error instanceof TeamError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: error.status },
-      );
-    }
-    console.error("Failed to resend invitation", error);
-    return NextResponse.json({ error: "Failed to resend invitation" }, { status: 500 });
+    return teamErrorResponse(error, "Failed to resend invitation");
   }
 }
 
@@ -89,13 +59,6 @@ export async function DELETE(
     });
     return NextResponse.json({ revoked: true });
   } catch (error) {
-    if (error instanceof TeamError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: error.status },
-      );
-    }
-    console.error("Failed to revoke invitation", error);
-    return NextResponse.json({ error: "Failed to revoke invitation" }, { status: 500 });
+    return teamErrorResponse(error, "Failed to revoke invitation");
   }
 }

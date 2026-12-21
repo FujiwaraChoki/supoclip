@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
+import { teamErrorResponse } from "@/app/api/teams/responses";
 import { getServerSession } from "@/server/session";
 import {
   removeTeamMember,
-  TeamError,
   updateTeamMemberLimits,
   updateTeamMemberRole,
 } from "@/server/teams";
-import { WORKSPACE_COOKIE } from "@/server/workspace";
+import { setWorkspaceCookie } from "@/server/workspace";
 
 export async function PATCH(
   request: Request,
@@ -68,14 +68,7 @@ export async function PATCH(
       },
     });
   } catch (error) {
-    if (error instanceof TeamError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: error.status },
-      );
-    }
-    console.error("Failed to update member", error);
-    return NextResponse.json({ error: "Failed to update member" }, { status: 500 });
+    return teamErrorResponse(error, "Failed to update member");
   }
 }
 
@@ -98,23 +91,10 @@ export async function DELETE(
     const response = NextResponse.json({ removed: true });
     // If the user left the team themselves, clear the workspace cookie.
     if (memberUserId === session.user.id) {
-      response.cookies.set(WORKSPACE_COOKIE, "", {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
-        path: "/",
-        maxAge: 0,
-      });
+      setWorkspaceCookie(response, null);
     }
     return response;
   } catch (error) {
-    if (error instanceof TeamError) {
-      return NextResponse.json(
-        { error: error.message, code: error.code },
-        { status: error.status },
-      );
-    }
-    console.error("Failed to remove member", error);
-    return NextResponse.json({ error: "Failed to remove member" }, { status: 500 });
+    return teamErrorResponse(error, "Failed to remove member");
   }
 }

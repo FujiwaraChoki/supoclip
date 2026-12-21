@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPrismaClient } from "@/server/prisma";
 import { getServerSession } from "@/server/session";
-import { WORKSPACE_COOKIE } from "@/server/workspace";
-
-const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
+import { setWorkspaceCookie } from "@/server/workspace";
 
 export async function POST(request: Request) {
   const session = await getServerSession();
@@ -37,22 +35,6 @@ export async function POST(request: Request) {
   }
 
   const response = NextResponse.json({ activeTeamId: teamId });
-  if (teamId) {
-    response.cookies.set(WORKSPACE_COOKIE, teamId, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: COOKIE_MAX_AGE_SECONDS,
-    });
-  } else {
-    response.cookies.set(WORKSPACE_COOKIE, "", {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 0,
-    });
-  }
+  setWorkspaceCookie(response, teamId);
   return response;
 }
