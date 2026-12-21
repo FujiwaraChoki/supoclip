@@ -2,39 +2,52 @@
 
 from dataclasses import dataclass, field
 
-from .clip_source_map import save_clip_broll, save_clip_caption_settings, save_clip_vertical_layout
+from .clip_source_map import (
+    save_clip_broll,
+    save_clip_caption_settings,
+    save_clip_vertical_layout,
+)
 from .media import framing_report
 from .media.common import (
     Any,
     Dict,
+    HOOK_TITLE_MIN_SECONDS,
     List,
+    OUTPUT_FPS,
     Optional,
     Path,
+    TRANSCRIPT_CACHE_SCHEMA_VERSION,
+    ThreadPoolExecutor,
     Tuple,
     VALID_OUTPUT_FORMATS,
-    find_font_path,
+    aai,
+    annotate_caption_words,
+    get_config,
     get_template,
+    json,
     logger,
     normalize_source_ranges,
+    normalize_token,
     save_clip_source_ranges,
     shutil,
-    source_range_bounds,
     subprocess,
     tempfile,
+    time,
     uuid,
 )
 from .media.ffmpeg import (
+    NO_CHAPTERS,
     audio_stream_map_args,
+    burn_ass_subtitles_ffmpeg,
     can_fuse_multi_range,
     clip_thumbnail_path,
-    encode_thread_args,
     ffprobe_duration,
     ffprobe_video_size,
     fused_webp_thumbnail,
     render_source_ranges_ffmpeg,
+    rendered_clip_duration,
     rendered_ranges_duration,
     round_to_even,
-    run_ffmpeg_command,
     select_audio_stream_index,
 )
 from .media.source_limits import (
@@ -43,238 +56,55 @@ from .media.source_limits import (
     source_within_output_limits,
 )
 from .media.transcription import (
+    _assemblyai_speech_models_value,
+    _prepare_audio_for_transcription,
+    cache_transcript_data,
+    format_transcript_for_analysis,
     get_video_transcript,
+    load_cached_transcript_data,
 )
 from .media.timeline import (
-    add_hook_teaser_to_keep_ranges,
-    apply_segment_hook_teaser,
     build_clip_keep_ranges,
-    build_hook_teaser_range,
+    build_clip_signal_summary,
     build_keep_ranges_from_source_ranges,
     clamp_keep_ranges_to_max_duration,
     extend_keep_ranges_to_sentence_boundary,
-    parse_timestamp_to_seconds,
+    get_absolute_words_in_range,
+    get_transcript_text_in_range,
+    get_words_for_keep_ranges,
+    get_words_in_range,
     keep_ranges_transcript_text,
-    snap_clip_start_to_sentence,
+    parse_timestamp_to_seconds,
+    seconds_to_mmss,
     snap_keep_ranges_to_sentence_start,
 )
 from .media.captions import (
+    ass_font_name,
     ass_fonts_dir,
     build_assemblyai_ass_subtitles,
+    get_safe_vertical_position,
+    get_scaled_font_size,
 )
-from .media.render_ranges import burned_hook_title, point_labels_for, resolve_render_ranges, segment_bounds
+from .media.render_ranges import (
+    burned_hook_title,
+    point_labels_for,
+    resolve_render_ranges,
+    segment_bounds,
+)
 from .media.reframing import (
+    build_vertical_filter_plan,
     render_reframed_clip_ffmpeg,
 )
 from .media.fx_chain import FxRenderInput
 from .edit_fx.contracts import FxPlan
 from .media.source_captions import band_through_full_height_crop
-from .media.speaker_framing import (
-    build_clip_speaker_turns,
-)
-from .media.ffmpeg import (
-    build_audio_output_args,
-    NO_CHAPTERS,
-    build_final_video_encode_args,
-    burn_ass_subtitles_ffmpeg,
-    clamp_even,
-    crossfade_fade_for_ranges,
-    ffmpeg_escape_filter_path,
-    ffmpeg_escape_filter_value,
-    ffprobe_has_audio,
-    render_ranges_crossfade_ffmpeg,
-    rendered_clip_duration,
-    subtitles_filter_fragment,
-)
-from .media.transcription import (
-    _assemblyai_speech_models_value,
-    _format_words_for_analysis,
-    _get_transcript_with_assemblyai,
-    _get_transcript_with_soniox,
-    _get_transcript_with_whisper,
-    _get_transcript_with_youtube_captions,
-    _get_whisper_model,
-    _join_transcript_tokens,
-    _prepare_audio_for_transcription,
-    _serialize_transcript_word,
-    _soniox_result_to_transcript_data,
-    _submit_and_wait_for_assemblyai_transcript,
-    _submit_and_wait_for_soniox_transcript,
-    _whisper_result_to_transcript_data,
-    cache_transcript_data,
-    format_ms_to_timestamp,
-    format_transcript_for_analysis,
-    load_cached_transcript_data,
-    transcribe_with_whisper,
-    transcribe_with_youtube_captions,
-)
-from .media.timeline import (
-    _build_cleanup_phrases,
-    _merge_intervals,
-    _normalize_cleanup_token,
-    build_clip_signal_summary,
-    detect_audio_peak_times,
-    get_absolute_words_in_range,
-    get_transcript_text_in_range,
-    get_words_for_keep_ranges,
-    get_words_in_range,
-    parse_transcript_lines,
-    seconds_to_mmss,
-    word_ends_sentence,
-)
-from .media.captions import (
-    _balance_title_lines,
-    ass_font_name,
-    ass_timestamp,
-    build_hook_title_ass,
-    emoji_rendering_supported,
-    escape_ass_text,
-    get_safe_vertical_position,
-    get_scaled_font_size,
-    get_subtitle_max_width,
-    hex_to_ass_color,
-)
-from .media.reframing import (
-    _detect_dominant_face,
-    _median_filter,
-    _open_face_detectors,
-    _scene_cuts_from_diffs,
-    analyze_vertical_clip,
-    build_crop_trajectory,
-    build_layout_plan,
-    build_pan_expression,
-    build_smooth_pan_expression,
-    build_speaker_timeline_from_motion,
-    build_vertical_compositor_filter,
-    build_vertical_filter_plan,
-    cluster_two_face_regions,
-    compute_vertical_crop_dims,
-    count_scene_cuts,
-    detect_faces_in_clip,
-    detect_optimal_crop_region,
-    detect_speaker_reframe_plan,
-    filter_face_outliers,
-    kenburns_zoom_fragment,
-    parse_motion_metadata,
-    smooth_values,
-    trajectory_has_movement,
-)
-from .media.common import (
-    ANALYSIS_LONG_UTTERANCE_MAX_DURATION_MS,
-    ANALYSIS_LONG_UTTERANCE_MAX_WORDS,
-    ANALYSIS_SEGMENT_MAX_DURATION_MS,
-    ANALYSIS_SEGMENT_MAX_WORDS,
-    ANALYSIS_SEGMENT_MIN_WORDS,
-    ANALYSIS_UTTERANCE_SPLIT_THRESHOLD_MS,
-    ANALYSIS_UTTERANCE_SPLIT_THRESHOLD_WORDS,
-    AUDIO_BITRATE,
-    CAPTION_TEMPLATES,
-    CLIP_END_PADDING_SECONDS,
-    CLIP_END_SENTENCE_EXTENSION_SECONDS,
-    DEFAULT_FILTERED_WORDS,
-    EMOJI_FONT_NAME,
-    FACE_PRESENCE_MIN_AREA,
-    FACE_PRESENCE_RATE,
-    FACE_RATE_WINDOW,
-    FINAL_VIDEO_CRF,
-    FINAL_VIDEO_PRESET,
-    FONTS_DIR,
-    HOOK_TITLE_MIN_SECONDS,
-    HOOK_TITLE_SECONDS,
-    HOOK_TITLE_TOP_MARGIN_FRAC,
-    INTERMEDIATE_CRF,
-    KENBURNS_MIN_SECONDS,
-    KENBURNS_SUPERSAMPLE_H,
-    KENBURNS_SUPERSAMPLE_W,
-    KENBURNS_ZOOM_DELTA,
-    LAYOUT_SNAP_WINDOW,
-    LOUDNORM_FILTER,
-    MIN_LAYOUT_SECONDS,
-    OUTPUT_FPS,
-    POWER_WORDS,
-    SENTENCE_END_RE,
-    TRANSCRIPT_CACHE_SCHEMA_VERSION,
-    ThreadPoolExecutor,
-    _EMOJI_SUPPORT_CACHE,
-    _WHISPER_AVAILABLE,
-    _WHISPER_MODEL_CACHE,
-    _whisper,
-    aai,
-    annotate_caption_words,
-    clip_cleanup_enabled,
-    cv2,
-    get_config,
-    get_font_family_name,
-    httpx,
-    json,
-    logging,
-    normalize_token,
-    np,
-    re,
-    srt,
-    time,
-    timedelta,
-)
+from .media.speaker_framing import build_clip_speaker_turns
 
 
 _DEFAULT_RENDER_SOURCE_RANGES = render_source_ranges_ffmpeg
 _DEFAULT_BUILD_VERTICAL_FILTER_PLAN = build_vertical_filter_plan
 _DEFAULT_RENDER_REFRAMED_CLIP = render_reframed_clip_ffmpeg
 _UNSET = object()
-
-
-class VideoProcessor:
-    """Handles video processing operations with optimized settings."""
-
-    def __init__(
-        self,
-        font_family: str = "THEBOLDFONT",
-        font_size: int = 24,
-        font_color: str = "#FFFFFF",
-    ):
-        self.font_family = font_family
-        self.font_size = font_size
-        self.font_color = font_color
-        resolved_font = find_font_path(font_family, allow_all_user_fonts=True)
-        if not resolved_font:
-            resolved_font = find_font_path("TikTokSans-Regular")
-        if not resolved_font:
-            resolved_font = find_font_path("THEBOLDFONT")
-        self.font_path = str(resolved_font) if resolved_font else ""
-
-    def get_optimal_encoding_settings(
-        self, target_quality: str = "high"
-    ) -> Dict[str, Any]:
-        """Get optimal encoding settings for different quality levels."""
-        settings = {
-            "high": {
-                "codec": "libx264",
-                "audio_codec": "aac",
-                "audio_bitrate": "256k",
-                "preset": "slow",
-                "ffmpeg_params": [
-                    "-crf",
-                    "18",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-profile:v",
-                    "high",
-                    "-movflags",
-                    "+faststart",
-                    "-sws_flags",
-                    "lanczos",
-                ],
-            },
-            "medium": {
-                "codec": "libx264",
-                "audio_codec": "aac",
-                "bitrate": "4000k",
-                "audio_bitrate": "192k",
-                "preset": "fast",
-                "ffmpeg_params": ["-crf", "23", "-pix_fmt", "yuv420p"],
-            },
-        }
-        return settings.get(target_quality, settings["high"])
 
 
 def create_optimized_clip(
@@ -2008,96 +1838,6 @@ def get_available_transitions() -> List[str]:
     return transition_files
 
 
-def apply_transition_effect(
-    clip1_path: Path, clip2_path: Path, transition_path: Path, output_path: Path
-) -> bool:
-    """Apply transition effect between two clips using a transition video."""
-    try:
-        clip1_duration = ffprobe_duration(clip1_path)
-        clip2_duration = ffprobe_duration(clip2_path)
-        transition_duration = min(1.5, clip1_duration, clip2_duration)
-        if transition_duration <= 0:
-            logger.warning("Transition duration is zero, skipping transition effect")
-            return False
-
-        width, height = ffprobe_video_size(clip2_path)
-        clip1_tail_start = max(0.0, clip1_duration - transition_duration)
-        filter_parts = [
-            (
-                f"[0:v]trim=start={clip1_tail_start:.3f}:end={clip1_duration:.3f},"
-                f"setpts=PTS-STARTPTS,scale={width}:{height}:flags=lanczos[v0]"
-            ),
-            (
-                f"[1:v]trim=start=0:end={transition_duration:.3f},"
-                f"setpts=PTS-STARTPTS,scale={width}:{height}:flags=lanczos[v1]"
-            ),
-            (
-                f"[v0][v1]xfade=transition=fade:duration={transition_duration:.3f}:"
-                "offset=0[vintro]"
-            ),
-        ]
-        if clip2_duration - transition_duration > 0.05:
-            filter_parts.extend(
-                [
-                    (
-                        f"[1:v]trim=start={transition_duration:.3f}:end={clip2_duration:.3f},"
-                        "setpts=PTS-STARTPTS[vrem]"
-                    ),
-                    "[vintro][vrem]concat=n=2:v=1:a=0[v]",
-                ]
-            )
-            video_label = "[v]"
-        else:
-            video_label = "[vintro]"
-
-        command = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(clip1_path),
-            "-i",
-            str(clip2_path),
-            "-filter_complex",
-            ";".join(filter_parts),
-            "-map",
-            video_label,
-            "-map",
-            "1:a?",
-            "-c:v",
-            "libx264",
-            "-preset",
-            FINAL_VIDEO_PRESET,
-            "-crf",
-            str(FINAL_VIDEO_CRF),
-            "-pix_fmt",
-            "yuv420p",
-            *encode_thread_args(),
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            str(output_path),
-        ]
-        success = run_ffmpeg_command(command).returncode == 0
-        if success:
-            logger.info("Applied transition effect: %s", output_path)
-        return success
-
-    except Exception as e:
-        logger.error(f"Error applying transition effect: {e}")
-        return False
-
-
-def resize_for_916_filter(target_width: int, target_height: int) -> str:
-    """Return a scale/crop filter that fills a target portrait frame."""
-    return (
-        f"scale={target_width}:{target_height}:force_original_aspect_ratio=increase:"
-        f"flags=lanczos,crop={target_width}:{target_height},setsar=1"
-    )
-
-
 def create_clips_with_transitions(
     video_path: Path,
     segments: List[Dict[str, Any]],
@@ -2156,196 +1896,3 @@ def create_9_16_clip(
     return create_optimized_clip(
         video_path, start_time, end_time, output_path, add_subtitles=bool(subtitle_text)
     )
-
-
-def insert_broll_into_clip(
-    main_clip_path: Path,
-    broll_path: Path,
-    insert_time: float,
-    broll_duration: float,
-    output_path: Path,
-    transition_duration: float = 0.3,
-) -> bool:
-    """
-    Insert B-roll footage into a clip at a specified timestamp.
-
-    Args:
-        main_clip_path: Path to the main video clip
-        broll_path: Path to the B-roll video
-        insert_time: When to insert B-roll (seconds from clip start)
-        broll_duration: How long to show B-roll (seconds)
-        output_path: Where to save the composited clip
-        transition_duration: Crossfade duration (seconds)
-
-    Returns:
-        True if successful
-    """
-    try:
-        main_duration = ffprobe_duration(main_clip_path)
-        source_broll_duration = ffprobe_duration(broll_path)
-        target_width, target_height = ffprobe_video_size(main_clip_path)
-
-        insert_time = max(0.0, min(insert_time, max(0.0, main_duration - 0.5)))
-        actual_broll_duration = min(
-            max(0.0, broll_duration),
-            source_broll_duration,
-            max(0.0, main_duration - insert_time),
-        )
-        if actual_broll_duration <= 0.05:
-            logger.warning("B-roll duration is too short, skipping insertion")
-            return False
-
-        broll_end_time = insert_time + actual_broll_duration
-        fade_duration = min(
-            max(0.0, transition_duration),
-            max(0.0, actual_broll_duration / 3),
-        )
-
-        filter_parts: List[str] = []
-        concat_labels: List[str] = []
-        segment_count = 0
-        if insert_time > 0.05:
-            filter_parts.append(
-                f"[0:v]trim=start=0:end={insert_time:.3f},setpts=PTS-STARTPTS[vpre]"
-            )
-            concat_labels.append("[vpre]")
-            segment_count += 1
-
-        broll_filter = (
-            f"[1:v]trim=start=0:end={actual_broll_duration:.3f},setpts=PTS-STARTPTS,"
-            f"{resize_for_916_filter(target_width, target_height)}"
-        )
-        if fade_duration > 0:
-            broll_filter += (
-                f",fade=t=in:st=0:d={fade_duration:.3f},"
-                f"fade=t=out:st={max(0.0, actual_broll_duration - fade_duration):.3f}:"
-                f"d={fade_duration:.3f}"
-            )
-        filter_parts.append(f"{broll_filter}[vbroll]")
-        concat_labels.append("[vbroll]")
-        segment_count += 1
-
-        if main_duration - broll_end_time > 0.05:
-            filter_parts.append(
-                f"[0:v]trim=start={broll_end_time:.3f}:end={main_duration:.3f},"
-                "setpts=PTS-STARTPTS[vpost]"
-            )
-            concat_labels.append("[vpost]")
-            segment_count += 1
-
-        if segment_count > 1:
-            filter_parts.append(
-                f"{''.join(concat_labels)}concat=n={segment_count}:v=1:a=0[v]"
-            )
-            video_label = "[v]"
-        else:
-            video_label = concat_labels[0]
-
-        command = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(main_clip_path),
-            "-i",
-            str(broll_path),
-            "-filter_complex",
-            ";".join(filter_parts),
-            "-map",
-            video_label,
-            "-map",
-            "0:a?",
-            "-c:v",
-            "libx264",
-            "-preset",
-            FINAL_VIDEO_PRESET,
-            "-crf",
-            str(FINAL_VIDEO_CRF),
-            "-pix_fmt",
-            "yuv420p",
-            *encode_thread_args(),
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            str(output_path),
-        ]
-        if run_ffmpeg_command(command).returncode != 0:
-            return False
-
-        logger.info(
-            f"Inserted B-roll at {insert_time:.1f}s ({actual_broll_duration:.1f}s duration): {output_path}"
-        )
-        return True
-
-    except Exception as e:
-        logger.error(f"Error inserting B-roll: {e}")
-        return False
-
-
-def apply_broll_to_clip(
-    clip_path: Path, broll_suggestions: List[Dict[str, Any]], output_path: Path
-) -> bool:
-    """
-    Apply multiple B-roll insertions to a clip.
-
-    Args:
-        clip_path: Path to the main clip
-        broll_suggestions: List of B-roll suggestions with local_path, timestamp, duration
-        output_path: Where to save the final clip
-
-    Returns:
-        True if successful
-    """
-    if not broll_suggestions:
-        logger.info("No B-roll suggestions to apply")
-        return False
-
-    try:
-        # Sort suggestions by timestamp (process from end to start to preserve timing)
-        sorted_suggestions = sorted(
-            broll_suggestions, key=lambda x: x.get("timestamp", 0), reverse=True
-        )
-
-        current_clip_path = clip_path
-        temp_paths = []
-
-        for i, suggestion in enumerate(sorted_suggestions):
-            broll_path = suggestion.get("local_path")
-            if not broll_path or not Path(broll_path).exists():
-                logger.warning(f"B-roll file not found: {broll_path}")
-                continue
-
-            timestamp = suggestion.get("timestamp", 0)
-            duration = suggestion.get("duration", 3.0)
-
-            # Create temp output for intermediate clips
-            if i < len(sorted_suggestions) - 1:
-                temp_output = output_path.parent / f"temp_broll_{i}.mp4"
-                temp_paths.append(temp_output)
-            else:
-                temp_output = output_path
-
-            success = insert_broll_into_clip(
-                current_clip_path, Path(broll_path), timestamp, duration, temp_output
-            )
-
-            if success:
-                current_clip_path = temp_output
-            else:
-                logger.warning(f"Failed to insert B-roll at {timestamp}s")
-
-        # Cleanup temp files
-        for temp_path in temp_paths:
-            if temp_path.exists() and temp_path != output_path:
-                try:
-                    temp_path.unlink()
-                except Exception:
-                    pass
-
-        return True
-
-    except Exception as e:
-        logger.error(f"Error applying B-roll to clip: {e}")
-        return False

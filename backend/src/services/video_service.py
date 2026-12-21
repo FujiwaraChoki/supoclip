@@ -2125,23 +2125,6 @@ class VideoService:
             return None
 
     @staticmethod
-    async def apply_single_transition(
-        prev_clip_path: Path,
-        current_clip_info: Dict[str, Any],
-        clip_index: int,
-        output_dir: Path,
-    ) -> Dict[str, Any]:
-        """Return the original clip info.
-
-        Standalone exports intentionally do not depend on adjacent clips.
-        """
-        logger.info(
-            "Skipping inter-clip transition for clip %s to preserve standalone exports",
-            clip_index + 1,
-        )
-        return current_clip_info
-
-    @staticmethod
     def determine_source_type(url: str) -> str:
         """Determine and validate the supported source type."""
         video_id = get_youtube_video_id(url)
