@@ -9,6 +9,7 @@ import math
 import os
 import shutil
 import tempfile
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable, Awaitable
@@ -69,6 +70,9 @@ from ..video_utils import (
     get_absolute_words_in_range,
     fx_broll_windows,
     fx_junctions,
+    clip_output_path,
+    rendered_clip_info,
+    save_render_timeline,
     save_fx_render,
     FX_HOOK_WINDOW_START,
 )
@@ -94,8 +98,6 @@ from ..broll import BRollSession, broll_configured, broll_overlays_for, plan_cli
 from ..clip_source_map import (
     save_clip_vertical_layout,
     normalize_source_ranges,
-    save_clip_broll,
-    save_clip_source_ranges,
 )
 from ..ai import (
     get_most_relevant_parts_by_transcript,
@@ -319,7 +321,7 @@ def _fx_timeline_hash(keep_ranges: List[tuple], output_offsets: Optional[List[fl
     return beats_timeline_hash(ranges, output_offsets, words)
 
 
-def _fx_clip_seconds(keep_ranges: List[tuple], output_offsets: Optional[List[float]]) -> float:
+def _clip_timeline_seconds(keep_ranges: List[tuple], output_offsets: Optional[List[float]]) -> float:
     """E duration of the stage-1 render before the probe clamp (AR-M13)."""
     if output_offsets is not None:
         return rendered_duration(keep_ranges, output_offsets)
@@ -403,7 +405,7 @@ def _resolve_fx(
 ) -> FxPlan:
     """``resolve`` with the generation inputs of FINAL §6.1.2.3 (cuts at junction centres, passage breaks, B-roll
     windows, the hook band, the built-in asset manifest). Pure apart from reading the committed manifest."""
-    duration = _fx_clip_seconds(keep_ranges, output_offsets)
+    duration = _clip_timeline_seconds(keep_ranges, output_offsets)
     cuts, breaks = fx_junctions(keep_ranges, output_offsets, group_output_starts)
     index = fx_assets.load_index()
     return resolve(
@@ -478,7 +480,7 @@ async def plan_clip_fx(
     words, timing = words_with_timing(raw_words, lines)
     language = (transcript or {}).get("language_code") if isinstance(transcript, dict) else None
     current_hash = _fx_timeline_hash(keep_ranges, output_offsets, words, time_map)
-    clip_seconds = _fx_clip_seconds(keep_ranges, output_offsets)
+    clip_seconds = _clip_timeline_seconds(keep_ranges, output_offsets)
     stored = stored or {}
     seed = plan_seed(task_id, clip_index)
 
@@ -526,7 +528,7 @@ async def plan_clip_fx(
     if beats is None and reuse_plan is None:
         if style.active:
             # Rule 5: the beat model, concurrently with B-roll planning.
-            beats, placements = await _gather_beats(
+            beats, placements = await asyncio.gather(
                 _llm_beats(words, clip_seconds, timing, language), broll or no_broll()
             )
             rule = "llm"
@@ -558,9 +560,21 @@ async def _ready(value):
     return value
 
 
-async def _gather_beats(beats_coro, broll_coro):
-    beats, placements = await asyncio.gather(beats_coro, broll_coro)
-    return beats, placements
+async def _prepare_fx_render(
+    planned: _FxPlanned,
+    job: FxJob,
+    scratch: Path,
+    beats_lock: Optional[asyncio.Lock] = None,
+) -> None:
+    """Checkpoint new beats and keep only reactions with a local file."""
+    if planned.rule == "llm" and planned.beats is not None and job.on_beats is not None:
+        # Batch clips share a checkpoint. A failed write only costs a model call on retry.
+        async with beats_lock or nullcontext():
+            try:
+                await job.on_beats(job.clip_index, planned.beats.model_dump(mode="json"))
+            except Exception as exc:
+                logger.warning("Could not checkpoint the beats of clip %d: %s", job.clip_index + 1, exc)
+    planned.plan, planned.reaction_files = await _attach_reaction_files(planned.plan, scratch)
 
 
 async def resolve_upload_for_edit(video_service, url: str) -> Path:
@@ -1632,11 +1646,7 @@ class VideoService:
             transcript = await run_in_thread(load_cached_transcript_data, video_path)
             words = get_words_for_keep_ranges(transcript, keep_ranges, output_offsets) if transcript else []
             # The renderer crossfades between kept ranges, which shortens the clip.
-            clip_seconds = (
-                rendered_duration(keep_ranges, output_offsets)
-                if output_offsets is not None
-                else rendered_ranges_duration(keep_ranges)
-            )
+            clip_seconds = _clip_timeline_seconds(keep_ranges, output_offsets)
             orientation = "portrait"
             target_short_side = 1080
             if output_format == "original":
@@ -1684,35 +1694,6 @@ class VideoService:
         stores the ready plan in ``segment["edit_fx"]``. The synchronous batch
         renderer only consumes it.
         """
-        if fx_jobs:
-            with tempfile.TemporaryDirectory(prefix="supoclip_fx_") as fx_scratch:
-                return await VideoService._create_video_clips(
-                    video_path, segments, font_family, font_size, font_color, caption_template, output_format,
-                    add_subtitles, cleanup_settings, max_short_side, max_clip_seconds, include_broll,
-                    fx_jobs, Path(fx_scratch),
-                )
-        return await VideoService._create_video_clips(
-            video_path, segments, font_family, font_size, font_color, caption_template, output_format,
-            add_subtitles, cleanup_settings, max_short_side, max_clip_seconds, include_broll, None, None,
-        )
-
-    @staticmethod
-    async def _create_video_clips(
-        video_path: Path,
-        segments: List[Dict[str, Any]],
-        font_family: Optional[str],
-        font_size: Optional[int],
-        font_color: Optional[str],
-        caption_template: str,
-        output_format: str,
-        add_subtitles: bool,
-        cleanup_settings: Optional[Dict[str, Any]],
-        max_short_side: Optional[int],
-        max_clip_seconds: float,
-        include_broll: bool,
-        fx_jobs: Optional[Dict[int, FxJob]],
-        fx_scratch: Optional[Path],
-    ) -> List[Dict[str, Any]]:
         logger.info(f"Creating {len(segments)} video clips subtitles={add_subtitles}")
         clips_output_dir = Path(get_config().temp_dir) / "clips"
         clips_output_dir.mkdir(parents=True, exist_ok=True)
@@ -1752,32 +1733,33 @@ class VideoService:
         else:
             segments = [{**segment, "broll": [], "broll_overlays": []} for segment in segments]
 
-        if fx_jobs:
-            segments = await VideoService._plan_segments_fx(
-                video_path, segments, fx_jobs, caption_template, cleanup_settings, max_clip_seconds, fx_scratch,
+        with ExitStack() as resources:
+            extra_batch_kwargs: Dict[str, Any] = {}
+            if fx_jobs:
+                scratch = resources.enter_context(tempfile.TemporaryDirectory(prefix="supoclip_fx_"))
+                segments = await VideoService._plan_segments_fx(
+                    video_path, segments, fx_jobs, caption_template, cleanup_settings, max_clip_seconds, Path(scratch),
+                )
+
+                extra_batch_kwargs["fx_enabled"] = True
+            if max_short_side and "max_short_side" in inspect.signature(create_clips_with_transitions).parameters:
+                extra_batch_kwargs["max_short_side"] = max_short_side
+
+            clips_info = await run_in_thread(
+                create_clips_with_transitions,
+                video_path,
+                segments,
+                clips_output_dir,
+                font_family,
+                font_size,
+                font_color,
+                caption_template,
+                output_format,
+                add_subtitles,
+                cleanup_settings,
+                max_clip_seconds=max_clip_seconds,
+                **extra_batch_kwargs,
             )
-
-        extra_batch_kwargs: Dict[str, Any] = {}
-        if fx_jobs:
-            extra_batch_kwargs["fx_enabled"] = True
-        if max_short_side and "max_short_side" in inspect.signature(create_clips_with_transitions).parameters:
-            extra_batch_kwargs["max_short_side"] = max_short_side
-
-        clips_info = await run_in_thread(
-            create_clips_with_transitions,
-            video_path,
-            segments,
-            clips_output_dir,
-            font_family,
-            font_size,
-            font_color,
-            caption_template,
-            output_format,
-            add_subtitles,
-            cleanup_settings,
-            max_clip_seconds=max_clip_seconds,
-            **extra_batch_kwargs,
-        )
 
         if max_short_side:
             for clip_info in clips_info:
@@ -1804,7 +1786,7 @@ class VideoService:
         caption_template: str,
         cleanup_settings: Optional[Dict[str, Any]],
         max_clip_seconds: float,
-        fx_scratch: Optional[Path],
+        fx_scratch: Path,
     ) -> List[Dict[str, Any]]:
         """Resolve each segment's effects before the batch render (§6.1.3, §13.1).
 
@@ -1855,21 +1837,15 @@ class VideoService:
                         cached_beats=job.cached_beats,
                         recompute_cleanup=bool(segment.pop("fx_cleanup_recomputed", False)),
                     )
-                    if planned.rule == "llm" and planned.beats is not None and job.on_beats is not None:
-                        async with beats_lock:
-                            try:
-                                await job.on_beats(job.clip_index, planned.beats.model_dump(mode="json"))
-                            except Exception as exc:  # noqa: BLE001
-                                logger.warning("Could not checkpoint the beats of clip %d: %s", index + 1, exc)
-                    plan, files = await _attach_reaction_files(planned.plan, fx_scratch or Path(get_config().temp_dir))
+                    await _prepare_fx_render(planned, job, fx_scratch, beats_lock)
                 except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip (§0.4.7)
                     logger.warning("fx_planning_failed clip=%d (%s); rendering without effects", index + 1, exc)
                     return segment
-            segment["edit_fx"] = plan.model_dump(mode="json")
+            segment["edit_fx"] = planned.plan.model_dump(mode="json")
             segment["edit_beats"] = planned.beats.model_dump(mode="json") if planned.beats is not None else None
             segment["edit_style"] = job.style.to_json()
             segment["fx_words"] = planned.words
-            segment["fx_reaction_files"] = {cue_id: str(path) for cue_id, path in files.items()}
+            segment["fx_reaction_files"] = {cue_id: str(path) for cue_id, path in planned.reaction_files.items()}
             if planned.face_track:
                 segment["face_track"] = planned.face_track
             return segment
@@ -1908,39 +1884,6 @@ class VideoService:
         the effects here, renders them through the fx chain, and records the FX
         sidecar keys; the returned ``clip_info`` then carries ``fx_meta``.
         """
-        if fx is not None:
-            with tempfile.TemporaryDirectory(prefix="supoclip_fx_") as fx_scratch:
-                return await VideoService._create_single_clip(
-                    video_path, segment, clip_index, output_dir, font_family, font_size, font_color,
-                    caption_template, output_format, add_subtitles, cleanup_settings, max_short_side,
-                    max_clip_seconds, include_broll, broll_session, fx, Path(fx_scratch),
-                )
-        return await VideoService._create_single_clip(
-            video_path, segment, clip_index, output_dir, font_family, font_size, font_color,
-            caption_template, output_format, add_subtitles, cleanup_settings, max_short_side,
-            max_clip_seconds, include_broll, broll_session, None, None,
-        )
-
-    @staticmethod
-    async def _create_single_clip(
-        video_path: Path,
-        segment: Dict[str, Any],
-        clip_index: int,
-        output_dir: Path,
-        font_family: Optional[str],
-        font_size: Optional[int],
-        font_color: Optional[str],
-        caption_template: str,
-        output_format: str,
-        add_subtitles: bool,
-        cleanup_settings: Optional[Dict[str, Any]],
-        max_short_side: Optional[int],
-        max_clip_seconds: float,
-        include_broll: bool,
-        broll_session: Optional[BRollSession],
-        fx: Optional[FxJob],
-        fx_scratch: Optional[Path],
-    ) -> Optional[Dict[str, Any]]:
         try:
             start_seconds, end_seconds = segment_bounds(segment)
             duration = end_seconds - start_seconds
@@ -1951,14 +1894,7 @@ class VideoService:
                 )
                 return None
 
-            unique_suffix = uuid.uuid4().hex[:12]
-            clip_filename = (
-                f"clip_{clip_index + 1}_"
-                f"{segment['start_time'].replace(':', '')}-"
-                f"{segment['end_time'].replace(':', '')}_"
-                f"{unique_suffix}.mp4"
-            )
-            clip_path = output_dir / clip_filename
+            clip_path = clip_output_path(output_dir, clip_index, segment)
             # Sentence edges can run ffmpeg and the local speech recogniser (media.edge_listen), which
             # waits on a lock shared with every other render: on the event loop that froze the whole
             # worker (polling, heartbeats, progress) for minutes.
@@ -1967,101 +1903,93 @@ class VideoService:
             )
             keep_ranges = resolved.keep_ranges
             output_offsets = resolved.output_offsets
-            clip_text = resolved.text
             start_seconds, end_seconds = resolved.bounds
 
-            broll_placements: List[Dict[str, Any]] = []
-            planned_fx: Optional[_FxPlanned] = None
-            if fx is not None:
-                # B-roll planning runs as its own task, so a failed FX plan still gets its placements once.
-                broll_task = asyncio.ensure_future(VideoService.plan_broll(
-                    video_path, keep_ranges, output_format, max_short_side, broll_session,
-                    **({"output_offsets": output_offsets} if output_offsets is not None else {}),
-                )) if include_broll else None
-                try:
-                    planned_fx, broll_placements = await plan_clip_fx(
-                        video_path=video_path,
-                        keep_ranges=keep_ranges,
-                        output_offsets=output_offsets,
-                        group_output_starts=resolved.group_output_starts,
-                        style=fx.style,
-                        template=caption_template,
-                        task_id=fx.task_id,
-                        clip_index=fx.clip_index,
-                        hook_title=burned_hook_title(segment),
-                        max_clip_seconds=max_clip_seconds,
-                        broll=broll_task,
-                        cached_beats=fx.cached_beats,
+            with ExitStack() as resources:
+                broll_placements: List[Dict[str, Any]] = []
+                planned_fx: Optional[_FxPlanned] = None
+                if fx is not None:
+                    scratch = resources.enter_context(tempfile.TemporaryDirectory(prefix="supoclip_fx_"))
+                    # B-roll planning runs as its own task, so a failed FX plan still gets its placements once.
+                    broll_task = asyncio.ensure_future(VideoService.plan_broll(
+                        video_path, keep_ranges, output_format, max_short_side, broll_session,
+                        **({"output_offsets": output_offsets} if output_offsets is not None else {}),
+                    )) if include_broll else None
+                    try:
+                        planned_fx, broll_placements = await plan_clip_fx(
+                            video_path=video_path,
+                            keep_ranges=keep_ranges,
+                            output_offsets=output_offsets,
+                            group_output_starts=resolved.group_output_starts,
+                            style=fx.style,
+                            template=caption_template,
+                            task_id=fx.task_id,
+                            clip_index=fx.clip_index,
+                            hook_title=burned_hook_title(segment),
+                            max_clip_seconds=max_clip_seconds,
+                            broll=broll_task,
+                            cached_beats=fx.cached_beats,
+                        )
+                        await _prepare_fx_render(planned_fx, fx, Path(scratch))
+                    except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip (§0.4.7)
+                        logger.warning("fx_planning_failed clip=%d (%s); rendering without effects", clip_index + 1, exc)
+                        planned_fx = None
+                        broll_placements = []
+                        if broll_task is not None:
+                            try:
+                                broll_placements = await broll_task
+                            except Exception as broll_exc:  # noqa: BLE001
+                                logger.warning("B-roll planning failed for clip %d: %s", clip_index + 1, broll_exc)
+                elif include_broll:
+                    broll_placements = await VideoService.plan_broll(
+                        video_path, keep_ranges, output_format, max_short_side, broll_session,
+                        **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                     )
-                    if planned_fx.rule == "llm" and planned_fx.beats is not None and fx.on_beats is not None:
-                        try:
-                            await fx.on_beats(fx.clip_index, planned_fx.beats.model_dump(mode="json"))
-                        except Exception as exc:  # noqa: BLE001 - the checkpoint only saves a model call on retry
-                            logger.warning("Could not checkpoint the beats of clip %d: %s", clip_index + 1, exc)
-                    plan, reaction_files = await _attach_reaction_files(planned_fx.plan, fx_scratch)
-                    planned_fx.plan = plan
-                    planned_fx.reaction_files = reaction_files
-                except Exception as exc:  # noqa: BLE001 - decorative layers never cost the clip (§0.4.7)
-                    logger.warning("fx_planning_failed clip=%d (%s); rendering without effects", clip_index + 1, exc)
-                    planned_fx = None
-                    broll_placements = []
-                    if broll_task is not None:
-                        try:
-                            broll_placements = await broll_task
-                        except Exception as broll_exc:  # noqa: BLE001
-                            logger.warning("B-roll planning failed for clip %d: %s", clip_index + 1, broll_exc)
-            elif include_broll:
-                broll_placements = await VideoService.plan_broll(
-                    video_path, keep_ranges, output_format, max_short_side, broll_session,
-                    **({"output_offsets": output_offsets} if output_offsets is not None else {}),
-                )
-            broll_overlays = await broll_overlays_for(broll_placements)
-            render_report: Dict[str, Any] = {}
-            point_labels = point_labels_for(segment.get("workflow_meta"), resolved.group_output_starts)
+                broll_overlays = await broll_overlays_for(broll_placements)
+                render_report: Dict[str, Any] = {}
+                point_labels = point_labels_for(segment.get("workflow_meta"), resolved.group_output_starts)
 
-            try:
-                success = await run_in_thread(
-                    create_optimized_clip,
-                    video_path,
-                    start_seconds,
-                    end_seconds,
-                    clip_path,
-                    add_subtitles,
-                    font_family,
-                    font_size,
-                    font_color,
-                    caption_template,
-                    output_format,
-                    keep_ranges,
-                    burned_hook_title(segment),
-                    extend_to_sentence=False,
-                    layout_report=render_report,
-                    broll_overlays=broll_overlays,
-                    **({"output_offsets": output_offsets} if output_offsets is not None else {}),
-                    **({"point_labels": point_labels} if point_labels else {}),
-                    **({"fx": FxRenderInput(
-                        plan=planned_fx.plan,
-                        words=planned_fx.words,
-                        reaction_files=planned_fx.reaction_files,
-                    )} if planned_fx is not None else {}),
-                    **({"max_short_side": max_short_side} if max_short_side else {}),
-                )
-            except asyncio.CancelledError:
-                # run_in_thread waits for the worker thread to finish before
-                # propagating cancellation, so clean up any file it wrote.
                 try:
-                    clip_path.unlink(missing_ok=True)
-                    clip_path.with_suffix(".source_map.json").unlink(missing_ok=True)
-                    clip_thumbnail_path(clip_path).unlink(missing_ok=True)
-                except OSError:
-                    logger.warning("Could not remove cancelled clip %s", clip_path)
-                raise
+                    success = await run_in_thread(
+                        create_optimized_clip,
+                        video_path,
+                        start_seconds,
+                        end_seconds,
+                        clip_path,
+                        add_subtitles,
+                        font_family,
+                        font_size,
+                        font_color,
+                        caption_template,
+                        output_format,
+                        keep_ranges,
+                        burned_hook_title(segment),
+                        extend_to_sentence=False,
+                        layout_report=render_report,
+                        broll_overlays=broll_overlays,
+                        **({"output_offsets": output_offsets} if output_offsets is not None else {}),
+                        **({"point_labels": point_labels} if point_labels else {}),
+                        **({"fx": FxRenderInput(
+                            plan=planned_fx.plan,
+                            words=planned_fx.words,
+                            reaction_files=planned_fx.reaction_files,
+                        )} if planned_fx is not None else {}),
+                        **({"max_short_side": max_short_side} if max_short_side else {}),
+                    )
+                except asyncio.CancelledError:
+                    # run_in_thread waits for the worker thread to finish before
+                    # propagating cancellation, so clean up any file it wrote.
+                    try:
+                        clip_path.unlink(missing_ok=True)
+                        clip_path.with_suffix(".source_map.json").unlink(missing_ok=True)
+                        clip_thumbnail_path(clip_path).unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("Could not remove cancelled clip %s", clip_path)
+                    raise
 
             if not success:
                 logger.error(f"Failed to create clip {clip_index + 1}")
                 return None
-            if not render_report.get("broll_applied"):
-                broll_placements = []
 
             if max_short_side:
                 try:
@@ -2070,14 +1998,7 @@ class VideoService:
                     # A higher-resolution clip beats losing the clip entirely.
                     logger.warning(f"Keeping full-size clip {clip_index + 1}: {e}")
 
-            from ..media.ffmpeg import output_offsets_for_ranges
-            save_clip_source_ranges(
-                clip_path, keep_ranges, output_offsets or output_offsets_for_ranges(keep_ranges)
-            )
-            save_clip_broll(clip_path, broll_placements)
-            if render_report.get("caption_y") is not None:
-                from ..clip_source_map import save_clip_caption_settings
-                save_clip_caption_settings(clip_path, {"position_y": render_report["caption_y"], "position_is_center": True})
+            save_render_timeline(clip_path, resolved, render_report, broll_placements)
             fx_meta = None
             if planned_fx is not None:
                 # After the 720p cap (§0.4.3): the sidecar records the render, not the resolution.
@@ -2094,32 +2015,16 @@ class VideoService:
             cleaned_duration = await run_in_thread(
                 rendered_clip_duration, clip_path, keep_ranges, output_offsets
             )
+            cutaways = len(broll_placements) if render_report.get("broll_applied") else 0
             logger.info(
                 f"Created clip {clip_index + 1}: {cleaned_duration:.1f}s"
-                + (f" with {len(broll_placements)} B-roll cutaways" if broll_placements else "")
+                + (f" with {cutaways} B-roll cutaways" if cutaways else "")
             )
-            return {
-                "clip_id": clip_index + 1,
-                "filename": clip_filename,
-                "path": str(clip_path),
-                "start_time": segment["start_time"],
-                "end_time": segment["end_time"],
-                "duration": cleaned_duration,
-                "text": clip_text,
-                "relevance_score": segment.get("relevance_score", 0.0),
-                "reasoning": segment.get("reasoning", ""),
-                "virality_score": segment.get("virality_score", 0),
-                "hook_score": segment.get("hook_score", 0),
-                "engagement_score": segment.get("engagement_score", 0),
-                "value_score": segment.get("value_score", 0),
-                "shareability_score": segment.get("shareability_score", 0),
-                "hook_type": segment.get("hook_type"),
-                "hook_title": segment.get("hook_title"),
-                "keep_ranges": keep_ranges,
-                "output_offsets": output_offsets,
-                "group_output_starts": resolved.group_output_starts,
-                **({"fx_meta": fx_meta} if fx_meta is not None else {}),
-            }
+            # Single clips can come from a manual selection without analysis scores.
+            return rendered_clip_info(
+                clip_index, clip_path, {"relevance_score": 0.0, "reasoning": "", **segment},
+                resolved, cleaned_duration, fx_meta,
+            )
         except Exception as e:
             logger.error(f"Error creating clip {clip_index + 1}: {e}")
             return None

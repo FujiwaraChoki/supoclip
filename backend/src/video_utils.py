@@ -96,6 +96,7 @@ from .media.reframing import (
     render_reframed_clip_ffmpeg,
 )
 from .media.fx_chain import FxRenderInput
+from .media.render_ranges import RenderRanges
 from .edit_fx.contracts import FxPlan
 from .media.source_captions import band_through_full_height_crop
 from .media.speaker_framing import build_clip_speaker_turns
@@ -1646,6 +1647,61 @@ def save_fx_render(
     }
 
 
+def clip_output_path(output_dir: Path, index: int, segment: Dict[str, Any]) -> Path:
+    start = segment["start_time"].replace(":", "")
+    end = segment["end_time"].replace(":", "")
+    return output_dir / f"clip_{index + 1}_{start}-{end}_{uuid.uuid4().hex[:12]}.mp4"
+
+
+def save_render_timeline(
+    clip_path: Path,
+    resolved: RenderRanges,
+    report: Dict[str, Any],
+    placements: Optional[List[Dict[str, Any]]],
+) -> None:
+    """Persist the ranges, cutaways and caption position that made it into the file."""
+    from .media.ffmpeg import output_offsets_for_ranges
+
+    offsets = resolved.output_offsets or output_offsets_for_ranges(resolved.keep_ranges)
+    save_clip_source_ranges(clip_path, resolved.keep_ranges, offsets)
+    save_clip_broll(clip_path, placements if report.get("broll_applied") else [])
+    if report.get("caption_y") is not None:
+        save_clip_caption_settings(clip_path, {"position_y": report["caption_y"], "position_is_center": True})
+
+
+def rendered_clip_info(
+    index: int,
+    clip_path: Path,
+    segment: Dict[str, Any],
+    resolved: RenderRanges,
+    duration: float,
+    fx_meta: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """The same clip record for initial generation and regeneration."""
+    return {
+        "clip_id": index + 1,
+        "filename": clip_path.name,
+        "path": str(clip_path),
+        "start_time": segment["start_time"],
+        "end_time": segment["end_time"],
+        "duration": duration,
+        "text": resolved.text,
+        "relevance_score": segment["relevance_score"],
+        "reasoning": segment["reasoning"],
+        "virality_score": segment.get("virality_score", 0),
+        "hook_score": segment.get("hook_score", 0),
+        "engagement_score": segment.get("engagement_score", 0),
+        "value_score": segment.get("value_score", 0),
+        "shareability_score": segment.get("shareability_score", 0),
+        "hook_type": segment.get("hook_type"),
+        "hook_title": segment.get("hook_title"),
+        "keep_ranges": resolved.keep_ranges,
+        "output_offsets": resolved.output_offsets,
+        "group_output_starts": resolved.group_output_starts,
+        **({"fx_meta": fx_meta} if fx_meta is not None else {}),
+    }
+
+
 _DEFAULT_CREATE_OPTIMIZED_CLIP = create_optimized_clip
 
 
@@ -1698,11 +1754,7 @@ def create_clips_from_segments(
                 )
                 return None
 
-            clip_filename = (
-                f"clip_{i + 1}_{segment['start_time'].replace(':', '')}-"
-                f"{segment['end_time'].replace(':', '')}_{uuid.uuid4().hex[:12]}.mp4"
-            )
-            clip_path = output_dir / clip_filename
+            clip_path = clip_output_path(output_dir, i, segment)
 
             # A planned (workflow) clip carries its own cap; highlights use the preset's.
             resolved = resolve_render_ranges(
@@ -1713,7 +1765,6 @@ def create_clips_from_segments(
             )
             keep_ranges = resolved.keep_ranges
             output_offsets = resolved.output_offsets
-            clip_text = resolved.text
             start_seconds, end_seconds = resolved.bounds
 
             layout_report: Dict[str, Any] = {}
@@ -1745,19 +1796,7 @@ def create_clips_from_segments(
                 logger.error(f"Failed to create clip {i + 1}")
                 return None
 
-            from .media.ffmpeg import output_offsets_for_ranges
-            save_clip_source_ranges(
-                clip_path, keep_ranges, output_offsets or output_offsets_for_ranges(keep_ranges)
-            )
-            save_clip_broll(
-                clip_path,
-                segment.get("broll") if layout_report.get("broll_applied") else [],
-            )
-            save_clip_vertical_layout(clip_path, layout_report.get("vertical_layout"))
-            if layout_report.get("caption_y") is not None:
-                save_clip_caption_settings(
-                    clip_path, {"position_y": layout_report["caption_y"], "position_is_center": True}
-                )
+            save_render_timeline(clip_path, resolved, layout_report, segment.get("broll"))
             fx_meta = None
             if fx_input is not None:
                 fx_meta = save_fx_render(
@@ -1767,7 +1806,9 @@ def create_clips_from_segments(
                     report=layout_report,
                     template=caption_template,
                 )
-            elif fx_enabled:
+            else:
+                save_clip_vertical_layout(clip_path, layout_report.get("vertical_layout"))
+            if fx_input is None and fx_enabled:
                 # Re-rendered legacy (explicit off + legacy template): the new sidecar carries no FX keys.
                 from .clip_source_map import clear_clip_edit_fx
 
@@ -1775,30 +1816,7 @@ def create_clips_from_segments(
             # Crossfades overlap neighbouring ranges, so the file is
             # shorter than the kept source; store what actually plays.
             cleaned_duration = rendered_clip_duration(clip_path, keep_ranges, output_offsets)
-            clip_info = {
-                "clip_id": i + 1,
-                "filename": clip_filename,
-                "path": str(clip_path),
-                "start_time": segment["start_time"],
-                "end_time": segment["end_time"],
-                "duration": cleaned_duration,
-                "text": clip_text,
-                "relevance_score": segment["relevance_score"],
-                "reasoning": segment["reasoning"],
-                # Include virality data if available
-                "virality_score": segment.get("virality_score", 0),
-                "hook_score": segment.get("hook_score", 0),
-                "engagement_score": segment.get("engagement_score", 0),
-                "value_score": segment.get("value_score", 0),
-                "shareability_score": segment.get("shareability_score", 0),
-                "hook_type": segment.get("hook_type"),
-                "hook_title": segment.get("hook_title"),
-                "keep_ranges": keep_ranges,
-                "output_offsets": output_offsets,
-                "group_output_starts": resolved.group_output_starts,
-            }
-            if fx_meta is not None:
-                clip_info["fx_meta"] = fx_meta
+            clip_info = rendered_clip_info(i, clip_path, segment, resolved, cleaned_duration, fx_meta)
             logger.info(f"Created clip {i + 1}: {cleaned_duration:.1f}s")
             return clip_info
 
