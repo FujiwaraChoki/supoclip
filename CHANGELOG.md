@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-21
 
+- **Fixed:** Captions no longer split a word in two ("WH ERE'S") when the transcript mislabels its language or speaker, or puts a pause inside it. ([#741](https://github.com/FujiwaraChoki/supoclip/pull/741))
 - **Improved:** Clips that switch between speakers or full-frame content skip hidden layers during rendering and cut cleanly between shots. ([#740](https://github.com/FujiwaraChoki/supoclip/pull/740))
 
 ## 2026-12-20
