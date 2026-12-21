@@ -1,0 +1,21 @@
+{
+  "name": "supoclip-mogging-opusclip-reel",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "audio": "python3 scripts/generate_beat.py",
+    "studio": "remotion studio",
+    "render": "remotion render MoggingReel out/supoclip-mogging-opusclip.mp4"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.534",
+    "lucide-react": "^1.54.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "remotion": "^4.0.534"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0",
+    "typescript": "^7.0.2"
+  }
+}
