@@ -1,0 +1,54 @@
+{
+  "name": "supoclip-desktop",
+  "productName": "SupoClip",
+  "version": "0.1.0",
+  "description": "SupoClip hosted and local video workspace",
+  "author": "SupoClip",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "prepare-stack": "node prepare.cjs",
+    "start": "node prepare.cjs --dev && node bundle.mjs && electron .",
+    "test": "node --test *.test.cjs",
+    "dist": "node prepare.cjs && node bundle.mjs && electron-builder --publish never",
+    "dist:dev": "node prepare.cjs --dev && node bundle.mjs && electron-builder --publish never",
+    "bundle": "node bundle.mjs",
+    "test:startup": "node bundle.mjs && node startup.smoke.cjs"
+  },
+  "build": {
+    "appId": "com.supoclip.desktop",
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "stack.cjs",
+      "ui/**",
+      "workspace.cjs",
+      "workspace-preload.cjs",
+      "client/**"
+    ],
+    "extraResources": [
+      {
+        "from": "stack",
+        "to": "stack"
+      }
+    ],
+    "linux": {
+      "target": "AppImage",
+      "category": "AudioVideo",
+      "syncDesktopName": true
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.video"
+    },
+    "win": {
+      "target": "nsis"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "yaml": "2.9.1"
+  },
+  "desktopName": "supoclip-desktop.desktop"
+}

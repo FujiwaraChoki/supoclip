@@ -1,0 +1,489 @@
+/* SupoClip desktop frame: native titlebar + contained app viewport.
+   Colors come from the web theme tokens in globals.css (light and dark). */
+
+/* The bundled renderer has no Next font loader; these stand in for its variables.
+   A loaded font's class on <html>/<body> still overrides them. */
+:root {
+  --font-geist-sans: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-geist-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+  --font-syne: "Syne", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+}
+
+:root {
+  --dsk-titlebar-h: 40px;
+  --dsk-app-h: calc(100dvh - var(--dsk-titlebar-h));
+  --dsk-accent: oklch(0.705 0.19 47);
+  --dsk-bar-bg: var(--sidebar, var(--background));
+  --dsk-bar-border: var(--sidebar-border, var(--border));
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* ---------------------------------------------------------------- frame */
+
+.dsk-root {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.dsk-content {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  /* Makes position:fixed descendants (sidebars, sticky bars, overlays rendered
+     in place) resolve against the app area instead of covering the titlebar. */
+  contain: layout paint;
+}
+
+.dsk-scroll {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Viewport-height utilities mean "the app area" inside the frame. */
+.dsk-content :is(.h-dvh, .h-screen, .h-svh, .h-lvh, .md\:h-dvh, .md\:h-screen, .lg\:h-dvh, .lg\:h-screen) {
+  height: var(--dsk-app-h) !important;
+}
+.dsk-content :is(.min-h-dvh, .min-h-screen, .min-h-svh, .min-h-lvh, .md\:min-h-screen, .md\:min-h-dvh) {
+  min-height: var(--dsk-app-h) !important;
+}
+.dsk-content :is(.max-h-dvh, .max-h-screen, .max-h-svh) {
+  max-height: var(--dsk-app-h) !important;
+}
+
+/* ------------------------------------------------------------- titlebar */
+
+.dsk-titlebar {
+  position: relative;
+  z-index: 60;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--dsk-titlebar-h);
+  padding: 0 8px;
+  background: var(--dsk-bar-bg);
+  border-bottom: 1px solid var(--dsk-bar-border);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+  font-size: 12.5px;
+  transition: color 160ms ease;
+}
+
+.dsk-titlebar[data-platform="mac"] {
+  padding-left: 0;
+}
+
+.dsk-titlebar-side {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dsk-traffic-space {
+  width: 78px;
+  flex: none;
+}
+
+.dsk-controls-space {
+  width: 150px;
+  flex: none;
+}
+
+.dsk-titlebar button {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  font: inherit;
+}
+
+.dsk-nav {
+  display: flex;
+  gap: 2px;
+}
+
+.dsk-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: default;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+.dsk-icon-btn svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2;
+}
+.dsk-icon-btn:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+  color: var(--foreground);
+}
+.dsk-icon-btn:active:not(:disabled) {
+  background: color-mix(in oklab, var(--foreground) 11%, transparent);
+}
+.dsk-icon-btn:disabled {
+  opacity: 0.35;
+}
+
+.dsk-titlebar button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.dsk-titlebar-center {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  max-width: calc(100% - 520px);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--foreground);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.dsk-mark {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  object-fit: contain;
+  -webkit-user-drag: none;
+}
+
+.dsk-brand {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.dsk-title-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+}
+
+.dsk-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+.dsk-workspace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px 0 8px;
+  border: 1px solid var(--dsk-bar-border);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--background) 70%, transparent);
+  color: var(--muted-foreground);
+  font-weight: 500;
+  cursor: default;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+.dsk-workspace svg {
+  width: 14px;
+  height: 14px;
+}
+.dsk-workspace .dsk-workspace-swap {
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  margin-left: -16px;
+  transition: opacity 120ms ease, margin 160ms ease;
+}
+.dsk-workspace:hover:not(:disabled) {
+  color: var(--foreground);
+  background: var(--background);
+}
+.dsk-workspace:hover:not(:disabled) .dsk-workspace-swap {
+  opacity: 0.7;
+  margin-left: 0;
+}
+.dsk-workspace:disabled {
+  opacity: 0.7;
+}
+
+.dsk-offline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  height: 22px;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.dsk-offline svg {
+  width: 12px;
+  height: 12px;
+}
+
+.dsk-spin {
+  animation: dsk-spin 0.9s linear infinite;
+}
+@keyframes dsk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsk-spin {
+    animation: none;
+  }
+}
+
+/* An unfocused window recedes, like native apps. */
+.dsk-root[data-focused="false"] .dsk-titlebar-center,
+.dsk-root[data-focused="false"] .dsk-titlebar-side {
+  opacity: 0.55;
+}
+.dsk-root[data-focused="false"] .dsk-mark {
+  filter: grayscale(1);
+}
+.dsk-titlebar-center,
+.dsk-titlebar-side {
+  transition: opacity 160ms ease;
+}
+
+@media (max-width: 720px) {
+  .dsk-titlebar-center .dsk-title,
+  .dsk-titlebar-center .dsk-title-sep {
+    display: none;
+  }
+  .dsk-titlebar-center {
+    max-width: 30%;
+  }
+}
+
+/* ----------------------------------------------------------------- auth */
+
+/* Mirrors frontend/src/components/auth/auth-frame.tsx. Plain classes because
+   the desktop bundle's Tailwind only scans frontend/, not this renderer. */
+.dsk-auth {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: var(--dsk-app-h);
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* The form column scrolls on its own when the window is short. */
+.dsk-auth-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 32px 48px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dsk-auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  align-self: flex-start;
+  font-family: var(--font-syne);
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--foreground);
+  text-decoration: none;
+}
+.dsk-auth-brand-mark {
+  width: 24px;
+  height: 24px;
+  -webkit-user-drag: none;
+}
+.dark .dsk-auth-brand-mark {
+  filter: invert(1);
+}
+
+/* Centred when it fits; starts at the top and scrolls when it doesn't
+   (auto margins instead of justify-content, which would clip the top). */
+.dsk-auth-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 24rem;
+  margin: auto;
+  padding-block: 48px;
+}
+
+/* The real web form, settled into the column instead of floating in a card. */
+.dsk-content .dsk-auth-form :is(.min-h-screen, .min-h-dvh, .min-h-svh, .h-dvh, .h-screen, .h-svh) {
+  min-height: 0 !important;
+  height: auto !important;
+}
+.dsk-auth-form [data-slot="card"] {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding-block: 0;
+}
+.dsk-auth-form [data-slot="card-header"],
+.dsk-auth-form [data-slot="card-content"],
+.dsk-auth-form [data-slot="card-footer"] {
+  padding-inline: 0;
+}
+
+.dsk-auth-footer {
+  margin: 32px 0 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--muted-foreground);
+}
+.dsk-auth-link {
+  font-weight: 500;
+  color: var(--foreground);
+  text-decoration: none;
+  text-underline-offset: 4px;
+}
+.dsk-auth-link:hover {
+  text-decoration: underline;
+}
+
+/* Hosted <-> self-host: workspace.switchMode() opens the other workspace and its setup. */
+.dsk-auth-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+.dsk-auth-mode-switch svg {
+  width: 14px;
+  height: 14px;
+}
+.dsk-auth-mode-switch:hover:not(:disabled) {
+  color: var(--foreground);
+}
+.dsk-auth-mode-switch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.dsk-auth-mode-switch:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Charcoal showcase (stone-950), the same in light and dark. */
+.dsk-auth-showcase {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  background: oklch(0.147 0.004 49.25);
+  color: #fff;
+}
+.dsk-auth-showcase-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 30% 20%, rgb(255 255 255 / 0.07), transparent 60%);
+}
+.dsk-auth-showcase-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  padding: 48px;
+}
+.dsk-auth-headline {
+  margin: 0;
+  max-width: 28rem;
+  font-family: var(--font-syne);
+  font-size: 1.875rem;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+.dsk-auth-headline-muted,
+.dsk-auth-caption {
+  color: rgb(255 255 255 / 0.6);
+}
+.dsk-auth-animation {
+  padding-block: 40px;
+}
+.dsk-auth-caption {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+/* Short windows: tighter rhythm so the form and the showcase both fit. */
+@media (max-height: 720px) {
+  .dsk-auth-main {
+    padding: 20px 40px;
+  }
+  .dsk-auth-panel {
+    padding-block: 24px;
+  }
+  .dsk-auth-footer {
+    margin-top: 20px;
+  }
+  .dsk-auth-showcase-inner {
+    padding: 32px 40px;
+  }
+  .dsk-auth-headline {
+    font-size: 1.5rem;
+  }
+  .dsk-auth-animation {
+    padding-block: 20px;
+  }
+}
+
+/* The web frame drops the showcase below lg (1024px). */
+@media (max-width: 1023px) {
+  .dsk-auth {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dsk-auth-showcase {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .dsk-auth-main {
+    padding-inline: 24px;
+  }
+}
