@@ -81,6 +81,15 @@ describe("right-to-left lines", () => {
     expect(first.x + first.w).toBeCloseTo(block.lines[0].w / 2, 6);
   });
 
+  it("a title mixing Arabic and Japanese fills exactly its measured width", () => {
+    const block = hookBlock(`${ARABIC} 日本語`, 60, 40, 1000, (text, px) => Array.from(text).length * px * 0.5)!;
+    const { words: laid, w } = block.lines[0];
+    expect(Math.min(...laid.map((word) => word.x))).toBeCloseTo(-w / 2, 6);
+    expect(Math.max(...laid.map((word) => word.x + word.w))).toBeCloseTo(w / 2, 6);
+    const byX = [...laid].sort((a, b) => a.x - b.x).map((word) => word.text);
+    expect(byX).toEqual(["日", "本", "語", ARABIC]);
+  });
+
   it("a highlight is swept from the right", () => {
     const cue = accent("b1.accent", "highlight", 0.2, 1.4, { text: `${ARABIC} ${ARABIC_2}` });
     const p = prep(templateScene("highlighter_swipe", { words: words(ARABIC, ARABIC_2), cues: [cue] }));
