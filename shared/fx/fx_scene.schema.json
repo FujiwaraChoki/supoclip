@@ -720,6 +720,25 @@
           "minimum": 0.2,
           "title": "Scale",
           "type": "number"
+        },
+        "avoid": {
+          "default": [],
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 20,
+          "title": "Avoid",
+          "type": "array"
         }
       },
       "required": [

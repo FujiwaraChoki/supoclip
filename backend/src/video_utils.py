@@ -558,14 +558,21 @@ def create_optimized_clip(
             # A title at the top of a frame-filling crop can land on the speaker's eyes: look at the heads in the
             # composed picture while it shows (once per clip), so the title goes beneath one it would cover.
             hook_heads_cache: List[Any] = []
+            opening_picture, composed_plan, hook_seams = vertical_plan, {}, ()
+            if hook_title and fx is None:
+                try:
+                    opening_picture, composed_plan, hook_seams = _opening_picture(
+                        reframe_format, active_input_path, (src_w, src_h), vertical_plan, speaker_turns, speaker_words)
+                except Exception as exc:  # noqa: BLE001 - the render then makes its own plan, as without a title
+                    logger.warning("Could not plan the picture under the hook title: %s", exc)
 
             def hook_heads() -> Optional[List[Any]]:
                 if not hook_heads_cache:
                     hook_heads_cache.append(_hook_title_heads(
-                        active_input_path, vertical_plan if reframe_format == "vertical" else None, plan_report,
-                        effective_keep_ranges, output_offsets,
+                        active_input_path, opening_picture, effective_keep_ranges, output_offsets,
                         # A clip materialised for painting is read whole; the source is read by its ranges.
                         direct_slice_kwargs if (direct_single_range or direct_multi_range) else {},
+                        size=(target_width, target_height),
                     ))
                 return hook_heads_cache[0]
 
@@ -611,7 +618,8 @@ def create_optimized_clip(
                     # Only stacked interview openings move the hook title.
                     **_interview_hook_kwargs(plan_report),
                     # Passed only when heads were seen: without them nothing about the title changes.
-                    **({"hook_heads": hook_heads()} if hook and hook_heads() else {}),
+                    **({"hook_heads": hook_heads(), **({"hook_seams": hook_seams} if hook_seams else {})}
+                       if hook and hook_heads() else {}),
                     # Lines spoken in a stacked two-shot sit on its seam, clear of both faces.
                     **(_pair_caption_rows_kwargs(plan_report, target_height)
                        if include_captions and override.get("position_y") is None and source_caption_band is None
@@ -713,7 +721,7 @@ def create_optimized_clip(
                         fonts_dir=fonts_dir,
                         speaker_turns=speaker_turns,
                         speaker_words=speaker_words,
-                        vertical_plan=vertical_plan,
+                        **{"vertical_plan": vertical_plan, **composed_plan},
                         broll_overlays=overlays,
                         **({"max_short_side": max_short_side} if max_short_side else {}),
                         **({"normalize_copied_audio": True} if normalize_copied_audio else {}),
@@ -1047,28 +1055,54 @@ def _resolve_source_captions(
     return band, action
 
 
+def _opening_picture(
+    reframe_format: str,
+    input_path: Path,
+    src_size: Tuple[int, int],
+    vertical_plan: Optional[Tuple[str, str]],
+    speaker_turns: List[Dict[str, Any]],
+    speaker_words: List[Dict[str, Any]],
+) -> Tuple[Optional[Tuple[str, str]], Dict[str, Any], Tuple[float, ...]]:
+    """The filter that composes the clip's picture, for a look under the hook title: ((filter, mode), the plan as
+    render arguments so it is not made twice, the heights where stacked panels meet)."""
+    if reframe_format == "original":
+        return ("null", "vf"), {}, ()
+    if reframe_format == "vertical_fit":
+        from .media.reframing import build_full_frame_filter
+
+        return (build_full_frame_filter(), "complex"), {}, ()
+    if reframe_format in {"vertical_split", "vertical_pan"}:
+        from .media.reframing import caption_probe_plan, detect_speaker_reframe_plan
+
+        plan = detect_speaker_reframe_plan(input_path, reframe_format)
+        if plan:
+            return (caption_probe_plan(input_path, reframe_format, speaker_plan=plan), {"speaker_plan": plan},
+                    (0.5,) if plan["mode"] == "split" else ())
+        # Without two people to split or pan between, the render frames the clip as plain vertical.
+        video_filter, mode, _ = build_vertical_filter_plan(
+            input_path, src_size[0], src_size[1], speaker_turns, speaker_words)
+        return (video_filter, mode), {"vertical_plan": (video_filter, mode)}, ()
+    return vertical_plan, {}, ()
+
+
 def _hook_title_heads(
     input_path: Path,
-    vertical_plan: Optional[Tuple[str, str]],
-    plan_report: Dict[str, Any],
+    picture: Optional[Tuple[str, str]],
     keep_ranges: List[Tuple[float, float]],
     output_offsets: Optional[List[float]],
     slice_kwargs: Dict[str, Any],
+    size: Tuple[int, int] = (1080, 1920),
 ) -> Optional[List[Any]]:
-    """The heads in the composed 9:16 picture while the hook title shows (``media.caption_placement``), or None.
+    """The heads in the composed picture while the hook title shows (``media.caption_placement``), or None.
 
-    None when the layout has its own place for the title (a camera panel's edge), when the plan saw no face in
-    those seconds, or when there is no planned picture to look at; the title then keeps its place. A stacked interview opening is looked at too: its title shares
-    the seam with the captions. The clip's length comes from its ranges (as the caption builder takes it), so
-    nothing is probed for it. Never raises: a failed look leaves the title where it was before.
+    ``picture`` is the filter that composes it. Every layout is looked at, also one with its own place for the title
+    (a camera panel's edge) and one whose plan reported nobody: the plan samples the source sparsely and keeps only
+    the people it frames. The clip's length comes from its ranges (as the caption builder takes it), so nothing is
+    probed for it. Never raises: a failed look leaves the title where it was before.
     """
-    if vertical_plan is None:
+    if picture is None:
         return None
-    if plan_report.get("hook_center_y") is not None and plan_report.get("kind") != "interview":
-        return None
-    if not plan_report.get("faces_at_opening"):
-        return None  # the plan saw nobody in the title's seconds (a game, a slide, a screen recording)
-    from .media.caption_placement import heads_in_composed_picture
+    from .media.caption_placement import PROBE_SIZE, heads_in_composed_picture
     from .media.common import hook_title_window
 
     try:
@@ -1076,8 +1110,10 @@ def _hook_title_heads(
             duration = max(0.0, float(output_offsets[-1]) + keep_ranges[-1][1] - keep_ranges[-1][0])
         else:
             duration = rendered_ranges_duration(keep_ranges)
+        scale = max(PROBE_SIZE) / max(size)
         return heads_in_composed_picture(
-            input_path, vertical_plan[0], vertical_plan[1], hook_title_window(duration), **slice_kwargs)
+            input_path, picture[0], picture[1], hook_title_window(duration),
+            size=(round_to_even(round(size[0] * scale)), round_to_even(round(size[1] * scale))), **slice_kwargs)
     except Exception as exc:  # noqa: BLE001 - placement is an improvement, never a reason to fail a render
         logger.warning("Could not look for heads under the hook title: %s", exc)
         return None
@@ -1282,7 +1318,8 @@ def _fx_ladder_setup(
 
 
 def _fx_hook_title(hook_title: str, *, plan: "FxPlan", caption_template: str, template: Dict[str, Any],
-                   caption_style, font_family: Optional[str], window):
+                   caption_style, font_family: Optional[str], window,
+                   avoid: "Sequence[Tuple[float, float]]" = ()):
     """The hook title fx-core draws for a generated clip (``edit_fx.hook_title``)."""
     from .edit_fx.contracts import is_listed_fx_template
     from .edit_fx.hook_title import build_hook, hook_accent, hook_look
@@ -1293,8 +1330,24 @@ def _fx_hook_title(hook_title: str, *, plan: "FxPlan", caption_template: str, te
         # The listed styles' captions use the look's own font, whatever the task's font.
         font=None if is_listed_fx_template(caption_template) else (font_family or template.get("font_family")),
         accent=hook_accent(caption_template, look, caption_style, template),
-        window=window, uppercase=bool(template.get("uppercase")),
+        window=window, uppercase=bool(template.get("uppercase")), avoid=avoid,
     )
+
+
+def _fx_hook_avoid(plan_report: Dict[str, Any], report: Dict[str, Any], window, font_px: Optional[float],
+                   source_band: Optional[Tuple[float, float]], ass_captions: bool, height: int,
+                   row_pinned: bool) -> List[Tuple[float, float]]:
+    """The rows of text fx-core does not draw while its hook title shows: the captions the ASS layer burns (their
+    row, and the seam of a stacked two-shot) and lines burned into the source."""
+    bands = [source_band] if source_band is not None else []
+    if ass_captions and report.get("caption_y") is not None:
+        rows = [float(report["caption_y"])]
+        if source_band is None and not row_pinned and window:
+            rows += [y / height for start, end, y in _pair_caption_rows_kwargs(plan_report, height).get("caption_rows", ())
+                     if start < window[1] and end > window[0]]
+        half = max(0.03, float(font_px or 0) * 0.75 / height)
+        bands += [(y - half, y + half) for y in dict.fromkeys(rows)]
+    return [(max(0.0, top), min(1.0, bottom)) for top, bottom in bands]
 
 
 def _render_fx_ladder(
@@ -1466,6 +1519,8 @@ def _render_fx_ladder(
                 drawn_hook = _fx_hook_title(
                     hook_title, plan=plan, caption_template=caption_template, template=template,
                     caption_style=caption_style, font_family=font_family, window=hook_window,
+                    avoid=_fx_hook_avoid(plan_report, report, hook_window, font_size, source_caption_band,
+                                         add_subtitles and not fx_template, height, caption_y_pinned),
                 )
             ok, result = chain(mode, plan, overlays, full_ass, ass_fonts)
             if not ok and overlays and _fx_stage(getattr(result, "error", None)) == "p1":

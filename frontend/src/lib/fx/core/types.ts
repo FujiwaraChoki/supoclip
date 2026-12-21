@@ -161,6 +161,8 @@ export interface FxHookTitle {
   start: number; end: number;
   /** Studio transform: offset from the automatic position (fractions of W and H) and scale. */
   x: number; y: number; scale: number;
+  /** Rows ([top, bottom], fractions of H) of text fx-core does not draw: ASS captions, lines burned into the source. */
+  avoid?: [number, number][];
 }
 export interface FxWord { id: string; start: number; end: number; text: string; highlight: boolean; run: string }
 export interface WarpPieceJson { e0: number; e1: number; o0: number; rate: number; hold: number }

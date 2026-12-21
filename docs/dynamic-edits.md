@@ -160,7 +160,7 @@ The rows follow these rules:
   Captions therefore switch exactly at cuts, never move inside a group, and never sit on another shot's row.
 - **The look emoji** leaves with its group at a cut.
 - **Burned-in source captions:** they push each row clear.
-- **Hook title:** rows never move for it, and it never moves for them: it sits at the top, or beneath a head it would
+- **Hook title:** rows never move for it, and it never moves for them: it sits at the top, or clear of a head it would
   cover ([Hook title](#hook-title)).
 - **Overlays:** the look emoji, standalone keywords, the decode accent and sticker obstacles read the row in effect
   (`PreparedScene.captionYAt`).
@@ -218,14 +218,22 @@ titles take two lines, a little larger when they are short and down to 85 % for 
 which shrinks to the style's floor.
 
 **Placement** (`placeHook`): the title's home is the top of the frame, top edge at 11 % of the height, centred, on
-every clip. It leaves home in one case only: it would cover a head there (more than 18 % of a face box at least 5 % H
-tall, in at least a quarter of the window's face samples). Then it sits right beneath that head, 2 % H under the
+every clip. It leaves home in one case only: it would cover a head there, in at least a quarter of the window's face
+samples. A face at least 5 % H tall counts as covered when the title hides more than 18 % of its box, 30 % of its eyes
+or of its nose and mouth, or lies mostly between its brow and chin; at home, hiding 22 % of the head with its hair
+counts too (or a last shot, after a camera cut, covers one throughout: it leaves at that cut). Then it sits right beneath that head, 2 % H under the
 lowest chin, if there is room: clear of the captions fx-core draws, of any other head, and ending no lower than
 64 % H. When that only holds until a camera cut (a caption row change, or the main head jumping in the face track),
-the title is judged on its opening shot and leaves at the cut, as long as it showed for 2.2 s. Without room it stays
-at home. Captions, letterbox bands and stickers never move it (a placed sticker keeps off it), and the studio's
+the title is judged on its opening shot and leaves at the cut, as long as it showed for 2.2 s. Without room it
+takes the place between 11 % and 80 % H that hides least of any face (hair and chest before eyes and mouth), also below
+the captions, at 80 % of its size when only that clears a face, or it leaves at the cut that brings the face; it stays
+at home when nowhere is clearly better. `hook.avoid` names rows of text fx-core does not draw (libass captions, lines
+burned into the source); the title keeps off them. Captions, letterbox bands and stickers never move it (a placed sticker keeps off it), and the studio's
 offset adds to wherever it sits. A title needs the face track, so a render with a title runs the face analysis even
 when no cue needs it.
+
+Classic clips use the same rule (`media/caption_placement.py`), in every output format: `heads_in_composed_picture`
+runs the layout's own graph over the title's seconds, at 8 frames a second, and detects faces in the result.
 
 **Without the drawing stage** (`FX_RUNTIME=off`, the safe and none levels) libass burns
 the title (`build_hook_title_ass(heavy=True)`): Poppins ExtraBold in white, about 6 % W, black outline and a soft dark
@@ -634,8 +642,10 @@ ending and transitions).
   Zooms off for that clip).
 - The hook title card's Chinese, Japanese and Korean text uses the system Noto fonts at regular weight, lighter than
   the Latin type.
-- A title with no room beneath a head (a close-up that reaches the captions) stays at the top and covers the forehead.
-- Classic (libass) captions are not known to fx-core: a title beneath a head only stays above 64 % H to clear them.
+- In the studio, classic (libass) captions are not known to fx-core: a title moved off a head stays above 64 % H to
+  clear them.
+- A studio session without a face track draws the title at the top whatever is there, in the preview and the export
+  alike; "Analyse face" in the Edits tab places it.
 - There is no "editorial" flavour yet (the study's Iman Gadzhi look: text 5 frames early, blur-in, film-burn flashes).
 - Caption rows follow the vertical layout when it has one: a clip that letterboxes throughout (mostly fitted
   content) puts captions under the picture, about 0.8 H, lower than the references' 0.50–0.57 H. B-roll, POV and

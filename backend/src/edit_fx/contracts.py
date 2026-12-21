@@ -432,6 +432,9 @@ class FxHookTitle(_Strict):
     x: float = Field(default=0, ge=-1, le=1)   # studio offset from the automatic position (fractions of W and H)
     y: float = Field(default=0, ge=-1, le=1)
     scale: float = Field(default=1, ge=0.2, le=4)
+    # Rows (top, bottom; fractions of H) holding text fx-core does not draw: captions the ASS layer burns and lines
+    # burned into the source. Left out of the scene when there are none.
+    avoid: tuple[tuple[float, float], ...] = Field(default=(), max_length=20, exclude_if=lambda rows: not rows)
 
 
 class FxWord(_Strict):

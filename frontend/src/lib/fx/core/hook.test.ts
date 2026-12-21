@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { clockAt, drawerErrors, frameOps } from "./frame";
 import type { DrawOp } from "./host";
-import { HOOK, HOOK_PLACE, HOOK_STACK, HOOK_VARIANTS, hookBlock, hookVariant, stackOutline, hookBounds, hookLayout, hookMarkColor, hookMarks, hookMotion, hookOps, hookTokens } from "./hook";
+import { HOOK, HOOK_PLACE, HOOK_STACK, HOOK_VARIANTS, hidesFace, hookBlock, hookVariant, stackOutline, hookBounds, hookLayout, hookMarkColor, hookMarks, hookMotion, hookOps, hookTokens } from "./hook";
+import { captionBand } from "./captions/sticker_place";
 import { prepareScene } from "./scene";
 import { captionStyle, fakeMeasure, fakeMeasureHost, makeScene, sampleWords } from "./test-utils/fake-host";
 import { expectGolden, renderSceneToPng } from "./test-utils/golden";
@@ -201,21 +202,60 @@ describe("placement", () => {
     expect(l.slot).toBe("beneath");
     expect(top(l)).toBeCloseTo(0.06 + 0.14 + HOOK_PLACE.gap, 6);
     expect(l.end).toBe(4);
-    // A head it only grazes (under 18 % of the box) does not move it.
-    expect(layoutOf(bareScene({ hook: hook(), face_track: face(0.3, 0.22, 0.4, 0.2) })).slot).toBe("top");
+    // Hair it only grazes does not move it; the hair and forehead whole do.
+    expect(layoutOf(bareScene({ hook: hook(), face_track: face(0.3, 0.27, 0.4, 0.2) })).slot).toBe("top");
+    expect(layoutOf(bareScene({ hook: hook(), face_track: face(0.3, 0.22, 0.4, 0.2) })).slot).toBe("beneath");
     // Background people do not count.
     expect(layoutOf(bareScene({ hook: hook(), face_track: face(0.45, 0.12, 0.08, 0.04) })).slot).toBe("top");
   });
 
-  it("stays at the top when there is no room beneath: a close-up down to the captions, or another head there", () => {
-    const closeUp = makeScene({ template: "highlighter_swipe", caption: lookCaptions(0.55), hook: hook(), face_track: face(0.15, 0.04, 0.7, 0.46) });
-    expect(layoutOf(closeUp).slot).toBe("top");
-    const tall = bareScene({ hook: hook(), face_track: face(0.15, 0.04, 0.7, 0.56) });   // would end under 64 %
+  /** The placed card against a face given like `face`, as `hidesFace` judges it. */
+  const hides = (l: { cx: number; cy: number; w: number; h: number }, x: number, y: number, w: number, h: number) =>
+    hidesFace({ x: l.cx - l.w / 2, y: l.cy - l.h / 2, w: l.w, h: l.h }, { x: x * W, y: y * H, w: w * W, h: h * H });
+
+  it("without room beneath goes where it hides least of any face: below the captions of a close-up, past another head", () => {
+    const scene = makeScene({ template: "highlighter_swipe", caption: lookCaptions(0.55), hook: hook(), face_track: face(0.15, 0.04, 0.7, 0.46) });
+    const closeUp = layoutOf(scene);
+    expect(closeUp.slot).toBe("clear");
+    expect(hides(closeUp, 0.15, 0.04, 0.7, 0.46)).toBe(false);
+    const band = captionBand(prep(scene), 0, 4)!;
+    expect(top(closeUp) * H).toBeGreaterThan(band.y + band.h - 24);
+    expect((closeUp.cy + closeUp.h / 2) / H).toBeLessThanOrEqual(HOOK_PLACE.bottomMax + 1e-6);
+    // Nowhere above the row classic captions use is clearly better: it stays at the top.
+    const tall = bareScene({ hook: hook(), face_track: face(0, 0.02, 1, 0.72) });
     expect(layoutOf(tall).slot).toBe("top");
     const two: FaceTrack = { version: 1, space: "output", fps: 6, samples: [] };
     const row = (y: number, h: number) => face(0.3, y, 0.4, h).samples[0][1][0];
     for (let i = 0; i <= 36; i++) two.samples.push([i / 6, [row(0.06, 0.14), row(0.22, 0.16)]]);
-    expect(layoutOf(bareScene({ hook: hook(), face_track: two })).slot).toBe("top");
+    const past = layoutOf(bareScene({ hook: hook(), face_track: two }));
+    expect(past.slot).not.toBe("top");
+    expect(hides(past, 0.3, 0.06, 0.4, 0.14) || hides(past, 0.3, 0.22, 0.4, 0.16)).toBe(false);
+  });
+
+  it("a title across the eyes of a large face counts as covering it, however little of the face that is", () => {
+    // Under 18 % of the box, over both eyes.
+    const l = layoutOf(bareScene({ hook: hook({ text: "Why I quit" }), face_track: face(0.15, -0.12, 0.7, 0.62) }));
+    expect(l.slot).toBe("beneath");
+  });
+
+  it("keeps clear of the rows of text fx-core does not draw", () => {
+    const track = face(0.3, 0.06, 0.4, 0.14);
+    const free = layoutOf(bareScene({ hook: hook(), face_track: track }));
+    const rows: [number, number][] = [[0.24, 0.3]];
+    const l = layoutOf(bareScene({ hook: hook({ avoid: rows }), face_track: track }));
+    expect(top(free)).toBeLessThan(0.3);
+    expect(l.slot).toBe("clear");
+    expect(top(l)).toBeGreaterThanOrEqual(0.3 + HOOK_PLACE.gap - 1e-6);
+  });
+
+  it("shrinks a size when only a smaller title clears the face above the captions", () => {
+    const text = "Nobody tells you the truth about what 90% of podcast guests want";
+    const scene = (y: number) => makeScene({
+      template: "highlighter_swipe", caption: lookCaptions(0.55), hook: hook({ text, avoid: [[0.6, 1]] }), face_track: face(0.15, y, 0.7, 0.4),
+    });
+    const roomy = layoutOf(scene(-0.12)), tight = layoutOf(scene(-0.01));
+    expect(tight.px).toBeLessThan(roomy.px);
+    expect(hides(tight, 0.15, -0.01, 0.7, 0.4)).toBe(false);
   });
 
   it("is judged on its opening shot and leaves at the cut when beneath only works until then", () => {
@@ -232,10 +272,19 @@ describe("placement", () => {
     expect(l.end).toBeCloseTo(2.5, 6);
     expect(hookOps(p, 2.4).length).toBeGreaterThan(0);
     expect(hookOps(p, 2.51)).toEqual([]);
-    // A cut before 2.2 s of title is not used: the title stays home for its whole window.
+    // A cut before 2.2 s of title is not used: one place for both shots, for the whole window.
     const early: FaceTrack = { ...track, samples: track.samples.map(([t]) => [t, [t < 1.5 ? face(0.3, 0.06, 0.4, 0.14).samples[0][1][0] : face(0.15, 0.1, 0.7, 0.42).samples[0][1][0]]]) };
     const kept = layoutOf(bareScene({ hook: hook(), face_track: early }));
-    expect([kept.slot, kept.end]).toEqual(["top", 4]);
+    expect([kept.slot, kept.end]).toEqual(["clear", 4]);
+    expect(hides(kept, 0.15, 0.1, 0.7, 0.42)).toBe(false);
+  });
+
+  it("leaves before a last shot that puts a face under it", () => {
+    const track: FaceTrack = { version: 1, space: "output", fps: 6, samples: [] };
+    for (let i = 0; i <= 36; i++) track.samples.push([i / 6, [face(0.3, i / 6 < 3.3 ? 0.5 : 0.06, 0.4, 0.14).samples[0][1][0]]]);
+    const l = layoutOf(bareScene({ hook: hook(), face_track: track }));
+    expect(l.slot).toBe("top");
+    expect(l.end).toBeCloseTo(20 / 6, 6);
   });
 
   it("adds the studio offset and scale to its position", () => {
