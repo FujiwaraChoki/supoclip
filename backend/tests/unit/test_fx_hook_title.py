@@ -69,8 +69,11 @@ def test_build_hook_needs_a_title_and_a_window():
     assert build_hook("Title", window=(2.0, 2.0), **kwargs) is None
     hook = build_hook("Title", window=(0.12, 4.0), x=3, y=-3, scale=9, **kwargs)
     assert (hook.x, hook.y, hook.scale, hook.template) == (1.0, -1.0, 4.0, "highlighter_swipe")
-    # The position is fx-core's: the contract carries no placement hints.
-    assert not {"trim", "picture", "avoid"} & set(type(hook).model_fields)
+    # The position is fx-core's: the contract only names rows of text fx-core does not draw, and only when there are any.
+    assert not {"trim", "picture"} & set(type(hook).model_fields)
+    assert "avoid" not in hook.model_dump(mode="json")
+    seen = build_hook("Title", window=(0.12, 4.0), avoid=[(0.47, 0.53)], **kwargs).model_dump(mode="json")
+    assert seen["avoid"] == [[0.47, 0.53]] or seen["avoid"] == [(0.47, 0.53)]
 
 
 def test_the_scene_carries_the_hook_unless_the_plan_suppresses_it():

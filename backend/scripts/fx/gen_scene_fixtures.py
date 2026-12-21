@@ -187,6 +187,9 @@ def cases() -> dict[str, dict]:
     add("hook_moved_and_scaled", document(
         [("all", 0.0, 5.0)], textTransforms={"hook": {"x": 0.08, "y": 0.31, "scale": 1.4}},
         hookTiming={"start": 0.4, "end": 3.2}))
+    add("hook_moved_from_an_anchor", document(
+        [("all", 0.0, 5.0)],
+        textTransforms={"hook": {"x": 0.0, "y": 0.02, "scale": 1.2, "anchor": {"top": 0.52, "scale": 0.8, "end": 3.1}}}))
     add("hook_listed_style_user_font", document(
         [("all", 0.0, 5.0)], template="highlighter_swipe",
         captions={"template": "highlighter_swipe", "font": "TikTokSans-Regular", "accent": "#34fd87", "uppercase": True},

@@ -17,6 +17,7 @@
 import type { DrawOp, FxCanvas, FxContext2D, FxHost, Mat2D } from "./host.ts";
 import { IDENTITY, fontCss, mul, round3, translation } from "./layout.ts";
 import { hash01, mulberry32 } from "./rng.ts";
+import { directedText } from "./script.ts";
 
 type PictureOp = Extract<DrawOp, { op: "picture" }>;
 type TextOp = Extract<DrawOp, { op: "text" }>;
@@ -179,6 +180,7 @@ function drawText(ctx: FxContext2D, op: TextOp, base: Mat2D) {
   ctx.textAlign = op.align;
   const y = snapBaseline(op.y + middleShift(ctx, op.font, op.px), m);
   ctx.lineJoin = op.join;
+  const text = directedText(op.text);
   const native = op.letterSpacing !== 0 && "letterSpacing" in ctx;
   if (native) ctx.letterSpacing = `${op.letterSpacing}px`;
   const manual = op.letterSpacing !== 0 && !native;
@@ -198,8 +200,8 @@ function drawText(ctx: FxContext2D, op: TextOp, base: Mat2D) {
     setShadow(shadowPending);
     shadowPending = false;
     if (manual) drawSpaced(ctx, op, mode, y);
-    else if (mode === "stroke") ctx.strokeText(op.text, op.x, y);
-    else ctx.fillText(op.text, op.x, y);
+    else if (mode === "stroke") ctx.strokeText(text, op.x, y);
+    else ctx.fillText(text, op.x, y);
   };
   if (stroke) {
     ctx.strokeStyle = stroke;

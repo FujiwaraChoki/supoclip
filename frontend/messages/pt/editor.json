@@ -635,7 +635,7 @@
     },
     "face": {
       "title": "Rastreamento de rosto",
-      "body": "Zooms, rabiscos e coberturas de boca seguem o rosto de quem fala. Analise o clipe uma vez para que caiam no lugar certo.",
+      "body": "Zooms, rabiscos e coberturas de boca seguem o rosto de quem fala, e o título não o cobre. Analise o clipe uma vez para que caiam no lugar certo.",
       "action": "Analisar rosto",
       "running": "Analisando… cerca de um minuto",
       "ready": "O rastreamento de rosto está pronto.",

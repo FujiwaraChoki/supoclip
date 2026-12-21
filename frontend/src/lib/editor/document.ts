@@ -9,6 +9,7 @@ import {
   type FaceTrack,
   type FxCaptionTemplate,
   type FxCue,
+  type FxHookAnchor,
   type FxKind,
   type GradeId,
   type Mood,
@@ -123,7 +124,7 @@ export interface EditDocument {
   /** Hook visibility in edited/output seconds. Missing preserves the generated default. */
   hookTiming?: { start: number; end: number } | null;
   /** Normalized offsets from the original text anchors; independent font scales. */
-  textTransforms?: Partial<Record<TextLayer, TextTransform>>;
+  textTransforms?: Partial<Record<TextLayer, LayerTransform>>;
   /** Placement overrides for individual caption occurrences. */
   captionTransforms?: Record<string, CaptionTransform>;
   /** Absent on drafts cached before the editor had B-roll. */
@@ -178,8 +179,11 @@ export interface SessionFaceTrack {
 }
 export type TextLayer = "hook" | "captions";
 export interface TextTransform { x: number; y: number; scale: number }
+/** A layer's transform. `anchor` (hook, drawn by fx-core): the automatic place the offset was made from; without one the
+ *  offset is older and keeps the placement rule of its time (fx core/hook.ts). */
+export interface LayerTransform extends TextTransform { anchor?: FxHookAnchor }
 export interface CaptionTransform extends TextTransform { size?: number | null }
-export const textTransform = (doc: EditDocument, layer: TextLayer): TextTransform =>
+export const textTransform = (doc: EditDocument, layer: TextLayer): LayerTransform =>
   doc.textTransforms?.[layer] ?? { x: 0, y: 0, scale: 1 };
 /** Keep the inspector's size in output units, including extreme legacy base sizes. */
 export function setCaptionVisualSize(doc: EditDocument, size: number, captionId?: string): EditDocument {
@@ -302,7 +306,14 @@ export function hookRange(doc: EditDocument) {
 export function trimHook(doc: EditDocument, edge: "start" | "end", seconds: number): EditDocument {
   const range = hookRange(doc), minimum = Math.min(.1, editDuration(doc));
   const value = edge === "start" ? clamp(seconds, 0, range.end - minimum) : clamp(seconds, range.start + minimum, editDuration(doc));
-  return { ...doc, hookTiming: { ...range, [edge]: value } };
+  return withHookTiming(doc, { ...range, [edge]: value });
+}
+/** New title timing. A title moved by hand no longer leaves early: the timing set last wins. */
+export function withHookTiming(doc: EditDocument, hookTiming: EditDocument["hookTiming"]): EditDocument {
+  const hook = doc.textTransforms?.hook;
+  if (hook?.anchor?.end === undefined) return { ...doc, hookTiming };
+  const { top, scale } = hook.anchor;
+  return { ...doc, hookTiming, textTransforms: { ...doc.textTransforms, hook: { ...hook, anchor: { top, scale } } } };
 }
 export function timecode(time: number) {
   const hundredths = Math.round(Math.max(0, time) * 100);

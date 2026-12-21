@@ -16,7 +16,6 @@ import math
 import os
 import subprocess
 import tempfile
-import threading
 from .common import (
     HOOK_TITLE_SECONDS,
     FACE_PRESENCE_MIN_AREA,
@@ -1979,12 +1978,6 @@ def build_vertical_compositor_filter(
     )
 
 
-# The faces the plan being made on this thread found (``_describe_vertical_layout``), whichever layout it then
-# chose. ``build_vertical_filter_plan`` reads them to report whether anybody is on screen while the hook title
-# shows; the caption stage looks under the title only then (``video_utils._hook_title_heads``).
-_PLANNED_FACES = threading.local()
-
-
 def _described(
     kind: str, video_filter: str, mode: str, caption_y: Optional[float]
 ) -> Dict[str, Any]:
@@ -2032,16 +2025,12 @@ def build_vertical_filter_plan(
     elif clip_duration is not None:
         extra["clip_start"] = clip_start
         extra["clip_duration"] = clip_duration
-    _PLANNED_FACES.samples = None
     described = describe_vertical_layout(
         input_path, width, height, speaker_turns, speaker_words,
         **extra,
     )
     if report is not None:
         report["kind"] = described["kind"]
-        if any(boxes for at, boxes in getattr(_PLANNED_FACES, "samples", None) or () if at <= HOOK_TITLE_SECONDS + 0.5):
-            # Somebody is on screen in the title's seconds: its place is checked against their head.
-            report["faces_at_opening"] = True
         if described.get("foregrounds"):
             report["foregrounds"] = described["foregrounds"]
         if "kenburns_eligible" in described:
@@ -2283,7 +2272,6 @@ def _describe_vertical_layout(
         scene_cuts, track, face_samples, context = exact_scene_cuts(
             input_path, duration, scene_cuts, track, face_samples, context, width=width, **slice_kwargs
         )
-    _PLANNED_FACES.samples = face_samples
     from .screen_text import FrameReader, ocr_available
     from .source_captions import _clip_moment_to_source_time
 
@@ -3204,12 +3192,15 @@ def _render_fx_chain(
     return bool(result.ok)
 
 
-def caption_probe_plan(input_path: Path, output_format: str, vertical_plan=None) -> Tuple[str, str]:
-    """The same composition as the final render, without subtitles or stock footage."""
+def caption_probe_plan(
+    input_path: Path, output_format: str, vertical_plan=None, speaker_plan: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str]:
+    """The same composition as the final render, without subtitles or stock footage. ``speaker_plan`` is a split or pan
+    plan already made for it."""
     if output_format == "vertical_fit":
         return build_full_frame_filter(), "complex"
     if output_format in {"vertical_split", "vertical_pan"}:
-        plan = detect_speaker_reframe_plan(input_path, output_format)
+        plan = speaker_plan or detect_speaker_reframe_plan(input_path, output_format)
         if plan and plan["mode"] == "split":
             left, right = plan["regions"]["left"], plan["regions"]["right"]
             return (f"[0:v]split=2[a][b];[a]crop={left['tile_w']}:{left['tile_h']}:{left['tile_x']}:{left['tile_y']},scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[top];[b]crop={right['tile_w']}:{right['tile_h']}:{right['tile_x']}:{right['tile_y']},scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[bottom];[top][bottom]vstack,setsar=1[vout]", "complex")

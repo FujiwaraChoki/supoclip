@@ -137,7 +137,11 @@ was read (`mixed`), and only those moments are painted. Up to five heights
 ("bands") are judged, at most three of them painted, and each is one of:
 
 - **speech**: captions of what is said. Two frames whose line says the speech
-  are enough, so captions that only appear on stressed phrases count.
+  are enough, so captions that only appear on stressed phrases count. Single
+  words (captions of one word at a time) count when the rows hold text for
+  nearly all of the speech; an explainer's key words do not.
+  How much of the speech they cover is measured by following the lines through
+  the clip with the text detector, not only from the frames the OCR read.
 - **text**: changing text that is not the speech. In the lower part of the
   frame and centred it is subtitles (a translation, a game's own lines); a few
   frames of it elsewhere is a prompt or a sign and is ignored.
@@ -150,7 +154,7 @@ The render then does one of three things:
 | The source's text | The layout | What happens |
 |---|---|---|
 | Captions of the speech, in 60% of speech moments or more | shows them whole: a Short, `original`, a fitted frame, or crops that hold every line (a portrait picture set in a 16:9 frame) | **Our captions are left off.** The hook title stays. |
-| Captions or subtitles (speech, or subtitle-like text) that cannot carry the clip: cut by the crop, or whole but only there now and then | crops the width: a full-height crop, the panels of a split screen, the game panel under a streamer's camera, the source panel under a reactor | **They are painted out** of the cropped shots and ours are drawn for every line. A band that is there most of the time is painted throughout; one that comes and goes only while it holds text. |
+| Captions or subtitles (speech, or subtitle-like text) that cannot carry the clip: cut by the crop, or whole but only there now and then | crops the width: a full-height crop, the panels of a split screen, the game panel under a streamer's camera, the source panel under a reactor | **They are painted out** of the cropped shots and ours are drawn for every line. Only the lines themselves are painted, while they are on screen. |
 | A label, a document, a screen the video is about, captions that cover part of an uncropped clip | any | **Ours move clear** of the band. Nothing is painted. |
 
 Whether a crop cuts the lines is measured, not assumed: the scene plan reports
@@ -158,18 +162,21 @@ the columns each full-height crop shows (`crop_windows`), and
 `cut_intervals` compares them with the widest line that was read. Composed
 layouts (stacked, game, reaction) always count as cutting.
 
-A band that comes and goes is timed by the edge energy of its box
-(`caption_presence`). The moments a line was actually read always count as
-text, and gaps shorter than a second and a half between two lines stay
-painted: a line left in costs more than a moment painted for nothing. A
-subtitle that sometimes runs to two lines is one band (`_with_stacked_lines`).
+Painting follows the lines (`media/caption_paint.py`). A small text detector
+(PP-OCRv3, bundled, runs on the CPU; any script and style) looks at the caption
+rows six times a second, and each line becomes a timed box a little larger than
+its text. A line missed for a moment between two sightings stays painted, and
+extra lines stacked on the ones that were read are found too. The box is filled
+with a blur of the picture around it that leaves the text's own pixels out, so
+there are no letters, no streaks, and a soft edge; shots without text are not
+touched. The boxes are cut around the cameras the layout reports, and nothing
+is painted when the text runs across a camera or, in a quarter of the moments
+looked at, across a face; ours then move clear of the band instead.
 
-Painting covers the band's rows across the whole width (a line longer than
-any that was read would stick out of a narrower box, cut off and legible),
-fills them from the edges (`delogo`) and softens the patch, so what is left is
-smooth, not streaks. It is kept to the strips at the top and the bottom where
-captions live; text in the middle of the picture is painted only when it is a
-caption track (it says the speech in 80% of speech moments or more). Captions
+It is kept to the strips at the top and the bottom where captions live; text in
+the middle of the picture is painted only when it is a caption track (it says
+the speech in 80% of speech moments or more). In a full-height crop ours then
+take that row. Captions
 the user edited are never left off. In the gameplay and reaction layouts, lines the picture still shows
 (nothing was painted) keep the older rule: no caption for words written on the
 screen (`media/screen_words.py`).

@@ -635,7 +635,7 @@
     },
     "face": {
       "title": "Gesichtserkennung",
-      "body": "Zooms, Kritzeleien und Mundabdeckungen folgen dem Gesicht der sprechenden Person. Analysiere den Clip einmal, damit sie richtig sitzen.",
+      "body": "Zooms, Kritzeleien und Mundabdeckungen folgen dem Gesicht der sprechenden Person, und der Titel verdeckt es nicht. Analysiere den Clip einmal, damit sie richtig sitzen.",
       "action": "Gesicht analysieren",
       "running": "Wird analysiert… etwa eine Minute",
       "ready": "Die Gesichtserkennung ist bereit.",

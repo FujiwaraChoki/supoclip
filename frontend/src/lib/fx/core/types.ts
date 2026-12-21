@@ -146,6 +146,9 @@ export interface FxCaptionStyle {
   rows?: CaptionRow[];
 }
 /** The hook title drawn by fx-core (== contracts.FxHookTitle); see hook.ts. */
+/** The automatic place a studio offset starts from: the title's top edge (fraction of H), the size it had there (1, or
+ *  smaller to clear a face) and, when it left early at a camera cut, that E time. */
+export interface FxHookAnchor { top: number; scale: number; end?: number }
 export interface FxHookTitle {
   /** As shown (casing already applied). */
   text: string;
@@ -159,8 +162,13 @@ export interface FxHookTitle {
   template?: string;
   /** E window. */
   start: number; end: number;
-  /** Studio transform: offset from the automatic position (fractions of W and H) and scale. */
+  /** Studio transform: offset from the automatic position, or from `anchor` (fractions of W and H), and scale. An
+   *  offset or scale without an anchor was made against the placement rule before anchors, which then still applies. */
   x: number; y: number; scale: number;
+  /** Where a title moved by hand was standing: it is drawn from there and never placed again. */
+  anchor?: FxHookAnchor;
+  /** Rows ([top, bottom], fractions of H) of text fx-core does not draw: ASS captions, lines burned into the source. */
+  avoid?: [number, number][];
 }
 export interface FxWord { id: string; start: number; end: number; text: string; highlight: boolean; run: string }
 export interface WarpPieceJson { e0: number; e1: number; o0: number; rate: number; hold: number }

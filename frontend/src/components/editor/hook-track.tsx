@@ -1,7 +1,7 @@
 "use client";
 import { memo, useRef } from "react";
 import { useTranslations } from "next-intl";
-import { editDuration, hookRange, timecode, trimHook, uid, type EditDocument } from "@/lib/editor/document";
+import { editDuration, hookRange, timecode, trimHook, uid, withHookTiming, type EditDocument } from "@/lib/editor/document";
 import { prepareTextDraft, type TextDraft } from "@/lib/editor/render";
 import { InlineText } from "./inline-text";
 
@@ -43,7 +43,7 @@ export const HookTrack = memo(function HookTrack({ doc, pause, seek, update, onD
           const from = drag.current;
           if (!from || !(event.buttons & 1)) return;
           const value = hookRange(from.document)[from.edge] + (event.clientX - from.x) * from.scale;
-          update(current => ({ ...current, hookTiming: trimHook(from.document, from.edge, value).hookTiming }), from.group);
+          update(current => withHookTiming(current, trimHook(from.document, from.edge, value).hookTiming), from.group);
         }}
         onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onLostPointerCapture={() => { drag.current = null; }}
         onKeyDown={event => {

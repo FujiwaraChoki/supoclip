@@ -425,6 +425,7 @@ export function studioHook(doc: EditDocument): FxHookTitle | null {
     x: clamp(transform?.x ?? 0, -1, 1),
     y: clamp(transform?.y ?? 0, -1, 1),
     scale: clamp(transform?.scale ?? 1, 0.2, 4),
+    ...(transform?.anchor ? { anchor: transform.anchor } : {}),
   };
 }
 

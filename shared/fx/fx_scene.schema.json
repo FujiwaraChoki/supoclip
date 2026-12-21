@@ -654,6 +654,43 @@
       "title": "FxCaptionStyle",
       "type": "object"
     },
+    "FxHookAnchor": {
+      "additionalProperties": false,
+      "description": "Where a title moved by hand was standing: its top edge (fraction of H), its automatic size (1, or smaller to clear\na face) and the E time it left at, when that was before its window's end.",
+      "properties": {
+        "top": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Top",
+          "type": "number"
+        },
+        "scale": {
+          "default": 1,
+          "maximum": 1,
+          "minimum": 0.2,
+          "title": "Scale",
+          "type": "number"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        }
+      },
+      "required": [
+        "top"
+      ],
+      "title": "FxHookAnchor",
+      "type": "object"
+    },
     "FxHookTitle": {
       "additionalProperties": false,
       "description": "The hook title drawn by fx-core (``hook.ts``): a white label hugging each line or big outlined type, by the\nclip's caption template, with the numbers and power words marked. fx-core lays it out and places it; see\n``edit_fx/hook_title.py``.",
@@ -720,6 +757,36 @@
           "minimum": 0.2,
           "title": "Scale",
           "type": "number"
+        },
+        "anchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FxHookAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "avoid": {
+          "default": [],
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 20,
+          "title": "Avoid",
+          "type": "array"
         }
       },
       "required": [

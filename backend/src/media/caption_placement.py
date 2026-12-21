@@ -10,12 +10,17 @@ with (fx-core ``hook.ts`` ``placeHook``), so both renders agree:
   head is then clear (a large head in the upper tile of a stacked call);
 - when that only holds until a camera cut, the title is judged on its opening shot and leaves at the cut (never
   before ``MIN_SHOWN_SECONDS``);
-- without room it stays at the top.
+- without room it takes the place, over the whole height it may use, that hides least of any face (hair and chest
+  before eyes and mouth), a size smaller when that clears one; it stays at the top when nowhere is clearly better.
+
+A head counts as covered by its box, or by its eyes or mouth alone: a title across the eyes of a close-up hides only
+a small share of the face.
 
 ``heads_in_composed_picture`` looks at the picture the layout actually composes (crop, pan, zoom, stack), so the
 rule needs no knowledge of the layout that made it. ``place_title`` is pure.
 
-Positions the layout or the user chose (a stacked seam, a studio offset) never come through here.
+A place the layout chose (a stacked seam, a camera panel's edge) is a home like the top: it is left only when the
+title would cover a face there. A position the user chose (a studio offset) never comes through here.
 """
 
 from __future__ import annotations
@@ -47,7 +52,28 @@ BENEATH_MAX = 0.64          # a title beneath a head ends no lower than this
 # Not in fx-core: stepping below text the source burned in may take the title this low (captions permitting).
 BELOW_TEXT_MAX = 0.70
 
+# Parts of a face, as height fractions of the detector's box (brow to chin).
+EYES = (0.28, 0.50)
+LOWER_FACE = (0.50, 0.92)
+FEATURE_SHARE = 0.30        # a face is covered too when this share of its eyes, or of its nose and mouth, is hidden
+ON_FACE = 0.5               # ... or when this share of the title lies between brow and chin (a face larger than it)
+HAIR = 0.35                 # the hair above the box, as a share of its height
+HEAD_SHARE = 0.22           # at the top, a title also leaves a head whose hair and forehead it hides this much of
+# The least-covered place (``_least_covered``). Costs are per sample; 1 is a hidden pair of eyes.
+COST = {"eyes": 1.0, "lower": 0.8, "face": 0.4, "hair": 0.12, "on_face": 0.5}
+TEXT_COST = 0.25            # over text the source burned in
+SEAM_COST = 0.04            # across the seam of stacked panels
+AWAY_COST = 0.05            # per frame height away from home
+SMALLER_COST = 0.06         # a smaller title has to earn it
+CLEAR_COST = 0.08           # a place this cheap hides nothing that matters
+MIN_GAIN = 0.10             # the title leaves its home only for a place at least this much cheaper
+SMALLER = 0.8
+TOP_MIN = 0.11              # the platforms' own controls are above and below these heights
+BOTTOM_MAX = 0.80
+STEP = 0.01
+
 PROBE_FPS = 4.0
+PROBE_READ_FPS = 8.0        # frames composed for it: enough that a cut stays within an eighth of a second
 PROBE_SIZE = (360, 640)     # the composed 9:16 picture, scaled down for the detector
 
 
@@ -55,8 +81,9 @@ PROBE_SIZE = (360, 640)     # the composed 9:16 picture, scaled down for the det
 class TitlePlacement:
     """``top`` is the title block's top edge (height fraction); ``end`` when it leaves (clip seconds)."""
     top: float
-    slot: str               # "top" | "beneath"
+    slot: str               # "top" (its home) | "beneath" | "clear"
     end: float
+    scale: float = 1.0      # of the title's size
 
 
 def _covered_share(card: Head, head: Head) -> float:
@@ -66,6 +93,41 @@ def _covered_share(card: Head, head: Head) -> float:
     if x1 <= x0 or y1 <= y0 or head[2] <= 0 or head[3] <= 0:
         return 0.0
     return (x1 - x0) * (y1 - y0) / (head[2] * head[3])
+
+
+def _feature_share(card: Head, head: Head, part: Tuple[float, float]) -> float:
+    """Share of one part of a face (``EYES``, ``LOWER_FACE``) hidden by ``card``."""
+    return _covered_share(card, (head[0], head[1] + part[0] * head[3], head[2], (part[1] - part[0]) * head[3]))
+
+
+def _on_face(card: Head, head: Head) -> float:
+    """Share of the title's height that lies between a face's brow and chin, times the share of its width reached."""
+    top, bottom = head[1] + EYES[0] * head[3], head[1] + LOWER_FACE[1] * head[3]
+    rows = max(0.0, min(card[1] + card[3], bottom) - max(card[1], top)) / card[3]
+    return rows * max(0.0, min(card[0] + card[2], head[0] + head[2]) - max(card[0], head[0])) / head[2]
+
+
+def covers(card: Head, head: Head) -> bool:
+    """Whether a title there hides a face: a good share of it, its eyes, its mouth, or the middle of a large one."""
+    return (_covered_share(card, head) > COVER_SHARE
+            or _feature_share(card, head, EYES) > FEATURE_SHARE
+            or _feature_share(card, head, LOWER_FACE) > FEATURE_SHARE
+            or _on_face(card, head) > ON_FACE)
+
+
+def _with_hair(head: Head) -> Head:
+    return (head[0], head[1] - HAIR * head[3], head[2], (1 + HAIR) * head[3])
+
+
+def _cost(card: Head, heads: Sequence[Head]) -> float:
+    """What a title there hides of the worst-off face in one sample."""
+    return max((max(
+        COST["on_face"] * _on_face(card, head),
+        COST["eyes"] * _feature_share(card, head, EYES)
+        + COST["lower"] * _feature_share(card, head, LOWER_FACE)
+        + COST["face"] * _covered_share(card, head)
+        + COST["hair"] * _covered_share(card, (head[0], head[1] - HAIR * head[3], head[2], HAIR * head[3])))
+        for head in heads), default=0.0)
 
 
 def _people(samples: Sequence[HeadSample], start: float, end: float) -> List[Tuple[float, List[Head]]]:
@@ -107,6 +169,10 @@ def place_title(
     caption_top: Optional[float] = None,
     cuts: Sequence[float] = (),
     avoid: Sequence[Tuple[float, float]] = (),
+    caption_rows: Sequence[Tuple[float, float]] = (),
+    seams: Sequence[float] = (),
+    smaller: Sequence[float] = (),
+    leave_hair: bool = True,
     aspect: float = 9 / 16,
 ) -> TitlePlacement:
     """Where a title block of ``block_width`` x ``block_height`` (frame fractions, centred) goes.
@@ -115,6 +181,12 @@ def place_title(
     the highest caption line shown in that time. ``cuts`` are cuts known from elsewhere (a change of caption row).
     ``avoid`` are rows (top, bottom) holding text the source burned in: beneath a head the title goes below such
     rows when there is room, and over them rather than back onto the face when there is not.
+
+    ``caption_rows`` (top, bottom) are the rows of our own captions in that time: with them the title may also go
+    below the captions; without them everything from ``caption_top`` down is taken. ``seams`` are the heights where
+    stacked panels meet. ``smaller`` are the sizes (fractions) the title may shrink to for a clear place.
+    ``leave_hair``: a title over the hair and forehead goes beneath the head too, when there is room (off for a title
+    on a panel seam, which is meant to sit between two heads).
     """
     stay = TitlePlacement(home_top, "top", end)
     people = _people(samples, start, end)
@@ -125,9 +197,10 @@ def place_title(
     def card(top: float) -> Head:
         return (x, top, min(1.0, block_width), block_height)
 
-    def covered(top: float, until: float) -> Tuple[List[Head], bool]:
+    def covered(top: float, until: float, hair: bool = False) -> Tuple[List[Head], bool]:
         shown = [heads for t, heads in people if t < until]
-        hits = [[head for head in heads if _covered_share(card(top), head) > COVER_SHARE] for heads in shown]
+        hits = [[head for head in heads if covers(card(top), head)
+                 or (hair and _covered_share(card(top), _with_hair(head)) > HEAD_SHARE)] for heads in shown]
         hits = [heads for heads in hits if heads]
         return [head for heads in hits for head in heads], bool(shown) and len(hits) >= COVERED_SAMPLES * len(shown)
 
@@ -137,16 +210,23 @@ def place_title(
                 top = text_bottom + GAP
         return top
 
-    if not covered(home_top, end)[1]:
-        return stay
     every_cut = sorted({*cuts, *head_cuts(people, aspect)}, reverse=True)
     ends = [end] + [cut for cut in every_cut if cut - start >= MIN_SHOWN_SECONDS and cut < end - 0.1]
+    # Fine at home but for a last shot that puts a face under it: it leaves at that cut.
+    for cut in reversed(ends[1:]):
+        last = [any(covers(card(home_top), head) for head in heads) for t, heads in people if t >= cut]
+        if len(last) >= 2 and all(last) and not covered(home_top, cut)[1]:
+            stay = TitlePlacement(home_top, "top", cut)
+            break
+    if not covered(home_top, end, leave_hair)[1]:
+        return stay
+
     def lowest(limit: float) -> float:
         return limit if caption_top is None else min(limit, caption_top - GAP)
 
     for until in ends:
-        heads, covers = covered(home_top, until)
-        if not covers:
+        heads, hidden = covered(home_top, until, leave_hair)
+        if not hidden:
             continue        # this shot alone would not have moved it
         top = max(head[1] + head[3] for head in heads) + GAP
         stepped = below_text(top)
@@ -154,12 +234,66 @@ def place_title(
         # Not in fx-core: a large head leaves no room between its chin and the captions (the upper tile of a
         # stacked call). The title then sits as low as the captions allow, where it only touches the chin.
         raised = lowest(BENEATH_MAX) - block_height
-        if home_top < raised < top:
+        shown = [_cost(card(raised), heads) for t, heads in people if t < until]
+        if home_top < raised < top and sum(shown) <= (CLEAR_COST + SMALLER_COST) * len(shown):
             candidates.append((raised, BENEATH_MAX))
         for candidate, limit in candidates:
             if candidate + block_height <= lowest(limit) + 1e-9 and not covered(candidate, until)[1]:
                 return TitlePlacement(candidate, "beneath", until)
-    return stay
+    if not covered(home_top, end)[1]:
+        return stay         # only hair: not worth a smaller or a shorter title
+    taken = list(caption_rows) or ([(caption_top, 1.0)] if caption_top is not None else [])
+    return _least_covered(people, home_top=home_top, width=block_width, height=block_height, ends=ends, taken=taken,
+                          text=avoid, seams=seams, smaller=smaller) or stay
+
+
+def _least_covered(
+    people: Sequence[Tuple[float, Sequence[Head]]],
+    *,
+    home_top: float,
+    width: float,
+    height: float,
+    ends: Sequence[float],
+    taken: Sequence[Tuple[float, float]],
+    text: Sequence[Tuple[float, float]],
+    seams: Sequence[float],
+    smaller: Sequence[float],
+) -> Optional[TitlePlacement]:
+    """The place that hides least of the faces, clear of our captions (``taken``); None when home is as good."""
+    def cost(top: float, scale: float, until: float) -> float:
+        w, h = min(1.0, width * scale), height * scale
+        card = ((1.0 - w) / 2, top, w, h)
+        shown = [heads for t, heads in people if t < until]
+        if not shown:
+            return float("inf")
+        return (sum(_cost(card, heads) for heads in shown) / len(shown)
+                + TEXT_COST * any(top < bottom and top + h > start for start, bottom in text)
+                + SEAM_COST * any(top < seam < top + h for seam in seams)
+                + AWAY_COST * abs(top - home_top) + (SMALLER_COST if scale < 1.0 else 0.0))
+
+    def best(until: float) -> Optional[Tuple[float, float, float]]:
+        options = []
+        for scale in (1.0, *smaller):
+            h = height * scale
+            for step in range(int((BOTTOM_MAX - h - TOP_MIN) / STEP + 1e-6) + 1):
+                top = TOP_MIN + step * STEP
+                if not any(top < bottom + GAP and top + h > start - GAP for start, bottom in taken):
+                    options.append((cost(top, scale, until), top, scale))
+        return min(options, default=None)
+
+    whole = best(ends[0])
+    if whole is None or whole[0] > CLEAR_COST:
+        # Clear until a camera cut is better than half clear for the whole time.
+        for until in ends[1:]:
+            if cost(home_top, 1.0, until) <= CLEAR_COST:
+                return TitlePlacement(home_top, "top", until)
+            shot = best(until)
+            if (shot is not None and shot[0] <= CLEAR_COST + SMALLER_COST
+                    and cost(home_top, 1.0, until) - shot[0] >= MIN_GAIN):
+                return TitlePlacement(shot[1], "clear", until, shot[2])
+    if whole is None or cost(home_top, 1.0, ends[0]) - whole[0] < MIN_GAIN:
+        return None
+    return TitlePlacement(whole[1], "clear", ends[0], whole[2])
 
 
 def title_above_row(
@@ -183,12 +317,26 @@ def title_above_row(
     if not people or block_height <= 0 or top < 0:
         return None
     card = ((1.0 - min(1.0, block_width)) / 2, top, min(1.0, block_width), block_height)
-    hits = sum(any(_covered_share(card, head) > COVER_SHARE for head in heads) for _t, heads in people)
+    hits = sum(any(covers(card, head) for head in heads) for _t, heads in people)
     return None if hits >= COVERED_SAMPLES * len(people) else top
 
 
 def _probe_graph(video_filter: str, mode: str, tail: str, source: str = "[0:v]") -> str:
-    """The layout's own graph with ``tail`` on its output, reading ``source``."""
+    """The layout's own graph with ``tail`` on its output, reading ``source``.
+
+    Only ``PROBE_READ_FPS`` frames a second are composed, and not sharpened: composing at full size and rate is most
+    of what a look costs. Layouts move with the time (``t``), not the frame number; one that counts frames
+    (``zoompan``) is composed whole."""
+    if "zoompan" not in video_filter:
+        from .common import OUTPUT_FPS, UPSCALE_SHARPEN_FILTER
+
+        rate = f"fps={PROBE_READ_FPS:g}"
+        video_filter = video_filter.replace(UPSCALE_SHARPEN_FILTER, "null").replace(f"fps={OUTPUT_FPS}", rate)
+        return f"{source}{rate}[tprobe];" + _composed_graph(video_filter, mode, tail, "[tprobe]")
+    return _composed_graph(video_filter, mode, tail, source)
+
+
+def _composed_graph(video_filter: str, mode: str, tail: str, source: str) -> str:
     if mode != "complex":
         return f"{source}{video_filter},{tail}[title_probe]"
     graph = video_filter
@@ -213,6 +361,7 @@ def heads_in_composed_picture(
     clip_duration: Optional[float] = None,
     keep_ranges: Optional[List[Tuple[float, float]]] = None,
     output_offsets: Optional[List[float]] = None,
+    size: Tuple[int, int] = PROBE_SIZE,
     detect: Optional[Callable[[np.ndarray], Sequence[Sequence[float]]]] = None,
 ) -> List[HeadSample]:
     """The heads in the first ``end`` seconds of the picture ``video_filter`` composes, ``PROBE_FPS`` times a second.
@@ -230,7 +379,7 @@ def heads_in_composed_picture(
         if detector is None:
             return []
         detect = detector.detect
-    width, height = PROBE_SIZE
+    width, height = size
     seconds = max(0.5, float(end))
     frames = max(1, int(round(seconds * PROBE_FPS)))
     tail = f"fps={PROBE_FPS:g},scale={width}:{height}:flags=bilinear,format=bgr24"

@@ -635,7 +635,7 @@
     },
     "face": {
       "title": "Seguimiento de cara",
-      "body": "Los zooms, garabatos y tapas de boca siguen la cara de quien habla. Analiza el clip una vez para que caigan en su sitio.",
+      "body": "Los zooms, garabatos y tapas de boca siguen la cara de quien habla, y el título no la tapa. Analiza el clip una vez para que caigan en su sitio.",
       "action": "Analizar cara",
       "running": "Analizando… alrededor de un minuto",
       "ready": "El seguimiento de cara está listo.",

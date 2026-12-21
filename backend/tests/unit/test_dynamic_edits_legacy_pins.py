@@ -457,10 +457,12 @@ def optimized(source_video, tmp_path, monkeypatch, norm):
 
     def fast_copy(command, *args, **kwargs):
         calls.setdefault("stream_copy", []).append(_call([command], kwargs, norm))
-        Path(command[-1]).write_bytes(b"clip")
+        if command[-1] != "-":      # the look for faces under the title reads frames from stdout
+            Path(command[-1]).write_bytes(b"clip")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(video_utils, "get_config", lambda: SimpleNamespace(speaker_framing=True))
+    monkeypatch.setattr("src.media.ffmpeg.FFMPEG_ENCODE_THREADS", 4)     # else by the machine's CPU count
     monkeypatch.setattr(video_utils, "render_source_ranges_ffmpeg", record("render_source_ranges_ffmpeg", True))
     monkeypatch.setattr(video_utils, "ffprobe_video_size", lambda _path: (1920, 1080))
     monkeypatch.setattr(video_utils, "ffprobe_duration", lambda _path: 18.4)

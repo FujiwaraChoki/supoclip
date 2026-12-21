@@ -508,6 +508,7 @@ def studio_hook(document, plan: FxPlan):
     position plus the draft's hook transform, in the draft's font and accent, shown for ``hook_range``; None without a
     title or when the plan suppresses it."""
     from .edit_fx.caption_style import _hex6
+    from .edit_fx.contracts import FxHookAnchor
     from .edit_fx.hook_title import HOOK_DEFAULT_ACCENT, build_hook, hook_look
 
     window = hook_range(document, plan.edit_duration)
@@ -522,6 +523,7 @@ def studio_hook(document, plan: FxPlan):
         accent=_hex6(captions.accent, HOOK_DEFAULT_ACCENT), window=window, uppercase=bool(captions.uppercase),
         x=transform.x if transform else 0.0, y=transform.y if transform else 0.0,
         scale=transform.scale if transform else 1.0,
+        anchor=FxHookAnchor(**transform.anchor.model_dump()) if transform and transform.anchor else None,
     )
 
 

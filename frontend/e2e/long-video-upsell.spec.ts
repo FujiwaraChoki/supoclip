@@ -70,10 +70,10 @@ test("a long stream pasted on Pro: a part to clip, or Creator for all of it with
   expect(checkout).toMatchObject({ plan: "scale", interval: "month", return_to: "/?resume=generation" });
 
   const banner = page.getByTestId("resume-banner");
-  await expect(banner).toHaveAttribute("data-state", "waiting", { timeout: 15_000 });
+  await expect(banner).toHaveAttribute("data-state", "waiting");
   await expect(page.getByRole("textbox").first()).toHaveValue(LINK);
   upgraded = true;
-  await expect(banner).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+  await expect(banner).toHaveAttribute("data-state", "ready");
   await expect(banner).toContainText("You're on Creator");
   await expect(page.getByTestId("source-range-panel")).toHaveCount(0);
   await snap(page, "2-back-from-checkout");
@@ -139,7 +139,7 @@ test("a live channel pasted on Pro: Creator offered with its price, then unlocke
   expect(checkout).toMatchObject({ plan: "scale", interval: "month", return_to: "/?resume=generation" });
   await expect(page.getByRole("textbox").first()).toHaveValue(CHANNEL);
   upgraded = true;
-  await expect(page.getByTestId("resume-banner")).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+  await expect(page.getByTestId("resume-banner")).toHaveAttribute("data-state", "ready");
   await expect(page.getByTestId("resume-banner")).toContainText("Your stream link is back in the box");
   await expect(page.getByRole("combobox", { name: "Clip the last" })).toBeVisible();
   await snap(page, "6-live-unlocked");

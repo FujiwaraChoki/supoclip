@@ -10,6 +10,7 @@ import {
   frameRect,
   hookRange,
   hookTitleSuppressed,
+  type LayerTransform,
   outputSize,
   replaceCaptionGroup,
   replaceWords,
@@ -26,13 +27,14 @@ import { loadFxAtlas } from "@/lib/fx/assets-client";
 import { createBrowserHost, createFxCanvas, loadFxFont, type BrowserHost } from "@/lib/fx/browser-host";
 import { reactionRect } from "@/lib/fx/core/constants";
 import { captionHitBoxes, clockAt, type FxClock } from "@/lib/fx/core/frame";
-import { HOOK, hookBounds, hookLayout, hookOps, hookVariant } from "@/lib/fx/core/hook";
+import { HOOK, hookAnchor, hookBounds, hookLayout, hookOps, hookVariant } from "@/lib/fx/core/hook";
 import type { EmojiAtlas, FxCanvas, FxContext2D, FxImage } from "@/lib/fx/core/host";
 import { rasterize } from "@/lib/fx/core/raster";
+import { directedText } from "@/lib/fx/core/script";
 import { renderFrame } from "@/lib/fx/core/render";
 import { prepareScene, type PreparedScene } from "@/lib/fx/core/scene";
 import { isFxTemplate, isListedFxTemplate, type ReactionCue } from "@/lib/fx/core/types";
-import { joinWords, lineWidth, wordGaps } from "@/lib/fx/core/spacing";
+import { joinWords, lineWidth, wordGaps, wordLefts } from "@/lib/fx/core/spacing";
 import { toOutput } from "@/lib/fx/core/warp";
 import { studioScene } from "@/lib/fx/studio-scene";
 
@@ -174,6 +176,15 @@ export interface TextEditorLayout {
 export interface HookFx { session?: EditorFxSession; sourceWidth: number; sourceHeight: number; looks?: Record<string, CaptionLook> }
 const hookScene = (doc: EditDocument, looks: Record<string, CaptionLook> | undefined, width: number, height: number, fx?: HookFx) =>
   editorFxScene(doc, fx?.looks ?? looks, width, height, fx?.sourceWidth ?? width, fx?.sourceHeight ?? height, fx?.session);
+
+/** The title's transform as a drag starts from it: tied to the place, size and end the title has now, so that nothing but
+ *  the drag moves it. Classic titles have one fixed place; an offset made there drops the tie. */
+export function hookDragTransform(doc: EditDocument, width: number, height: number, fx?: HookFx): LayerTransform {
+  const { anchor, ...transform } = textTransform(doc, "hook");
+  if (!documentNeedsFx(doc)) return transform;
+  const now = anchor ?? hookAnchor(hookScene(doc, undefined, width, height, fx));
+  return now ? { ...transform, anchor: now } : transform;
+}
 
 export function formatHookEditorText(doc: EditDocument, width: number, height: number, text: string, fx?: HookFx) {
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -699,12 +710,10 @@ function drawCaptions(
       );
     }
     const pillColor = look.wordBoxColor ?? style.accent;
-    let x = -total / 2;
-    const placed = words.map((word, i) => {
-      const at = { word, text: label(word.text), textWidth: widths[i], x, isActive: word === active };
-      x += widths[i] + gaps[i];
-      return at;
-    });
+    const lefts = wordLefts(words.map((w) => w.text), widths, gaps, -total / 2);
+    const placed = words.map((word, i) => ({
+      word, text: directedText(label(word.text)), textWidth: widths[i], x: lefts[i], isActive: word === active,
+    }));
     // Outlines and boxes first, so a word that touches the one before never covers it.
     for (const { text, textWidth, x, isActive } of placed) {
       if (isActive && look.wordBox) {
@@ -828,8 +837,9 @@ function drawHookTitle(
         lineHeight + outline,
       );
     }
-    let x = -total / 2;
-    for (const word of words) {
+    const lefts = wordLefts(words, words.map((w) => ctx.measureText(w).width), words.map(() => space), -total / 2);
+    for (const [position, plain] of words.entries()) {
+      const x = lefts[position], word = directedText(plain);
       if (!boxed) {
         ctx.save();
         if (shadow) {
@@ -844,7 +854,6 @@ function drawHookTitle(
       // Numbers take the accent; the export also accents power words.
       ctx.fillStyle = /\d/.test(word) ? look.emphasisColor : style.color;
       ctx.fillText(word, x, y);
-      x += ctx.measureText(word).width + space;
     }
   });
   ctx.restore();
