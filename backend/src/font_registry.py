@@ -520,6 +520,46 @@ def get_font_advance_metrics(font_path: Path) -> FontAdvanceMetrics | None:
     return _cached_advance_metrics(str(font_path), stat.st_mtime_ns, stat.st_size)
 
 
+@lru_cache(maxsize=2048)
+def _match_system_font(codepoint: int) -> FontAdvanceMetrics | None:
+    try:
+        result = subprocess.run(
+            ["fc-match", "--format=%{file}", f":bold:charset={codepoint:x}"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode or not result.stdout:
+        return None
+    metrics = get_font_advance_metrics(Path(result.stdout))
+    # fc-match always names a font, also when none has the glyph.
+    return metrics if metrics and codepoint in metrics.advances else None
+
+
+# Fonts already found, by 128-letter Unicode block, so a script costs one lookup rather than one per letter.
+_system_fonts: dict[int, list[FontAdvanceMetrics]] = {}
+
+
+def get_system_glyph_metrics(codepoint: int) -> FontAdvanceMetrics | None:
+    """Advance widths of the system font libass falls back to for ``codepoint``.
+
+    libass asks fontconfig for a bold font with the glyph when the caption font
+    lacks it, so this asks the same question. None without fontconfig or when no
+    installed font has the glyph.
+    """
+    known = _system_fonts.setdefault(codepoint >> 7, [])
+    for font in known:
+        if codepoint in font.advances:
+            return font
+    font = _match_system_font(codepoint)
+    if font is not None:
+        known.append(font)
+    return font
+
+
 def sanitize_font_stem(file_name: str) -> str:
     raw_stem = Path(file_name).stem
     safe_stem = re.sub(r"[^A-Za-z0-9_-]", "-", raw_stem).strip("-")

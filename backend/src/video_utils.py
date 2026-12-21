@@ -7,7 +7,7 @@ from .clip_source_map import (
     save_clip_caption_settings,
     save_clip_vertical_layout,
 )
-from .media import framing_report
+from .media import clip_checks, framing_report
 from .media.common import (
     Any,
     Dict,
@@ -655,6 +655,8 @@ def create_optimized_clip(
                 if not framed_ok:
                     raise RuntimeError("ffmpeg reframe render failed")
                 shutil.move(str(final_clip_path), str(output_path))
+                clip_checks.check_clip(output_path, layout_report, ass_path=ass_path, fonts_dir=ass_fonts_dir(font_family),
+                                       painted_rows=plan_report.get("painted_rows"))
                 framing_report.log_render(layout_report)
                 logger.info(f"Successfully created clip with ffmpeg: {output_path}")
                 return True
@@ -745,6 +747,8 @@ def create_optimized_clip(
                     shutil.move(str(temp_thumb_path), str(clip_thumbnail_path(output_path)))
                 except OSError as exc:
                     logger.debug("Could not move fused thumbnail alongside %s: %s", output_path, exc)
+            clip_checks.check_clip(output_path, layout_report, ass_path=burn_ass_path, fonts_dir=fonts_dir,
+                                   painted_rows=plan_report.get("painted_rows"))
             framing_report.log_render(layout_report)
             logger.info(f"Successfully created clip with ffmpeg: {output_path}")
             return True
@@ -1005,6 +1009,7 @@ def _resolve_source_captions(
     if action == "suppress" and keep_ours:
         action = "avoid"
     if action == "mask":
+        plan_report["painted_rows"] = [band.band for band in found.paintable]
         # A streamer's or a reactor's camera sits in this same frame: the paint goes around it, never over the face.
         cameras = [tuple(box) for box in plan_report.get("camera_boxes") or ()] if kind is not None else []
         if inline_mask_out is not None:

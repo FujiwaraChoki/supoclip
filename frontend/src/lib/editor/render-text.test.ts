@@ -41,6 +41,30 @@ it("balances hook editor lines without changing stored casing or eating a typed 
   expect(prepareTextDraft(draft, .2, "hook", formatted).hookText).toBe(text.trim());
 });
 
+it("draws Chinese captions without gaps, every outline under every character", () => {
+  const calls: { kind: "outline" | "fill"; text: string; x: number }[] = [];
+  const ctx = {
+    canvas: { width: 1080, height: 1920 }, font: "54px sans-serif", filter: "none", globalAlpha: 1,
+    save: vi.fn(), restore: vi.fn(), scale: vi.fn(), translate: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(),
+    beginPath: vi.fn(), roundRect: vi.fn(), fill: vi.fn(), stroke: vi.fn(),
+    strokeText: (text: string, x: number) => calls.push({ kind: "outline", text, x }),
+    fillText: (text: string, x: number) => calls.push({ kind: "fill", text, x }),
+    measureText: (text: string) => ({ width: text.length * 20, fontBoundingBoxAscent: 48, fontBoundingBoxDescent: 16 }),
+  } as unknown as CanvasRenderingContext2D;
+  const doc: EditDocument = {
+    ...draft,
+    segments: [{ id: "s1", start: 0, end: 3 }],
+    captions: { ...draft.captions, wordsPerLine: 4, uppercase: false },
+    words: ["今", "天", "用", "iPad"].map((text, i) => ({ id: text, start: i * 0.2, end: i * 0.2 + 0.2, text, highlight: false })),
+  };
+  drawEditorTextLayer(ctx, doc, 1080, 1920, 0.3, undefined, "captions");
+  const fills = calls.filter((call) => call.kind === "fill");
+  expect(fills.map((call) => call.text)).toEqual(["今", "天", "用", "iPad"]);
+  expect(fills.slice(1).map((call, i) => call.x - fills[i].x)).toEqual([20, 20, 40]);
+  expect(calls.map((call) => call.kind).lastIndexOf("outline")).toBeLessThan(calls.findIndex((call) => call.kind === "fill"));
+  expect(textEditorLayout(ctx, doc, 1080, 1920, 0.3, "captions").lines).toEqual(["今天用 iPad"]);
+});
+
 it("renders and exports the same first-matching group as captionAt() when caption groups overlap", () => {
   const overlappingDoc: EditDocument = {
     ...draft,
