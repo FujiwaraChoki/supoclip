@@ -24,37 +24,6 @@ export function Panel({ className, ...props }: ComponentProps<"section">) {
   );
 }
 
-export function PanelHeader({
-  title,
-  meta,
-  children,
-  className,
-}: {
-  title: ReactNode;
-  meta?: ReactNode;
-  children?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        "flex min-h-11 flex-wrap items-center justify-between gap-3 px-4 py-2",
-        className,
-      )}
-    >
-      <div className="flex min-w-0 items-baseline gap-2">
-        <h2 className="shrink-0 text-sm font-semibold">{title}</h2>
-        {meta && (
-          <span className="truncate text-xs text-muted-foreground tabular-nums">
-            {meta}
-          </span>
-        )}
-      </div>
-      {children && <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">{children}</div>}
-    </div>
-  );
-}
-
 export function Section({
   title,
   description,

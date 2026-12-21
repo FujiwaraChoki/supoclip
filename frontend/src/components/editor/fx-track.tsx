@@ -43,8 +43,6 @@ const SFX_TRIM_DB: Partial<Record<SoundId, number>> = { ticker: -6, riser: -4, w
 const ROW = 9, GAP = 1;
 export const FX_LANE_HEIGHT = 40;
 
-/** The stored cue a mapped piece came from: `@k` (repeat) suffixes stripped. */
-export const cueStoredId = storedCueId;
 /** A span the server split at a junction is stored as `id`, `id~1`, ...: they are one cue to the user. */
 const cueGroup = (id: string) => id.split("~")[0];
 

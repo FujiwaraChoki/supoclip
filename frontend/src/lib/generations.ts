@@ -106,13 +106,6 @@ export function timeAgoLabel(value: string, locale = "en") {
   return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
 }
 
-/** Tailwind classes for a 0–100 virality score. */
-export function scoreTone(score: number) {
-  if (score >= 80) return "text-brand";
-  if (score >= 60) return "text-amber-600";
-  return "text-muted-foreground";
-}
-
 export function greeting(name?: string | null) {
   const hour = new Date().getHours();
   const part = hour < 5 ? "Up late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
