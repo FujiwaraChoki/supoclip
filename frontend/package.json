@@ -36,6 +36,7 @@
     "better-auth": "1.7.17",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "distortion-waves": "0.1.0",
     "lucide-react": "^0.532.0",
     "mediabunny": "^1.35.1",
     "motion": "^14.0.0",
@@ -108,6 +109,9 @@
       "js-yaml@>=4 <4.3.2": "4.3.2",
       "minimatch@>=7 <11.0.1": "11.0.1",
       "ws@>=8 <8.21.0": "8.21.0"
+    },
+    "patchedDependencies": {
+      "distortion-waves@0.1.0": "patches/distortion-waves@0.1.0.patch"
     }
   }
 }
