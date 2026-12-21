@@ -11,7 +11,7 @@ import { BASE_LOOKS, baseCaptionOps, cssColor } from "./base.ts";
 import { registerAccent, registerCaptionStyle, type DrawerContext } from "../registry.ts";
 import type { AccentCue, FxWord } from "../types.ts";
 import { captionSafe } from "../constants.ts";
-import { wordGaps } from "../spacing.ts";
+import { wordGaps, wordLefts } from "../spacing.ts";
 import { clamp01, easeOutCubic, progress } from "../easing.ts";
 import { pictureMatrix, textOp, transformRect } from "../layout.ts";
 import type { PreparedScene } from "../scene.ts";
@@ -156,15 +156,13 @@ export function kineticLayout(p: PreparedScene, cue: AccentCue): KineticLayout {
     const height = CAP_BOX * px * maxMul;
     if (screen < 0 || y + height > bottom) { screen++; y = top; screens.push(group[0].start); }
     const width = units * px;
-    let x = (W - width) / 2;
+    const sizes = group.map((w) => px * (w.emphasis ? KINETIC_EMPHASIS : 1));
+    const widths = group.map((w, i) => (p.measure(w.text, family, ref) / ref) * sizes[i]);
+    const lefts = wordLefts(group.map((w) => w.text), widths, gaps.map((g) => g * px), (W - width) / 2);
     const baseline = y + BASELINE * px * maxMul;
-    const laid = group.map((w, i): KineticWord => {
-      const size = px * (w.emphasis ? KINETIC_EMPHASIS : 1);
-      const ww = (p.measure(w.text, family, ref) / ref) * size;
-      const word = { text: w.text, x, y: baseline - CENTER_ABOVE_BASELINE * size, px: size, w: ww, emphasis: w.emphasis };
-      x += ww + gaps[i] * px;
-      return word;
-    });
+    const laid = group.map((w, i): KineticWord => ({
+      text: w.text, x: lefts[i], y: baseline - CENTER_ABOVE_BASELINE * sizes[i], px: sizes[i], w: widths[i], emphasis: w.emphasis,
+    }));
     rows.push({ words: laid, start: group[0].start, top: y, height, width, x: (W - width) / 2, screen, filled: px >= fillPx - 1e-9, color: index % 2 === 0 ? "white" : "accent" });
     y += height + gap;
   });

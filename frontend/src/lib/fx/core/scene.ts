@@ -7,11 +7,12 @@ import { clamp } from "./easing.ts";
 import { captionRowY, isFxTemplate, rowCuts, type AccentCue, type FxCaptionStyle, type FxCaptionTemplate, type FxCue, type FxKind, type FxScene, type FxWord, type MatteWindow } from "./types.ts";
 import { warpFromJson, type Warp } from "./warp.ts";
 import type { FxHost } from "./host.ts";
+import { spacingWidth } from "./script.ts";
 import { BASE_LOOKS, DEFAULT_BASE_LOOK, outlineGap } from "./captions/base.ts";
 import { groupedWords, LOOK_LEAD, phraseGroups } from "./captions/groups.ts";
 import { LOOK_GEOMETRY, LOOK_MOTION, keywordBoxed, stripEdgePunct, type ActiveLook } from "./captions/looks.ts";
 import { cueTokens, normWord } from "./captions/anchor.ts";
-import { lineWidth, wordGaps } from "./spacing.ts";
+import { lineWidth, wordGaps, wordLefts } from "./spacing.ts";
 
 /** A face box in OUTPUT px (before this frame's picture transform). landmarks = [rex,rey, lex,ley, nx,ny, rmx,rmy,
  *  lmx,lmy] in output px (YuNet order), or null when the track has none at t. */
@@ -167,7 +168,7 @@ export function layoutCaptions(scene: FxScene, family: string, measure: Measure)
       // A word gap is the font's space plus the outlines on both sides of it (thick outlines would close it up).
       const space = measure(" ", family, size) + outlineGap(style, look, size);
       const texts = group.map((w) => label(w.text));
-      const widths = texts.map((text) => measure(text, family, size) + tracking * size * Math.max(0, Array.from(text).length - 1));
+      const widths = texts.map((text) => measure(text, family, size) + spacingWidth(text, tracking * size));
       const gaps = wordGaps(texts, space, tracking * size);
       const lines: number[][] = [];
       let line: number[] = [], length = 0;
@@ -198,11 +199,10 @@ export function layoutCaptions(scene: FxScene, family: string, measure: Measure)
     lines.forEach((idx, li) => {
       const total = lineWidth(idx, widths, gaps);
       const yc = centerY + (li - (lines.length - 1) / 2) * lineH;
-      let x = centerX - total / 2;
-      for (const i of idx) {
-        laid.push({ ...group[i], text: label(group[i].text), x, y: yc - px / 2, w: widths[i], h: px, line: li });
-        x += widths[i] + gaps[i];
-      }
+      const lefts = wordLefts(idx.map((i) => group[i].text), idx.map((i) => widths[i]), idx.map((i) => gaps[i]), centerX - total / 2);
+      idx.forEach((i, k) => {
+        laid.push({ ...group[i], text: label(group[i].text), x: lefts[k], y: yc - px / 2, w: widths[i], h: px, line: li });
+      });
     });
     return { key, words: laid, start: group[0].start, end: Math.max(group[0].start, group[group.length - 1].end), px, centerX, centerY, scale,
       ...(row !== null ? { row } : {}) };
@@ -291,13 +291,12 @@ export function layoutLookCaptions(scene: FxScene, look: ActiveLook, family: str
     lines.forEach((idx, li) => {
       const total = lineWidth(idx, widths, gaps);
       const yc = centerY + (li - (lines.length - 1) / 2) * lineH;
-      let x = centerX - total / 2;
-      for (const i of idx) {
+      const lefts = wordLefts(idx.map((i) => texts[i]), idx.map((i) => widths[i]), idx.map((i) => gaps[i]), centerX - total / 2);
+      idx.forEach((i, k) => {
         const w = members[i];
         const shown = motion.reveal === "word" ? Math.max(start, w.start + lead) : start;
-        out.push({ ...w, text: texts[i], x, y: yc - px / 2, w: widths[i], h: px, line: li, shown, kw: kws[i] });
-        x += widths[i] + gaps[i];
-      }
+        out.push({ ...w, text: texts[i], x: lefts[k], y: yc - px / 2, w: widths[i], h: px, line: li, shown, kw: kws[i] });
+      });
     });
     // A group still on screen at a cut leaves exactly at the cut.
     const end = group.until !== undefined ? group.until : group.end + lead;

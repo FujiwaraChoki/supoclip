@@ -30,10 +30,11 @@ import { captionHitBoxes, clockAt, type FxClock } from "@/lib/fx/core/frame";
 import { HOOK, hookAnchor, hookBounds, hookLayout, hookOps, hookVariant } from "@/lib/fx/core/hook";
 import type { EmojiAtlas, FxCanvas, FxContext2D, FxImage } from "@/lib/fx/core/host";
 import { rasterize } from "@/lib/fx/core/raster";
+import { directedText } from "@/lib/fx/core/script";
 import { renderFrame } from "@/lib/fx/core/render";
 import { prepareScene, type PreparedScene } from "@/lib/fx/core/scene";
 import { isFxTemplate, isListedFxTemplate, type ReactionCue } from "@/lib/fx/core/types";
-import { joinWords, lineWidth, wordGaps } from "@/lib/fx/core/spacing";
+import { joinWords, lineWidth, wordGaps, wordLefts } from "@/lib/fx/core/spacing";
 import { toOutput } from "@/lib/fx/core/warp";
 import { studioScene } from "@/lib/fx/studio-scene";
 
@@ -709,12 +710,10 @@ function drawCaptions(
       );
     }
     const pillColor = look.wordBoxColor ?? style.accent;
-    let x = -total / 2;
-    const placed = words.map((word, i) => {
-      const at = { word, text: label(word.text), textWidth: widths[i], x, isActive: word === active };
-      x += widths[i] + gaps[i];
-      return at;
-    });
+    const lefts = wordLefts(words.map((w) => w.text), widths, gaps, -total / 2);
+    const placed = words.map((word, i) => ({
+      word, text: directedText(label(word.text)), textWidth: widths[i], x: lefts[i], isActive: word === active,
+    }));
     // Outlines and boxes first, so a word that touches the one before never covers it.
     for (const { text, textWidth, x, isActive } of placed) {
       if (isActive && look.wordBox) {
@@ -838,8 +837,9 @@ function drawHookTitle(
         lineHeight + outline,
       );
     }
-    let x = -total / 2;
-    for (const word of words) {
+    const lefts = wordLefts(words, words.map((w) => ctx.measureText(w).width), words.map(() => space), -total / 2);
+    for (const [position, plain] of words.entries()) {
+      const x = lefts[position], word = directedText(plain);
       if (!boxed) {
         ctx.save();
         if (shadow) {
@@ -854,7 +854,6 @@ function drawHookTitle(
       // Numbers take the accent; the export also accents power words.
       ctx.fillStyle = /\d/.test(word) ? look.emphasisColor : style.color;
       ctx.fillText(word, x, y);
-      x += ctx.measureText(word).width + space;
     }
   });
   ctx.restore();

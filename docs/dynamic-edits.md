@@ -187,7 +187,9 @@ draft's intensity. The studio's caption timeline still lists fixed word groups; 
 groups (a per-caption move made from the timeline applies when its first word starts a phrase group).
 
 Sizes are in units of `min(W, H) / 1080`, so styles survive the 720p cap. Non-Latin text falls back to the system
-Noto fonts on both renderers.
+Noto fonts on both renderers. The server canvas never searches for a font itself: a script missing from
+`FONT_FALLBACK` (`layout.ts`) is drawn as empty boxes. Scripts with joined letters (Arabic, Hindi, Tamil, ...) get no
+letter spacing and are never drawn letter by letter, and right-to-left lines start on the right (`script.ts`).
 
 ## Hook title
 
