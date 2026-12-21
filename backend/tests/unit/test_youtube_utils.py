@@ -212,22 +212,6 @@ def test_config_invalid_apify_quality_defaults_to_1080(monkeypatch):
     assert config.apify_youtube_default_quality == "1080"
 
 
-def test_config_invalid_youtube_download_provider_defaults_to_ytdlp(monkeypatch):
-    monkeypatch.setenv("YOUTUBE_DOWNLOAD_PROVIDER", "bad-value")
-
-    config = Config()
-
-    assert config.youtube_download_provider == YOUTUBE_DOWNLOAD_PROVIDER_YTDLP
-
-
-def test_config_youtube_download_provider_allows_apify(monkeypatch):
-    monkeypatch.setenv("YOUTUBE_DOWNLOAD_PROVIDER", "apify")
-
-    config = Config()
-
-    assert config.youtube_download_provider == YOUTUBE_DOWNLOAD_PROVIDER_APIFY
-
-
 def test_config_invalid_youtube_metadata_provider_defaults_to_ytdlp(monkeypatch):
     monkeypatch.setenv("YOUTUBE_METADATA_PROVIDER", "bad-value")
 
@@ -577,12 +561,11 @@ def test_download_youtube_video_with_apify_caps_quality_for_long_videos(
 
 @pytest.mark.parametrize(
     ("configured", "expected"),
-    [("apify", "apify"), (" APIFY ", "apify"), ("rapidapi", "rapidapi"),
-     (" RAPIDAPI ", "rapidapi"), ("yt-dlp", "yt_dlp"),
-     ("yt_dlp", "yt_dlp"), ("unsupported", "yt_dlp"), (None, "yt_dlp")],
+    [(" APIFY ", "apify"), (" RAPIDAPI ", "rapidapi"), ("yt-dlp", "yt_dlp"), ("unsupported", "yt_dlp")],
 )
-def test_download_provider_normalization(configured, expected):
-    assert Config._normalize_youtube_download_provider(configured) == expected
+def test_download_provider_normalization(monkeypatch, configured, expected):
+    monkeypatch.setenv("YOUTUBE_DOWNLOAD_PROVIDER", configured)
+    assert Config().youtube_download_provider == expected
 
 
 @pytest.mark.parametrize("permanent", [False, True])

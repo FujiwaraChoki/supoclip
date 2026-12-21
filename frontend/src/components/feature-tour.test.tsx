@@ -23,6 +23,7 @@ function Page({ busy = false, picker = true, closed = [], onWorkflow, onEnd }: {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const storage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -47,10 +48,14 @@ beforeEach(() => {
   }));
 });
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.mocked(celebrate).mockClear(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.mocked(celebrate).mockClear(); });
 
 const firstTitle = "Introducing workflows";
-const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+async function advanceInvitationDelay() {
+  // Let React process the account response before advancing the opening timer.
+  await act(async () => {});
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+}
 
 describe("FeatureTourHost", () => {
   it("welcomes a new account, then walks to each page and back to the create screen", async () => {
@@ -77,7 +82,9 @@ describe("FeatureTourHost", () => {
       </div>
     );
     const view = render(ui("/"));
-    await screen.findByText("Welcome to SupoClip", undefined, { timeout: 2500 });
+    await advanceInvitationDelay();
+    expect(screen.getByText("Welcome to SupoClip")).toBeInTheDocument();
+    vi.useRealTimers();
     expect(screen.getByText("Welcome")).toBeTruthy();
     expect(document.querySelector("video")).toBeTruthy();
     expect(posted).toEqual(["welcome"]);
@@ -97,16 +104,17 @@ describe("FeatureTourHost", () => {
     await screen.findByText("You’re ready", undefined, { timeout: 2500 });
     fireEvent.click(screen.getByText("Done"));
     await waitFor(() => expect(endings).toEqual(["welcome:completed:7"]));
-  }, 20000);
+  });
 
   it("ends the tour when the user goes to another page themselves", async () => {
     account = { createdAt: "2030-01-01T00:00:00Z", seen: [] };
     const view = render(<><div data-tour="composer"><div data-tour="composer-source">source</div></div><FeatureTourHost enabled canStart pathname="/" navigate={() => {}} /></>);
-    await screen.findByText("Welcome to SupoClip", undefined, { timeout: 2500 });
+    await advanceInvitationDelay();
+    expect(screen.getByText("Welcome to SupoClip")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Show me 👀"));
-    await screen.findByText("Start with a video");
+    screen.getByText("Start with a video");
     view.rerender(<><div data-tour="composer"><div data-tour="composer-source">source</div></div><FeatureTourHost enabled canStart pathname="/list" navigate={() => {}} /></>);
-    await waitFor(() => expect(endings).toEqual(["welcome:dismissed:1"]));
+    expect(endings).toEqual(["welcome:dismissed:1"]);
     expect(screen.queryByText("Start with a video")).toBeNull();
   });
 
@@ -114,7 +122,7 @@ describe("FeatureTourHost", () => {
     const onWorkflow = vi.fn();
     const onEnd = vi.fn();
     render(<Page onWorkflow={onWorkflow} onEnd={onEnd} />);
-    await screen.findByText(firstTitle, undefined, { timeout: 2500 });
+    await advanceInvitationDelay();
     // The announcement asks first, as a dialog; nothing on the page changes until they say yes.
     expect(screen.getByRole("dialog", { name: firstTitle })).toBeInTheDocument();
     expect(onWorkflow).not.toHaveBeenCalled();
@@ -146,7 +154,8 @@ describe("FeatureTourHost", () => {
   it("can be skipped from any step", async () => {
     const onEnd = vi.fn();
     render(<Page onEnd={onEnd} />);
-    await screen.findByText(firstTitle, undefined, { timeout: 2500 });
+    await advanceInvitationDelay();
+    expect(screen.getByText(firstTitle)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show me 👀" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
@@ -159,7 +168,8 @@ describe("FeatureTourHost", () => {
   it("can be declined or left at any step", async () => {
     const onEnd = vi.fn();
     render(<Page onEnd={onEnd} />);
-    await screen.findByText(firstTitle, undefined, { timeout: 2500 });
+    await advanceInvitationDelay();
+    expect(screen.getByText(firstTitle)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.queryByText(firstTitle)).not.toBeInTheDocument();
     expect(onEnd).toHaveBeenCalledOnce();
@@ -170,31 +180,34 @@ describe("FeatureTourHost", () => {
   it("leaves new accounts alone", async () => {
     account.createdAt = "2031-01-01T00:00:00Z";
     render(<Page />);
-    await wait();
+    await advanceInvitationDelay();
     expect(screen.queryByText(firstTitle)).not.toBeInTheDocument();
     expect(posted).toEqual([]);
   });
 
   it("shows at most one tour a day", async () => {
     const { unmount } = render(<Page />);
-    await screen.findByText(firstTitle, undefined, { timeout: 2500 });
+    await advanceInvitationDelay();
+    expect(screen.getByText(firstTitle)).toBeInTheDocument();
     unmount();
     render(<Page />);
-    await wait();
+    await advanceInvitationDelay();
     expect(screen.queryByText(firstTitle)).not.toBeInTheDocument();
     expect(posted).toEqual(["workflows"]);
   });
 
   it("only talks about workflows this account can use", async () => {
     render(<Page closed={["series", "recap"]} />);
-    await screen.findByText(firstTitle, undefined, { timeout: 2500 });
+    await advanceInvitationDelay();
+    expect(screen.getByText(firstTitle)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show me 👀" }));
     expect(screen.getByText("1 of 5")).toBeInTheDocument();
   });
 
   it("falls back to the settings tip for accounts without workflows", async () => {
     render(<Page picker={false} />);
-    await screen.findByText("Everything else lives here", undefined, { timeout: 2500 });
+    await advanceInvitationDelay();
+    expect(screen.getByText("Everything else lives here")).toBeInTheDocument();
     expect(screen.queryByText(firstTitle)).not.toBeInTheDocument();
     expect(posted).toEqual(["composer-settings"]);
   });
@@ -202,12 +215,13 @@ describe("FeatureTourHost", () => {
   it("waits while the user is busy, and leaves without undoing their choice when they start", async () => {
     const onEnd = vi.fn();
     const { rerender } = render(<Page busy onEnd={onEnd} />);
-    await wait();
+    await advanceInvitationDelay();
     expect(posted).toEqual([]);
     rerender(<Page onEnd={onEnd} />);
-    await screen.findByText(firstTitle, undefined, { timeout: 2500 });
+    await advanceInvitationDelay();
+    expect(screen.getByText(firstTitle)).toBeInTheDocument();
     rerender(<Page busy onEnd={onEnd} />);
-    await waitFor(() => expect(screen.queryByText(firstTitle)).not.toBeInTheDocument());
+    expect(screen.queryByText(firstTitle)).not.toBeInTheDocument();
     expect(onEnd).not.toHaveBeenCalled();
     expect(endings).toEqual(["workflows:dismissed:0"]);
   });

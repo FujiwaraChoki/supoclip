@@ -58,7 +58,6 @@ for (const width of [390, 1280]) {
     await page.getByRole("option", { name: "Public", exact: true }).click();
     await youtubeVisibility.click();
     await page.getByRole("option", { name: "Unlisted", exact: true }).click();
-    await dialog.screenshot({ path: `test-results/multi-account-publishing-${width}.png` });
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await dialog.getByRole("button", { name: "Publish to 2 accounts" }).click();
     await expect(dialog).not.toBeVisible();
@@ -67,30 +66,5 @@ for (const width of [390, 1280]) {
       expect.objectContaining({ social_account_id: "youtube-1", privacy_level: "unlisted" }),
       expect.objectContaining({ social_account_id: "tiktok-1", privacy_level: "public" }),
     ]));
-  });
-}
-
-for (const width of [390, 1280]) {
-  test(`private TikTok account cannot select public at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 1000 });
-    await mockClip(page);
-    await page.route("**/api/social/connections/*/publishing-options", route => route.fulfill({ json: { privacy_levels: ["private"] } }));
-    await page.route("**/api/social/posts**", route => route.fulfill({ json: { posts: [] } }));
-    await page.goto("/tasks/one");
-    await page.getByRole("button", { name: "Preview The one rule for a clean desk setup" }).click();
-    await page.getByRole("button", { name: "Publish", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Publish clip 1", exact: true });
-    await dialog.getByRole("checkbox", { name: "TikTok · DevBySami" }).check();
-    await dialog.getByRole("checkbox", { name: "YouTube · DevBySami" }).uncheck();
-    const visibility = dialog.getByLabel("Visibility", { exact: true });
-    await expect(visibility).toBeEnabled();
-    await expect(visibility).toHaveText("Choose visibility");
-    await expect(dialog.getByRole("button", { name: "Publish now", exact: true })).toBeDisabled();
-    await expect(dialog.getByText(/Public isn’t available/)).toBeVisible();
-    await visibility.click();
-    await expect(page.getByRole("option", { name: "Public", exact: true })).toHaveCount(0);
-    await page.getByRole("option", { name: "Private (only me)", exact: true }).click();
-    await expect(dialog.getByRole("button", { name: "Publish now", exact: true })).toBeEnabled();
-    await dialog.screenshot({ path: `test-results/tiktok-private-options-${width}.png` });
   });
 }

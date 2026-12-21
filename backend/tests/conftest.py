@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
+from starlette.datastructures import State
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -78,15 +78,24 @@ def test_database_url():
 
 
 @pytest.fixture(scope="session")
-async def initialized_database(test_database_url):
+async def database_engine(test_database_url):
     if not test_database_url:
         pytest.skip("DATABASE_URL or TEST_DATABASE_URL must be set for backend tests")
 
-    engine = create_async_engine(test_database_url, poolclass=NullPool)
+    # Reuse connections across commits within a test. Concurrent worker tests
+    # need more checkouts than the default pool allows.
+    engine = create_async_engine(test_database_url, max_overflow=30)
     configure_database(engine=engine)
     await init_db()
     yield engine
     await reset_database_state()
+
+
+@pytest.fixture()
+async def initialized_database(database_engine):
+    yield database_engine
+    # Drop pooled connections between tests, including engine-only tests.
+    await database_engine.dispose()
 
 
 @pytest.fixture()
@@ -104,8 +113,14 @@ async def db_session(initialized_database):
             await session.close()
 
 
+@pytest.fixture(scope="session")
+def api_app():
+    # ASGITransport uses the registered routes without running the app lifespan.
+    return create_app(queue_adapter=FakeQueueAdapter)
+
+
 @pytest.fixture()
-async def app(db_session):
+async def app(db_session, api_app):
     config = Config()
     config.self_host = True
     config.monetization_enabled = False
@@ -114,11 +129,14 @@ async def app(db_session):
     config.redis_host = os.getenv("REDIS_HOST", "127.0.0.1")
     config.redis_port = int(os.getenv("REDIS_PORT", "6379"))
 
-    test_app = create_app(config=config, queue_adapter=FakeQueueAdapter)
+    set_config_override(config)
+    api_app.state = State({"config": config, "queue_adapter": FakeQueueAdapter})
     feature_flags_module.clear_cache()
     try:
-        yield test_app
+        yield api_app
     finally:
+        api_app.dependency_overrides.clear()
+        FakeQueueAdapter.enqueued_jobs.clear()
         set_config_override(None)
         feature_flags_module.clear_cache()
 

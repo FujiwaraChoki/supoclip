@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
 import { WaveRenderer } from "distortion-waves";
@@ -80,6 +80,7 @@ describe("a lost WebGL context", () => {
   it("still shows the upgrade thank-you, without retrying the renderer", async () => {
     const errors: unknown[] = [];
     const onError = (e: ErrorEvent) => errors.push(e.error);
+    vi.useFakeTimers();
     window.addEventListener("error", onError);
     try {
       render(
@@ -87,15 +88,15 @@ describe("a lost WebGL context", () => {
           <div>plan card</div>
         </UpgradeThankYou>,
       );
-      // The thank-you reveals after the card's 700 ms hold.
-      await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument(), { timeout: 3000 });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 900));
-      });
+      await act(async () => { await vi.dynamicImportSettled(); });
+      // Advance past the reveal and any delayed retry after context loss.
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(900); });
       expect(screen.getByRole("status")).toHaveTextContent("Pro");
       expect(errors).toEqual([]);
       expect(getContext.mock.calls.filter(([type]) => type === "webgl2")).toHaveLength(1);
     } finally {
+      vi.useRealTimers();
       window.removeEventListener("error", onError);
     }
   });

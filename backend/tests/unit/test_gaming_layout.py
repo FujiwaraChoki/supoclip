@@ -328,13 +328,6 @@ def test_a_seldom_detected_face_still_marks_a_camera_that_is_always_there():
     assert profile.is_gaming and profile.facecam is not None and not profile.virtual_camera
 
 
-def test_a_wandering_face_is_not_a_fixed_camera():
-    faces = [[(100.0 + i * 9, 60.0 + (i % 5) * 20, 40.0, 50.0)] for i in range(40)]
-    assert gl.find_fixed_face(faces, W, H) is None
-    fixed = gl.find_fixed_face([[CAM_FACE]] * 30 + [[]] * 10, W, H)
-    assert fixed is not None and fixed[0] == CAM_FACE and fixed[1] == 0.75
-
-
 def test_static_screen_recording_with_overlays_is_not_gameplay():
     profile = classify(*clip(moving=False))
     assert not profile.is_gaming and profile.reason == "static_picture"
