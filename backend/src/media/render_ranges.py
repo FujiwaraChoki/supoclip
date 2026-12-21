@@ -25,11 +25,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from ..clip_source_map import normalize_source_ranges, source_range_bounds
 from ..segment_edges import local_window, local_window_cuts, reviewed_edges
 from ..workflows.durations import WORKFLOW_RENDER_HARD_MAX_SECONDS
-from ..workflows.language import is_no_space
+from ..workflows.language import ends_question, is_no_space
+from ..edit_preferences import normalize_profile
 from .common import logger
 from .fallback_window import fallback_window
 from .sentence_bounds import sentence_bounds
-from .ffmpeg import crossfade_fade_for_ranges
+from .ffmpeg import crossfade_fade_for_ranges, output_offsets_for_ranges
 from .timeline import (
     apply_segment_hook_teaser,
     build_clip_keep_ranges,
@@ -40,6 +41,7 @@ from .timeline import (
     keep_ranges_transcript_text,
     parse_timestamp_to_seconds,
     snap_clip_start_to_sentence,
+    seconds_to_mmss,
 )
 from .transcription import load_cached_transcript_data
 
@@ -57,6 +59,47 @@ class RenderRanges:
     group_output_starts: List[Optional[float]] = field(default_factory=list)
     # Source bounds handed to the renderer; raw AI bounds get the snapped start.
     bounds: Range = (0.0, 0.0)
+
+    def output_time(self, source_time: float) -> float | None:
+        """Project an emphasis beat through all skips, cleanup and overlaps."""
+        offsets = self.output_offsets or output_offsets_for_ranges(self.keep_ranges)
+        for (start, end), offset in zip(self.keep_ranges, offsets):
+            if start <= source_time < end:
+                return offset + source_time - start
+        return None
+
+
+def personalize_segment(segment: dict, settings: dict | None, cap: float) -> tuple[dict, dict | None]:
+    """Apply preferences on a render copy, after shared analysis and checkpoints."""
+    if (not settings or not settings.get("edit_profile")
+            or segment.get("planned") or segment.get("workflow_meta") or segment.get("keep_ranges")):
+        return segment, settings
+    if segment.get("hook_type") == "action":
+        kind = "action"
+    elif segment.get("experience_setup"):
+        kind = "irl"
+    else:
+        kind = "dialogue"
+    weights = normalize_profile(settings["edit_profile"]).get(kind)
+    if not weights:
+        return segment, settings
+    cut = dict(segment)
+    question = weights.get("question", 0)
+    alternate = cut.get("alternate_hook_title")
+    if (alternate and abs(question) >= .15
+            and ends_question(alternate) == (question > 0)):
+        cut["hook_title"] = alternate
+    if kind == "action" and question <= -.2 and ends_question(cut.get("hook_title")):
+        cut["hook_title"] = None
+    ranges = cut.get("source_ranges")
+    start = cut.get("opening_context_start")
+    if ranges and start is not None and weights.get("context", 0) >= .15:
+        extra = ranges[0][0] - start
+        if 0 < extra <= 1.5 and extra + sum(b-a for a, b in ranges) <= cap:
+            cut["source_ranges"] = [[start, ranges[0][1]], *ranges[1:]]
+            cut["start_time"] = seconds_to_mmss(start)
+            cut["text"] = cut.get("opening_context_text", cut.get("text"))
+    return cut, {**settings, "pace_bias": weights.get("pace", 0)}
 
 
 def segment_bounds(segment: Dict[str, Any]) -> Range:
@@ -87,6 +130,8 @@ def resolve_render_ranges(
     max_clip_seconds: float,
 ) -> RenderRanges:
     """Keep ranges, spoken text and output offsets for one segment."""
+    if segment.get("editorial_cut") and cleanup_settings:
+        cleanup_settings = {**cleanup_settings, "adaptive_pacing": True}
     if segment.get("planned"):
         return _resolve_planned(video_path, segment, cleanup_settings, max_clip_seconds)
     return _resolve_legacy(video_path, segment, cleanup_settings, max_clip_seconds)
@@ -101,6 +146,25 @@ def _resolve_legacy(
     provided_keep_ranges = normalize_source_ranges(segment.get("keep_ranges"))
     source_ranges = normalize_source_ranges(segment.get("source_ranges"))
     start_seconds, end_seconds = segment_bounds(segment)
+    if segment.get("hook_type") == "action" and not provided_keep_ranges and len(source_ranges) <= 1:
+        # Keep the entire play, including silence before and after short calls.
+        # A creator's explicit filter still applies to reliable commentary.
+        stop = min(end_seconds, start_seconds + max_clip_seconds)
+        keep = [(start_seconds, stop)]
+        text = ""
+        if not segment.get("unreliable_action_speech"):
+            filtered = (cleanup_settings or {}).get("filtered_words")
+            if filtered:
+                keep = build_clip_keep_ranges(
+                    video_path, start_seconds, stop, {"filtered_words": filtered},
+                    preserve_action=True,
+                )
+            text = keep_ranges_transcript_text(video_path, keep)
+            if not text and keep == [(start_seconds, end_seconds)]:
+                text = segment.get("text") or ""
+        return RenderRanges(
+            keep_ranges=keep, text=text, output_offsets=None, bounds=(start_seconds, end_seconds),
+        )
     # Nothing was selected (a video without speech). The segment spans the stretch that was fetched; the clip
     # is the first chapter in it, or its first seconds. A fallback stored before that carries no target
     # length and keeps its range.
@@ -155,7 +219,8 @@ def _resolve_legacy(
         # Planned ranges never come here, so workflow budgets (SpeechClock) are unaffected.
         if _kept_seconds(keep_ranges) < min(MIN_CLEANED_CLIP_SECONDS, end_seconds - start_seconds):
             keep_ranges = [(start_seconds, end_seconds)]
-    if not on_sentences:
+    reviewed = bool(source_ranges and segment.get("editorial_cut"))
+    if not reviewed and not on_sentences:
         # Sentence bounds already end on a finished sentence; extending again would run into the next one.
         keep_ranges = extend_keep_ranges_to_sentence_boundary(video_path, keep_ranges)
     if window is not None:
@@ -166,19 +231,30 @@ def _resolve_legacy(
         )
     clip_text = segment.get("text", "")
     if not provided_keep_ranges and not source_ranges:
-        keep_ranges = apply_segment_hook_teaser(video_path, keep_ranges, segment)
+        with_teaser = apply_segment_hook_teaser(video_path, keep_ranges, segment)
+        if _kept_seconds(with_teaser) <= max_clip_seconds:
+            keep_ranges = with_teaser
     # Rewind and sentence extension happen before this, so the stored
     # ranges — and the render, which must not extend them again — stay
     # inside the selected duration cap.
     keep_ranges = clamp_keep_ranges_to_max_duration(video_path, keep_ranges, max_clip_seconds)
-    if fallback or (not provided_keep_ranges and not source_ranges):
+    if reviewed or fallback or (not provided_keep_ranges and not source_ranges):
         # Snapping, cleanup, the teaser and the cap change what is
         # spoken; keep the stored text word-for-word with the timeline.
         clip_text = keep_ranges_transcript_text(video_path, keep_ranges) or clip_text
+    offsets = None
+    if reviewed and not provided_keep_ranges and len(source_ranges) > 1 and len(keep_ranges) > 1:
+        # Crossfade the room tone briefly without blending syllables from
+        # distant passages. Leave pause cleanups within a passage alone.
+        groups = [
+            next(i for i, (_, stop) in enumerate(source_ranges) if start < stop)
+            for start, _ in keep_ranges
+        ]
+        offsets = output_offsets_for_junctions(keep_ranges, groups, [.035] * (len(source_ranges) - 1))
     return RenderRanges(
         keep_ranges=keep_ranges,
         text=clip_text,
-        output_offsets=None,
+        output_offsets=offsets,
         bounds=(start_seconds, end_seconds),
     )
 

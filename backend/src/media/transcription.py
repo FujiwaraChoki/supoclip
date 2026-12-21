@@ -1262,7 +1262,12 @@ def _serialize_transcript_word(word) -> Dict[str, Any]:
 
 
 def _join_transcript_tokens(tokens: List[str]) -> str:
-    text = " ".join(token.strip() for token in tokens if token and token.strip())
+    from ..workflows.language import is_no_space
+
+    parts = [token.strip() for token in tokens if token and token.strip()]
+    if is_no_space(None, "".join(parts)):
+        return "".join(parts)
+    text = " ".join(parts)
     for before, after in (
         (" ,", ","),
         (" .", "."),

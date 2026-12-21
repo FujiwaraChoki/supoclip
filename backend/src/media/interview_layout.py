@@ -2013,3 +2013,33 @@ def plan_interview_layout(
     if paired > shown / 2:
         result["hook_center_y"] = PAIR_SEAM_Y
     return result
+
+
+def _reaction_push(shot: Segment, beat: Optional[float], height: int, intensity: float = .5) -> str:
+    """A short push on the closing line, holding through the reaction."""
+    if (beat is None or beat < HOOK_TITLE_SECONDS or shot.kind != "single"
+            or shot.reason != "one_person" or len(shot.tracks) != 1 or shot.graphic
+            or beat - shot.start < .75 or not .7 <= shot.end - beat <= 4):
+        return ""
+    # Only use a sustained, well-tracked close-up. Preserve headroom for
+    # movement and leave the lower third clear for the captions.
+    boxes = [box for t, box in shot.tracks[0].items() if beat - .5 <= t <= shot.end]
+    if len(boxes) < 3 or any(y < .04 * height or y + h > .64 * height for _, y, _, h in boxes):
+        return ""
+    centers = [x + w / 2 for x, y, w, h in boxes]
+    if max(centers) - min(centers) > .18 * height:
+        return ""
+    return reaction_zoom(beat - shot.start, intensity)
+
+
+def reaction_zoom(beat: float, intensity: float) -> str:
+    start = beat - .12
+    amount = .0175 + .0225 * intensity
+    rise = .62 - .32 * intensity
+    z_expr = f"1+{amount:.5f}*(1-cos(PI*clip((if(isnan(t)\\,0\\,t)-{start:.4f})/{rise:.3f}\\,0\\,1)))"
+    return (
+        f",setpts=PTS-STARTPTS,fps=30,"
+        f"scale=w='trunc({OUT_W}*({z_expr})/4)*4':h='trunc({OUT_H}*({z_expr})/2)*2'"
+        f":eval=frame:flags=bicubic,"
+        f"crop={OUT_W}:{OUT_H}:x='(iw-{OUT_W})/2':y='(ih-{OUT_H})*.32',setsar=1"
+    )
