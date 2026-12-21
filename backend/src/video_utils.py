@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from .clip_source_map import (
     save_clip_broll,
+    generated_caption_settings,
     save_clip_caption_settings,
     save_clip_vertical_layout,
 )
@@ -568,6 +569,22 @@ def create_optimized_clip(
                         direct_slice_kwargs if (direct_single_range or direct_multi_range) else {},
                     ))
                 return hook_heads_cache[0]
+
+            if (add_subtitles and not override and plan_report.get("caption_panels")
+                    and get_config().speaker_framing and not (broll_overlays or point_labels or fx)):
+                from .media.panel_captions import panel_positions
+                try:
+                    words = get_words_for_keep_ranges(
+                        load_cached_transcript_data(video_path) or {}, effective_keep_ranges, output_offsets,
+                    )
+                    labels_kwargs["panel_positions"] = panel_positions(
+                        active_input_path, plan_report["caption_panels"], words,
+                        clip_start=effective_keep_ranges[0][0] if direct_single_range else 0,
+                        keep_ranges=effective_keep_ranges if direct_multi_range else None,
+                        output_offsets=output_offsets,
+                    )
+                except Exception as exc:
+                    logger.warning("Skipping speaker placement (%s)", type(exc).__name__)
 
             def build_ass(
                 include_captions: bool,
@@ -1666,7 +1683,7 @@ def save_render_timeline(
     save_clip_source_ranges(clip_path, resolved.keep_ranges, offsets)
     save_clip_broll(clip_path, placements if report.get("broll_applied") else [])
     if report.get("caption_y") is not None:
-        save_clip_caption_settings(clip_path, {"position_y": report["caption_y"], "position_is_center": True})
+        save_clip_caption_settings(clip_path, generated_caption_settings(report))
 
 
 def rendered_clip_info(

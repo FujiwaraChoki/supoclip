@@ -252,3 +252,17 @@ it("clears the preview through a pause while preserving the editable caption and
   expect(captionPhraseAt(last, 9)).toEqual(doc.words.slice(1));
   expect(captionPhraseAt(draft.words, 1.1)).toBe(draft.words);
 });
+
+it("keeps speaker captions separate through edits and lets local placement win", () => {
+  const words = draft.words.map((w, i) => ({ ...w, panelOffset: i === 0 ? -.37 : .05 }));
+  const doc = { ...draft, words };
+  const groups = captionGroups(mappedWords(doc), 4);
+  expect(groups.map(g => g.length)).toEqual([1, 2]);
+  expect(captionTransform(doc, groups[0]).y).toBe(-.37);
+  const edited = replaceCaptionGroup(doc, ["a"], "A reply", 3);
+  expect(edited.words[0].panelOffset).toBe(-.37);
+  const key = captionKey(doc, groups[1]);
+  expect(setCaptionVisualSize(doc, 72, key).captionTransforms?.[key].y).toBe(.05);
+  const moved = { ...doc, captionTransforms: { [key]: { x: 0, y: -.1, scale: 1 } } };
+  expect(captionTransform(moved, groups[1]).y).toBe(-.1);
+});
