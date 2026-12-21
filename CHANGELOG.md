@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-21
 
+- **Fixed:** Vertical clips keep people in frame when they appear only briefly or when the video cuts between two dark shots. ([#749](https://github.com/FujiwaraChoki/supoclip/pull/749))
 - **Improved:** Clips that switch between speakers or full-frame content skip hidden layers during rendering and cut cleanly between shots. ([#740](https://github.com/FujiwaraChoki/supoclip/pull/740))
 
 ## 2026-12-20
