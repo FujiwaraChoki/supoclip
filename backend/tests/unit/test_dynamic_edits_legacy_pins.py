@@ -460,6 +460,7 @@ def optimized(source_video, tmp_path, monkeypatch, norm):
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(video_utils, "get_config", lambda: SimpleNamespace(speaker_framing=True))
+    monkeypatch.setattr("src.media.ffmpeg.FFMPEG_ENCODE_THREADS", 4)     # else by the machine's CPU count
     monkeypatch.setattr(video_utils, "render_source_ranges_ffmpeg", record("render_source_ranges_ffmpeg", True))
     monkeypatch.setattr(video_utils, "ffprobe_video_size", lambda _path: (1920, 1080))
     monkeypatch.setattr(video_utils, "ffprobe_duration", lambda _path: 18.4)
