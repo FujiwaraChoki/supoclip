@@ -66,7 +66,10 @@ the build in both.
 Without a working OCR only a picture that does not move can be content (an
 aligned paragraph, rows of small text, or a faceless still whose text the crop
 cuts); moving footage always fills the frame. Empty, failed or partial analysis
-fills the frame from the centre. Each clip reads at most 24 frames.
+fills the frame from the centre. Each clip reads at most 24 frames. In a clip
+with more shots than that, a shot is judged by the frames of it that were read,
+and one that nobody read fills the frame like the rest of the clip, unless the
+clip is already known to show content.
 
 Hysteresis only works towards the full frame: a fitted run shorter than 2.5 s
 beside a frame-filling shot fills the frame too (nobody reads a document in
@@ -98,7 +101,10 @@ left alone.
 
 The planner logs intervals and decision reasons under `Vertical scene layout`.
 Cuts are localized to the sampling interval (about 0.33 seconds); very short
-shots and subtle edits can be missed. A cover crop is still: it does not follow
+shots and subtle edits can be missed. A cut between two dark or two busy shots
+changes the picture no more than its own movement does. It is found by the
+arrangement of light and dark instead (`_scene_cuts_from_shape`), and confirmed
+at the full frame rate. A cover crop is still: it does not follow
 a ball or a player, so a wide sports shot shows the middle of the play.
 
 ## Text the source burns in
@@ -190,7 +196,10 @@ instead (layout kind `interview`, logged as `Interview layout`):
   screen once and the frame is full. A panel on someone at the frame edge stops
   at the neighbour's face. A face the frame itself cuts off is not a second
   person, and a third face seen in under three quarters of the shot (a
-  passer-by) is left out when the row cannot be divided with it.
+  passer-by) is left out when the row cannot be divided with it. So are the
+  small faces around two clearly larger ones (portraits, onlookers, a camera
+  inset): those two are a two-shot. A "face" that changes to under half its
+  size and back is an inset and what surrounds it, and gets no panel.
 
   **When the panels are shown.** Inside one camera shot the layout changes between stacked and single as often
   as the picture does, without waiting for a cut (`_settle_pair`). The rules, in order:

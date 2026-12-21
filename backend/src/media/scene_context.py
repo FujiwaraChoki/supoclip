@@ -844,6 +844,13 @@ def content_reason(
         read_words.prefetch(moments)
     reads = [read_words(moment) for moment in moments]
     if any(words is None for words in reads):
+        # The frames of a clip with many shots are not all read (``FrameReader.budget``). What was read of this
+        # shot decides. A shot nobody read fills the frame like the rest of the clip, unless the clip is known
+        # to show content: the shapes alone make a card of a race track.
+        reads = [words for words in reads if words is not None]
+        if not reads and getattr(read_words, "budget", 1) <= 0 and not known:
+            return None
+    if not reads:
         if close and reason != "screen_content_outside_crop":
             return None
         return _content_without_reading(shot, reason)

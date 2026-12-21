@@ -544,6 +544,28 @@ def test_a_call_grid_and_a_crowd_fill_the_frame_with_the_people_who_share_one_cr
         assert abs(x + w / 2 - centre) <= 6
 
 
+def test_small_faces_around_two_people_do_not_make_a_crowd():
+    # Portraits on the wall and a camera inset, at places no two panels could hold.
+    wall = [(80.0, 60.0, 70.0, 90.0), (900.0, 40.0, 75.0, 95.0), (1750.0, 820.0, 80.0, 100.0)]
+    faces, context = samples([PAIR_SHOT, (4, 10, [HOST, GUEST, *wall])])
+    result, _ = composed(faces, context, [4], 10)
+    assert [(s["kind"], s["reason"]) for s in result["segments"]] == [("pair", "two_people")] * 2
+
+
+def test_a_camera_inset_whose_face_changes_size_is_no_second_person():
+    # The detector sees the small face in the inset, or a large one in the inset and the picture around it.
+    shots = [PAIR_SHOT]
+    for i in range(18):
+        a, b = round(4 + i / FPS, 6), round(4 + (i + 1) / FPS, 6)
+        inset = (1600.0, 150.0, 75.0, 95.0) if i % 5 < 2 else (1560.0, 30.0, 190.0, 240.0)
+        shots.append((a, b, [(860.0, 210.0, 180.0, 225.0), inset]))
+    faces, context = samples(shots)
+    result, segments = composed(faces, context, [4], 10)
+    assert result["segments"][1]["kind"] == "single"
+    # The person is the subject, although the inset's usual box is the larger one.
+    assert abs(segments[1].people[0][0] - 860) < 10
+
+
 def test_a_passer_by_does_not_turn_two_people_into_a_group():
     # The third face shows in half the samples and cannot share a panel: it is left out, not letterboxed.
     stranger = (1700.0, 620.0, 150.0, 190.0)
