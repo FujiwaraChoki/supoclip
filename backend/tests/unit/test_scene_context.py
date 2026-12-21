@@ -775,3 +775,46 @@ def test_cover_crops_stay_inside_the_portrait_picture():
     assert reframing.keep_crops_inside_picture(plan, None, share) == plan
     centred = [{"start": 0.0, "end": 12.0, "kind": "cover", "x": 0.5, "fill_x": 0.5}]
     assert reframing.keep_crops_inside_picture(centred, _portrait_in_wide(), share) == centred
+
+
+# -- A clip with more shots than frames that are read ------------------------------------------------
+
+def test_a_shot_past_the_reading_budget_fills_the_frame_like_the_rest():
+    # Still scenery with strong lines: by its shapes alone a labelled picture.
+    still = [footage(i / 3, motion=0.0, cut_text_lines=2) for i in range(12)]
+    unread = reader(lambda _moment: None)
+    assert build_context_layout_plan(still, [], 4, 0.316, unread)[0]["kind"] == "fit"      # no OCR here at all
+    unread.budget = 0                                                                      # spent on earlier shots
+    assert [(p["kind"], p["reason"]) for p in build_context_layout_plan(still, [], 4, 0.316, unread)] == [
+        ("cover", "no_reliable_close_subject")]
+
+
+def test_a_shot_read_in_part_is_judged_by_what_was_read():
+    still = [footage(i / 3, motion=0.0, cut_text_lines=2) for i in range(12)]
+    plain = reader(lambda moment: [] if moment < 1 else None)
+    assert build_context_layout_plan(still, [], 4, 0.316, plain)[0]["kind"] == "cover"
+    card = reader(lambda moment: QUESTION + ANSWERS if moment < 1 else None)
+    assert build_context_layout_plan(still, [], 4, 0.316, card)[0]["kind"] == "fit"
+
+
+def test_a_few_face_shots_among_many_without_are_each_framed_on_their_face():
+    # Faces in two of five shots, at opposite sides: too few samples for one trajectory over the clip.
+    evidence = [footage(i / 3) for i in range(90)]
+    places = {range(18, 24): 0.25, range(60, 66): 0.75}
+    track = [(s.time, None, 0.0) for s in evidence]
+    for shot, centre in places.items():
+        for i in shot:
+            evidence[i] = subject(i / 3, face_center=centre)
+            track[i] = (i / 3, centre * 1920, 0.05)
+    report = {}
+    with patch.object(reframing, "ffprobe_duration", return_value=30), \
+         patch.object(reframing, "analyze_vertical_clip", return_value=(track, [6.0, 8.0, 20.0, 22.0], [], evidence)):
+        reframing.build_vertical_filter_plan(Path("mixed.mp4"), 1920, 1080, report=report)
+    faces = [row for row in report["foregrounds"] if row["kind"] == "face"]
+    assert [(row["start"], row["end"]) for row in faces] == [(6.0, 8.0), (20.0, 22.0)]
+    # One expression over the clip; each shot's own value holds its face.
+    expression = faces[0]["crop"][0].replace("\\,", ",").replace("if(", "pick(")
+    for t, face in ((7.0, 480), (21.0, 1440)):
+        left = eval(expression, {"t": t, "pick": lambda c, a, b: a if c else b,  # noqa: S307
+                                 "lt": lambda a, b: a < b, "gte": lambda a, b: a >= b})
+        assert left + 100 < face < left + 506
