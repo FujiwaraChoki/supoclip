@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
-import { WaveRenderer } from "./renderer";
+import { WaveRenderer } from "distortion-waves";
 
 /* Safari can hand out a WebGL2 context that is already lost: it makes no
    shaders, programs or buffers, and every call on it is a no-op. */
