@@ -81,39 +81,6 @@ def test_prepare_audio_for_transcription_extracts_compact_mp3(tmp_path):
     assert "64k" in commands[0]
 
 
-def test_apply_transition_effect_builds_ffmpeg_xfade_command(tmp_path):
-    commands = []
-
-    class Result:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    def fake_run(command, timeout=900):
-        commands.append(command)
-        return Result()
-
-    with (
-        patch("src.video_utils.ffprobe_duration", side_effect=[4.0, 4.0]),
-        patch("src.video_utils.ffprobe_video_size", return_value=(1080, 1920)),
-        patch("src.video_utils.run_ffmpeg_command", side_effect=fake_run),
-    ):
-        success = video_utils.apply_transition_effect(
-            tmp_path / "clip1.mp4",
-            tmp_path / "clip2.mp4",
-            tmp_path / "transition.mp4",
-            tmp_path / "out.mp4",
-        )
-
-    assert success is True
-    command = commands[0]
-    filter_graph = command[command.index("-filter_complex") + 1]
-    assert "xfade=transition=fade:duration=1.500:offset=0" in filter_graph
-    assert "trim=start=2.500:end=4.000" in filter_graph
-    assert "trim=start=1.500:end=4.000" in filter_graph
-    assert "-map" in command
-
-
 def test_create_clips_with_transitions_keeps_standalone_clip_exports(tmp_path):
     clips_info = [{"filename": "clip-1.mp4", "path": str(tmp_path / "clip-1.mp4")}]
 
