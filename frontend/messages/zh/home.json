@@ -1,4 +1,8 @@
 {
+  "editProfile": "剪辑偏好",
+  "editProfileHint": "导入盲评生成的偏好文件。此浏览器会将其用于未填写自定义指令的精彩片段。",
+  "removeProfile": "移除偏好",
+  "profileError": "无法保存偏好。请检查 JSON 文件和浏览器存储。",
   "greeting": {
     "upLate": "还没睡",
     "goodMorning": "早上好",

@@ -1,4 +1,8 @@
 {
+  "editProfile": "Perfil de edição",
+  "editProfileHint": "Importe um perfil de uma avaliação às cegas. Ele se aplica aos destaques neste navegador quando não há instruções personalizadas.",
+  "removeProfile": "Remover perfil",
+  "profileError": "Não foi possível salvar o perfil. Verifique o arquivo JSON e o armazenamento do navegador.",
   "greeting": {
     "upLate": "Ainda acordado",
     "goodMorning": "Bom dia",

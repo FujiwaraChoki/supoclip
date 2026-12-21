@@ -1,4 +1,8 @@
 {
+  "editProfile": "Schnittprofil",
+  "editProfileHint": "Importiere ein Profil aus einem Blindvergleich. Es gilt in diesem Browser für Highlights ohne eigene Anweisungen.",
+  "removeProfile": "Profil entfernen",
+  "profileError": "Das Profil konnte nicht gespeichert werden. Prüfe die JSON-Datei und den Browserspeicher.",
   "greeting": {
     "upLate": "Noch wach",
     "goodMorning": "Guten Morgen",

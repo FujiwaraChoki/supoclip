@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blind clip review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101214;color:#f5f4ef;font:16px/1.45 system-ui,sans-serif}
+main{margin:auto;width:min(820px,94vw);padding:24px 0}header,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:clamp(21px,4vw,28px);margin:0;letter-spacing:-.04em}small,p{color:#bfc7ca}
+progress{appearance:none;width:100%;height:4px;border:0;accent-color:#a5f0be}progress::-webkit-progress-bar{background:#383f44}progress::-webkit-progress-value{background:#a5f0be}
+#players{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:20px auto;width:min(100%,68vh)}
+article{text-align:center}video{display:block;width:100%;background:#050506;aspect-ratio:9/16;border-radius:12px}
+button{font:inherit;font-size:14px;font-weight:600;padding:10px 15px;border:1px solid #41474c;background:#24292d;color:inherit;cursor:pointer;border-radius:8px}
+button:hover{border-color:#a5f0be}button[aria-pressed=true],#next:not(:disabled){background:#a5f0be;color:#102116}
+button:disabled{opacity:.4;cursor:default}article button{width:100%;margin-top:8px}.row{border-top:1px solid #31363a;padding:10px 0}
+.row div{display:flex;gap:5px}footer{margin:12px 0 0}#done p{font-size:18px}strong{color:#a5f0be}
+@media(max-width:540px){.row{font-size:14px}button{padding:9px 11px}#players{gap:10px}main{padding:14px 0}.row div{gap:4px}}
+</style>
+<main>
+<header><h1>Blind clip review</h1><small id="count"></small></header>
+<progress id="bar" value="0"></progress>
+<section id="review">
+<div id="players">
+<article><video aria-label="Video A" playsinline preload="metadata" controls></video><button>First 2 seconds · A</button></article>
+<article><video aria-label="Video B" playsinline preload="metadata" controls></video><button>First 2 seconds · B</button></article>
+</div>
+<div id="rows"></div>
+<footer><button id="back">Back</button><button id="next" disabled>Next pair</button></footer>
+<small>Use the video controls to watch each full edit. Your votes stay on this device.</small>
+</section>
+<section id="done" hidden><h2>Results</h2><div id="scores"></div><button id="download">Save votes</button></section>
+</main>
+<script>
+const ballot=__BALLOT__
+const find=id=>document.getElementById(id), total=ballot.sides.length
+const players=Array.from(document.querySelectorAll('video'))
+const questions=['Which opening holds your attention?','Which story lands better?','Which would you publish?']
+let answers=[], index=0, timer
+try {answers=JSON.parse(localStorage.getItem(ballot.key)||'[]'); index=answers.length} catch {}
+function stop(){
+  cancelAnimationFrame(timer)
+  players.forEach(video=>video.pause())
+}
+function select(){
+  const choice=answers[index]||[]
+  document.querySelectorAll('.row button').forEach((b,i)=>b.setAttribute('aria-pressed',choice[Math.floor(i/3)]===i%3))
+  find('next').disabled=questions.some((_,i)=>choice[i]==null)
+}
+questions.forEach((question,i)=>{
+  const row=document.createElement('div'), group=document.createElement('div')
+  row.className='row'; row.append(question,group)
+  ;['A','Tie','B'].forEach((label,j)=>{
+    const b=document.createElement('button')
+    b.textContent=label
+    b.onclick=()=>{answers[index]??=[];answers[index][i]=j;select()}
+    group.append(b)
+  })
+  find('rows').append(row)
+})
+players.forEach((video,i)=>{
+  video.onplay=()=>players[1-i].pause()
+  video.nextElementSibling.onclick=()=>{
+    stop();video.currentTime=0
+    const tick=()=>{
+      if(video.currentTime>=2){video.pause();return}
+      if(!video.paused)timer=requestAnimationFrame(tick)
+    }
+    video.play().then(tick).catch(()=>{})
+  }
+})
+function show(){
+  stop()
+  find('bar').max=total;find('bar').value=index
+  if(index===total){finish();return}
+  find('back').disabled=index===0
+  find('count').textContent='Pair '+(index+1)+' / '+total
+  find('next').textContent=index===total-1?'Reveal results':'Next pair'
+  players.forEach((v,i)=>v.src=index+'-'+'AB'[i]+'.mp4')
+  select()
+}
+find('back').onclick=()=>{index--;show()}
+find('next').onclick=()=>{
+  index++
+  try{localStorage.setItem(ballot.key,JSON.stringify(answers.slice(0,index)))}catch{}
+  show()
+}
+function finish(){
+  find('review').hidden=true;find('done').hidden=false
+  find('count').textContent=total+' pairs reviewed'
+  const votes=answers.map((row,i)=>row.map(v=>v===1?'Tie':ballot.labels[ballot.sides[i]^(v/2)]))
+  questions.forEach((q,i)=>{
+    const p=document.createElement('p'), counts=document.createElement('strong')
+    counts.textContent=[...ballot.labels,'Tie'].map(s=>s+' '+votes.filter(row=>row[i]===s).length).join('  ·  ')
+    p.append(q,document.createElement('br'),counts);find('scores').append(p)
+  })
+  find('download').onclick=()=>{
+    const file=new Blob([JSON.stringify({key:ballot.key,questions,votes},null,2)],{type:'application/json'})
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(file);a.download='votes.json';a.click()
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+  }
+}
+show()
+</script>
+</html>

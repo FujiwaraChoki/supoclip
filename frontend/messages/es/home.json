@@ -1,4 +1,8 @@
 {
+  "editProfile": "Perfil de edición",
+  "editProfileHint": "Importa un perfil de una evaluación a ciegas. Se aplica en este navegador a los destacados sin instrucciones propias.",
+  "removeProfile": "Eliminar perfil",
+  "profileError": "No se pudo guardar el perfil. Revisa el archivo JSON y el almacenamiento del navegador.",
   "greeting": {
     "upLate": "Trasnochando",
     "goodMorning": "Buenos días",

@@ -157,6 +157,7 @@ from ..media.render_ranges import (
     expand_ranges_with_groups,
     output_offsets_for_junctions,
     rendered_duration,
+    personalize_segment,
     resolve_render_ranges,
     segment_bounds,
 )
@@ -1931,6 +1932,7 @@ class VideoService:
         sidecar keys; the returned ``clip_info`` then carries ``fx_meta``.
         """
         try:
+            segment, render_settings = personalize_segment(segment, cleanup_settings, max_clip_seconds)
             start_seconds, end_seconds = segment_bounds(segment)
             duration = end_seconds - start_seconds
 
@@ -1945,7 +1947,7 @@ class VideoService:
             # waits on a lock shared with every other render: on the event loop that froze the whole
             # worker (polling, heartbeats, progress) for minutes.
             resolved = await run_in_thread(
-                resolve_render_ranges, video_path, segment, cleanup_settings, max_clip_seconds
+                resolve_render_ranges, video_path, segment, render_settings, max_clip_seconds
             )
             keep_ranges = resolved.keep_ranges
             output_offsets = resolved.output_offsets

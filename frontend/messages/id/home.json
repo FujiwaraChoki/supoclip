@@ -1,4 +1,8 @@
 {
+  "editProfile": "Profil penyuntingan",
+  "editProfileHint": "Impor profil dari penilaian anonim. Profil berlaku untuk sorotan di peramban ini jika tidak ada instruksi khusus.",
+  "removeProfile": "Hapus profil",
+  "profileError": "Profil gagal disimpan. Periksa berkas JSON dan penyimpanan peramban.",
   "greeting": {
     "upLate": "Masih begadang",
     "goodMorning": "Selamat pagi",
