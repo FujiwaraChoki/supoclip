@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -97,7 +98,7 @@ def test_compositor_trims_before_quarter_res_background_blur():
     )
     assert "scale=270:480:" in graph
     assert "gblur=sigma=7:steps=2," in graph
-    assert "trim=start=5.000000,split=2" in graph
+    assert re.search(r"trim=start=5(?:\.0+)?,split=2", graph)
 
 
 def test_build_ocr_page_png_stacks_three_grayscale_variants():
