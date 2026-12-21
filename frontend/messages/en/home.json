@@ -1,4 +1,8 @@
 {
+  "editProfile": "Editing profile",
+  "editProfileHint": "Import a profile from a blind review. It applies to highlights in this browser unless you add instructions.",
+  "removeProfile": "Remove profile",
+  "profileError": "Couldn’t save the profile. Check the JSON file and browser storage.",
   "greeting": {
     "upLate": "Up late",
     "goodMorning": "Good morning",

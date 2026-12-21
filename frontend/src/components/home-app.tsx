@@ -41,6 +41,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
+import { parseEditProfile } from "@/lib/edit-profile";
 import { useSession } from "@/lib/auth-client";
 import { billingSummaryKey, useBillingSummary, type BillingSummary } from "@/hooks/use-billing-summary";
 import { useTeamRole, type TeamRole } from "@/hooks/use-workspace";
@@ -219,6 +220,31 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const [addSubtitles, setAddSubtitles] = useState(true);
   const [includeBroll, setIncludeBroll] = useState(false);
   const [cutLongPauses, setCutLongPauses] = useState(true);
+  const profileKey = session?.user?.id ? `supoclip.editProfile.${session.user.id}` : "";
+  const [imported, setImported] = useState<{ key: string; profile: ReturnType<typeof parseEditProfile> } | null>(null);
+  const [profileError, setProfileError] = useState(false);
+  const editProfile = imported?.key === profileKey ? imported.profile : null;
+  useEffect(() => {
+    if (!profileKey) return;
+    try {
+      const raw = window.localStorage.getItem(profileKey);
+      if (raw) setImported({ key: profileKey, profile: parseEditProfile(raw) });
+    } catch { /* Ignore invalid or unavailable browser storage. */ }
+  }, [profileKey]);
+
+  async function changeEditProfile(file: File | null) {
+    setProfileError(false);
+    try {
+      if (file && file.size > 4096) throw new Error("Oversized profile");
+      const profile = file && parseEditProfile(await file.text());
+      if (profile) window.localStorage.setItem(profileKey, JSON.stringify(profile));
+      else window.localStorage.removeItem(profileKey);
+      setImported(profile ? { key: profileKey, profile } : null);
+    } catch {
+      setProfileError(true);
+    }
+  }
+
   const [pauseThresholdMs, setPauseThresholdMs] = useState("1200");
   const [removeFillerWords, setRemoveFillerWords] = useState(true);
   const [filteredWords, setFilteredWords] = useState("");
@@ -1136,6 +1162,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         pause_threshold_ms: normalizedPauseThreshold,
         remove_filler_words: removeFillerWords,
         filtered_words: normalizedFilteredWords,
+        ...(activeWorkflow === "highlights" && editProfile && !sentInstructions
+          ? { edit_profile: editProfile.preferences } : {}),
         // Only when intensity isn't off: an off request stays exactly today's.
         ...(fxFields.edit_style && !freePreview ? { edit_style: fxFields.edit_style } : {}),
         ...(freePreview ? { preview: true } : {}),
@@ -1730,6 +1758,25 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                     </div>
                     <Switch id="filler-words" checked={removeFillerWords} onCheckedChange={setRemoveFillerWords} />
                   </div>
+                  {activeWorkflow === "highlights" && profileKey && (
+                    <div className="space-y-1.5">
+                      <p className="text-sm font-medium">{t("editProfile")}</p>
+                      <p className="text-xs text-muted-foreground">{t("editProfileHint")}</p>
+                      {editProfile ? (
+                        <Button type="button" variant="outline" size="sm" onClick={() => changeEditProfile(null)}>
+                          <X />{t("removeProfile")}
+                        </Button>
+                      ) : (
+                        <Input type="file" accept=".json,application/json" aria-label={t("editProfile")}
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = "";
+                            if (file) void changeEditProfile(file);
+                          }} />
+                      )}
+                      {profileError && <p role="alert" className="text-xs text-destructive">{t("profileError")}</p>}
+                    </div>
+                  )}
                   <Disclosure label={t("cleanupMore")} count={cleanupTuned} open={cleanupMoreOpen ?? cleanupTuned > 0} onOpenChange={setCleanupMoreOpen} className="border-t pt-2">
                     <div className="space-y-3">
                       <div className="space-y-1.5">

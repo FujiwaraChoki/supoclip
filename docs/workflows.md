@@ -52,6 +52,106 @@ Use `off` for text only. Choosing `on` sends sampled video frames to the
 configured model, which may be hosted. Keep this setting off if source frames
 must stay on the processing machine.
 
+### Compare highlight exports
+
+For an offline blind review, put one MP4 per source in each of two folders.
+Use matching relative filenames and the same source excerpts and length
+preset. Run `python backend/scripts/compare_highlights.py earlier current ballot`
+from the repository root. It copies up to 50 matching pairs into a new
+folder with randomized order and balanced sides. Open `ballot/index.html`
+to compare the first two seconds and the full edits. The labels appear
+after the last vote. Use `--labels` followed by two names to change them.
+
+Keep the folders outside the public repository. Make a fresh ballot per
+reviewer and use exports without visible branding. Filenames are masked,
+but the videos and their embedded metadata are unchanged. Votes are saved
+in the browser when local storage is available and can be downloaded at
+the end.
+
+### Learn an editing profile
+
+For a comparison of edits of the same scene, put a matching
+`clip.review.json` beside each `clip.mp4`. Use the same category in both
+folders. Include only measurements you can verify on both sides.
+
+```json
+{"kind":"irl","question":0,"context":0.8,"pace":0.3}
+```
+
+Use `irl` for on-camera experiences, `action` for gameplay or silent action
+and `dialogue` for spoken clips. Set `question` to 1 for an opening question
+or 0 otherwise. Measure `context` as seconds of extra introduction up to 1.
+For `pace`, use the fraction of silent time removed across the same passages.
+Omit unavailable values. Run from the backend directory with private folders
+outside the repository.
+
+```sh
+python -m scripts.compare_highlights "$EARLIER" "$CURRENT" "$BALLOT" --features
+# Review index.html, then save votes.
+python -m scripts.benchmark_highlights train "$BALLOT" "$VOTES" > "$PROFILE"
+```
+
+The learner uses one observation per source and measured difference.
+Opening votes guide questions and introductions. Story votes guide pacing.
+Publication votes contribute 30% to both. Ties and two neutral observations
+per feature temper small samples. Changes that occurred together cannot be
+separated by a single vote. Compare one change at a time when possible.
+
+Import the resulting JSON under **Settings → Cleanup → Editing profile**.
+The browser stores it for the signed-in account. New highlights send the
+numeric preferences with the task. Source filenames and votes stay local.
+The renderer chooses between validated headlines, can restore a trimmed
+opening or up to 0.6 seconds of continuous activity before a spoken setup
+within the length cap. It adjusts pause timing when cleanup is on.
+Custom instructions take priority. Remove the profile in Cleanup to return
+to defaults for new tasks.
+
+### Compare against external editors
+
+Collect one authorized, unbranded MP4 per independent source per editor.
+Match filenames, source footage, length limits, language and export settings.
+Keep a separate holdout set for evaluation. From the backend directory run
+
+```sh
+python -m scripts.benchmark_highlights prepare "$SUPO" "$OPUS" "$HUMAN" "$REVIEW" --limit 60
+python -m scripts.benchmark_highlights score "$REVIEW" "$VOTES_1" "$VOTES_2"
+```
+
+Preparation requires at least 50 shared relative filenames. It randomly
+samples the same sources for two balanced A/B reviews and rejects duplicate
+video streams. Verify that different filenames actually represent distinct
+sources. Keep `private.json` private. Give each review folder to a separate
+reviewer to reduce recognition. Labels are hidden during normal playback
+and can be read from the page source. Save both vote files in review order.
+The report counts wins, ties and losses for each question and opponent.
+Wilson 95% intervals describe the win fraction among decisive votes only,
+assuming independent sources. They do not measure agreement among reviewers.
+Missing exports, watermarks and reviewer choice can bias the result.
+
+### Check moment selection against timed excerpts
+
+To evaluate the local audio and motion scan, prepare a JSON array with
+one independently chosen excerpt per video. Use seconds and paths relative
+to the manifest. Keep the files and results outside the public repository.
+
+```json
+[{"video":"media/example.webm","start":32.5,"end":54}]
+```
+
+From the backend directory, run
+`python -m scripts.benchmark_moments "$MANIFEST" > "$RESULTS"`.
+The scanner sees the source without the reference timestamps. The test
+compares its first short highlight with the reference. Intersection over
+union (IoU) divides their shared seconds by the total seconds covered by
+either excerpt. The baseline averages this score over every possible
+whole-second start at the selected length. A missing pick scores zero for
+both. The report includes the mean paired difference and a 95% bootstrap
+interval across sources. Keep a fresh evaluation set after tuning.
+
+This measures timing only. It skips transcription, model review, personalized
+edits, captions and framing. A different section of the same source may make
+an equally good clip. Use the blind comparison above for finished exports.
+
 ## Access
 
 | Variable | Default | Meaning |

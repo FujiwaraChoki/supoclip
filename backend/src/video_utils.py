@@ -88,6 +88,7 @@ from .media.captions import (
 from .media.render_ranges import (
     burned_hook_title,
     point_labels_for,
+    personalize_segment,
     resolve_render_ranges,
     segment_bounds,
 )
@@ -1741,6 +1742,7 @@ def create_clips_from_segments(
                 f"Processing segment {i + 1}: start='{segment.get('start_time')}', end='{segment.get('end_time')}'"
             )
 
+            segment, render_settings = personalize_segment(segment, cleanup_settings, max_clip_seconds)
             start_seconds, end_seconds = segment_bounds(segment)
 
             duration = end_seconds - start_seconds
@@ -1760,7 +1762,7 @@ def create_clips_from_segments(
             resolved = resolve_render_ranges(
                 video_path,
                 segment,
-                cleanup_settings,
+                render_settings,
                 float(segment.get("max_seconds") or max_clip_seconds),
             )
             keep_ranges = resolved.keep_ranges

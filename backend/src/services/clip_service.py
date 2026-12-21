@@ -1021,12 +1021,14 @@ class ClipEditingMixin:
             cleanup_payload.get("pause_threshold_ms"),
             cleanup_payload.get("remove_filler_words"),
             cleanup_payload.get("filtered_words"),
+            cleanup_payload.get("edit_profile", metadata.get("edit_profile")),
         )
         existing_cleanup_settings = normalize_clip_cleanup_settings(
             metadata.get("cut_long_pauses"),
             metadata.get("pause_threshold_ms"),
             metadata.get("remove_filler_words"),
             metadata.get("filtered_words"),
+            metadata.get("edit_profile"),
         )
         should_recompute_cleanup = (
             cleanup_settings is not None
@@ -2387,6 +2389,7 @@ class ClipEditingMixin:
                 parsed.get("pause_threshold_ms"),
                 parsed.get("remove_filler_words"),
                 parsed.get("filtered_words"),
+                parsed.get("edit_profile"),
             ),
             # Only a task made from a picked part of its video carries this.
             **({SOURCE_RANGE_KEY: parsed[SOURCE_RANGE_KEY]} if SourceRange.from_metadata(parsed) else {}),

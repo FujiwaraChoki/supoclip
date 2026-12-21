@@ -1434,3 +1434,29 @@ describe("a video over the per-video limit", () => {
     expect(within(panel).queryByRole("button", { name: /Upgrade to/ })).toBeNull();
   });
 });
+
+it("imports review weights locally and sends only the preferences with highlights", async () => {
+  await renderHome();
+  pasteIntoUrl(LINK);
+  openSection(/Cleanup/);
+  const preferences = { irl: { context: .3 } };
+  const file = { size: 100, text: async () => JSON.stringify({ version: 1, preferences, votes: ["Tie"] }) };
+  fireEvent.change(screen.getByLabelText("Editing profile"), { target: { files: [file] } });
+  expect(await screen.findByText("Remove profile")).toBeInTheDocument();
+  expect(JSON.parse(storage.get("supoclip.editProfile.user-1")!)).toEqual({ version: 1, preferences });
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect((await submit("Generate clips")).edit_profile).toEqual(preferences);
+  expect(JSON.stringify(analytics.track.mock.calls)).not.toContain("edit_profile");
+});
+
+it("can remove an editing profile without affecting another account", async () => {
+  const raw = JSON.stringify({ version: 1, preferences: { action: { question: .3 } } });
+  storage.set("supoclip.editProfile.user-1", raw);
+  storage.set("supoclip.editProfile.user-2", raw);
+  await renderHome();
+  openSection(/Cleanup/);
+  fireEvent.click(screen.getByText("Remove profile"));
+  expect(screen.getByLabelText("Editing profile")).toBeInTheDocument();
+  expect(storage.has("supoclip.editProfile.user-1")).toBe(false);
+  expect(storage.get("supoclip.editProfile.user-2")).toBe(raw);
+});

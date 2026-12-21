@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-21
 
+- **New:** Import an editing profile in Cleanup to apply your blind review preferences to future highlights. ([#737](https://github.com/FujiwaraChoki/supoclip/pull/737))
 - **Improved:** Highlights can review spoken passages and find action in silent footage. Self-hosters can enable the new review pass in their settings. ([#736](https://github.com/FujiwaraChoki/supoclip/pull/736))
 
 ## 2026-12-20

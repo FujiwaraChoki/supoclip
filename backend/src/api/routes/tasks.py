@@ -718,6 +718,7 @@ def _merge_task_source_metadata(
     if isinstance(add_subtitles, bool):
         merged["add_subtitles"] = add_subtitles
     if cleanup_settings:
+        merged.pop("edit_profile", None)
         merged.update(cleanup_settings)
 
     return merged
@@ -1412,6 +1413,8 @@ async def _create_task(
         requested_range = RequestedRange(float(live_capture.window.start), float(live_capture.window.end))
     workflow_options = workflow_spec.options.to_json()
     cleanup_settings = new_task_cleanup_settings(data)
+    if workflow_spec.workflow != "highlights" or workflow_spec.options.instructions:
+        cleanup_settings.pop("edit_profile", None)
     if not raw_source or not raw_source.get("url"):
         raise HTTPException(status_code=400, detail="Source URL is required")
 
@@ -3269,6 +3272,7 @@ async def _run_task_again(task_id: str, request: Optional[Request], db: AsyncSes
                 metadata.get("pause_threshold_ms"),
                 metadata.get("remove_filler_words"),
                 metadata.get("filtered_words"),
+                metadata.get("edit_profile"),
             )
 
             if not source_url or not source_type:
