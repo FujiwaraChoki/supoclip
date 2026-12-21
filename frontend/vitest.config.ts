@@ -6,7 +6,7 @@ import tsconfigPaths from "vite-tsconfig-paths";
 const uiTests = [
   "src/**/*.test.tsx",
   "src/app/sitemap.test.ts",
-  "src/lib/editor/export-draft.test.ts",
+  "src/lib/editor/{draft-cache,export-draft}.test.ts",
   "src/{components,hooks}/**/*.test.ts",
   "src/lib/{analytics,attribution,clip-export*,confetti,copy-text,creator-code}.test.ts",
   "src/lib/{dom-translation-guard,pending-generation,start-upgrade,trace-fetch,video-upload}.test.ts",
