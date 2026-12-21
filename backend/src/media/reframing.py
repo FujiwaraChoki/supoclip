@@ -49,6 +49,7 @@ from .scene_context import (
     context_scene_cuts,
 )
 from .ffmpeg import (
+    render_layout_spans,
     _range_inputs,
     build_analysis_range_args,
     build_audio_output_args,
@@ -1834,6 +1835,24 @@ def _fit_overlays(base: str, layers: List[Tuple[str, List[Tuple[float, float]]]]
     return ";".join(parts)
 
 
+def _fit_background_chain(blur_sigma: int, tag: str = "", gate: str = "") -> str:
+    enable = f":enable='{gate}'" if gate else ""
+    return (
+        f"[{tag}bgsrc]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,"
+        f"gblur=sigma={max(1, blur_sigma // 2)}:steps=2{enable},"
+        f"scale=1080:1920:flags=bilinear,setsar=1[{tag}bg];"
+    )
+
+
+def _fit_frame_chain(blur_sigma: int, tag: str = "") -> str:
+    return (
+        f"split=2[{tag}bgsrc][{tag}ftsrc];"
+        f"{_fit_background_chain(blur_sigma, tag)}"
+        f"[{tag}ftsrc]{FIT_CHAIN}[{tag}fit];"
+        f"[{tag}bg][{tag}fit]overlay=(W-w)/2:(H-h)/2"
+    )
+
+
 def build_full_frame_filter(
     blur_sigma: int = 14, fit_windows: Optional[List[FitWindow]] = None
 ) -> str:
@@ -1842,18 +1861,9 @@ def build_full_frame_filter(
     ``fit_windows`` (see ``plan_fit_windows``) enlarges content whose detail
     leaves empty margins; without them the whole frame is letterboxed.
     """
-    bg_sigma = max(1, blur_sigma // 2)
-    background = (
-        "[bgsrc]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,"
-        f"gblur=sigma={bg_sigma}:steps=2,scale=1080:1920:flags=bilinear,setsar=1[bg];"
-    )
     if not fit_windows:
-        return (
-            "[0:v]split=2[bgsrc][ftsrc];"
-            f"{background}"
-            f"[ftsrc]{FIT_CHAIN}[fit];"
-            "[bg][fit]overlay=(W-w)/2:(H-h)/2[vout]"
-        )
+        return f"[0:v]{_fit_frame_chain(blur_sigma)}[vout]"
+    background = _fit_background_chain(blur_sigma)
     # Nothing but the fit is shown here, so the last window stays on to the
     # final frame even if the stream runs past the probed duration.
     last = max(range(len(fit_windows)), key=lambda i: fit_windows[i][1])
@@ -1880,22 +1890,22 @@ def build_vertical_compositor_filter(
     """filter_complex switching between a tracked face crop and a blurred-
     background full-frame fit over time. Produces a labelled [vout] stream.
 
-    Layers: a blurred fill background (always), the face crop on top during face
-    shots (covers the frame), and the centred full-frame fit during content
-    shots (background shows around it). ``fit_windows`` splits the fit into
-    readable zoomed crops (see ``plan_fit_windows``).
+    Render the active branch per shot when the intervals partition the
+    clip. Windowed zooms and irregular plans use the gated layers below.
     """
+    if not fit_windows and face_intervals and fit_intervals:
+        spans = sorted(
+            [(a, b, False) for a, b in face_intervals]
+            + [(a, b, True) for a, b in fit_intervals]
+        )
+
+        graph = render_layout_spans(spans, crop_chain, lambda tag: _fit_frame_chain(blur_sigma, tag))
+        if graph:
+            return graph
+
     face_en = _enable_expr(face_intervals)
     fit_en = _enable_expr(fit_intervals)
-    bg_sigma = max(1, blur_sigma // 2)
-    # Smooth Gaussian background: blur at quarter resolution (270x480 with half
-    # sigma produces the same visual blur radius at ~4x the speed) and gate
-    # gblur to fit intervals so full-screen face shots skip blurring altogether.
-    head = (
-        "[bgsrc]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,"
-        f"gblur=sigma={bg_sigma}:steps=2:enable='{fit_en}',scale=1080:1920:flags=bilinear,setsar=1[bg];"
-        f"[crsrc]{crop_chain}[face];"
-    )
+    head = _fit_background_chain(blur_sigma, gate=fit_en) + f"[crsrc]{crop_chain}[face];"
     if not fit_windows:
         return (
             "[0:v]split=3[bgsrc][crsrc][ftsrc];"

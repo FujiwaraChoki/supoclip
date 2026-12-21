@@ -28,7 +28,7 @@ import cv2
 import numpy as np
 
 from .common import FACE_PRESENCE_MIN_AREA, UPSCALE_SHARPEN_FILTER, VERTICAL_SCALE_CHAIN, logger
-from .ffmpeg import clamp_even, round_to_even
+from .ffmpeg import clamp_even, render_layout_spans, round_to_even
 from .timeline import get_words_for_keep_ranges
 from .transcription import load_cached_transcript_data
 
@@ -1001,10 +1001,11 @@ def build_stacked_overlap_filter(
     clusters: Sequence[Dict[str, float]],
     overlaps: Sequence[Tuple[float, float]],
     panels=None,
+    duration: Optional[float] = None,
 ) -> str:
     """Full-bleed 1080x1920: two independent 1080x960 crops during overlap."""
-    branches = [f"[0:v]split=3[solo_src][top_src][bottom_src];[solo_src]{crop_chain}[solo]"]
-    for label, face in zip(("top", "bottom"), sorted(clusters, key=lambda c: c["cx"])):
+    crops = []
+    for face in sorted(clusters, key=lambda c: c["cx"])[:2]:
         # Match the panel's 9:8 aspect ratio in source pixels. Leave room for
         # the head and shoulders, with the face in the upper part of its panel.
         preferred_w = max(width / 2, face["w"] * 2.5, face["h"] * 2.5 * 9 / 8)
@@ -1014,11 +1015,38 @@ def build_stacked_overlap_filter(
         y = clamp_even(int(face["cy"] - panel_h * 0.4), 0, height - panel_h)
         if panels is not None:
             panels.append([x, y, panel_w, panel_h])
-        branches.append(
-            f"[{label}_src]crop={panel_w}:{panel_h}:{x}:{y},"
-            f"scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[{label}]"
+        crops.append(
+            f"crop={panel_w}:{panel_h}:{x}:{y},"
+            f"scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1"
         )
-    branches.append("[top][bottom]vstack=inputs=2[stack]")
+
+    def stack(tag: str) -> str:
+        return (
+            f"split=2[{tag}ts][{tag}bs];"
+            f"[{tag}ts]{crops[0]}[{tag}top];"
+            f"[{tag}bs]{crops[1]}[{tag}bottom];"
+            f"[{tag}top][{tag}bottom]vstack=inputs=2"
+        )
+
+    if duration is not None and duration > 0:
+        spans = []
+        cursor = 0.0
+        for a, b in _merge_intervals(overlaps):
+            if a > cursor:
+                spans.append((cursor, a, False))
+            spans.append((a, b, True))
+            cursor = b
+        if cursor < duration:
+            spans.append((cursor, duration, False))
+        if cursor <= duration:
+            graph = render_layout_spans(spans, crop_chain, stack)
+            if graph:
+                return graph
+
+    branches = [
+        f"[0:v]split=2[solo_src][pair_src];[solo_src]{crop_chain}[solo]",
+        f"[pair_src]{stack('pair')}[stack]",
+    ]
 
     def enabled(intervals: Sequence[Tuple[float, float]]) -> str:
         terms = [f"(gte(t\\,{a:.3f})-gte(t\\,{b:.3f}))" for a, b in intervals]
@@ -1212,7 +1240,7 @@ def build_speaker_filter_plan(
     result = (crop_chain, "vf")
     if overlaps:
         logger.info("Speaker framing: %d stacked overlap section(s)", len(overlaps))
-        result = (build_stacked_overlap_filter(crop_chain, width, height, overlap_clusters, overlaps, panels), "complex")
+        result = (build_stacked_overlap_filter(crop_chain, width, height, overlap_clusters, overlaps, panels, duration), "complex")
     if report is not None:
         from .framing_report import foreground
         bounds = sorted({t for a, b, *_ in pieces for t in (a, b)} | {t for a, b in overlaps for t in (a, b)})

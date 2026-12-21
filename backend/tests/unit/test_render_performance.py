@@ -89,14 +89,15 @@ def test_short_side_scale_filter_inline_in_final_render(tmp_path):
     assert "scale=1080:1920" not in vf
 
 
-def test_compositor_uses_quarter_res_gated_background_blur():
+def test_compositor_trims_before_quarter_res_background_blur():
     graph = reframing.build_vertical_compositor_filter(
         f"crop=608:1080:0:0,{reframing.VERTICAL_SCALE_CHAIN}",
         [(0.0, 5.0)],
         [(5.0, 10.0)],
     )
     assert "scale=270:480:" in graph
-    assert "gblur=sigma=7:steps=2:enable=" in graph
+    assert "gblur=sigma=7:steps=2," in graph
+    assert "trim=start=5.000000,split=2" in graph
 
 
 def test_build_ocr_page_png_stacks_three_grayscale_variants():
