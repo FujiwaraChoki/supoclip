@@ -205,6 +205,7 @@ def test_mixed_scripts_split_where_the_script_changes():
         ("Let", 900, 960, "en", "1"), ("'s", 960, 1000, "en", "1"), (" go", 1000, 1060, "zh", "1"),
     )
     assert [w["text"] for w in words] == ["我", "用", "iPhone", "拍", "了", "20", "张，", "OK？", "Let's", "go"]
+    assert [w["text"] for w in _words(("人々", 0, 60, "ja", "1"), ("OK", 60, 120, "en", "1"))] == ["人々", "OK"]
     # A tag cannot join a no-space script either, and a combining mark never opens a word.
     assert [w["text"] for w in _words(("你", 0, 60, "en", "1"), ("好", 60, 120, "en", "1"))] == ["你", "好"]
     assert [w["text"] for w in _words(("น", 0, 60, "th", "1"), ("้ำ", 60, 120, "th", "1"), ("ดี", 120, 180, "th", "1"))] == ["น้ำ", "ดี"]
