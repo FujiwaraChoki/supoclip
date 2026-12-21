@@ -19,6 +19,7 @@ from ..font_registry import find_font_path
 from ..font_registry import get_font_advance_metrics
 from ..font_registry import get_font_codepoints
 from ..font_registry import get_font_family_name
+from ..font_registry import get_system_glyph_metrics
 from ..caption_templates import get_template
 from ..clip_source_map import normalize_source_ranges
 from ..emoji_captions import normalize_token
@@ -71,7 +72,9 @@ def caption_text_measurer(font_family: Optional[str], font_px: int):
     """Return ``measure(text) -> px`` for text rendered by libass at ``font_px``.
 
     Uses the font's own advance widths when the font file is available, and a
-    deliberately wide per-character estimate otherwise.
+    deliberately wide per-character estimate otherwise. A letter the font lacks
+    is measured in the system font libass draws it from: Tamil and Malayalam
+    letters are far wider than the Latin average, and their lines left the frame.
     """
     font_path = (
         find_font_path(font_family, allow_all_user_fonts=True) if font_family else None
@@ -79,7 +82,17 @@ def caption_text_measurer(font_family: Optional[str], font_px: int):
     metrics = get_font_advance_metrics(font_path) if font_path else None
     if metrics is None:
         return lambda text: len(text) * font_px * 0.62
-    return lambda text: metrics.text_width(text, font_px)
+
+    def width(text: str) -> float:
+        if all(ord(ch) in metrics.advances for ch in text):
+            return metrics.text_width(text, font_px)
+        total = 0.0
+        for ch in text:
+            font = metrics if ord(ch) in metrics.advances else get_system_glyph_metrics(ord(ch)) or metrics
+            total += font.text_width(ch, font_px)
+        return total
+
+    return width
 
 
 def split_caption_chunk(
@@ -259,6 +272,21 @@ def escape_ass_text(value: str) -> str:
     )
 
 
+def ass_text_direction(text: str) -> str:
+    """Tags opening a line that holds Arabic, Hebrew or another right-to-left script; "" for any other text.
+
+    By default libass reads every line left to right and orders each colour span on its own, so the spoken
+    word's colour moved it to the wrong side of its neighbours and the full stop landed before the sentence.
+    ``\\fe-1`` orders the line as a whole; the invisible mark sets its direction from most of its letters,
+    not from the first word (an Arabic line may well open with a Latin name).
+    """
+    classes = [unicodedata.bidirectional(ch) for ch in text]
+    rtl = sum(kind in ("R", "AL") for kind in classes)
+    if not rtl:
+        return ""
+    return "{\\fe-1}" + ("\u200f" if rtl >= classes.count("L") else "\u200e")
+
+
 def ass_font_name(font_family: Optional[str]) -> str:
     if not font_family:
         return "Arial"
@@ -324,6 +352,20 @@ def ensure_glyph_coverage(
 def _title_width(text: str) -> int:
     """Width in average Latin characters: a Han, kana or Hangul character is about two."""
     return sum(2 if unicodedata.east_asian_width(character) in "WF" else 1 for character in text)
+
+
+# Width of an average Latin title character, in font sizes.
+TITLE_CHAR_EM = 0.52
+
+
+def _title_line_length(line: str) -> float:
+    """``_title_width`` for fitting a line to the frame: Tamil and its like take the width of the font that draws them."""
+    drawn = 0.0
+    for character in line:
+        # Indic and South-East Asian letters: drawn by a system font, at that font's own widths.
+        font = get_system_glyph_metrics(ord(character)) if 0x0900 <= ord(character) < 0x1100 else None
+        drawn += font.text_width(character, 1) / TITLE_CHAR_EM if font else _title_width(character)
+    return max(_title_width(line), drawn)
 
 
 def _title_lines(title: str, max_chars: int) -> List[str]:
@@ -425,12 +467,13 @@ def build_point_label_ass(
         )
         if end - start < POINT_LABEL_MIN_SECONDS:
             continue
-        max_chars = max(10, int(usable_width / (base_px * 0.52)))
+        max_chars = max(10, int(usable_width / (base_px * TITLE_CHAR_EM)))
         lines = _title_lines(text_value, max_chars)
-        longest = max(_title_width(line) for line in lines)
-        size = f"\\fs{max(24, int(usable_width / (longest * 0.52)))}" if longest > max_chars else ""
+        longest = max(_title_line_length(line) for line in lines)
+        size = f"\\fs{max(24, int(usable_width / (longest * TITLE_CHAR_EM)))}" if longest > max_chars else ""
         placement = f"\\an2\\pos({video_width // 2},{round(video_height * position_y)})" if position_y is not None else ""
-        body = "\\N".join(escape_ass_text(line) for line in lines)
+        direction = ass_text_direction(text_value)
+        body = "\\N".join(direction + escape_ass_text(line) for line in lines)
         if time_map is not None:
             start, end = time_map(start), time_map(end)
         events.append(
@@ -510,12 +553,12 @@ def build_hook_title_ass(
     elif editor_style is not None:
         base_px = int(editor_style["base_px"])
     usable_width = video_width - 2 * max(48, int(video_width * HOOK_TITLE_SIDE_MARGIN_FRAC))
-    max_chars = max(10, int(usable_width / (base_px * 0.52)))
+    max_chars = max(10, int(usable_width / (base_px * TITLE_CHAR_EM)))
     lines = _title_lines(title_text, max_chars)
-    longest = max(_title_width(line) for line in lines)
+    longest = max(_title_line_length(line) for line in lines)
     hook_px = base_px
     if longest > max_chars:
-        fitted = int(usable_width / (longest * 0.52))
+        fitted = int(usable_width / (longest * TITLE_CHAR_EM))
         hook_px = min(base_px, max(1, fitted))
         if editor_style is not None:
             hook_px = max(30, hook_px)
@@ -551,6 +594,7 @@ def build_hook_title_ass(
     )
 
     # Accent power words / numbers in the template highlight colour.
+    direction = ass_text_direction(title_text)
     rendered_lines: List[str] = []
     for line in lines:
         spans: List[str] = []
@@ -559,7 +603,7 @@ def build_hook_title_ass(
             accented = bool(token) and (token in POWER_WORDS or any(c.isdigit() for c in token))
             color = highlight if accented else primary
             spans.append(f"{{\\c{color}}}{escape_ass_text(word)}")
-        rendered_lines.append(" ".join(spans))
+        rendered_lines.append(direction + " ".join(spans))
     text = "\\N".join(rendered_lines)
 
     start = 0.12
@@ -575,7 +619,7 @@ def build_hook_title_ass(
 
         # The block as libass draws it: the widest line, with the outline or the backing box around it.
         pad = outline_px + shadow_px
-        block_width = (min(usable_width, min(longest, max_chars) * hook_px * 0.52) + 2 * pad) / video_width
+        block_width = (min(usable_width, min(longest, max_chars) * hook_px * TITLE_CHAR_EM) + 2 * pad) / video_width
         block_height = (len(lines) * hook_px * HOOK_TITLE_LINE_HEIGHT + 2 * pad) / video_height
         if center_y is None:
             slot = place_title(
@@ -626,7 +670,7 @@ def build_hook_title_ass(
     ]
     if heavy:
         # libass has no soft shadow: a blurred, half-transparent black copy with a wider edge, under the crisp title.
-        plain = "\\N".join(escape_ass_text(line) for line in lines)
+        plain = "\\N".join(direction + escape_ass_text(line) for line in lines)
         blur = max(4, round(hook_px * 0.09))
         events.insert(0, (
             f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Hook,,0,0,0,,"
@@ -1200,6 +1244,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         chunk_end = display_ends[line_index] if display_ends is not None else float(chunk[-1]["end"])
         prefix = line_prefix(chunk_scale)
         entrance_tags = line_entrance(chunk_scale)
+        direction = ass_text_direction(" ".join(str(word.get("text", "")) for word in chunk))
         outline_px, shadow_px, box_bord = original_geometry
         placement = (caption_placements[chunk_start // chunk_size]
                      if caption_placements and chunk_start // chunk_size < len(caption_placements) else None)
@@ -1240,7 +1285,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 # once per word.
                 entrance = f"{{{entrance_tags}}}" if (entrance_tags and local_i == 0) else ""
                 events.append(
-                    f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{entrance}{line}"
+                    f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{entrance}{direction}{line}"
                 )
         else:
             start = float(chunk[0]["start"])
@@ -1270,7 +1315,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     f"\\t({rise},{settle},\\fscx{full}\\fscy{full})}}"
                 )
             events.append(
-                f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{effect}{chunk_text}"
+                f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{effect}{direction}{chunk_text}"
             )
 
     all_events = hook_events + events

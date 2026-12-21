@@ -15,7 +15,7 @@ import uuid
 
 from .caption_templates import get_template
 from .workflows.language import is_no_space
-from .media.ffmpeg import audio_edge_fades, ffmpeg_escape_filter_path, ffprobe_video_size
+from .media.ffmpeg import audio_edge_fades, ffprobe_video_size, subtitles_filter_fragment
 from .media.source_limits import FPS_EPSILON, MAX_OUTPUT_FPS, probe_video_geometry
 from .video_utils import (
     ass_fonts_dir,
@@ -287,9 +287,7 @@ def overlay_custom_captions(
             font_family or get_template(caption_template)["font_family"]
         )
         fonts_dir = ass_fonts_dir(effective_font_family)
-        subtitle_filter = f"subtitles=filename={ffmpeg_escape_filter_path(ass_path)}"
-        if fonts_dir:
-            subtitle_filter += f":fontsdir={ffmpeg_escape_filter_path(fonts_dir)}"
+        subtitle_filter = subtitles_filter_fragment(ass_path, fonts_dir)
         _run(
             [
                 "ffmpeg",
