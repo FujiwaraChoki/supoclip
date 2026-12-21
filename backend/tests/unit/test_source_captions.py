@@ -703,3 +703,15 @@ def test_direct_render_checks_text_in_the_later_kept_range(tmp_path, monkeypatch
         output_format="original", add_subtitles=True, extend_to_sentence=False, layout_report=report,
     )
     assert report["source_captions"] == "avoid"
+
+
+def test_a_clip_whose_caption_rows_cannot_be_decoded_is_not_taken_for_one_without_captions(tmp_path, monkeypatch):
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    with pytest.raises(RuntimeError):
+        source_captions.track_caption_boxes(broken, (0.8, 0.9), (0.2, 0.8), 960, 540, 2.0)
+    # Nothing is painted, and the caller is told so: ours then stay clear of the band.
+    monkeypatch.setattr("src.media.ffmpeg.ffprobe_video_size", lambda _path: (960, 540))
+    monkeypatch.setattr("src.media.ffmpeg.ffprobe_duration", lambda _path: 2.0)
+    captions = SourceCaptions(band=(0.8, 0.9), left=0.2, right=0.8, kind="speech", coverage=0.95, match=1.0)
+    assert source_captions.build_mask_caption_filter(broken, captions, [(0.0, 2.0)]) is None

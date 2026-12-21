@@ -170,7 +170,9 @@ def track_caption_boxes(
     clip_start: float = 0.0, clip_duration: Optional[float] = None,
     keep_ranges: Optional[List[Tuple[float, float]]] = None, output_offsets: Optional[List[float]] = None,
 ) -> List[PaintBox]:
-    """Timed boxes around the caption lines ``band`` holds, over the whole clip. [] when none are found."""
+    """Timed boxes around the caption lines ``band`` holds, over the whole clip. [] when none are found.
+
+    Raises RuntimeError when the picture could not be read: that is not the same as a clip without captions."""
     from .ffmpeg import build_analysis_range_args
     from .frame_pack import fast_decode_input_args
     from .screen_text import dedup_thumb, same_picture
@@ -193,9 +195,10 @@ def track_caption_boxes(
         capture_output=True, timeout=300,
     )
     size = TRACK_WIDTH * strip_h * 3
-    count = len(result.stdout) // size if result.returncode == 0 else 0
-    if not count:
-        return []
+    count = len(result.stdout) // size
+    if result.returncode != 0 or not count:
+        reason = result.stderr.decode("utf-8", "replace").strip()[-300:]
+        raise RuntimeError(f"the caption rows could not be decoded: {reason or 'no frames'}")
     strips = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
     # A held picture is looked at once.
     first_of: List[int] = []
