@@ -103,14 +103,10 @@ from src.media.source_captions import (  # noqa: E402
     band_in_output,
     captions_from_frames,
     cropped_intervals,
-    mask_box,
     mask_caption_band,
-    mask_filter,
     cut_intervals,
     plan_caption_action,
-    presence_intervals,
     sample_moments,
-    text_energy,
 )
 
 
@@ -241,74 +237,12 @@ def test_what_the_render_does_with_source_captions(captions, cropped, expected):
     assert plan_caption_action(captions, cropped, 30.0) == expected
 
 
-def test_the_mask_covers_the_band_and_only_the_cropped_stretches():
-    # The whole width of the band: a line longer than any that was read would stick out of a narrower box,
-    # cut off and legible.
-    assert mask_box(SPEECH, 1280, 720) == (1, 518, 1278, 58)
-    # Filled from the box's edges, then softened: a smooth patch, no streaks with glyph shapes in them.
-    assert mask_filter(SPEECH, 1280, 720, [(0.0, 30.0)], 30.0) == (
-        "delogo=x=1:y=518:w=1278:h=58,split[whole][patch];[patch]crop=1278:58:1:518,gblur=sigma=8[soft];"
-        "[whole][soft]overlay=1:518")
-    gated = mask_filter(SPEECH, 1280, 720, [(0.0, 10.0), (18.0, 30.0)], 30.0)
-    when = ":enable='between(t,0.000,10.000)+between(t,18.000,30.000)'"
-    assert gated == (
-        f"delogo=x=1:y=518:w=1278:h=58{when},split[whole][patch];[patch]crop=1278:58:1:518,gblur=sigma=8[soft];"
-        f"[whole][soft]overlay=1:518{when}")
-    assert mask_filter(SPEECH, 1280, 720, [], 30.0) is None
-
-
-def test_text_presence_follows_the_frames_that_were_read():
-    times = [i * 0.2 + 0.1 for i in range(50)]                       # 10 s at 5 fps
-    energies = [0.12 if 2.0 <= t < 4.0 or 7.0 <= t < 8.0 else 0.01 for t in times]
-    found = presence_intervals(times, energies, shown=[3.0, 7.5], absent=[1.0, 5.0, 9.0], duration=10.0)
-    assert found is not None and len(found) == 2
-    assert found[0][0] == pytest.approx(1.8, abs=0.11) and found[0][1] == pytest.approx(4.2, abs=0.11)
-    assert found[1][0] == pytest.approx(6.8, abs=0.11) and found[1][1] == pytest.approx(8.2, abs=0.11)
-    # Nothing separates the two sets (a busy shirt under the box): unknown, the whole stretch is painted.
-    assert presence_intervals(times, [0.05] * 50, shown=[3.0], absent=[1.0], duration=10.0) is None
-    assert presence_intervals(times, energies, shown=[3.0], absent=[], duration=10.0) is None
-
-
 def test_where_the_band_lands_in_the_output():
     assert band_in_output(SPEECH, "original", 1920, 1080, None) == SPEECH.band
     top, bottom = band_in_output(SPEECH, "vertical", 1920, 1080, "fit")
     assert top == pytest.approx(0.5 + 0.24 * 607.5 / 1920) and bottom == pytest.approx(0.5 + 0.28 * 607.5 / 1920)
     assert band_in_output(SPEECH, "vertical", 1080, 1920, "crop") == band_through_full_height_crop(SPEECH.band)
     assert band_in_output(SPEECH, "vertical", 1920, 1080, "interview") is None
-
-
-def test_masking_removes_the_lines_and_leaves_the_rest_of_the_picture(tmp_path):
-    # A grey picture with a block of hard vertical stripes (stand-in for letters) in the band for the first 2 s.
-    video = tmp_path / "subtitled.mp4"
-    stripes = "".join(f",drawbox=x={420 + 16 * i}:y=540:w=6:h=28:color=white:t=fill:enable='lt(t,2)'" for i in range(28))
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x606060:s=1280x720:r=10:d=4",
-         "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "4",
-         "-vf", "drawbox=x=100:y=100:w=200:h=200:color=red:t=fill" + stripes,
-         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(video)],
-        check=True, capture_output=True)
-    captions = SourceCaptions(band=(0.75, 0.79), left=0.3, right=0.7, kind="speech", coverage=0.5, match=1.0,
-                              shown=(0.5, 1.5), absent=(2.5, 3.5))
-
-    def band_energy(seconds):
-        capture = cv2.VideoCapture(str(video))
-        capture.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000)
-        ok, frame = capture.read()
-        capture.release()
-        assert ok
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        return text_energy(gray[540:568, 400:880]), frame[150:250, 150:250].mean(axis=(0, 1))
-
-    before, red_before = band_energy(1.0)
-    assert before > 0.05
-    assert mask_caption_band(video, captions, [(0.0, 4.0)]) is True
-    after, red_after = band_energy(1.0)
-    assert after < before * 0.1
-    assert np.allclose(red_before, red_after, atol=12)
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(video)],
-        capture_output=True, text=True, check=True)
-    assert sorted(probe.stdout.split()) == ["audio", "video"]
 
 
 def test_analysis_reads_frames_at_speech_moments_and_takes_a_second_look(tmp_path, monkeypatch):
@@ -346,33 +280,6 @@ def test_a_clip_without_any_text_costs_only_the_first_look(tmp_path):
     assert source_captions.analyze_source_captions(
         video, [], read=lambda _p, moment, _r: reads.append(moment) or []) is None
     assert len(reads) == source_captions.FIRST_LOOK_SAMPLES
-
-
-def test_captions_that_are_almost_always_there_are_painted_throughout(tmp_path, monkeypatch):
-    # The presence test can miss a faint line; with captions in most of the clip a missed line would show cut
-    # off, so the whole cropped stretch is painted. Only captions that come and go are gated by presence.
-    calls = []
-    monkeypatch.setattr(source_captions, "caption_presence", lambda *_a: calls.append(1) or [(0.0, 1.0)])
-    commands = []
-
-    def run(command):
-        commands.append(command)
-        Path(command[-1]).write_bytes(b"masked")
-        return type("Result", (), {"returncode": 0})()
-
-    monkeypatch.setattr("src.media.ffmpeg.run_ffmpeg_command", run)
-    monkeypatch.setattr("src.media.ffmpeg.ffprobe_video_size", lambda _p: (1280, 720))
-    monkeypatch.setattr("src.media.ffmpeg.ffprobe_duration", lambda _p: 30.0)
-    video = tmp_path / "clip.mp4"
-    video.write_bytes(b"source")
-    always = SourceCaptions(band=(0.8, 0.9), left=0.2, right=0.8, kind="speech", coverage=0.9, match=0.9,
-                            shown=(1.0,), absent=(2.0,))
-    assert mask_caption_band(video, always, [(0.0, 30.0)]) is True
-    assert calls == [] and "enable" not in commands[-1][commands[-1].index("-filter_complex") + 1]
-    sometimes = SourceCaptions(band=(0.8, 0.9), left=0.2, right=0.8, kind="speech", coverage=0.3, match=0.9,
-                               shown=(1.0,), absent=(2.0,))
-    assert mask_caption_band(video, sometimes, [(0.0, 30.0)]) is True
-    assert calls == [1] and "between(t,0.000,1.000)" in commands[-1][commands[-1].index("-filter_complex") + 1]
 
 
 def test_captions_at_the_top_and_the_bottom_are_two_bands_and_both_are_painted(tmp_path, monkeypatch):
@@ -436,30 +343,10 @@ def test_words_in_the_middle_of_the_picture_stay_unless_they_are_a_caption_track
     assert plan_caption_action(both, [(0.0, 30.0)], 30.0) == "mask"
 
     # A caption track for everything that is said, set at chest height, is captions: it is up in nearly
-    # every frame, which key words are not. Outside the caption strips a patch is never always there: it is
-    # timed by the text, and when that cannot be told only the moments the words were read are painted.
+    # every frame, which key words are not.
     track = SourceCaptions(band=(0.45, 0.55), left=0.1, right=0.9, kind="speech", coverage=0.95, match=0.95,
                            shown=(1.0, 7.0), absent=(4.0,))
     assert track.paintable == (track,) and plan_caption_action(track, [(0.0, 30.0)], 30.0) == "mask"
-    commands = []
-
-    def run(command):
-        commands.append(command)
-        Path(command[-1]).write_bytes(b"masked")
-        return type("Result", (), {"returncode": 0})()
-
-    monkeypatch.setattr("src.media.ffmpeg.run_ffmpeg_command", run)
-    monkeypatch.setattr("src.media.ffmpeg.ffprobe_video_size", lambda _p: (1280, 720))
-    monkeypatch.setattr("src.media.ffmpeg.ffprobe_duration", lambda _p: 30.0)
-    video = tmp_path / "clip.mp4"
-    video.write_bytes(b"source")
-    monkeypatch.setattr(source_captions, "caption_presence", lambda *_a: [(4.0, 8.0)])
-    assert mask_caption_band(video, track, [(0.0, 30.0)]) is True
-    assert "between(t,4.000,8.000)" in commands[-1][commands[-1].index("-filter_complex") + 1]
-    monkeypatch.setattr(source_captions, "caption_presence", lambda *_a: None)
-    assert mask_caption_band(video, track, [(0.0, 30.0)]) is True
-    graph = commands[-1][commands[-1].index("-filter_complex") + 1]
-    assert "between(t,0.400,1.600)" in graph and "between(t,6.400,7.600)" in graph and "between(t,3." not in graph
 
 
 def test_captions_shown_only_on_stressed_phrases_are_found_from_two_frames():
@@ -557,19 +444,6 @@ def test_the_second_line_of_a_two_line_subtitle_is_part_of_the_band():
     assert captions_from_frames(frames, [_said(text) for text in one]).band[0] == pytest.approx(0.833)
 
 
-def test_a_line_that_was_read_is_painted_whatever_its_edge_energy_says():
-    # A short line over a busy picture measured below the level for half a second, between two lines that
-    # measured above it: it showed, cut off, under ours. The moments it was read count as text.
-    times = [i * 0.2 + 0.1 for i in range(50)]                       # 10 s at 5 fps
-    energies = [0.12 if 2.0 <= t < 4.0 or 4.6 <= t < 6.0 else 0.01 for t in times]
-    read = [2.2, 2.6, 3.0, 3.4, 4.3, 5.0, 5.4, 5.8, 8.8]
-    found = presence_intervals(times, energies, shown=read, absent=[1.0, 7.4], duration=10.0)
-    assert found is not None
-    assert any(start <= 4.3 <= end for start, end in found)          # the weak line, bridged
-    assert any(start <= 8.8 <= end for start, end in found)          # a read moment with no energy at all
-    assert not any(start <= 7.4 <= end for start, end in found)      # an empty stretch stays unpainted
-
-
 def test_how_far_the_lines_reach_is_taken_from_the_lines_that_were_read():
     # Rows found by their shape alone have no measured width. Their nominal one made narrow captions look
     # wider than the crop that held them, so they were painted out instead of kept.
@@ -632,22 +506,14 @@ def test_a_subtitle_that_shares_its_rows_with_a_score_bar_is_painted_only_where_
     # It cannot carry the clip, whatever share of the frames the rows hold text in.
     assert plan_caption_action(found, [], 60.0, cut=[]) == "avoid"
     assert plan_caption_action(found, [(0.0, 60.0)], 60.0, cut=[]) == "mask"
-    commands = []
-
-    def run(command):
-        commands.append(command)
-        Path(command[-1]).write_bytes(b"masked")
-        return type("Result", (), {"returncode": 0})()
-
-    monkeypatch.setattr("src.media.ffmpeg.run_ffmpeg_command", run)
+    # The score bar is text too, and is found at its own moments.
     monkeypatch.setattr("src.media.ffmpeg.ffprobe_video_size", lambda _p: (1280, 720))
     monkeypatch.setattr("src.media.ffmpeg.ffprobe_duration", lambda _p: 60.0)
-    monkeypatch.setattr(source_captions, "caption_presence", lambda *_a: [(0.0, 60.0)])     # the score bar is text too
-    video = tmp_path / "clip.mp4"
-    video.write_bytes(b"source")
-    assert mask_caption_band(video, found, [(0.0, 60.0)]) is True
-    graph = commands[-1][commands[-1].index("-filter_complex") + 1]
-    assert graph.count("between(") == 2 and graph.count("between(t,2.400,3.900)") == 2    # the box and its soft patch
+    monkeypatch.setattr(source_captions, "paint_covers_faces", lambda *_a, **_k: False)
+    monkeypatch.setattr(source_captions, "track_caption_boxes", lambda *_a, **_k: [
+        _paint(2.4, 3.9, 0.3, 0.7), _paint(16.0, 45.0, 0.3, 0.7)])
+    graph = source_captions.build_mask_caption_filter(tmp_path / "clip.mp4", found, [(0.0, 60.0)])
+    assert "between(t,2.400,3.900)" in graph and "between(t,16." not in graph
 
 
 def test_a_misread_taller_than_any_caption_line_is_not_a_line():
@@ -680,98 +546,128 @@ def test_a_games_subtitles_stay_one_band_painted_throughout_though_the_streamer_
 
 # --- a camera in the frame is never painted over ------------------------------------------------------------
 
-from src.media.source_captions import faces_in_rows, mask_boxes  # noqa: E402
+from src.media.caption_paint import PaintBox, boxes_from_samples, caption_rects, join_pieces, paint_filter  # noqa: E402
+from src.media.source_captions import boxes_beside_cameras, paint_covers_faces  # noqa: E402
 
 # A reaction stream: a webcam in the bottom-left corner, the video's own captions in the lower strip to its right.
 BOTTOM_LEFT_CAM = (0.0, 0.62, 0.26, 1.0)
-BOTTOM_RIGHT_CAM = (0.74, 0.62, 1.0, 1.0)
-BESIDE_CAM = SourceCaptions(band=(0.80, 0.86), left=0.40, right=0.85, kind="speech", coverage=0.9, match=0.9)
 
 
-def _spans(boxes):
-    return [(x, x + w) for x, _y, w, _h in boxes]
+def _paint(start, end, x0, x1, y0=0.80, y1=0.86):
+    return PaintBox(start, end, x0, y0, x1, y1, line=0.04)
 
 
-def _overlaps(boxes, camera, width, height):
-    x0, y0, x1, y1 = camera[0] * width, camera[1] * height, camera[2] * width, camera[3] * height
-    return any(min(x + w, x1) > max(x, x0) and min(y + h, y1) > max(y, y0) for x, y, w, h in boxes)
-
-
-@pytest.mark.parametrize("camera", [BOTTOM_LEFT_CAM, BOTTOM_RIGHT_CAM])
-def test_the_painted_row_is_cut_around_a_corner_camera(camera):
-    captions = SourceCaptions(band=(0.80, 0.86), left=0.35, right=0.65, kind="speech", coverage=0.9, match=0.9)
-    boxes = mask_boxes(captions, 1920, 1080, [camera])
-    assert boxes, "the lines beside the camera are still painted"
-    assert not _overlaps(boxes, camera, 1920, 1080)
-    # The lines themselves are inside what is painted.
-    assert any(x <= 0.35 * 1920 and 0.65 * 1920 <= x + w for x, _y, w, _h in boxes)
-
-
-def test_lines_beside_a_bottom_left_camera_are_painted_only_to_its_right():
-    boxes = mask_boxes(BESIDE_CAM, 1920, 1080, [BOTTOM_LEFT_CAM])
-    assert boxes is not None and len(boxes) == 1
-    (left, right), = _spans(boxes)
-    assert left >= 0.26 * 1920 and right <= 1919
-
-
-def test_lines_drawn_across_the_camera_are_not_painted_at_all():
+def test_boxes_are_cut_beside_a_camera_and_given_up_across_one():
+    beside = _paint(0.0, 5.0, 0.22, 0.85)
+    (cut,) = boxes_beside_cameras([beside], [BOTTOM_LEFT_CAM])
+    assert cut.x0 > BOTTOM_LEFT_CAM[2] and cut.x1 == 0.85
     # Captions that run over the webcam: painting them would blur the face, so the band is left (and avoided).
-    across = SourceCaptions(band=(0.80, 0.86), left=0.05, right=0.60, kind="speech", coverage=0.9, match=0.9)
-    assert mask_boxes(across, 1920, 1080, [BOTTOM_LEFT_CAM]) is None
-    assert mask_filter(across, 1920, 1080, [(0.0, 30.0)], 30.0, exclude_boxes=[BOTTOM_LEFT_CAM]) is None
+    assert boxes_beside_cameras([_paint(0.0, 5.0, 0.05, 0.60)], [BOTTOM_LEFT_CAM]) is None
+    # A camera above the lines changes nothing.
+    assert boxes_beside_cameras([beside], [(0.0, 0.0, 0.26, 0.35)]) == [beside]
 
 
-def test_a_camera_above_the_band_does_not_change_the_full_width_row():
-    top_cam = (0.0, 0.0, 0.26, 0.35)
-    assert mask_boxes(BESIDE_CAM, 1920, 1080, [top_cam]) == [mask_box(BESIDE_CAM, 1920, 1080)]
-    assert mask_boxes(BESIDE_CAM, 1920, 1080) == [mask_box(BESIDE_CAM, 1920, 1080)]
+def _caption_clip(path, texts, *, size=(960, 540), row=470, seconds=1, held=""):
+    """A textured picture with one line of large outlined text per second ("" for none)."""
+    width, height = size
+    ys, xs = np.mgrid[0:height, 0:width]
+    ground = np.dstack([90 + 40 * np.sin(xs / 90.0), 100 + 30 * np.cos(ys / 70.0), 80 + 40 * np.sin((xs + ys) / 110.0)])
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, size)
+    try:
+        for text in texts:
+            frame = ground.astype(np.uint8)
+            if held:
+                cv2.putText(frame, held, (40, 60), cv2.FONT_HERSHEY_DUPLEX, 1.3, (255, 255, 255), 3, cv2.LINE_AA)
+            (wide, _tall), _base = cv2.getTextSize(text, cv2.FONT_HERSHEY_DUPLEX, 1.3, 3)
+            at = ((width - wide) // 2, row)
+            if text:
+                cv2.putText(frame, text, at, cv2.FONT_HERSHEY_DUPLEX, 1.3, (0, 0, 0), 9, cv2.LINE_AA)
+                cv2.putText(frame, text, at, cv2.FONT_HERSHEY_DUPLEX, 1.3, (255, 255, 255), 3, cv2.LINE_AA)
+            for _ in range(10 * seconds):
+                writer.write(frame)
+    finally:
+        writer.release()
+    return ground.astype(np.uint8)
 
 
-def test_the_filter_never_paints_the_camera_rectangle():
-    graph = mask_filter(BESIDE_CAM, 1920, 1080, [(0.0, 30.0)], 30.0, exclude_boxes=[BOTTOM_LEFT_CAM], tag="b0")
-    assert graph is not None
-    for x, w in re.findall(r"delogo=x=(\d+):y=\d+:w=(\d+)", graph):
-        assert int(x) >= 0.26 * 1920 and int(x) + int(w) <= 1920
-    # A camera in the middle of the row: two pieces, each with its own pads.
-    middle = (0.45, 0.7, 0.55, 1.0)
-    wide = SourceCaptions(band=(0.80, 0.86), left=0.1, right=0.9, kind="speech", coverage=0.9, match=0.9)
-    two = mask_filter(wide, 1920, 1080, [(0.0, 30.0)], 30.0, exclude_boxes=[middle], tag="b0")
-    assert two.count("delogo=") == 2 and "[wholeb00]" in two and "[wholeb01]" in two and "[pieceb01]" in two
-    for x, w in re.findall(r"delogo=x=(\d+):y=\d+:w=(\d+)", two):
-        assert int(x) + int(w) <= 0.45 * 1920 or int(x) >= 0.55 * 1920
+def _frame_of(path, seconds):
+    capture = cv2.VideoCapture(str(path))
+    capture.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000)
+    ok, frame = capture.read()
+    capture.release()
+    assert ok
+    return frame
+
+
+def test_only_the_lines_are_painted_while_they_show_and_the_patch_looks_like_the_picture(tmp_path):
+    # The row used to be painted across the whole width, interpolated from its edges: streaks a fifth of the
+    # picture tall, also in shots without text.
+    video = tmp_path / "subtitled.mp4"
+    ground = _caption_clip(video, ["and then we", "", "", "THIS IS A MUCH LONGER LINE"], held="CHANNEL")
+    captions = SourceCaptions(band=(0.82, 0.89), left=0.36, right=0.64, kind="speech", coverage=0.5, match=1.0,
+                              shown=(0.5,), absent=(1.5, 2.5))     # the longest line was not among those read
+    before = [_frame_of(video, t) for t in (0.5, 1.8, 3.5)]
+    assert mask_caption_band(video, captions, [(0.0, 4.0)]) is True
+    after = [_frame_of(video, t) for t in (0.5, 1.8, 3.5)]
+    row = slice(430, 490)
+    for index in (0, 2):
+        assert np.abs(before[index][row].astype(int) - ground[row]).max() > 100
+        left_over = np.abs(cv2.GaussianBlur(after[index][row], (0, 0), 1.5).astype(int) - ground[row])
+        assert left_over.max() < 30          # no letters, no streaks: the ground's own soft colours
+    # No text: the row is the source's own, and so is the rest of the picture at every moment.
+    assert np.abs(after[1][row].astype(int) - before[1][row]).mean() < 4
+    assert np.abs(after[0][row, :150].astype(int) - before[0][row, :150]).mean() < 4
+    assert np.abs(after[2][:300].astype(int) - before[2][:300]).mean() < 4
 
 
 def test_masking_a_reaction_frame_leaves_the_webcam_untouched(tmp_path):
-    # A grey 16:9 picture: a bright, detailed "webcam" in the bottom-left corner and caption-like stripes to its
-    # right in the same rows. The stripes go; every pixel of the webcam stays as it was.
     video = tmp_path / "reaction.mp4"
-    cam = "drawbox=x=0:y=700:w=500:h=380:color=0xd09060:t=fill"
-    cam += "".join(f",drawbox=x={40 + 40 * i}:y=760:w=12:h=260:color=0x302010:t=fill" for i in range(11))
-    stripes = "".join(f",drawbox=x={900 + 20 * i}:y=880:w=8:h=40:color=white:t=fill" for i in range(30))
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x606060:s=1920x1080:r=10:d=3",
-         "-vf", cam + stripes, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)],
-        check=True, capture_output=True)
-    captions = SourceCaptions(band=(880 / 1080, 920 / 1080), left=900 / 1920, right=1500 / 1920, kind="speech",
-                              coverage=0.9, match=1.0, shown=(0.5,), absent=())
-    camera = (0.0, 700 / 1080, 500 / 1920, 1.0)
+    _caption_clip(video, ["what is that thing"] * 2)
+    captions = SourceCaptions(band=(0.82, 0.89), left=0.3, right=0.7, kind="speech", coverage=0.9, match=1.0)
+    boxes = source_captions.track_caption_boxes(video, captions.band, (0.2, 0.8), 960, 540, 2.0)
+    assert boxes
+    camera = (0.0, 0.62, boxes[0].x0 + 0.03, 1.0)       # the text's padding reaches a little way into it
+    before = _frame_of(video, 1.0)
+    assert mask_caption_band(video, captions, [(0.0, 2.0)], exclude_boxes=[camera]) is True
+    after = _frame_of(video, 1.0)
+    edge = int(camera[2] * 960)
+    assert np.abs(after[340:, :edge].astype(int) - before[340:, :edge]).mean() < 4
+    assert np.abs(after[430:490, edge + 20:600].astype(int) - before[430:490, edge + 20:600]).max() > 100
 
-    def frame():
-        capture = cv2.VideoCapture(str(video))
-        capture.set(cv2.CAP_PROP_POS_MSEC, 1000)
-        ok, picture = capture.read()
-        capture.release()
-        assert ok
-        return picture
 
-    before = frame()
-    assert mask_caption_band(video, captions, [(0.0, 3.0)], exclude_boxes=[camera]) is True
-    after = frame()
-    gray_before = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY)
-    gray_after = cv2.cvtColor(after, cv2.COLOR_BGR2GRAY)
-    assert text_energy(gray_after[880:920, 880:1520]) < text_energy(gray_before[880:920, 880:1520]) * 0.1
-    webcam_diff = np.abs(after[700:1080, 0:500].astype(int) - before[700:1080, 0:500].astype(int))
-    assert webcam_diff.mean() < 2.0 and np.percentile(webcam_diff, 99) <= 12
+def test_pieces_of_a_line_are_one_box_and_neighbours_are_not_captions():
+    # One line split at a colour change; a row of its own right above; a corner clock; a huge title.
+    line = join_pieces([(0.30, 0.86, 0.45, 0.90), (0.455, 0.86, 0.66, 0.90), (0.92, 0.86, 0.98, 0.90)], 16 / 9)
+    assert line == [(0.30, 0.86, 0.66, 0.90), (0.92, 0.86, 0.98, 0.90)]
+    upper, title = (0.35, 0.81, 0.60, 0.85), (0.2, 0.6, 0.8, 0.8)
+    kept = caption_rects([*line, upper, title], (0.85, 0.91), (0.2, 0.8), 0.04)
+    assert kept == [(0.30, 0.86, 0.66, 0.90), upper]
+
+
+def test_a_line_missed_in_one_sample_stays_painted_and_a_new_line_gets_its_own_box():
+    seen, other = (0.3, 0.86, 0.6, 0.90), (0.1, 0.86, 0.9, 0.90)
+    boxes = boxes_from_samples(
+        [(1.0, [seen]), (1.17, []), (1.33, [seen]), (1.5, [other]), (4.0, [other])], 10.0, 16 / 9)
+    assert len(boxes) == 3
+    assert boxes[0].start < 1.0 and boxes[0].end > 1.33 and boxes[0].x0 < 0.3 and boxes[0].x1 > 0.6
+    assert boxes[1].x1 > 0.9 and boxes[2].start > 3.5
+    assert paint_filter([], 1920, 1080) is None
+
+
+def test_paint_is_given_up_only_where_text_covers_a_face(tmp_path):
+    video = tmp_path / "close.mp4"
+    _caption_clip(video, [""] * 4)
+    boxes = [_paint(0.0, 4.0, 0.3, 0.7)]
+
+    def face(y0, y1):
+        return lambda frame: [(0.4 * frame.shape[1], y0 * frame.shape[0], 0.2 * frame.shape[1],
+                               (y1 - y0) * frame.shape[0], 0.9)]
+
+    assert paint_covers_faces(video, boxes, 4.0, detect=face(0.62, 0.92)) is True
+    # A close-up whose chin ends just under the top of the line: the text is on the chest.
+    assert paint_covers_faces(video, boxes, 4.0, detect=face(0.2, 0.81)) is False
+    # The face is there, the text is not.
+    assert paint_covers_faces(video, [_paint(0.0, 0.4, 0.3, 0.7)], 4.0, detect=face(0.62, 0.92)) is False
 
 
 def test_masking_refuses_when_the_lines_cross_the_camera(tmp_path, monkeypatch):
@@ -781,37 +677,10 @@ def test_masking_refuses_when_the_lines_cross_the_camera(tmp_path, monkeypatch):
     monkeypatch.setattr("src.media.ffmpeg.ffprobe_duration", lambda _p: 30.0)
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"source")
+    monkeypatch.setattr(source_captions, "track_caption_boxes", lambda *_a, **_k: [_paint(0.0, 30.0, 0.05, 0.60)])
     across = SourceCaptions(band=(0.80, 0.86), left=0.05, right=0.60, kind="speech", coverage=0.9, match=0.9)
     assert mask_caption_band(video, across, [(0.0, 30.0)], exclude_boxes=[BOTTOM_LEFT_CAM]) is False
     assert commands == []
-
-
-def test_a_webcam_face_in_the_caption_rows_is_found_without_the_layout_saying_so(tmp_path):
-    video = tmp_path / "stream.mp4"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=640x360:r=5:d=4",
-         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)], check=True, capture_output=True)
-    # A face held in the bottom-left corner in every frame, and one that passes through the band once.
-    calls = []
-
-    def detect(frame):
-        calls.append(1)
-        h, w = frame.shape[:2]
-        faces = [(0.05 * w, 0.72 * h, 0.12 * w, 0.2 * h, 0.9)]
-        if len(calls) == 3:
-            faces.append((0.6 * w, 0.75 * h, 0.1 * w, 0.15 * h, 0.9))
-        return faces
-
-    found = faces_in_rows(video, [BESIDE_CAM], 640, 360, 4.0, detect=detect)
-    assert len(found) == 1
-    x0, y0, x1, y1 = found[0]
-    assert x0 <= 0.05 and x1 >= 0.17 and y0 <= 0.72 and y1 >= 0.92
-    # The camera found that way is painted around like a reported one.
-    boxes = mask_boxes(BESIDE_CAM, 640, 360, found)
-    assert boxes and not _overlaps(boxes, found[0], 640, 360)
-    # A face above the band does not count.
-    assert faces_in_rows(video, [BESIDE_CAM], 640, 360, 4.0,
-                         detect=lambda f: [(10, 10, 60, 60, 0.9)]) == []
 
 
 def test_direct_render_checks_text_in_the_later_kept_range(tmp_path, monkeypatch):

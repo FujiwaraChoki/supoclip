@@ -9,7 +9,7 @@ decides, per clip:
 - ``suppress``: the source already captions the speech and the layout shows
   those captions whole. Ours would say everything twice, so they are left off.
 - ``mask``: the layout crops the picture, so the source's lines are cut. They
-  are painted out of the cropped shots (``mask_caption_band``) and ours are
+  are painted out of the cropped shots (``media.caption_paint``) and ours are
   drawn as usual: one clean caption layer.
 - ``avoid``: text that is not the speech (a translation, a label, a title), or
   captions that only cover part of the clip: ours move clear of the band.
@@ -28,13 +28,14 @@ import re
 import subprocess
 import unicodedata
 from difflib import SequenceMatcher
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 
+from .caption_paint import PaintBox, clip_boxes, paint_filter, track_caption_boxes
 from .common import KENBURNS_FOCUS_Y, KENBURNS_ZOOM_DELTA, logger
 
 Band = Tuple[float, float]  # (top, bottom) as fractions of the frame height
@@ -335,19 +336,19 @@ SUBTITLE_MIN_CENTRE = 0.66      # subtitles sit below this height ...
 SUBTITLE_MAX_OFFSET = 0.12      # ... and their lines are centred to within this much of the frame width
 # Share of the clip a layout must crop before the source's lines count as cut.
 MASK_MIN_CROPPED_SHARE = 0.5
-MASK_PAD_FRAC = 0.02            # of the frame height, added around the painted-out box
-MASK_SOFTEN_SIGMA = 8           # blur of the painted box: no streaks, no glyph shapes
-# A camera inset (a streamer's or a reactor's webcam) is never painted: the painted row is cut around it.
+# A camera inset (a streamer's or a reactor's webcam) is never painted: the painted boxes are cut around it.
 MASK_CAMERA_PAD_FRAC = 0.01     # of the frame width, kept clear either side of a camera
-MASK_CAMERA_MAX_TEXT_SHARE = 0.25  # share of the lines' width over a camera past which the band is not painted
-MASK_MIN_PIECE_FRAC = 0.04      # of the frame width: a narrower painted piece beside a camera is left out
+MASK_CAMERA_MAX_TEXT_SHARE = 0.25  # share of the painted text over a camera past which nothing is painted
+MASK_COLUMN_SLACK = 0.05        # of the frame width: how far past the lines read a caption line may reach
+SUBTITLE_MAX_TRACK_OFFSET = 0.25  # a line centred further than this from the middle is no subtitle (a corner logo)
 
 # (x0, y0, x1, y1), 0-1 fractions of the source frame: a camera the mask must not paint over.
 CameraBox = Tuple[float, float, float, float]
-# Faces in the painted rows are looked for too, whatever the layout reported: a webcam it did not recognise.
+# Faces under the painted text are looked for too, whatever the layout reported: a webcam it did not recognise.
 FACE_CHECK_SAMPLES = 8
-FACE_CHECK_MIN_SHARE = 0.25     # of the sampled frames a face must be in, at about the same place
-FACE_CHECK_PAD = 0.5            # of the face's size, kept clear around it (hair, chin, a hand)
+FACE_CHECK_MIN_SHARE = 0.25     # of the sampled frames in which text covers a face for the paint to be given up
+FACE_MAX_COVERED = 0.12         # of a face's box that paint may touch (a chin at the edge of a line)
+
 # Painting replaces picture with a soft patch, so it is kept to where captions live and to a few lines.
 PAINT_BOTTOM_ZONE = 0.66        # a band centred below this height is in the bottom caption zone
 PAINT_TOP_ZONE = 0.24           # ... above this one, in the top caption zone
@@ -355,14 +356,9 @@ PAINT_MAX_HEIGHT = 0.16         # of the frame height
 PAINT_MAX_BANDS = 3
 # Outside the caption strips only a track that is up for nearly all of the speech is captions.
 CAPTION_TRACK_MIN_COVERAGE = 0.8
-PRESENCE_CELLS = 8              # columns of the caption box read separately
-PRESENCE_LEVEL_SHARE = 0.3      # the "text" level sits this far from the empty frames towards the text frames
-PRESENCE_FPS = 5                # how often the caption box is checked for text
+PRESENCE_CELLS = 8              # columns of the bottom strip read separately
 PRESENCE_EDGE_LEVEL = 80        # horizontal gradient of a letter's edge
-PRESENCE_SEPARATION = 1.3       # frames with text must have this many times the edges of frames without
-PRESENCE_MARGIN_SECONDS = 0.3   # painted before and after a detected line
-PRESENCE_READ_SECONDS = 0.6     # painted either side of a moment text was read, when it cannot be timed
-PRESENCE_JOIN_SECONDS = 1.5     # gaps shorter than this between two lines stay painted
+PAINT_COLUMN_HALF = 0.3         # of the frame width each side of the centre where a subtitle's lines may be
 
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 
@@ -1304,307 +1300,82 @@ def plan_caption_action(
     return "avoid"
 
 
-def mask_box(captions: SourceCaptions, width: int, height: int) -> Optional[Tuple[int, int, int, int]]:
-    """Pixels (x, y, w, h) of the box holding the source's caption lines, with room around them."""
-    pad = MASK_PAD_FRAC * height
-    top = int(max(1, captions.band[0] * height - pad))
-    bottom = int(min(height - 1, captions.band[1] * height + pad))
-    # The whole width: the longest line may not be among the frames read, and the end of a line left
-    # outside the box is a legible, cut-off remnant. Only cropped shots are painted, and they show a part.
-    left, right = 1, width - 1
-    if bottom - top < 4 or right - left < 4:
-        return None
-    return left, top, right - left, bottom - top
+def boxes_beside_cameras(boxes: Sequence[PaintBox], cameras: Sequence[CameraBox]) -> Optional[List[PaintBox]]:
+    """``boxes`` cut so that no camera is painted; None when the text runs over one and nothing may be painted.
 
-
-def mask_boxes(
-    captions: SourceCaptions, width: int, height: int, exclude_boxes: Sequence[CameraBox] = (),
-) -> Optional[List[Tuple[int, int, int, int]]]:
-    """The boxes (x, y, w, h) that paint the source's lines out without touching a camera; None: do not paint.
-
-    ``exclude_boxes`` are camera insets (``CameraBox``): a streamer's webcam in a corner, a reactor's camera.
-    The layout crops them out of this same frame and shows them in their own panel, so the full-width row
-    ``mask_box`` paints would blur straight across the face in every frame. The row is cut around every
-    camera it crosses. When the lines themselves run over a camera (captions drawn on top of the webcam),
-    nothing can be painted without blurring the face: None, and the caller keeps the band clear instead.
+    ``cameras`` are insets (``CameraBox``): a streamer's webcam in a corner, a reactor's camera. The layout
+    crops them out of this same frame and shows them in their own panel, so paint on one is a blurred face.
     """
-    whole = mask_box(captions, width, height)
-    if whole is None:
+    kept: List[PaintBox] = []
+    total = lost = 0.0
+    for box in boxes:
+        seconds = box.end - box.start
+        pieces = [(box.x0, box.x1)]
+        for x0, y0, x1, y1 in cameras:
+            if x1 <= x0 or min(box.y1, y1) <= max(box.y0, y0):
+                continue
+            a, b = x0 - MASK_CAMERA_PAD_FRAC, x1 + MASK_CAMERA_PAD_FRAC
+            pieces = [piece for lo, hi in pieces for piece in ((lo, min(hi, a)), (max(lo, b), hi)) if piece[1] > piece[0]]
+        total += seconds * (box.x1 - box.x0)
+        lost += seconds * (box.x1 - box.x0 - sum(hi - lo for lo, hi in pieces))
+        kept.extend(replace(box, x0=lo, x1=hi) for lo, hi in pieces)
+    if total and lost > MASK_CAMERA_MAX_TEXT_SHARE * total:
         return None
-    if not exclude_boxes:
-        return [whole]
-    x, top, box_w, tall = whole
-    bottom = top + tall
-    pad = MASK_CAMERA_PAD_FRAC * width
-    blocked: List[Tuple[float, float]] = []
-    text_width = max(captions.right - captions.left, 1e-6)
-    for x0, y0, x1, y1 in exclude_boxes:
-        if x1 <= x0 or y1 <= y0:
-            continue
-        if min(bottom, y1 * height) <= max(top, y0 * height):
-            continue        # the camera is above or below the painted row
-        over = max(0.0, min(captions.right, x1) - max(captions.left, x0))
-        if over / text_width > MASK_CAMERA_MAX_TEXT_SHARE:
-            return None
-        blocked.append((x0 * width - pad, x1 * width + pad))
-    pieces = [(float(x), float(x + box_w))]
-    for a, b in blocked:
-        pieces = [piece for lo, hi in pieces for piece in ((lo, min(hi, a)), (max(lo, b), hi)) if piece[1] > piece[0]]
-    boxes = []
-    for lo, hi in pieces:
-        left, right = int(np.ceil(lo)), int(np.floor(hi))
-        if right - left >= max(4, MASK_MIN_PIECE_FRAC * width):
-            boxes.append((left, top, right - left, tall))
-    if not boxes:
-        return None
-    # What is painted must hold the lines beside the camera: a piece too narrow to keep would leave them.
-    text_left, text_right = captions.left * width, captions.right * width
-    covered = sum(max(0.0, min(left + w, text_right) - max(left, text_left)) for left, _t, w, _h in boxes)
-    if covered < (1 - MASK_CAMERA_MAX_TEXT_SHARE) * (text_right - text_left) - 2 * pad:
-        return None
-    return boxes
+    return kept
 
 
-def faces_in_rows(
-    video_path: Path, bands: Sequence[SourceCaptions], width: int, height: int, duration: float,
+def paint_covers_faces(
+    video_path: Path, boxes: Sequence[PaintBox], duration: float,
     detect: Optional[Callable[[np.ndarray], Sequence[Sequence[float]]]] = None,
     *,
     clip_start: float = 0.0,
     keep_ranges: Optional[List[Tuple[float, float]]] = None,
     output_offsets: Optional[List[float]] = None,
-) -> List[CameraBox]:
-    """Faces that stay in the rows ``bands`` would paint (``CameraBox`` each, with room around them).
+) -> bool:
+    """Whether ``boxes`` would blur somebody's face again and again: captions written across the speaker.
 
-    A layout that knows its camera reports it (``camera_boxes``). This catches the rest: a corner webcam the
-    layout took for part of the picture, a speaker whose chin reaches the caption strip. A face seen in a few
-    frames only (a face in the video under the captions) does not count. ``detect`` returns (x, y, w, h, ...)
-    boxes in a BGR frame's pixels; YuNet by default. [] when nothing can be told.
+    A layout that knows its camera reports it (``boxes_beside_cameras``). This catches the rest: a webcam the
+    layout took for part of the picture, a close-up that reaches the caption rows. The face is compared with
+    what is painted at that very moment, so a line on the chest below a chin is no reason to leave it cut.
+    ``detect`` returns (x, y, w, h, ...) boxes in a BGR frame's pixels; YuNet by default.
     """
-    rows = [box for box in (mask_box(band, width, height) for band in bands) if box is not None]
-    if not rows or width <= 0 or height <= 0:
-        return []
+    if not boxes:
+        return False
     if detect is None:
         from .face_detection import open_yunet_detector
 
         detector = open_yunet_detector()
         if detector is None:
-            return []
+            return False
         detect = detector.detect
     capture = cv2.VideoCapture(str(video_path))
-    seen: List[Tuple[int, Tuple[float, float, float, float]]] = []
-    samples = 0
+    samples = covered = 0
     try:
         if not capture.isOpened():
-            return []
-        for index, moment in enumerate(np.linspace(0.0, max(0.0, duration - 0.1), FACE_CHECK_SAMPLES)):
-            src_t = _clip_moment_to_source_time(
-                float(moment), clip_start=clip_start, keep_ranges=keep_ranges, output_offsets=output_offsets
-            )
-            frame = _frame_at(capture, src_t)
+            return False
+        for moment in np.linspace(0.0, max(0.0, duration - 0.1), FACE_CHECK_SAMPLES):
+            active = [box for box in boxes if box.start <= moment <= box.end]
+            samples += 1
+            if not active:
+                continue
+            frame = _frame_at(capture, _clip_moment_to_source_time(
+                float(moment), clip_start=clip_start, keep_ranges=keep_ranges, output_offsets=output_offsets))
             if frame is None:
                 continue
-            samples += 1
-            scale_x, scale_y = width / frame.shape[1], height / frame.shape[0]
+            height, width = frame.shape[:2]
             for face in detect(frame):
-                x, y, w, h = (float(face[0]) * scale_x, float(face[1]) * scale_y,
-                              float(face[2]) * scale_x, float(face[3]) * scale_y)
-                pad_x, pad_y = FACE_CHECK_PAD * w, FACE_CHECK_PAD * h
-                if any(min(y + h + pad_y, top + tall) > max(y - pad_y, top) for _x, top, _w, tall in rows):
-                    seen.append((index, (x, y, w, h)))
+                x, y, w, h = (float(value) for value in face[:4])
+                painted = sum(
+                    max(0.0, min(x + w, box.x1 * width) - max(x, box.x0 * width))
+                    * max(0.0, min(y + h, box.y1 * height) - max(y, box.y0 * height))
+                    for box in active
+                )
+                if painted > FACE_MAX_COVERED * w * h:
+                    covered += 1
+                    break
     finally:
         capture.release()
-    if not samples:
-        return []
-    groups: List[List[Tuple[int, Tuple[float, float, float, float]]]] = []
-    for item in seen:
-        x, y, w, h = item[1]
-        for group in groups:
-            gx, gy, gw, gh = group[0][1]
-            if abs((x + w / 2) - (gx + gw / 2)) <= max(w, gw) and abs((y + h / 2) - (gy + gh / 2)) <= max(h, gh):
-                group.append(item)
-                break
-        else:
-            groups.append([item])
-    boxes: List[CameraBox] = []
-    for group in groups:
-        if len({index for index, _box in group}) < FACE_CHECK_MIN_SHARE * samples:
-            continue
-        x0 = min(x - FACE_CHECK_PAD * w for _i, (x, _y, w, _h) in group)
-        y0 = min(y - FACE_CHECK_PAD * h for _i, (_x, y, _w, h) in group)
-        x1 = max(x + w * (1 + FACE_CHECK_PAD) for _i, (x, _y, w, _h) in group)
-        y1 = max(y + h * (1 + FACE_CHECK_PAD) for _i, (_x, y, _w, h) in group)
-        boxes.append((max(0.0, x0 / width), max(0.0, y0 / height), min(1.0, x1 / width), min(1.0, y1 / height)))
-    return boxes
-
-
-def _intersect(
-    first: Sequence[Tuple[float, float]], second: Sequence[Tuple[float, float]]
-) -> List[Tuple[float, float]]:
-    return sorted(
-        (max(a, c), min(b, d)) for a, b in first for c, d in second if min(b, d) - max(a, c) > 0.02
-    )
-
-
-PRESENCE_MIN_HALF_WIDTH = 0.3   # of the frame width each side of the centre that is watched for text
-
-
-def text_box(captions: SourceCaptions, width: int, height: int) -> Optional[Tuple[int, int, int, int]]:
-    """Pixels (x, y, w, h) of where the source's lines were read, with room: the box watched for text.
-
-    Narrower than the painted box: the picture left and right of the lines (a sleeve, a window frame) has
-    edges of its own, and watching it too hides a short line among them.
-    """
-    box = mask_box(captions, width, height)
-    if box is None:
-        return None
-    _x, top, _w, tall = box
-    half = max(0.5 - captions.left, captions.right - 0.5, PRESENCE_MIN_HALF_WIDTH) + 0.04
-    left = int(max(1, (0.5 - half) * width))
-    right = int(min(width - 1, (0.5 + half) * width))
-    return (left, top, right - left, tall) if right - left >= 4 else None
-
-
-def text_energy(gray: np.ndarray) -> float:
-    """How much of a grey box is hard vertical edges: letters are, skin and cloth are not.
-
-    The box is read in PRESENCE_CELLS columns and the busiest one counts: one short word in a wide box is
-    as present as a full line.
-    """
-    if gray.size == 0:
-        return 0.0
-    edges = np.abs(cv2.Sobel(gray, cv2.CV_16S, 1, 0, ksize=3)) > PRESENCE_EDGE_LEVEL
-    cells = np.array_split(edges, PRESENCE_CELLS, axis=1)
-    return float(max(cell.mean() for cell in cells if cell.size))
-
-
-def presence_intervals(
-    times: Sequence[float], energies: Sequence[float], shown: Sequence[float], absent: Sequence[float],
-    duration: float,
-) -> Optional[List[Tuple[float, float]]]:
-    """When the caption box holds text, from its edge energy over time; None when that cannot be told.
-
-    The frames the OCR read are the labels: ``shown`` moments had a line in the band, ``absent`` ones had
-    not. When the two sets separate, every sample above a level just over the empty frames is text: a line
-    left in costs more than a moment painted for nothing. Intervals get a margin on both sides and close
-    over short gaps, so a line never flickers back in.
-    """
-    if not len(times) or not shown or not absent:
-        return None
-    grid = np.asarray(times, dtype=np.float64)
-    values = np.asarray(energies, dtype=np.float64)
-
-    def at(moments: Sequence[float]) -> np.ndarray:
-        return values[[int(np.argmin(np.abs(grid - moment))) for moment in moments]]
-
-    with_text, without = at(shown), at(absent)
-    low, high = float(np.percentile(without, 90)), float(np.percentile(with_text, 25))
-    if high < max(low * PRESENCE_SEPARATION, low + 0.005):
-        return None
-    level = low + PRESENCE_LEVEL_SHARE * (high - low)
-    # The moments a line was read count whatever their energy says: a short line over a busy picture can
-    # measure below the level, and it is the one thing known to be text.
-    present = sorted({float(moment) for moment, value in zip(grid, values) if value >= level} | {float(m) for m in shown})
-    intervals: List[List[float]] = []
-    for moment in present:
-        start, end = max(0.0, moment - PRESENCE_MARGIN_SECONDS), min(duration, moment + PRESENCE_MARGIN_SECONDS)
-        if intervals and start - intervals[-1][1] <= PRESENCE_JOIN_SECONDS + 1e-6:
-            intervals[-1][1] = max(intervals[-1][1], end)
-        else:
-            intervals.append([start, end])
-    return [(a, b) for a, b in intervals]
-
-
-def caption_presence(
-    video_path: Path,
-    captions: SourceCaptions,
-    *,
-    clip_start: float = 0.0,
-    clip_duration: Optional[float] = None,
-    keep_ranges: Optional[List[Tuple[float, float]]] = None,
-    output_offsets: Optional[List[float]] = None,
-) -> Optional[List[Tuple[float, float]]]:
-    """When ``video_path`` shows text in the caption box (clip seconds), or None for "assume always"."""
-    from .ffmpeg import build_analysis_range_args, ffprobe_duration, ffprobe_video_size, rendered_ranges_duration
-
-    width, height = ffprobe_video_size(video_path)
-    box = text_box(captions, width, height)
-    if box is None or not captions.shown or not captions.absent:
-        return None
-    x, y, w, h = box
-    out_w = max(2, min(w, 640) // 2 * 2)
-    out_h = max(2, int(round(h * out_w / w)) // 2 * 2)
-    vf_base = f"fps={PRESENCE_FPS},crop={w}:{h}:{x}:{y},scale={out_w}:{out_h}:flags=bilinear,format=gray"
-    decode_args = _analysis_decode_args()
-    if keep_ranges and len(keep_ranges) >= 2:
-        in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf_base, output_offsets)
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", *decode_args, *in_args, "-an", "-sn", *flt_args, "-f", "rawvideo", "-"]
-        dur = (
-            max(0.0, float(output_offsets[-1]) + keep_ranges[-1][1] - keep_ranges[-1][0])
-            if output_offsets is not None and len(output_offsets) == len(keep_ranges)
-            else rendered_ranges_duration(keep_ranges)
-        )
-    elif clip_duration is not None:
-        cmd = [
-            "ffmpeg", "-v", "error", "-nostdin", *decode_args,
-            "-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}",
-            "-i", str(video_path), "-an", "-sn", "-vf", vf_base, "-f", "rawvideo", "-",
-        ]
-        dur = float(clip_duration)
-    else:
-        cmd = [
-            "ffmpeg", "-v", "error", "-nostdin", *decode_args,
-            "-i", str(video_path), "-an", "-sn", "-vf", vf_base, "-f", "rawvideo", "-",
-        ]
-        dur = ffprobe_duration(video_path)
-    result = subprocess.run(cmd, capture_output=True, timeout=300)
-    size = out_w * out_h
-    count = len(result.stdout) // size if result.returncode == 0 else 0
-    if count < 2:
-        return None
-    frames = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, out_h, out_w)
-    times = [(index + 0.5) / PRESENCE_FPS for index in range(count)]
-    return presence_intervals(
-        times, [text_energy(frame) for frame in frames], captions.shown, captions.absent, dur
-    )
-
-
-def _enable(intervals: Sequence[Tuple[float, float]], duration: float) -> Optional[str]:
-    """ffmpeg ``enable`` option for ``intervals`` ("" for the whole clip), or None when there is nothing to do."""
-    spans = [(start, end) for start, end in intervals if end > start]
-    if not spans:
-        return None
-    if len(spans) == 1 and spans[0][0] <= 0.01 and spans[0][1] >= duration - 0.01:
-        return ""
-    return ":enable='" + "+".join(f"between(t,{start:.3f},{end:.3f})" for start, end in spans) + "'"
-
-
-def mask_filter(
-    captions: SourceCaptions, width: int, height: int, intervals: Sequence[Tuple[float, float]], duration: float,
-    exclude_boxes: Sequence[CameraBox] = (), tag: str = "",
-) -> Optional[str]:
-    """ffmpeg filter that paints one caption box out of ``intervals``.
-
-    The box is filled from its edges (``delogo``) and then softened, so what is left is a smooth patch of
-    the surrounding picture instead of streaks with glyph shapes in them. With ``exclude_boxes`` (cameras,
-    ``mask_boxes``) the row is painted in pieces beside them; ``tag`` keeps the pads of several stages apart.
-    """
-    found = mask_boxes(captions, width, height, exclude_boxes)
-    enable = _enable(intervals, duration)
-    if not found or enable is None:
-        return None
-    stages = []
-    for index, (left, top, box_w, box_h) in enumerate(found):
-        name = f"{tag}{index}" if (tag or len(found) > 1) else ""
-        stages.append(
-            f"delogo=x={left}:y={top}:w={box_w}:h={box_h}{enable},"
-            f"split[whole{name}][patch{name}];[patch{name}]crop={box_w}:{box_h}:{left}:{top},"
-            f"gblur=sigma={MASK_SOFTEN_SIGMA}[soft{name}];"
-            f"[whole{name}][soft{name}]overlay={left}:{top}{enable}"
-        )
-    graph = stages[0]
-    for index, stage in enumerate(stages[1:], start=1):
-        graph += f"[piece{tag}{index}];[piece{tag}{index}]" + stage
-    return graph
+    return covered >= max(2, FACE_CHECK_MIN_SHARE * samples)
 
 
 def build_mask_caption_filter(
@@ -1620,76 +1391,60 @@ def build_mask_caption_filter(
 ) -> Optional[str]:
     """Build the ``[0:v]...[painted]`` filtergraph that paints out source captions inline.
 
-    Returns ``None`` when painting is blocked (e.g. captions run over a camera),
-    ``""`` when paintable bands need no filter stages, or the complete filtergraph
+    Returns ``None`` when painting is blocked (captions run over a camera or a face),
+    ``""`` when there is no line to paint in ``intervals``, or the complete filtergraph
     reading ``[0:v]`` and outputting ``[painted]``.
     """
     from .ffmpeg import ffprobe_duration, ffprobe_video_size, rendered_ranges_duration
 
+    if not captions.paintable:
+        return None
     width, height = ffprobe_video_size(video_path)
     multi = keep_ranges if (keep_ranges and len(keep_ranges) >= 2) else None
+    slice_kw: Dict[str, Any] = {}
     if multi is not None:
         duration = (
             max(0.0, float(output_offsets[-1]) + multi[-1][1] - multi[-1][0])
             if output_offsets is not None and len(output_offsets) == len(multi)
             else rendered_ranges_duration(multi)
         )
-    elif clip_duration is not None:
-        duration = float(clip_duration)
-    else:
-        duration = ffprobe_duration(video_path)
-    slice_kw: Dict[str, Any] = {}
-    if multi is not None:
         slice_kw["keep_ranges"] = multi
         if output_offsets is not None:
             slice_kw["output_offsets"] = output_offsets
     elif clip_duration is not None:
+        duration = float(clip_duration)
         slice_kw["clip_start"] = clip_start
         slice_kw["clip_duration"] = clip_duration
+    else:
+        duration = ffprobe_duration(video_path)
 
-    face_kw = {k: v for k, v in slice_kw.items() if k != "clip_duration"}
-    try:
-        faces = faces_in_rows(video_path, captions.paintable, width, height, duration, **face_kw)
-    except Exception as exc:  # noqa: BLE001 - the layout's cameras still hold
-        logger.debug("Face check of the caption rows unavailable (%s)", exc)
-        faces = []
-    if faces:
-        logger.info("Faces in the source caption rows %s: painting around them", faces)
-    exclude_boxes = [*exclude_boxes, *faces]
-    if exclude_boxes and any(mask_boxes(band, width, height, exclude_boxes) is None for band in captions.paintable):
+    boxes: List[PaintBox] = []
+    for band in captions.paintable:
+        columns = (band.left - MASK_COLUMN_SLACK, band.right + MASK_COLUMN_SLACK)
+        if band.subtitle_like:
+            # The longest line may not be among the frames that were read; subtitles are centred lines.
+            columns = (min(columns[0], 0.5 - PAINT_COLUMN_HALF), max(columns[1], 0.5 + PAINT_COLUMN_HALF))
+        try:
+            found = track_caption_boxes(video_path, band.band, columns, width, height, duration, **slice_kw)
+        except Exception as exc:  # noqa: BLE001 - our captions stay clear of the band instead
+            logger.warning("Could not follow the source captions (%s); leaving them in the picture", exc)
+            return None
+        if band.subtitle_like:
+            found = [box for box in found if abs((box.x0 + box.x1) / 2 - 0.5) <= SUBTITLE_MAX_TRACK_OFFSET]
+        if band.mixed:
+            # The rows are shared with a score bar or a title: only the lines that were read as speech.
+            found = [box for box in found if any(box.start <= moment <= box.end for moment in band.shown)]
+        boxes.extend(found)
+    painted = boxes_beside_cameras(clip_boxes(boxes, intervals), exclude_boxes)
+    if painted is None:
         logger.info("Source captions run over the layout's camera; keeping ours clear of them instead")
         return None
-    stages: List[str] = []
-    for number, band in enumerate(captions.paintable):
-        spans = list(intervals)
-        if band.coverage < SUPPRESS_MIN_COVERAGE or not band.in_caption_zone or band.mixed:
-            try:
-                present = None if band.mixed else caption_presence(video_path, band, **slice_kw)
-            except Exception as exc:  # noqa: BLE001 - paint the whole stretch instead
-                logger.debug("Caption presence unavailable (%s)", exc)
-                present = None
-            if present is None and (band.mixed or not band.in_caption_zone):
-                present = []
-                for moment in sorted(band.shown):
-                    start, end = max(0.0, moment - PRESENCE_READ_SECONDS), moment + PRESENCE_READ_SECONDS
-                    if present and start <= present[-1][1]:
-                        present[-1] = (present[-1][0], end)
-                    else:
-                        present.append((start, end))
-            if present is not None:
-                spans = _intersect(spans, present)
-        stage = mask_filter(
-            band, width, height, spans, duration,
-            **({"exclude_boxes": exclude_boxes, "tag": f"b{number}"} if exclude_boxes else {}))
-        if stage:
-            stages.append(stage)
-    if not stages:
-        return "" if captions.paintable else None
-    graph = "[0:v]" + stages[0]
-    for index, stage in enumerate(stages[1:], start=1):
-        graph += f"[m{index}];[m{index}]" + stage
-    graph += "[painted]"
-    return graph
+    face_kw = {key: value for key, value in slice_kw.items() if key != "clip_duration"}
+    if paint_covers_faces(video_path, painted, duration, **face_kw):
+        logger.info("Source captions run across faces; keeping ours clear of them instead")
+        return None
+    graph = paint_filter(painted, width, height)
+    return f"[0:v]{graph}[painted]" if graph else ""
 
 
 def apply_source_mask_filter(video_filter: str, mode: str, mask_graph: str) -> Tuple[str, str]:
@@ -1719,14 +1474,11 @@ def mask_caption_band(
     """Paint the source's captions out of ``video_path`` in place (audio untouched). False when it could not.
 
     ``intervals`` are the cropped stretches of the clip. Every band that is captions or subtitles
-    (``SourceCaptions.paintable``) is painted. A band that is there most of the time is painted throughout:
-    a line the presence test missed would show cut off. A band that comes and goes (one of two voices is
-    subtitled, a creator's captions jump between the top and the bottom) is painted only while it holds
-    text, when that can be told (``caption_presence``).
+    (``SourceCaptions.paintable``) is painted, where and while it holds lines (``media.caption_paint``).
 
-    ``exclude_boxes`` are the layout's cameras (``mask_boxes``): never painted over. When a band cannot be
-    painted without crossing one, nothing is painted and False is returned: the caller keeps its captions
-    clear of the band instead of blurring a face.
+    ``exclude_boxes`` are the layout's cameras (``boxes_beside_cameras``): never painted over. When the lines
+    cannot be painted without crossing one, nothing is painted and False is returned: the caller keeps its
+    captions clear of the band instead of blurring a face.
     """
     from .ffmpeg import build_intermediate_video_encode_args, run_ffmpeg_command
 

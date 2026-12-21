@@ -1,0 +1,290 @@
+"""Where a source's burned-in captions are, moment by moment, and the filter that paints them out.
+
+``track_caption_boxes`` runs a text detector over the caption rows of the whole clip and returns timed boxes
+around the lines themselves. ``paint_filter`` fills those boxes from the picture around them: a blur that leaves
+the text's own pixels out (each pixel is weighted by whether it is picture), so neither the letters nor the
+streaks of an edge interpolation are left, and the patch ends in a soft edge.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+import cv2
+import numpy as np
+
+from .common import logger
+
+TEXT_MODEL_PATH = Path(__file__).parent / "models" / "text_detection_ppocrv3_2023may.onnx"
+
+TRACK_FPS = 6
+TRACK_WIDTH = 736               # a multiple of 32, as the detector needs; small subtitles still read
+TRACK_REACH = 0.07              # of the frame height, looked at above and below the rows that were read
+MIN_LINE_HEIGHT = 0.012         # of the frame height; smaller text is a watermark or picture detail
+LINE_HEIGHT_SPREAD = 2.0        # a caption's lines are within this factor of the clip's usual line height
+MAX_TILT = 0.12                 # rise over run of a line that still counts as level
+RUN_GAP_SECONDS = 0.7           # a line missed for this long between two sightings is still there
+RUN_SAME_EXTENT = 0.35          # share of its width a line may change by and stay the same painted box
+EDGE_SECONDS = 1 / TRACK_FPS + 0.04     # a line is up for at most this long before and after it was sampled
+PAD_X, PAD_Y = 0.7, 0.35        # of the line height, painted around a line (outline, shadow, a missed letter)
+
+FILL_WIDTH = 480                # the fill is computed at this frame width: it is a blur
+FILL_SIGMA = 0.8                # of the line height
+FILL_REACH = 2.5                # sigmas of picture around the boxes the fill is made from
+EDGE_SIGMA = 0.14               # of the line height: the patch's soft edge, inside its padding
+
+Rect = Tuple[float, float, float, float]    # (x0, y0, x1, y1), 0-1 fractions of the source frame
+
+
+@dataclass(frozen=True)
+class PaintBox:
+    """One box to paint, 0-1 fractions of the frame, from ``start`` to ``end`` (clip seconds)."""
+
+    start: float
+    end: float
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    line: float         # height of one line of its text
+
+    @property
+    def rect(self) -> Rect:
+        return self.x0, self.y0, self.x1, self.y1
+
+
+_local = threading.local()
+
+
+def _text_model(width: int, height: int) -> Any:
+    """This thread's detector for one strip size (a ``cv2.dnn`` net is not thread-safe)."""
+    key = (width, height)
+    if getattr(_local, "key", None) != key:
+        model = cv2.dnn.TextDetectionModel_DB(cv2.dnn.readNet(str(TEXT_MODEL_PATH)))
+        model.setBinaryThreshold(0.3)
+        model.setPolygonThreshold(0.5)
+        model.setMaxCandidates(200)
+        model.setUnclipRatio(1.6)
+        model.setInputParams(1 / 255.0, (width, height), (122.67891434, 116.66876762, 104.00698793))
+        _local.key, _local.model = key, model
+    return _local.model
+
+
+def detect_text(strip: np.ndarray) -> List[Rect]:
+    """Level lines of text in a BGR picture, as fractions of it."""
+    height, width = strip.shape[:2]
+    quads, _scores = _text_model(width, height).detect(strip)
+    found: List[Rect] = []
+    for quad in quads:
+        points = np.asarray(quad, dtype=np.float64).reshape(4, 2)
+        edges = np.roll(points, -1, axis=0) - points
+        run, rise = max(edges, key=lambda edge: float(np.hypot(*edge)))
+        if abs(rise) > MAX_TILT * abs(run):
+            continue
+        x0, y0 = points.min(axis=0)
+        x1, y1 = points.max(axis=0)
+        found.append((max(0.0, x0 / width), max(0.0, y0 / height), min(1.0, x1 / width), min(1.0, y1 / height)))
+    return found
+
+
+def join_pieces(rects: Sequence[Rect], aspect: float) -> List[Rect]:
+    """Pieces of one line (the detector splits at wide spaces and colour changes) as one box.
+
+    ``aspect`` is the frame's width over its height."""
+    lines: List[Rect] = []
+    for rect in sorted(rects):
+        for index, line in enumerate(lines):
+            tall = max(rect[3] - rect[1], line[3] - line[1])
+            level = min(rect[3], line[3]) - max(rect[1], line[1]) > 0.5 * min(rect[3] - rect[1], line[3] - line[1])
+            if level and rect[0] - line[2] <= 1.5 * tall / aspect:
+                lines[index] = (line[0], min(line[1], rect[1]), max(line[2], rect[2]), max(line[3], rect[3]))
+                break
+        else:
+            lines.append(rect)
+    return lines
+
+
+def caption_rects(rects: Sequence[Rect], band: Tuple[float, float], columns: Tuple[float, float], usual: float) -> List[Rect]:
+    """The lines among ``rects`` that are the band's captions: in its rows and columns, of the usual height,
+    plus lines stacked directly on those (a caption that runs to more lines than were read)."""
+    sized = [r for r in rects if usual / LINE_HEIGHT_SPREAD <= r[3] - r[1] <= usual * LINE_HEIGHT_SPREAD]
+    kept = [
+        r for r in sized
+        if band[0] - 0.01 <= (r[1] + r[3]) / 2 <= band[1] + 0.01
+        and min(r[2], columns[1]) - max(r[0], columns[0]) > 0.5 * (r[2] - r[0])
+    ]
+    waiting = [r for r in sized if r not in kept]
+    grew = bool(kept)
+    while grew:
+        grew = False
+        for rect in list(waiting):
+            for line in kept:
+                gap = max(rect[1] - line[3], line[1] - rect[3])
+                beside = min(rect[2], line[2]) - max(rect[0], line[0])
+                if gap <= 0.6 * usual and beside > 0.5 * min(rect[2] - rect[0], line[2] - line[0]):
+                    kept.append(rect)
+                    waiting.remove(rect)
+                    grew = True
+                    break
+    return kept
+
+
+def boxes_from_samples(samples: Sequence[Tuple[float, Sequence[Rect]]], duration: float, aspect: float) -> List[PaintBox]:
+    """Join the same line seen in neighbouring samples into one steady box, with room around it."""
+    runs: List[Dict[str, Any]] = []
+    for moment, rects in samples:
+        for rect in rects:
+            tall, wide = rect[3] - rect[1], rect[2] - rect[0]
+            for run in reversed(runs):
+                last = run["rect"]
+                if (moment - run["end"] <= RUN_GAP_SECONDS
+                        and abs((rect[1] + rect[3]) - (last[1] + last[3])) <= tall
+                        and abs(rect[0] - last[0]) + abs(rect[2] - last[2]) <= RUN_SAME_EXTENT * max(wide, last[2] - last[0])):
+                    run["end"] = moment
+                    run["rect"] = (min(last[0], rect[0]), min(last[1], rect[1]), max(last[2], rect[2]), max(last[3], rect[3]))
+                    run["heights"].append(tall)
+                    break
+            else:
+                runs.append({"start": moment, "end": moment, "rect": rect, "heights": [tall]})
+    boxes = []
+    for run in runs:
+        x0, y0, x1, y1 = run["rect"]
+        tall = float(np.median(run["heights"]))
+        boxes.append(PaintBox(
+            max(0.0, run["start"] - EDGE_SECONDS), min(duration, run["end"] + EDGE_SECONDS),
+            max(0.0, x0 - PAD_X * tall / aspect), max(0.0, y0 - PAD_Y * tall),
+            min(1.0, x1 + PAD_X * tall / aspect), min(1.0, y1 + PAD_Y * tall), tall,
+        ))
+    return boxes
+
+
+def track_caption_boxes(
+    video_path: Path, band: Tuple[float, float], columns: Tuple[float, float], width: int, height: int,
+    duration: float, detect: Callable[[np.ndarray], Sequence[Rect]] = detect_text, *,
+    clip_start: float = 0.0, clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None, output_offsets: Optional[List[float]] = None,
+) -> List[PaintBox]:
+    """Timed boxes around the caption lines ``band`` holds, over the whole clip. [] when none are found."""
+    from .ffmpeg import build_analysis_range_args
+    from .frame_pack import fast_decode_input_args
+    from .screen_text import dedup_thumb, same_picture
+
+    top = int(max(0.0, band[0] - TRACK_REACH) * height)
+    bottom = int(min(1.0, band[1] + TRACK_REACH) * height)
+    strip_h = max(32, int(round((bottom - top) * TRACK_WIDTH / width / 32)) * 32)
+    if bottom - top < 8 or width < 32:
+        return []
+    vf = (f"fps={TRACK_FPS},crop={width}:{bottom - top}:0:{top},"
+          f"scale={TRACK_WIDTH}:{strip_h}:flags=area,format=bgr24")
+    if keep_ranges and len(keep_ranges) >= 2:
+        in_args, flt_args = build_analysis_range_args(video_path, keep_ranges, vf, output_offsets)
+    else:
+        seek = ["-ss", f"{max(0.0, clip_start):.3f}", "-t", f"{clip_duration:.3f}"] if clip_duration is not None else []
+        in_args, flt_args = [*seek, "-i", str(video_path)], ["-vf", vf]
+    result = subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", *fast_decode_input_args(), *in_args, "-an", "-sn", *flt_args,
+         "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+        capture_output=True, timeout=300,
+    )
+    size = TRACK_WIDTH * strip_h * 3
+    count = len(result.stdout) // size if result.returncode == 0 else 0
+    if not count:
+        return []
+    strips = np.frombuffer(result.stdout[:count * size], dtype=np.uint8).reshape(count, strip_h, TRACK_WIDTH, 3)
+    # A held picture is looked at once.
+    first_of: List[int] = []
+    previous: Optional[np.ndarray] = None
+    for index, strip in enumerate(strips):
+        thumb = dedup_thumb(strip)
+        if same_picture(thumb, previous):
+            first_of.append(first_of[-1])
+        else:
+            first_of.append(index)
+            previous = thumb
+    todo = sorted(set(first_of))
+    with ThreadPoolExecutor(max_workers=min(4, max(1, (os.cpu_count() or 2) // 2))) as pool:
+        found = dict(zip(todo, pool.map(lambda index: list(detect(strips[index])), todo)))
+    aspect = width / height
+    span = (bottom - top) / height
+    lines = {
+        index: [
+            r for r in join_pieces(
+                [(x0, top / height + y0 * span, x1, top / height + y1 * span) for x0, y0, x1, y1 in rects], aspect)
+            if r[3] - r[1] >= MIN_LINE_HEIGHT
+        ]
+        for index, rects in found.items()
+    }
+    inside = [
+        r[3] - r[1] for index in first_of for r in lines[index]
+        if band[0] <= (r[1] + r[3]) / 2 <= band[1] and columns[0] <= (r[0] + r[2]) / 2 <= columns[1]
+    ]
+    if not inside:
+        return []
+    usual = float(np.median(inside))
+    return boxes_from_samples(
+        [((index + 0.5) / TRACK_FPS, caption_rects(lines[first], band, columns, usual))
+         for index, first in enumerate(first_of)],
+        duration, aspect,
+    )
+
+
+def clip_boxes(boxes: Sequence[PaintBox], intervals: Sequence[Tuple[float, float]]) -> List[PaintBox]:
+    """``boxes`` for the stretches in ``intervals`` only."""
+    spans: List[List[float]] = []
+    for start, end in sorted(intervals):
+        if spans and start - spans[-1][1] <= 0.02:
+            spans[-1][1] = max(spans[-1][1], end)
+        else:
+            spans.append([start, end])
+    return [
+        replace(box, start=max(box.start, a), end=min(box.end, b))
+        for box in boxes for a, b in spans if min(box.end, b) - max(box.start, a) > 0.02
+    ]
+
+
+def paint_filter(boxes: Sequence[PaintBox], width: int, height: int, tag: str = "") -> Optional[str]:
+    """ffmpeg filter (one input, one output) that paints ``boxes`` out; None without boxes."""
+    if not boxes:
+        return None
+    line = float(np.median([box.line for box in boxes])) * height
+    sigma = max(2.0, FILL_SIGMA * line)
+    reach = FILL_REACH * sigma
+    # The rows (and columns) the fill is made from: the boxes and the picture next to them.
+    left = int(max(0, min(box.x0 for box in boxes) * width - reach)) // 2 * 2
+    right = int(min(width, max(box.x1 for box in boxes) * width + reach)) // 2 * 2
+    top = int(max(0, min(box.y0 for box in boxes) * height - reach)) // 2 * 2
+    bottom = int(min(height, max(box.y1 for box in boxes) * height + reach)) // 2 * 2
+    area_w, area_h = right - left, bottom - top
+    if area_w < 16 or area_h < 16:
+        return None
+    scale = min(1.0, FILL_WIDTH / width)
+    low_w, low_h = max(8, int(area_w * scale) // 2 * 2), max(8, int(area_h * scale) // 2 * 2)
+    fx, fy = low_w / area_w, low_h / area_h
+    drawn = []
+    for box in boxes:
+        x0, y0 = int((box.x0 * width - left) * fx), int((box.y0 * height - top) * fy)
+        x1, y1 = int(np.ceil((box.x1 * width - left) * fx)), int(np.ceil((box.y1 * height - top) * fy))
+        drawn.append(
+            f"drawbox=x={x0}:y={y0}:w={max(1, x1 - x0)}:h={max(1, y1 - y0)}:color=white:t=fill"
+            f":enable='between(t,{box.start:.3f},{box.end:.3f})'"
+        )
+    n = f"cp{tag}"
+    # drawbox writes video white (235); the masks need the full range.
+    mask = f"scale={low_w}:{low_h}:flags=area,format=gray,lut=y=0,{','.join(drawn)},lut=y='gt(val,100)*255'"
+    return (
+        f"split[{n}base][{n}src];[{n}src]crop={area_w}:{area_h}:{left}:{top},split[{n}pic][{n}time];"
+        f"[{n}time]{mask},split[{n}hole][{n}shape];"
+        f"[{n}hole]negate[{n}keep];"
+        f"[{n}pic]scale={low_w}:{low_h}:flags=area,format=yuva444p[{n}low];"
+        f"[{n}low][{n}keep]alphamerge,format=yuva444p16le,premultiply=inplace=1,"
+        f"gblur=sigma={sigma * fy:.2f}:steps=2,unpremultiply=inplace=1,"
+        f"scale={area_w}:{area_h}:flags=bicubic,format=yuv420p[{n}fill];"
+        f"[{n}shape]gblur=sigma={max(0.5, EDGE_SIGMA * line * fy):.2f},scale={area_w}:{area_h}:flags=bilinear,format=gray[{n}edge];"
+        f"[{n}fill][{n}edge]alphamerge[{n}patch];[{n}base][{n}patch]overlay={left}:{top}"
+    )
