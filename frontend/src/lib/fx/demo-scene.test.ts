@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,27 +14,13 @@ import {
 } from "./demo-scene";
 import { FX_ASS_FALLBACK, FX_NEEDS_FACE } from "./edit-style-request";
 
-/** The FX template dicts in backend/src/caption_templates.py, read from the source (keys we mirror only). */
-function backendFxTemplates(): Record<string, Record<string, unknown>> {
-  const source = readFileSync(join(REPO_ROOT, "backend", "src", "caption_templates.py"), "utf8");
-  const body = source.slice(source.indexOf("FX_CAPTION_TEMPLATES_DICT"));
-  const out: Record<string, Record<string, unknown>> = {};
-  for (const id of FX_CAPTION_TEMPLATES) {
-    const start = body.indexOf(`"${id}": {`);
-    expect(start, id).toBeGreaterThanOrEqual(0);
-    const block = body.slice(start, body.indexOf("\n    },", start));
-    const fields: Record<string, unknown> = {};
-    for (const match of block.matchAll(/^\s+"(\w+)": (.+?),\s*(?:#.*)?$/gm)) {
-      const raw = match[2];
-      fields[match[1]] = raw === "True" ? true : raw === "False" ? false : raw === "None" ? null
-        : raw.startsWith('"') ? JSON.parse(raw) : Number(raw);
-    }
-    out[id] = fields;
-  }
-  return out;
-}
-
-const backend = backendFxTemplates();
+// Read the resolved styles, including inherited defaults. The module uses only the Python standard library.
+const backend: Record<string, Record<string, unknown>> = JSON.parse(execFileSync(
+  process.platform === "win32" ? "python" : "python3",
+  ["-I", "-c", "import json, runpy, sys; print(json.dumps(runpy.run_path(sys.argv[1])['FX_CAPTION_TEMPLATES_DICT']))",
+    join(REPO_ROOT, "backend", "src", "caption_templates.py")],
+  { encoding: "utf8" },
+));
 
 describe("demo scenes", () => {
   it("mirror the backend's animated template looks and fallbacks", () => {
