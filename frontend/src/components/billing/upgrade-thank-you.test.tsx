@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
-import { WaveRenderer } from "./renderer";
+import { WaveRenderer } from "distortion-waves";
 
 /* Safari can hand out a WebGL2 context that is already lost: it makes no
    shaders, programs or buffers, and every call on it is a no-op. */
@@ -46,6 +46,24 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("uploads all four corners in triangle strip order for the full-screen passes", () => {
+  const bufferData = vi.fn();
+  getContext.mockReturnValue(Object.assign(lostContext(), {
+    isContextLost: () => false,
+    createProgram: () => ({}),
+    createShader: () => ({}),
+    createBuffer: () => ({}),
+    getShaderParameter: () => true,
+    getProgramParameter: () => true,
+    bufferData,
+  }));
+
+  const renderer = new WaveRenderer(document.createElement("canvas"), { alpha: true });
+  expect(renderer.ok).toBe(true);
+  expect(bufferData.mock.calls[0][1]).toEqual(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
+  renderer.dispose();
 });
 
 describe("a lost WebGL context", () => {
