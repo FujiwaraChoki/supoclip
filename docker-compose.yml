@@ -313,9 +313,9 @@ services:
       start_period: 60s
 
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: &backend-build
+      context: .
+      dockerfile: backend/Dockerfile
       args:
         BACKEND_CPU_ONLY: ${BACKEND_CPU_ONLY:-false}
     container_name: supoclip-backend
@@ -328,6 +328,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./backend/src:/app/src
+      - ./frontend/src/lib/fx/core:/frontend/src/lib/fx/core:ro
       - uploads:/app/uploads
       - clips:/app/clips
       - ./backend/fonts:/app/fonts
@@ -402,11 +403,7 @@ services:
 
   # Worker process for background video processing
   worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      args:
-        BACKEND_CPU_ONLY: ${BACKEND_CPU_ONLY:-false}
+    build: *backend-build
     container_name: supoclip-worker
     # Same platform override as the backend service.
     platform: "${BACKEND_PLATFORM:-linux/amd64}"
@@ -416,6 +413,7 @@ services:
     command: [".venv/bin/python", "-m", "src.workers.run_workers"]
     volumes:
       - ./backend/src:/app/src
+      - ./frontend/src/lib/fx/core:/frontend/src/lib/fx/core:ro
       - uploads:/app/uploads
       - clips:/app/clips
       - ./backend/fonts:/app/fonts
@@ -464,16 +462,13 @@ services:
   # loads prebuilt backend/worker/frontend images does not need this service.
   cron-worker:
     profiles: ["cron"]
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      args:
-        BACKEND_CPU_ONLY: ${BACKEND_CPU_ONLY:-false}
+    build: *backend-build
     container_name: supoclip-cron-worker
     platform: "${BACKEND_PLATFORM:-linux/amd64}"
     command: [".venv/bin/arq", "src.workers.cron_worker.CronWorkerSettings"]
     volumes:
       - ./backend/src:/app/src
+      - ./frontend/src/lib/fx/core:/frontend/src/lib/fx/core:ro
       - uploads:/app/uploads
       - clips:/app/clips
       - ./backend/fonts:/app/fonts
@@ -498,16 +493,13 @@ services:
   # Its own queue and container, so edits answer in seconds while the main
   # worker renders. Light: no video pipeline is imported.
   ai-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      args:
-        BACKEND_CPU_ONLY: ${BACKEND_CPU_ONLY:-false}
+    build: *backend-build
     container_name: supoclip-ai-worker
     platform: "${BACKEND_PLATFORM:-linux/amd64}"
     command: [".venv/bin/arq", "src.workers.ai_worker.AIWorkerSettings"]
     volumes:
       - ./backend/src:/app/src
+      - ./frontend/src/lib/fx/core:/frontend/src/lib/fx/core:ro
       - uploads:/app/uploads
     environment: *worker-environment
     restart: unless-stopped

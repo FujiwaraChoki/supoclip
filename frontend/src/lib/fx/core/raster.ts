@@ -14,9 +14,9 @@
 //   alpha = amount with `overlay`; `scanlines` darkens a 1/2-spacing band every `spacing` px.
 // - a text op's optional `clip` is an output-px rect (not moved by the op's transform): glitch slices.
 // - `base` (optional) maps output px to canvas px when the canvas is not output-sized (e.g. a scaled preview).
-import type { DrawOp, FxCanvas, FxContext2D, FxHost, Mat2D } from "./host";
-import { IDENTITY, fontCss, mul, round3, translation } from "./layout";
-import { hash01, mulberry32 } from "./rng";
+import type { DrawOp, FxCanvas, FxContext2D, FxHost, Mat2D } from "./host.ts";
+import { IDENTITY, fontCss, mul, round3, translation } from "./layout.ts";
+import { hash01, mulberry32 } from "./rng.ts";
 
 type PictureOp = Extract<DrawOp, { op: "picture" }>;
 type TextOp = Extract<DrawOp, { op: "text" }>;

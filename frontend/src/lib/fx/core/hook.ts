@@ -15,14 +15,14 @@
 // a long one shrinks before it takes a third.
 // Placement: the top of the frame (top edge at 11 % of the height) on every clip. Only when the title would cover a
 // head there does it move, to right beneath that head; nothing else moves it but the studio's offset.
-import type { DrawOp, Shadow } from "./host";
-import type { Rect } from "./constants";
-import { clamp, clamp01, easeOutCubic, keyframes, easeOutQuad } from "./easing";
-import { overlapArea, pathOp, pictureMatrix, placeAt, rectOp, round3, textOp, transformRect } from "./layout";
-import { registerGlobal } from "./registry";
-import type { PreparedScene } from "./scene";
-import { rowCuts, type FxHookTitle } from "./types";
-import { pictureStateAt, type FxClock } from "./frame";
+import type { DrawOp, Shadow } from "./host.ts";
+import type { Rect } from "./constants.ts";
+import { clamp, clamp01, easeOutCubic, keyframes, easeOutQuad } from "./easing.ts";
+import { overlapArea, pathOp, pictureMatrix, placeAt, rectOp, round3, textOp, transformRect } from "./layout.ts";
+import { registerGlobal } from "./registry.ts";
+import type { PreparedScene } from "./scene.ts";
+import { rowCuts, type FxHookTitle } from "./types.ts";
+import { pictureStateAt, type FxClock } from "./frame.ts";
 
 /** How a title is drawn. Lengths in em of the title size unless stated. */
 export interface HookVariant {

@@ -1,10 +1,10 @@
 // Progress bar (§11.2), on the F clock: a 10u px bar along the bottom edge in progress_color whose width is
 // o / out_duration, over a faint dark track so it reads on bright footage. Drawn above everything but the loop
 // crossfade, so it is never covered by an overlay.
-import type { DrawOp } from "../host";
-import { clamp01 } from "../easing";
-import { rectOp, round3 } from "../layout";
-import { registerGlobal } from "../registry";
+import type { DrawOp } from "../host.ts";
+import { clamp01 } from "../easing.ts";
+import { rectOp, round3 } from "../layout.ts";
+import { registerGlobal } from "../registry.ts";
 
 export const PROGRESS_PX = 10;   // u px
 

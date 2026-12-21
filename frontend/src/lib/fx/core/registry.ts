@@ -1,9 +1,9 @@
 // Drawer registry (§4.3, VERBATIM types): how the caption, picture, overlay and retention drawer files plug into
 // frameOps(). Each drawer file registers itself on import; core/all.ts imports every one of them.
-import type { AccentCue, AccentVariant, CueOf, FxCaptionTemplate, FxCue, FxKind, FxWord } from "./types";
-import type { DrawOp } from "./host";
-import type { FxClock } from "./frame";
-import type { PreparedScene } from "./scene";
+import type { AccentCue, AccentVariant, CueOf, FxCaptionTemplate, FxCue, FxKind, FxWord } from "./types.ts";
+import type { DrawOp } from "./host.ts";
+import type { FxClock } from "./frame.ts";
+import type { PreparedScene } from "./scene.ts";
 
 export type Layer = "picture" | "pixel" | "behind" | "overlay" | "caption" | "hook" | "flash" | "cover" | "retention" | "loop";
 /** Layers bottom → top (§6.5). "picture" holds no drawer ops; the base picture op is built by frame.ts.

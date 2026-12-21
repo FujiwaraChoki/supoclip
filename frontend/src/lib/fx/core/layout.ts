@@ -1,8 +1,8 @@
 // Shared geometry for fx-core drawers: 2D matrices, the picture transform, op builders with defaults, fonts, safe
 // areas and collision-free placement. Pure (no host, no canvas); every drawer may import it.
-import type { Blend, DrawOp, Mat2D, Shadow } from "./host";
-import { coverScale, pictureSpreadX, type PictureState } from "./registry";
-import { CAPTION_SAFE, captionSafe, HOOK_BAND, type Rect } from "./constants";
+import type { Blend, DrawOp, Mat2D, Shadow } from "./host.ts";
+import { coverScale, pictureSpreadX, type PictureState } from "./registry.ts";
+import { CAPTION_SAFE, captionSafe, HOOK_BAND, type Rect } from "./constants.ts";
 
 // ----------------------------------------------------------------------------------------------- matrices
 

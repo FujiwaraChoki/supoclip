@@ -1,16 +1,16 @@
 // Placing a die-cut sticker (looks/sticker.ts) on the frame: inside the safe area, off the face, the caption band and
 // the hook title, slapped in (scale 1.3 → 1 in 90 ms, seeded tilt within ±8°) and peeled off with a quick shrink and
 // fade after at most 1.6 s. Used by the face_doodles no-face fallback; stat_counter shares the obstacle boxes.
-import type { DrawOp } from "../host";
-import { cssColor } from "./base";
-import type { AccentCue } from "../types";
-import type { Rect } from "../constants";
-import { hash01 } from "../rng";
-import { clamp01, easeInQuad, progress } from "../easing";
-import { clampBox, inflate, overlapArea, placeAvoiding, safeRect } from "../layout";
-import type { PreparedScene } from "../scene";
-import { hookLayout } from "../hook";
-import { slapAlpha, slapScale, stickerBox, stickerOps, stickerPalette, stickerTilt, type StickerPalette } from "../looks/sticker";
+import type { DrawOp } from "../host.ts";
+import { cssColor } from "./base.ts";
+import type { AccentCue } from "../types.ts";
+import type { Rect } from "../constants.ts";
+import { hash01 } from "../rng.ts";
+import { clamp01, easeInQuad, progress } from "../easing.ts";
+import { clampBox, inflate, overlapArea, placeAvoiding, safeRect } from "../layout.ts";
+import type { PreparedScene } from "../scene.ts";
+import { hookLayout } from "../hook.ts";
+import { slapAlpha, slapScale, stickerBox, stickerOps, stickerPalette, stickerTilt, type StickerPalette } from "../looks/sticker.ts";
 
 /** A sticker lives at most this long (s). */
 export const STICKER_MAX_LIFE = 1.6;

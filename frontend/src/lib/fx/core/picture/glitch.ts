@@ -1,9 +1,9 @@
 // Glitch picture modifier (§11.2): 3–6 seeded horizontal slices displaced ±(40·amount)u px plus an RGB split of
 // 6–14u px (three channel draws summed with `lighter`), re-seeded every 2 output frames so it stutters like a bad
 // signal instead of crawling. The transition `glitch` style reuses glitchState at amount 0.8.
-import { clamp01 } from "../easing";
-import { round3 } from "../layout";
-import { registerPicture, type PictureState } from "../registry";
+import { clamp01 } from "../easing.ts";
+import { round3 } from "../layout.ts";
+import { registerPicture, type PictureState } from "../registry.ts";
 
 /** Frames per glitch pattern (re-seeded every 2 output frames). */
 export const GLITCH_HOLD_FRAMES = 2;

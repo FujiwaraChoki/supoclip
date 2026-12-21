@@ -6,14 +6,14 @@
 // overlap the cue, starting at a word that starts at the cue (±60 ms). Without a token match the word nearest the cue
 // start (≤ 350 ms) is used. With no FX captions on screen at all (captions disabled) the accent gets a standalone
 // keyword at the caption position instead, so the mark still has something to point at.
-import type { DrawOp, Mat2D } from "../host";
-import type { CaptionChunk } from "../registry";
-import type { PreparedScene } from "../scene";
-import type { AccentCue, FxCaptionTemplate } from "../types";
-import { captionSafe, type Rect } from "../constants";
-import { clamp, progress } from "../easing";
-import { IDENTITY, isIdentity, mul, scaleAbout, textOp, translation } from "../layout";
-import { BASE_LOOKS, DEFAULT_BASE_LOOK, entranceAt } from "./base";
+import type { DrawOp, Mat2D } from "../host.ts";
+import type { CaptionChunk } from "../registry.ts";
+import type { PreparedScene } from "../scene.ts";
+import type { AccentCue, FxCaptionTemplate } from "../types.ts";
+import { captionSafe, type Rect } from "../constants.ts";
+import { clamp, progress } from "../easing.ts";
+import { IDENTITY, isIdentity, mul, scaleAbout, textOp, translation } from "../layout.ts";
+import { BASE_LOOKS, DEFAULT_BASE_LOOK, entranceAt } from "./base.ts";
 
 /** Lower-cased letters and digits only ("300%" → "300", "Didn't" → "didnt"); unicode-aware. */
 export const normWord = (text: string): string => text.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");

@@ -2,11 +2,11 @@
 // the browser) at reactionRect(W, H); this drawer frames it: a white rounded border 10u px, a soft drop shadow and
 // the "via GIPHY" attribution 22u px under it. Everything is drawn with the frame's picture transform so it moves
 // with the PiP through zooms and shakes (AR-M6). A cue with no attached asset has no PiP, so nothing is framed.
-import type { DrawOp } from "../host";
-import { reactionRect } from "../constants";
-import { fxFamily, pictureMatrix, rectOp, round3, shadow, textOp } from "../layout";
-import { registerCue, type CueDrawer } from "../registry";
-import type { CueOf } from "../types";
+import type { DrawOp } from "../host.ts";
+import { reactionRect } from "../constants.ts";
+import { fxFamily, pictureMatrix, rectOp, round3, shadow, textOp } from "../layout.ts";
+import { registerCue, type CueDrawer } from "../registry.ts";
+import type { CueOf } from "../types.ts";
 
 export const REACTION_BORDER = 10;    // u px
 export const REACTION_CREDIT_PX = 22; // u px

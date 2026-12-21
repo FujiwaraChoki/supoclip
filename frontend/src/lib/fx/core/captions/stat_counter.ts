@@ -5,17 +5,17 @@
 // white rim (14u outline, alpha 1 → 0). Size 2.2 × the caption size, centred at y = 0.36 (moved under the chin or
 // above the hair when that would cover the speaker's head), at most 88 % of the width.
 // The lock lands on the resolver's lock sound (stamp / cash register at start + max(0.6, beat duration + 0.4)).
-import type { DrawOp, Mat2D } from "../host";
-import type { DrawerContext } from "../registry";
-import type { AccentCue } from "../types";
-import { FRAME } from "../types";
-import { clamp01, easeOutBack, easeOutExpo, easeOutQuad, keyframes, progress } from "../easing";
-import { overlapArea, placeAt, safeRect, textOp } from "../layout";
-import { captionBand, headBox } from "./sticker_place";
-import { counterFormat, type CounterFormat, type PreparedScene } from "../scene";
-import { BASE_LOOKS, baseCaptionOps } from "./base";
-import { registerAccent, registerCaptionStyle } from "../registry";
-import { accentColor, cueTokens, REF_PX } from "./anchor";
+import type { DrawOp, Mat2D } from "../host.ts";
+import type { DrawerContext } from "../registry.ts";
+import type { AccentCue } from "../types.ts";
+import { FRAME } from "../types.ts";
+import { clamp01, easeOutBack, easeOutExpo, easeOutQuad, keyframes, progress } from "../easing.ts";
+import { overlapArea, placeAt, safeRect, textOp } from "../layout.ts";
+import { captionBand, headBox } from "./sticker_place.ts";
+import { counterFormat, type CounterFormat, type PreparedScene } from "../scene.ts";
+import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
+import { registerAccent, registerCaptionStyle } from "../registry.ts";
+import { accentColor, cueTokens, REF_PX } from "./anchor.ts";
 
 const DEG = Math.PI / 180;
 

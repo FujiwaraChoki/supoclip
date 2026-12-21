@@ -15,7 +15,6 @@
     "test:e2e:headed": "prisma migrate deploy && playwright test --headed",
     "postinstall": "prisma generate",
     "typecheck": "prisma generate && tsc --noEmit",
-    "build:fx-core": "node scripts/build-fx-core.mjs",
     "test:polish": "playwright test --config playwright.polish.config.ts",
     "test:local": "playwright test --config playwright.local.config.ts"
   },

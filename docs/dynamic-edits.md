@@ -376,9 +376,8 @@ time after the time warp. Generation is S == E.
 2. **Resolver** (`edit_fx/resolver.py`): pure and deterministic (seeded by task and clip). Beats + intensity +
    style → a typed `FxPlan` of cues, with the budgets above. Reads only the committed asset manifest.
 3. **Renderer** (`frontend/src/lib/fx/core`): one TypeScript library draws every cue on a canvas. The studio
-   preview and browser export use it directly; the worker runs the same code as an esbuild bundle
-   (`backend/src/fx_runtime/fx-core.js`, regenerate with `cd frontend && pnpm run build:fx-core`; CI checks it for
-   drift) under deno with `@napi-rs/canvas`.
+   preview, browser export and Deno worker all import the same TypeScript source. The worker draws
+   with `@napi-rs/canvas`.
 4. **The render chain** (`backend/src/media/fx_chain.py`), three processes joined by pipes:
    - **P1** ffmpeg: the framing head and B-roll (and a reaction PiP and matte) → raw RGBA frames.
    - **P2** deno (`src/fx_runtime/main.ts`): draws each output frame through the warp, the hook title included.
@@ -573,7 +572,7 @@ when the feature branch was finished; repeat them if the code changes.
 - [ ] Frontend `pnpm run lint`, `pnpm exec tsc --noEmit`, `FX_REQUIRE_FIXTURES=1 pnpm run test`, and the
       Playwright polish config including `e2e/editor-effects.spec.ts` and `e2e/fx-parity.spec.ts`
       (*done on the branch*).
-- [ ] `pnpm run build:fx-core` leaves `backend/src/fx_runtime/fx-core.js` unchanged (`git diff --exit-code`).
+- [ ] `cd backend/src/fx_runtime && deno task test` passes with the shared TypeScript source.
 - [ ] `deno task test` and `deno task selftest` in `backend/src/fx_runtime`; MCP tests.
 - [ ] Off stays legacy: `test_dynamic_edits_legacy_pins.py` and `test_dynamic_edits_off_is_legacy.py` green.
 - [ ] The `fx-media-ffmpeg61` CI job green on GitHub (only emulated locally so far).

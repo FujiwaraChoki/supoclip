@@ -6,16 +6,16 @@
 // picture behind it is a separate resolver cue. With approximate word timing a row appears with its caption line.
 // The stack keeps off the speaker's head: when a head seen during the cue reaches into the stack's band, the stack
 // moves to the larger free band beneath the lowest chin or above the highest head (`kineticBand`).
-import type { DrawOp } from "../host";
-import { BASE_LOOKS, baseCaptionOps, cssColor } from "./base";
-import { registerAccent, registerCaptionStyle, type DrawerContext } from "../registry";
-import type { AccentCue, FxWord } from "../types";
-import { captionSafe } from "../constants";
-import { clamp01, easeOutCubic, progress } from "../easing";
-import { pictureMatrix, textOp, transformRect } from "../layout";
-import type { PreparedScene } from "../scene";
-import { pictureStateAt, type FxClock } from "../frame";
-import { approxTiming, cueWords, runStart, spokenWords } from "./highlighter_swipe";
+import type { DrawOp } from "../host.ts";
+import { BASE_LOOKS, baseCaptionOps, cssColor } from "./base.ts";
+import { registerAccent, registerCaptionStyle, type DrawerContext } from "../registry.ts";
+import type { AccentCue, FxWord } from "../types.ts";
+import { captionSafe } from "../constants.ts";
+import { clamp01, easeOutCubic, progress } from "../easing.ts";
+import { pictureMatrix, textOp, transformRect } from "../layout.ts";
+import type { PreparedScene } from "../scene.ts";
+import { pictureStateAt, type FxClock } from "../frame.ts";
+import { approxTiming, cueWords, runStart, spokenWords } from "./highlighter_swipe.ts";
 
 /** Every row's width as a fraction of the frame width. */
 export const KINETIC_FILL = 0.88;

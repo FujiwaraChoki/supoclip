@@ -1,16 +1,16 @@
 // Scene preparation (§4.3): everything frameOps() needs per render, computed once and pure given `measure`.
 // Sorts and indexes cues, builds the face-track interpolation table, chunks and lays out FX-template captions in
 // u units (words per line, wrap at W − 120u, studio placements by caption_key) and formats counter cues.
-import { captionSafe, unit } from "./constants";
-import type { CaptionChunk } from "./registry";
-import { clamp } from "./easing";
-import { captionRowY, isFxTemplate, rowCuts, type AccentCue, type FxCaptionStyle, type FxCaptionTemplate, type FxCue, type FxKind, type FxScene, type FxWord, type MatteWindow } from "./types";
-import { warpFromJson, type Warp } from "./warp";
-import type { FxHost } from "./host";
-import { BASE_LOOKS, DEFAULT_BASE_LOOK, outlineGap } from "./captions/base";
-import { groupedWords, LOOK_LEAD, phraseGroups } from "./captions/groups";
-import { LOOK_GEOMETRY, LOOK_MOTION, keywordBoxed, stripEdgePunct, type ActiveLook } from "./captions/looks";
-import { cueTokens, normWord } from "./captions/anchor";
+import { captionSafe, unit } from "./constants.ts";
+import type { CaptionChunk } from "./registry.ts";
+import { clamp } from "./easing.ts";
+import { captionRowY, isFxTemplate, rowCuts, type AccentCue, type FxCaptionStyle, type FxCaptionTemplate, type FxCue, type FxKind, type FxScene, type FxWord, type MatteWindow } from "./types.ts";
+import { warpFromJson, type Warp } from "./warp.ts";
+import type { FxHost } from "./host.ts";
+import { BASE_LOOKS, DEFAULT_BASE_LOOK, outlineGap } from "./captions/base.ts";
+import { groupedWords, LOOK_LEAD, phraseGroups } from "./captions/groups.ts";
+import { LOOK_GEOMETRY, LOOK_MOTION, keywordBoxed, stripEdgePunct, type ActiveLook } from "./captions/looks.ts";
+import { cueTokens, normWord } from "./captions/anchor.ts";
 
 /** A face box in OUTPUT px (before this frame's picture transform). landmarks = [rex,rey, lex,ley, nx,ny, rmx,rmy,
  *  lmx,lmy] in output px (YuNet order), or null when the track has none at t. */

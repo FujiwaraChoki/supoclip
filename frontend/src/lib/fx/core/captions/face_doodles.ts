@@ -4,14 +4,14 @@
 // is slapped on as a die-cut sticker instead (looks/sticker.ts, placed by sticker_place.ts). Doodles are hidden during
 // B-roll windows (the face on screen is not the speaker's). When the face drops out mid-cue the doodle crossfades
 // into the sticker over 250 ms (the sticker slaps in at the drop), and back again when the face returns.
-import type { DrawOp } from "../host";
-import { BASE_LOOKS, baseCaptionOps } from "./base";
-import { registerAccent, registerCaptionStyle, type DrawerContext } from "../registry";
-import type { AccentCue, DoodleKind } from "../types";
-import type { PreparedScene } from "../scene";
-import { doodleOps } from "../doodles";
-import { IDENTITY, pictureMatrix, transformOps, transformRect } from "../layout";
-import { placedStickerOps, placeSticker, type StickerPlacement } from "./sticker_place";
+import type { DrawOp } from "../host.ts";
+import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
+import { registerAccent, registerCaptionStyle, type DrawerContext } from "../registry.ts";
+import type { AccentCue, DoodleKind } from "../types.ts";
+import type { PreparedScene } from "../scene.ts";
+import { doodleOps } from "../doodles.ts";
+import { IDENTITY, pictureMatrix, transformOps, transformRect } from "../layout.ts";
+import { placedStickerOps, placeSticker, type StickerPlacement } from "./sticker_place.ts";
 
 /** Sticker text when a doodle with no label has no face to draw on. */
 export const DOODLE_FALLBACK_TEXT: Record<DoodleKind, string> = {

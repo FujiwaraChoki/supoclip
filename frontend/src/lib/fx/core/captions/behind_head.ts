@@ -4,15 +4,15 @@
 // lower part of the letters, and it follows the moving face. It rises 40u while fading in over 200 ms. The person is
 // then redrawn over the text with a `picture` op with `cutout: true`. When the matte window reports no person (or the
 // scene has no matte at t) the words are drawn in front instead, at 0.85 opacity with a shadow.
-import type { DrawOp } from "../host";
-import type { DrawerContext } from "../registry";
-import type { AccentCue } from "../types";
-import { clamp01, easeOutCubic, progress } from "../easing";
-import { cutoutOp, textOp } from "../layout";
-import { BASE_LOOKS, baseCaptionOps } from "./base";
-import { registerAccent, registerCaptionStyle } from "../registry";
-import { widthAt } from "./anchor";
-import { activeLook, lookCaptionOps } from "./looks";
+import type { DrawOp } from "../host.ts";
+import type { DrawerContext } from "../registry.ts";
+import type { AccentCue } from "../types.ts";
+import { clamp01, easeOutCubic, progress } from "../easing.ts";
+import { cutoutOp, textOp } from "../layout.ts";
+import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
+import { registerAccent, registerCaptionStyle } from "../registry.ts";
+import { widthAt } from "./anchor.ts";
+import { activeLook, lookCaptionOps } from "./looks.ts";
 
 /** §11.1 behind constants (px in u). */
 export const BEHIND = {

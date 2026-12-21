@@ -11,12 +11,12 @@
 // Overlays ("flash" layer), spec §3.6: flash = 3 frames of white (0.6 the frame before the cut, 0.95 on the cut,
 // 0.3 after); light_leak = 6 frames of two warm radial leaks (#FFB347, #FF6A3D) sweeping across in `screen`
 // (2 frames up, 3 at about 0.85, 1 down).
-import type { DrawOp } from "../host";
-import { easeInCubic, easeInOutCubic, easeOutCubic, easeInOutSine, lerp } from "../easing";
-import { gradientOp, pictureMatrix, rectOp, round3 } from "../layout";
-import { registerCue, type CueDrawer, registerPicture, type DrawerContext, type PictureState } from "../registry";
-import { TRANSITION_HALF, type CueOf, type TransitionStyle } from "../types";
-import { glitchState } from "./glitch";
+import type { DrawOp } from "../host.ts";
+import { easeInCubic, easeInOutCubic, easeOutCubic, easeInOutSine, lerp } from "../easing.ts";
+import { gradientOp, pictureMatrix, rectOp, round3 } from "../layout.ts";
+import { registerCue, type CueDrawer, registerPicture, type DrawerContext, type PictureState } from "../registry.ts";
+import { TRANSITION_HALF, type CueOf, type TransitionStyle } from "../types.ts";
+import { glitchState } from "./glitch.ts";
 
 type TransitionCue = CueOf<"transition">;
 

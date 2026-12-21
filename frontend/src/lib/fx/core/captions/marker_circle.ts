@@ -3,15 +3,15 @@
 // curved arrow (numbers). Every mark is a seeded polyline drawn in with a dash over 150–300 ms, then "boils" (re-jitters
 // ±1.5u at 8 fps) like a felt-tip line on paper until it fades out in the last 120 ms. A soft offset shadow under each
 // stroke keeps it readable over bright footage. All constants are in u = min(W, H) / 1080.
-import type { DrawOp, Mat2D } from "../host";
-import type { DrawerContext } from "../registry";
-import type { AccentCue, AccentVariant } from "../types";
-import type { Rect } from "../constants";
-import { clamp01, easeOutCubic, lerp, progress, stepIndex } from "../easing";
-import { mul, pathOp, safeRect, translation } from "../layout";
-import { BASE_LOOKS, baseCaptionOps } from "./base";
-import { registerAccent, registerCaptionStyle } from "../registry";
-import { accentColor, anchorAt, type WordAnchor } from "./anchor";
+import type { DrawOp, Mat2D } from "../host.ts";
+import type { DrawerContext } from "../registry.ts";
+import type { AccentCue, AccentVariant } from "../types.ts";
+import type { Rect } from "../constants.ts";
+import { clamp01, easeOutCubic, lerp, progress, stepIndex } from "../easing.ts";
+import { mul, pathOp, safeRect, translation } from "../layout.ts";
+import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
+import { registerAccent, registerCaptionStyle } from "../registry.ts";
+import { accentColor, anchorAt, type WordAnchor } from "./anchor.ts";
 
 /** §11.1 marker constants (px values in u). */
 export const MARKER = {

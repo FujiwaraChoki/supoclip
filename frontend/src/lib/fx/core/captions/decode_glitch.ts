@@ -7,15 +7,15 @@
 //
 // Without an on-screen decode_glitch line to live in (another template, captions off or hidden), a decode accent draws
 // its text on its own above the caption band.
-import type { DrawOp, Shadow } from "../host";
-import { BASE_LOOKS, cssColor } from "./base";
-import { registerAccent, registerCaptionStyle, type CaptionChunk, type DrawerContext } from "../registry";
-import type { AccentCue } from "../types";
-import { clamp01, easeOutBack, easeOutQuad, keyframes, progress } from "../easing";
-import { gradientOp, mul, rectOp, textOp, translation } from "../layout";
-import type { PreparedScene } from "../scene";
-import { captionsHidden, cueWords } from "./highlighter_swipe";
-import { captionSafe } from "../constants";
+import type { DrawOp, Shadow } from "../host.ts";
+import { BASE_LOOKS, cssColor } from "./base.ts";
+import { registerAccent, registerCaptionStyle, type CaptionChunk, type DrawerContext } from "../registry.ts";
+import type { AccentCue } from "../types.ts";
+import { clamp01, easeOutBack, easeOutQuad, keyframes, progress } from "../easing.ts";
+import { gradientOp, mul, rectOp, textOp, translation } from "../layout.ts";
+import type { PreparedScene } from "../scene.ts";
+import { captionsHidden, cueWords } from "./highlighter_swipe.ts";
+import { captionSafe } from "../constants.ts";
 
 /** All letters are locked this long after the line (or the accent) starts. */
 export const DECODE_LOCK = 0.18;

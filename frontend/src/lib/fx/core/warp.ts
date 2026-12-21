@@ -4,7 +4,7 @@
 // - a hold piece (rate 0, e0 == e1) repeats the frame at e0 for `hold` final seconds.
 // Quantisation (G4): q(x) = floor(x*30 + 0.5)/30 for freeze instants, holds, speed edges and speed piece lengths.
 // Outside [0, editDuration] both maps extrapolate with rate 1.
-import { FPS, FRAME, type FxCue, type WarpPieceJson } from "./types";
+import { FPS, FRAME, type FxCue, type WarpPieceJson } from "./types.ts";
 
 export interface Warp {
   readonly pieces: readonly WarpPieceJson[];   // identity = one rate-1 piece (none for a zero-length edit)

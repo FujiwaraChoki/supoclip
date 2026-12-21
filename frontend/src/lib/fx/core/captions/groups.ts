@@ -4,7 +4,7 @@
 // are E seconds without the look's lead. Camera cuts (`cuts`, where an interview clip's caption row changes) end a
 // group: words starting before cut − CUT_LEAD stay and leave at the cut (`until`), the rest start the next shot's
 // groups, shown from the cut (`cut`). Without cuts nothing changes.
-import type { CaptionLook } from "../types";
+import type { CaptionLook } from "../types.ts";
 
 export const PAUSE_BREAK = 0.25;
 export const GROUP_BRIDGE = 0.3;
