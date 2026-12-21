@@ -181,7 +181,7 @@ CLUSTER_MIN_SAMPLES = 2
 # The two people of a pair are on screen together in this share of the shot.
 PAIR_MIN_TOGETHER = 0.3
 # Two faces this many times the height of every other one are a two-shot with small faces around it.
-PROMINENT_SIZE_RATIO = 1.25
+PROMINENT_SIZE_RATIO = 1.6
 # Cover: mean 8-bit change between analysis samples that marks live footage
 # even where the motion measurement gave up (a whip pan, a fast handheld move).
 # A face cluster this steady in a shot without a close subject is its subject.
