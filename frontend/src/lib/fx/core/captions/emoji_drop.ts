@@ -3,18 +3,18 @@
 // the same spring, wobbles from ±10° with a 0.25 s decay, and pops away in its last 150 ms. `emoji_burst`: N sprites
 // (5 or 8, from the cue value) at 96u fly out of the word like confetti: seeded launch angle (−150°..−30°) and speed
 // (900–1500u/s), gravity 2400u/s², spin ±360°/s, fading over 0.7 s.
-import type { DrawOp } from "../host";
-import type { DrawerContext } from "../registry";
-import type { AccentCue } from "../types";
-import { captionSafe, type Rect } from "../constants";
-import { clamp, clamp01, easeInQuad, easeOutBack, easeOutQuad, keyframes, lerp, progress } from "../easing";
-import { spring, springOvershoot } from "../spring";
-import { placeAt, spriteOp } from "../layout";
-import { BASE_LOOKS, baseCaptionOps } from "./base";
-import { registerAccent, registerCaptionStyle } from "../registry";
-import { anchorAt, chunkBox, matchCue, standaloneAnchor, wordsBox, type WordAnchor } from "./anchor";
-import type { PreparedScene } from "../scene";
-import { activeLook, lookCaptionOps } from "./looks";
+import type { DrawOp } from "../host.ts";
+import type { DrawerContext } from "../registry.ts";
+import type { AccentCue } from "../types.ts";
+import { captionSafe, type Rect } from "../constants.ts";
+import { clamp, clamp01, easeInQuad, easeOutBack, easeOutQuad, keyframes, lerp, progress } from "../easing.ts";
+import { spring, springOvershoot } from "../spring.ts";
+import { placeAt, spriteOp } from "../layout.ts";
+import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
+import { registerAccent, registerCaptionStyle } from "../registry.ts";
+import { anchorAt, chunkBox, matchCue, standaloneAnchor, wordsBox, type WordAnchor } from "./anchor.ts";
+import type { PreparedScene } from "../scene.ts";
+import { activeLook, lookCaptionOps } from "./looks.ts";
 
 const DEG = Math.PI / 180;
 

@@ -2,11 +2,11 @@
 // The resolved style (font, size, colours, stroke, shadow, box, uppercase) comes from the scene's FxCaptionStyle
 // (edit_fx/caption_style.py); the params below add the motion a template's base captions have (§11.1 column 2).
 // Template files (WP7/WP8) register a CaptionStyleDrawer that calls baseCaptionOps with their look, or their own.
-import type { DrawOp, Shadow } from "../host";
-import type { CaptionChunk, DrawerContext } from "../registry";
-import type { FxCaptionTemplate } from "../types";
-import { easeOutCubic, easeOutQuad, keyframes, progress } from "../easing";
-import { IDENTITY, mul, rectOp, scaleAbout, textOp, translation } from "../layout";
+import type { DrawOp, Shadow } from "../host.ts";
+import type { CaptionChunk, DrawerContext } from "../registry.ts";
+import type { FxCaptionTemplate } from "../types.ts";
+import { easeOutCubic, easeOutQuad, keyframes, progress } from "../easing.ts";
+import { IDENTITY, mul, rectOp, scaleAbout, textOp, translation } from "../layout.ts";
 
 export interface BaseLook {
   /** Line entrance: settle 0.92 → 1 in 140 ms (karaoke word pop); pop 0.88 → 1.06 → 1 over 250 ms; rise 14u up + fade

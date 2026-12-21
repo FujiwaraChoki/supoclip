@@ -1,6 +1,6 @@
 """WP14: generation with dynamic edits, end to end (FINAL §6.1, §6.6).
 
-Real renders (lavfi sources, real ffmpeg, the deno chain with the committed fx-core bundle) are skipped when ffmpeg
+Real renders (lavfi sources, real ffmpeg, the deno chain with the shared fx-core source) are skipped when ffmpeg
 or deno is missing. The beat model is a pydantic-ai ``FunctionModel``; nothing touches the network.
 """
 

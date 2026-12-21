@@ -189,7 +189,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/broll.py` | Pexels API B-roll integration |
 | `src/edit_fx/` | Dynamic edits: contracts, beats (`beats_llm.py`, `beats.py`), pure resolver, env (`env.py`), assets |
 | `src/media/fx_chain.py`, `fx_audio.py`, `fx_analysis.py` | FX render chain (ffmpeg → deno → ffmpeg), audio mix, face/matte |
-| `src/fx_runtime/` | deno compositor (`main.ts`) + committed `fx-core.js` bundle (`pnpm run build:fx-core`) |
+| `src/fx_runtime/` | Deno compositor using the shared TypeScript renderer |
 | `src/editor_fx_render.py`, `src/services/fx_clip_jobs.py` | Studio FX export; FX re-render / clip-edit jobs (`fx_clip_job`) |
 | `src/api/routes/fx.py` | `/fx/assets` manifest + content-addressed files |
 | `src/caption_templates.py` | Caption template system |
@@ -587,8 +587,7 @@ emoji_drop, behind_head are offered, the other 7 are `hidden` and render for sto
   `fx_render_failed`, `edit_beats_fallback`.
 - **Jobs:** FX settings re-render and trim/split/merge/caption edits return 202 and run `fx_clip_job` (poll
   `GET /tasks/{id}/clip-jobs/{job}`); studio `edit_fx_plan_job` (AI worker), `editor_fx_analysis` (video worker).
-- **Change fx-core** → `cd frontend && pnpm run build:fx-core` and commit `backend/src/fx_runtime/fx-core.js` (CI checks drift);
-  `deno task test` in `backend/src/fx_runtime`. deno is pinned at 2.9.8 with the npm cache baked into the image.
+- **Change fx-core** → edit `frontend/src/lib/fx/core` and run `deno task test` in `backend/src/fx_runtime`. deno is pinned at 2.9.8 with the npm cache baked into the image.
 - **UI:** create screen Edits tab (`components/edit-intensity.tsx`) + animated tiles (`caption-style-tiles.tsx`), task-page
   intensity, studio Edits tab + FX lane; MCP `intensity`/`edit_style`, `supoclip_list_edit_styles`.
 

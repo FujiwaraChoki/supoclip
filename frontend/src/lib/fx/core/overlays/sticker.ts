@@ -4,14 +4,14 @@
 //   wait_for_it  ("retention" layer) "WAIT FOR IT…" in sun yellow in the top third, a gentle 2u bob at 2 Hz.
 // Both slap in (1.3 → 1 in 90 ms) and pop out over the last 100 ms. Placement is decided once per cue (from the face
 // and caption at the cue start), so a sticker never jumps while it is on screen.
-import type { DrawOp } from "../host";
-import type { Rect } from "../constants";
-import { clamp01, easeInQuad } from "../easing";
-import { inflate, placeAvoiding, round3, safeRect } from "../layout";
-import { registerCue, type CueDrawer, type DrawerContext } from "../registry";
-import type { PreparedScene } from "../scene";
-import { slapAlpha, slapScale, stickerBox, stickerOps, stickerPalette, stickerTilt, STICKER_PALETTES } from "../looks/sticker";
-import type { CueOf } from "../types";
+import type { DrawOp } from "../host.ts";
+import type { Rect } from "../constants.ts";
+import { clamp01, easeInQuad } from "../easing.ts";
+import { inflate, placeAvoiding, round3, safeRect } from "../layout.ts";
+import { registerCue, type CueDrawer, type DrawerContext } from "../registry.ts";
+import type { PreparedScene } from "../scene.ts";
+import { slapAlpha, slapScale, stickerBox, stickerOps, stickerPalette, stickerTilt, STICKER_PALETTES } from "../looks/sticker.ts";
+import type { CueOf } from "../types.ts";
 
 type StickerCue = CueOf<"sticker">;
 

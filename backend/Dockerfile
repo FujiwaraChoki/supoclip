@@ -1,3 +1,4 @@
+# Build from the repository root so the worker and browser use the same effects source.
 # Use Python 3.11 slim image
 FROM python:3.11.17-slim-trixie
 
@@ -31,7 +32,7 @@ RUN pip install uv
 WORKDIR /app
 
 # Copy pyproject.toml and uv.lock for dependency installation
-COPY pyproject.toml uv.lock* ./
+COPY backend/pyproject.toml backend/uv.lock* ./
 
 # New self-hosted setups can select CPU wheels without changing legacy builds.
 ARG BACKEND_CPU_ONLY=false
@@ -54,19 +55,20 @@ RUN if [ -n "$EDGE_LISTEN_MODEL" ]; then \
 
 # Bake the fx runtime's pinned npm/jsr cache into DENO_DIR before the source (layer cached on the lockfile).
 # At runtime main.ts runs with --cached-only --frozen and never touches the network.
-COPY src/fx_runtime/deno.json src/fx_runtime/deno.lock ./src/fx_runtime/
+COPY backend/src/fx_runtime/deno.json backend/src/fx_runtime/deno.lock ./src/fx_runtime/
 RUN cd src/fx_runtime && deno install --frozen
 
 # Copy source code
-COPY src/ ./src/
-COPY LICENSE ./
+COPY frontend/src/lib/fx/core/ /frontend/src/lib/fx/core/
+COPY backend/src/ ./src/
+COPY backend/LICENSE ./
 
 # Copy fonts and transitions directories
-COPY fonts/ ./fonts/
-COPY transitions/ ./transitions/
+COPY backend/fonts/ ./fonts/
+COPY backend/transitions/ ./transitions/
 
 # Self-hoster drop-in sounds and music beds for dynamic edits (FX_LIBRARY_DIR), like fonts/
-COPY fx_library/ ./fx_library/
+COPY backend/fx_library/ ./fx_library/
 
 # Create necessary directories for video processing
 RUN mkdir -p /app/uploads /app/clips /app/logs /tmp

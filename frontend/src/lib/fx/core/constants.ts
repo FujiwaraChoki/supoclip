@@ -1,6 +1,6 @@
 // Shared geometry and emoji constants (§11.3): mirror of backend/src/edit_fx/constants.py.
 // Every drawer authors px constants in units of u = min(W, H) / 1080 so vertical, square and landscape all work.
-import type { Tone } from "./types";
+import type { Tone } from "./types.ts";
 
 export interface Rect { x: number; y: number; w: number; h: number }
 

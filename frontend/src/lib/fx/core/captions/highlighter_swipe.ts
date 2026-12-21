@@ -8,14 +8,14 @@
 // line drawer paints it itself, between the light box and the dark text, with `multiply` (a real highlighter on paper).
 //
 // This file also exports the word helpers the other WP8 drawers share (cue words, approximate-timing detection).
-import type { DrawOp, Mat2D } from "../host";
-import { BASE_LOOKS, baseCaptionOps, cssColor, entranceAt, outlineGap } from "./base";
-import { accentDrawerFor, registerAccent, registerCaptionStyle, type CaptionChunk, type DrawerContext } from "../registry";
-import type { AccentCue, FxCaptionTemplate, FxWord } from "../types";
-import { clamp, clamp01 } from "../easing";
-import { IDENTITY, mul, pathOp, scaleAbout, translation } from "../layout";
-import type { PreparedScene } from "../scene";
-import { activeLook, lookCaptionOps } from "./looks";
+import type { DrawOp, Mat2D } from "../host.ts";
+import { BASE_LOOKS, baseCaptionOps, cssColor, entranceAt, outlineGap } from "./base.ts";
+import { accentDrawerFor, registerAccent, registerCaptionStyle, type CaptionChunk, type DrawerContext } from "../registry.ts";
+import type { AccentCue, FxCaptionTemplate, FxWord } from "../types.ts";
+import { clamp, clamp01 } from "../easing.ts";
+import { IDENTITY, mul, pathOp, scaleAbout, translation } from "../layout.ts";
+import type { PreparedScene } from "../scene.ts";
+import { activeLook, lookCaptionOps } from "./looks.ts";
 
 /** Sweep duration bounds (s): the marker follows the spoken word, never faster than 120 ms or slower than 600 ms. */
 export const SWIPE_MIN = 0.12;

@@ -1,5 +1,5 @@
 # Used when the frontend image is built with the repository root as context.
-# Backend and MCP images keep their own context directories and ignore files.
+# The backend uses backend/Dockerfile.dockerignore. MCP has its own context.
 
 .git
 .github

@@ -7,14 +7,20 @@ import { build } from "esbuild";
 import { PNG } from "pngjs";
 
 // Cross-renderer parity (FINAL §20 WP21): the same fx-core scene drawn by real Chromium (browser FxHost, the studio
-// preview and browser export) and by the server's deno + @napi-rs/canvas host (P2 of the render chain, through the
-// committed bundle backend/src/fx_runtime/fx-core.js), compared at full resolution: mean absolute difference
+// preview and browser export) and by the server's deno + @napi-rs/canvas host (P2 of the render chain),
+// compared at full resolution: mean absolute difference
 // < 6/255 and IoU > 0.9 of the "FX mask" (pixels either renderer changed versus the input picture).
 // Scenes are the server's studio scene fixtures (shared/fx/fixtures/scene, made by gen_scene_fixtures.py), so a
 // scene the server would render is exactly what both sides draw. No backend or Next page is needed.
 // deno 2.9.8 must be on PATH with the fx_runtime npm cache (`deno task test` in backend/src/fx_runtime); without it
-// the spec skips unless FX_REQUIRE_PARITY=1. FX_PARITY_CORE=<bundle.js> renders the server side with another bundle
-// (e.g. `node scripts/build-fx-core.mjs --out /tmp/fx-core.js` to try a change before rebuilding the committed one).
+// the spec skips unless FX_REQUIRE_PARITY=1. FX_PARITY_CORE selects another renderer for comparison.
+
+// Compare fractional glyph advances with Skia. Pixel hinting can push the last
+// word onto another line even with the same font and renderer.
+test.use({ launchOptions: {
+  args: ["--font-render-hinting=none"],
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+} });
 
 const REPO = path.resolve(__dirname, "../..");
 const RUNTIME = path.join(REPO, "backend/src/fx_runtime");
@@ -69,7 +75,7 @@ function testPicture(w: number, h: number): Uint8Array {
   return px;
 }
 
-/** The deno half: the fx_runtime host, the committed fx-core bundle and the chain's per-frame steps (main.ts). */
+/** The deno half: the fx_runtime host, the shared fx-core source and the chain's per-frame steps (main.ts). */
 function denoScript(): string {
   const at = (file: string) => JSON.stringify(pathToFileURL(path.join(RUNTIME, file)).href);
   return `
@@ -162,7 +168,7 @@ test.describe("fx-core parity: Chromium canvas vs deno/napi host", () => {
       return { name: c.name, scene, frame: c.frame, picture: path.join(OUT, `picture-${key}.rgba`), out: path.join(OUT, `${c.name}.deno.png`) };
     });
     writeFileSync(path.join(OUT, "manifest.json"), JSON.stringify({
-      core: pathToFileURL(process.env.FX_PARITY_CORE ? path.resolve(process.env.FX_PARITY_CORE) : path.join(RUNTIME, "fx-core.js")).href,
+      core: pathToFileURL(process.env.FX_PARITY_CORE ? path.resolve(process.env.FX_PARITY_CORE) : path.join(REPO, "frontend/src/lib/fx/core/index.ts")).href,
       fonts, atlas: { png: path.join(ATLAS, "atlas.png"), json: path.join(ATLAS, "atlas.json") }, cases,
     }));
     writeFileSync(path.join(OUT, "render.js"), denoScript());
@@ -186,8 +192,8 @@ test.describe("fx-core parity: Chromium canvas vs deno/napi host", () => {
     test(`${c.name}: ${c.what}`, async ({ page }) => {
       await page.route(`${ORIGIN}/**`, async (route) => {
         const url = new URL(route.request().url());
-        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: "<!doctype html><html><body></body></html>" });
-        if (url.pathname === "/bundle.js") return route.fulfill({ contentType: "text/javascript", body: bundle });
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html; charset=utf-8", body: "<!doctype html><html><body></body></html>" });
+        if (url.pathname === "/bundle.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: bundle });
         if (url.pathname === "/atlas.png") return route.fulfill({ contentType: "image/png", body: readFileSync(path.join(ATLAS, "atlas.png")) });
         if (url.pathname === "/atlas.json") return route.fulfill({ contentType: "application/json", body: readFileSync(path.join(ATLAS, "atlas.json")) });
         if (url.pathname.startsWith("/fonts/")) {

@@ -9,12 +9,12 @@
 //           popping in over 2 frames (0.85 scale at 60 % opacity, then 1.0; no overshoot).
 // Font, size, colours, outline, pill and position come from the resolved FxCaptionStyle (edit_fx/caption_style.py);
 // grouping, timing and keyword marks from the scene layout (scene.ts layoutLookCaptions). Nothing animates slowly.
-import type { DrawOp, Shadow } from "../host";
-import type { CaptionChunk, DrawerContext } from "../registry";
-import type { PreparedScene } from "../scene";
-import type { CaptionLook } from "../types";
-import { rectOp, scaleAbout, textOp } from "../layout";
-import { cssColor } from "./base";
+import type { DrawOp, Shadow } from "../host.ts";
+import type { CaptionChunk, DrawerContext } from "../registry.ts";
+import type { PreparedScene } from "../scene.ts";
+import type { CaptionLook } from "../types.ts";
+import { rectOp, scaleAbout, textOp } from "../layout.ts";
+import { cssColor } from "./base.ts";
 
 export type ActiveLook = Exclude<CaptionLook, "template">;
 

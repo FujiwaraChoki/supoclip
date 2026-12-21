@@ -123,8 +123,6 @@ jobs:
         run: cd frontend && pnpm run lint && pnpm run typecheck
       - name: Run frontend unit tests
         run: cd frontend && pnpm run test:coverage
-      - name: Check the fx-core bundle is up to date
-        run: cd frontend && pnpm run build:fx-core && git diff --exit-code ../backend/src/fx_runtime/fx-core.js
 
   mcp:
     runs-on: ubuntu-latest

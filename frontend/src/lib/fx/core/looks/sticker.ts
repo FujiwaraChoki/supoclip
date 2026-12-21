@@ -5,9 +5,9 @@
 // outside the glyphs, round join, filled white so counters close up like cut vinyl), a thin dark keyline that separates
 // the fill from the border, then the coloured letters. Authored around the sticker's centre; placement, seeded
 // tilt and slap-in scale all arrive through one transform so every layer moves together.
-import type { DrawOp } from "../host";
-import { easeOutQuad, keyframes } from "../easing";
-import { fxFamily, placeAt, textOp } from "../layout";
+import type { DrawOp } from "../host.ts";
+import { easeOutQuad, keyframes } from "../easing.ts";
+import { fxFamily, placeAt, textOp } from "../layout.ts";
 
 export interface StickerPalette { fill: string; keyline: string; edge: string }
 

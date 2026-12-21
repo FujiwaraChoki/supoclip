@@ -159,6 +159,10 @@ not say which.
 
 ## Dynamic edits renderer (deno)
 
+Build the backend image from the repository root with `docker build -f backend/Dockerfile .`.
+Compose already uses this context. For a source-only worker, include `frontend/src/lib/fx/core`
+alongside `backend` from the same revision. Deno imports the renderer directly without Node or pnpm.
+
 Clips with dynamic edits are drawn by `src/fx_runtime/main.ts`, a deno program that
 sits between two ffmpeg processes. The image carries everything it needs:
 
