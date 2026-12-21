@@ -128,8 +128,7 @@ def test_soniox_token_merger_handles_french_spaced_punct_gaps_and_overlaps():
             {"text": " reall", "start_ms": 450, "end_ms": 510, "speaker": "1", "language": "fr"},
             # Drawn-out vowel subword (450ms gap < 1000ms) stays merged into one word.
             {"text": "y", "start_ms": 960, "end_ms": 1020, "speaker": "1", "language": "fr"},
-            # Long pause (>= 1000ms) forces a new word even without a leading space.
-            {"text": "merci", "start_ms": 2200, "end_ms": 2400, "speaker": "1", "language": "fr"},
+            {"text": " merci", "start_ms": 2200, "end_ms": 2400, "speaker": "1", "language": "fr"},
         ]
     }
     data = transcription._soniox_result_to_transcript_data(payload, audio_duration_ms=3000)
@@ -137,6 +136,132 @@ def test_soniox_token_merger_handles_french_spaced_punct_gaps_and_overlaps():
     assert data["words"][0]["end"] == 450
     assert data["words"][1]["start"] == 450
     assert data["words"][1]["end"] <= data["words"][2]["start"]
+
+
+def _tokens(*rows):
+    return {
+        "text": "".join(row[0] for row in rows).strip(),
+        "tokens": [
+            {"text": text, "start_ms": start, "end_ms": end, "language": language, "speaker": speaker, "confidence": 0.9}
+            for text, start, end, language, speaker in rows
+        ],
+    }
+
+
+def _words(*rows):
+    return transcription._soniox_result_to_transcript_data(_tokens(*rows))["words"]
+
+
+@pytest.mark.parametrize("pieces, whole", [
+    ((" Wh", "ere", "'s"), "Where's"),
+    ((" при", "вет"), "привет"),
+    ((" नम", "स्", "ते"), "नमस्ते"),
+    ((" مرح", "با"), "مرحبا"),
+    ((" 안녕하", "세요"), "안녕하세요"),
+])
+@pytest.mark.parametrize("fault", ["wrong language", "speaker flips", "long gap"])
+def test_a_word_stays_whole_when_its_tokens_disagree(pieces, whole, fault):
+    rows, clock = [], 100
+    for position, piece in enumerate(pieces):
+        clock += 1200 if fault == "long gap" and position == 1 else 0
+        language = "zh" if fault == "wrong language" and position == 0 else "en"
+        speaker = "2" if fault == "speaker flips" and position == len(pieces) - 1 else "1"
+        rows.append((piece, clock, clock + 60, language, speaker))
+        clock += 60
+    rows.append((" next", clock + 300, clock + 360, "en", "1"))
+
+    words = _words(*rows)
+    assert [word["text"] for word in words] == [whole, "next"]
+    assert {word["speaker"] for word in words} == {"1"}
+    assert words[0]["start"] == 100
+    assert clock <= words[0]["end"] <= words[1]["start"]
+
+
+def test_the_speaker_of_most_letters_gets_a_shared_word():
+    words = _words((" a", 0, 60, "en", "1"), ("bsolutely", 60, 200, "en", "2"), (" yes", 300, 360, "en", "2"))
+    assert [(word["text"], word["speaker"]) for word in words] == [("absolutely", "2"), ("yes", "2")]
+
+
+def test_a_token_timed_far_from_its_word_does_not_stretch_it():
+    late = _words((" won", 1000, 1200, "en", "1"), ("derful", 1200, 1600, "en", "1"), ("ly", 30000, 30060, "en", "1"))
+    assert [(word["text"], word["start"], word["end"]) for word in late] == [("wonderfully", 1000, 1600)]
+    early = _words((" am", 1000, 1060, "es", "1"), ("igos", 30000, 30400, "es", "1"), (" y", 30500, 30560, "es", "1"))
+    assert [(word["text"], word["start"], word["end"]) for word in early][0] == ("amigos", 30000, 30400)
+
+
+def test_an_unspaced_token_after_closing_punctuation_and_a_break_is_a_new_word():
+    assert [w["text"] for w in _words((" Right.", 0, 200, "en", "1"), ("Yes", 210, 400, "en", "2"))] == ["Right.", "Yes"]
+    assert [w["text"] for w in _words((" Right.", 0, 200, "en", "1"), ("Yes", 1500, 1700, "en", "1"))] == ["Right.", "Yes"]
+    # A decimal keeps its digits, and late punctuation never becomes a word.
+    number = _words((" 3", 0, 60, "en", "1"), (".", 60, 90, "en", "1"), ("5", 90, 150, "en", "2"), ("!", 150, 160, "en", "2"))
+    assert [w["text"] for w in number] == ["3.5!"]
+
+
+def test_mixed_scripts_split_where_the_script_changes():
+    words = _words(
+        ("我", 0, 60, "zh", "1"), ("用", 60, 120, "zh", "1"), ("i", 120, 180, "zh", "1"), ("Phone", 180, 300, "zh", "1"),
+        ("拍", 300, 360, "zh", "1"), ("了", 360, 420, "zh", "1"), ("2", 420, 480, "zh", "1"), ("0", 480, 540, "zh", "1"),
+        ("张", 540, 600, "zh", "1"), ("，", 600, 620, "zh", "1"), ("OK", 700, 760, "en", "1"), ("？", 760, 780, "zh", "1"),
+        ("Let", 900, 960, "en", "1"), ("'s", 960, 1000, "en", "1"), (" go", 1000, 1060, "zh", "1"),
+    )
+    assert [w["text"] for w in words] == ["我", "用", "iPhone", "拍", "了", "20", "张，", "OK？", "Let's", "go"]
+    assert [w["text"] for w in _words(("人々", 0, 60, "ja", "1"), ("OK", 60, 120, "en", "1"))] == ["人々", "OK"]
+    # A tag cannot join a no-space script either, and a combining mark never opens a word.
+    assert [w["text"] for w in _words(("你", 0, 60, "en", "1"), ("好", 60, 120, "en", "1"))] == ["你", "好"]
+    assert [w["text"] for w in _words(("น", 0, 60, "th", "1"), ("้ำ", 60, 120, "th", "1"), ("ดี", 120, 180, "th", "1"))] == ["น้ำ", "ดี"]
+
+
+def _stored(words, text, provider="soniox"):
+    return {
+        "version": 1, "text": text, "language_code": "en",
+        "words": words, "utterances": transcription._speaker_utterances(words),
+        "transcription_profile": {"provider": provider, "language": "", "model": "m"},
+    }
+
+
+def _split_words():
+    return [
+        {"text": text, "start": start, "end": end, "confidence": 0.9, "speaker": speaker}
+        for text, start, end, speaker in (
+            ("Wh", 0, 60, "1"), ("ere's", 60, 200, "1"), ("the", 300, 380, "1"),
+            ("mon", 500, 560, "1"), ("ey?", 1700, 1880, "2"), ("你", 2000, 2100, "2"), ("好", 2100, 2280, "2"),
+        )
+    ]
+
+
+def test_a_stored_transcript_is_read_with_its_words_joined(tmp_path):
+    from src.youtube_source import TimeMap, TimeSpan, shift_transcript
+
+    video = tmp_path / "source.mp4"
+    stored = _stored(_split_words(), "Where's the money? 你好")
+    sidecar = video.with_suffix(".transcript_cache.json")
+    sidecar.write_text(json.dumps(stored), encoding="utf-8")
+    before = sidecar.read_bytes()
+
+    data = transcription.load_cached_transcript_data(video)
+    assert [w["text"] for w in data["words"]] == ["Where's", "the", "money?", "你", "好"]
+    assert (data["words"][2]["start"], data["words"][2]["end"], data["words"][2]["speaker"]) == (500, 1880, "1")
+    assert [u["text"].split()[0] for u in data["utterances"]] == ["Where's", "你"]
+    assert sidecar.read_bytes() == before
+    assert transcription.repair_split_words(data)["words"] == data["words"]
+
+    # Moved onto a file that holds only part of the source, where the text no longer matches the words.
+    moved = shift_transcript(stored, TimeMap(spans=(TimeSpan(0.0, 0.4, 0.0),)))
+    assert [w["text"] for w in moved["words"]] == ["Where's", "the"]
+
+
+@pytest.mark.parametrize("change", ["another provider", "different text", "no profile", "missing times"])
+def test_a_stored_transcript_that_cannot_be_checked_is_left_alone(change):
+    stored = _stored(_split_words(), "Where's the money? 你好")
+    if change == "another provider":
+        stored["transcription_profile"]["provider"] = "whisper"
+    elif change == "different text":
+        stored["text"] = "Where is the money? 你好"
+    elif change == "no profile":
+        del stored["transcription_profile"]
+    else:
+        del stored["words"][1]["start"]
+    assert transcription.repair_split_words(stored) is stored
 
 
 def test_soniox_upload_retries_polls_and_deletes_transcription_before_file(monkeypatch, tmp_path):

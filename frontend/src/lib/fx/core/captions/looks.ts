@@ -14,8 +14,9 @@ import type { CaptionChunk, DrawerContext } from "../registry.ts";
 import type { PreparedScene } from "../scene.ts";
 import type { CaptionLook } from "../types.ts";
 import { rectOp, scaleAbout, textOp } from "../layout.ts";
-import { trimAfterWord, wordLefts } from "../script.ts";
+import { trimAfterWord } from "../script.ts";
 import { cssColor } from "./base.ts";
+import { lineWidth, wordGaps, wordLefts } from "../spacing.ts";
 
 export type ActiveLook = Exclude<CaptionLook, "template">;
 
@@ -78,8 +79,9 @@ export function visibleLayout(chunk: CaptionChunk, t: number): LaidWord[] {
   for (const w of shown) byLine.set(w.line, [...(byLine.get(w.line) ?? []), w]);
   const out: LaidWord[] = [];
   for (const line of byLine.values()) {
-    const total = line.reduce((sum, w) => sum + w.w, 0) + space * (line.length - 1);
-    const lefts = wordLefts(line.map((w) => w.text), line.map((w) => w.w), space, chunk.centerX - total / 2);
+    const texts = line.map((w) => w.text), widths = line.map((w) => w.w), gaps = wordGaps(texts, space);
+    const total = lineWidth(line.map((_, i) => i), widths, gaps);
+    const lefts = wordLefts(texts, widths, gaps, chunk.centerX - total / 2);
     line.forEach((w, i) => out.push({ ...w, x: lefts[i] }));
   }
   return out;

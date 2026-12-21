@@ -11,10 +11,10 @@ import { BASE_LOOKS, baseCaptionOps, cssColor } from "./base.ts";
 import { registerAccent, registerCaptionStyle, type DrawerContext } from "../registry.ts";
 import type { AccentCue, FxWord } from "../types.ts";
 import { captionSafe } from "../constants.ts";
+import { wordGaps, wordLefts } from "../spacing.ts";
 import { clamp01, easeOutCubic, progress } from "../easing.ts";
 import { pictureMatrix, textOp, transformRect } from "../layout.ts";
 import type { PreparedScene } from "../scene.ts";
-import { wordLefts } from "../script.ts";
 import { pictureStateAt, type FxClock } from "../frame.ts";
 import { approxTiming, cueWords, runStart, spokenWords } from "./highlighter_swipe.ts";
 
@@ -147,9 +147,9 @@ export function kineticLayout(p: PreparedScene, cue: AccentCue): KineticLayout {
   kineticRows(words).forEach((group, index) => {
     // Width at 100 px per unit of size, then the size that fills 88 % of the width.
     const ref = 100;
-    const space = p.measure(" ", family, ref) / ref;
+    const gaps = wordGaps(group.map((w) => w.text), p.measure(" ", family, ref) / ref);
     const units = group.reduce((sum, w) => sum + (p.measure(w.text, family, ref) / ref) * (w.emphasis ? KINETIC_EMPHASIS : 1), 0)
-      + space * (group.length - 1);
+      + gaps.slice(0, -1).reduce((sum, gap) => sum + gap, 0);
     const maxMul = Math.max(...group.map((w) => (w.emphasis ? KINETIC_EMPHASIS : 1)));
     const fillPx = (KINETIC_FILL * W) / Math.max(units, 1e-6);
     const px = Math.min(fillPx, (KINETIC_MAX_ROW * H) / maxMul, (bottom - top) / (CAP_BOX * maxMul));
@@ -158,7 +158,7 @@ export function kineticLayout(p: PreparedScene, cue: AccentCue): KineticLayout {
     const width = units * px;
     const sizes = group.map((w) => px * (w.emphasis ? KINETIC_EMPHASIS : 1));
     const widths = group.map((w, i) => (p.measure(w.text, family, ref) / ref) * sizes[i]);
-    const lefts = wordLefts(group.map((w) => w.text), widths, space * px, (W - width) / 2);
+    const lefts = wordLefts(group.map((w) => w.text), widths, gaps.map((g) => g * px), (W - width) / 2);
     const baseline = y + BASELINE * px * maxMul;
     const laid = group.map((w, i): KineticWord => ({
       text: w.text, x: lefts[i], y: baseline - CENTER_ABOVE_BASELINE * sizes[i], px: sizes[i], w: widths[i], emphasis: w.emphasis,

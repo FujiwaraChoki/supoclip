@@ -21,7 +21,8 @@ import { clamp, clamp01, easeOutCubic, keyframes, easeOutQuad } from "./easing.t
 import { overlapArea, pathOp, pictureMatrix, placeAt, rectOp, round3, textOp, transformRect } from "./layout.ts";
 import { registerGlobal } from "./registry.ts";
 import type { PreparedScene } from "./scene.ts";
-import { readsRightToLeft, trimAfterWord, wordLefts } from "./script.ts";
+import { readsRightToLeft, trimAfterWord } from "./script.ts";
+import { wordLefts } from "./spacing.ts";
 import { rowCuts, type FxHookTitle } from "./types.ts";
 import { pictureStateAt, type FxClock } from "./frame.ts";
 
@@ -243,7 +244,7 @@ export function hookBlock(title: string, basePx: number, minPx: number, maxCardW
     const whole: number[][] = [];
     idx.forEach((i, k) => { if (!k || tokens[i].glue) whole.push([i]); else whole[whole.length - 1].push(i); });
     const lefts = wordLefts(whole.map((w) => w.map((i) => tokens[i].text).join("")),
-      whole.map((w) => w.reduce((s, i) => s + fit.widths[i], 0)), fit.space, -total / 2);
+      whole.map((w) => w.reduce((s, i) => s + fit.widths[i], 0)), whole.map(() => fit.space), -total / 2);
     let x = 0, placed = 0;
     const words = idx.map((i, k): HookWord => {
       if (!k || tokens[i].glue) x = lefts[placed++];

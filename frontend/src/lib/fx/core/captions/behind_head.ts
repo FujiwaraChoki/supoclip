@@ -13,6 +13,7 @@ import { trimAfterWord } from "../script.ts";
 import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
 import { registerAccent, registerCaptionStyle } from "../registry.ts";
 import { widthAt } from "./anchor.ts";
+import { joinWords } from "../spacing.ts";
 import { activeLook, lookCaptionOps } from "./looks.ts";
 
 /** §11.1 behind constants (px in u). */
@@ -33,7 +34,7 @@ export const BEHIND = {
 
 /** The words as drawn: upper case, at most two words (the resolver sends 1–2; user text is trimmed to fit). */
 export function behindText(text: string): string {
-  return text.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(" ").toLocaleUpperCase();
+  return joinWords(text.trim().split(/\s+/).filter(Boolean).slice(0, 2)).toLocaleUpperCase();
 }
 
 /** Font size: 92 % of the width, capped at 450u and 25 % of the height. */

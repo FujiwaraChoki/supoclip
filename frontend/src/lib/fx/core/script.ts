@@ -50,11 +50,3 @@ export function visualOrder(words: readonly string[]): number[] {
 /** `text` up to its last letter, digit or character of `keep`, with the vowel signs that belong to it. */
 export const trimAfterWord = (text: string, keep: string): string =>
   new RegExp(`^.*[\\p{L}\\p{N}${keep}]\\p{M}*`, "su").exec(text)?.[0] ?? "";
-
-/** Left edge of each word (in reading order) on a line that starts at `left`. */
-export function wordLefts(words: readonly string[], widths: readonly number[], space: number, left: number): number[] {
-  const lefts: number[] = [];
-  let x = left;
-  for (const i of visualOrder(words)) { lefts[i] = x; x += widths[i] + space; }
-  return lefts;
-}

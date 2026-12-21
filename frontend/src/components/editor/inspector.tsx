@@ -57,6 +57,7 @@ import {
   type Segment,
 } from "@/lib/editor/document";
 import { fxCaptionRowShift } from "@/lib/editor/render";
+import { joinWords } from "@/lib/fx/core/spacing";
 import { isFxTemplate } from "@/lib/fx/core/types";
 import { offeredFxTemplates } from "@/lib/fx/edit-style-request";
 import { cn } from "@/lib/utils";
@@ -880,7 +881,7 @@ export const Inspector = memo(function Inspector({
                     scriptWords.current = doc.words;
                     setScript(
                       script === null
-                        ? doc.words.map((w) => w.text).join(" ")
+                        ? joinWords(doc.words.map((w) => w.text))
                         : null,
                     );
                   }}
@@ -927,7 +928,7 @@ export const Inspector = memo(function Inspector({
                       size="sm"
                       onClick={() => {
                         try {
-                          const currentText = doc.words.map((w) => w.text).join(" ").trim().replace(/\s+/g, " ");
+                          const currentText = joinWords(doc.words.map((w) => w.text)).trim().replace(/\s+/g, " ");
                           const targetText = script.trim().replace(/\s+/g, " ");
                           if (currentText !== targetText) {
                             update((d) => ({

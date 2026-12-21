@@ -17,6 +17,7 @@ import type { PreparedScene } from "../scene.ts";
 import { joinsLetters, letterSpacingFor, spacingWidth } from "../script.ts";
 import { captionsHidden, cueWords } from "./highlighter_swipe.ts";
 import { captionSafe } from "../constants.ts";
+import { writtenText } from "../spacing.ts";
 
 /** All letters are locked this long after the line (or the accent) starts. */
 export const DECODE_LOCK = 0.18;
@@ -289,7 +290,7 @@ export function decodeLineOps(chunk: CaptionChunk, dc: Omit<DrawerContext, "loca
 /** A decode accent with no decode_glitch line to live in: its text alone, 1.3× the caption size, above the captions. */
 export function standaloneDecodeOps(cue: AccentCue, dc: DrawerContext): DrawOp[] {
   const p = dc.scene, W = p.width, H = p.height, u = dc.u;
-  const text = cue.text.replace(/\s+/g, " ").trim().toLocaleUpperCase();
+  const text = writtenText(cue.text.replace(/\s+/g, " ").trim()).toLocaleUpperCase();
   if (!text) return [];
   const style = p.scene.caption;
   const family = p.captionFamily ?? p.family(style?.font || "TikTokSans-Bold");

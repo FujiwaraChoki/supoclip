@@ -12,6 +12,7 @@ import { registerCue, type CueDrawer, type DrawerContext } from "../registry.ts"
 import type { PreparedScene } from "../scene.ts";
 import { slapAlpha, slapScale, stickerBox, stickerOps, stickerPalette, stickerTilt, STICKER_PALETTES } from "../looks/sticker.ts";
 import type { CueOf } from "../types.ts";
+import { writtenText } from "../spacing.ts";
 
 type StickerCue = CueOf<"sticker">;
 
@@ -74,7 +75,7 @@ const withAlpha = (ops: DrawOp[], alpha: number): DrawOp[] =>
   alpha >= 1 ? ops : ops.map((o) => (o.op === "text" ? { ...o, alpha: round3(o.alpha * alpha) } : o));
 
 function textSticker(cue: StickerCue, dc: DrawerContext): DrawOp[] {
-  const text = cue.text.trim();
+  const text = writtenText(cue.text.trim());
   if (!text) return [];
   const p = dc.scene, W = p.width, H = p.height;
   const order: [number, number][] = [[0.5, 0.3], [0.27, 0.24], [0.73, 0.24], [0.5, 0.52], [0.28, 0.5], [0.72, 0.5], [0.5, 0.18],

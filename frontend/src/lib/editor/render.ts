@@ -29,10 +29,11 @@ import { captionHitBoxes, clockAt, type FxClock } from "@/lib/fx/core/frame";
 import { HOOK, hookBounds, hookLayout, hookOps, hookVariant } from "@/lib/fx/core/hook";
 import type { EmojiAtlas, FxCanvas, FxContext2D, FxImage } from "@/lib/fx/core/host";
 import { rasterize } from "@/lib/fx/core/raster";
-import { directedText, wordLefts } from "@/lib/fx/core/script";
+import { directedText } from "@/lib/fx/core/script";
 import { renderFrame } from "@/lib/fx/core/render";
 import { prepareScene, type PreparedScene } from "@/lib/fx/core/scene";
 import { isFxTemplate, isListedFxTemplate, type ReactionCue } from "@/lib/fx/core/types";
+import { joinWords, lineWidth, wordGaps, wordLefts } from "@/lib/fx/core/spacing";
 import { toOutput } from "@/lib/fx/core/warp";
 import { studioScene } from "@/lib/fx/studio-scene";
 
@@ -109,16 +110,25 @@ export function applyCaptionDraftToDoc(doc: EditDocument, draft?: TextDraft, dur
 
 function wrapCaptionWords(ctx: CanvasRenderingContext2D, words: CaptionWord[], uppercase: boolean | undefined, width: number) {
   const lines: CaptionWord[][] = [];
-  const space = ctx.measureText(" ").width;
+  const gaps = wordGaps(words.map((word) => word.text), ctx.measureText(" ").width);
   let line: CaptionWord[] = [], length = 0;
-  for (const word of words) {
+  words.forEach((word, i) => {
     const w = ctx.measureText(uppercase ? word.text.toUpperCase() : word.text).width;
-    if (line.length && length + space + w > width) { lines.push(line); line = []; length = 0; }
-    length += (line.length ? space : 0) + w;
+    const gap = line.length ? gaps[i - 1] : 0;
+    if (line.length && length + gap + w > width) { lines.push(line); line = []; length = 0; }
+    length += (line.length ? gap : 0) + w;
     line.push(word);
-  }
+  });
   if (line.length) lines.push(line);
   return lines;
+}
+
+/** Widths of a caption line as drawn: each word, the gap after it, and the whole line. */
+function measureCaptionLine(ctx: CanvasRenderingContext2D, words: CaptionWord[], uppercase: boolean | undefined) {
+  const texts = words.map((word) => (uppercase ? word.text.toUpperCase() : word.text));
+  const widths = texts.map((text) => ctx.measureText(text).width);
+  const gaps = wordGaps(texts, ctx.measureText(" ").width);
+  return { widths, gaps, total: lineWidth(words.map((_, i) => i), widths, gaps) };
 }
 
 /** The native field supplies caret/selection; these are the same font metrics as the canvas. */
@@ -141,7 +151,7 @@ export function textEditorLayout(ctx: CanvasRenderingContext2D, doc: EditDocumen
   const size = layer === "hook" ? hook.px : Math.max(1, Math.round((transform.size ?? doc.captions.size) * width * transform.scale / 1080));
   const fontSize = setAssFont(ctx, doc.captions.font, size);
   const wrapWidth = Math.max(1, layer === "hook" ? hook.usable : width - 120);
-  const lines = layer === "hook" ? hook.lines : wrapCaptionWords(ctx, draft?.captionWords ?? group, doc.captions.uppercase, wrapWidth).map(line => line.map(word => word.text).join(" "));
+  const lines = layer === "hook" ? hook.lines : wrapCaptionWords(ctx, draft?.captionWords ?? group, doc.captions.uppercase, wrapWidth).map(line => joinWords(line.map(word => word.text)));
   return { fontSize, wrapWidth, lineHeight: size * 1.2, lines };
 }
 
@@ -676,12 +686,9 @@ function drawCaptions(
   ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
   // Fit each phrase in the safe width, using the same font for preview and browser export.
-  const space = ctx.measureText(" ").width;
   const lines = wrapCaptionWords(ctx, group, style.uppercase, width - 120);
   lines.forEach((words, index) => {
-    const total =
-      words.reduce((sum, w) => sum + ctx.measureText(label(w.text)).width, 0) +
-      space * (words.length - 1);
+    const { widths, gaps, total } = measureCaptionLine(ctx, words, style.uppercase);
     const y = (index - (lines.length - 1) / 2) * size * 1.2;
     if (look.backgroundColor) {
       ctx.fillStyle = look.backgroundColor;
@@ -692,13 +699,13 @@ function drawCaptions(
         size + linePadding * 2,
       );
     }
-    const lefts = wordLefts(words.map((w) => w.text), words.map((w) => ctx.measureText(label(w.text)).width), space, -total / 2);
-    for (const [position, word] of words.entries()) {
-      const x = lefts[position],
-        text = directedText(label(word.text)),
-        textWidth = ctx.measureText(text).width,
-        isActive = word === active;
-      const pillColor = look.wordBoxColor ?? style.accent;
+    const pillColor = look.wordBoxColor ?? style.accent;
+    const lefts = wordLefts(words.map((w) => w.text), widths, gaps, -total / 2);
+    const placed = words.map((word, i) => ({
+      word, text: directedText(label(word.text)), textWidth: widths[i], x: lefts[i], isActive: word === active,
+    }));
+    // Outlines and boxes first, so a word that touches the one before never covers it.
+    for (const { text, textWidth, x, isActive } of placed) {
       if (isActive && look.wordBox) {
         ctx.fillStyle = pillColor;
         ctx.beginPath();
@@ -726,6 +733,8 @@ function drawCaptions(
         }
         ctx.restore();
       }
+    }
+    for (const { word, text, x, isActive } of placed) {
       ctx.fillStyle = isActive
         ? (look.wordBox && pillColor.toLowerCase() === style.accent.toLowerCase() ? style.color : style.accent)
         : word.highlight
@@ -818,7 +827,7 @@ function drawHookTitle(
         lineHeight + outline,
       );
     }
-    const lefts = wordLefts(words, words.map((w) => ctx.measureText(w).width), space, -total / 2);
+    const lefts = wordLefts(words, words.map((w) => ctx.measureText(w).width), words.map(() => space), -total / 2);
     for (const [position, plain] of words.entries()) {
       const x = lefts[position], word = directedText(plain);
       if (!boxed) {
@@ -867,9 +876,8 @@ export function textLayerBounds(ctx: CanvasRenderingContext2D, doc: EditDocument
   const transform = captionTransform(doc, original);
   const px = Math.max(1, Math.round((transform.size ?? doc.captions.size) * width * transform.scale / 1080));
   setAssFont(ctx, doc.captions.font, px);
-  const space = ctx.measureText(" ").width;
   const lines = wrapCaptionWords(ctx, group, doc.captions.uppercase, width - 120);
-  const longest = Math.max(...lines.map(line => line.reduce((sum, word) => sum + ctx.measureText(doc.captions.uppercase ? word.text.toUpperCase() : word.text).width, 0) + space * (line.length - 1)));
+  const longest = Math.max(...lines.map(line => measureCaptionLine(ctx, line, doc.captions.uppercase).total));
   const pad = Math.max(px / 5, look.strokeWidth * px / 26, 5) + 3;
   const w = longest + pad * 2, h = lines.length * px * 1.2 + pad * 2;
   return { x: width * (0.5 + transform.x) - w / 2, y: height * (doc.captions.y + transform.y) - h / 2, width: w, height: h };
