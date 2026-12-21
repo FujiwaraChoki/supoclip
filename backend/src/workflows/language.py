@@ -250,8 +250,8 @@ def detect_script_language(text: str) -> Optional[str]:
 
 
 def is_no_space_char(char: str) -> bool:
-    """Whether one character belongs to a script written without spaces."""
-    return _script(char) in _NO_SPACE_SCRIPTS
+    """Whether one character belongs to a script written without spaces (々 and 〇 stand for a Han character)."""
+    return char in "々〇" or _script(char) in _NO_SPACE_SCRIPTS
 
 
 def is_no_space(language: Optional[str], sample_text: str) -> bool:
