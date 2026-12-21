@@ -7,6 +7,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-21
 
 - **Improved:** Clips that switch between speakers or full-frame content skip hidden layers during rendering and cut cleanly between shots. ([#740](https://github.com/FujiwaraChoki/supoclip/pull/740))
+- **Fixed:** Chinese, Japanese and Thai captions no longer have a space between every character, in finished clips, in Clip Studio and in the clip's text. ([#742](https://github.com/FujiwaraChoki/supoclip/pull/742))
 
 ## 2026-12-20
 
