@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-21
+
+- **Improved:** Clips that switch between speakers or full-frame content skip hidden layers during rendering and cut cleanly between shots. ([#740](https://github.com/FujiwaraChoki/supoclip/pull/740))
+
 ## 2026-12-20
 
 - **New:** Three guides help you compare SupoClip with Klap for podcast clips, plan webinar edits around Vizard’s free project expiry, and check where your files go when you self-host. ([#716](https://github.com/FujiwaraChoki/supoclip/pull/716))

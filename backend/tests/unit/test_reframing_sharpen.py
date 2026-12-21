@@ -46,10 +46,10 @@ def test_compositor_sharpens_face_crop_only():
     )
     layers = {part.split("]", 1)[0].lstrip("["): part for part in graph.split(";")}
 
-    assert UPSCALE_SHARPEN_FILTER in layers["crsrc"]
-    assert UPSCALE_SHARPEN_FILTER not in layers["bgsrc"]
+    assert UPSCALE_SHARPEN_FILTER in layers["s0"]
+    assert UPSCALE_SHARPEN_FILTER not in layers["alt1bgsrc"]
     # Landscape content is downscaled into the fit layer, so it stays unsharpened.
-    assert UPSCALE_SHARPEN_FILTER not in layers["ftsrc"]
+    assert UPSCALE_SHARPEN_FILTER not in layers["alt1ftsrc"]
 
 
 def test_original_format_is_not_sharpened(tmp_path):

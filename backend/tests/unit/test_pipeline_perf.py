@@ -363,4 +363,28 @@ def test_direct_render_failure_falls_back_to_two_pass_intermediate(tmp_path, mon
     assert calls == [True, False]
 
 
+def test_stacked_overlap_renders_only_the_active_layout():
+    from src.media.speaker_framing import build_stacked_overlap_filter
 
+    stacked = build_stacked_overlap_filter(
+        "crop=606:1080:x='200':y=0,scale=1080:1920:flags=lanczos,setsar=1",
+        1920,
+        1080,
+        [
+            {"cx": 400.0, "cy": 300.0, "w": 180.0, "h": 220.0, "support": 0.9},
+            {"cx": 1400.0, "cy": 300.0, "w": 180.0, "h": 220.0, "support": 0.9},
+        ],
+        [(5.0, 10.0)],
+        duration=10.0,
+    )
+    assert "concat=n=2:v=1:a=0[vout]" in stacked
+    assert "overlay=0:0:enable=" not in stacked
+
+
+def test_compositor_keeps_overlays_for_irregular_spans():
+    # Overlap, gap, and a contiguous shot shorter than half a second.
+    for fit in ((0.8, 2.0), (1.01, 2.0), (1.0, 1.4)):
+        graph = reframing.build_vertical_compositor_filter(
+            "null", [(0.0, 1.0)], [fit]
+        )
+        assert "overlay=0:0:enable=" in graph

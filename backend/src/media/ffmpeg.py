@@ -4,7 +4,7 @@ from collections import OrderedDict
 from fractions import Fraction
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Dict
+from typing import Callable, Dict
 from typing import Iterator
 from typing import List
 from typing import Optional
@@ -1899,3 +1899,44 @@ def burn_ass_subtitles_ffmpeg(
         str(output_path),
     ]
     return run_ffmpeg_command(command).returncode == 0
+
+
+def render_layout_spans(
+    spans: List[Tuple[float, float, bool]],
+    crop_chain: str,
+    alternate_chain: Callable[[str], str],
+) -> Optional[str]:
+    """Render just the active layout for simple, contiguous shot plans.
+
+    Each span selects the default crop or an alternate layout. Bound graph
+    size for cut-heavy clips and avoid retiming very short pieces in concat.
+    The caller keeps its overlay graph for plans that need it.
+    """
+    if not 1 <= len(spans) <= 8:
+        return None
+    cursor = 0.0
+    for start, end, _ in spans:
+        if start != cursor or end - start < 0.5:
+            return None
+        cursor = end
+    if len(spans) == 1:
+        chain = alternate_chain("alt") if spans[0][2] else crop_chain
+        return f"[0:v]{chain}[vout]"
+
+    count = len(spans)
+    parts = [f"[0:v]split={count}" + "".join(f"[s{i}]" for i in range(count))]
+    for i, (start, end, alternate) in enumerate(spans):
+        # Keep the source clock for tracked crops. Reset it only at concat.
+        # Leave the final shot open through EOF despite duration rounding.
+        bounds = []
+        if i:
+            bounds.append(f"start={start:.6f}")
+        if i < count - 1:
+            bounds.append(f"end={end:.6f}")
+        chain = alternate_chain(f"alt{i}") if alternate else crop_chain
+        parts.append(
+            f"[s{i}]trim={':'.join(bounds)},{chain},format=yuv420p,setpts=PTS-STARTPTS[v{i}]"
+        )
+    inputs = "".join(f"[v{i}]" for i in range(count))
+    parts.append(f"{inputs}concat=n={count}:v=1:a=0[vout]")
+    return ";".join(parts)
