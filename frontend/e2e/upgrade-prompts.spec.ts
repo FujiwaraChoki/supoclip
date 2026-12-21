@@ -68,7 +68,6 @@ test("free users explore first and see plans when they generate", async ({ page 
   await expect(
     page.getByRole("main").getByText("One long video. A week of shorts.", { exact: true }),
   ).toBeVisible();
-  await page.screenshot({ path: "test-results/upgrade-home-free.png" });
 
   await page.getByRole("textbox").first().fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await page.getByRole("button", { name: "Generate clips" }).click();
@@ -84,7 +83,6 @@ test("free users explore first and see plans when they generate", async ({ page 
   await expect(dialog.getByText("$99.90")).toBeVisible();
   await expect(dialog.getByText("$8.33/mo, billed yearly")).toBeVisible();
   await page.waitForTimeout(2200);
-  await page.screenshot({ path: "test-results/upgrade-dialog-free.png" });
 
   await dialog.getByRole("button", { name: "Maybe later" }).click();
   await expect(dialog).toHaveCount(0);
@@ -101,7 +99,6 @@ test("Pro users at their limit are offered Creator, not told to pay", async ({ p
   await expect(dialog.getByText("Self-hosted", { exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: /Continue with Creator/ })).toBeVisible();
   await page.waitForTimeout(2200);
-  await page.screenshot({ path: "test-results/upgrade-dialog-limit.png" });
 });
 
 test("a too-long video offers a part of it and the Creator plan instead of a dead-end error", async ({ page }) => {
@@ -175,7 +172,6 @@ test("locked custom fonts open a font-specific prompt", async ({ page }) => {
   await page.getByRole("button", { name: /Use your own fonts/ }).click();
   await expect(page.getByRole("dialog").getByText("Captions in your brand's own font")).toBeVisible();
   await page.waitForTimeout(2200);
-  await page.screenshot({ path: "test-results/upgrade-dialog-fonts.png" });
 });
 
 test("sign-up shows the long-video-to-clips animation", async ({ page }) => {
@@ -184,7 +180,6 @@ test("sign-up shows the long-video-to-clips animation", async ({ page }) => {
   await page.goto("/sign-up");
   await expect(page.getByText("podcast-episode-42.mp4", { exact: false })).toBeAttached();
   await page.waitForTimeout(6500);
-  await page.screenshot({ path: "test-results/auth-sign-up.png" });
 });
 
 // A monthly period that ends at midday UTC reads as the same date in every test time zone.

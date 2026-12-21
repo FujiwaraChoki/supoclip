@@ -103,7 +103,6 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await page.goto("/admin/feedback", firstVisit);
   await expect(page.getByRole("heading", { name: "Feedback inbox" })).toBeVisible(firstVisit);
   await expect(page.getByText(/Captions drift/)).toBeVisible();
-  await page.screenshot({ path: `${shots}/inbox.png`, fullPage: true });
 
   await page.getByLabel("Category").selectOption("bug");
   await page.getByRole("button", { name: "Apply" }).click();
@@ -115,7 +114,6 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await page.waitForURL(/q=maya/);
   await expect(page.getByRole("link", { name: /Captions drift/ })).toBeVisible();
   await expect(page.getByText(/Upload stalls/)).toHaveCount(0);
-  await page.screenshot({ path: `${shots}/inbox-filtered.png`, fullPage: true });
 
   await page.getByRole("link", { name: /Captions drift/ }).click();
   await expect(page.getByRole("heading", { name: "Bug report" })).toBeVisible(firstVisit);
@@ -124,7 +122,6 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await page.getByLabel("Add a note").fill("Reproduced on a 45-minute upload. Fix is in review.");
   await page.getByRole("button", { name: "Add note" }).click();
   await expect(page.getByText("Note added.")).toBeVisible();
-  await page.screenshot({ path: `${shots}/detail.png`, fullPage: true });
 
   await page.goto("/admin/feedback/webhooks");
   await expect(page.getByRole("heading", { name: "Feedback webhooks" })).toBeVisible(firstVisit);
@@ -134,13 +131,11 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await page.getByLabel(/Webhook URL/).fill("https://169.254.169.254/latest/meta-data");
   await page.getByRole("button", { name: "Save webhook" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "public internet address" })).toBeVisible();
-  await page.screenshot({ path: `${shots}/webhook-refused.png` });
 
   await page.getByLabel(/Webhook URL/).fill("https://example.com/hooks/supoclip-demo");
   await page.getByLabel("Cancellation reason").uncheck();
   await page.getByRole("button", { name: "Save webhook" }).click();
   await expect(page.getByText(/Signing secret for Internal tools/)).toBeVisible();
-  await page.screenshot({ path: `${shots}/webhook-secret.png` });
   await page.getByRole("button", { name: "Done" }).click();
 
   await page.getByRole("button", { name: "Add webhook" }).click();
@@ -156,7 +151,6 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await card.getByRole("button", { name: "Deliveries" }).click();
   await expect(card.getByText("HTTP 502 → HTTP 502 → HTTP 503")).toBeVisible();
   await expect(page.getByText("demo-token")).toHaveCount(0);
-  await page.screenshot({ path: `${shots}/webhooks.png`, fullPage: true });
 
   // The Hermes assistant is configured on the server (HERMES_FEEDBACK_WEBHOOK_*); the row stands in for an API start.
   const hermesId = randomUUID();
@@ -174,11 +168,9 @@ test("admins triage feedback and manage its webhooks", async ({ page }) => {
   await hermes.getByRole("button", { name: "Deliveries" }).click();
   await expect(hermes.getByText("HTTP 502 → HTTP 502 → HTTP 503")).toBeVisible();
   await hermes.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: `${shots}/webhooks-hermes.png`, fullPage: true });
   await hermes.getByRole("button", { name: "Hide deliveries" }).click();
 
   await page.getByRole("switch", { name: "Send feedback to Internal tools" }).click();
   await expect(page.getByText(/Internal tools is off/)).toBeVisible();
-  await page.screenshot({ path: `${shots}/webhooks-disabled.png`, fullPage: true });
   await prisma.$disconnect();
 });

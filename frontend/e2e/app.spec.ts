@@ -70,5 +70,4 @@ test("social publishing explains missing configuration without breaking task pag
   await expect(page.getByRole("tooltip")).toContainText("We are in the process of verifying SupoClip with this platform.");
   await expect(page.getByText("No accounts connected yet.", { exact: true })).toBeVisible();
   await expect(page.getByText("Failed to load social accounts")).toHaveCount(0);
-  await page.screenshot({ path: "test-results/social-accounts-unconfigured.png", fullPage: true });
 });

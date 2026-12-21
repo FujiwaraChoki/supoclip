@@ -138,9 +138,6 @@ jobs:
   e2e:
     # Playwright 1.59 does not support ubuntu-latest's Ubuntu 26.04 image.
     runs-on: ubuntu-24.04
-    needs:
-      - backend
-      - frontend
     services:
       postgres:
         image: postgres:15-alpine
@@ -190,8 +187,8 @@ jobs:
         run: cd backend && uv sync --frozen --all-groups
       - name: Install frontend dependencies
         run: cd frontend && pnpm install --frozen-lockfile
-      - name: Install Playwright browsers
-        run: cd frontend && pnpm exec playwright install --with-deps
+      - name: Install Playwright Chromium
+        run: cd frontend && pnpm exec playwright install --with-deps --only-shell chromium
       - name: Run Playwright smoke tests
         run: cd frontend && pnpm run test:e2e
       - name: Upload Playwright report
