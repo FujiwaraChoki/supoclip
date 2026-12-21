@@ -17,6 +17,9 @@ File shape: ``{"family": "scene", "case", "fn": "studio_scene", "input": {...}, 
 - ``broll``: whether the render has its B-roll footage (else no B-roll windows);
 - ``captionTemplate``: the server template fields the FX caption look reads (``caption_looks`` carries them).
 
+Inputs can reference a shared value in ``_inputs.json`` with ``{"$input": "words"}``. Expected scenes are always
+stored in full so changes to an input cannot also rewrite the expected result by reference.
+
 Floats compare within 1e-6. Like ``gen_fixtures.py`` it refuses to overwrite a changed file without ``--accept``.
 
     cd backend && .venv/bin/python scripts/fx/gen_scene_fixtures.py [--accept | --check] [--out DIR]
@@ -27,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -241,8 +245,20 @@ def render(payload: Any) -> str:
 
 
 def build_outputs() -> dict[str, str]:
-    """File name → content."""
-    return {f"{name}.json": render(scene_case(name, inp)) for name, inp in cases().items()}
+    """Store the common transcript, cues and face samples once across all cases."""
+    base = document([("all", 0.0, 5.0)])
+    shared = {"words": base["words"], "cues": base["fx"]["cues"], "track": face_track("clean")["track"]}
+    outputs = {"_inputs.json": render(shared)}
+    for name, inp in cases().items():
+        fixture = scene_case(name, inp)
+        # A face track can belong to multiple cases. Only change the serialized copy.
+        data = fixture["input"] = deepcopy(fixture["input"])
+        doc = data["document"]
+        for obj, key in ((doc, "words"), (doc["fx"], "cues"), (data["faceTrack"], "track")):
+            if obj is not None and obj[key] == shared[key]:
+                obj[key] = {"$input": key}
+        outputs[f"{name}.json"] = render(fixture)
+    return outputs
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -274,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
         (args.out / name).write_text(outputs[name], encoding="utf-8")
     for name in stale:
         (args.out / name).unlink()
-    print(f"{len(outputs)} scene fixtures: {len(missing)} new, {len(changed)} updated, {len(stale)} removed")
+    print(f"{len(outputs) - 1} scene fixtures and shared inputs: {len(missing)} new, {len(changed)} updated, {len(stale)} removed")
     return 0
 
 

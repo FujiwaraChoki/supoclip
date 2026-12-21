@@ -76,7 +76,7 @@ def cue(kind, cue_id, start, end=None, **fields):
 # ----------------------------------------------------------------------------- scene fixtures (G2)
 
 def scene_cases():
-    return sorted(SCENE_FIXTURES.glob("*.json"))
+    return sorted(p for p in SCENE_FIXTURES.glob("*.json") if p.name != "_inputs.json")
 
 
 def test_scene_fixtures_cover_the_studio_cases():
@@ -89,7 +89,10 @@ def test_scene_fixtures_cover_the_studio_cases():
 
 @pytest.mark.parametrize("path", scene_cases(), ids=lambda p: p.stem)
 def test_python_reproduces_scene_fixture(path):
-    fixture = json.loads(path.read_text(encoding="utf-8"))
+    shared = json.loads((SCENE_FIXTURES / "_inputs.json").read_text(encoding="utf-8"))
+    fixture = json.loads(path.read_text(encoding="utf-8"), object_hook=lambda obj: (
+        shared[obj["$input"]] if "$input" in obj else obj
+    ))
     assert fixture["family"] == "scene" and fixture["case"] == path.stem and fixture["fn"] == "studio_scene"
     inp = fixture["input"]
     document = EditDocument.model_validate(inp["document"])

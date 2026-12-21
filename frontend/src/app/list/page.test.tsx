@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ListPage from "./page";
 
 vi.mock("@/lib/auth-client", () => ({
@@ -44,6 +44,8 @@ const tasks = [
     updated_at: "2026-10-04T00:00:00Z",
   },
 ];
+
+afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ tasks })));
@@ -153,7 +155,7 @@ it("handles tasks with missing source_title without crashing the library", async
   expect(screen.queryAllByRole("link").filter((el) => el.getAttribute("href") === "/tasks/deleted-src")).toHaveLength(0);
 });
 
-it("renders all loaded items when IntersectionObserver is unavailable, and expands across repeated intersections when supported", async () => {
+async function renderLargeLibrary(observer?: new (callback: IntersectionObserverCallback) => unknown) {
   const manyTasks = Array.from({ length: 60 }, (_, i) => ({
     ...tasks[0],
     id: `proj-${i + 1}`,
@@ -161,50 +163,34 @@ it("renders all loaded items when IntersectionObserver is unavailable, and expan
     source_title: `Episode ${i + 1}`,
   }));
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(Response.json({ tasks: manyTasks }))));
+  vi.stubGlobal("IntersectionObserver", observer);
+  render(<ListPage />);
+  expect(await screen.findByRole("link", { name: /Episode 1\b/ })).toBeInTheDocument();
+}
 
-  // Without IntersectionObserver, all 60 loaded items must be accessible (no silent truncation at 25).
-  const prevIO = globalThis.IntersectionObserver;
-  vi.stubGlobal("IntersectionObserver", undefined);
-  try {
-    const view = render(<ListPage />);
-    expect(await screen.findByRole("link", { name: /Episode 1\b/ })).toBeInTheDocument();
-    const linksWithoutObserver = screen
-      .getAllByRole("link")
-      .filter((el) => el.getAttribute("href")?.startsWith("/tasks/proj-"));
-    expect(linksWithoutObserver).toHaveLength(60);
-    view.unmount();
-  } finally {
-    vi.stubGlobal("IntersectionObserver", prevIO);
-  }
+function projectLinks() {
+  return screen.getAllByRole("link").filter((link) => link.getAttribute("href")?.startsWith("/tasks/proj-"));
+}
 
-  // With IntersectionObserver, progressive batches expand 25 -> 50 -> 60 across repeated intersections.
-  let activeCallback: IntersectionObserverCallback | null = null;
+it("shows every loaded project without IntersectionObserver", async () => {
+  await renderLargeLibrary();
+  expect(projectLinks()).toHaveLength(60);
+});
+
+it("expands the project list on successive intersections", async () => {
+  let intersect: () => void;
   class MockObserver {
-    constructor(cb: IntersectionObserverCallback) {
-      activeCallback = cb;
+    constructor(callback: IntersectionObserverCallback) {
+      intersect = () => callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
     }
     observe() {}
     unobserve() {}
     disconnect() {}
   }
-  vi.stubGlobal("IntersectionObserver", MockObserver);
-  try {
-    render(<ListPage />);
-    expect(await screen.findByRole("link", { name: /Episode 1\b/ })).toBeInTheDocument();
-    const countCards = () =>
-      screen.getAllByRole("link").filter((el) => el.getAttribute("href")?.startsWith("/tasks/proj-")).length;
-    expect(countCards()).toBe(25);
-
-    const triggerIntersect = () => {
-      act(() => {
-        activeCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-      });
-    };
-    triggerIntersect();
-    expect(countCards()).toBe(50);
-    triggerIntersect();
-    expect(countCards()).toBe(60);
-  } finally {
-    vi.stubGlobal("IntersectionObserver", prevIO);
+  await renderLargeLibrary(MockObserver);
+  expect(projectLinks()).toHaveLength(25);
+  for (const count of [50, 60]) {
+    act(() => intersect());
+    expect(projectLinks()).toHaveLength(count);
   }
 });

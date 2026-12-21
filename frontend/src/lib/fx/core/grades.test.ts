@@ -67,10 +67,8 @@ describe("grades", () => {
     expect(ops.some((o) => o.op === "scanlines")).toBe(true);
   });
 
-  it("raster goldens per grade", () => {
-    for (const g of GRADES) {
-      if (g === "none") continue;
-      expectGolden(`grade__${g}`, renderSceneToPng(bareScene({ grade: g, width: 540, height: 960, face_track: faceTrack() }), 1));
-    }
+  it.each(GRADES.filter((grade) => grade !== "none"))("raster golden for %s", (grade) => {
+    const scene = bareScene({ grade, width: 540, height: 960, face_track: faceTrack() });
+    expectGolden(`grade__${grade}`, renderSceneToPng(scene, 1));
   });
 });
