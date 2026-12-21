@@ -66,7 +66,10 @@ the build in both.
 Without a working OCR only a picture that does not move can be content (an
 aligned paragraph, rows of small text, or a faceless still whose text the crop
 cuts); moving footage always fills the frame. Empty, failed or partial analysis
-fills the frame from the centre. Each clip reads at most 24 frames.
+fills the frame from the centre. Each clip reads at most 24 frames. In a clip
+with more shots than that, a shot is judged by the frames of it that were read,
+and one that nobody read fills the frame like the rest of the clip, unless the
+clip is already known to show content.
 
 Hysteresis only works towards the full frame: a fitted run shorter than 2.5 s
 beside a frame-filling shot fills the frame too (nobody reads a document in
@@ -98,7 +101,10 @@ left alone.
 
 The planner logs intervals and decision reasons under `Vertical scene layout`.
 Cuts are localized to the sampling interval (about 0.33 seconds); very short
-shots and subtle edits can be missed. A cover crop is still: it does not follow
+shots and subtle edits can be missed. A cut between two dark or two busy shots
+changes the picture no more than its own movement does. It is found by the
+arrangement of light and dark instead (`_scene_cuts_from_shape`), and confirmed
+at the full frame rate. A cover crop is still: it does not follow
 a ball or a player, so a wide sports shot shows the middle of the play.
 
 ## Text the source burns in
@@ -122,7 +128,11 @@ was read (`mixed`), and only those moments are painted. Up to five heights
 ("bands") are judged, at most three of them painted, and each is one of:
 
 - **speech**: captions of what is said. Two frames whose line says the speech
-  are enough, so captions that only appear on stressed phrases count.
+  are enough, so captions that only appear on stressed phrases count. Single
+  words (captions of one word at a time) count when the rows hold text for
+  nearly all of the speech; an explainer's key words do not.
+  How much of the speech they cover is measured by following the lines through
+  the clip with the text detector, not only from the frames the OCR read.
 - **text**: changing text that is not the speech. In the lower part of the
   frame and centred it is subtitles (a translation, a game's own lines); a few
   frames of it elsewhere is a prompt or a sign and is ignored.
@@ -135,7 +145,7 @@ The render then does one of three things:
 | The source's text | The layout | What happens |
 |---|---|---|
 | Captions of the speech, in 60% of speech moments or more | shows them whole: a Short, `original`, a fitted frame, or crops that hold every line (a portrait picture set in a 16:9 frame) | **Our captions are left off.** The hook title stays. |
-| Captions or subtitles (speech, or subtitle-like text) that cannot carry the clip: cut by the crop, or whole but only there now and then | crops the width: a full-height crop, the panels of a split screen, the game panel under a streamer's camera, the source panel under a reactor | **They are painted out** of the cropped shots and ours are drawn for every line. A band that is there most of the time is painted throughout; one that comes and goes only while it holds text. |
+| Captions or subtitles (speech, or subtitle-like text) that cannot carry the clip: cut by the crop, or whole but only there now and then | crops the width: a full-height crop, the panels of a split screen, the game panel under a streamer's camera, the source panel under a reactor | **They are painted out** of the cropped shots and ours are drawn for every line. Only the lines themselves are painted, while they are on screen. |
 | A label, a document, a screen the video is about, captions that cover part of an uncropped clip | any | **Ours move clear** of the band. Nothing is painted. |
 
 Whether a crop cuts the lines is measured, not assumed: the scene plan reports
@@ -143,18 +153,21 @@ the columns each full-height crop shows (`crop_windows`), and
 `cut_intervals` compares them with the widest line that was read. Composed
 layouts (stacked, game, reaction) always count as cutting.
 
-A band that comes and goes is timed by the edge energy of its box
-(`caption_presence`). The moments a line was actually read always count as
-text, and gaps shorter than a second and a half between two lines stay
-painted: a line left in costs more than a moment painted for nothing. A
-subtitle that sometimes runs to two lines is one band (`_with_stacked_lines`).
+Painting follows the lines (`media/caption_paint.py`). A small text detector
+(PP-OCRv3, bundled, runs on the CPU; any script and style) looks at the caption
+rows six times a second, and each line becomes a timed box a little larger than
+its text. A line missed for a moment between two sightings stays painted, and
+extra lines stacked on the ones that were read are found too. The box is filled
+with a blur of the picture around it that leaves the text's own pixels out, so
+there are no letters, no streaks, and a soft edge; shots without text are not
+touched. The boxes are cut around the cameras the layout reports, and nothing
+is painted when the text runs across a camera or, in a quarter of the moments
+looked at, across a face; ours then move clear of the band instead.
 
-Painting covers the band's rows across the whole width (a line longer than
-any that was read would stick out of a narrower box, cut off and legible),
-fills them from the edges (`delogo`) and softens the patch, so what is left is
-smooth, not streaks. It is kept to the strips at the top and the bottom where
-captions live; text in the middle of the picture is painted only when it is a
-caption track (it says the speech in 80% of speech moments or more). Captions
+It is kept to the strips at the top and the bottom where captions live; text in
+the middle of the picture is painted only when it is a caption track (it says
+the speech in 80% of speech moments or more). In a full-height crop ours then
+take that row. Captions
 the user edited are never left off. In the gameplay and reaction layouts, lines the picture still shows
 (nothing was painted) keep the older rule: no caption for words written on the
 screen (`media/screen_words.py`).
@@ -183,7 +196,10 @@ instead (layout kind `interview`, logged as `Interview layout`):
   screen once and the frame is full. A panel on someone at the frame edge stops
   at the neighbour's face. A face the frame itself cuts off is not a second
   person, and a third face seen in under three quarters of the shot (a
-  passer-by) is left out when the row cannot be divided with it.
+  passer-by) is left out when the row cannot be divided with it. So are the
+  small faces around two clearly larger ones (portraits, onlookers, a camera
+  inset): those two are a two-shot. A "face" that changes to under half its
+  size and back is an inset and what surrounds it, and gets no panel.
 
   **When the panels are shown.** Inside one camera shot the layout changes between stacked and single as often
   as the picture does, without waiting for a cut (`_settle_pair`). The rules, in order:

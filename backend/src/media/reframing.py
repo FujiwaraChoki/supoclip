@@ -872,6 +872,35 @@ def _scene_cuts_from_look(times: Sequence[float], thumbs: Sequence[np.ndarray]) 
     return cuts
 
 
+# A cut the tests above miss for good: between two dark shots every change is small, and in a clip of busy shots
+# the threshold sits above its ordinary cuts. The arrangement of light and dark still changes at once. The
+# correlation of two samples' brightness does not depend on how bright or contrasty they are: it stays high within
+# a shot and drops for the one step across a cut. Confirmed at the full frame rate like the look test's finds.
+# (Reviewed clips: about half of the missed hard cuts are found this way, and one in three finds is refused.)
+SHAPE_CUT_MAX = 0.55          # correlation of the samples either side of the cut, at most
+SHAPE_CUT_DROP = 0.25         # ... and this much below the steps before and after it
+
+
+def _scene_cuts_from_shape(times: Sequence[float], thumbs: Sequence[np.ndarray]) -> List[float]:
+    """Cuts where the picture's arrangement changes in one step, however dark it is (see SHAPE_CUT_*)."""
+    count = min(len(times), len(thumbs))
+    if count < 4:
+        return []
+    grey = np.stack([np.asarray(t, dtype=np.float32) for t in thumbs[:count]]).mean(axis=-1).reshape(count, -1)
+    grey -= grey.mean(axis=1, keepdims=True)
+    norms = np.sqrt((grey ** 2).sum(axis=1))
+    # An even picture (black, white) has no arrangement to compare.
+    plain = norms < 1.0 * np.sqrt(grey.shape[1])
+    alike = (grey[1:] * grey[:-1]).sum(axis=1) / np.maximum(norms[1:] * norms[:-1], 1e-6)
+    alike[plain[1:] | plain[:-1]] = 1.0
+    cuts: List[float] = []
+    for i, step in enumerate(alike):
+        beside = [float(alike[j]) for j in (i - 1, i + 1) if 0 <= j < len(alike)]
+        if step < SHAPE_CUT_MAX and step <= min(beside) - SHAPE_CUT_DROP:
+            cuts.append(float(times[i + 1]))
+    return cuts
+
+
 def _look_cuts_on_real_cuts(
     input_path: Path,
     finds: Sequence[float],
@@ -1189,10 +1218,10 @@ def analyze_vertical_clip(
             input_path, collected, source_width=width, source_height=height, **pack_kwargs
         )
     cuts = sorted(set(_scene_cuts_from_diffs(diffs)) | set(context_scene_cuts(context)))
-    finds = [
-        c for c in _scene_cuts_from_look(thumb_times, thumbs)
-        if not any(abs(c - known) < LOOK_CUT_SAME for known in cuts)
-    ]
+    finds: List[float] = []
+    for c in sorted({*_scene_cuts_from_look(thumb_times, thumbs), *_scene_cuts_from_shape(thumb_times, thumbs)}):
+        if not any(abs(c - known) < LOOK_CUT_SAME for known in [*cuts, *finds[-1:]]):
+            finds.append(c)
     if finds:
         look_kwargs: Dict[str, Any] = {}
         if keep_ranges and len(keep_ranges) >= 2:
@@ -1204,7 +1233,7 @@ def analyze_vertical_clip(
             look_kwargs["clip_duration"] = clip_duration
         confirmed = _look_cuts_on_real_cuts(input_path, finds, idx / sample_fps, **look_kwargs)
         if confirmed:
-            logger.info("Scene changes into busy footage: %s", [round(c, 2) for c in confirmed])
+            logger.info("Scene changes the sampled tests missed: %s", [round(c, 2) for c in confirmed])
             cuts = sorted(set(cuts) | set(confirmed))
     return track, cuts, face_samples, context
 
@@ -2492,11 +2521,14 @@ def _describe_vertical_layout(
     # the face trajectory actually pans. Real pans still reset at each cut.
     moving = bool(keys and trajectory_has_movement(keys, crop_w))
     static_x = 0
-    if moving:
+    # Faces in a few shots of many: the clip as a whole has no trajectory, but each of those shots has a face.
+    sparse = bool(not keys and scene_cuts and any(x is not None for _, x, _ in track))
+    if moving or sparse:
         x_expr = (
             build_scene_crop_expression(track, scene_cuts, duration, width, crop_w, face_widths)
             if scene_cuts else build_smooth_pan_expression(keys)
         )
+        moving = True
         crop_chain = precision_crop(width, height, crop_w, crop_h, x_expr) + "," + VERTICAL_SCALE_CHAIN
     else:
         if keys:
