@@ -137,6 +137,54 @@ class SceneEvidence:
     face_bounds: Optional[Tuple[float, float]] = None
     display: Optional[Tuple[float, float, float, float]] = None
     action_width: float = 1.0
+    title_span: Optional[tuple[float, float]] = None
+    near_black: bool = False
+    black_margins: bool = False
+    distant_center: Optional[float] = None
+
+
+def _centered_title(gray: np.ndarray, black_margins: bool) -> Optional[tuple[float, float]]:
+    """Find large, centred lettering or an isolated closing graphic on black."""
+    h, w = gray.shape
+    if h < 80 or w <= h:
+        return None
+    if black_margins:
+        # Animated logos often join into a single outline. With black borders
+        # on both sides we can keep all the lit pixels, including fine print.
+        columns = np.flatnonzero((gray > 28).sum(axis=0) >= 3)
+        if len(columns):
+            left, right = float(columns[0]) / w, float(columns[-1] + 1) / w
+            if abs(left + right - 1) <= .08 and .20 <= right - left <= .72:
+                return left, right
+    band = gray[h // 4:3 * h // 4]
+    if cv2.mean(band)[0] > 128:
+        band = 255 - band
+    # A bright title may change colour as the background fades. Use the
+    # brightest few percent of the band instead of assuming pure white.
+    hist = cv2.calcHist([band], [0], None, [256], [0, 256]).ravel()
+    peak = int(np.searchsorted(hist.cumsum(), band.size * .98))
+    if peak < 90:
+        return None
+    mask = cv2.threshold(band, peak * .90, 255, cv2.THRESH_BINARY)[1]
+    boxes = cv2.connectedComponentsWithStats(mask)[2][1:]
+    x, y, width, height, area = boxes.T
+    candidates = boxes[
+        (height >= h * .08) & (height <= h * .25)
+        & (width >= height * .10) & (width <= height * 1.3)
+        & (area >= width * height * .18) & (area <= width * height * .95)
+        & (abs(y * 2 + height - len(band)) <= h * .13)
+    ]
+    if len(candidates) < 4:
+        return None
+    x, y, width, height, _ = candidates[candidates[:, 0].argsort()].T
+    left, right = float(x.min()) / w, float((x + width).max()) / w
+    if (
+        abs(left + right - 1) > .06 or not .20 <= right - left <= .72
+        or np.ptp(y + height) > h * .025 or height.min() < height.max() * .6
+        or np.any(x[1:] - (x + width)[:-1] > height.max() * .8)
+    ):
+        return None
+    return left, right
 
 
 class ContextAnalyzer:
@@ -603,6 +651,8 @@ class ContextAnalyzer:
             from .presenter_layout import find_display
 
             display = find_display(cv2.Canny(gray, 50, 150), center)
+        black_margins = cv2.mean(gray[:, :w // 8])[0] < 3 and cv2.mean(gray[:, -w // 8:])[0] < 3
+        title_span = None if boxes else _centered_title(gray, black_margins)
         return SceneEvidence(
             time, area, span, len(significant), center, motion, outside, spread, camera,
             self._text_rows(components, w, left, right), cut, delta,
@@ -610,6 +660,7 @@ class ContextAnalyzer:
             protect_left=max(0.0, protect_left), protect_right=min(1.0, protect_right),
             cut_text_lines=cut_lines, text_block_lines=block, focus_center=focus,
             motion_quadrants=quadrants, action_x=action_x, action_width=action_width, display=display,
+            title_span=title_span, near_black=cv2.mean(gray)[0] < 8, black_margins=black_margins,
             face_bounds=(min(b[0] for b in significant) / w, max(b[0] + b[2] for b in significant) / w)
             if significant else None,
         )
@@ -687,6 +738,12 @@ def fill_x(shot: Sequence[SceneEvidence]) -> float:
     faces = [s.face_center for s in shot if s.face_count >= 1 and s.face_area > 0]
     if len(faces) / len(shot) >= FILL_FACE_RATE:
         return float(np.median(faces))
+    distant = [s for s in shot if s.distant_center is not None]
+    if (len(faces) <= .15 * len(shot) and len(distant) >= 3
+            and distant[-1].time - distant[0].time >= max(1.9, .33 * (shot[-1].time - shot[0].time))
+            and np.ptp([s.distant_center for s in distant]) < .08
+            and not any(s.face_count > 1 for s in shot)):
+        return float(np.median([s.distant_center for s in distant]))
     action = [s.action_x for s in shot if s.action_x is not None]
     if len(action) >= len(shot) * 0.5:
         return float(np.median(action))
@@ -972,6 +1029,54 @@ def stabilize_layout_plan(plan: list[dict]) -> list[dict]:
     return plan
 
 
+def _frame_closing_title(plan: list[dict], samples: Sequence[SceneEvidence]) -> list[dict]:
+    """Give a sustained result its own framing, holding it through a brief fade."""
+    last = plan[-1]
+    if last["kind"] not in ("fit", "cover") or last["reason"] not in ("no_reliable_close_subject", "stable_context"):
+        return plan
+    spans = []
+    on_black = True
+    start = last["end"]
+    for sample in reversed(samples):
+        if sample.time < last["start"] or sample.face_count or sample.text_block_lines >= 2:
+            break
+        span = sample.title_span
+        if not span:
+            if not spans and sample.near_black and last["end"] - sample.time <= 1.2:
+                continue
+            break
+        if spans and max(abs(a - b) for a, b in zip(span, spans[0])) > .05:
+            break
+        spans.append(span)
+        on_black &= sample.black_margins
+        start = sample.time
+    if len(spans) < 4 or last["end"] - start < 1.5:
+        return plan
+    # Never leave a flash of the prior layout at a scene change.
+    if start - last["start"] < LAYOUT_FLASH_SECONDS:
+        start = last["start"]
+    result = plan[:-1]
+    if start > last["start"]:
+        result.append(dict(last, end=start))
+    earlier = [sample for sample in samples if sample.time < start]
+    if (len(result) == 1 and len(earlier) >= 12 and not any(sample.face_count for sample in earlier)
+            and sum(sample.motion >= .05 for sample in earlier[:len(earlier)//2]) <= 1
+            and any(sample.time >= start and sample.title_span for sample in samples)):
+        result[0].update(kind="fit", reason="stable_context")
+    if result and result[-1]["kind"] == "cover" and result[-1]["end"] - result[-1]["start"] > 1:
+        # The first frame with lettering can precede its 3 Hz sample. Widen a
+        # half-step early so even the first letters have room.
+        step = samples[-1].time - samples[-2].time
+        start -= min(.2, step / 2)
+        result[-1] = dict(result[-1], end=start)
+    result.append({
+        "start": start, "end": last["end"], "kind": "fit", "reason": "closing_title",
+        "soft": False, "title_left": min(a for a, _ in spans), "title_right": max(b for _, b in spans),
+        "on_black": on_black,
+    })
+    return result
+
+
 def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequence[float],
                               duration: float, crop_fraction: float,
                               read_words: Optional[WordReader] = None) -> list[dict]:
@@ -1034,10 +1139,29 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
     plan: List[dict] = []
     for item in shots:
         start, end, x = item["start"], item["end"], item["x"]
-        if item["content"]:
+        shot = item["shot"]
+        distant = [s.distant_center for s in shot if s.distant_center is not None]
+        if (shot and item["reason"] == "no_reliable_close_subject"
+                and sum(s.face_area < .004 for s in shot) >= .75 * len(shot)
+                and (sum(s.display is not None for s in shot) >= 3
+                     or (len(distant) >= 4 and .08 <= np.ptp(distant) <= .2))):
+            entry = {"start": start, "end": end, "kind": "fit", "reason": "wide_presentation"}
+        elif item["content"]:
             entry = {"start": start, "end": end, "kind": "fit", "reason": item["content"]}
             if item["protected"]:
                 entry["protected"] = item["protected"]
+        elif read_words is None and len(shot) >= 3 and any(s.camera_motion >= COVER_MIN_CAMERA_MOTION for s in shot) and (
+            sum(s.text_block_lines >= 2 for s in shot) >= len(shot) * .3
+            or (any(s.camera_motion >= COVER_MIN_CAMERA_MOTION for s in shot)
+                and (any(s.text_rows >= 4 and (s.face_center > .82 or s.face_center < .18) for s in shot)
+                     or any(a.cut_text_lines >= 2 and b.cut_text_lines >= 2 for a, b in zip(shot, shot[1:]))))
+        ):
+            entry = {"start": start, "end": end, "kind": "fit", "reason": "text_block"}
+        elif (shot and read_words is None and not any(s.face_count for s in shot)
+              and sum(s.camera_motion >= COVER_MIN_CAMERA_MOTION for s in shot) >= 3
+              and sum(s.motion >= COVER_MIN_MOTION or s.camera_motion >= COVER_MIN_CAMERA_MOTION
+                      for s in shot) < len(shot) / 2):
+            entry = {"start": start, "end": end, "kind": "fit", "reason": "stable_context"}
         elif not item["shot"]:
             entry = {"start": start, "end": end, "kind": "cover", "reason": "analysis_unavailable", "x": x}
         elif not item["risky"]:
@@ -1056,7 +1180,7 @@ def build_context_layout_plan(samples: Sequence[SceneEvidence], scene_cuts: Sequ
         else:
             plan.append(entry)
     try:
-        return stabilize_layout_plan(plan)
+        return _frame_closing_title(stabilize_layout_plan(plan), samples) if plan else []
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("Layout hysteresis failed (%s); keeping per-shot layout", exc)
         return plan
