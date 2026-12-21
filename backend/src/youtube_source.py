@@ -444,6 +444,10 @@ def load_time_map(media_path: Path) -> Optional[TimeMap]:
 
 def shift_transcript(payload: dict, time_map: TimeMap) -> dict:
     """Copy word timings onto the concatenated file's timeline."""
+    from .media.transcription import repair_split_words
+
+    # While the words are still the whole text: what is left of them after the move cannot be compared with it.
+    payload = repair_split_words(payload)
 
     def shift_word(word: dict) -> Optional[dict]:
         if not isinstance(word, dict):

@@ -35,7 +35,8 @@ from .ffmpeg import (
     run_ffmpeg_command,
     select_audio_stream_index,
 )
-from ..workflows.language import CLAUSE_MARK_RE, SENTENCE_END_RE, is_no_space
+from .word_pieces import spaces_before, starts_new_word, word_span
+from ..workflows.language import CLAUSE_MARK_RE, SENTENCE_END_RE
 
 SONIOX_POLLING_INTERVAL_SECONDS = 2.0
 SONIOX_MIN_WORD_DURATION_MS = 180
@@ -504,8 +505,8 @@ def _soniox_result_to_transcript_data(
 ) -> Dict[str, Any]:
     """Convert a Soniox async transcript payload into the standard cache format.
 
-    Merges BPE subword tokens into whole words (flushing on standalone whitespace
-    tokens, no-space script boundaries, speaker changes, or token gaps), clamps
+    Merges BPE subword tokens into whole words: a space opens a new word, and so
+    does each token of a script written without spaces (``word_pieces``). Clamps
     short or overlapping word durations without overlapping the next word, and
     groups consecutive same-speaker runs into utterances.
     """
@@ -522,10 +523,8 @@ def _soniox_result_to_transcript_data(
         words_data.append(
             {
                 "text": current["text"],
-                "start": int(current["start"]),
-                "end": int(current["end"]),
                 "confidence": round(sum(confs) / len(confs), 4) if confs else 1.0,
-                "speaker": current["speaker"],
+                **word_span(current["pieces"]),
             }
         )
         current = None
@@ -561,41 +560,26 @@ def _soniox_result_to_transcript_data(
             if starts_with_space
             else bool(_SONIOX_TRAILING_PUNCT_RE.match(stripped))
         )
-        token_no_space = (not is_trailing_punct) and is_no_space(lang_code, stripped)
+        piece = {"text": stripped, "start": start_ms, "end": end_ms, "speaker": speaker_str}
 
-        if current is None:
-            current = {
-                "text": stripped,
-                "start": start_ms,
-                "end": end_ms,
-                "confs": [conf],
-                "speaker": speaker_str,
-                "no_space": token_no_space,
-            }
-        elif is_trailing_punct and (speaker_str == current["speaker"] or speaker_str is None):
+        if current is not None and is_trailing_punct:
             # Attach trailing punctuation (including French spaced " ?" / " !" and CJK "。"/"，")
             # to the current word instead of creating an orphan caption word.
             current["text"] += stripped
-        elif (
-            not starts_with_space
-            and not token_no_space
-            and not current["no_space"]
-            and (speaker_str == current["speaker"] or speaker_str is None)
-            and (start_ms - current["end"]) < SONIOX_TOKEN_WORD_GAP_MS
-        ):
-            current["text"] += stripped
-            current["end"] = max(current["end"], end_ms)
-            current["confs"].append(conf)
-        else:
-            flush_word()
-            current = {
-                "text": stripped,
-                "start": start_ms,
-                "end": end_ms,
-                "confs": [conf],
-                "speaker": speaker_str,
-                "no_space": token_no_space,
-            }
+            continue
+        if current is not None and not starts_with_space:
+            previous = current["pieces"][-1]
+            interrupted = (
+                speaker_str not in (None, previous["speaker"])
+                or start_ms - previous["end"] >= SONIOX_TOKEN_WORD_GAP_MS
+            )
+            if not starts_new_word(current["text"], stripped, interrupted=interrupted):
+                current["text"] += stripped
+                current["pieces"].append(piece)
+                current["confs"].append(conf)
+                continue
+        flush_word()
+        current = {"text": stripped, "pieces": [piece], "confs": [conf]}
 
     flush_word()
 
@@ -619,35 +603,6 @@ def _soniox_result_to_transcript_data(
             target_end = min(target_end, max(start_ms, int(audio_duration_ms)))
         word["end"] = max(start_ms, target_end)
 
-    # Group words into speaker-consistent utterances for LLM analysis & caching.
-    utterances_data: List[Dict[str, Any]] = []
-    utt_words: List[Dict[str, Any]] = []
-
-    def flush_utterance() -> None:
-        nonlocal utt_words
-        if not utt_words:
-            return
-        utterances_data.append(
-            {
-                "text": _join_transcript_tokens([w["text"] for w in utt_words]),
-                "start": utt_words[0]["start"],
-                "end": utt_words[-1]["end"],
-                "speaker": utt_words[0].get("speaker"),
-                "words": utt_words,
-            }
-        )
-        utt_words = []
-
-    for word in words_data:
-        if utt_words:
-            prev = utt_words[-1]
-            speaker_changed = word.get("speaker") != prev.get("speaker")
-            long_pause = (word["start"] - prev["end"]) >= SONIOX_UTTERANCE_PAUSE_SPLIT_MS
-            if speaker_changed or long_pause:
-                flush_utterance()
-        utt_words.append(word)
-    flush_utterance()
-
     language_code: Optional[str] = max(lang_counts, key=lang_counts.get) if lang_counts else None
     if not language_code and fallback_language:
         language_code = fallback_language.split("_", 1)[0]
@@ -659,10 +614,79 @@ def _soniox_result_to_transcript_data(
     return {
         "version": TRANSCRIPT_CACHE_SCHEMA_VERSION,
         "words": words_data,
-        "utterances": utterances_data,
+        "utterances": _speaker_utterances(words_data),
         "text": text,
         "language_code": language_code,
     }
+
+
+def _speaker_utterances(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Group words into speaker-consistent utterances for LLM analysis & caching."""
+    groups: List[List[Dict[str, Any]]] = []
+    for word in words:
+        previous = groups[-1][-1] if groups else None
+        if (
+            previous is None
+            or word.get("speaker") != previous.get("speaker")
+            or word["start"] - previous["end"] >= SONIOX_UTTERANCE_PAUSE_SPLIT_MS
+        ):
+            groups.append([])
+        groups[-1].append(word)
+    return [
+        {
+            "text": _join_transcript_tokens([word["text"] for word in group]),
+            "start": group[0]["start"],
+            "end": group[-1]["end"],
+            "speaker": group[0].get("speaker"),
+            "words": group,
+        }
+        for group in groups
+    ]
+
+
+def repair_split_words(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Join the words an earlier version cut in two ("Wh", "ere's") in a stored Soniox transcript.
+
+    The transcript keeps the provider's own text, which has a space wherever a new word starts. Words are
+    joined only where that text runs on, and nothing changes unless the words are exactly that text. Other
+    providers return whole words and are left alone. ``payload`` itself is not modified.
+    """
+    profile, words, text = (payload.get(key) for key in ("transcription_profile", "words", "text"))
+    if not isinstance(profile, dict) or profile.get("provider") != "soniox":
+        return payload
+    if not isinstance(words, list) or not isinstance(text, str):
+        return payload
+    try:
+        spaced = spaces_before([word["text"] for word in words], text)
+        if spaced is None:
+            return payload
+        groups: List[List[Dict[str, Any]]] = []
+        for word, space in zip(words, spaced):
+            if groups and not space:
+                previous = groups[-1][-1]
+                joined = "".join(piece["text"] for piece in groups[-1])
+                interrupted = (
+                    word["speaker"] != previous["speaker"]
+                    or word["start"] - previous["end"] >= SONIOX_TOKEN_WORD_GAP_MS
+                )
+                if not starts_new_word(joined, word["text"], interrupted=interrupted):
+                    groups[-1].append(word)
+                    continue
+            groups.append([word])
+        if len(groups) == len(words):
+            return payload
+        repaired = [
+            group[0] if len(group) == 1 else {
+                **group[0],
+                "text": "".join(piece["text"] for piece in group),
+                "confidence": round(sum(piece["confidence"] for piece in group) / len(group), 4),
+                **word_span(group),
+            }
+            for group in groups
+        ]
+        return {**payload, "words": repaired, "utterances": _speaker_utterances(repaired)}
+    except (KeyError, TypeError, AttributeError):
+        return payload      # not the shape this provider's transcripts are stored in
 
 
 def _get_whisper_model(model_name: str = "base"):
@@ -1228,6 +1252,7 @@ def load_cached_transcript_data(video_path: Path) -> Optional[Dict]:
             if "version" not in payload:
                 payload["version"] = TRANSCRIPT_CACHE_SCHEMA_VERSION
                 payload.setdefault("utterances", [])
+            payload = repair_split_words(payload)
             _apply_word_fixes(cache_path, payload)
     except Exception as e:
         logger.warning(f"Failed to load transcript cache: {e}")
