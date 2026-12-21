@@ -14,6 +14,7 @@ import type { CaptionChunk, DrawerContext } from "../registry.ts";
 import type { PreparedScene } from "../scene.ts";
 import type { CaptionLook } from "../types.ts";
 import { rectOp, scaleAbout, textOp } from "../layout.ts";
+import { trimAfterWord, wordLefts } from "../script.ts";
 import { cssColor } from "./base.ts";
 
 export type ActiveLook = Exclude<CaptionLook, "template">;
@@ -62,7 +63,7 @@ export const keywordBoxed = (template: string): boolean => template === "highlig
  * do the stars of a censored word ("n****." → "n****", never "n").
  */
 export function stripEdgePunct(text: string): string {
-  const out = text.replace(/^[^\p{L}\p{N}$€£¥#]+/u, "").replace(/[^\p{L}\p{N}%'*]+$/u, "");
+  const out = trimAfterWord(text.replace(/^[^\p{L}\p{N}$€£¥#]+/u, ""), "%'*");
   return out || text;
 }
 
@@ -78,11 +79,8 @@ export function visibleLayout(chunk: CaptionChunk, t: number): LaidWord[] {
   const out: LaidWord[] = [];
   for (const line of byLine.values()) {
     const total = line.reduce((sum, w) => sum + w.w, 0) + space * (line.length - 1);
-    let x = chunk.centerX - total / 2;
-    for (const w of line) {
-      out.push({ ...w, x });
-      x += w.w + space;
-    }
+    const lefts = wordLefts(line.map((w) => w.text), line.map((w) => w.w), space, chunk.centerX - total / 2);
+    line.forEach((w, i) => out.push({ ...w, x: lefts[i] }));
   }
   return out;
 }

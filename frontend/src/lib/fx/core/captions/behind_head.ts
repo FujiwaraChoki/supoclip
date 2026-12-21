@@ -9,6 +9,7 @@ import type { DrawerContext } from "../registry.ts";
 import type { AccentCue } from "../types.ts";
 import { clamp01, easeOutCubic, progress } from "../easing.ts";
 import { cutoutOp, textOp } from "../layout.ts";
+import { trimAfterWord } from "../script.ts";
 import { BASE_LOOKS, baseCaptionOps } from "./base.ts";
 import { registerAccent, registerCaptionStyle } from "../registry.ts";
 import { widthAt } from "./anchor.ts";
@@ -62,7 +63,7 @@ export const LOOK_BEHIND = {
 
 export function lookBehindText(text: string): string {
   const word = text.trim().split(/\s+/).filter(Boolean)[0] ?? "";
-  return word.replace(/^[^\p{L}\p{N}$€£¥#]+|[^\p{L}\p{N}%]+$/gu, "").toLocaleLowerCase();
+  return trimAfterWord(word.replace(/^[^\p{L}\p{N}$€£¥#]+/u, ""), "%").toLocaleLowerCase();
 }
 
 function lookBehindOps(cue: AccentCue, dc: DrawerContext): DrawOp[] {

@@ -29,6 +29,7 @@ import { captionHitBoxes, clockAt, type FxClock } from "@/lib/fx/core/frame";
 import { HOOK, hookBounds, hookLayout, hookOps, hookVariant } from "@/lib/fx/core/hook";
 import type { EmojiAtlas, FxCanvas, FxContext2D, FxImage } from "@/lib/fx/core/host";
 import { rasterize } from "@/lib/fx/core/raster";
+import { directedText, wordLefts } from "@/lib/fx/core/script";
 import { renderFrame } from "@/lib/fx/core/render";
 import { prepareScene, type PreparedScene } from "@/lib/fx/core/scene";
 import { isFxTemplate, isListedFxTemplate, type ReactionCue } from "@/lib/fx/core/types";
@@ -691,9 +692,10 @@ function drawCaptions(
         size + linePadding * 2,
       );
     }
-    let x = -total / 2;
-    for (const word of words) {
-      const text = label(word.text),
+    const lefts = wordLefts(words.map((w) => w.text), words.map((w) => ctx.measureText(label(w.text)).width), space, -total / 2);
+    for (const [position, word] of words.entries()) {
+      const x = lefts[position],
+        text = directedText(label(word.text)),
         textWidth = ctx.measureText(text).width,
         isActive = word === active;
       const pillColor = look.wordBoxColor ?? style.accent;
@@ -730,7 +732,6 @@ function drawCaptions(
           ? look.emphasisColor
           : style.color;
       ctx.fillText(text, x, y);
-      x += textWidth + space;
     }
   });
   ctx.restore();
@@ -817,8 +818,9 @@ function drawHookTitle(
         lineHeight + outline,
       );
     }
-    let x = -total / 2;
-    for (const word of words) {
+    const lefts = wordLefts(words, words.map((w) => ctx.measureText(w).width), space, -total / 2);
+    for (const [position, plain] of words.entries()) {
+      const x = lefts[position], word = directedText(plain);
       if (!boxed) {
         ctx.save();
         if (shadow) {
@@ -833,7 +835,6 @@ function drawHookTitle(
       // Numbers take the accent; the export also accents power words.
       ctx.fillStyle = /\d/.test(word) ? look.emphasisColor : style.color;
       ctx.fillText(word, x, y);
-      x += ctx.measureText(word).width + space;
     }
   });
   ctx.restore();

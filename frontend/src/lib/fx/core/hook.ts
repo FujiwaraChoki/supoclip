@@ -21,6 +21,7 @@ import { clamp, clamp01, easeOutCubic, keyframes, easeOutQuad } from "./easing.t
 import { overlapArea, pathOp, pictureMatrix, placeAt, rectOp, round3, textOp, transformRect } from "./layout.ts";
 import { registerGlobal } from "./registry.ts";
 import type { PreparedScene } from "./scene.ts";
+import { readsRightToLeft, trimAfterWord, visualOrder, wordLefts } from "./script.ts";
 import { rowCuts, type FxHookTitle } from "./types.ts";
 import { pictureStateAt, type FxClock } from "./frame.ts";
 
@@ -239,16 +240,21 @@ export function hookBlock(title: string, basePx: number, minPx: number, maxCardW
   const lines: HookLine[] = fit.lines.map((idx, li) => {
     const total = idx.reduce((s, i, k) => s + fit.widths[i] + (k && tokens[i].glue ? fit.space : 0), 0);
     let x = -total / 2;
+    const texts = idx.map((i) => tokens[i].text);
+    const reordered = visualOrder(texts).some((i, k) => i !== k);   // a line with right-to-left words
+    const lefts = reordered ? wordLefts(texts, idx.map((i) => fit.widths[i]), fit.space, x) : null;
     const words = idx.map((i, k): HookWord => {
-      if (k && tokens[i].glue) x += fit.space;
+      if (lefts) x = lefts[k];
+      else if (k && tokens[i].glue) x += fit.space;
       const word: HookWord = { text: tokens[i].text, x, w: fit.widths[i], mark: marks.indexOf(i), mx: x, mw: fit.widths[i] };
       if (word.mark >= 0) {
         // The marker sits behind the word itself, not its comma or quotes.
         const lead = /^[\p{P}\p{Z}]*(?=[\p{L}\p{N}$€£¥#])/u.exec(word.text)?.[0] ?? "";
-        const core = word.text.slice(lead.length).replace(/[^\p{L}\p{N}%]+$/u, "");
+        const core = trimAfterWord(word.text.slice(lead.length), "%");
         if (core && core !== word.text) {
-          word.mx = x + (lead ? measure(lead, px) : 0);
+          const leadW = lead ? measure(lead, px) : 0;
           word.mw = measure(core, px);
+          word.mx = readsRightToLeft(word.text) ? x + word.w - leadW - word.mw : x + leadW;
         }
       }
       x += fit.widths[i];
