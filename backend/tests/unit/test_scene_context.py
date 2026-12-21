@@ -716,13 +716,13 @@ def test_the_columns_each_full_height_crop_shows():
         {"start": 12.0, "end": 15.0, "kind": "cover", "x": 0.05, "fill_x": 0.05},
     ]
     share = 608 / 1920
-    windows = crop_windows(plan, share)
+    windows = crop_windows(plan, share, 1920)
     assert [(a, b) for a, b, _, _ in windows] == [(0.0, 4.0), (4.0, 9.0), (12.0, 15.0)]     # a fitted shot crops nothing
     assert windows[0][2:] == pytest.approx((0.5 - share / 2, 0.5 + share / 2))
     # A tracked crop moves: it counts as narrower than it is.
     assert windows[1][2:] == pytest.approx((0.8 - share / 2 + FACE_CROP_DRIFT, 0.8 + share / 2 - FACE_CROP_DRIFT))
     assert windows[2][2:] == pytest.approx((0.0, share))                                     # kept inside the frame
-    assert crop_windows(plan, 1.0) == []                                                     # a portrait source
+    assert crop_windows(plan, 1.0, 1920) == []                                                     # a portrait source
 
 
 def _portrait_in_wide(frames=12, left=104, right=215, seed=3):

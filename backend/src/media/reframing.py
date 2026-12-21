@@ -1796,19 +1796,25 @@ def keep_crops_inside_picture(
 
 
 
-def crop_windows(plan: List[Dict[str, Any]], share: float) -> List[Tuple[float, float, float, float]]:
+def crop_windows(plan: List[Dict[str, Any]], share: float, width: int) -> List[Tuple[float, float, float, float]]:
     """The columns each full-height crop of ``plan`` shows: (start, end, left, right), 0-1 of the source width.
 
     ``share`` is the crop's width as a share of the source's. For whoever needs to know what a crop cuts
     (``media.source_captions.cut_intervals``). A tracked face crop moves, so it counts as a little narrower
-    than it is, around where the shot's people are.
+    than it is, around where the shot's people are. A crop that follows people (``path``, pixels of the
+    ``width``-wide source) counts with the columns it shows from beginning to end, if there are any.
     """
     windows = []
     for shot in plan:
         if shot["kind"] not in ("cover", "face") or not 0 < share < 1:
             continue
         centre = min(max(float(shot.get("x", shot.get("fill_x", 0.5))), share / 2), 1 - share / 2)
-        half = share / 2 - (FACE_CROP_DRIFT if shot["kind"] == "face" or shot.get("path") else 0.0)
+        if shot.get("path"):
+            lefts = [left / width for _, left in shot["path"]]
+            if max(lefts) < min(lefts) + share:
+                windows.append((float(shot["start"]), float(shot["end"]), max(lefts), min(lefts) + share))
+            continue
+        half = share / 2 - (FACE_CROP_DRIFT if shot["kind"] == "face" else 0.0)
         windows.append((float(shot["start"]), float(shot["end"]), centre - half, centre + half))
     return windows
 
@@ -2352,7 +2358,7 @@ def _describe_vertical_layout(
         for row in result["foregrounds"]:
             if row["kind"] == "face" and face_crop is not None:
                 row["crop"] = face_crop
-        result["crop_windows"] = crop_windows(plan, crop_w / width)
+        result["crop_windows"] = crop_windows(plan, crop_w / width, width)
         return mixed(result)
     # Two people who cannot share a 9:16 crop are not slide or sports content.
     # Call/stage layouts and speaker framing still apply; if both decline, that

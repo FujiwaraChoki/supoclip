@@ -112,6 +112,17 @@ def described(samples, evidence, cuts=(), duration=10.0, track=()):
     return graph, mode, report
 
 
+def test_a_following_crop_only_vouches_for_the_columns_it_never_leaves():
+    # What it shows decides whether captions in the source stay whole (source_captions.cut_intervals).
+    shot_ = {"start": 0.0, "end": 9.0, "kind": "cover", "x": 0.5}
+    drift = {**shot_, "path": [(0.0, 600.0), (9.0, 696.0)]}
+    (start, end, left, right), = reframing.crop_windows([drift], CROP / W, W)
+    assert (start, end) == (0.0, 9.0)
+    assert (left * W, right * W) == pytest.approx((696, 600 + CROP))
+    # Across the picture: no column is there throughout.
+    assert reframing.crop_windows([{**shot_, "path": [(0.0, 0.0), (9.0, 1300.0)]}], CROP / W, W) == []
+
+
 def crowd(t):
     return SceneEvidence(t, face_count=5, face_area=0.02, face_center=0.5, face_span=0.8, motion=0.1)
 
