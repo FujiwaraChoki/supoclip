@@ -1,0 +1,22 @@
+{
+  "name": "supoclip-creator-program-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "voiceover": "node --env-file=.env scripts/voiceover.mjs",
+    "studio": "remotion studio",
+    "render": "remotion render CreatorProgram out/creator-program.mp4"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.534",
+    "@remotion/google-fonts": "^4.0.534",
+    "lucide-react": "^1.54.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "remotion": "^4.0.534"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0",
+    "typescript": "^7.0.2"
+  }
+}
