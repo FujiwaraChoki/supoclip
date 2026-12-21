@@ -132,21 +132,6 @@ export const PROVIDER_LABELS: Record<SocialProviderId, string> = {
   instagram: "Instagram Reels",
 };
 
-export const PRIVACY_LABELS: Record<SocialPrivacyLevel, string> = {
-  public: "Public",
-  unlisted: "Unlisted",
-  private: "Private (only me)",
-};
-
-export const POST_STATUS_LABELS: Record<SocialPostStatus, string> = {
-  scheduled: "Scheduled",
-  queued: "Queued",
-  publishing: "Publishing",
-  published: "Published",
-  failed: "Failed",
-  cancelled: "Cancelled",
-};
-
 export const ACTIVE_POST_STATUSES: SocialPostStatus[] = ["queued", "publishing"];
 
 export function connectionLabel(connection: Pick<SocialConnection, "display_name" | "username" | "provider">): string {
@@ -180,19 +165,4 @@ export function parseHashtagInput(value: string): string[] {
     .split(/[\s,]+/)
     .map((tag) => tag.replace(/^#/, "").trim())
     .filter(Boolean);
-}
-
-export function durationBucketLabel(bucket: string): string {
-  switch (bucket) {
-    case "under_20s":
-      return "Under 20s";
-    case "20_to_35s":
-      return "20–35s";
-    case "35_to_50s":
-      return "35–50s";
-    case "over_50s":
-      return "Over 50s";
-    default:
-      return bucket;
-  }
 }
