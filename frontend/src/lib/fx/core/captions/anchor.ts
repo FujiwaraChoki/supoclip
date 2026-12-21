@@ -14,6 +14,7 @@ import { captionSafe, type Rect } from "../constants.ts";
 import { clamp, progress } from "../easing.ts";
 import { IDENTITY, isIdentity, mul, scaleAbout, textOp, translation } from "../layout.ts";
 import { BASE_LOOKS, DEFAULT_BASE_LOOK, entranceAt } from "./base.ts";
+import { writtenText } from "../spacing.ts";
 
 /** Lower-cased letters and digits only ("300%" → "300", "Didn't" → "didnt"); unicode-aware. */
 export const normWord = (text: string): string => text.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
@@ -128,7 +129,8 @@ export function anchorAt(p: PreparedScene, cue: AccentCue, t: number, withText =
 /** The cue's keyword drawn like a caption (white, black outline, soft shadow) at the caption position. */
 export function standaloneAnchor(p: PreparedScene, cue: AccentCue, t: number, withText = true): WordAnchor | null {
   const style = p.scene.caption;
-  const label = style?.uppercase ? cue.text.trim().toLocaleUpperCase() : cue.text.trim();
+  const written = writtenText(cue.text.trim());
+  const label = style?.uppercase ? written.toLocaleUpperCase() : written;
   const W = p.width, H = p.height, u = p.u;
   const family = p.family(style?.font || "TikTokSans-Bold");
   let px = Math.max(34 * u, style?.size_px ?? 78 * u);

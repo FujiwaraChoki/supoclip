@@ -1184,8 +1184,13 @@ def build_audio_output_args(
 def subtitles_filter_fragment(
     ass_path: Path, fonts_dir: Optional[Path] = None
 ) -> str:
-    """ffmpeg `subtitles` filter fragment burning an ASS file (with fonts dir)."""
-    fragment = f"subtitles=filename={ffmpeg_escape_filter_path(ass_path)}"
+    """ffmpeg filter fragment burning an ASS file (with fonts dir).
+
+    The `ass` filter, never `subtitles`: ffmpeg pins `subtitles` to libass's
+    simple shaper, which misplaces the vowel signs of Indic scripts and draws
+    Arabic as empty boxes.
+    """
+    fragment = f"ass=filename={ffmpeg_escape_filter_path(ass_path)}"
     if fonts_dir:
         fragment += f":fontsdir={ffmpeg_escape_filter_path(fonts_dir)}"
     return fragment

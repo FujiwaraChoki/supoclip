@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { captionAt, captionKey, documentNeedsFx, hookRange, hookTitleSuppressed, outputSize, outputTime, replaceCaptionGroup, type EditDocument, type EditorState, type TextLayer } from "@/lib/editor/document";
 import { drawEditorTextLayer, formatHookEditorText, fxCaptionRowShift, isEditorFontLoaded, loadEditorFont, onEditorFxResources, prepareTextDraft, textEditorLayout, textLayerBounds, type EditorFxSession, type HookFx, type TextBounds, type TextDraft, type TextEditorLayout } from "@/lib/editor/render";
+import { joinWords } from "@/lib/fx/core/spacing";
 import { isFxTemplate } from "@/lib/fx/core/types";
 import { TransformableText } from "./transformable-text";
 
@@ -256,8 +257,8 @@ export const TextLayers = memo(function TextLayers({ doc, asset, time, index, pl
     {doc.captions.enabled && group && activeCaptionKey && bounds.captions && <TransformableText
       {...shared} key={activeCaptionKey} captionId={activeCaptionKey} layer="captions" label={t("timeline.tracks.captions")}
       rowShift={fxCaptionRowShift(doc, size.width, size.height, at, asset.captionLooks)}
-      value={group.map(word => word.text).join(" ")} bounds={bounds.captions}
-      buttonLabel={`${t("preview.region")}: ${group.map(word => word.text).join(" ")}`}
+      value={joinWords(group.map(word => word.text))} bounds={bounds.captions}
+      buttonLabel={`${t("preview.region")}: ${joinWords(group.map(word => word.text))}`}
       measure={document => measure(document, "captions")}
       editorLayout={layouts.captions}
       onDraft={text => editDraft("captions", text)}
