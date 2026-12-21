@@ -14,6 +14,7 @@ import type { AccentCue } from "../types.ts";
 import { clamp01, easeOutBack, easeOutQuad, keyframes, progress } from "../easing.ts";
 import { gradientOp, mul, rectOp, textOp, translation } from "../layout.ts";
 import type { PreparedScene } from "../scene.ts";
+import { joinsLetters, letterSpacingFor, spacingWidth } from "../script.ts";
 import { captionsHidden, cueWords } from "./highlighter_swipe.ts";
 import { captionSafe } from "../constants.ts";
 import { writtenText } from "../spacing.ts";
@@ -75,8 +76,11 @@ function pieceOps(pieces: readonly Piece[], look: Look, dx: number): DrawOp[] {
     const spacing = look.tracking * piece.px;
     const fill = piece.accent ? look.accent : look.color;
     const glyphs: { text: string; x: number; align: "left" | "center"; locked: boolean; spacing: number }[] = [];
-    if (settled) {
-      glyphs.push({ text: piece.text, x: piece.x + dx, align: "left", locked: true, spacing });
+    if (settled || joinsLetters(piece.text)) {
+      // Joined letters (Arabic, Hindi, ...) cannot be scrambled one by one: the word shows whole, in the accent
+      // colour until its last letter would lock.
+      const locked = settled || piece.decode >= lockTime(piece.first + chars.length - 1, piece.total);
+      glyphs.push({ text: piece.text, x: piece.x + dx, align: "left", locked, spacing: letterSpacingFor(piece.text, spacing) });
     } else {
       let x = piece.x + dx;
       chars.forEach((c, j) => {
@@ -233,7 +237,9 @@ export function decodeLineOps(chunk: CaptionChunk, dc: Omit<DrawerContext, "loca
   const boxes: { x: number; y: number; w: number; h: number }[] = [];
   const side = captionSafe(p.width, p.height).side * p.width;
   for (const [li, row] of lines) {
-    const words = chunk.words.filter((w) => w.line === li);
+    // Left to right on screen; a right-to-left line has its first word last here.
+    const words = chunk.words.filter((w) => w.line === li).sort((a, b) => a.x - b.x);
+    row.sort((a, b) => a.x - b.x);
     const gaps = words.slice(1).map((w, j) => w.x - (words[j].x + words[j].w));
     const gapSum = gaps.reduce((s, g) => s + g, 0);
     const oldLeft = words[0].x, oldRight = words[words.length - 1].x + words[words.length - 1].w;
@@ -290,7 +296,7 @@ export function standaloneDecodeOps(cue: AccentCue, dc: DrawerContext): DrawOp[]
   const family = p.captionFamily ?? p.family(style?.font || "TikTokSans-Bold");
   let px = Math.max(34 * u, (style?.size_px ?? 78 * u) * DECODE_ACCENT_SCALE);
   const tracking = LOOK.tracking;
-  const widthAt = (size: number) => p.measure(text, family, size) + tracking * size * Math.max(0, Array.from(text).length - 1);
+  const widthAt = (size: number) => p.measure(text, family, size) + spacingWidth(text, tracking * size);
   if (widthAt(px) > 0.88 * W) px *= (0.88 * W) / widthAt(px);
   const width = widthAt(px);
   const chunk = p.chunkAt(dc.t);

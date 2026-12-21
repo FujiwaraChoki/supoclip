@@ -8,6 +8,7 @@
 import type { DrawOp } from "../host.ts";
 import { easeOutQuad, keyframes } from "../easing.ts";
 import { fxFamily, placeAt, textOp } from "../layout.ts";
+import { letterSpacingFor, spacingWidth } from "../script.ts";
 
 export interface StickerPalette { fill: string; keyline: string; edge: string }
 
@@ -54,7 +55,7 @@ export function stickerBox(text: string, scale: number, u: number, measure: (tex
   const px = STICKER_PX * u;
   const lines = text.split("\n");
   const family = fxFamily(STICKER_FONT);
-  const widest = Math.max(...lines.map((l) => measure(l, family, px) + Math.max(0, l.length - 1) * TRACKING_EM * px));
+  const widest = Math.max(...lines.map((l) => measure(l, family, px) + spacingWidth(l, TRACKING_EM * px)));
   const edge = 2 * STICKER_EDGE_EM * px;
   return { w: (widest + edge) * scale, h: (lines.length * px * LINE_GAP + edge + 8 * u) * scale };
 }
@@ -73,7 +74,7 @@ export function stickerOps(text: string, x: number, y: number, rot: number, scal
   const transform = placeAt(x, y, rot, scale);
   const letterSpacing = TRACKING_EM * px;
   const ops: DrawOp[] = [];
-  const at = (i: number) => ({ text: lines[i], font, px, x: 0, y: (i - (lines.length - 1) / 2) * px * LINE_GAP, letterSpacing, transform });
+  const at = (i: number) => ({ text: lines[i], font, px, x: 0, y: (i - (lines.length - 1) / 2) * px * LINE_GAP, letterSpacing: letterSpacingFor(lines[i], letterSpacing), transform });
   // Shadow offsets are not transformed by the canvas, so scale them with the sticker.
   const shadow = { color: "rgba(0,0,0,0.35)", blur: 0, dx: 0, dy: 6 * u * scale };
   lines.forEach((_, i) => ops.push(textOp({ ...at(i), fill: pal.edge, stroke: pal.edge, strokePx: STICKER_EDGE_EM * px, shadow })));

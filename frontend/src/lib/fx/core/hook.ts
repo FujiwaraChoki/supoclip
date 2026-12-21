@@ -21,6 +21,8 @@ import { clamp, clamp01, easeOutCubic, keyframes, easeOutQuad } from "./easing.t
 import { overlapArea, pathOp, pictureMatrix, placeAt, rectOp, round3, textOp, transformRect } from "./layout.ts";
 import { registerGlobal } from "./registry.ts";
 import type { PreparedScene } from "./scene.ts";
+import { readsRightToLeft, trimAfterWord } from "./script.ts";
+import { wordLefts } from "./spacing.ts";
 import { rowCuts, type FxHookTitle } from "./types.ts";
 import { pictureStateAt, type FxClock } from "./frame.ts";
 
@@ -238,17 +240,23 @@ export function hookBlock(title: string, basePx: number, minPx: number, maxCardW
   const lineH = v.lineHeight * px;
   const lines: HookLine[] = fit.lines.map((idx, li) => {
     const total = idx.reduce((s, i, k) => s + fit.widths[i] + (k && tokens[i].glue ? fit.space : 0), 0);
-    let x = -total / 2;
+    // Whole words are placed in reading direction; the characters of a Han or kana word stay together, left to right.
+    const whole: number[][] = [];
+    idx.forEach((i, k) => { if (!k || tokens[i].glue) whole.push([i]); else whole[whole.length - 1].push(i); });
+    const lefts = wordLefts(whole.map((w) => w.map((i) => tokens[i].text).join("")),
+      whole.map((w) => w.reduce((s, i) => s + fit.widths[i], 0)), whole.map(() => fit.space), -total / 2);
+    let x = 0, placed = 0;
     const words = idx.map((i, k): HookWord => {
-      if (k && tokens[i].glue) x += fit.space;
+      if (!k || tokens[i].glue) x = lefts[placed++];
       const word: HookWord = { text: tokens[i].text, x, w: fit.widths[i], mark: marks.indexOf(i), mx: x, mw: fit.widths[i] };
       if (word.mark >= 0) {
         // The marker sits behind the word itself, not its comma or quotes.
         const lead = /^[\p{P}\p{Z}]*(?=[\p{L}\p{N}$€£¥#])/u.exec(word.text)?.[0] ?? "";
-        const core = word.text.slice(lead.length).replace(/[^\p{L}\p{N}%]+$/u, "");
+        const core = trimAfterWord(word.text.slice(lead.length), "%");
         if (core && core !== word.text) {
-          word.mx = x + (lead ? measure(lead, px) : 0);
+          const leadW = lead ? measure(lead, px) : 0;
           word.mw = measure(core, px);
+          word.mx = readsRightToLeft(word.text) ? x + word.w - leadW - word.mw : x + leadW;
         }
       }
       x += fit.widths[i];

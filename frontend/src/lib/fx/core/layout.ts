@@ -128,8 +128,14 @@ export const isIdentityPicture = (s: PictureState): boolean =>
 
 /** CSS family for a bundled font stem; the same on both hosts (§4.3). */
 export const fxFamily = (stem: string): string => `FX-${stem}`;
-/** System fallbacks for scripts the bundled Latin fonts lack (both hosts have Noto). */
-export const FONT_FALLBACK = '"Noto Sans", "Noto Sans CJK SC", "Noto Sans Arabic", "Noto Sans Devanagari", "Noto Sans Thai", sans-serif';
+/** System fallbacks for scripts the bundled Latin fonts lack (both hosts have Noto). The server canvas draws a script
+ *  whose font is not named here as empty boxes: unlike a browser it never looks for another font. */
+export const FONT_FALLBACK = [
+  "Noto Sans", "Noto Sans CJK SC", "Noto Sans Arabic", "Noto Sans Devanagari", "Noto Sans Thai", "Noto Sans Tamil",
+  "Noto Sans Malayalam", "Noto Sans Gujarati", "Noto Sans Bengali", "Noto Sans Telugu", "Noto Sans Kannada",
+  "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Sans Sinhala", "Noto Sans Hebrew", "Noto Sans Khmer", "Noto Sans Lao",
+  "Noto Sans Myanmar", "Noto Sans Armenian", "Noto Sans Georgian", "Noto Sans Ethiopic",
+].map((family) => `"${family}"`).join(", ") + ", sans-serif";
 /** The canvas `font` string for a family at px: used by rasterize AND by the hosts' measure, so they agree. */
 export const fontCss = (family: string, px: number): string => `${round3(px)}px "${family}", ${FONT_FALLBACK}`;
 

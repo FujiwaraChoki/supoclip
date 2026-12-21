@@ -7,6 +7,7 @@ import type { CaptionChunk, DrawerContext } from "../registry.ts";
 import type { FxCaptionTemplate } from "../types.ts";
 import { easeOutCubic, easeOutQuad, keyframes, progress } from "../easing.ts";
 import { IDENTITY, mul, rectOp, scaleAbout, textOp, translation } from "../layout.ts";
+import { letterSpacingFor } from "../script.ts";
 
 export interface BaseLook {
   /** Line entrance: settle 0.92 → 1 in 140 ms (karaoke word pop); pop 0.88 → 1.06 → 1 over 250 ms; rise 14u up + fade
@@ -132,11 +133,11 @@ export function baseCaptionOps(chunk: CaptionChunk, dc: Omit<DrawerContext, "loc
     const w = chunk.words[i];
     if (pop <= 1 || w.line !== popped.line) return outer;
     if (i === active) return mul(outer, scaleAbout(pop, w.x + w.w / 2, w.y + w.h / 2));
-    return mul(outer, translation(i < active ? -push : push, 0));
+    return mul(outer, translation(w.x < popped.x ? -push : push, 0));
   };
   const at = (i: number) => {
     const w = chunk.words[i];
-    return { text: w.text, font: family, px, x: w.x, y: w.y + w.h / 2, align: "left" as const, letterSpacing, transform: wordTransform(i), alpha: ent.alpha };
+    return { text: w.text, font: family, px, x: w.x, y: w.y + w.h / 2, align: "left" as const, letterSpacing: letterSpacingFor(w.text, letterSpacing), transform: wordTransform(i), alpha: ent.alpha };
   };
 
   // Outline pass first (it carries the shadow), then fills; without an outline the fill carries the shadow.
