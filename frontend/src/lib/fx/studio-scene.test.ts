@@ -73,10 +73,20 @@ function diff(actual: unknown, expected: unknown, path = "$", out: string[] = []
   return out;
 }
 
-const fixtures: { file: string; fixture: SceneFixture }[] = existsSync(SCENE_DIR)
-  ? readdirSync(SCENE_DIR).filter((f) => f.endsWith(".json")).sort()
-    .map((file) => ({ file, fixture: JSON.parse(readFileSync(join(SCENE_DIR, file), "utf8")) as SceneFixture }))
-  : [];
+function loadFixtures(): { file: string; fixture: SceneFixture }[] {
+  if (!existsSync(SCENE_DIR)) return [];
+  const files = readdirSync(SCENE_DIR).filter((f) => f.endsWith(".json") && f !== "_inputs.json").sort();
+  if (!files.length) return [];
+  const shared = JSON.parse(readFileSync(join(SCENE_DIR, "_inputs.json"), "utf8"));
+  return files.map((file) => {
+    const fixture = JSON.parse(readFileSync(join(SCENE_DIR, file), "utf8"), (_, value) =>
+      value?.$input ? shared[value.$input] : value,
+    );
+    return { file, fixture };
+  });
+}
+
+const fixtures = loadFixtures();
 
 describe.skipIf(!fixtures.length && !REQUIRED)("studioScene parity with shared/fx/fixtures/scene", () => {
   it("has fixtures", () => {
