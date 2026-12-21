@@ -11,7 +11,6 @@ import logging
 import re
 import subprocess
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -410,7 +409,3 @@ def fetch_and_measure(storage, role: str, clip: dict[str, Any], work_dir: Path,
         return ClipEvidence(role, clip, False, "no frame could be decoded", metrics=metrics)
     return ClipEvidence(role, clip, True, metrics=metrics, checks=objective_checks(clip, metrics, expected_short_side),
                         frames=frames)
-
-
-def now_utc() -> datetime:
-    return datetime.now(timezone.utc)

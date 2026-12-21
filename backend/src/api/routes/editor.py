@@ -1023,14 +1023,6 @@ def _draft_fx_seed(document: EditDocument, task_id: str, clip_id: str) -> int:
     return studio_fx_seed(task_id, clip_id)
 
 
-def _current_base(state: dict, document: EditDocument | None) -> str:
-    uses_layout = (
-        bool(state.get("hasLayout")) and document is not None
-        and document.framing.fit == "auto" and document.framing.aspect == "vertical"
-    )
-    return "layout" if uses_layout else "clean"
-
-
 def _ready(state: dict) -> None:
     if state.get("status") != "ready":
         raise HTTPException(409, "Wait for the editor preview to finish preparing")

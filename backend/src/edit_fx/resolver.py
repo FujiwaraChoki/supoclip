@@ -477,15 +477,6 @@ class _Planner:
                 return w
         return None
 
-    def prev_word_before(self, t: float) -> Optional[dict]:
-        prev = None
-        for w in self.words:
-            if w["end"] <= t + EPS:
-                prev = w
-            else:
-                break
-        return prev
-
     def inside_word(self, t: float, margin: float = 0.05) -> bool:
         return any(w["start"] + margin < t < w["end"] - margin for w in self.words)
 

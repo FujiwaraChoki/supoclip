@@ -108,30 +108,6 @@ def _encode_args(audio_bitrate: str = "256k") -> list[str]:
     ]
 
 
-def _ass_timestamp(seconds: float) -> str:
-    seconds = max(0.0, seconds)
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    secs = seconds - (hours * 3600) - (minutes * 60)
-    return f"{hours}:{minutes:02d}:{secs:05.2f}"
-
-
-def _ass_color(hex_color: str) -> str:
-    value = (hex_color or "#FFFFFF").strip().lstrip("#")
-    if len(value) != 6:
-        value = "FFFFFF"
-    red, green, blue = value[0:2], value[2:4], value[4:6]
-    return f"&H00{blue}{green}{red}&"
-
-
-def _escape_ass_text(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
-
-
-def _escape_filter_path(path: Path) -> str:
-    return ffmpeg_escape_filter_path(path)
-
-
 def trim_clip_file(
     input_path: Path, output_dir: Path, start_offset: float, end_offset: float
 ) -> Path:
@@ -311,9 +287,9 @@ def overlay_custom_captions(
             font_family or get_template(caption_template)["font_family"]
         )
         fonts_dir = ass_fonts_dir(effective_font_family)
-        subtitle_filter = f"subtitles=filename={_escape_filter_path(ass_path)}"
+        subtitle_filter = f"subtitles=filename={ffmpeg_escape_filter_path(ass_path)}"
         if fonts_dir:
-            subtitle_filter += f":fontsdir={_escape_filter_path(fonts_dir)}"
+            subtitle_filter += f":fontsdir={ffmpeg_escape_filter_path(fonts_dir)}"
         _run(
             [
                 "ffmpeg",

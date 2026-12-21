@@ -121,14 +121,6 @@ def load_clip_source_ranges(clip_path: Path) -> List[SourceRange] | None:
     return normalized or None
 
 
-def copy_clip_source_ranges(source_path: Path, target_path: Path) -> None:
-    ranges = load_clip_source_ranges(source_path)
-    if ranges is None:
-        clip_source_map_path(target_path).unlink(missing_ok=True)
-        return
-    save_clip_source_ranges(target_path, ranges, load_clip_output_offsets(source_path, ranges))
-
-
 def save_clip_caption_settings(clip_path: Path, settings: dict) -> None:
     """Store editor settings alongside the existing source mapping."""
     path = clip_source_map_path(clip_path)

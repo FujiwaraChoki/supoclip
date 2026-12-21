@@ -15,7 +15,6 @@ from sqlalchemy import text
 
 from ..database import AsyncSessionLocal
 
-ACTIVE_RUN_STATUSES = ("queued", "running")
 OPEN_RUN_STATUSES = ("queued", "running", "awaiting_approval")
 MAX_MEMORIES = 40
 
@@ -147,15 +146,6 @@ async def delete_conversation(conversation_id: str, user_id: str) -> bool:
         )
         await db.commit()
         return result.fetchone() is not None
-
-
-async def touch_conversation(conversation_id: str) -> None:
-    async with AsyncSessionLocal() as db:
-        await db.execute(
-            text("UPDATE agent_conversations SET updated_at = NOW() WHERE id = :id"),
-            {"id": conversation_id},
-        )
-        await db.commit()
 
 
 # ----------------------------------------------------------------------

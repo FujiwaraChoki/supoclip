@@ -650,14 +650,15 @@ def test_a_subtitle_that_shares_its_rows_with_a_score_bar_is_painted_only_where_
     assert graph.count("between(") == 2 and graph.count("between(t,2.400,3.900)") == 2    # the box and its soft patch
 
 
-def test_a_misread_taller_than_any_caption_line_is_not_a_line(monkeypatch):
+def test_a_misread_taller_than_any_caption_line_is_not_a_line():
     from src.media.screen_text import ScreenWord
 
-    def read(_video, _moment, _region=None):
-        return [ScreenWord("Unas", 0.40, 0.90, 0.47, 0.94, 90.0), ScreenWord("de", 0.48, 0.90, 0.52, 0.94, 90.0),
-                ScreenWord("Hll", 0.20, 0.60, 0.30, 0.95, 70.0)]
-
-    lines = source_captions._frame_lines("clip.mp4", None, 3.0, read)
+    words = [
+        ScreenWord("Unas", 0.40, 0.90, 0.47, 0.94, 90.0),
+        ScreenWord("de", 0.48, 0.90, 0.52, 0.94, 90.0),
+        ScreenWord("Hll", 0.20, 0.60, 0.30, 0.95, 70.0),
+    ]
+    lines = source_captions._frame_lines_from_words_and_frame(words, frame=None)
     assert [line["tokens"] for line in lines] == [["unas"]]
 
 
