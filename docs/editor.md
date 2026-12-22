@@ -11,9 +11,9 @@ Downloads, the project ZIP and existing share links will use the updated video.
 A scheduled post uses the saved clip when publishing starts. Anything already
 downloading, publishing or posted stays as it was.
 
-- Switch between **Draft** and **Saved video** to compare your changes with
-  the actual MP4 at the same playback position. After **Video saved**, play
-  **Saved video** to check the result or choose **Download**.
+- While your draft differs from the saved video, switch between **Draft** and
+  **Saved video** to compare them at the same playback position. After **Video
+  saved**, choose **Download**.
 - While the video is saving, the previous version stays available. If saving
   fails, your draft is still there. Choose **Save video** to try again.
 - You can keep editing during a save. Later changes stay in a draft until
@@ -29,17 +29,28 @@ downloading, publishing or posted stays as it was.
   tell similar versions apart. **More → Restore original** restores the starting edit. You can
   undo either action. Compare the draft and choose **Save video** when ready.
 
+## Around the studio
+
+- The preview opens large, with the timeline collapsed to a playhead you can
+  drag. **Timeline** expands it, and so do **M**, **S**, **I**, **O** and
+  selecting B-roll or an effect. If you open it yourself it stays open for your
+  next clip.
+- **Preview options** beside the playback controls holds looping, the safe
+  area, playback speed and the output size.
+- **More → Keyboard shortcuts**, or **?**, lists every shortcut.
+
 ## Editing
 
-- In **Words → Correct text**, fix one word or choose **Edit script** for
-  a longer correction. Your video and audio stay intact. Each word's times
+- In **Captions → Fix captions**, change the **Opening title**, fix one word or
+  choose **Edit script** for a longer correction. Your video and audio stay
+  intact. The word you select, or the one being spoken, shows its times. They
   refer to playback, including any cuts you've made.
-- Use **Find and replace** for a recurring typo or a name. Check the number
+- Open **… → Find and replace** for a recurring typo or a name. Check the number
   of matches, then **Replace all** to fix the current draft in one undoable
   step. **Remember** saves a spelling to your account for captions on future
   videos. Open **Saved spellings** to remove a correction or apply your list
   to the current draft. The original transcript stays searchable as recorded.
-- In **Words → Cut video**, select a word or the first and last words of a phrase.
+- In **Captions → Cut video**, select a word or the first and last words of a phrase.
   **Cut out** removes that section of video and audio. **Keep only** keeps
   the selection. You can also pause and choose **Start here** or **End here**.
 - When neighboring footage is available, **Extend this clip** lets you add
@@ -48,13 +59,13 @@ downloading, publishing or posted stays as it was.
   when a timed transcript is available. **Previous sentence** and **Next
   sentence** use that speech to extend the cut. For a longer passage, use
   [Find a moment](./app-guide.md#find-a-moment) in results.
-- Drag the trim handles on the timeline, or enter precise **In** and **Out**
+- Drag the trim handles on the timeline, or choose **Trim** and enter precise **In** and **Out**
   times and press Enter. Zero is the original opening frame. Negative values
   include earlier footage. Escape cancels a number you are typing.
   Split, duplicate, remove and reorder segments as needed.
-- Choose **Mark range** or press **M**, then move the playhead in either direction.
-  The blue area can cross several cuts. Choose **Remove range** to close the gap
-  or **Keep only range** to discard everything outside it. Press **Escape** to
+- Choose **Select part** or press **M**, then move the playhead in either direction.
+  The blue area can cross several cuts. Choose **Remove part** to close the gap
+  or **Keep only this part** to discard everything outside it. Press **Escape** to
   cancel. You can undo either edit in one step. Each segment must be at least
   0.04 seconds long, and a draft can contain up to 100 segments.
 - Under **Style**, choose how many words to show together. Pause on a
@@ -62,7 +73,7 @@ downloading, publishing or posted stays as it was.
   control which captions you resize or reposition. **Reset this group**
   returns it to the overall placement. Drag the title to move it separately.
 - In **Style → My styles**, name and save the overall look and placement
-  to reuse it on another clip or in **Restyle**. Separately positioned
+  to reuse it on another clip or in **Change caption style**. Separately positioned
   groups keep their individual adjustments.
 - Drag the picture to reframe the current segment. Split first to change
   framing partway through a shot. In **Framing**, **Center frame** keeps

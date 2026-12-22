@@ -4,6 +4,15 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-22
+
+- **Improved:** Finished clips lead with a Download button, then Edit, on the results page and in the player. Scores read “Virality 84/100” beside the title. Small batches use more of the screen, and Find a moment is under More actions. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Create shows only what you need to start: paste a link or choose Upload, then Generate clips. Upload limits are in Clip options. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Studio opens on a large preview with the timeline collapsed. Expand it to cut or arrange, and it stays open for your next clip. The opening title is above your captions, word times appear one word at a time, and playback speed, looping and the safe area share one menu. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Restyle is now Change caption style. Pick a look first, then update every eligible clip at once or clear the ones to keep. Clips with your own edits stay protected. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Download formats say what they are for, such as For TikTok. Delete project explains exactly what it removes. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Fixed:** You can always reach the close button and every control when a clip is open on a small phone. Messages no longer cover the bottom menu. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+
 ## 2026-12-17
 
 - **New:** Open a clip to play, edit, download or share it. Choose a different format from the arrow beside Download. The project page lets you download or share all clips together. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
@@ -18,7 +27,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **New:** Search a transcript and select a passage by word, sentence or exact time. Find a moment creates a new clip, suggests shorter cuts when only part of a selection is available, and keeps your existing clips intact. You can check progress when you return or retry a failed render without reselecting the passage. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **New:** Compare your draft with the saved MP4. Use the opening words, length, framing and caption settings in Version history to find an earlier edit and bring it back as a private draft. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **New:** Save creator presets and star one to use its length, framing, captions and cleanup settings on new videos. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
-- **Improved:** Choose Correct text or Cut video in Words. Replace repeated mistakes, remember spellings, save caption styles and move a single group. Center frame keeps your zoom. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Choose Fix captions or Cut video in Captions. Replace repeated mistakes, remember spellings, save caption styles and move a single group. Center frame keeps your zoom. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Restyle previews your captions, supports animated templates and keeps automatic captions aligned with split layouts. It skips clips without retained footage. Studio edits, drafts and videos being saved are protected. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Fixed:** Rebuild all clips keeps your caption position and applies your saved spellings. Caption size choices fit on small screens. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Fixed:** The welcome tour waits if you’ve started working. A starred preset respects the workflow you picked. Applying a preset restores its effects, including when effects are off. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))

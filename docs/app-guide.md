@@ -49,7 +49,7 @@ Available creation options on this screen include:
 
 ### Creator presets
 
-Open **Settings** on the creation screen. Set the clip length, captions, framing
+Open **Clip options** on the creation screen. Set the clip length, captions, framing
 and cleanup. In **Captions → Customize**, choose **Auto**, **Top**, **Middle**
 or **Bottom** to place your captions. Look for B-roll in **Edits** or **More tools**.
 Available tools depend on the selected workflow and configured providers.
@@ -95,26 +95,32 @@ When a task is still running:
 
 ### Review and share
 
-Tap a thumbnail to play that clip. Use the arrows to watch the previous or
-next clip. **Edit** opens the clip in Studio. **Resume draft** continues
-an unfinished edit.
+**Download** under a clip saves the finished video, and **Edit** opens it in
+Studio. Tap a thumbnail to play that clip. Use the arrows to watch the previous
+or next clip. **Resume draft** continues an unfinished edit.
 
-- In the player, **Download** saves the current clip. The arrow beside it lets
-  you pick another format for that download. On projects with several
-  clips, **Copy clip link** shares just the one you're watching. Saving an edit
-  updates the video at that link.
+- In the player, **Download** saves the current clip. The arrow beside it saves
+  a copy sized **For TikTok**, **For Reels** or **For Shorts**. It never posts
+  anything. **Copy clip link** shares just the one you're watching. Saving an
+  edit updates the video at that link. The **…** menu holds **Delete clip**.
 - On the results page, **Download all** saves a ZIP. **More actions → Copy link to
   all clips** shares the whole project, including clips you create later.
-- **More actions → Disable all share links** revokes the project's links.
+- **More actions → Disable all share links** revokes the project's links. It
+  appears once a link exists.
+- **More actions → Delete project** permanently removes every clip, the share
+  links and, for uploads, the uploaded video.
 
 Tap a virality score to see its breakdown and any notes on why the moment was
-chosen. **Timeline** sorts clips by their position in the source.
+chosen. With four or more clips, **Timeline** sorts them by their position in
+the source.
 
 ### Find a moment
 
-Choose **Find a moment** in results. Search the transcript for a phrase and
-step through matches. Select a match, drag across words or tap the first and
-last word. Use **Add sentence before** or **Add sentence after** to include
+Choose **More actions → Find a moment** in results. To start from an existing
+clip, open it and choose **Make a longer or shorter copy**.
+
+Search the transcript for a phrase and step through matches. Select a match,
+drag across words or tap the first and last word. Use **Add sentence before** or **Add sentence after** to include
 context. For exact boundaries, type seconds or a time like `1:23.450`. If you
 processed only a selected part, use the timestamps from the original video.
 The clip and any extra footage for trimming stay within that part.
@@ -137,20 +143,20 @@ case enter start and end times directly. If the footage is gone, upload the
 original as a new project. The new clip uses the project’s framing mode.
 You can still recover the full picture and reframe it in Studio.
 
-### Restyle captions
+### Change caption style
 
-In **More actions → Restyle**, select the clips you want to update. For a
-single clip, the sheet checks it automatically if it can be restyled.
-Choose a named style or customize the template, font, color, size and
-placement. Auto keeps captions at the split on layouts with two speakers.
-Check the lettering sample, then apply the changes. Clips without retained
+In **More actions → Change caption style**, choose a named style or a template.
+**Font, size and color** also sets the placement. Every clip that can change is
+selected; clear any you want to keep as they are. Auto keeps captions at the
+split on layouts with two speakers.
+Check the lettering sample, then choose **Update clips**. Clips without retained
 footage are skipped. A failed style change alone leaves Rebuild all clips available.
 
 Clips with Studio edits, drafts or active saves are protected. Open them in
 Studio to change their style. Restyling uses available footage and updates
 each saved clip only after its render succeeds. Failed clips keep the
 previous video. The sample previews lettering on an example background.
-Use **Saved video** in Studio to check the finished MP4.
+Play the clip in results to check the finished MP4.
 
 **More actions → Rebuild all clips** also changes cleanup and effects across
 the project. It keeps the project’s caption position and uses your current
@@ -244,7 +250,7 @@ The frontend sends the request through its authenticated API routes, and the bac
 
 Open **Edit** on the clip, correct its words or timing, check the preview and
 choose **Save video**. To change the look of several unedited clips, use
-[Restyle](#restyle-captions).
+[Change caption style](#change-caption-style).
 
 ### 5. Manage billing
 
@@ -300,7 +306,7 @@ Caption templates are exposed by the backend and loaded into the frontend task c
 ### Dynamic edits
 
 When the `dynamic_edits` feature flag is on for the account, the composer's
-Settings menu gains an **Edits** tab, and the caption style grid gains the animated styles:
+Clip options menu gains an **Edits** tab, and the caption style grid gains the animated styles:
 
 - **Edit intensity** decides how much happens on the moments the AI tags. Subtle
   adds a few zooms and soft sounds, Bold adds punch-ins, whooshes, transitions,
@@ -341,14 +347,14 @@ or over the 2 GB cache limit, and downloads missing footage as needed.
 
 ### Clip studio
 
-Open **Edit** on a clip to correct subtitles in **Words → Correct text**,
-trim in **Words → Cut video**, or drag the picture to reframe a shot. Use the
-timeline for precise cuts. Undo works across these changes.
+Open **Edit** on a clip to correct subtitles in **Captions → Fix captions**,
+trim in **Captions → Cut video**, or drag the picture to reframe a shot. Expand the
+**Timeline** for precise cuts. Undo works across these changes.
 
 Studio autosaves a private draft. **Save video** updates the clip in results,
 downloads, and existing share links once rendering succeeds. To finish later,
 choose **Keep as draft** and use **Resume draft** on the results page.
-Switch between **Draft** and **Saved video** to compare them. **More → Version
+When they differ, switch between **Draft** and **Saved video** to compare them. **More → Version
 history** lets you try a previous save in your draft. **More → Restore original**
 brings back the initial edit.
 **More → Export a copy** creates an extra MP4. See the [Studio guide](editor.md).
