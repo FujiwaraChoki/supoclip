@@ -10,6 +10,7 @@ import {
 import { resolveMigrationBillingRoute } from "@/lib/billing-migration";
 import { requestMigrationCancellation } from "@/lib/stripe-migration-engine";
 import { getPrismaClient } from "@/server/prisma";
+import { billingFailureResponse } from "@/server/stripe-route-errors";
 import {
   createPrismaMigrationStore,
   migrationRecord,
@@ -122,9 +123,8 @@ export async function billingAccountRoute(
         { status: 409 },
       );
     if (invoked) throw error;
-    return NextResponse.json(
-      { error: "Billing account is temporarily unavailable" },
-      { status: 503 },
-    );
+    // Selecting the account failed before the route ran: a Stripe refusal is
+    // 409, Stripe being unreachable is 502, our own lookups are a retryable 503.
+    return billingFailureResponse(action, "We couldn't reach your billing account", error);
   }
 }
