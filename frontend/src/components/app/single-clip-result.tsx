@@ -1,16 +1,15 @@
 "use client";
 
-import Link from "next/link";
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { ChevronDown, Copy, Expand, FileText, Film, Loader2, Play, Scissors, Sparkles } from "lucide-react";
+import { ChevronDown, Expand, Loader2, Play } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { ClipDownload } from "./clip-download";
+import { ClipActions } from "./clip-download";
+import { ClipTranscript } from "./clip-transcript";
 import { getClipUrl } from "@/lib/clip-actions";
-import { useCopyText } from "@/lib/copy-text";
 import { formatClipDuration } from "@/lib/generations";
-import { clipTitle, draftAction, EditStatus, ViralityScore, whyPicked, type WallClip } from "./clip-wall";
+import { clipTitle, EditStatus, ViralityScore, whyPicked, type WallClip } from "./clip-wall";
 
 function ResultPlayer({ clip, title, onOpen, rendering }: {
   clip: WallClip;
@@ -27,7 +26,7 @@ function ResultPlayer({ clip, title, onOpen, rendering }: {
   const poster = !posterFailed && clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : undefined;
   return (
     <div
-      className="relative max-w-full shrink-0 self-center overflow-hidden rounded-2xl bg-zinc-950 text-white shadow-lg ring-1 ring-black/10 [--height:clamp(12rem,calc(100svh-25rem),45svh)] md:max-w-[50%] md:self-start md:[--height:min(70svh,42rem)]"
+      className="relative max-w-full shrink-0 self-center overflow-hidden rounded-2xl bg-zinc-950 text-white shadow-lg ring-1 ring-black/10 [--height:clamp(13rem,calc(100svh-24rem),52svh)] md:max-w-[50%] md:self-start md:[--height:min(70svh,42rem)]"
       style={{ aspectRatio: ratio, width: `calc(var(--height) * ${ratio})` }}
     >
       {started ? (
@@ -86,7 +85,7 @@ function ResultPlayer({ clip, title, onOpen, rendering }: {
   );
 }
 
-export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, editable, onOpen, onDownload, publish }: {
+export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, editable, onOpen, onDownload, onShare, sharing, publish }: {
   clip: WallClip;
   hookLabel?: string;
   taskId: string;
@@ -95,51 +94,34 @@ export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, edi
   editable: boolean;
   onOpen: () => void;
   onDownload: (preset: string) => void;
+  onShare?: () => void;
+  sharing?: boolean;
   publish: ReactNode;
 }) {
   const t = useTranslations("task");
   const title = clipTitle(clip, t);
   const why = whyPicked(clip);
-  const copyText = useCopyText();
-  const transcript = useRef<HTMLParagraphElement>(null);
   return (
     <article data-tour="task-clips" aria-busy={rendering} className="flex min-w-0 flex-col gap-5 md:flex-row md:gap-10 lg:gap-14">
       <ResultPlayer key={rendering ? "rendering" : clip.media_version ?? clip.filename} clip={clip} title={title} rendering={rendering} onOpen={onOpen} />
-      <div className="min-w-0 flex-1 md:pt-4">
-        <h2 className="font-display text-xl font-bold leading-tight tracking-tight break-words sm:text-2xl lg:text-3xl">{title}</h2>
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums text-muted-foreground">
-          <ViralityScore clip={clip} hookLabel={hookLabel} />
-          {clip.start_time && (
-            <span title={t("sourceMoment", { time: clip.start_time })}>
-              <span className="max-sm:sr-only">{t("sourceMoment", { time: clip.start_time })}</span>
-              <span aria-hidden className="flex items-center gap-1 text-xs sm:hidden"><Film className="size-3.5" />{clip.start_time}</span>
-            </span>
-          )}
-          {editable && <EditStatus clip={clip} />}
+      <div className="min-w-0 flex-1 space-y-4 md:pt-4">
+        <div>
+          <h2 className="font-display text-xl font-bold leading-tight tracking-tight break-words sm:text-2xl lg:text-3xl">{title}</h2>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums text-muted-foreground">
+            <ViralityScore clip={clip} hookLabel={hookLabel} />
+            {clip.start_time && <span className="max-sm:text-xs">{t("sourceMoment", { time: clip.start_time })}</span>}
+            {editable && <EditStatus clip={clip} />}
+          </div>
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-2 md:mt-5">
-          {editable && !rendering && (
-            <Button size="lg" asChild className="max-md:flex-1 max-sm:has-[>svg]:px-3">
-              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors />{t(draftAction(clip) ?? "edit")}</Link>
-            </Button>
-          )}
-          <ClipDownload large title={title} disabled={busy || rendering} onDownload={onDownload} />
+        <ClipActions clip={clip} taskId={taskId} title={title} editable={editable && !rendering} busy={busy || rendering}
+          onDownload={onDownload} onShare={onShare} shareLabel={t("copyShare")} sharing={sharing}>
           {publish}
-        </div>
-        {clip.text && (
-          <section className="mt-6 border-t pt-4 md:mt-8">
-            <div className="flex items-center gap-2">
-              <h3 className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4" />{t("transcript.heading")}</h3>
-              <Button variant="ghost" size="icon" className="text-muted-foreground" aria-label={t("copyTranscript")} title={t("copyTranscript")}
-                onClick={() => void copyText(clip.text, transcript.current)}><Copy /></Button>
-            </div>
-            <p ref={transcript} className="mt-2 max-h-64 overflow-y-auto text-[15px] leading-7 break-words whitespace-pre-wrap text-foreground/80">{clip.text}</p>
-          </section>
-        )}
+        </ClipActions>
+        {clip.text && <ClipTranscript text={clip.text} />}
         {why && (
-          <details className="group mt-6 border-t">
-            <summary className="flex cursor-pointer list-none items-center gap-2 py-4 text-sm font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-              <Sparkles className="size-4" />{t("review.why")}<ChevronDown className="ml-auto size-4 group-open:rotate-180" />
+          <details className="group border-t">
+            <summary className="flex cursor-pointer list-none items-center gap-2 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+              {t("review.why")}<ChevronDown className="size-4 text-muted-foreground group-open:rotate-180" />
             </summary>
             <p className="pb-4 text-sm leading-relaxed break-words text-muted-foreground">{why}</p>
           </details>

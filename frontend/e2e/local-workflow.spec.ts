@@ -105,7 +105,9 @@ test.describe.serial("real local processing and editing", () => {
 
   test("reversible timeline edits and legacy clip API compatibility", async ({ page }) => {
     await page.goto(`/tasks/${taskId}/edit?clip=${clipId}`);
-    await expect(page.getByLabel("In point seconds")).toBeVisible({ timeout: 120_000 });
+    await page.getByRole("button", { name: "Expand timeline" }).click({ timeout: 120_000 });
+    await page.getByRole("button", { name: "Trim", exact: true }).click();
+    await expect(page.getByLabel("In point seconds")).toBeVisible();
     const before = await ok(await page.request.get(`/api/tasks/${taskId}`));
     await page.getByLabel("In point seconds").fill("0.25");
     await page.getByLabel("Seek to word 2", { exact: true }).click();

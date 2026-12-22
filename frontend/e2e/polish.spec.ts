@@ -42,7 +42,7 @@ test("full-frame framing can be selected and submitted on mobile", async ({ page
     await route.fulfill({ json: { task_id: "one" } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: /^Settings:/ }).click();
+  await page.getByRole("button", { name: /^Clip options:/ }).click();
   await page.getByRole("tab", { name: /Framing/ }).click();
   const option = page.getByRole("radio", { name: /Full frame 9:16/ });
   await option.click();
@@ -50,7 +50,7 @@ test("full-frame framing can be selected and submitted on mobile", async ({ page
   await page.screenshot({ path: "test-results/full-frame-framing-mobile.png" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.keyboard.press("Escape");
-  await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  await page.getByPlaceholder("Paste a video link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await page.getByRole("button", { name: "Generate clips", exact: true }).click();
   await expect(page).toHaveURL(/\/tasks\/one$/);
   expect(submitted?.output_format).toBe("vertical_fit");
@@ -68,10 +68,10 @@ test("a duplicate submission opens the generation already in progress", async ({
   await expect(page.getByText("This video is already being processed.")).toHaveCount(0);
 });
 
-test("results send editing to the selected clip and expose one status badge", async ({ page }) => {
+test("a finished result leads with Download and Edit, not its status", async ({ page }) => {
   await page.goto("/tasks/one");
   await expect(page.getByRole("heading", { name: generation.source_title })).toBeVisible();
-  await expect(page.getByText("Completed", { exact: true })).toBeVisible();
+  await expect(page.getByText("Completed", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", "/tasks/one/edit?clip=clip");
   await expect(page.getByPlaceholder("Start trim (sec)")).toHaveCount(0);
   await expect(page.getByRole("tablist")).toHaveCount(0);
@@ -101,7 +101,7 @@ test("a single result plays in place and downloads the chosen format once", asyn
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await article.getByRole("button", { name: "Download format", exact: true }).click();
   const exported = page.waitForEvent("download");
-  await page.getByRole("menuitem", { name: "Reels" }).click();
+  await page.getByRole("menuitem", { name: "For Reels" }).click();
   expect((await exported).suggestedFilename()).toBe("clip_reels.mp4");
   const original = page.waitForEvent("download");
   await article.getByRole("button", { name: "Download Clip 1" }).click();
@@ -120,10 +120,11 @@ test("a phone opens a clip directly and keeps feedback in the account menu", asy
   await expect(dialog.getByRole("button", { name: "Download", exact: true })).toBeInViewport();
   await expect(dialog.getByRole("button", { name: "Copy clip link" })).toBeInViewport();
   await dialog.getByRole("button", { name: "Download format" }).click();
-  await expect(page.getByRole("menuitem", { name: "Reels" })).toBeInViewport();
+  await expect(page.getByRole("menuitem", { name: "For Reels" })).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("heading", { name: "Second" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("button", { name: "Close", exact: true })).toBeInViewport();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Download all" })).toBeVisible();
   await page.getByRole("button", { name: "Account menu" }).click();
@@ -153,6 +154,8 @@ test("a phone keeps the clip actions clear and secondary details available", asy
   await expect(breakdown.getByText("Shareability")).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(score).toBeFocused();
+  await expect(result.getByRole("button", { name: "Copy transcript" })).not.toBeVisible();
+  await result.getByRole("button", { name: "Transcript", exact: true }).click();
   await expect(result.getByRole("button", { name: "Copy transcript" })).toBeVisible();
   await expect(result.getByText("A complete thought.")).not.toBeVisible();
   await result.getByText("Why this moment").click();
@@ -186,8 +189,7 @@ test("task completion retries a transient clip-read failure", async ({ page }) =
   });
   await page.route("**/api/tasks/one/progress", route => route.fulfill({ status: 503 }));
   await page.goto("/tasks/one");
-  await expect(page.getByText("Completed", { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", "/tasks/one/edit?clip=clip");
+  await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", "/tasks/one/edit?clip=clip", { timeout: 15_000 });
   expect(taskReads).toBeGreaterThanOrEqual(3);
   expect(clipReads).toBeGreaterThanOrEqual(3);
   await expect(page.getByRole("heading", { name: "Something went wrong" })).toHaveCount(0);
@@ -290,13 +292,14 @@ for (const path of ["/", "/tasks/one"]) {
     await page.route(/\/api\/tasks\/?(\?.*)?$/, route => route.fulfill({ json: { tasks: [] } }));
     await page.goto(path);
     if (path === "/") {
-      await page.getByRole("button", { name: /^Settings:/ }).click();
+      await page.getByRole("button", { name: /^Clip options:/ }).click();
       await page.getByRole("tab", { name: /Captions/ }).click();
       await page.getByRole("button", { name: "Customize", exact: true }).click();
     } else {
       await page.getByRole("button", { name: "More actions", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Restyle", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Change caption style", exact: true }).click();
     }
+    if (path !== "/") await page.getByText("Font, size and color").click();
     await page.getByRole("combobox").first().click();
     await page.getByRole("button", { name: "Language support for Inter" }).click();
     await expect(page.getByRole("heading", { name: "Inter: language support" })).toBeVisible();
@@ -375,7 +378,7 @@ for (const width of [390, 1280]) {
       await route.fulfill({ json: { task_id: "one" } });
     });
     await page.goto("/");
-    const picker = page.getByRole("button", { name: /^Settings:/ });
+    const picker = page.getByRole("button", { name: /^Clip options:/ });
     await expect(picker).toContainText("Medium (30–60s)");
     await picker.click();
     await page.getByRole("radio", { name: "Long (1–2 min)", exact: true }).click();
@@ -386,7 +389,7 @@ for (const width of [390, 1280]) {
     await page.keyboard.press("Escape");
     await page.reload();
     await expect(picker).toContainText("Long (1–2 min)");
-    await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    await page.getByPlaceholder("Paste a video link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     await page.getByRole("button", { name: "Generate clips", exact: true }).click();
     await expect(page).toHaveURL(/\/tasks\/one$/);
     expect(submitted?.clip_length).toBe("long");
@@ -394,7 +397,7 @@ for (const width of [390, 1280]) {
 }
 
 for (const clipLength of ["auto", "long"]) {
-  test(`composer fits one row at every width with ${clipLength} clip length`, async ({ page }) => {
+  test(`composer keeps every action labelled and in reach with ${clipLength} clip length`, async ({ page }) => {
     await page.route("**/api/tasks/billing-summary", route => route.fulfill({ json: { monetization_enabled: false } }));
     await page.route(/\/api\/tasks\/?(\?.*)?$/, route => route.fulfill({ json: { tasks: [] } }));
     await page.route("**/api/announcements**", route => route.fulfill({ json: { announcements: [] } }));
@@ -403,14 +406,14 @@ for (const clipLength of ["auto", "long"]) {
     // Widest composer: the server offers B-roll and it is switched on.
     await page.route("**/api/broll/status", route => route.fulfill({ json: { configured: true, provider: "pexels" } }));
     await page.goto("/");
-    await page.getByRole("button", { name: /^Settings:/ }).click();
+    await page.getByRole("button", { name: /^Clip options:/ }).click();
     await page.getByRole("button", { name: /More tools/ }).click();
     await page.getByRole("tab", { name: /B-roll/ }).click();
     await page.getByRole("switch", { name: "B-roll" }).click();
     await page.keyboard.press("Escape");
     const submit = page.getByRole("button", { name: "Generate clips", exact: true });
     const upload = page.getByRole("button", { name: "Upload a video file", exact: true });
-    await expect(page.getByRole("button", { name: /^Settings:/ })).toContainText(clipLength === "auto" ? "Auto length" : "Long (1–2 min)");
+    await expect(page.getByRole("button", { name: /^Clip options:/ })).toContainText(clipLength === "auto" ? "Auto length" : "Long (1–2 min)");
     for (const width of [320, 390, 768, 1280, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       for (const url of ["", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"]) {
@@ -419,10 +422,17 @@ for (const clipLength of ["auto", "long"]) {
         const uploadBox = await upload.boundingBox();
         expect(buttonBox).not.toBeNull();
         expect(uploadBox).not.toBeNull();
-        const settingsBox = await page.getByRole("button", { name: /^Settings:/ }).boundingBox();
-        expect(Math.abs(buttonBox!.y - uploadBox!.y)).toBeLessThanOrEqual(4);
+        const settingsBox = await page.getByRole("button", { name: /^Clip options:/ }).boundingBox();
         expect(Math.abs(settingsBox!.y - uploadBox!.y)).toBeLessThanOrEqual(4);
-        expect(buttonBox!.x).toBeGreaterThan(settingsBox!.x + settingsBox!.width);
+        await expect(submit).toHaveText("Generate clips");
+        if (width < 640) {
+          // Phones give the main action its own full-width row.
+          expect(buttonBox!.y).toBeGreaterThan(uploadBox!.y + uploadBox!.height);
+          expect(buttonBox!.width).toBeGreaterThan(width * 0.75);
+        } else {
+          expect(Math.abs(buttonBox!.y - uploadBox!.y)).toBeLessThanOrEqual(4);
+          expect(buttonBox!.x).toBeGreaterThan(settingsBox!.x + settingsBox!.width);
+        }
         await expect(submit).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       }
@@ -446,11 +456,11 @@ test("captions turn off from the caption style menu and the composer stays on on
     await route.fulfill({ json: { task_id: "one" } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: /^Settings:/ }).click();
+  await page.getByRole("button", { name: /^Clip options:/ }).click();
   await page.getByRole("tab", { name: /Captions/ }).click();
   await page.getByRole("switch", { name: "Captions", exact: true }).click();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: /^Settings:/ })).toContainText("No captions");
+  await expect(page.getByRole("button", { name: /^Clip options:/ })).toContainText("No captions");
   await page.getByLabel("YouTube, Twitch, or Kick URL", { exact: true }).fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   const submit = page.getByRole("button", { name: "Generate clips", exact: true });
   const uploadBox = await page.getByRole("button", { name: "Upload a video file", exact: true }).boundingBox();
@@ -484,7 +494,7 @@ for (const width of [390, 1280]) {
     await page.goto("/");
     const picker = page.getByRole("radiogroup", { name: "What do you want to make?" });
     await expect(picker).toBeVisible();
-    await page.getByRole("button", { name: /^Settings:/ }).click();
+    await page.getByRole("button", { name: /^Clip options:/ }).click();
     await page.getByRole("button", { name: /More tools/ }).click();
     await page.getByRole("tab", { name: /B-roll/ }).click();
     await page.getByRole("switch", { name: "B-roll" }).click();
@@ -495,7 +505,7 @@ for (const width of [390, 1280]) {
     // Highlights keeps the one-row desktop composer with the instructions chip added.
     if (width >= 1280) expect(Math.abs(submitBox!.y - uploadBox!.y)).toBeLessThanOrEqual(4);
     await page.getByRole("radio", { name: /Series/ }).click();
-    await page.getByRole("button", { name: /^Settings:/ }).click();
+    await page.getByRole("button", { name: /^Clip options:/ }).click();
     await page.getByRole("tab", { name: /Number of parts/ }).click();
     await page.getByRole("radio", { name: "4 parts", exact: true }).click();
     await page.getByRole("tab", { name: /Part length/ }).click();
@@ -573,14 +583,16 @@ test("results resume the right draft and guard edits from a bulk restyle", async
   await expect(page.getByRole("link", { name: "Resume draft" })).toHaveAttribute("href", "/tasks/one/edit?clip=two");
   await expect(page.getByText(/Downloads and shared links use the last saved video/)).toBeVisible();
   await page.getByRole("button", { name: "More actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: /Restyle/i }).click();
-  const panel = page.getByRole("dialog", { name: "Restyle captions" });
+  await page.getByRole("menuitem", { name: "Change caption style" }).click();
+  const panel = page.getByRole("dialog", { name: "Change caption style" });
   await expect(panel.getByRole("checkbox", { name: "Clip 2" })).toBeDisabled();
   await expect(panel.getByRole("checkbox", { name: "Clip 3" })).toBeDisabled();
-  await expect(panel.getByRole("checkbox", { name: "Clip 4" })).not.toBeChecked();
-  await panel.getByRole("button", { name: "Select all" }).click();
-  await expect(panel.getByRole("button", { name: "Apply to 2 clips" })).toBeEnabled();
+  await expect(panel.getByRole("checkbox", { name: "Clip 2" })).not.toBeChecked();
+  await expect(panel.getByRole("checkbox", { name: "Clip 4" })).toBeChecked();
+  await expect(panel.getByRole("button", { name: "Select all" })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Update 2 clips" })).toBeEnabled();
   await panel.getByRole("checkbox", { name: "Clip 1" }).uncheck();
+  await panel.getByText("Font, size and color").click();
   await panel.getByRole("button", { name: "Top", exact: true }).click();
   await expect(panel.getByLabel("Caption preview")).toBeVisible();
   await expect.poll(() => panel.getByLabel("Caption preview").evaluate(canvas => {
@@ -592,7 +604,7 @@ test("results resume the right draft and guard edits from a bulk restyle", async
   await expect(panel).toBeVisible();
   await expect(panel.getByRole("button", { name: "Top", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: info.outputPath("restyle-mobile.png") });
-  await panel.getByRole("button", { name: "Apply to 1 clip" }).click();
+  await panel.getByRole("button", { name: "Update 1 clip" }).click();
   await expect.poll(() => submitted).toMatchObject({ clip_ids: ["four"], caption_position: .23 });
   await expect(panel).not.toBeVisible();
 });
@@ -657,7 +669,8 @@ test("searching an older transcript highlights text without guessing the clock",
     min_seconds: 1, max_seconds: 180, duration: 90,
   } }));
   await page.goto("/tasks/one");
-  await page.getByRole("button", { name: "Find a moment" }).click();
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Find a moment" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Start", { exact: true }).fill("0:08.5");
   await dialog.getByRole("searchbox").fill("clear idea");
@@ -689,7 +702,8 @@ test("retrying a failed moment keeps the search and precise selection without re
     ? { id: "attempt", status: "failed", start: 8.25, end: 11.9 }
     : { id: "attempt", status: "completed", clip_id: "chosen", progress: 100 } }));
   await page.goto("/tasks/one");
-  await page.getByRole("button", { name: "Find a moment" }).click();
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Find a moment" }).click();
   const dialog = page.getByRole("dialog");
   const search = dialog.getByRole("searchbox");
   const start = dialog.getByLabel("Start", { exact: true });
@@ -721,7 +735,8 @@ test("refreshing expired footage keeps the selected time visible for adjustment"
     } });
   });
   await page.goto("/tasks/one");
-  await page.getByRole("button", { name: "Find a moment" }).click();
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Find a moment" }).click();
   const dialog = page.getByRole("dialog");
   const start = dialog.getByLabel("Start", { exact: true });
   const create = dialog.getByRole("button", { name: "Create clip" });
@@ -794,7 +809,8 @@ for (const width of [390, 1280]) {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("article")).toHaveCount(2);
     expect(requests.some(url => url.endsWith("/review"))).toBe(false);
-    await page.getByRole("button", { name: "Find a moment" }).click();
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Find a moment" }).click();
     // Select forwards by clicking and backwards with one mouse gesture.
     await dialog.locator('[data-word="1"]').click();
     await dialog.locator('[data-word="3"]').click();
@@ -858,7 +874,7 @@ for (const width of [390, 1280]) {
     await page.route("**/api/broll/status", r => r.fulfill({ json: { configured: true } }));
     await page.route("**/api/service-status/video-downloads", r => r.fulfill({ json: { component: { status: "operational" } } }));
     await page.goto("/");
-    await page.getByRole("button", { name: /^Settings:/ }).click();
+    await page.getByRole("button", { name: /^Clip options:/ }).click();
     await expect(page.getByRole("tab", { name: /B-roll/ })).toHaveCount(0);
     await page.getByRole("radio", { name: /Short/ }).click();
     await page.getByRole("tab", { name: /Captions/ }).click();
@@ -872,7 +888,7 @@ for (const width of [390, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole("dialog").screenshot({ path: info.outputPath(`preset-${width}.png`) });
     await page.reload();
-    const chip = page.getByRole("button", { name: /^Settings:/ });
+    const chip = page.getByRole("button", { name: /^Clip options:/ });
     await expect(chip).toContainText("Demo");
     await chip.click();
     await page.getByRole("tab", { name: /Captions/ }).click();
@@ -880,7 +896,7 @@ for (const width of [390, 1280]) {
     await page.getByRole("button", { name: "Middle", exact: true }).click();
     await page.keyboard.press("Escape");
     await expect(chip).not.toContainText("Demo");
-    await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=abcdefghijk");
+    await page.getByPlaceholder("Paste a video link").fill("https://www.youtube.com/watch?v=abcdefghijk");
     await page.getByRole("button", { name: "Generate clips", exact: true }).click();
     await expect.poll(() => submitted).toMatchObject({ caption_position: .5, clip_length: "short" });
     expect(studio.presets).toMatchObject([{ settings: { captionPosition: .23 } }]);
@@ -910,12 +926,15 @@ test("creator controls are reachable on small screens in every language", async 
     const home = JSON.parse(readFileSync(`messages/${locale}/home.json`, "utf-8"));
     await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: baseURL! }]);
     await page.goto("/");
+    await expect(page.locator('[data-tour="composer-generate"]')).toHaveText(home.generateByWorkflow.highlights, { timeout: 20_000 });
+    expect.soft(await page.locator('[data-tour="composer"]').evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale + " composer").toBe(true);
     await page.locator('[data-tour="composer-settings"]').click();
     await page.locator("#composer-settings-tab-presets").click();
     await expect(page.getByLabel(home.presets.name)).toBeInViewport();
     await dialog.getByRole("button", { name: home.presets.more }).click();
     await expect(page.locator("#composer-settings-tab-broll")).toBeInViewport();
     await expect.soft(page.locator("#composer-settings-panel"), locale).toBeInViewport();
+    await expect(page.locator("#composer-settings-tab-limits")).toBeInViewport();
     await page.screenshot({ path: info.outputPath(`presets-${locale}.png`) });
     expect.soft(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale + " presets").toBe(true);
     await page.goto("/tasks/one");
@@ -926,15 +945,17 @@ test("creator controls are reachable on small screens in every language", async 
     expect.soft(overflowing, locale + " clip actions").toEqual([]);
     const tile = page.locator("article").first();
     await expect(tile.getByRole("link", { name: task.edit, exact: true })).toBeVisible();
+    await expect(page.getByRole("tablist")).toHaveCount(0);
     await expect(tile.getByRole("button", { name: task.deleteClip, exact: true })).toHaveCount(0);
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), locale + " review").toBe(true);
     await tile.getByRole("button", { name: task.preview.replace("{title}", task.clipNumber.replace("{order}", "1")), exact: true }).click();
     await expect(dialog.getByRole("button", { name: task.review.shareClip, exact: true })).toBeInViewport();
     await dialog.getByRole("button", { name: task.next, exact: true }).click();
     await expect(dialog.getByRole("button", { name: task.download, exact: true })).toBeInViewport();
-    await expect(dialog.getByRole("button", { name: task.delete, exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: task.delete, exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: task.moment.title, exact: true }).click();
+    await page.getByRole("button", { name: task.moreActions, exact: true }).click();
+    await page.getByRole("menuitem", { name: task.moment.title, exact: true }).click();
     const create = dialog.getByRole("button", { name: task.moment.create, exact: true });
     await expect(create).toBeEnabled();
     await create.scrollIntoViewIfNeeded();
@@ -945,7 +966,7 @@ test("creator controls are reachable on small screens in every language", async 
     await page.getByRole("button", { name: task.moreActions }).click();
     await expect(page.getByRole("menuitem", { name: task.review.shareAll, exact: true })).toBeVisible();
     await page.getByRole("menuitem", { name: task.restyle }).click();
-    await expect(dialog.getByText(task.settingsTitle)).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: task.settingsTitle })).toBeVisible();
     await dialog.screenshot({ path: info.outputPath(`restyle-${locale}.png`) });
     expect.soft(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), locale + " restyle").toBe(true);
   }

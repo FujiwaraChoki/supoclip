@@ -407,7 +407,7 @@ function FocusDialog() {
                 <ScoreRing score={scores.score} size={56} className="text-foreground [&>span]:text-base" />
                 <div>
                   <p className="text-sm font-semibold">{t("virality")}</p>
-                  <p className="text-xs text-muted-foreground">{t("relevanceWithHook", { hook: t("hooks.statistic"), percent: 94 })}</p>
+                  <p className="text-xs text-muted-foreground">{t("hooks.statistic")}</p>
                 </div>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-3">

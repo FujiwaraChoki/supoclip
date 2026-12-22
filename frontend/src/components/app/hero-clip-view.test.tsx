@@ -82,7 +82,7 @@ describe("HeroClipView", () => {
     expect(beats[0]).toContain("Hook");
     expect(beats[0]).toContain("15:00");
     expect(beats[2]).toContain("Ending");
-    expect(screen.queryByRole("link", { name: /open in editor/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Edit" })).not.toBeInTheDocument();
   });
 
   it("downloads and links to the editor", () => {
@@ -90,7 +90,7 @@ describe("HeroClipView", () => {
     render(<HeroClipView workflow="recap" clip={clip()} taskId="task-1" editable busy={false} onDownload={onDownload} />);
     fireEvent.click(screen.getByRole("button", { name: "Download" }));
     expect(onDownload).toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: /open in editor/i })).toHaveAttribute("href", "/tasks/task-1/edit?clip=recap-1");
+    expect(screen.getByRole("link", { name: "Edit" })).toHaveAttribute("href", "/tasks/task-1/edit?clip=recap-1");
   });
 });
 

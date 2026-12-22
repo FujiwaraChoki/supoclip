@@ -180,9 +180,8 @@ describe("task page workflows", () => {
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.queryByText("Top pick")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download all parts" })).toBeInTheDocument();
-    // The badge already counts the parts; the meta row gives their running time.
-    expect(screen.getByText("3:00 total")).toBeInTheDocument();
-    expect(screen.queryByText(/3 clips/)).not.toBeInTheDocument();
+    // The badge already counts the parts, and finished results drop the status row.
+    expect(screen.queryByText(/3 clips|total$|Completed/)).not.toBeInTheDocument();
   });
 
   it("downloads a series as one ZIP of its parts", async () => {
@@ -232,11 +231,35 @@ describe("task page workflows", () => {
   });
 
   it("keeps sorting next to the ZIP download for highlights", async () => {
-    serve(task(), [clip(1, { virality_score: 70 }), clip(2, { virality_score: 90 })]);
+    serve(task(), [70, 90, 60, 50].map((virality_score, i) => clip(i + 1, { virality_score })));
     renderPage();
 
     expect(await screen.findByRole("tablist")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download all" })).toBeInTheDocument();
+  });
+
+  it("shows a small finished batch without sorting, status or source details", async () => {
+    serve(task({ source_type: "upload" }), [clip(1, { virality_score: 90, start_time: "02:14" }), clip(2, { virality_score: 70 })]);
+    renderPage();
+
+    expect(await screen.findByRole("button", { name: "Download Clip 1" })).toHaveTextContent("Download");
+    expect(screen.getAllByRole("link", { name: "Edit" })).toHaveLength(2);
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.queryByText("Completed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Upload")).not.toBeInTheDocument();
+    expect(screen.queryByText(/02:14|total$/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Find a moment" })).not.toBeInTheDocument();
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: "Find a moment" })).toBeEnabled();
+    expect(screen.queryByRole("menuitem", { name: "Disable all share links" })).not.toBeInTheDocument();
+  });
+
+  it("offers to disable share links only once some exist", async () => {
+    serve(task({ share_enabled: true }), [clip(1), clip(2)]);
+    renderPage();
+    fireEvent.pointerDown(await screen.findByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: "Disable all share links" })).toBeEnabled();
   });
 
   it("offers one retry for a series that was stopped part-way", async () => {
@@ -318,16 +341,17 @@ describe("task page workflows", () => {
   });
 
   it("keeps highlights sorted best first with a top pick", async () => {
-    serve(task(), [clip(1, { virality_score: 60 }), clip(2, { virality_score: 90, hook_title: "The best one" })]);
+    serve(task(), [clip(1, { virality_score: 60 }), clip(2, { virality_score: 90, hook_title: "The best one" }),
+      clip(3, { virality_score: 50 }), clip(4, { virality_score: 40 })]);
     renderPage();
 
     expect(await screen.findByRole("tablist", { name: "Sort clips" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Best first" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Top pick")).toBeInTheDocument();
-    const scores = screen.getAllByRole("button", { name: /Virality score/ });
-    expect(scores.map(node => node.getAttribute("aria-label"))).toEqual(["Virality score 90/100", "Virality score 60/100"]);
+    const scores = screen.getAllByRole("img", { name: /Virality score/ });
+    expect(scores.map(node => node.getAttribute("aria-label"))).toEqual(["Virality score 90/100", "Virality score 60/100", "Virality score 50/100", "Virality score 40/100"]);
     const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
-    expect(headings).toEqual(["The best one", "Clip 1"]);
+    expect(headings).toEqual(["The best one", "Clip 1", "Clip 3", "Clip 4"]);
   });
 
   it("places an appended custom moment at its exact position on the timeline and during review", async () => {
@@ -335,11 +359,12 @@ describe("task page workflows", () => {
       clip(1, { start_time: "01:05.75" }),
       clip(2, { start_time: "1:12:00" }),
       clip(3, { start_time: "01:05.5", hook_title: "Earlier moment" }),
+      clip(4, { start_time: "2:00:00" }),
     ]);
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Timeline" }));
     expect(screen.getAllByRole("heading", { level: 3 }).map(node => node.textContent))
-      .toEqual(["Earlier moment", "Clip 1", "Clip 2"]);
+      .toEqual(["Earlier moment", "Clip 1", "Clip 2", "Clip 4"]);
     fireEvent.click(screen.getByRole("button", { name: "Preview Earlier moment" }));
     expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "Earlier moment" })).toBeVisible();
   });
@@ -365,7 +390,6 @@ describe("task page workflows", () => {
     expect(screen.getByText("\"pricing\" is broad for this video, so we took it to mean: how the founder charges customers")).toBeInTheDocument();
     expect(screen.queryByText(/under its window/i)).not.toBeInTheDocument();
     expect(screen.getByText("Topic: pricing")).toBeInTheDocument();
-    expect(screen.getByRole("tablist", { name: "Sort clips" })).toBeInTheDocument();
   });
 
   it("shows a recap as one hero video", async () => {
@@ -483,7 +507,7 @@ describe("task page dynamic edits", () => {
     serveFx(task({ rebuild_protected: true }), [clip(1), clip(2)]);
     renderPage();
     fireEvent.pointerDown(await screen.findByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
-    expect(await screen.findByRole("menuitem", { name: "Restyle" })).toBeEnabled();
+    expect(await screen.findByRole("menuitem", { name: "Change caption style" })).toBeEnabled();
     expect(screen.queryByRole("menuitem", { name: "Rebuild all clips" })).not.toBeInTheDocument();
   });
 
@@ -492,8 +516,8 @@ describe("task page dynamic edits", () => {
     renderPage();
     fireEvent.pointerDown(await screen.findByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
     expect(await screen.findByRole("menuitem")).toBeVisible();
-    expect(screen.queryByRole("menuitem", { name: /Restyle|Rebuild/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Copy share link|Find a moment/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Change caption style|Rebuild|Find a moment/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Copy share link/ })).not.toBeInTheDocument();
   });
 
   it("queues a re-render (202), marks the clips and refetches when the job is done", async () => {
@@ -752,13 +776,14 @@ describe("task page cache and review fixes", () => {
 
   it("never overwrites an open sheet or a chosen sort with the fresh load", async () => {
     let release: (() => void) | null = null;
-    serve(task({ filtered_words: ["fresh"] }), [clip(1), clip(2)]);
+    const four = [1, 2, 3, 4].map((n) => clip(n));
+    serve(task({ filtered_words: ["fresh"] }), four);
     const served = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       if (String(input) === "/api/tasks/task-1") await new Promise<void>((resolve) => { release = resolve; });
       return served(input, init);
     });
-    renderWithClient(cachedClient(task({ filtered_words: ["cached"] }), [clip(1), clip(2)]));
+    renderWithClient(cachedClient(task({ filtered_words: ["cached"] }), four));
 
     fireEvent.click(await screen.findByRole("tab", { name: "Timeline" }));
     const sheet = await openRebuild();
@@ -818,8 +843,10 @@ describe("task page cache and review fixes", () => {
     await screen.findByText("Founder interview");
 
     fireEvent.pointerDown(screen.getByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete generation" }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete project" }));
+    const confirm = within(await screen.findByRole("alertdialog"));
+    expect(confirm.getByText("This permanently deletes every clip and all share links. You can’t undo it.")).toBeInTheDocument();
+    fireEvent.click(confirm.getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(client.getQueryData(generationKeys.all("user-1"))).toEqual([{ id: "task-2" }]));
     // Still on screen until the page leaves: it must not reload a task that is gone.

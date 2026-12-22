@@ -1,14 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { useRef } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { Copy, Play, RotateCcw, Scissors } from "lucide-react";
+import { Copy, Play, RotateCcw } from "lucide-react";
 import { ClipCover } from "@/components/app/clip-cover";
 import { DownloadAllButton } from "@/components/app/download-all-button";
 import { EditStatus, isPart, partTitle, type WallClip } from "@/components/app/clip-wall";
-import { ClipDownload } from "./clip-download";
+import { ClipActions } from "./clip-download";
 import { Button } from "@/components/ui/button";
 import { getClipUrl } from "@/lib/clip-actions";
 import { useCopyText } from "@/lib/copy-text";
@@ -176,14 +175,8 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
           </div>
         )}
 
-        <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
-          <ClipDownload title={label} disabled={busy} onDownload={onDownload} />
-          {editable && (
-            <Button size="sm" variant="outline" asChild>
-              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("edit")}</Link>
-            </Button>
-          )}
-          {actions}
+        <div className="mt-auto pt-3">
+          <ClipActions clip={clip} taskId={taskId} title={label} editable={editable} busy={busy} onDownload={onDownload}>{actions}</ClipActions>
         </div>
       </div>
     </li>

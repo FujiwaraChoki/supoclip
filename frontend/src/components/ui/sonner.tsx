@@ -11,6 +11,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={(forcedTheme ?? theme ?? "light") as ToasterProps["theme"]}
       className="toaster group"
+      // Above the tab bar on phones, which sets this (globals.css).
+      mobileOffset={{ bottom: "var(--toast-bottom, 1rem)" }}
       style={
         {
           "--normal-bg": "var(--popover)",

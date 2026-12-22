@@ -44,6 +44,7 @@ import { UpgradeDialog, upgradeReasonForError, type UpgradeReason } from "@/comp
 import {
   AlertCircle,
   ArrowLeft,
+  Captions,
   Check,
   Clapperboard,
   Search,
@@ -56,6 +57,7 @@ import {
   MoreHorizontal,
   PauseCircle,
   RotateCcw,
+  Scaling,
   Settings2,
   Share2,
   Trash2,
@@ -286,7 +288,6 @@ const TaskClipTile = memo(function TaskClipTile({
   partTotal,
   onOpenClip,
   onDownloadClip,
-  onRequestDelete,
 }: {
   clip: Clip;
   taskId: string;
@@ -300,52 +301,27 @@ const TaskClipTile = memo(function TaskClipTile({
   partTotal?: number;
   onOpenClip: (id: string) => void;
   onDownloadClip: (clip: Clip) => void;
-  onRequestDelete?: (clipId: string) => void;
 }) {
   const handleOpen = useCallback(() => onOpenClip(clip.id), [onOpenClip, clip.id]);
   const handleDownload = useCallback(() => onDownloadClip(clip), [onDownloadClip, clip]);
-  const handleDelete = useMemo(
-    () => (onRequestDelete ? () => onRequestDelete(clip.id) : undefined),
-    [onRequestDelete, clip.id],
-  );
-
-  if (rendering) {
-    return (
-      <div className="relative" aria-busy="true">
-        <ClipTile
-          clip={clip}
-          taskId={taskId}
-          busy
-          best={best}
-          partTotal={partTotal}
-          onOpen={handleOpen}
-          onDownload={handleDownload}
-          editable={false}
-        />
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-[9/16] items-center justify-center rounded-xl bg-background/60 backdrop-blur-[2px]">
-          <span className="flex items-center gap-1.5 rounded-full bg-background/90 px-2.5 py-1 text-xs font-medium shadow-sm">
-            <Loader2 className="size-3.5 animate-spin" />{renderingLabel}
-          </span>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <ClipTile
       clip={clip}
       taskId={taskId}
-      busy={busy}
+      busy={busy || rendering}
+      rendering={rendering ? renderingLabel : undefined}
       score={showScore && <ViralityScore compact clip={clip} hookLabel={hookLabel} />}
       best={best}
       partTotal={partTotal}
       onOpen={handleOpen}
       onDownload={handleDownload}
-      onDelete={handleDelete}
-      editable={editable}
+      editable={editable && !rendering}
     />
   );
 });
+
+/** Batches this small are read at a glance: larger tiles, nothing to sort. */
+const SMALL_BATCH = 3;
 
 function bySourceTime(a: Clip, b: Clip) {
   const start = (clip: Clip) => {
@@ -402,13 +378,8 @@ function TaskResults({ params }: { params: { id: string } }) {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deletingClipId, setDeletingClipId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [shareState, setShareState] = useState<"idle" | "copying" | "copied">("idle");
+  const [shareState, setShareState] = useState<"idle" | "copying">("idle");
   const [isRevokingShare, setIsRevokingShare] = useState(false);
-  useEffect(() => {
-    if (shareState !== "copied") return;
-    const timer = window.setTimeout(() => setShareState("idle"), 2500);
-    return () => clearTimeout(timer);
-  }, [shareState]);
 
   // null means "use the caption template's own value" — mirrors the create form's contract.
   const [projectFontFamily, setProjectFontFamily] = useState<string | null>(null);
@@ -1008,12 +979,7 @@ function TaskResults({ params }: { params: { id: string } }) {
         return;
       }
       trackEvent("clip_shared", { scope: clipId ? "selection" : "all", clip_count: clipId ? 1 : clips.length });
-      if (clipId || clips.length > 1) {
-        toast.success(t("linkCopied"));
-        setShareState("idle");
-      } else {
-        setShareState("copied");
-      }
+      setShareState("idle");
     } catch (shareError) {
       setShareState("idle");
       toast.error(shareError instanceof Error ? shareError.message : t("errors.share"));
@@ -1066,7 +1032,9 @@ function TaskResults({ params }: { params: { id: string } }) {
   const hasClips = task?.status === "completed" && clips.length > 0;
   const single = hasClips && clips.length === 1 && !heroClip && !isSeries && !lockedPreview;
   const isActive = task?.status === "processing" || task?.status === "queued";
-  const compactHeader = single || (hasClips && sortable && !lockedPreview);
+  // Finished results need no status, age or source line: the videos are the news.
+  const compactHeader = hasClips && !lockedPreview;
+  const smallBatch = clips.length <= SMALL_BATCH && !lockedPreview;
   const partTotal = isSeries ? seriesPartTotal(plan, clips) : undefined;
   const seriesIncomplete = isSeries && unfinishedSeries(task?.status, plan, clips) !== null;
   const topicName = plan?.topic?.query || task?.workflow_options?.topic || plan?.title || "";
@@ -1074,6 +1042,8 @@ function TaskResults({ params }: { params: { id: string } }) {
   const expectedTotal = task
     ? (isSeries && plan?.parts?.length) || expectedOutputs(workflow, task.source_duration_seconds, task.workflow_options?.part_count)
     : 0;
+  // What a finished batch still says under its title: only what the videos can't show.
+  const details = Boolean(workflow !== "highlights" || (task?.live && !task.live_session) || task?.source_start_seconds != null || instructions || readOnly);
   const workflowBadge = workflow === "highlights" ? null
     : workflow === "series"
       ? (partTotal || task?.workflow_options?.part_count
@@ -1106,6 +1076,10 @@ function TaskResults({ params }: { params: { id: string } }) {
   // One lock for every view: a clip being re-rendered can't be edited, deleted, published or opened in the studio.
   const renderingClip = (clip: Clip) => Boolean(clipJob && clipJobActive && (clipJob.clipIds === "all" || clipJob.clipIds.includes(clip.id)));
 
+  const downloadAll = clips.length > 0 && !isActive && !single && !heroClip && !isSeries ? (
+    <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
+  ) : null;
+
   const publishButton = (clip: Clip) => task?.status === "completed" && !renderingClip(clip) ? (
     <ClipPublishButton
       key={clip.id}
@@ -1131,12 +1105,11 @@ function TaskResults({ params }: { params: { id: string } }) {
       renderingLabel={tileRenderingLabel}
       showScore={hasClips && !lockedPreview && SCORED.has(workflow)}
       hookLabel={getHookTypeLabel(clip.hook_type)}
-      best={bestScore > 0 && clip.virality_score === bestScore}
+      best={!isActive && bestScore > 0 && clip.virality_score === bestScore}
       partTotal={partTotal}
       editable={tileEditable}
       onOpenClip={setOpenClipId}
       onDownloadClip={stableDownloadClip}
-      onRequestDelete={readOnly ? undefined : handleRequestDeleteClip}
     />
   );
 
@@ -1149,11 +1122,11 @@ function TaskResults({ params }: { params: { id: string } }) {
       )}
 
       {task && (
-        <header className={cn("flex flex-wrap items-start justify-between", compactHeader ? "gap-x-2 border-b pb-3 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center md:pb-5" : "mt-3 gap-x-6 gap-y-4")}>
-          <div className={compactHeader ? "min-w-0 flex-[1_1_18rem] max-sm:contents" : "min-w-0 flex-[1_1_32rem]"}>
-            <div className={cn(compactHeader ? "flex min-w-0 items-center gap-2" : "contents", compactHeader && isEditing && "max-sm:col-span-2")}>
+        <header className={cn("flex flex-wrap justify-between", compactHeader ? "items-center gap-x-2 gap-y-2 border-b pb-3 md:pb-4" : "mt-3 items-start gap-x-6 gap-y-4")}>
+          <div className={compactHeader ? cn("min-w-0 flex-1", isEditing && "max-sm:basis-full") : "min-w-0 flex-[1_1_32rem]"}>
+            <div className={compactHeader ? "flex min-w-0 items-center gap-2" : "contents"}>
               {compactHeader && (
-                <Link href="/list" className="inline-flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+                <Link href="/list" className="inline-flex shrink-0 items-center gap-1 py-1 text-sm text-muted-foreground hover:text-foreground">
                   <ArrowLeft className="size-4" /><span className="max-sm:sr-only">{t("back")}</span><span aria-hidden className="ml-1 text-muted-foreground/50 max-sm:hidden">/</span>
                 </Link>
               )}
@@ -1187,11 +1160,12 @@ function TaskResults({ params }: { params: { id: string } }) {
                 </div>
               )}
             </div>
-            <div className={cn("mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-muted-foreground", compactHeader ? "text-xs max-sm:col-span-2 max-sm:row-start-2 max-sm:mt-1" : "text-sm")}>
-              {!isActive && <StatusBadge status={task.status} />}
+            {(!compactHeader || details) && <div className={cn("mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-muted-foreground", compactHeader ? "text-xs" : "text-sm")}>
+              {!isActive && !compactHeader && <StatusBadge status={task.status} />}
               {workflowBadge && (
                 <span className="max-w-full truncate rounded-full border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground">{workflowBadge}</span>
               )}
+              {!compactHeader && <>
               {sourceVideoUrl ? (
                 <a href={sourceVideoUrl} target="_blank" rel="noopener noreferrer" title={t("originalVideo")} className="flex items-center gap-1.5 hover:text-foreground">
                   <VideoSourceIcon source={videoSourceKind(task.source_type)} className="size-3.5" aria-hidden labelled />{sourceLabel(videoSourceKind(task.source_type), tLibrary("card.upload"))}<ExternalLink className="size-3" aria-hidden />
@@ -1201,12 +1175,13 @@ function TaskResults({ params }: { params: { id: string } }) {
               )}
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className={cn(!single && compactHeader && "max-sm:hidden", "flex cursor-default items-center gap-1.5")}><Clock className="size-3.5" />{timeAgoLabel(task.created_at, locale)}</span>
+                  <span className="flex cursor-default items-center gap-1.5"><Clock className="size-3.5" />{timeAgoLabel(task.created_at, locale)}</span>
                 </TooltipTrigger>
                 <TooltipContent>
                   {new Date(task.created_at).toLocaleString(intlLocale(locale), { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })}
                 </TooltipContent>
               </Tooltip>
+              </>}
               {task.live && !task.live_session && (
                 <span className="flex items-center gap-1.5" data-testid="live-source">
                   <span aria-hidden className="inline-flex size-1.5 rounded-full bg-red-500" />
@@ -1219,7 +1194,7 @@ function TaskResults({ params }: { params: { id: string } }) {
                 </span>
               )}
               {isActive && task.source_duration_seconds ? <span className="tabular-nums">{t("sourceLength", { duration: formatDuration(task.source_duration_seconds) })}</span> : null}
-              {clips.length > 0 && !single && (
+              {clips.length > 0 && !compactHeader && (
                 <span className="tabular-nums">
                   {/* Series, recaps and trailers already name their output in the badge. */}
                   {workflow === "highlights" || workflow === "topic"
@@ -1236,7 +1211,7 @@ function TaskResults({ params }: { params: { id: string } }) {
                 </Tooltip>
               )}
               {readOnly && <span>{t("readOnly")}</span>}
-            </div>
+            </div>}
             {planNotes.length > 0 && (
               <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
                 {planNotes.map((note) => <li key={note.code}>{note.text}</li>)}
@@ -1244,13 +1219,12 @@ function TaskResults({ params }: { params: { id: string } }) {
             )}
           </div>
 
+          {downloadAll && compactHeader && !readOnly && <div className="max-sm:order-last max-sm:ml-auto max-sm:flex max-sm:w-full max-sm:items-center max-sm:justify-between">
+            <span className="text-xs text-muted-foreground sm:hidden">{t("clipCount", { count: clips.length })}</span>
+            {downloadAll}
+          </div>}
           {!readOnly && (
-          <div className={cn("flex flex-wrap items-center gap-2", compactHeader && "max-sm:gap-0.5")}>
-            {task.status === "completed" && !lockedPreview && (
-              <Button size="sm" variant="outline" disabled={clipJobActive} onClick={() => setMomentSeed({})} title={t("moment.title")}>
-                <Search /><span className={compactHeader ? "max-sm:sr-only" : undefined}>{t("moment.title")}</span>
-              </Button>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
             {isActive && (
               <Button size="sm" variant="outline" disabled={pendingAction !== null}
                 onClick={() => void runAction("cancel", async () => {
@@ -1267,13 +1241,6 @@ function TaskResults({ params }: { params: { id: string } }) {
                 <RotateCcw className="size-4" />{t("retryGeneration")}
               </Button>
             )}
-            {hasClips && !lockedPreview && clips.length === 1 && (
-              <Button size="sm" variant="outline" onClick={() => void handleCopyShareLink()}
-                disabled={shareState === "copying" || isRevokingShare} aria-live="polite">
-                {shareState === "copied" ? <Check className="size-4" /> : <Share2 className="size-4" />}
-                <span className="max-sm:sr-only">{shareState === "copying" ? t("creatingLink") : shareState === "copied" ? t("linkCopied") : t("copyShare")}</span>
-              </Button>
-            )}
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button size="icon-sm" variant="ghost" aria-label={t("moreActions")}>
@@ -1281,15 +1248,20 @@ function TaskResults({ params }: { params: { id: string } }) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {hasClips && !lockedPreview && clips.length > 1 && (
+                  <DropdownMenuItem disabled={shareState === "copying" || isRevokingShare} onSelect={() => void handleCopyShareLink()}>
+                    <Share2 />{t("review.shareAll")}
+                  </DropdownMenuItem>
+                )}
+                {task.status === "completed" && !lockedPreview && (
+                  <DropdownMenuItem disabled={clipJobActive} onSelect={() => setMomentSeed({})}>
+                    <Search />{t("moment.title")}
+                  </DropdownMenuItem>
+                )}
                 {hasClips && !lockedPreview && (
                   <>
-                    {clips.length > 1 && (
-                      <DropdownMenuItem disabled={shareState === "copying" || isRevokingShare} onSelect={() => void handleCopyShareLink()}>
-                        <Share2 />{t("review.shareAll")}
-                      </DropdownMenuItem>
-                    )}
                     <DropdownMenuItem disabled={clipJobActive} onSelect={() => setRestyleOpen(true)}>
-                      <Settings2 />{t("restyle")}
+                      <Captions />{t("restyle")}
                     </DropdownMenuItem>
                     {!rebuildProtected && (
                       <DropdownMenuItem disabled={clipJobActive} onSelect={() => setSettingsSheetOpen(true)}>
@@ -1301,9 +1273,14 @@ function TaskResults({ params }: { params: { id: string } }) {
                         <Link2Off />{isRevokingShare ? t("disabling") : t("review.revoke")}
                       </DropdownMenuItem>
                     )}
-                    <DropdownMenuSeparator />
                   </>
                 )}
+                {compactHeader && sourceVideoUrl && (
+                  <DropdownMenuItem asChild>
+                    <a href={sourceVideoUrl} target="_blank" rel="noopener noreferrer"><ExternalLink />{t("originalVideo")}</a>
+                  </DropdownMenuItem>
+                )}
+                {task.status === "completed" && !lockedPreview && <DropdownMenuSeparator />}
                 {single && (
                   <DropdownMenuItem variant="destructive" disabled={renderingClip(clips[0])} onSelect={() => handleRequestDeleteClip(clips[0].id)}>
                     <Trash2 />{t("deleteClip")}
@@ -1443,6 +1420,8 @@ function TaskResults({ params }: { params: { id: string } }) {
             editable={task.status === "completed" && !readOnly && !renderingClip(heroClip)}
             busy={pendingAction === heroClip.id || renderingClip(heroClip)}
             onDownload={preset => handleDownloadClip(heroClip, preset)}
+            onShare={tileEditable ? () => void handleCopyShareLink() : undefined}
+            sharing={shareState === "copying" || isRevokingShare}
             actions={publishButton(heroClip)}
           />
         ) : (
@@ -1472,27 +1451,34 @@ function TaskResults({ params }: { params: { id: string } }) {
                 editable={tileEditable}
                 onOpen={() => setOpenClipId(clips[0].id)}
                 onDownload={(preset) => handleDownloadClip(clips[0], preset)}
+                onShare={tileEditable ? () => void handleCopyShareLink() : undefined}
+                sharing={shareState === "copying" || isRevokingShare}
                 publish={!readOnly && publishButton(clips[0])}
               />
             ) : (
               <>
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 md:mb-5">
-                  {sortable ? (
-                    <div className="inline-flex rounded-lg border bg-background p-0.5" role="tablist" aria-label={t("sortLabel")}>
-                      {(["score", "timeline"] as const).map((value) => (
-                        <button key={value} type="button" role="tab" aria-selected={sortBy === value} onClick={() => { sortChosen.current = true; setSortBy(value); }}
-                          className={cn("h-7 rounded-md px-3 text-xs font-medium transition-colors", sortBy === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>
-                          {t(`sort.${value}`)}
-                        </button>
-                      ))}
-                    </div>
-                  ) : <span />}
-                  <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
-                </div>
+                {((sortable && !smallBatch) || (downloadAll && (!compactHeader || readOnly))) && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 md:mb-5">
+                    {sortable && !smallBatch && (
+                      <div className="inline-flex rounded-lg border bg-background p-0.5" role="tablist" aria-label={t("sortLabel")}>
+                        {(["score", "timeline"] as const).map((value) => (
+                          <button key={value} type="button" role="tab" aria-selected={sortBy === value} onClick={() => { sortChosen.current = true; setSortBy(value); }}
+                            className={cn("h-7 rounded-md px-3 text-xs font-medium transition-colors", sortBy === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}>
+                            {t(`sort.${value}`)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {(!compactHeader || readOnly) && downloadAll}
+                  </div>
+                )}
                 {lockedPreview && preview && (
                   <PreviewBanner preview={preview} onUnlock={askToUnlock} unlocking={previewUnlock.unlocking} />
                 )}
-                <div data-tour="task-clips" className="grid grid-cols-2 gap-x-3 gap-y-6 sm:gap-x-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                <div data-tour="task-clips" className={cn("grid grid-cols-2 gap-x-3 gap-y-6",
+                  !smallBatch ? "sm:grid-cols-3 sm:gap-x-4 lg:grid-cols-4 xl:grid-cols-5"
+                    : clips.length === 2 ? "sm:gap-x-6 sm:max-lg:max-w-2xl lg:gap-x-10"
+                    : "sm:max-w-5xl sm:grid-cols-3 sm:gap-x-6")}>
                   {sortedClips.map((clip, index) => lockedPreview && index === 0 ? <div key={clip.id} data-tour="preview-clip">{renderTile(clip)}</div> : renderTile(clip))}
                   {lockedPreview && (preview?.locked ?? []).map((moment, index) => (
                     <LockedMomentTile
@@ -1538,7 +1524,7 @@ function TaskResults({ params }: { params: { id: string } }) {
           <Button size="sm" variant="outline" className="max-w-full" onClick={() => {
             setOpenClipId(null);
             setMomentSeed({ start_time: focusedClip.start_time, end_time: focusedClip.end_time });
-          }}><Search />{t("moment.expand")}</Button>
+          }}><Scaling />{t("moment.expand")}</Button>
         )}
           <ClipPostList
             posts={socialPosts.filter((post) => post.clip_id === focusedClip.id)}
@@ -1770,7 +1756,7 @@ function TaskResults({ params }: { params: { id: string } }) {
           <AlertDialogHeader>
             <AlertDialogTitle>{t("deleteGenerationTitle")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t("deleteGenerationBody")}
+              {t("deleteGenerationBody", { upload: String(videoSourceKind(task?.source_type ?? "upload") === "upload") })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

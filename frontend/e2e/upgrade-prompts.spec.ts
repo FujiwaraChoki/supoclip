@@ -168,7 +168,7 @@ test("a video longer than the minutes left says how short they are", async ({ pa
 test("locked custom fonts open a font-specific prompt", async ({ page }) => {
   await mockApp(page, free);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Settings:/ }).click();
+  await page.getByRole("button", { name: /^Clip options:/ }).click();
   await page.getByRole("tab", { name: /Captions/ }).click();
   // Font, size and colours sit under Customize, which starts closed.
   await page.getByRole("button", { name: /^Customize/ }).click();
