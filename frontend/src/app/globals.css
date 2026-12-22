@@ -300,6 +300,11 @@
 .scrollbar-none { scrollbar-width: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
 
+/* Toasts stay clear of the phone tab bar, so the next tap still lands on it. */
+@media (max-width: 767px) {
+  :root:has([data-tab-bar]) { --toast-bottom: calc(4.75rem + env(safe-area-inset-bottom)); }
+}
+
 /* Toast surfaces follow app tokens; descriptions must not follow the OS theme. */
 .toaster [data-sonner-toast][data-styled="true"]:not([data-rich-colors="true"]) [data-description] {
   color: var(--muted-foreground);

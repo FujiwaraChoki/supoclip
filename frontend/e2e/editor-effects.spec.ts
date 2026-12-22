@@ -142,6 +142,7 @@ async function setup(page: Page) {
   await page.route("**/editor/media/thumbnails.jpg", (r) => r.fulfill({ body: readFileSync(thumbsPath), contentType: "image/jpeg" }));
   await page.goto("/tasks/one/edit?clip=clip1");
   await expect(page.getByLabel("Word 1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Expand timeline" }).click();
   return { saved: () => saved, resolves, exports };
 }
 

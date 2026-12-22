@@ -8,11 +8,13 @@ interface DynamicVideoPlayerProps {
   muted?: boolean;
   loop?: boolean;
   className?: string;
+  expanded?: boolean;
 }
 
 const DynamicVideoPlayer: React.FC<DynamicVideoPlayerProps> = ({
   src,
   poster,
+  expanded = false,
   autoPlay = false,
   muted = false,
   loop = false,
@@ -25,7 +27,7 @@ const DynamicVideoPlayer: React.FC<DynamicVideoPlayerProps> = ({
   return (
     <div
       className={`relative rounded-lg overflow-hidden ${className}`}
-      style={{ width: `calc(min(64dvh, 600px) * ${ratio})`, aspectRatio: ratio }}
+      style={{ width: `calc(${expanded ? "min(80dvh, 740px)" : "min(64dvh, 600px)"} * ${ratio})`, aspectRatio: ratio }}
     >
       <video
         key={src}

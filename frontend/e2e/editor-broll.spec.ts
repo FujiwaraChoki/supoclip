@@ -108,6 +108,7 @@ async function setup(page: Page, options: { document?: EditDocument; legacyCache
   await page.route("**/editor/broll/footage/42/360x640.mp4", (r) => serve(r, footagePath));
   await page.goto("/tasks/one/edit?clip=clip1");
   await expect(page.getByLabel("Word 1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Expand timeline" }).click();
   return { saved: () => saved };
 }
 
@@ -149,7 +150,9 @@ test("live playback paints the source, B-roll and source again as the clock adva
   await setup(page);
   const source = page.locator('video[src$="/media/clean.mp4"]');
   await expect.poll(async () => (await canvasColor(page)).red).toBeGreaterThan(150);
-  await page.getByRole("button", { name: "Loop selected edit", exact: true }).click();
+  await page.getByRole("button", { name: "Preview options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Loop playback" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect.poll(async () => (await canvasColor(page)).blue, { intervals: [50] }).toBeGreaterThan(200);
   expect(await source.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(1);

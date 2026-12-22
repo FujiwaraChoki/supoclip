@@ -17,7 +17,6 @@ import { useGenerations } from "@/lib/queries/generations";
 import { StatusBadge } from "@/components/app/status-badge";
 import { Announcements } from "@/components/announcements";
 import { MaintenanceBanner } from "@/components/app/maintenance-banner";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { useAppTheme } from "@/components/theme-provider";
 import { availableWorkflows, useWorkflowsInfo } from "@/components/workflow-picker";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -126,12 +125,12 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
 
         <WorkspaceSwitcher compact={compact} className="mb-3" />
 
-        <SidebarLink compact={compact} href="/" label={t("nav.newGeneration")} shortcut="N" className="mb-4 bg-foreground text-background hover:bg-foreground/90 hover:text-background">
+        <SidebarLink compact={compact} href="/" label={t("nav.create")} tour="nav-create" active={NAV[0].match(pathname)} shortcut="N" className="mb-4 bg-foreground text-background hover:bg-foreground/90 hover:text-background">
           <Plus className="size-4" />
         </SidebarLink>
 
         <nav aria-label={t("search.mainNav")} className="flex w-full flex-col gap-0.5">
-          {items.map((item) => {
+          {items.filter(item => item.href !== "/").map((item) => {
             const active = item.match(pathname);
             return (
               <SidebarLink key={item.href} compact={compact} href={item.href} label={item.label} active={active} tour={"labelKey" in item ? `nav-${item.labelKey}` : undefined}>
@@ -167,7 +166,7 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
           <div className="flex items-center gap-1">
             <WorkspaceSwitcher compact className="size-9 border-0 bg-transparent" />
             <Announcements key={user.id} userId={user.id} compact />
-            <ThemeToggle tooltipSide="bottom" className="rounded-lg p-2 hover:bg-accent [&_svg]:size-5" />
+            <AccountMenu user={user} billing={billing} compact mobile />
             <button type="button" onClick={() => setPaletteOpen(true)} aria-label={t("search.generations")} className="rounded-lg p-2 text-muted-foreground hover:bg-accent">
               <Search className="size-5" />
             </button>
@@ -177,7 +176,7 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
         {children}
       </div>
 
-      {user && !immersive ? <nav aria-label={t("search.mobileNav")} style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }} className="fixed inset-x-0 bottom-0 z-40 grid border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      {user && !immersive ? <nav data-tab-bar="" aria-label={t("search.mobileNav")} style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }} className="fixed inset-x-0 bottom-0 z-40 grid border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {mobileNav.map((item) => {
           const active = item.match(pathname);
           return (
@@ -228,7 +227,7 @@ function SidebarLink({ href, label, active, compact, shortcut, className, tour, 
     >
       {children}
       {!compact && <span className="flex-1">{label}</span>}
-      {!compact && shortcut && <span className="text-[11px] opacity-60">{shortcut}</span>}
+      {!compact && shortcut && <span aria-hidden className="text-[11px] opacity-60">{shortcut}</span>}
     </Link>
   );
   if (!compact) return link;

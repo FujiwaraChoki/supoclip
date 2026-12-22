@@ -38,14 +38,14 @@ test.describe.serial("real local processing and editing", () => {
   test("YouTube submission, live completion, playback and mobile layout", async ({ page }, info) => {
     test.setTimeout(540_000);
     await page.locator("#youtube-url").fill(sourceUrl);
-    await page.getByRole("button", { name: "Process Video", exact: true }).click();
+    await page.getByRole("button", { name: "Generate clips", exact: true }).click();
     await page.waitForURL(/\/tasks\/[^/]+$/);
     taskId = new URL(page.url()).pathname.split("/").pop()!;
     const task = await waitForTask(page, taskId);
     expect(task.clips.length).toBeGreaterThan(0);
     clipId = task.clips[0].id;
     // Completion and clips must appear without a reload.
-    await expect(page.getByText("Completed", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Download", exact: true }).first()).toBeVisible();
     const video = page.locator("video").first();
     await expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);
     await video.evaluate(async v => { const el = v as HTMLVideoElement; el.muted = true; await el.play(); });
@@ -62,14 +62,14 @@ test.describe.serial("real local processing and editing", () => {
     await expect(page.getByLabel("Word 1", { exact: true })).toBeVisible({ timeout: 120_000 });
     await page.getByRole("button", { name: "Edit script", exact: true }).click();
     await page.getByLabel("Subtitle text").fill("These elephants have really long trunks. That is pretty cool.");
-    await page.getByRole("button", { name: "Apply script", exact: true }).click();
-    await page.getByRole("radio", { name: "Caption style" }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("tab", { name: "Style", exact: true }).click();
     await page.getByRole("slider", { name: "Subtitle size", exact: true }).press("Home");
     await page.getByRole("slider", { name: "Subtitle size", exact: true }).press("ArrowRight");
     await expect(page.getByRole("status").filter({ hasText: "Draft autosaved" })).toBeVisible();
     await page.reload();
     await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("These");
-    await page.getByRole("radio", { name: "Caption style" }).click();
+    await page.getByRole("tab", { name: "Style", exact: true }).click();
     await expect(page.getByRole("slider", { name: "Subtitle size", exact: true })).toHaveAttribute("aria-valuenow", "21");
     const video = page.locator("video");
     await expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);
@@ -105,7 +105,9 @@ test.describe.serial("real local processing and editing", () => {
 
   test("reversible timeline edits and legacy clip API compatibility", async ({ page }) => {
     await page.goto(`/tasks/${taskId}/edit?clip=${clipId}`);
-    await expect(page.getByLabel("In point seconds")).toBeVisible({ timeout: 120_000 });
+    await page.getByRole("button", { name: "Expand timeline" }).click({ timeout: 120_000 });
+    await page.getByRole("button", { name: "Trim", exact: true }).click();
+    await expect(page.getByLabel("In point seconds")).toBeVisible();
     const before = await ok(await page.request.get(`/api/tasks/${taskId}`));
     await page.getByLabel("In point seconds").fill("0.25");
     await page.getByLabel("Seek to word 2", { exact: true }).click();
@@ -158,9 +160,9 @@ test.describe.serial("real local processing and editing", () => {
   test("upload uses direct authorization and processes a real local video", async ({ page }) => {
     test.skip(!sourceFile, "Set LOCAL_TEST_VIDEO_PATH to a real video fixture");
     test.setTimeout(540_000);
-    await page.getByRole("button", { name: "Upload Video", exact: true }).click();
+    await page.getByRole("button", { name: "Upload a video file", exact: true }).click();
     await page.locator("#video-upload").setInputFiles(sourceFile!);
-    await page.getByRole("button", { name: "Process Video", exact: true }).click();
+    await page.getByRole("button", { name: "Generate clips", exact: true }).click();
     await page.waitForURL(/\/tasks\/[^/]+$/);
     const uploadedTaskId = new URL(page.url()).pathname.split("/").pop()!;
     const task = await waitForTask(page, uploadedTaskId);

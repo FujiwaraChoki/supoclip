@@ -300,7 +300,11 @@ class MediaStorage:
         from .clip_source_map import load_clip_caption_settings
         try:
             with self.read_path(reference, metadata_only=True) as path:
-                return load_clip_caption_settings(path)
+                settings = load_clip_caption_settings(path)
+                if settings:
+                    # Word timings belong to Studio preparation, never the results list.
+                    settings.pop("corrected_words", None)
+                return settings
         except STORAGE_ERRORS:
             # Listing clips should remain available during a storage outage.
             logging.getLogger(__name__).warning("Could not retrieve optional clip caption settings")

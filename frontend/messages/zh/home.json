@@ -27,8 +27,8 @@
   "drop": "松开即可上传视频",
   "readyToUpload": "{size} · 可以上传",
   "removeFile": "移除文件",
-  "youtubeUrl": "YouTube 链接",
-  "urlPlaceholder": "粘贴 YouTube 链接，或拖入视频文件",
+  "youtubeUrl": "YouTube、Twitch 或 Kick 链接",
+  "urlPlaceholder": "粘贴视频链接",
   "uploadFile": "上传视频文件",
   "upload": "上传",
   "defaultTemplate": "默认",
@@ -77,9 +77,9 @@
   "brollHint": "在说话者提到可展示的事物时，自动插入 Pexels 素材视频",
   "cleanup": "清理",
   "composerSettings": {
-    "chip": "设置",
+    "chip": "片段选项",
     "tour": "查看导览",
-    "limits": "上传限制和详情",
+    "limits": "上传限制",
     "reset": "重置所有设置",
     "on": "开启",
     "off": "关闭"
@@ -100,7 +100,6 @@
   "completionEmails": "完成邮件会遵循你在<settings>设置</settings>中的偏好。",
   "recent": "最近",
   "viewLibrary": "查看资料库",
-  "recentEmpty": "你的片段会显示在这里。在上面粘贴链接，生成第一批。",
   "previewHook": "钩子标题会出现在这里",
   "previewCaptions": "字幕看起来是这样",
   "captionSize": {
@@ -597,5 +596,39 @@
     "pendingBody": "Stripe 还没有确认。请一分钟后刷新此页面。",
     "dismiss": "关闭",
     "readyLive": "直播链接已放回输入框。选择要剪辑的时长,然后点击生成。"
-  }
+  },
+  "presets": {
+    "tab": "预设",
+    "title": "我的创作预设",
+    "hint": "保存时长、构图、字幕和清理设置，方便重复使用。视频、主题、指令和分段数量仅用于当前项目。",
+    "name": "预设名称",
+    "save": "保存预设",
+    "saved": "已保存 {name}",
+    "defaultHint": "选择预设即可应用。点击星标后，新视频会自动使用该预设。",
+    "use": "使用 {name}",
+    "pin": "将 {name} 设为默认预设",
+    "unpin": "取消 {name} 的默认设置",
+    "pinned": "新视频将使用 {name}。",
+    "unpinned": "新视频将使用你上次的设置。",
+    "delete": "删除",
+    "cancel": "取消",
+    "more": "更多工具",
+    "less": "收起工具"
+  },
+  "studio": {
+    "update": "更新",
+    "retry": "重新加载资料库",
+    "full": "请先移除一项，再添加新条目。",
+    "remove": "移除 {name}",
+    "conflict": "你已在其他地方更新了资料库，请核对最新条目后重试。",
+    "saveFailed": "无法保存更改，请重试。",
+    "preview": "字幕预览",
+    "position": "字幕位置",
+    "top": "顶部",
+    "middle": "中间",
+    "bottom": "底部",
+    "auto": "自动",
+    "fontError": "字幕字体加载失败，保存后的视频可能与预览不同。"
+  },
+  "sourceHint": "支持 YouTube、Twitch 或 Kick 链接，或上传自己的视频（最大 {size}）"
 }

@@ -1,5 +1,29 @@
 
-                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url
+                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
+                            CASE WHEN t.status = 'completed' THEN (
+                                SELECT jsonb_build_object(
+                                    'id', j.id, 'status', j.status, 'progress', j.progress,
+                                    'start', j.request->'start', 'end', j.request->'end'
+                                )
+                                FROM editor_jobs j
+                                WHERE j.moment_task_id = t.id AND j.status IN ('queued', 'rendering')
+                            ) END AS active_moment,
+                            CASE WHEN t.status = 'completed' THEN (
+    EXISTS (
+        SELECT 1 FROM generated_clips c
+        WHERE c.task_id = t.id AND (
+            c.review_status IS NOT NULL
+            OR EXISTS (
+                SELECT 1 FROM editor_sessions s WHERE s.clip_id = c.id AND s.task_id = t.id
+                AND (s.draft_backup IS NOT NULL OR (s.asset->>'appliedRevision')::int > 0
+                     OR s.draft IS DISTINCT FROM s.original OR s.asset->>'status' = 'preparing'
+                     OR EXISTS (SELECT 1 FROM editor_jobs j WHERE j.session_id = s.id
+                                AND j.status IN ('queued', 'rendering')))
+            )
+        )
+    ) OR EXISTS (SELECT 1 FROM clip_selections WHERE task_id = t.id)
+    OR EXISTS (SELECT 1 FROM editor_jobs WHERE moment_task_id = t.id AND status IN ('queued', 'rendering'))
+) END AS rebuild_protected
                         FROM tasks t
                         LEFT JOIN sources s ON t.source_id = s.id
                         WHERE t.id = :task_id

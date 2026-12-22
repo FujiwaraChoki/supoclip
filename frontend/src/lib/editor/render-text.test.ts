@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { DEFAULT_DOC_FX, captionAt, type EditDocument } from "./document";
 import { draft } from "./document.test-fixture";
 import {
-  assFontScale, drawEditorFrame,
+  assFontMetrics, drawEditorFrame,
   drawEditorTextLayer,
   formatHookEditorText,
   prepareTextDraft,
@@ -115,10 +115,22 @@ it.each([
   ["THEBOLDFONT", 1000 / 1200],
 ] as const)("measures %s against the same font height as rendered captions", (name, scale) => {
   const data = readFileSync(`../backend/fonts/${name}.ttf`);
-  expect(assFontScale(Uint8Array.from(data).buffer)).toBeCloseTo(scale);
+  expect(assFontMetrics(Uint8Array.from(data).buffer).scale).toBeCloseTo(scale);
+});
+
+it("uses the default optical size from the font and safely skips broken axis records", () => {
+  const data = Uint8Array.from(readFileSync("../backend/fonts/TikTokSans-Regular.ttf"));
+  expect(assFontMetrics(data.buffer).opticalSize).toBe(36);
+  const view = new DataView(data.buffer);
+  for (let offset = 12; offset < 12 + view.getUint16(4) * 16; offset += 16) {
+    if (view.getUint32(offset) === 0x66766172) {
+      view.setUint16(view.getUint32(offset + 8) + 10, 65535);
+    }
+  }
+  expect(assFontMetrics(data.buffer)).toEqual({ scale: 1000 / 1360 });
 });
 
 it("falls back to browser metrics for incomplete or unrecognized font data", () => {
-  expect(assFontScale(new ArrayBuffer(1))).toBeUndefined();
-  expect(assFontScale(new Uint8Array(64).fill(255).buffer)).toBeUndefined();
+  expect(assFontMetrics(new ArrayBuffer(1))).toEqual({});
+  expect(assFontMetrics(new Uint8Array(64).fill(255).buffer)).toEqual({});
 });

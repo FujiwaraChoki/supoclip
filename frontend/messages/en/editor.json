@@ -51,14 +51,14 @@
     "audio": "Audio",
     "effects": "Effects",
     "edits": "Edits",
-    "cut": "Cut"
+    "style": "Style"
   },
   "inspector": {
     "tools": "Editor tools"
   },
   "captions": {
     "styleTitle": "Caption style",
-    "styleDescription": "Pick a look, then fine-tune it below.",
+    "styleDescription": "Choose a look. Drag a caption in the preview to move just that group.",
     "show": "Show captions",
     "sampleLead": "Your",
     "sampleAccent": "story",
@@ -80,17 +80,13 @@
     "uppercase": "Uppercase",
     "wordsPerCaption": "Words per caption",
     "saved": "Caption style saved",
-    "saveFailed": "Could not save style on this device",
     "saveStyle": "Save style",
-    "saveFirst": "Save a style first",
-    "loadFailed": "Could not load saved style",
-    "loadStyle": "Load style",
-    "hookTitle": "Hook title",
-    "hookDescription": "Drag the title’s timeline edges to set when it appears. Leave empty to remove it.",
-    "hookPlaceholder": "No hook title",
+    "hookTitle": "Opening title",
+    "hookDescription": "Shown at the start of the clip. Leave empty for no title.",
+    "hookPlaceholder": "No opening title",
     "transcript": "Transcript",
     "wordCount": "{count} words",
-    "transcriptDescription": "Fix the subtitles here. To remove spoken words and video, open Cut.",
+    "transcriptDescription": "Edit the words without changing the audio or video.",
     "editScript": "Edit script",
     "closeScript": "Done",
     "scriptAria": "Subtitle text",
@@ -103,7 +99,16 @@
     "wordStart": "Word {n} start",
     "wordEnd": "Word {n} end",
     "newWord": "New",
-    "addWord": "Add word at playhead"
+    "addWord": "Add word at playhead",
+    "correct": "Fix captions",
+    "cutVideo": "Cut video",
+    "scope": "Size and position",
+    "one": "This group",
+    "all": "All groups",
+    "resetOne": "Reset this group",
+    "dragHint": "Groups you moved keep their own position. Pause on a caption to adjust it separately.",
+    "more": "More caption tools",
+    "closeFind": "Close find and replace"
   },
   "framing": {
     "title": "Framing",
@@ -122,12 +127,13 @@
     "zoom": "Zoom",
     "horizontal": "Horizontal position",
     "vertical": "Vertical position",
-    "center": "Center subject",
+    "center": "Center frame",
     "landscapeHint": "This clip contains wide detail. A landscape version keeps it readable without cropping content.",
     "useLandscape": "Use landscape version",
     "autoLayout": "Generated layout",
     "segmentHint": "Drag the video to reframe segment {n}. The aspect ratio applies to the whole clip.",
-    "applyToAll": "Use this framing for all segments"
+    "applyToAll": "Use this framing for all segments",
+    "reset": "Reset crop"
   },
   "audioPanel": {
     "title": "Audio",
@@ -160,7 +166,6 @@
     "safeContent": "Keep important content here",
     "loadFailed": "Preview could not load.",
     "retry": "Retry preview",
-    "loop": "Loop selected edit",
     "loopTip": "Loop playback",
     "speed": "Preview playback speed",
     "previousFrame": "Previous frame",
@@ -174,7 +179,8 @@
       "ne": "top right",
       "sw": "bottom left",
       "se": "bottom right"
-    }
+    },
+    "options": "Preview options"
   },
   "timeline": {
     "region": "Clip timeline",
@@ -182,15 +188,15 @@
     "summaryOne": "{count} segment · {duration}",
     "summaryOther": "{count} segments · {duration}",
     "zoom": "Timeline zoom",
-    "mark": "Mark range",
-    "clearRange": "Clear range",
-    "rangeHint": "Move the playhead to select a range.",
-    "removeRange": "Remove range",
-    "keepRange": "Keep only range",
+    "mark": "Select part",
+    "clearRange": "Clear selection",
+    "rangeHint": "Move the playhead to the end of the part.",
+    "removeRange": "Remove part",
+    "keepRange": "Keep only this part",
     "tooShort": "Each remaining segment needs at least 0.04 seconds. Move the playhead or mark closer to a cut.",
     "tooMany": "This edit would exceed the limit of 100 segments.",
     "split": "Split at playhead",
-    "trim": "Trim range",
+    "trim": "Trim",
     "playhead": "Playhead",
     "in": "In",
     "inPoint": "In point seconds",
@@ -218,7 +224,9 @@
       "unmute": "Unmute"
     },
     "hookStart": "Title start, seconds",
-    "hookEnd": "Title end, seconds"
+    "hookEnd": "Title end, seconds",
+    "expand": "Expand timeline",
+    "collapse": "Collapse timeline"
   },
   "export": {
     "exported": "Video exported",
@@ -754,6 +762,45 @@
     "extend": "Extend this clip",
     "extraHint": "Add nearby footage already available in the editor.",
     "earlier": "Start {seconds}s earlier",
-    "later": "End {seconds}s later"
+    "later": "End {seconds}s later",
+    "previousSentence": "Previous sentence",
+    "nextSentence": "Next sentence"
+  },
+  "versions": {
+    "title": "Version history",
+    "hint": "Restore a saved edit as a private draft. You can undo it. Choose Save video to update downloads and share links.",
+    "restore": "Use as draft",
+    "restored": "Version restored to your draft.",
+    "failed": "Couldn’t load this version. Try reopening Studio.",
+    "retry": "Try again",
+    "current": "Saved video",
+    "revision": "Edit {number}",
+    "original": "Original edit",
+    "draft": "Draft",
+    "saved": "Saved video",
+    "player": "Saved MP4",
+    "actual": "This is the MP4 people will see.",
+    "back": "Back to draft",
+    "words": "{count, plural, one {# word per caption} other {# words per caption}}",
+    "noCaptions": "Captions off"
+  },
+  "library": {
+    "title": "Find and replace",
+    "find": "Find",
+    "replacement": "Replace with",
+    "replaceAll": "Replace all",
+    "hint": "Match whole words or phrases, ignoring case.",
+    "matches": "{count, plural, =0 {No changes} one {One match} other {# matches}}",
+    "changed": "{count, plural, one {Changed one match} other {Changed # matches}}",
+    "remember": "Remember",
+    "rememberHint": "Remembered spellings apply to captions on future videos. Use Replace all to change this draft.",
+    "remembered": "Spelling saved for future videos.",
+    "corrections": "Saved spellings ({count})",
+    "apply": "Apply all ({count})",
+    "tooLong": "Too many words. Try a shorter replacement.",
+    "styles": "My styles ({count})",
+    "styleHint": "Save the overall look and placement. Each group you moved keeps its own position.",
+    "name": "Style name",
+    "device": "Use style from this device"
   }
 }

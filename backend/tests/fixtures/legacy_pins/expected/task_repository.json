@@ -35,6 +35,7 @@
   },
   "get_task_by_id|full": {
     "keys": [
+      "active_moment",
       "cache_hit",
       "caption_template",
       "completed_at",
@@ -52,6 +53,8 @@
       "processing_mode",
       "progress",
       "progress_message",
+      "rebuild_protected",
+      "share_all",
       "share_enabled",
       "source_duration_seconds",
       "source_id",
@@ -72,6 +75,7 @@
       "task_id": "task-1"
     },
     "task": {
+      "active_moment": null,
       "cache_hit": false,
       "caption_template": "default",
       "completed_at": null,
@@ -91,6 +95,8 @@
       "processing_mode": "fast",
       "progress": 100,
       "progress_message": "Done",
+      "rebuild_protected": false,
+      "share_all": false,
       "share_enabled": false,
       "source_duration_seconds": 600,
       "source_id": "source-1",
@@ -110,6 +116,7 @@
   },
   "get_task_by_id|pre_migration": {
     "keys": [
+      "active_moment",
       "cache_hit",
       "caption_template",
       "completed_at",
@@ -127,6 +134,8 @@
       "processing_mode",
       "progress",
       "progress_message",
+      "rebuild_protected",
+      "share_all",
       "share_enabled",
       "source_duration_seconds",
       "source_id",
@@ -147,6 +156,7 @@
       "task_id": "task-1"
     },
     "task": {
+      "active_moment": null,
       "cache_hit": false,
       "caption_template": "default",
       "completed_at": null,
@@ -166,6 +176,8 @@
       "processing_mode": "fast",
       "progress": 100,
       "progress_message": "Done",
+      "rebuild_protected": false,
+      "share_all": false,
       "share_enabled": null,
       "source_duration_seconds": 600,
       "source_id": "source-1",

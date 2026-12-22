@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_DOC_FX, fxWarp, type EditDocument, type EditorState } from "@/lib/editor/document";
 import { draft } from "@/lib/editor/document.test-fixture";
@@ -187,6 +187,11 @@ describe("Preview animation loop & paused redraws", () => {
           asset={baseAsset}
           endpoint="/api/tasks/t/clips/c/editor"
           videoRef={videoRef}
+          savedUrl="/saved.mp4"
+          savedPlayer={{ current: null }}
+          videoSaved={false}
+          videoChanged
+          jump={vi.fn()}
           segmentIndex={0}
           time={0.995}
           seekRequest={{ time: 0.995, nonce: 0 }}
@@ -277,6 +282,11 @@ describe("Preview animation loop & paused redraws", () => {
       asset: baseAsset,
       endpoint: "/api/tasks/t/clips/c/editor",
       videoRef,
+      savedUrl: "/saved.mp4",
+      savedPlayer: { current: null },
+      videoSaved: false,
+      videoChanged: true,
+      jump: vi.fn(),
       segmentIndex: 0,
       time: 0.5,
       seekRequest: { time: 0.5, nonce: 0 },
@@ -314,6 +324,18 @@ describe("Preview animation loop & paused redraws", () => {
     act(() => flushOneWave());
     expect(drawFrame.mock.calls.length).toBeGreaterThan(afterMount);
     expect(drawFrame.mock.calls.at(-1)?.[1].hookTitle).toBe("Updated hook title");
+
+    // The saved video is only offered while it differs from the draft.
+    expect(screen.getByRole("button", { name: "Saved video" })).toBeInTheDocument();
+    view.rerender(
+      <TooltipProvider>
+        <Preview {...props} videoChanged={false} doc={updatedFxDoc} />
+      </TooltipProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "Saved video" })).not.toBeInTheDocument();
+    // Safe area, speed and size wait behind one button.
+    expect(screen.getByRole("button", { name: "Preview options" })).toBeInTheDocument();
+    expect(screen.queryByText("Safe area")).not.toBeInTheDocument();
   });
 
   it("updates FX audio controller when transcript word timings change during playback with active music", async () => {
@@ -366,6 +388,11 @@ describe("Preview animation loop & paused redraws", () => {
       asset: baseAsset,
       endpoint: "/api/tasks/t/clips/c/editor",
       videoRef,
+      savedUrl: "/saved.mp4",
+      savedPlayer: { current: null },
+      videoSaved: false,
+      videoChanged: true,
+      jump: vi.fn(),
       segmentIndex: 0,
       time: 0.2,
       seekRequest: { time: 0.2, nonce: 0 },

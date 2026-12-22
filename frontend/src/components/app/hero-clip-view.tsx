@@ -1,10 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Download, Loader2, Scissors } from "lucide-react";
-import { EditStatus, draftAction, sourceTimestamp, type WallClip } from "@/components/app/clip-wall";
+import { EditStatus, sourceTimestamp, type WallClip } from "@/components/app/clip-wall";
+import { ClipActions } from "./clip-download";
 import { Button } from "@/components/ui/button";
 import { getClipUrl } from "@/lib/clip-actions";
 import { formatClipDuration } from "@/lib/generations";
@@ -77,14 +76,16 @@ function activeMoment(moments: HeroMoment[], time: number) {
 }
 
 /** A recap or trailer: one centred 9:16 player with its points or beats. */
-export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onDownload, actions }: {
+export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onDownload, onShare, sharing, actions }: {
   workflow: "recap" | "trailer";
   clip: WallClip;
   plan?: WorkflowPlan | null;
   taskId: string;
   editable: boolean;
   busy: boolean;
-  onDownload: () => void;
+  onDownload: (preset: string) => void;
+  onShare?: () => void;
+  sharing?: boolean;
   /** Extra actions (publishing). */
   actions?: React.ReactNode;
 }) {
@@ -146,16 +147,9 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
         {editable && <EditStatus clip={clip} />}
         <h2 className="mt-1.5 font-display text-2xl font-bold leading-tight tracking-tight">{title}</h2>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={onDownload} disabled={busy}>
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
-          </Button>
-          {editable && (
-            <Button size="sm" variant="outline" asChild>
-              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t(draftAction(clip) ?? "openInEditor")}</Link>
-            </Button>
-          )}
-          {actions}
+        <div className="mt-4">
+          <ClipActions clip={clip} taskId={taskId} editable={editable} busy={busy} onDownload={onDownload}
+            onShare={onShare} shareLabel={t("copyShare")} sharing={sharing}>{actions}</ClipActions>
         </div>
 
         {moments.length > 0 && (

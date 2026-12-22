@@ -44,6 +44,7 @@ describe("/api/preferences", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
+      studioSettings: { revision: 0, presets: [], defaultPreset: null },
       fontFamily: "Inter",
       fontSize: 28,
       fontColor: "#123456",

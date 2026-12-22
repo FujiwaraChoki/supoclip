@@ -43,6 +43,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { downloadBlob, getClipUrl } from "@/lib/clip-actions";
+import type { EditorJourney } from "@/lib/editor/journey";
 import { trackClipExport } from "@/lib/clip-export-tracking";
 import { useSession } from "@/lib/auth-client";
 import {
@@ -59,10 +60,11 @@ import { cn } from "@/lib/utils";
 import type { TextDraft } from "@/lib/editor/render";
 import { editorRequest, useEditor } from "./use-editor";
 import { Preview } from "./preview";
+import { VersionHistory } from "./version-history";
 import { Timeline } from "./timeline";
 import { Inspector, type InspectorTab } from "./inspector";
 import { ExportPanel, readyEditor, type ClipSummary } from "./export-panel";
-import { partTitle } from "@/components/app/clip-wall";
+import { partTitle, ViralityScore } from "@/components/app/clip-wall";
 import { AIPrompt } from "./ai-prompt";
 import {
   BrowserBackupsDialog,
@@ -79,7 +81,7 @@ import { FX_LANE_HEIGHT, removeFxCue } from "./fx-track";
 import { MUSIC_LANE_HEIGHT } from "./music-track";
 import { editorMessage, editorStatus, Keys, Panel, ToolButton } from "./studio-ui";
 
-const INSPECTOR_TABS: readonly InspectorTab[] = ["captions", "cut", "framing", "broll", "audio", "effects", "edits"];
+const INSPECTOR_TABS: readonly InspectorTab[] = ["captions", "style", "framing", "broll", "audio", "effects", "edits"];
 const isInspectorTab = (id: string): id is InspectorTab => (INSPECTOR_TABS as readonly string[]).includes(id);
 
 export const SHORTCUTS: [string[], string][] = [
@@ -131,8 +133,26 @@ export function clipPickerLabel(t: ReturnType<typeof useTranslations<"editor">>,
   return clip.hook_title?.trim() || t("clipLabel", { order: clip.clip_order });
 }
 
+const TIMELINE_OPEN_KEY = "supoclip.studio.timelineOpen";
+function readTimelineOpen(): boolean {
+  try {
+    return window.localStorage.getItem(TIMELINE_OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function rememberTimelineOpen(open: boolean) {
+  try {
+    if (open) window.localStorage.setItem(TIMELINE_OPEN_KEY, "1");
+    else window.localStorage.removeItem(TIMELINE_OPEN_KEY);
+  } catch {
+    // Private windows can refuse storage; the timeline still opens and closes.
+  }
+}
+
 interface Props {
   taskId: string;
+  journey?: EditorJourney;
   title: string;
   clips: ClipSummary[];
   clip: ClipSummary;
@@ -141,6 +161,7 @@ interface Props {
 }
 export function EditorWorkspace({
   taskId,
+  journey,
   title,
   clips,
   clip,
@@ -155,12 +176,25 @@ export function EditorWorkspace({
   const router = useRouter();
   const userId = useSession().data?.user?.id;
   const endpoint = `/api/tasks/${taskId}/clips/${clip.id}/editor`;
-  const editor = useEditor(endpoint),
+  const editor = useEditor(endpoint, journey),
     doc = editor.document,
     asset = editor.asset;
   const [tab, setTab] = useState<InspectorTab>("captions"),
     [segmentIndex, setSegmentIndex] = useState(0),
     [sourceTime, setTime] = useState(0);
+  // The preview leads; the timeline opens when asked, or when a tool needs it.
+  const [timelineCollapsed, setTimelineCollapsed] = useState(() => !readTimelineOpen());
+  // Someone who works on the timeline keeps it open for the next clip.
+  const toggleTimeline = useCallback((collapsed: boolean) => {
+    setTimelineCollapsed(collapsed);
+    rememberTimelineOpen(!collapsed);
+  }, []);
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const timelineWasCollapsed = useRef(timelineCollapsed);
+  useEffect(() => {
+    if (timelineWasCollapsed.current && !timelineCollapsed) timelineRef.current?.scrollIntoView?.({ block: "nearest" });
+    timelineWasCollapsed.current = timelineCollapsed;
+  }, [timelineCollapsed]);
   // Paint timeline typing immediately without adding a history/save entry per key.
   const [timelineTextDraft, setTimelineTextDraft] = useState<TextDraft>();
   const [seekRequest, setSeekRequest] = useState({ time: 0, nonce: 0 });
@@ -169,6 +203,7 @@ export function EditorWorkspace({
   const [exportOpen, setExportOpen] = useState(false),
     [helpOpen, setHelpOpen] = useState(false),
     [restoreOpen, setRestoreOpen] = useState(false),
+    [versionsOpen, setVersionsOpen] = useState(false),
     [reloadOpen, setReloadOpen] = useState(false),
     [rebuildOpen, setRebuildOpen] = useState(false),
     [backupsOpen, setBackupsOpen] = useState(false);
@@ -191,6 +226,8 @@ export function EditorWorkspace({
   const fxCueId = selectedCue && doc?.fx?.cues.some((cue) => cue.id === selectedCue) ? selectedCue : null;
   const [clipsOpen, setClipsOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const savedPlayer = useRef<HTMLVideoElement | null>(null);
+  const savedUrl = getClipUrl(clip.video_url || `/tasks/${taskId}/clips/${clip.id}/file`, `${clip.filename}-edit-${editor.appliedRevision}`);
   const index = doc ? Math.min(segmentIndex, Math.max(0, doc.segments.length - 1)) : 0;
   // "Analyse face" finished: pick up the new face track and matte so the preview draws them (the draft is kept).
   const { refreshAsset } = editor;
@@ -252,6 +289,7 @@ export function EditorWorkspace({
     seek(target.source);
   }, [pausePreview, seek]);
   const toggleMark = useCallback(() => {
+    setTimelineCollapsed(false);
     if (markRef.current !== null) {
       setMark(null);
       return;
@@ -318,13 +356,17 @@ export function EditorWorkspace({
   const selectBroll = useCallback((id: string | null) => {
     setBrollId(id);
     if (id) {
+      setTimelineCollapsed(false);
       setSelectedCue(null);
       setTab("broll");
     }
   }, []);
   const selectFxCue = useCallback((id: string | null) => {
     setSelectedCue(id);
-    if (id) setBrollId(null);
+    if (id) {
+      setTimelineCollapsed(false);
+      setBrollId(null);
+    }
   }, []);
   const openFxCue = useCallback((id: string) => {
     setSelectedCue(id);
@@ -332,6 +374,8 @@ export function EditorWorkspace({
   }, []);
   const openInspectorTab = useCallback((id: string) => {
     if (isInspectorTab(id)) setTab(id);
+    // The tour's next step points at the lane inside the timeline.
+    if (id === "edits") setTimelineCollapsed(false);
   }, []);
   const [leaveTarget, setLeaveTarget] = useState<string | null>(null);
   const [returnAfterSave, setReturnAfterSave] = useState(false);
@@ -425,6 +469,7 @@ export function EditorWorkspace({
     reloadOpen,
     rebuildOpen,
     backupsOpen,
+    versionsOpen,
     leaveTarget,
     t,
   });
@@ -439,6 +484,7 @@ export function EditorWorkspace({
     reloadOpen,
     rebuildOpen,
     backupsOpen,
+    versionsOpen,
     leaveTarget,
     t,
   };
@@ -458,6 +504,7 @@ export function EditorWorkspace({
         s.reloadOpen ||
         s.rebuildOpen ||
         s.backupsOpen ||
+        s.versionsOpen ||
         Boolean(target.closest("[role=dialog]"));
       if (modalOpen || !currentDoc || !currentAsset) return;
       if (event.metaKey || event.ctrlKey) {
@@ -493,6 +540,19 @@ export function EditorWorkspace({
         return;
       const segment = currentDoc.segments[indexRef.current];
       if (!segment) return;
+      if (savedPlayer.current && !event.metaKey && !event.ctrlKey) {
+        const player = savedPlayer.current;
+        if (event.code === "Space") {
+          event.preventDefault();
+          if (player.paused) void player.play().catch(() => {});
+          else player.pause();
+        } else if (key === "arrowleft" || key === "arrowright") {
+          event.preventDefault();
+          player.pause();
+          player.currentTime += (key === "arrowleft" ? -1 : 1) * (event.shiftKey ? 1 : 1 / currentAsset.fps);
+        }
+        return;
+      }
       if (event.code === "Space") {
         event.preventDefault();
         // The transport shows Play or Pause. Ask the button, not the video: during a freeze the video is paused
@@ -518,11 +578,13 @@ export function EditorWorkspace({
       if (key === "escape") setMark(null);
       if (key === "i" || key === "o") {
         event.preventDefault();
+        setTimelineCollapsed(false);
         const at = videoRef.current?.currentTime ?? timeRef.current;
         updateEditor(d => trimSegment(d, segment.id, key === "i" ? "start" : "end", at, currentAsset.duration));
       }
       if (key === "s") {
         event.preventDefault();
+        setTimelineCollapsed(false);
         split();
       }
       if ((key === "delete" || key === "backspace") && s.brollId) {
@@ -562,7 +624,6 @@ export function EditorWorkspace({
   const shortcutKey = (key: string) =>
     key === "space" ? t("keys.space") : key === "shift" ? t("keys.shift") : key === "mod" ? t("keys.mod") : key;
   return (
-    // data-editor-studio hides the app's floating feedback button, which would cover the timeline.
     <div data-editor-studio="" className="flex h-dvh flex-col overflow-hidden bg-stone-100 dark:bg-stone-950">
       <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 py-2 sm:gap-x-2 sm:px-3 lg:h-14 lg:flex-nowrap lg:py-0">
         <Button variant="ghost" size="icon" className="rounded-full" aria-label={t("editPage.back")}
@@ -570,16 +631,16 @@ export function EditorWorkspace({
           <ArrowLeft />
         </Button>
         <div className="flex min-w-0 flex-1 items-center gap-2 max-lg:basis-[calc(100%-3rem)]">
-          <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
+          <h1 className="min-w-0 truncate text-sm font-semibold max-sm:sr-only">{title}</h1>
           {clips.length > 1 && (
             <>
-              <span aria-hidden className="text-muted-foreground">/</span>
+              <span aria-hidden className="text-muted-foreground max-sm:hidden">/</span>
               <Popover open={clipsOpen} onOpenChange={setClipsOpen}>
                 <PopoverTrigger asChild>
                   <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1.5 rounded-full bg-background px-3 shadow-[0_1px_2px_rgb(0_0_0/0.05)] ring-1 ring-black/[0.06] hover:bg-background/80 dark:ring-white/10" aria-label={t("workspace.switchClip")}>
-                    <Film className="size-3.5 text-muted-foreground" />
+                    <Film className="size-3.5 text-muted-foreground max-sm:hidden" />
                     <span>{t("clipLabel", { order: clips.findIndex(c => c.id === clip.id) + 1 })}</span>
-                    <span className="text-muted-foreground tabular-nums">
+                    <span className="text-muted-foreground tabular-nums max-[360px]:hidden">
                       {t("workspace.clipOf", { count: clips.length })}
                     </span>
                     <ChevronDown className="opacity-60" />
@@ -653,6 +714,7 @@ export function EditorWorkspace({
               </Popover>
             </>
           )}
+          <ViralityScore clip={clip} compact />
         </div>
         <span
           role="status"
@@ -690,13 +752,6 @@ export function EditorWorkspace({
           >
             <Redo2 />
           </ToolButton>
-          <ToolButton
-            label={t("workspace.shortcuts")}
-            shortcut="?"
-            onClick={() => setHelpOpen(true)}
-          >
-            <Keyboard />
-          </ToolButton>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" aria-label={t("workspace.more")}>
@@ -707,6 +762,13 @@ export function EditorWorkspace({
               <DropdownMenuItem disabled={!doc} onSelect={() => setExportOpen(true)}>
                 <Download />
                 {t("export.title")}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!doc || editor.savingVideo} onSelect={() => {
+                videoRef.current?.pause();
+                savedPlayer.current?.pause();
+                setVersionsOpen(true);
+              }}>
+                <History />{t("versions.title")}
               </DropdownMenuItem>
               <DropdownMenuItem disabled={!doc} onSelect={() => setRestoreOpen(true)}>
                 <RotateCcw />
@@ -735,6 +797,10 @@ export function EditorWorkspace({
                 <HardDrive />
                 {t("recovery.browserBackups")}
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setHelpOpen(true)}>
+                <Keyboard />
+                {t("workspace.shortcuts")}
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("workspace.draftNote")}</p>
             </DropdownMenuContent>
@@ -742,7 +808,7 @@ export function EditorWorkspace({
         </div>
         {videoSaved ? (
           <Button className="rounded-full px-3 max-sm:ml-auto sm:px-4" asChild>
-            <a href={`${getClipUrl(clip.video_url, `${clip.filename}-edit-${editor.appliedRevision}`)}&download=true`}
+            <a href={`${savedUrl}&download=true`}
               download={clip.filename} aria-label={t("video.download")}
               onClick={() => { if (userId) void trackClipExport({ userId, surface: "editor", format: "original" }); }}>
               <Download />{t("export.download")}
@@ -886,6 +952,11 @@ export function EditorWorkspace({
                   asset={asset}
                   endpoint={endpoint}
                   segmentIndex={index}
+                  savedUrl={savedUrl}
+                  savedPlayer={savedPlayer}
+                  jump={jump}
+                  videoSaved={videoSaved}
+                  videoChanged={editor.videoChanged}
                   select={setSegmentIndex}
                   time={time}
                   onTime={setTime}
@@ -954,11 +1025,13 @@ export function EditorWorkspace({
         {doc && asset?.status === "ready" && (
           // Grows by the FX and music lanes (plus their 4 px gaps) when the draft has them.
           <div
-            className="shrink-0 p-2 lg:h-[var(--studio-timeline-height)]"
+            ref={timelineRef}
+            // Collapsed, it is one row with the playhead: on phones it stays in reach under the preview.
+            className={timelineCollapsed ? "shrink-0 bg-stone-100 p-2 max-lg:sticky max-lg:bottom-0 max-lg:z-20 dark:bg-stone-950" : "shrink-0 p-2 lg:h-[var(--studio-timeline-height)]"}
             style={
               {
                 "--studio-timeline-height": `${
-                  252 +
+                  266 +
                   (doc.hookTitle?.trim() ? 32 : 0) +
                   (doc.fx ? FX_LANE_HEIGHT + 4 : 0) +
                   (doc.fx?.music ? MUSIC_LANE_HEIGHT + 4 : 0)
@@ -967,6 +1040,8 @@ export function EditorWorkspace({
             }
           >
             <Timeline
+              collapsed={timelineCollapsed}
+              onCollapse={toggleTimeline}
               pause={pausePreview}
               doc={doc}
               asset={asset}
@@ -1048,12 +1123,21 @@ export function EditorWorkspace({
           restoreOpen ||
           reloadOpen ||
           rebuildOpen ||
+          versionsOpen ||
           backupsOpen ||
           !!leaveTarget ||
           combining
         }
         onInspectorTab={openInspectorTab}
       />
+      {versionsOpen && asset && <VersionHistory endpoint={endpoint} asset={asset}
+        onClose={() => setVersionsOpen(false)}
+        restore={snapshot => {
+          editor.restore(snapshot);
+          setBrollId(null);
+          jump(0, snapshot);
+          toast.success(t("versions.restored"));
+        }} />}
       <Dialog open={restoreOpen} onOpenChange={setRestoreOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -1068,7 +1152,7 @@ export function EditorWorkspace({
             </Button>
             <Button
               onClick={() => {
-                if (asset) editor.update(() => structuredClone(asset.original));
+                if (asset) editor.restore(structuredClone(asset.original));
                 setSegmentIndex(0);
                 seek(0);
                 setRestoreOpen(false);

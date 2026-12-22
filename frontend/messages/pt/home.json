@@ -27,8 +27,8 @@
   "drop": "Solte para enviar seu vídeo",
   "readyToUpload": "{size} · pronto para enviar",
   "removeFile": "Remover arquivo",
-  "youtubeUrl": "URL do YouTube",
-  "urlPlaceholder": "Cole um link do YouTube ou solte um arquivo de vídeo",
+  "youtubeUrl": "Link do YouTube, Twitch ou Kick",
+  "urlPlaceholder": "Cole o link de um vídeo",
   "uploadFile": "Enviar um arquivo de vídeo",
   "upload": "Enviar",
   "defaultTemplate": "Padrão",
@@ -77,9 +77,9 @@
   "brollHint": "Adiciona imagens de banco do Pexels quando quem fala cita algo que dá para mostrar",
   "cleanup": "Limpeza",
   "composerSettings": {
-    "chip": "Configurações",
+    "chip": "Opções de clipe",
     "tour": "Fazer o tour",
-    "limits": "Limites de envio e detalhes",
+    "limits": "Limites de envio",
     "reset": "Redefinir todas as configurações",
     "on": "Ativado",
     "off": "Desativado"
@@ -100,7 +100,6 @@
   "completionEmails": "Os e-mails de conclusão seguem sua preferência em <settings>Configurações</settings>.",
   "recent": "Recentes",
   "viewLibrary": "Ver biblioteca",
-  "recentEmpty": "Seus clipes aparecem aqui. Cole um link acima para fazer o primeiro lote.",
   "previewHook": "O título do seu gancho fica aqui",
   "previewCaptions": "É assim que suas legendas aparecem",
   "captionSize": {
@@ -597,5 +596,39 @@
     "pendingBody": "A Stripe ainda não confirmou. Recarregue esta página em um minuto.",
     "dismiss": "Fechar",
     "readyLive": "O link da sua transmissão voltou para a caixa. Escolha quanto cortar e toque em Gerar."
-  }
+  },
+  "presets": {
+    "tab": "Predefinições",
+    "title": "Minhas predefinições",
+    "hint": "Salve a duração, o enquadramento, as legendas e a limpeza para usar de novo. O vídeo, o tema, as instruções e o número de partes valem só para este projeto.",
+    "name": "Nome da predefinição",
+    "save": "Salvar",
+    "saved": "{name} foi salva",
+    "defaultHint": "Escolha uma predefinição para usá-la agora. Marque a estrela para aplicá-la a todos os novos vídeos.",
+    "use": "Usar {name}",
+    "pin": "Definir {name} como padrão",
+    "unpin": "Deixar de usar {name} como padrão",
+    "pinned": "Os próximos vídeos usarão {name}.",
+    "unpinned": "Os próximos vídeos usarão suas últimas configurações.",
+    "delete": "Excluir",
+    "cancel": "Cancelar",
+    "more": "Mais ferramentas",
+    "less": "Menos ferramentas"
+  },
+  "studio": {
+    "update": "Atualizar",
+    "retry": "Recarregar biblioteca",
+    "full": "Remova uma entrada para abrir espaço para outra.",
+    "remove": "Remover {name}",
+    "conflict": "Sua biblioteca foi alterada em outro lugar. Confira as entradas atuais e tente de novo.",
+    "saveFailed": "Não foi possível salvar suas alterações. Tente de novo.",
+    "preview": "Prévia da legenda",
+    "position": "Posição da legenda",
+    "top": "Topo",
+    "middle": "Meio",
+    "bottom": "Base",
+    "auto": "Auto",
+    "fontError": "Não foi possível carregar a fonte das legendas. O vídeo salvo pode ficar diferente."
+  },
+  "sourceHint": "Link do YouTube, Twitch ou Kick, ou seu próprio vídeo de até {size}"
 }

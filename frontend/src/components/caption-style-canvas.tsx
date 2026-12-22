@@ -1,17 +1,16 @@
 "use client";
 
-// The animated caption tile: drawn live by fx-core (the renderer the server uses) over the procedural demo backdrop.
+// The animated caption tile: drawn live by fx-core (the renderer the server uses) on a plain background.
 // One shared clock drives every visible tile; with reduced motion each tile is one still frame. This module carries
 // the whole renderer, so it is only loaded (by caption-style-tiles.tsx) when an animated tile is on the page.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { getDemoLayers } from "@/components/caption-style-tiles";
 import { createBrowserHost, loadFxFont, type BrowserHost } from "@/lib/fx/browser-host";
 import { loadFxAtlas } from "@/lib/fx/assets-client";
 import { clockAt } from "@/lib/fx/core/frame";
 import { renderFrame } from "@/lib/fx/core/render";
 import { prepareScene, type PreparedScene } from "@/lib/fx/core/scene";
-import type { EmojiAtlas, FxCanvas, FxContext2D } from "@/lib/fx/core/host";
+import type { EmojiAtlas, FxContext2D } from "@/lib/fx/core/host";
 import type { FxCaptionTemplate } from "@/lib/fx/core/types";
 import { DEMO_DURATION, DEMO_FONTS, DEMO_HEIGHT, DEMO_STATIC_T, DEMO_WIDTH, demoScene, TILE_CAPTION_SCALE } from "@/lib/fx/demo-scene";
 import { cn } from "@/lib/utils";
@@ -39,14 +38,9 @@ function bumpStage() {
 
 function getStage(): Stage {
   if (stage) return stage;
-  const { backdrop, person } = getDemoLayers();
   let atlas: EmojiAtlas | null = null;
-  const drawLayer = (ctx: FxContext2D, layer: FxCanvas | null) => {
-    if (layer) ctx.drawImage(layer as unknown as CanvasImageSource, 0, 0, DEMO_WIDTH, DEMO_HEIGHT);
-  };
   const host = createBrowserHost({
-    drawBase: (ctx) => { drawLayer(ctx, backdrop); drawLayer(ctx, person); },
-    drawCutout: (ctx) => drawLayer(ctx, person),
+    drawBase: () => {}, // Transparent frames let the tile background show through.
     atlas: () => atlas,
   });
   stage = { host, version: stageVersion };
@@ -111,10 +105,10 @@ function prefersReducedMotion(): boolean {
 
 // ----------------------------------------------------------------------------------------------- one tile
 
-/** One animated template on a 9:16 canvas. It only draws while on screen; reduced motion shows t = 1.2 s. */
+/** One animated template on a compact canvas. It only draws while on screen; reduced motion shows t = 1.2 s. */
 export function CaptionStyleCanvas({ template, line, sticker, className }: {
   template: FxCaptionTemplate;
-  /** The localised demo sentence (space-separated words, one with a number). */
+  /** Localised example with a number for the legacy counter style. */
   line?: string;
   sticker?: string;
   className?: string;
@@ -189,7 +183,7 @@ export function CaptionStyleCanvas({ template, line, sticker, className }: {
       ref={canvasRef}
       aria-hidden
       data-motion={reduced ? "static" : "animated"}
-      className={cn("block aspect-[9/16] w-full bg-[#1B1F3A]", className)}
+      className={cn("block aspect-[4/3] w-full bg-zinc-900", className)}
     />
   );
 }

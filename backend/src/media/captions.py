@@ -582,7 +582,7 @@ PASSAGE_JUMP_SECONDS = 2.0
 
 
 def _passage_breaks(
-    transcript_data: Dict[str, Any], keep_ranges: List[Tuple[float, float]]
+    transcript_data: Dict[str, Any], keep_ranges: List[Tuple[float, float]], *, all_cuts: bool = False,
 ) -> List[int]:
     """Word indices (in get_words_for_keep_ranges order) that open a new passage."""
     ranges = normalize_source_ranges(keep_ranges)
@@ -591,7 +591,7 @@ def _passage_breaks(
     for index, (start, end) in enumerate(ranges):
         if index and count:
             previous_start, previous_end = ranges[index - 1]
-            if start < previous_start or start - previous_end > PASSAGE_JUMP_SECONDS:
+            if all_cuts or start < previous_start or start - previous_end > PASSAGE_JUMP_SECONDS:
                 breaks.append(count)
         count += len(get_absolute_words_in_range(transcript_data, start, end))
     return breaks
@@ -755,6 +755,7 @@ def build_assemblyai_ass_subtitles(
     caption_placements: Optional[List[Optional[Dict[str, Any]]]] = None,
     avoid_band: Optional[Tuple[float, float]] = None,
     caption_layout_report: Optional[Dict[str, Any]] = None,
+    corrections: Optional[List[Dict[str, str]]] = None,
     output_offsets: Optional[List[float]] = None,
     point_labels: Optional[List[Dict[str, Any]]] = None,
     time_map: Optional[TimeMap] = None,
@@ -831,6 +832,18 @@ def build_assemblyai_ass_subtitles(
                 passage_breaks = _passage_breaks(transcript_data, keep_ranges)
         else:
             relevant_words = get_words_in_range(transcript_data, clip_start, clip_end)
+        if corrections and relevant_words:
+            from .spelling import correct_caption_words
+            cuts = set(_passage_breaks(transcript_data, keep_ranges, all_cuts=True)) if transcript_data and keep_ranges else set()
+            corrected, indices = correct_caption_words(relevant_words, corrections, cuts)
+            if corrected != relevant_words:
+                starts = set(passage_breaks)
+                passage_breaks = [i for i, old in enumerate(indices) if old in starts and (not i or old != indices[i - 1])]
+                relevant_words = corrected
+                if caption_layout_report is not None:
+                    caption_layout_report["corrected_words"] = [
+                        {k: word[k] for k in ("text", "start", "end")} for word in corrected
+                    ]
         # A caption line holds each word until the next one starts. Across a pause (a laugh, a silent
         # stretch of gameplay, a line that was left out) that is seconds of the same words with the
         # next ones already readable, so a line ends at a pause and at the end of a sentence.

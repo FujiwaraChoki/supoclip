@@ -449,3 +449,40 @@ async def test_an_upload_hold_hands_its_slot_to_the_next_task(monkeypatch):
         assert await account.admit(t2) == "run"
     finally:
         await account.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_batch_restyles_share_video_slots_and_defer_without_blocking(monkeypatch):
+    import asyncio
+    from arq import Retry
+
+    client = _redis()
+    owner = "restyle-batch"
+    key = video_admission.ACTIVE_KEY.format(user_id=owner)
+    started, finish = asyncio.Event(), asyncio.Event()
+    async def render(*args, **kwargs):
+        started.set()
+        await finish.wait()
+
+    monkeypatch.setattr("src.services.editor_service.export_editor", render)
+    monkeypatch.setattr(video_admission, "get_config", _Settings)
+    live = {f"restyle-{i}" for i in range(10)}
+    monkeypatch.setattr(video_admission, "active_task_ids", AsyncMock(return_value=live))
+    def job(i):
+        return video_admission.restyle_editor({"redis": client}, "project", str(i), "clip.mp4", str(i), user_id=owner)
+    first = asyncio.create_task(job(0))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        others = await asyncio.gather(*(job(i) for i in range(1, 10)), return_exceptions=True)
+        assert all(isinstance(result, Retry) for result in others), others
+        assert await client.smembers(key) == {"restyle-0"}
+        assert not await acquire_video_slot(client, owner, "another-video", 1)
+        finish.set()
+        await first
+        assert not await client.smembers(key)
+        await job(1)
+    finally:
+        finish.set()
+        await first
+        await client.delete(key)
+        await client.aclose()

@@ -111,6 +111,7 @@ export function TransformableText({ doc, layer, captionId, rowShift = 0, label, 
         ...(editorLayout.fontFamily ? { fontFamily: `"${editorLayout.fontFamily}", sans-serif`, textTransform: "none" as const } : {}),
         fontSize: editorLayout.fontSize * scale, lineHeight: `${editorLayout.lineHeight * scale}px`,
         fontWeight: 400, fontStyle: "normal", fontKerning: "normal", letterSpacing: "normal",
+        fontOpticalSizing: "none", textRendering: "geometricPrecision",
         width: editorLayout.wrapWidth * scale, left: "50%", transform: "translateX(-50%)",
         paddingTop: Math.max(0, (bounds.height - Math.max(1, editorLayout.lines.length) * editorLayout.lineHeight) / 2) * scale,
       } : undefined}

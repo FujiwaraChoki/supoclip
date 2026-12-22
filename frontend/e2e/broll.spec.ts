@@ -25,7 +25,8 @@ for (const width of [390, 1280]) {
       await route.fulfill({ json: { task_id: "one" } });
     });
     await page.goto("/");
-    await page.getByRole("button", { name: /^Settings:/ }).click();
+    await page.getByRole("button", { name: /^Clip options:/ }).click();
+    await page.getByRole("button", { name: /More tools/ }).click();
     await page.getByRole("tab", { name: /B-roll/ }).click();
     const toggle = page.getByRole("switch", { name: "B-roll" });
     await expect(toggle).not.toBeChecked();
@@ -34,7 +35,7 @@ for (const width of [390, 1280]) {
     await page.keyboard.press("Escape");
     await page.screenshot({ path: `test-results/broll-toggle-${width}.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    await page.getByPlaceholder("Paste a video link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     await page.getByRole("button", { name: "Generate clips", exact: true }).click();
     await expect(page).toHaveURL(/\/tasks\/one$/, { timeout: 15_000 });
     expect(submitted?.include_broll).toBe(true);
@@ -49,11 +50,12 @@ test("B-roll is not offered when the server has no stock footage provider", asyn
     await route.fulfill({ json: { task_id: "one" } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: /^Settings:/ }).click();
+  await page.getByRole("button", { name: /^Clip options:/ }).click();
   await expect(page.getByRole("tab", { name: /Captions/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /More tools/ })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: /B-roll/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  await page.getByPlaceholder("Paste a video link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await page.getByRole("button", { name: "Generate clips", exact: true }).click();
   await expect(page).toHaveURL(/\/tasks\/one$/, { timeout: 15_000 });
   expect(submitted?.include_broll).toBe(false);

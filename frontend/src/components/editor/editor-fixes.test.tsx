@@ -337,7 +337,6 @@ describe("ClipPublishButton unapplied-edits warning and ClipFocus key guard", ()
           onNavigate={onNavigate}
           onClose={vi.fn()}
           onDownload={vi.fn()}
-          hookTypeLabel={() => ""}
         />
         <div data-slot="sheet-content">Publish Sheet</div>
       </>,

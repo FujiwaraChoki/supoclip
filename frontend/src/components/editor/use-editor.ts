@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiRequestError, parseApiError } from "@/lib/api-error";
 import { remapCaptionTransforms, type EditDocument, type EditorState, type VideoSave } from "@/lib/editor/document";
+import type { EditorJourney } from "@/lib/editor/journey";
 import { draftCacheKey, readDraft, removeDraft, writeDraft } from "@/lib/editor/draft-cache";
 
 export async function editorRequest<T>(
@@ -136,7 +137,7 @@ function upgradeCachedHistory(history: History, server: EditDocument): History {
     future: history.future.map(upgrade),
   };
 }
-export function useEditor(endpoint: string) {
+export function useEditor(endpoint: string, journey?: EditorJourney) {
   const [asset, setAsset] = useState<EditorState | null>(null);
   const [history, setHistory] = useState<History | null>(null);
   const [status, setStatus] = useState("Preparing preview…");
@@ -206,7 +207,8 @@ export function useEditor(endpoint: string) {
     }
   }, [cache]);
   const publish = useCallback(
-    (next: History, { deferCache = false }: { deferCache?: boolean } = {}) => {
+    (next: History, { deferCache = false, fromHistory = true }: { deferCache?: boolean; fromHistory?: boolean } = {}) => {
+      if (historyRef.current) journey?.change(historyRef.current.present, next.present, fromHistory);
       historyRef.current = next;
       setHistory(next);
       const nextKey = docKey(next.present);
@@ -216,7 +218,7 @@ export function useEditor(endpoint: string) {
       setStatus(isSaved ? "All changes saved" : "Unsaved changes");
       if (isSaved) setError(null);
     },
-    [cache, docKey, scheduleCache],
+    [cache, docKey, scheduleCache, journey],
   );
   const update = useCallback(
     (change: (doc: EditDocument) => EditDocument, group = "") => {
@@ -239,7 +241,7 @@ export function useEditor(endpoint: string) {
           present: next,
           future: [],
         },
-        { deferCache: coalesce },
+        { deferCache: coalesce, fromHistory: false },
       );
       lastEdit.current = { group, at: Date.now() };
     },
@@ -254,6 +256,14 @@ export function useEditor(endpoint: string) {
         future: [h.present, ...h.future],
       });
     lastEdit.current.group = "";
+  }, [publish]);
+  // A complete snapshot owns its caption placements. Remapping them from
+  // today's draft would silently move words in the restored version.
+  const restore = useCallback((document: EditDocument) => {
+    const h = historyRef.current;
+    if (!h || JSON.stringify(h.present) === JSON.stringify(document)) return;
+    lastEdit.current.group = "";
+    publish({ past: [...h.past, h.present].slice(-50), present: document, future: [] });
   }, [publish]);
   const redo = useCallback(() => {
     const h = historyRef.current;
@@ -473,6 +483,8 @@ export function useEditor(endpoint: string) {
         }
         historyRef.current = h;
         setHistory(h);
+        journey?.ready((state.draft.revision !== (state.appliedRevision ?? 0) && !state.matchesVideo) ||
+          JSON.stringify(h.present) !== saved.current);
         setStatus(
           !conflict && presentDocKey === saved.current
             ? "All changes saved"
@@ -490,7 +502,7 @@ export function useEditor(endpoint: string) {
       clearTimeout(timer);
       flushCache();
     };
-  }, [cacheKey, docKey, endpoint, flushCache, generation, syncVideo]);
+  }, [cacheKey, docKey, endpoint, flushCache, generation, journey, syncVideo]);
   useEffect(() => {
     if (!history || error || conflictRef.current || rebuildingRef.current) return;
     const timer = setTimeout(() => void save().catch(() => {}), 700);
@@ -629,6 +641,7 @@ export function useEditor(endpoint: string) {
   return {
     asset,
     document: history?.present ?? null,
+    restore,
     update,
     undo,
     redo,

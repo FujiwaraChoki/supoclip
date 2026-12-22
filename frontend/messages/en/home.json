@@ -28,7 +28,7 @@
   "readyToUpload": "{size} · ready to upload",
   "removeFile": "Remove file",
   "youtubeUrl": "YouTube, Twitch, or Kick URL",
-  "urlPlaceholder": "Paste a YouTube, Twitch, or Kick VOD/clip link",
+  "urlPlaceholder": "Paste a video link",
   "uploadFile": "Upload a video file",
   "upload": "Upload",
   "defaultTemplate": "Default",
@@ -77,9 +77,9 @@
   "brollHint": "Adds stock footage from Pexels where the speaker names something you can show",
   "cleanup": "Cleanup",
   "composerSettings": {
-    "chip": "Settings",
+    "chip": "Clip options",
     "tour": "Take the tour",
-    "limits": "Upload limits and details",
+    "limits": "Upload limits",
     "reset": "Reset all settings",
     "on": "On",
     "off": "Off"
@@ -100,7 +100,6 @@
   "completionEmails": "Completion emails follow your preference in <settings>Settings</settings>.",
   "recent": "Recent",
   "viewLibrary": "View library",
-  "recentEmpty": "Your clips will show up here. Paste a link above to make your first batch.",
   "previewHook": "Your hook title lands here",
   "previewCaptions": "This is how your captions look",
   "captionSize": {
@@ -597,5 +596,39 @@
     "pendingBody": "Stripe hasn't confirmed it yet. Refresh this page in a minute.",
     "dismiss": "Dismiss",
     "readyLive": "Your stream link is back in the box. Choose how much of it to clip and press Generate."
-  }
+  },
+  "presets": {
+    "tab": "Presets",
+    "title": "Creator presets",
+    "hint": "Save length, framing, captions and cleanup for reuse. Your video, topic, instructions and part count stay specific to this project.",
+    "name": "Preset name",
+    "save": "Save preset",
+    "saved": "Saved {name}",
+    "defaultHint": "Choose a preset to use it now. Star one to start every new video with it.",
+    "use": "Use {name}",
+    "pin": "Make {name} the default",
+    "unpin": "Stop using {name} by default",
+    "pinned": "New videos will use {name}.",
+    "unpinned": "New videos will use your last settings.",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "more": "More tools",
+    "less": "Fewer tools"
+  },
+  "studio": {
+    "update": "Update",
+    "retry": "Reload library",
+    "full": "Remove an entry to make room for another.",
+    "remove": "Remove {name}",
+    "conflict": "Your library changed elsewhere. Check the latest entries and try again.",
+    "saveFailed": "Couldn’t save your changes. Try again.",
+    "preview": "Caption preview",
+    "position": "Caption position",
+    "top": "Top",
+    "middle": "Middle",
+    "bottom": "Bottom",
+    "auto": "Auto",
+    "fontError": "The caption font couldn’t load. The saved video may look different."
+  },
+  "sourceHint": "YouTube, Twitch or Kick link, or your own video up to {size}"
 }

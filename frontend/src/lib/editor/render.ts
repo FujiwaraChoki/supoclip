@@ -45,13 +45,14 @@ export function isEditorFontLoaded(name: string): boolean {
 }
 const fontScales = new Map<string, number>();
 
-/** libass uses the Windows ascent and descent for OpenType fonts. Browser
- * line metrics can use a different pair, enough to change the line breaks. */
-export function assFontScale(data: ArrayBuffer): number | undefined {
+/** Match libass's Windows ascent/descent and the font's default optical
+ * size. Automatic optical sizing can change wrapping as a caption scales. */
+export function assFontMetrics(data: ArrayBuffer) {
   const view = new DataView(data);
-  if (data.byteLength < 12) return;
+  const metrics: { scale?: number; opticalSize?: number } = {};
+  if (data.byteLength < 12) return metrics;
   const tables = view.getUint16(4);
-  if (12 + tables * 16 > data.byteLength) return;
+  if (12 + tables * 16 > data.byteLength) return metrics;
   let em = 0, height = 0;
   for (let i = 0; i < tables; i++) {
     const entry = 12 + i * 16;
@@ -65,8 +66,22 @@ export function assFontScale(data: ArrayBuffer): number | undefined {
     if (tag === 0x4f532f32 && length >= 78) { // OS/2.usWinAscent + usWinDescent
       height = view.getUint16(offset + 74) + view.getUint16(offset + 76);
     }
+    if (tag === 0x66766172 && length >= 16 && view.getUint16(offset) === 1) { // fvar
+      const axes = view.getUint16(offset + 4);
+      const count = view.getUint16(offset + 8);
+      const stride = view.getUint16(offset + 10);
+      if (axes < 16 || stride < 20 || axes + count * stride > length) continue;
+      for (let n = 0; n < count; n++) {
+        const axis = offset + axes + n * stride;
+        if (view.getUint32(axis) === 0x6f70737a) { // opsz, 16.16 default value
+          metrics.opticalSize = view.getInt32(axis + 8) / 65536;
+          break;
+        }
+      }
+    }
   }
-  if (em && height) return em / height;
+  if (em && height) metrics.scale = em / height;
+  return metrics;
 }
 
 export function loadEditorFont(name: string) {
@@ -77,8 +92,12 @@ export function loadEditorFont(name: string) {
         const response = await fetch(`/api/fonts/${encodeURIComponent(name)}`);
         if (!response.ok) throw new Error("Could not load the editor font");
         const data = await response.arrayBuffer();
-        const scale = assFontScale(data);
-        const font = new FontFace(`Editor-${name}`, data);
+        const { scale, opticalSize } = assFontMetrics(data);
+        // Export draws to a detached canvas, which cannot inherit CSS
+        // font-optical-sizing. Set the axis on the face shared by both paths.
+        const options: FontFaceDescriptors & { variationSettings?: string } = {};
+        if (opticalSize !== undefined) options.variationSettings = `"opsz" ${opticalSize}`;
+        const font = new FontFace(`Editor-${name}`, data, options);
         await font.load();
         if (scale) fontScales.set(name, scale);
         document.fonts.add(font);

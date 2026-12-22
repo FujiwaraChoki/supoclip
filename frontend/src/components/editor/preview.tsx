@@ -6,24 +6,20 @@ import {
   Play,
   SkipBack,
   SkipForward,
-  Repeat,
-  Scan,
+  Settings2,
   VolumeX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Toggle } from "@/components/ui/toggle";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   brollAlpha,
   brollAt,
@@ -170,6 +166,12 @@ interface Props {
   showFraming?: () => void;
   update: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
   videoRef: React.RefObject<HTMLVideoElement | null>;
+  savedUrl: string;
+  savedPlayer: React.RefObject<HTMLVideoElement | null>;
+  videoSaved: boolean;
+  /** The draft differs from the saved MP4. */
+  videoChanged: boolean;
+  jump: (outputSeconds: number) => void;
   /** Shown under the transport, inside the viewer card (the AI edit field). */
   footer?: React.ReactNode;
   /** Dynamic-edit sound for the preview (lib/fx/audio-preview). */
@@ -192,6 +194,11 @@ export const Preview = memo(function Preview({
   showFraming,
   update,
   videoRef,
+  savedUrl,
+  savedPlayer,
+  videoSaved,
+  videoChanged,
+  jump,
   footer,
   fxAudio,
   pauseRef,
@@ -199,7 +206,8 @@ export const Preview = memo(function Preview({
   const t = useTranslations("editor");
   const stageRef = useRef<HTMLDivElement>(null);
   const pictureRef = useRef<HTMLDivElement>(null);
-  const [previewWidth, setPreviewWidth] = useState(270);
+  const [stageSize, setStageSize] = useState({ width: 270, height: 480 });
+  const [savedAspect, setSavedAspect] = useState<number>();
   const canvasRef = useRef<HTMLCanvasElement>(null),
     audioRef = useRef<{ context: AudioContext; gain: GainNode } | null>(null);
   // One hidden, muted player per stock video, kept in step with the clip.
@@ -286,22 +294,45 @@ export const Preview = memo(function Preview({
     moved: boolean;
   } | null>(null);
   const layoutRef = useRef<HTMLVideoElement>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [savedError, setSavedError] = useState(false);
+  const comparing = savedAt !== null;
+  // Only two different videos are worth comparing.
+  const canCompare = videoChanged || comparing;
+  // A timeline seek or an edit returns to the editable preview. Keep the
+  // full-quality MP4 out of the network path until the user chooses it.
+  useEffect(() => { setSavedAt(null); }, [doc, segmentIndex, tab, savedUrl]);
+  const compare = () => {
+    if (comparing) {
+      const player = savedPlayer.current;
+      player?.pause();
+      if (player && player.readyState >= 1) jump(toEdit(fxWarp(doc), player.currentTime));
+      setSavedAt(null);
+      return;
+    }
+    pausePlayback();
+    setSavedError(false);
+    setSavedAspect(undefined);
+    setSavedAt(warpDisplayTime ?? toOutput(fxWarp(doc), outputTime(doc, segmentIndex, videoRef.current?.currentTime ?? time)));
+  };
   const size = outputSize(doc, asset.width, asset.height);
   const resolution = usePreviewResolution(pictureRef, size);
+  // Use the same frame on both sides of the comparison, even when the
+  // saved file has a different resolution. A new crop may change its aspect.
+  const frameStyle = (aspectRatio = size.width / size.height) => ({
+    aspectRatio,
+    width: Math.min(stageSize.width, stageSize.height * aspectRatio),
+  });
+  const frameClass = "max-h-full max-w-full overflow-hidden rounded-xl bg-black shadow-[0_8px_30px_rgb(0_0_0/0.12)] ring-1 ring-black/5";
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setPreviewWidth(
-        Math.min(
-          entry.contentRect.width,
-          (entry.contentRect.height * size.width) / size.height,
-        ),
-      ),
+    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) =>
+      setStageSize({ width, height }),
     );
     observer.observe(stage);
     return () => observer.disconnect();
-  }, [size.width, size.height]);
+  }, []);
   const play = useCallback(async () => {
     const video = videoRef.current;
     if (!video) return;
@@ -462,6 +493,11 @@ export const Preview = memo(function Preview({
     [],
   );
   useEffect(() => {
+    if (comparing) {
+      layoutRef.current?.pause();
+      brollPlayers.current.forEach(player => player.pause());
+      return;
+    }
     let frame = 0;
     let cancelled = false;
     const currentDoc = docRef.current;
@@ -679,6 +715,7 @@ export const Preview = memo(function Preview({
     resolution.width,
     resolution.height,
     seekRequest,
+    comparing,
     segmentIndex,
     select,
     session,
@@ -701,39 +738,13 @@ export const Preview = memo(function Preview({
     >
       <div
         ref={stageRef}
-        className="relative flex h-[clamp(360px,calc(100dvh-560px),560px)] items-center justify-center px-6 pt-10 pb-3 max-md:h-[440px] lg:h-auto lg:min-h-0 lg:flex-1"
+        className="relative flex h-[clamp(360px,calc(100dvh-560px),560px)] items-center justify-center px-6 pt-3 pb-3 max-md:h-[min(440px,calc(100dvh-260px))] lg:h-auto lg:min-h-0 lg:flex-1"
       >
-        <div className="absolute inset-x-3 top-2.5 flex items-center justify-between gap-3">
-          <span className="pl-1 text-xs text-muted-foreground tabular-nums">
-            {t("preview.size", {
-              width: size.width,
-              height: size.height,
-              fps: Math.round(asset.fps),
-            })}
-          </span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Toggle
-                size="sm"
-                pressed={guides}
-                onPressedChange={setGuides}
-                aria-label={t("preview.safeArea")}
-                className="h-7 rounded-full px-2.5 text-xs text-muted-foreground data-[state=on]:text-foreground"
-              >
-                <Scan />
-                <span className="hidden sm:inline">{t("preview.safeArea")}</span>
-              </Toggle>
-            </TooltipTrigger>
-            <TooltipContent>{t("preview.safeAreaTip")}</TooltipContent>
-          </Tooltip>
-        </div>
         <div
           ref={pictureRef}
-          className="relative max-h-full max-w-full overflow-hidden rounded-xl bg-black shadow-[0_8px_30px_rgb(0_0_0/0.12)] ring-1 ring-black/5"
-          style={{
-            aspectRatio: `${size.width}/${size.height}`,
-            width: `${previewWidth}px`,
-          }}
+          inert={comparing}
+          className={cn(frameClass, "relative", comparing && "invisible")}
+          style={frameStyle()}
         >
           <video
             ref={videoRef}
@@ -892,52 +903,73 @@ export const Preview = memo(function Preview({
             </div>
           )}
         </div>
-        {hint && (
-          <p
-            className={cn(
-              "pointer-events-none absolute inset-x-0 top-3.5 px-40 text-center text-[11px] max-md:hidden",
-              fontError ? "text-amber-600" : "text-muted-foreground",
-            )}
-          >
+        {comparing && (
+          <div className="absolute inset-x-6 top-3 bottom-3 flex items-center justify-center">
+            {savedError ? <div role="alert" className="space-y-2 text-center text-sm">
+              <p>{t("preview.loadFailed")}</p>
+              <Button size="sm" variant="outline" onClick={() => setSavedError(false)}>{t("preview.retry")}</Button>
+            </div> : <video ref={savedPlayer} className={cn(frameClass, "object-contain")} style={frameStyle(savedAspect)}
+              aria-label={t("versions.player")} src={savedUrl} controls playsInline
+              onError={() => setSavedError(true)} onLoadedMetadata={event => {
+                const player = event.currentTarget;
+                if (player.videoHeight) setSavedAspect(player.videoWidth / player.videoHeight);
+                if (savedAt > 0 && savedAt < player.duration - .04) player.currentTime = savedAt;
+                if (videoSaved) void player.play().catch(() => {});
+              }} />}
+          </div>
+        )}
+      </div>
+      {/* One row under the picture, always there, so an edit never resizes the preview. */}
+      <div className="flex min-h-9 shrink-0 items-center justify-center gap-3 px-3 pb-1 text-xs">
+        {canCompare && (
+          <div className="inline-flex shrink-0 items-center rounded-lg border bg-muted/40 p-0.5">
+            <Button variant="ghost" size="sm" aria-pressed={!comparing} onClick={() => { if (comparing) compare(); }}
+              className="h-6 rounded-md px-2 text-xs aria-pressed:bg-background aria-pressed:shadow-sm">{t("versions.draft")}</Button>
+            <Button variant="ghost" size="sm" aria-pressed={comparing} onClick={() => { if (!comparing) compare(); }}
+              className="h-6 rounded-md px-2 text-xs aria-pressed:bg-background aria-pressed:shadow-sm">
+              <Play className="size-3" />{t("versions.saved")}
+            </Button>
+          </div>
+        )}
+        {hint && !comparing && (
+          <p className={cn("min-w-0 text-center", fontError ? "text-amber-600" : cn("text-muted-foreground", canCompare && "max-sm:hidden"))}>
             {hint}
           </p>
         )}
       </div>
-      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 pb-2 max-[380px]:gap-1 max-[380px]:px-1 sm:px-4">
-        <div className="flex items-center gap-1 max-[380px]:gap-0">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Toggle
-                size="sm"
-                aria-label={t("preview.loop")}
-                pressed={loop}
-                onPressedChange={setLoop}
-              >
-                <Repeat />
-              </Toggle>
-            </TooltipTrigger>
-            <TooltipContent>{t("preview.loopTip")}</TooltipContent>
-          </Tooltip>
-          <Select
-            value={String(rate)}
-            onValueChange={(value) => setRate(Number(value))}
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label={t("preview.speed")}
-              className="h-8 w-[4.5rem] gap-1 rounded-full border-transparent px-1.5 tabular-nums shadow-none hover:bg-accent max-[380px]:w-16 max-[380px]:px-1"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((n) => (
-                <SelectItem key={n} value={String(n)}>
-                  {n}×
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      {comparing ? (
+        <div className="flex min-h-[52px] items-center justify-center gap-2 px-3 pb-2 text-xs text-muted-foreground">
+          {t("versions.actual")}
+          <Button size="sm" variant="outline" onClick={compare}>{t("versions.back")}</Button>
         </div>
+      ) : <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 pb-2 max-[380px]:gap-1 max-[380px]:px-1 sm:px-4">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="sm" aria-label={t("preview.options")} title={t("preview.options")}
+              className="h-9 justify-self-start rounded-full px-2.5 text-xs text-muted-foreground tabular-nums">
+              <Settings2 />{rate !== 1 && `${rate}×`}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-60">
+            <DropdownMenuCheckboxItem checked={loop} onCheckedChange={setLoop} onSelect={(e) => e.preventDefault()}>
+              {t("preview.loopTip")}
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem checked={guides} onCheckedChange={setGuides} onSelect={(e) => e.preventDefault()}>
+              <span>{t("preview.safeArea")}<span className="block text-xs text-muted-foreground">{t("preview.safeAreaTip")}</span></span>
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("preview.speed")}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={String(rate)} onValueChange={(value) => setRate(Number(value))} className="grid grid-cols-3">
+              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((n) => (
+                <DropdownMenuRadioItem key={n} value={String(n)} className="tabular-nums" onSelect={(e) => e.preventDefault()}>{n}×</DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            <p className="px-2 py-1.5 text-xs text-muted-foreground tabular-nums">
+              {t("preview.size", { width: size.width, height: size.height, fps: Math.round(asset.fps) })}
+            </p>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <div className="flex items-center gap-1 max-[380px]:gap-0">
           <ToolButton
             label={t("preview.previousFrame")}
@@ -987,7 +1019,7 @@ export const Preview = memo(function Preview({
             </span>
           </span>
         </div>
-      </div>
+      </div>}
       {footer}
     </Panel>
   );

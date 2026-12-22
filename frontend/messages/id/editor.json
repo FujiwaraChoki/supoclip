@@ -51,14 +51,14 @@
     "audio": "Audio",
     "effects": "Efek",
     "edits": "Edit",
-    "cut": "Potong"
+    "style": "Gaya"
   },
   "inspector": {
     "tools": "Alat editor"
   },
   "captions": {
     "styleTitle": "Gaya caption",
-    "styleDescription": "Pilih tampilan, lalu sesuaikan di bawah.",
+    "styleDescription": "Pilih gaya. Seret caption di pratinjau untuk memindahkan grup itu saja.",
     "show": "Tampilkan caption",
     "sampleLead": "Ini",
     "sampleAccent": "cerita",
@@ -80,17 +80,13 @@
     "uppercase": "Huruf kapital",
     "wordsPerCaption": "Kata per caption",
     "saved": "Gaya caption tersimpan",
-    "saveFailed": "Gaya tidak bisa disimpan di perangkat ini",
     "saveStyle": "Simpan gaya",
-    "saveFirst": "Simpan gaya dulu",
-    "loadFailed": "Gaya tersimpan tidak bisa dimuat",
-    "loadStyle": "Muat gaya",
-    "hookTitle": "Judul hook",
-    "hookDescription": "Tarik tepi judul di linimasa untuk mengatur kapan judul muncul. Kosongkan untuk menghapusnya.",
-    "hookPlaceholder": "Tanpa judul hook",
+    "hookTitle": "Judul pembuka",
+    "hookDescription": "Muncul di awal clip. Kosongkan jika tidak ingin judul.",
+    "hookPlaceholder": "Tanpa judul pembuka",
     "transcript": "Transkrip",
     "wordCount": "{count} kata",
-    "transcriptDescription": "Perbaiki teks di sini. Buka Potong untuk menghapus ucapan dan video.",
+    "transcriptDescription": "Ubah kata tanpa mengubah audio atau video.",
     "editScript": "Edit naskah",
     "closeScript": "Selesai",
     "scriptAria": "Teks subtitle",
@@ -103,7 +99,16 @@
     "wordStart": "Awal kata {n}",
     "wordEnd": "Akhir kata {n}",
     "newWord": "Baru",
-    "addWord": "Tambah kata di playhead"
+    "addWord": "Tambah kata di playhead",
+    "correct": "Perbaiki caption",
+    "cutVideo": "Potong video",
+    "scope": "Ukuran dan posisi",
+    "one": "Grup ini",
+    "all": "Semua grup",
+    "resetOne": "Atur ulang grup ini",
+    "dragHint": "Grup yang dipindahkan tetap di posisinya. Jeda saat caption muncul untuk mengaturnya secara terpisah.",
+    "more": "Alat caption lainnya",
+    "closeFind": "Tutup cari dan ganti"
   },
   "framing": {
     "title": "Framing",
@@ -122,12 +127,13 @@
     "zoom": "Zoom",
     "horizontal": "Posisi horizontal",
     "vertical": "Posisi vertikal",
-    "center": "Pusatkan subjek",
+    "center": "Tengahkan gambar",
     "landscapeHint": "Klip ini berisi detail yang melebar. Versi lanskap menjaga detail tetap terbaca tanpa memotong konten.",
     "useLandscape": "Gunakan versi lanskap",
     "autoLayout": "Tata letak hasil pembuatan",
     "segmentHint": "Seret video untuk membingkai ulang segmen {n}. Rasio aspek berlaku pada seluruh klip.",
-    "applyToAll": "Terapkan bingkai ini ke semua segmen"
+    "applyToAll": "Terapkan bingkai ini ke semua segmen",
+    "reset": "Atur ulang framing"
   },
   "audioPanel": {
     "title": "Audio",
@@ -160,7 +166,6 @@
     "safeContent": "Simpan konten penting di sini",
     "loadFailed": "Pratinjau tidak bisa dimuat.",
     "retry": "Coba pratinjau lagi",
-    "loop": "Ulangi edit yang dipilih",
     "loopTip": "Putar berulang",
     "speed": "Kecepatan pemutaran pratinjau",
     "previousFrame": "Frame sebelumnya",
@@ -174,7 +179,8 @@
       "ne": "kanan atas",
       "sw": "kiri bawah",
       "se": "kanan bawah"
-    }
+    },
+    "options": "Opsi pratinjau"
   },
   "timeline": {
     "region": "Timeline clip",
@@ -182,15 +188,15 @@
     "summaryOne": "{count} segmen · {duration}",
     "summaryOther": "{count} segmen · {duration}",
     "zoom": "Zoom timeline",
-    "mark": "Tandai rentang",
-    "clearRange": "Hapus tanda",
-    "rangeHint": "Geser penunjuk waktu untuk memilih rentang.",
-    "removeRange": "Buang rentang",
-    "keepRange": "Simpan hanya rentang ini",
+    "mark": "Pilih bagian",
+    "clearRange": "Hapus pilihan",
+    "rangeHint": "Geser penunjuk waktu ke akhir bagian.",
+    "removeRange": "Buang bagian",
+    "keepRange": "Simpan hanya bagian ini",
     "tooShort": "Setiap segmen yang tersisa harus berdurasi minimal 0,04 detik. Sesuaikan pilihan.",
     "tooMany": "Pengeditan ini akan melebihi batas 100 segmen.",
     "split": "Pisah di playhead",
-    "trim": "Rentang trim",
+    "trim": "Pangkas",
     "playhead": "Playhead",
     "in": "In",
     "inPoint": "Detik titik in",
@@ -218,7 +224,9 @@
       "unmute": "Bunyikan"
     },
     "hookStart": "Awal judul, detik",
-    "hookEnd": "Akhir judul, detik"
+    "hookEnd": "Akhir judul, detik",
+    "expand": "Buka linimasa",
+    "collapse": "Ciutkan linimasa"
   },
   "export": {
     "exported": "Video diekspor",
@@ -754,6 +762,45 @@
     "extend": "Perpanjang klip",
     "extraHint": "Tambahkan rekaman di sekitar klip yang sudah tersedia di editor.",
     "earlier": "Mulai {seconds} dtk lebih awal",
-    "later": "Akhiri {seconds} dtk lebih lambat"
+    "later": "Akhiri {seconds} dtk lebih lambat",
+    "previousSentence": "Kalimat sebelumnya",
+    "nextSentence": "Kalimat berikutnya"
+  },
+  "versions": {
+    "title": "Riwayat versi",
+    "hint": "Pulihkan versi tersimpan sebagai draf pribadi. Tindakan ini bisa diurungkan. Pilih Simpan video untuk memperbarui unduhan dan tautan berbagi.",
+    "restore": "Gunakan sebagai draf",
+    "restored": "Versi dipulihkan ke draf.",
+    "failed": "Versi ini tidak bisa dimuat. Coba buka kembali Studio.",
+    "retry": "Coba lagi",
+    "current": "Video tersimpan",
+    "revision": "Versi {number}",
+    "original": "Edit awal",
+    "draft": "Draf",
+    "saved": "Video tersimpan",
+    "player": "MP4 tersimpan",
+    "actual": "File MP4 ini yang akan dilihat orang lain.",
+    "back": "Kembali ke draf",
+    "words": "{count} kata per teks",
+    "noCaptions": "Teks nonaktif"
+  },
+  "library": {
+    "title": "Cari dan ganti",
+    "find": "Cari",
+    "replacement": "Ganti dengan",
+    "replaceAll": "Ganti semua",
+    "hint": "Cari kata atau frasa utuh tanpa membedakan huruf besar dan kecil.",
+    "matches": "{count, plural, =0 {Tidak ada perubahan} other {# kecocokan}}",
+    "changed": "{count, plural, other {# kecocokan diganti}}",
+    "remember": "Ingat",
+    "rememberHint": "Ejaan yang diingat berlaku untuk caption di video mendatang. Pilih Ganti semua untuk mengubah draf ini.",
+    "remembered": "Ejaan disimpan untuk video mendatang.",
+    "corrections": "Ejaan tersimpan ({count})",
+    "apply": "Terapkan semua ({count})",
+    "tooLong": "Terlalu banyak kata. Coba teks pengganti yang lebih singkat.",
+    "styles": "Gaya saya ({count})",
+    "styleHint": "Simpan gaya dan posisi umum. Grup yang kamu pindahkan tetap di posisinya.",
+    "name": "Nama gaya",
+    "device": "Gunakan gaya dari perangkat ini"
   }
 }

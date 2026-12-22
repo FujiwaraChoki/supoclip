@@ -14,12 +14,11 @@ import logging
 import re
 import subprocess
 import threading
+import tempfile
 import uuid
-from typing import get_args
 
 from ..media.render_ranges import burned_hook_title
 from ..editor_document import (
-    CaptionStyle,
     EditDocument,
     atomic_json,
     editor_dir,
@@ -173,7 +172,27 @@ def make_assets(directory: Path):
     }
 
 
-EDITOR_FONTS = set(get_args(CaptionStyle.model_fields["font"].annotation))
+EDITOR_FONTS = {"TikTokSans-Regular", "TikTokSans-Bold", "Poppins-ExtraBold", "THEBOLDFONT"}
+
+
+def editor_font_available(font: str, owner: str | None) -> bool:
+    from ..font_registry import is_font_accessible
+
+    return font in EDITOR_FONTS or bool(
+        owner and re.fullmatch(r"[A-Za-z0-9_-]{1,180}", font)
+        and is_font_accessible(font, owner)
+    )
+
+
+def ensure_render_font(font: str | None, owner: str) -> None:
+    """Render workers may have no local copy, or a stale copy of an upload."""
+    if not font or font in EDITOR_FONTS:
+        return
+    if font.startswith("usr-") or not editor_font_available(font, owner):
+        from ..font_registry import fetch_user_font
+        fetch_user_font(font, owner)
+    if not editor_font_available(font, owner):
+        raise ValueError("Selected font is not available")
 
 
 def initial_caption_style(
@@ -189,7 +208,7 @@ def initial_caption_style(
 
     template = get_template(task.get("caption_template") or "default")
     font = task.get("font_family") or template["font_family"]
-    if font not in EDITOR_FONTS:
+    if not editor_font_available(font, task.get("user_id")):
         font = template["font_family"] if template["font_family"] in EDITOR_FONTS else "TikTokSans-Regular"
     base_size = caption_settings.get("font_size") or task.get("font_size") or template["font_size"]
     font_px = get_scaled_font_size(int(base_size), width)
@@ -360,10 +379,10 @@ def editor_preserved_layout(
     speaker_words: list | None = None,
     include_content: bool = False,
 ) -> dict | None:
-    """Split-screen or stacked plan to bake into the editor source.
+    """Find a layout to preserve alongside the editor's uncropped source.
 
-    Returns None for original, speaker-pan, and any vertical clip whose plan
-    is a plain crop. Those keep the editor's existing vertical or original crop.
+    Only keep tracking and plain crop plans when the full frame is also
+    available for manual reframing.
     """
     from ..media.reframing import (
         describe_vertical_layout,
@@ -372,15 +391,15 @@ def editor_preserved_layout(
     )
 
     try:
-        if output_format == "vertical_split":
-            plan = detect_speaker_reframe_plan(clip_path, "vertical_split")
-            if not plan or plan.get("mode") != "split":
+        if output_format == "vertical_split" or (include_content and output_format == "vertical_pan"):
+            plan = detect_speaker_reframe_plan(clip_path, output_format)
+            kind = "split" if output_format == "vertical_split" else "pan"
+            if plan and plan.get("mode") == kind:
+                return {"kind": kind, "output_format": output_format, "speaker_plan": plan}
+            if not include_content:
                 return None
-            return {
-                "kind": "split",
-                "output_format": "vertical_split",
-                "speaker_plan": plan,
-            }
+            # Generation falls back to auto framing when it finds no speaker pair.
+            output_format = "vertical"
         if output_format != "vertical":
             return None
         width, height = ffprobe_video_size(clip_path)
@@ -510,7 +529,10 @@ def bake_editor_layout(
     if preserve_content:
         destination = clean.with_name("layout.mp4")
         if apply_editor_layout(clean, layout, destination):
-            atomic_json(clean.with_name("layout.json"), {"landscapeRecommended": bool(layout.get("landscape_recommended"))})
+            metadata = {"landscapeRecommended": bool(layout.get("landscape_recommended"))}
+            if layout.get("caption_y") is not None:
+                metadata["captionY"] = layout["caption_y"]
+            atomic_json(clean.with_name("layout.json"), metadata)
             return True
         return False
     return apply_editor_layout(clean, layout)
@@ -958,7 +980,7 @@ async def restore_session_media(storage, directory: Path, *, has_layout: bool = 
 
 
 @media_work
-async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
+async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str, *, cache_only: bool = False):
     from ..database import AsyncSessionLocal
     from .task_service import TaskService
     from ..config import get_config
@@ -974,6 +996,7 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
     store = get_store()
     storage = MediaStorage()
     downloaded_source = None
+    scratch = None
     source_url = None
     source_type = None
     source = None
@@ -999,15 +1022,16 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             source_url, source_type = task.get("source_url"), task.get("source_type")
             mode = task.get("processing_mode") or service.config.default_processing_mode
             # Editor renders are downscaled for 720p plans, so their source can be too.
-            download_quality, _ = await service._media_limits(
-                task.get("user_id"), team_id=task.get("team_id")
-            )
-            cache = await service.cache_repo.get_cache(
-                db, service._build_cache_key(source_url, source_type, mode, download_quality)
-            )
-            cached_source = (
-                await run_in_thread(storage.local_path, cache["video_path"]) if cache and cache.get("video_path") else None
-            )
+            if not cache_only:
+                download_quality, _ = await service._media_limits(
+                    task.get("user_id"), team_id=task.get("team_id")
+                )
+                cache = await service.cache_repo.get_cache(
+                    db, service._build_cache_key(source_url, source_type, mode, download_quality)
+                )
+                cached_source = (
+                    await run_in_thread(storage.local_path, cache["video_path"]) if cache and cache.get("video_path") else None
+                )
             source_settings = await service._load_task_source_settings(task_id)
             caption_path = await run_in_thread(storage.local_path, clip["file_path"], metadata_only=True)
             caption_settings = load_clip_caption_settings(caption_path) or {}
@@ -1021,10 +1045,19 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 # A picked part's task stores (and was charged) the part; downloads need the VOD's length.
                 task = {**task, "source_duration_seconds": media_duration(task, source_settings)}
             await db.close()
-            source, downloaded_source, local_ranges = await _editor_source(
-                service, storage, task_id, task, cached_source, ranges, download_quality
-            )
             directory.mkdir(parents=True, exist_ok=True)
+            if cache_only:
+                from .moment_source import source_for
+
+                retained = await source_for(db, task, storage)
+                scratch = tempfile.TemporaryDirectory(prefix="restyle-", dir=directory.parent)
+                source = Path(scratch.name) / "source.mkv"
+                local_ranges = await run_in_thread(retained.retained_timeline, storage, ranges, source)
+                source = await service.video_service.prepare_source(source)
+            else:
+                source, downloaded_source, local_ranges = await _editor_source(
+                    service, storage, task_id, task, cached_source, ranges, download_quality
+                )
             # A rebuilt session must not pick up this machine's earlier media.
             for name in EDITOR_MEDIA_NAMES:
                 (directory / name).unlink(missing_ok=True)
@@ -1099,6 +1132,11 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             if needs_task_timings(task_words, transcript):
                 transcript = transcript_on_media(task_words, source)
             timed = get_words_for_keep_ranges(transcript, local_ranges, source_offsets) if transcript else []
+            # Merging or splitting a name changes the word count. Keep its
+            # generated boundaries instead of stretching the entire transcript.
+            corrected = caption_settings.get("corrected_words")
+            if corrected and caption_tokens(clip.get("text") or "", corrected) == [w["text"] for w in corrected]:
+                timed = corrected
             words = _caption_words_with_timings(
                 caption_tokens(clip.get("text") or "", timed), timed, expected
             )
@@ -1206,7 +1244,9 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             str(exc) if isinstance(exc, EditorPrepareError) else PREPARE_FAILED,
         )
     finally:
-        if downloaded_source is not None and service is not None:
+        if scratch is not None:
+            scratch.cleanup()
+        elif downloaded_source is not None and service is not None:
             service._cleanup_source_video(downloaded_source, source_type, source_url)
         elif source is not None:
             try:
@@ -1448,6 +1488,49 @@ async def apply_rendered_export_to_clip(
                 pass
 
 
+def restyled_document(session: dict, payload: dict, task: dict, clip: dict) -> dict:
+    """Make an isolated candidate. Only publication may advance the draft."""
+    draft, asset = session["draft"], session["asset"]
+    if not draft or draft["revision"] + 1 != payload["saveRevision"]:
+        raise ValueError("A newer draft prevented the restyle")
+    style = payload["restyle"]
+    value = upgrade_document(draft["document"], clip, task, [], asset["duration"])
+    before = value["captions"].get("template")
+    if style.get("captions"):
+        value["captions"] = style["captions"]
+    else:
+        width, height = (asset["width"], asset["height"]) if value["framing"]["aspect"] == "original" else (1080, 1920)
+        value["captions"] = initial_caption_style(
+            {**style, "user_id": task["user_id"]},
+            {"position_y": style.get("caption_position"), "position_is_center": style.get("caption_position") is not None},
+            True, width, height,
+        )
+        if style.get("caption_position") is None:
+            original = (session.get("original") or {}).get("captions") or {}
+            if original.get("y") is not None:
+                value["captions"]["y"] = original["y"]
+    transforms = dict(value.get("textTransforms") or {})
+    if style.get("placement"):
+        transforms["captions"] = style["placement"]
+    else:
+        transforms.pop("captions", None)
+    value["textTransforms"] = transforms
+    if not editor_font_available(value["captions"]["font"], task.get("user_id")):
+        raise ValueError("Selected font is not available")
+    document = EditDocument.model_validate(value).validate_duration(asset["duration"])
+    from ..edit_fx.contracts import EditStyle, is_fx_template
+    from ..editor_document import resolve_document_fx, studio_fx_seed
+    if before != document.captions.template and (document.fx or is_fx_template(before) or is_fx_template(document.captions.template)):
+        has_layout = bool(asset.get("hasLayout"))
+        uses_layout = document.framing.fit == "auto" and document.framing.aspect == "vertical"
+        document = resolve_document_fx(
+            document, document.fx.style if document.fx else EditStyle(),
+            seed=(document.fx and document.fx.seed) or studio_fx_seed(task["id"], clip["id"]),
+            layout_has_zoompan=bool(asset.get("layoutHasZoompan", has_layout) and (not has_layout or uses_layout)),
+        ).validate_duration(asset["duration"])
+    return document.model_dump()
+
+
 @media_work
 async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: str, *, save_video: bool = False):
     from ..config import get_config
@@ -1474,7 +1557,15 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
     closed = False
     applied_result: dict | None = None
     try:
+        payload = job["request"]
+        if save_video != ("saveRevision" in payload) or (save_video and job.get("session_id") != key):
+            raise ValueError("Mismatched editor request")
+        restyle = "restyle" in payload
         session = await store.load(key)
+        if restyle and session and session["asset"].get("status") == "preparing":
+            async with tracked_render(job):
+                await prepare_editor(ctx, task_id, clip_id, filename, cache_only=True)
+            session = await store.load(key)
         if not session or session["asset"].get("status") != "ready":
             raise ValueError("Editor session is not ready")
         async with AsyncSessionLocal() as db:
@@ -1482,9 +1573,20 @@ async def export_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: 
             clip = await service.clip_repo.get_clip_by_id(db, clip_id)
             if not clip or clip["task_id"] != task_id:
                 raise ValueError("Clip no longer exists")
-        payload = job["request"]
-        if save_video != ("saveRevision" in payload) or (save_video and job.get("session_id") != key):
-            raise ValueError("Mismatched editor request")
+            if restyle or payload["document"]["captions"]["font"] not in EDITOR_FONTS:
+                task = await service.task_repo.get_task_by_id(db, task_id)
+                if not task or (restyle and task["status"] != "completed"):
+                    raise ValueError("Task no longer available")
+                await db.close()
+                style = payload.get("restyle") or {}
+                font = ((style.get("captions") or {}).get("font") or style.get("font_family")
+                        if restyle else payload["document"]["captions"]["font"])
+                await run_in_thread(ensure_render_font, font, task["user_id"])
+                if restyle:
+                    payload["document"] = await run_in_thread(restyled_document, session, payload, task, clip)
+                    payload["mediaVersion"] = session["asset"].get("mediaVersion")
+                if not editor_font_available(payload["document"]["captions"]["font"], task["user_id"]):
+                    raise ValueError("Selected font is not available")
         if save_video and clip["filename"] != filename:
             raise ValueError("The clip changed before saving")
         document = EditDocument.model_validate(payload["document"])

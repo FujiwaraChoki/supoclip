@@ -82,9 +82,10 @@ describe("ClipTile", () => {
     expect(screen.getByRole("heading", { name: "The bank calls back" })).toBeInTheDocument();
   });
 
-  it("keeps the score ring for topic clips", () => {
+  it("keeps the topic explanation off the thumbnail card", () => {
     render(<TooltipProvider><ClipTile {...tileProps} clip={clip({ workflow_role: "topic", virality_score: 70, workflow_meta: { why: "Explains pricing tiers" } })} /></TooltipProvider>);
-    expect(screen.getByText("70")).toBeInTheDocument();
+    expect(screen.queryByText("70")).not.toBeInTheDocument();
+    expect(screen.queryByText("Explains pricing tiers")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Clip 2" })).toBeInTheDocument();
   });
 });
@@ -107,7 +108,6 @@ describe("ClipFocus", () => {
         onNavigate={vi.fn()}
         onClose={vi.fn()}
         onDownload={vi.fn()}
-        hookTypeLabel={() => ""}
       />,
     );
     expect(screen.getByText("Source moments")).toBeInTheDocument();
@@ -131,7 +131,6 @@ describe("ClipFocus", () => {
         onNavigate={vi.fn()}
         onClose={vi.fn()}
         onDownload={vi.fn()}
-        hookTypeLabel={() => ""}
       />,
     );
     expect(screen.getByText("Part 3 of 4")).toBeInTheDocument();

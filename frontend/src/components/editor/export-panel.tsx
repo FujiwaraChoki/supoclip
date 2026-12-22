@@ -43,8 +43,9 @@ import { editorRequest } from "./use-editor";
 import { editorMessage } from "./studio-ui";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import type { ScoredClip } from "@/components/app/clip-wall";
 import type { WorkflowMeta } from "@/lib/workflows";
-export interface ClipSummary {
+export interface ClipSummary extends ScoredClip {
   id: string;
   filename: string;
   clip_order: number;

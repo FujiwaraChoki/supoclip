@@ -4,6 +4,8 @@ import {
   ArrowRight,
   AudioLines,
   Captions,
+  ChevronDown,
+  ChevronUp,
   Clapperboard,
   CaptionsOff,
   Copy,
@@ -11,6 +13,7 @@ import {
   Film,
   Music,
   Flag,
+  MoveHorizontal,
   Scissors,
   Sparkles,
   Trash2,
@@ -59,6 +62,8 @@ import { MusicTrack } from "./music-track";
 import { prepareTextDraft, type TextDraft } from "@/lib/editor/render";
 
 interface Props {
+  collapsed?: boolean;
+  onCollapse?: (collapsed: boolean) => void;
   doc: EditDocument;
   asset: EditorState;
   endpoint: string;
@@ -455,6 +460,8 @@ const WaveformLane = memo(function WaveformLane({
  * them. Times here are edit (output) seconds; the document stores source seconds.
  */
 export const Timeline = memo(function Timeline({
+  collapsed = false,
+  onCollapse,
   doc,
   asset,
   endpoint,
@@ -618,6 +625,7 @@ export const Timeline = memo(function Timeline({
   }, [openFxCue, selectBroll, selectFxCue]);
 
   const pieces = mappedBroll(doc);
+  const [trimming, setTrimming] = useState(false);
   const [rulerWidth, setRulerWidth] = useState(640);
   useEffect(() => {
     if (!scroller.current) return;
@@ -639,175 +647,191 @@ export const Timeline = memo(function Timeline({
   const thumbnailUrl = `${endpoint}/media/thumbnails.jpg${asset.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""}`;
 
   return (
-    <Panel aria-label={t("timeline.region")} className="flex min-h-0 flex-col lg:h-full">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-3 pt-2 pb-1">
-        {range ? (
-          <>
-            <ToolButton label={t("timeline.clearRange")} shortcut="Esc" size="icon-sm" onClick={toggleMark}>
-              <X />
-            </ToolButton>
-            {range.end - range.start < 0.00001 ? (
-              <span className="px-2 text-xs text-muted-foreground">{t("timeline.rangeHint")}</span>
-            ) : (
-              <>
-                <span className="px-2 font-mono text-xs tabular-nums text-sky-700 dark:text-sky-300">
-                  {timecode(range.start)} – {timecode(range.end)}
-                </span>
-                <div className="flex flex-wrap gap-1 max-sm:order-last max-sm:w-full">
-                  <ToolButton
-                    label={t("timeline.removeRange")}
-                    size="sm"
-                    variant="outline"
-                    disabled={range.end - range.start >= total}
-                    onClick={() => applyRange("remove")}
-                  >
-                    <Scissors />{t("timeline.removeRange")}
-                  </ToolButton>
-                  <ToolButton
-                    label={t("timeline.keepRange")}
-                    size="sm"
-                    variant="secondary"
-                    disabled={range.end - range.start >= total}
-                    onClick={() => applyRange("keep")}
-                  >
-                    <Crop />{t("timeline.keepRange")}
-                  </ToolButton>
-                </div>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <ToolButton
-              label={t("timeline.split")}
-              shortcut="S"
-              size="icon-sm"
-              disabled={!canSplitSegment(doc, index, currentTime)}
-              onClick={split}
-            >
-              <Scissors />
-            </ToolButton>
-            <ToolButton
-              label={t("timeline.remove")}
-              size="icon-sm"
-              className="hover:text-destructive"
-              disabled={doc.segments.length === 1}
-              onClick={() => {
-                const remaining = doc.segments.filter((s) => s.id !== active.id);
-                const nextIndex = Math.max(0, Math.min(index - 1, remaining.length - 1));
-                const nextSegment = remaining[nextIndex];
-                update((d) => ({ ...d, segments: d.segments.filter((s) => s.id !== active.id) }));
-                select(nextIndex);
-                if (nextSegment && (currentTime < nextSegment.start || currentTime > nextSegment.end)) {
-                  seek(nextSegment.start);
-                }
-              }}
-            >
-              <Trash2 />
-            </ToolButton>
-            <ToolButton
-              label={t("timeline.duplicate")}
-              disabled={doc.segments.length >= MAX_SEGMENTS}
-              size="icon-sm"
-              onClick={() =>
-                update((d) => ({
-                  ...d,
-                  segments: [...d.segments.slice(0, index + 1), { ...active, id: uid() }, ...d.segments.slice(index + 1)],
-                }))
-              }
-            >
-              <Copy />
-            </ToolButton>
-            <ToolButton label={t("timeline.moveEarlier")} size="icon-sm" disabled={index === 0} onClick={() => move(-1)}>
-              <ArrowLeft />
-            </ToolButton>
-            <ToolButton
-              label={t("timeline.moveLater")}
-              size="icon-sm"
-              disabled={index >= doc.segments.length - 1}
-              onClick={() => move(1)}
-            >
-              <ArrowRight />
-            </ToolButton>
-            <Separator orientation="vertical" className="mx-1.5 !h-4" />
-            {(["in", "out"] as const).map((edge) => (
-              <label key={edge} htmlFor={`studio-${edge}`} className="flex items-center gap-1 text-xs text-muted-foreground">
-                {t(`timeline.${edge}`)}
-                <TimeInput
-                  id={`studio-${edge}`}
-                  className="h-7 w-[4.5rem] rounded-md border-0 bg-stone-100 px-2 font-mono text-xs shadow-none [appearance:textfield] tabular-nums focus-visible:ring-2 dark:bg-stone-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                  aria-label={t(edge === "in" ? "timeline.inPoint" : "timeline.outPoint")}
-                  type="number"
-                  min={(edge === "in" ? 0 : active.start + MIN_SEGMENT) - origin}
-                  max={(edge === "in" ? active.end - MIN_SEGMENT : asset.duration) - origin}
-                  step="0.01"
-                  onFocus={pause}
-                  seconds={(edge === "in" ? active.start : active.end) - origin}
-                  commit={value => setEdge(edge === "in" ? "start" : "end", value + origin)}
-                />
-              </label>
-            ))}
-            <ToolButton
-              label={t("timeline.setIn")}
-              shortcut="I"
-              size="sm"
-              className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => setEdge("start", currentTime)}
-            >
-              {t("timeline.setIn")}
-            </ToolButton>
-            <ToolButton
-              label={t("timeline.setOut")}
-              shortcut="O"
-              size="sm"
-              className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => setEdge("end", currentTime)}
-            >
-              {t("timeline.setOut")}
-            </ToolButton>
-            <ToolButton label={t("timeline.mark")} shortcut="M" size="sm"
-              className="h-7 rounded-md px-2 text-xs" onClick={toggleMark}>
-              <Flag />{t("timeline.mark")}
-            </ToolButton>
-          </>
+    <Panel aria-label={t("timeline.region")} className={cn("flex min-h-0", collapsed ? "items-center" : "flex-col lg:h-full")}>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 py-1.5">
+        {onCollapse && (
+          <ToolButton label={t(collapsed ? "timeline.expand" : "timeline.collapse")} size="sm"
+            aria-expanded={!collapsed} className="h-9 gap-1 px-2" onClick={() => onCollapse(!collapsed)}>
+            {collapsed ? <ChevronUp /> : <ChevronDown />}
+            <span className={collapsed ? undefined : "max-xl:hidden"}>{t("timeline.title")}</span>
+          </ToolButton>
         )}
-        <div className="ml-auto flex items-center gap-1.5">
-          <span
-            className="mr-2 font-mono text-xs text-muted-foreground tabular-nums max-xl:hidden"
-            title={warped ? t("fxTimeline.finalDurationHint") : undefined}
-          >
-            {t(doc.segments.length === 1 ? "timeline.summaryOne" : "timeline.summaryOther", {
-              count: doc.segments.length,
-              duration: timecode(final),
-            })}
-          </span>
-          {warped && (
-            <span
-              data-testid="timeline-final-duration"
-              className="mr-2 rounded-full bg-rose-50 px-2 py-0.5 font-mono text-[11px] text-rose-900 tabular-nums xl:hidden dark:bg-rose-950 dark:text-rose-100"
-              title={t("fxTimeline.finalDurationHint")}
-            >
-              {t("fxTimeline.finalDuration", { duration: timecode(final) })}
-            </span>
+        <div className={collapsed ? "hidden" : "contents"}>
+          {range ? (
+            <>
+              <ToolButton label={t("timeline.clearRange")} shortcut="Esc" size="icon" onClick={toggleMark}>
+                <X />
+              </ToolButton>
+              {range.end - range.start < 0.00001 ? (
+                <span className="px-2 text-xs text-muted-foreground">{t("timeline.rangeHint")}</span>
+              ) : (
+                <>
+                  <span className="px-2 font-mono text-xs tabular-nums text-sky-700 dark:text-sky-300">
+                    {timecode(range.start)} – {timecode(range.end)}
+                  </span>
+                  <div className="flex flex-wrap gap-1 max-sm:order-last max-sm:w-full">
+                    <ToolButton
+                      label={t("timeline.removeRange")}
+                      size="sm"
+                      variant="outline"
+                      disabled={range.end - range.start >= total}
+                      onClick={() => applyRange("remove")}
+                    >
+                      <Scissors />{t("timeline.removeRange")}
+                    </ToolButton>
+                    <ToolButton
+                      label={t("timeline.keepRange")}
+                      size="sm"
+                      variant="secondary"
+                      disabled={range.end - range.start >= total}
+                      onClick={() => applyRange("keep")}
+                    >
+                      <Crop />{t("timeline.keepRange")}
+                    </ToolButton>
+                  </div>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <ToolButton
+                label={t("timeline.split")}
+                shortcut="S"
+                size="icon"
+                disabled={!canSplitSegment(doc, index, currentTime)}
+                onClick={split}
+              >
+                <Scissors />
+              </ToolButton>
+              {doc.segments.length > 1 && <ToolButton
+                label={t("timeline.remove")}
+                size="icon"
+                className="hover:text-destructive"
+                onClick={() => {
+                  const remaining = doc.segments.filter((s) => s.id !== active.id);
+                  const nextIndex = Math.max(0, Math.min(index - 1, remaining.length - 1));
+                  const nextSegment = remaining[nextIndex];
+                  update((d) => ({ ...d, segments: d.segments.filter((s) => s.id !== active.id) }));
+                  select(nextIndex);
+                  if (nextSegment && (currentTime < nextSegment.start || currentTime > nextSegment.end)) {
+                    seek(nextSegment.start);
+                  }
+                }}
+              >
+                <Trash2 />
+              </ToolButton>}
+              <ToolButton
+                label={t("timeline.duplicate")}
+                disabled={doc.segments.length >= MAX_SEGMENTS}
+                size="icon"
+                onClick={() =>
+                  update((d) => ({
+                    ...d,
+                    segments: [...d.segments.slice(0, index + 1), { ...active, id: uid() }, ...d.segments.slice(index + 1)],
+                  }))
+                }
+              >
+                <Copy />
+              </ToolButton>
+              {doc.segments.length > 1 && <>
+                <ToolButton label={t("timeline.moveEarlier")} size="icon" disabled={index === 0} onClick={() => move(-1)}>
+                  <ArrowLeft />
+                </ToolButton>
+                <ToolButton
+                  label={t("timeline.moveLater")}
+                  size="icon"
+                  disabled={index >= doc.segments.length - 1}
+                  onClick={() => move(1)}
+                >
+                  <ArrowRight />
+                </ToolButton>
+              </>}
+              <Separator orientation="vertical" className="mx-1.5 !h-4" />
+              <ToolButton label={t("timeline.trim")} size="sm" aria-expanded={trimming}
+                className="h-9 rounded-md px-2 text-sm" onClick={() => setTrimming(open => !open)}>
+                <MoveHorizontal />{t("timeline.trim")}
+              </ToolButton>
+              {trimming && <>
+                {(["in", "out"] as const).map((edge) => (
+                  <label key={edge} htmlFor={`studio-${edge}`} className="flex items-center gap-1 text-xs text-muted-foreground">
+                    {t(`timeline.${edge}`)}
+                    <TimeInput
+                      id={`studio-${edge}`}
+                      className="h-9 w-[4.5rem] rounded-md border-0 bg-stone-100 px-2 font-mono text-xs shadow-none [appearance:textfield] tabular-nums focus-visible:ring-2 dark:bg-stone-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      aria-label={t(edge === "in" ? "timeline.inPoint" : "timeline.outPoint")}
+                      type="number"
+                      min={(edge === "in" ? 0 : active.start + MIN_SEGMENT) - origin}
+                      max={(edge === "in" ? active.end - MIN_SEGMENT : asset.duration) - origin}
+                      step="0.01"
+                      onFocus={pause}
+                      seconds={(edge === "in" ? active.start : active.end) - origin}
+                      commit={value => setEdge(edge === "in" ? "start" : "end", value + origin)}
+                    />
+                  </label>
+                ))}
+                <ToolButton
+                  label={t("timeline.setIn")}
+                  shortcut="I"
+                  size="sm"
+                  className="h-9 rounded-md px-2 text-sm text-muted-foreground hover:text-foreground"
+                  onClick={() => setEdge("start", currentTime)}
+                >
+                  {t("timeline.setIn")}
+                </ToolButton>
+                <ToolButton
+                  label={t("timeline.setOut")}
+                  shortcut="O"
+                  size="sm"
+                  className="h-9 rounded-md px-2 text-sm text-muted-foreground hover:text-foreground"
+                  onClick={() => setEdge("end", currentTime)}
+                >
+                  {t("timeline.setOut")}
+                </ToolButton>
+              </>}
+              <ToolButton label={t("timeline.mark")} shortcut="M" size="sm"
+                className="h-9 rounded-md px-2 text-sm" onClick={toggleMark}>
+                <Flag />{t("timeline.mark")}
+              </ToolButton>
+            </>
           )}
-          <ToolButton label={t("timeline.zoomOut")} size="icon-sm" disabled={zoom <= 1} onClick={() => setZoom((z) => Math.max(1, z / 1.5))}>
-            <ZoomOut />
-          </ToolButton>
-          <Slider
-            aria-label={t("timeline.zoom")}
-            className="w-20"
-            min={1}
-            max={12}
-            step={0.25}
-            value={[zoom]}
-            onValueChange={([value]) => setZoom(value)}
-          />
-          <ToolButton label={t("timeline.zoomIn")} size="icon-sm" disabled={zoom >= 12} onClick={() => setZoom((z) => Math.min(12, z * 1.5))}>
-            <ZoomIn />
-          </ToolButton>
+          <div className="ml-auto flex items-center gap-1.5">
+            <span
+              className="mr-2 font-mono text-xs text-muted-foreground tabular-nums max-xl:hidden"
+              title={warped ? t("fxTimeline.finalDurationHint") : undefined}
+            >
+              {t(doc.segments.length === 1 ? "timeline.summaryOne" : "timeline.summaryOther", {
+                count: doc.segments.length,
+                duration: timecode(final),
+              })}
+            </span>
+            {warped && (
+              <span
+                data-testid="timeline-final-duration"
+                className="mr-2 rounded-full bg-rose-50 px-2 py-0.5 font-mono text-[11px] text-rose-900 tabular-nums xl:hidden dark:bg-rose-950 dark:text-rose-100"
+                title={t("fxTimeline.finalDurationHint")}
+              >
+                {t("fxTimeline.finalDuration", { duration: timecode(final) })}
+              </span>
+            )}
+            <ToolButton label={t("timeline.zoomOut")} size="icon" disabled={zoom <= 1} onClick={() => setZoom((z) => Math.max(1, z / 1.5))}>
+              <ZoomOut />
+            </ToolButton>
+            <Slider
+              aria-label={t("timeline.zoom")}
+              className="w-20"
+              min={1}
+              max={12}
+              step={0.25}
+              value={[zoom]}
+              onValueChange={([value]) => setZoom(value)}
+            />
+            <ToolButton label={t("timeline.zoomIn")} size="icon" disabled={zoom >= 12} onClick={() => setZoom((z) => Math.min(12, z * 1.5))}>
+              <ZoomIn />
+            </ToolButton>
+          </div>
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 overflow-y-auto pr-3 pb-2">
+      <div className={collapsed ? "hidden" : "flex min-h-0 flex-1 overflow-y-auto pr-3 pb-2"}>
         <div className="w-11 shrink-0 space-y-1">
           <div className="h-7" />
           {header(<Film className="size-4" />, t("timeline.tracks.video"), TRACK.video)}
@@ -953,7 +977,7 @@ export const Timeline = memo(function Timeline({
       </label>
       <input
         id="studio-playhead"
-        className="sr-only focus:not-sr-only"
+        className={collapsed ? "mr-4 ml-1 h-5 min-w-0 flex-1 cursor-pointer accent-foreground" : "sr-only focus:not-sr-only"}
         type="range"
         min={0}
         max={total}

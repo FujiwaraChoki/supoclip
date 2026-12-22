@@ -102,6 +102,7 @@ model User {
   onboarding_answers      Json?     @db.JsonB
   onboarding_completed_at DateTime? @db.Timestamptz
   preview_used_at         DateTime? @db.Timestamptz
+  studio_settings      Json     @default("{}") @db.JsonB
   product_updates_unsubscribed_at DateTime? @db.Timestamptz
 
   // Monetization and billing

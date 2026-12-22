@@ -17,7 +17,7 @@ export function SignUp() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
-  const [ok, setOk] = useState(false);
+  const [redirectTo, setRedirectTo] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
 
   useEffect(() => {
@@ -27,11 +27,19 @@ export function SignUp() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!redirectTo) return;
+    const timer = window.setTimeout(() => {
+      window.location.href = redirectTo;
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [redirectTo]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setMessage("");
-    setOk(false);
+    setRedirectTo(null);
 
     const next = postAuthPath(window.location.search);
     const response = await signUp.email({
@@ -61,11 +69,8 @@ export function SignUp() {
       return;
     }
 
-    setOk(true);
+    setRedirectTo(next);
     setMessage(t("signUp.success"));
-    setTimeout(() => {
-      window.location.href = next;
-    }, 1000);
   };
 
   if (sentTo) {
@@ -117,7 +122,7 @@ export function SignUp() {
           </Button>
         </form>
         {message && (
-          <p className={`mt-4 text-sm ${ok ? "text-green-600" : "text-red-600"}`}>
+          <p className={`mt-4 text-sm ${redirectTo ? "text-green-600" : "text-red-600"}`}>
             {message}
           </p>
         )}

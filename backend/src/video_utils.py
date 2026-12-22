@@ -298,6 +298,7 @@ def create_optimized_clip(
     fx: Optional["FxRenderInput"] = None,
     caption_override: Optional[Dict[str, Any]] = None,
     max_short_side: Optional[int] = None,
+    caption_preferences: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """Create clip with optional subtitles. output_format: 'vertical' (9:16) or 'original' (keep source size).
 
@@ -322,6 +323,9 @@ def create_optimized_clip(
     """
     try:
         labels_kwargs = {"point_labels": point_labels} if point_labels else {}
+        preferences = caption_preferences or {}
+        if preferences.get("corrections"):
+            labels_kwargs["corrections"] = preferences["corrections"]
         if keep_ranges:
             effective_keep_ranges = normalize_source_ranges(keep_ranges)
         else:
@@ -713,7 +717,11 @@ def create_optimized_clip(
                 if isinstance(layout_report.get("vertical_layout"), dict) and plan_report.get("interview_segments"):
                     layout_report["vertical_layout"]["caption_band"] = list(source_caption_band)
 
-            override = caption_override or {}
+            override = dict(caption_override or {})
+            if preferences.get("position") is not None:
+                if override.get("position_y") is None:
+                    override["position_y"] = preferences["position"]
+                    labels_kwargs["center_y_override"] = round(target_height * preferences["position"])
             ass_font_size = override.get("font_size") or font_size
             position_y = override["position_y"] if override.get("position_y") is not None else caption_y
             override_kwargs: Dict[str, Any] = {}
@@ -773,6 +781,19 @@ def create_optimized_clip(
                 return ass_path if built else None
 
             if fx is not None:
+                fx_words = override.get("words")
+                if fx_words is None and add_subtitles and preferences.get("corrections"):
+                    from .media.spelling import correct_render_words
+                    from .media.ffmpeg import output_offsets_for_ranges
+
+                    offsets = output_offsets or output_offsets_for_ranges(effective_keep_ranges)
+                    fixed = correct_render_words(fx.words, preferences["corrections"], offsets)
+                    if fixed != fx.words:
+                        fx_words = fixed
+                        if layout_report is not None:
+                            layout_report["corrected_words"] = [
+                                {k: word[k] for k in ("text", "start", "end")} for word in fixed
+                            ]
                 framed_ok = _render_fx_ladder(
                     fx,
                     source_clip_path=source_clip_path,
@@ -792,7 +813,7 @@ def create_optimized_clip(
                     caption_y=position_y,
                     caption_y_pinned=override.get("position_y") is not None,
                     source_caption_band=source_caption_band,
-                    caption_words=override.get("words"),
+                    caption_words=fx_words,
                     highlight_words=override.get("highlight_words"),
                     speaker_turns=speaker_turns,
                     speaker_words=speaker_words,
@@ -1761,6 +1782,20 @@ def save_fx_render(
     }
 
 
+def save_generated_captions(clip_path: Path, report: dict, clip_text: str) -> str:
+    """Keep Studio timing and the displayed transcript in sync with the rendered captions."""
+    settings = {}
+    if report.get("caption_y") is not None:
+        settings.update(position_y=report["caption_y"], position_is_center=True)
+    if corrected := report.get("corrected_words"):
+        from .media.transcription import _join_transcript_tokens
+        settings["corrected_words"] = corrected
+        clip_text = _join_transcript_tokens([word["text"] for word in corrected])
+    if settings:
+        save_clip_caption_settings(clip_path, settings)
+    return clip_text
+
+
 _DEFAULT_CREATE_OPTIMIZED_CLIP = create_optimized_clip
 
 
@@ -1778,6 +1813,7 @@ def create_clips_from_segments(
     max_clip_seconds: float = 60.0,
     fx_enabled: bool = False,
     max_short_side: Optional[int] = None,
+    caption_preferences: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Create optimized video clips from segments with template support.
 
@@ -1853,6 +1889,7 @@ def create_clips_from_segments(
                 **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                 **({"point_labels": point_labels} if point_labels else {}),
                 **({"fx": fx_input} if fx_input is not None else {}),
+                **({"caption_preferences": caption_preferences} if caption_preferences else {}),
                 **({"max_short_side": max_short_side} if max_short_side else {}),
             )
 
@@ -1869,10 +1906,7 @@ def create_clips_from_segments(
                 segment.get("broll") if layout_report.get("broll_applied") else [],
             )
             save_clip_vertical_layout(clip_path, layout_report.get("vertical_layout"))
-            if layout_report.get("caption_y") is not None:
-                save_clip_caption_settings(
-                    clip_path, {"position_y": layout_report["caption_y"], "position_is_center": True}
-                )
+            clip_text = save_generated_captions(clip_path, layout_report, clip_text)
             fx_meta = None
             if fx_input is not None:
                 fx_meta = save_fx_render(
@@ -2057,6 +2091,7 @@ def create_clips_with_transitions(
     max_clip_seconds: float = 60.0,
     fx_enabled: bool = False,
     max_short_side: Optional[int] = None,
+    caption_preferences: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Create standalone video clips without inter-clip transitions.
 
@@ -2081,6 +2116,7 @@ def create_clips_with_transitions(
         cleanup_settings,
         max_clip_seconds=max_clip_seconds,
         **({"fx_enabled": True} if fx_enabled else {}),
+        **({"caption_preferences": caption_preferences} if caption_preferences else {}),
         **({"max_short_side": max_short_side} if max_short_side else {}),
     )
 

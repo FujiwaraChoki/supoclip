@@ -1,13 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { useRef } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { Copy, Download, Loader2, Play, RotateCcw, Scissors } from "lucide-react";
+import { Copy, Play, RotateCcw } from "lucide-react";
 import { ClipCover } from "@/components/app/clip-cover";
 import { DownloadAllButton } from "@/components/app/download-all-button";
 import { EditStatus, isPart, partTitle, type WallClip } from "@/components/app/clip-wall";
+import { ClipActions } from "./clip-download";
 import { Button } from "@/components/ui/button";
 import { getClipUrl } from "@/lib/clip-actions";
 import { useCopyText } from "@/lib/copy-text";
@@ -48,7 +48,7 @@ export function unfinishedSeries(
 }
 
 export function SeriesView<C extends WallClip>({
-  clips, plan, taskId, status, editable, locked, busyId, downloadingAll, toolbar,
+  clips, plan, taskId, status, editable, locked, busyId, downloadingAll,
   onOpen, onDownload, onDownloadAll, onResume, resumeDisabled, renderActions,
 }: {
   clips: C[];
@@ -61,10 +61,8 @@ export function SeriesView<C extends WallClip>({
   /** The clip whose download or export is running. */
   busyId: string | null;
   downloadingAll: boolean;
-  /** Controls placed next to "Download all parts" (e.g. the download format). */
-  toolbar?: React.ReactNode;
   onOpen: (clip: C) => void;
-  onDownload: (clip: C) => void;
+  onDownload: (clip: C, preset: string) => void;
   onDownloadAll?: () => void;
   onResume?: () => void;
   resumeDisabled?: boolean;
@@ -78,12 +76,11 @@ export function SeriesView<C extends WallClip>({
 
   return (
     <section aria-label={t("workflowBadge.series", { count: total })}>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        {onDownloadAll && parts.length > 1 ? (
+      {onDownloadAll && parts.length > 1 && (
+        <div className="mb-5">
           <DownloadAllButton label={t("downloadAllParts")} hint={t("downloadAllPartsHint")} busy={downloadingAll} onClick={onDownloadAll} />
-        ) : <span />}
-        {toolbar}
-      </div>
+        </div>
+      )}
 
       {unfinished && (
         <div role="status" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-4 py-3 text-sm">
@@ -106,7 +103,7 @@ export function SeriesView<C extends WallClip>({
             editable={editable && !locked?.(clip)}
             busy={busyId === clip.id || locked?.(clip) === true}
             onOpen={() => onOpen(clip)}
-            onDownload={() => onDownload(clip)}
+            onDownload={preset => onDownload(clip, preset)}
             actions={renderActions?.(clip)}
           />
         ))}
@@ -122,7 +119,7 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
   editable: boolean;
   busy: boolean;
   onOpen: () => void;
-  onDownload: () => void;
+  onDownload: (preset: string) => void;
   actions?: React.ReactNode;
 }) {
   const t = useTranslations("task");
@@ -178,16 +175,8 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
           </div>
         )}
 
-        <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
-          <Button size="sm" variant="outline" onClick={onDownload} disabled={busy} aria-label={t("downloadNamed", { title: label })}>
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
-          </Button>
-          {editable && (
-            <Button size="sm" variant="outline" asChild>
-              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("edit")}</Link>
-            </Button>
-          )}
-          {actions}
+        <div className="mt-auto pt-3">
+          <ClipActions clip={clip} taskId={taskId} title={label} editable={editable} busy={busy} onDownload={onDownload}>{actions}</ClipActions>
         </div>
       </div>
     </li>

@@ -12,6 +12,7 @@ export type LengthWorkflow = (typeof LENGTH_WORKFLOWS)[number];
 export type CreateSettings = {
   workflow?: Workflow;
   captionTemplate?: string;
+  captionPosition?: number;
   addSubtitles?: boolean;
   outputFormat?: OutputFormat;
   includeBroll?: boolean;
@@ -38,6 +39,7 @@ export function parseCreateSettings(value: unknown): CreateSettings {
   const parsed: CreateSettings = {};
   if (isWorkflow(value.workflow)) parsed.workflow = value.workflow;
   if (typeof value.captionTemplate === "string" && value.captionTemplate && value.captionTemplate.length <= 64) parsed.captionTemplate = value.captionTemplate;
+  if (typeof value.captionPosition === "number" && value.captionPosition >= .1 && value.captionPosition <= .9) parsed.captionPosition = value.captionPosition;
   if (typeof value.addSubtitles === "boolean") parsed.addSubtitles = value.addSubtitles;
   if (OUTPUT_FORMATS.includes(value.outputFormat as OutputFormat)) parsed.outputFormat = value.outputFormat as OutputFormat;
   if (typeof value.includeBroll === "boolean") parsed.includeBroll = value.includeBroll;

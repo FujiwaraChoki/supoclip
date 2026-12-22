@@ -36,7 +36,8 @@
           "filtered_words": [],
           "pause_threshold_ms": 700,
           "remove_filler_words": false
-        }
+        },
+        "protect_edits": true
       }
     },
     "save_task_source_metadata": {

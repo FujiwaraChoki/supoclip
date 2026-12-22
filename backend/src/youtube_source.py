@@ -725,6 +725,28 @@ def _manifest_files(manifest: dict) -> list[str]:
     return names
 
 
+def saved_manifest(video_id: str, storage) -> dict:
+    """Read only the index of media available to a render worker.
+
+    Never call _restore_remote_cache while browsing the transcript. It
+    materializes the entire cache, including sections the user won't use.
+    """
+    if not storage.enabled:
+        directory = cache_dir_for(video_id)
+        manifest = _load_manifest(directory, video_id)
+        return _merge_manifests(
+            _empty_manifest(video_id), manifest,
+            usable=lambda name: Path(name).name == name and (directory / name).is_file(),
+        )
+    import tempfile
+    with tempfile.TemporaryDirectory() as scratch:
+        manifest = _remote_manifest(storage, video_id, Path(scratch))
+    return _merge_manifests(
+        _empty_manifest(video_id), manifest or {},
+        usable=lambda name: Path(name).name == name and name not in {".", ".."},
+    )
+
+
 def _merge_manifests(local: dict, remote: dict, usable: Optional[Callable[[str], bool]] = None) -> dict:
     """``local`` plus the entries only ``remote`` has. ``usable`` filters those by file name."""
     usable = usable or (lambda _name: True)

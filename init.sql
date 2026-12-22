@@ -178,6 +178,7 @@ CREATE TABLE generated_clips (
     reasoning TEXT,                  -- AI reasoning for selection
     clip_order INTEGER NOT NULL,     -- Order within the task
 
+    review_status VARCHAR(8) CHECK (review_status IN ('kept', 'skipped')),
     -- Virality score breakdown
     virality_score INTEGER DEFAULT 0,
     hook_score INTEGER DEFAULT 0,
@@ -197,6 +198,17 @@ CREATE TABLE generated_clips (
 
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Selection links are immutable. A later review or a new clip must never
+-- change which clips the holder can see. Saves still update the same clip.
+CREATE TABLE IF NOT EXISTS clip_selections (
+    token VARCHAR(64) PRIMARY KEY,
+    task_id VARCHAR(36) NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    digest VARCHAR(64) NOT NULL,
+    clip_ids VARCHAR(36)[] NOT NULL CHECK (cardinality(clip_ids) > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (task_id, digest)
 );
 
 CREATE TABLE processing_cache (
@@ -583,6 +595,7 @@ CREATE TRIGGER update_verification_updatedAt BEFORE UPDATE ON verification FOR E
 -- On an existing install: docker compose exec -T postgres psql -U supoclip -d supoclip < scripts/selfhost-schema-repair.sql
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_account_id VARCHAR(255);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS studio_settings JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 ALTER TABLE stripe_webhook_events ADD COLUMN IF NOT EXISTS claim_token VARCHAR(255);
 ALTER TABLE stripe_webhook_events ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMP WITH TIME ZONE;

@@ -180,7 +180,7 @@ podcast episode with written permission).
 | 0–3s | Finished clip playing full screen, hook title visible | "This clip was made automatically from a 40-minute video." |
 | 3–10s | Paste the YouTube URL on the home screen, pick a caption template, click Generate | "Paste a link or upload a file." |
 | 10–20s | Task page: progress messages, then clips appearing (speed up the wait and **label it** "sped up") | "It transcribes, picks the strongest moments, and renders vertical clips." |
-| 20–35s | Clip wall sorted by score; open one; show the score breakdown | "Each clip is scored on hook, engagement, value, and shareability, so you know what to review first." |
+| 20–35s | Compare virality scores in the results, then open the top highlight and show its score above Download | "The virality score helps you decide which clip to watch first." |
 | 35–50s | Editor: trim, change caption style, preview | "Adjust timing and captions before exporting." |
 | 50–60s | Export with the TikTok preset; download completes | "Export for TikTok, Reels, or Shorts. No watermark." |
 | 60–70s | Terminal: `docker compose up -d --build`, then GitHub repo | "It's open source. Run it yourself, or use the hosted app." |

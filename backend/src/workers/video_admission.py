@@ -114,6 +114,10 @@ async def active_task_ids(
                 """
                 SELECT id FROM tasks
                 WHERE team_id = :team_id AND status IN ('queued', 'processing')
+                UNION ALL
+                SELECT 'restyle-' || j.id FROM editor_jobs j
+                JOIN editor_sessions s ON s.id = j.session_id JOIN tasks t ON t.id = s.task_id
+                WHERE t.team_id = :team_id AND j.status IN ('queued', 'rendering') AND j.request ? 'restyle'
                 """
             ),
             {"team_id": team_id},
@@ -124,11 +128,39 @@ async def active_task_ids(
                 """
                 SELECT id FROM tasks
                 WHERE user_id = :user AND team_id IS NULL AND status IN ('queued', 'processing')
+                UNION ALL
+                SELECT 'restyle-' || j.id FROM editor_jobs j
+                JOIN editor_sessions s ON s.id = j.session_id JOIN tasks t ON t.id = s.task_id
+                WHERE t.user_id = :user AND t.team_id IS NULL
+                  AND j.status IN ('queued', 'rendering') AND j.request ? 'restyle'
                 """
             ),
             {"user": user_id},
         )
     return {row[0] for row in rows}
+
+
+async def restyle_editor(ctx, task_id: str, clip_id: str, filename: str, job_id: str,
+                         *, user_id: str, team_id: str | None = None):
+    """Yield the worker to other accounts while this account is at capacity."""
+    from arq import Retry
+    from ..database import AsyncSessionLocal
+    from ..services.editor_service import export_editor
+
+    redis = ctx["redis"]
+    slot = f"restyle-{job_id}"
+    limit = _concurrency_limit(get_config(), team_id)
+    if not await acquire_video_slot(redis, user_id, slot, limit, team_id=team_id):
+        async with AsyncSessionLocal() as db:
+            live = await active_task_ids(db, user_id, team_id=team_id)
+        if slot not in live:
+            return
+        await prune_video_slots(redis, user_id, live, team_id=team_id)
+        raise Retry(defer=10 + secrets.randbelow(10))
+    try:
+        await export_editor(ctx, task_id, clip_id, filename, job_id, save_video=True)
+    finally:
+        await release_video_slot(redis, user_id, slot, team_id=team_id)
 
 
 async def queued_video_tasks(

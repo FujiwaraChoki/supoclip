@@ -86,10 +86,13 @@ Names and properties are typed in one place per side:
 | `video_too_long_shown` | The create page refused a video for its length (`VIDEO_TOO_LONG`, or an upload over the limit) and showed the range picker and/or upgrade; once per video | `source_kind`, `plan`, `duration_minutes`, `max_minutes`, `range_offered`, `upgrade_offered` |
 | `source_range_chosen` | A task was created for a picked part of such a video | `source_kind`, `plan`, `range_minutes`, `start_minutes`, `duration_minutes` |
 | `video_too_long_upgrade_clicked` | "Upgrade to …" in that prompt, before checkout opens (then `checkout_started` on the server) | `plan`, `target_plan`, `duration_minutes` |
-| `editor_opened` | The clip studio loaded a finished task; once per task | `clip_count` |
+| `editor_opened` | Studio opened a completed project, once per visit | `clip_count` |
+| `editor_ready` | The first editable document was loaded, including any recovered draft | `wait_ms` since opening, `has_draft` |
+| `editor_first_change` | A user first changed the document, including undo or restore | `action` (category only), `elapsed_ms` since ready |
 | `ai_edit_submitted` | The studio accepted an AI edit, or refused it at the daily limit | `outcome` (`accepted`, `limit_reached`) |
 | `clip_downloaded` | A clip download started from the task page or studio | `surface` (`task`, `editor`, `editor_queue`), `format` (preset or `original`) |
-| `clips_zip_downloaded` | The ZIP of every clip finished downloading | `surface` |
+| `clips_zip_downloaded` | A ZIP of all or kept clips finished downloading | `surface` |
+| `clip_shared` | The owner copied a share link | `scope` (`all` or `selection`), `clip_count` |
 
 There is no `pricing_viewed`: the pricing page is covered by `$pageview`, and
 the in-app pricing surface is the upgrade dialog.
@@ -131,12 +134,28 @@ when PostHog is configured.
 | `task_completed` | The worker marked the task completed | `task_id`, `workflow`, `has_instructions`, `source_kind`, `clip_count`, `processing_seconds`, `cache_hit` |
 | `task_failed` | The worker marked the task failed (not cancelled) | `task_id`, `workflow`, `source_kind`, `error_code`, `processing_seconds`, `cache_hit`, `kept_outputs` |
 | `clip_exported` | The task's owner downloads a file: a preset export, the original (`?download=true`), the ZIP, or a studio export | `task_id`, `surface` (`preset`, `original`, `zip`, `editor`), `format`, `workflow`, `clip_count` (ZIP), `client` |
+| `editor_save_succeeded` | The worker committed an explicit Save video and replaced the clip | No content or task properties |
 | `social_post_published` | A post went live on its platform | `post_id`, `provider`, `scheduled`, `attempts` |
 
 Backend events carry the `platform` super property (`backend` or `worker`) and
 the request's `trace_id` (`task-<id>` in the worker). `client` is `mcp` when an
 API-key request comes from the MCP server (`User-Agent: supoclip-mcp/<version>`),
 `ios` for the iOS app's header or user agent, else `web`.
+
+The Studio save event omits the trace ID. Studio, share and download events in the
+browser also filter out SDK URL, referrer and profile fields before transmission.
+The events use the existing account identity. No transcript, search term,
+replacement text, file name, share link or clip identifier is needed.
+
+### Studio funnel
+
+Measure `editor_opened` → `editor_ready` → `editor_first_change` →
+`editor_save_succeeded` → any of `clip_downloaded`, `clips_zip_downloaded` or
+`clip_shared`. Count unique people over a consistent window. Compare the
+90th percentile of `wait_ms` to the drop before ready, then break first changes
+down by `action`. A visit can span multiple clips. The final step can involve
+a different clip owned by the same person. Draft autosaves, batch restyles and
+exports of separate copies never count as explicit saves.
 
 ### Suggested funnel
 
