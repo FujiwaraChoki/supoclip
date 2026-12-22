@@ -102,7 +102,8 @@ or next clip. **Resume draft** continues an unfinished edit.
 - In the player, **Download** saves the current clip. The arrow beside it saves
   a copy sized **For TikTok**, **For Reels** or **For Shorts**. It never posts
   anything. **Copy clip link** shares just the one you're watching. Saving an
-  edit updates the video at that link. The **…** menu holds **Delete clip**.
+  edit updates the video at that link. The **…** menu has **Create another clip**
+  and **Delete clip**.
 - On the results page, **Download all** saves a ZIP. **More actions → Copy link to
   all clips** shares the whole project, including clips you create later.
 - **More actions → Disable all share links** revokes the project's links. It
@@ -110,14 +111,16 @@ or next clip. **Resume draft** continues an unfinished edit.
 - **More actions → Delete project** permanently removes every clip, the share
   links and, for uploads, the uploaded video.
 
-Tap a virality score to see its breakdown and any notes on why the moment was
-chosen. With four or more clips, **Timeline** sorts them by their position in
+Scored highlights show one virality score out of 100. Open **Why this moment**
+for any notes on why the clip was chosen. With four or more clips, **Timeline** sorts them by their position in
 the source.
 
 ### Find a moment
 
 Choose **More actions → Find a moment** in results. To start from an existing
-clip, open it and choose **Make a longer or shorter copy**.
+clip, open the player and choose **… → Create another clip**. The start and
+end times are filled in for you. Adjust them to create a separate clip.
+To change the current clip instead, use **Edit → Cut video**, then **Save video**.
 
 Search the transcript for a phrase and step through matches. Select a match,
 drag across words or tap the first and last word. Use **Add sentence before** or **Add sentence after** to include

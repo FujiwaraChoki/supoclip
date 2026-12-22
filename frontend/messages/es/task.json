@@ -362,7 +362,6 @@
   },
   "review": {
     "why": "Por qué se eligió este momento",
-    "details": "Desglose de la puntuación",
     "shareAll": "Copiar enlace a todos los clips",
     "revoke": "Desactivar todos los enlaces compartidos",
     "shareClip": "Copiar enlace del clip"
@@ -370,7 +369,7 @@
   "moment": {
     "title": "Buscar un momento",
     "hint": "Arrastra para seleccionar palabras, toca la primera y la última o introduce los tiempos. Se creará un clip nuevo y se mantendrán los demás.",
-    "expand": "Copia más larga o más corta",
+    "fromClip": "Crear otro clip",
     "search": "Buscar en toda la transcripción",
     "none": "Sin resultados",
     "prevMatch": "Coincidencia anterior",

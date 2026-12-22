@@ -108,7 +108,6 @@ describe("ClipFocus", () => {
         onNavigate={vi.fn()}
         onClose={vi.fn()}
         onDownload={vi.fn()}
-        hookTypeLabel={() => ""}
       />,
     );
     expect(screen.getByText("Source moments")).toBeInTheDocument();
@@ -132,7 +131,6 @@ describe("ClipFocus", () => {
         onNavigate={vi.fn()}
         onClose={vi.fn()}
         onDownload={vi.fn()}
-        hookTypeLabel={() => ""}
       />,
     );
     expect(screen.getByText("Part 3 of 4")).toBeInTheDocument();

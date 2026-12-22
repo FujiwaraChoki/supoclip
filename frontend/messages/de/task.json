@@ -362,7 +362,6 @@
   },
   "review": {
     "why": "Warum diese Szene?",
-    "details": "Bewertung im Detail",
     "shareAll": "Link zu allen Clips kopieren",
     "revoke": "Alle Freigabelinks deaktivieren",
     "shareClip": "Link zum Clip kopieren"
@@ -370,7 +369,7 @@
   "moment": {
     "title": "Szene finden",
     "hint": "Markiere Wörter durch Ziehen, tippe das erste und letzte Wort an oder gib Zeiten ein. So erstellst du einen neuen Clip. Deine anderen Clips bleiben erhalten.",
-    "expand": "Längere oder kürzere Kopie",
+    "fromClip": "Weiteren Clip erstellen",
     "search": "Gesamtes Transkript durchsuchen",
     "none": "Keine Treffer",
     "prevMatch": "Vorheriger Treffer",

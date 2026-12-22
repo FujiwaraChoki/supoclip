@@ -153,9 +153,9 @@ export function MomentPicker({ taskId, seed, initialJob, shared, close, created 
         </div>
       )}
       <Dialog open={!!seed} onOpenChange={open => { if (!open && !busy) close(); }}>
-        <DialogContent className="flex max-h-[94dvh] max-w-3xl flex-col gap-3 overflow-y-auto p-4 sm:p-6">
+        <DialogContent className="flex max-h-[94dvh] max-w-3xl flex-col gap-3 overflow-y-auto p-4 sm:p-6 data-[state=closed]:animate-none">
           <div className="pr-8">
-            <DialogTitle>{t("title")}</DialogTitle>
+            <DialogTitle>{t(seed?.start_time ? "fromClip" : "title")}</DialogTitle>
             <DialogDescription className="mt-1 text-sm">{running ? t("background") : t("hint")}</DialogDescription>
           </div>
           {error && (

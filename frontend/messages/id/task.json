@@ -362,7 +362,6 @@
   },
   "review": {
     "why": "Alasan momen ini dipilih",
-    "details": "Rincian skor",
     "shareAll": "Salin tautan ke semua clip",
     "revoke": "Nonaktifkan semua tautan berbagi",
     "shareClip": "Salin tautan klip"
@@ -370,7 +369,7 @@
   "moment": {
     "title": "Cari momen",
     "hint": "Seret untuk menandai kata, ketuk kata pertama dan terakhir, atau masukkan waktu. Clip baru akan dibuat dan clip lainnya tetap utuh.",
-    "expand": "Salinan lebih panjang/pendek",
+    "fromClip": "Buat klip lain",
     "search": "Cari di seluruh transkrip",
     "none": "Tidak ditemukan",
     "prevMatch": "Hasil sebelumnya",

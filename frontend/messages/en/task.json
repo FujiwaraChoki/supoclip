@@ -362,7 +362,6 @@
   },
   "review": {
     "why": "Why this moment",
-    "details": "Score breakdown",
     "shareAll": "Copy link to all clips",
     "revoke": "Disable all share links",
     "shareClip": "Copy clip link"
@@ -370,7 +369,7 @@
   "moment": {
     "title": "Find a moment",
     "hint": "Drag across words, tap the first and last words, or enter times. This makes a new clip and keeps your other clips intact.",
-    "expand": "Make a longer or shorter copy",
+    "fromClip": "Create another clip",
     "search": "Search the full transcript",
     "none": "No matches",
     "prevMatch": "Previous match",

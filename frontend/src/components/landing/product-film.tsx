@@ -5,13 +5,13 @@ import { useLocale, useTranslations } from "next-intl";
 import { AnimatePresence, motion, useInView, useMotionValue, type MotionValue } from "motion/react";
 import {
   ArrowLeft, ArrowUp, Bot, Captions, ChartColumn, CheckCircle2, ChevronDown, Clock, Download,
-  ExternalLink, Film, Flame, Link2, Loader2, LogOut, MessageSquare, Paintbrush, Paperclip, Pause, Play, Plus, RefreshCw,
-  Scissors, Search, Send, Settings, Share2, Sparkles, Star, Trash2, TrendingUp, Wand2, X,
+  ExternalLink, Film, Flame, Link2, Loader2, LogOut, Paintbrush, Paperclip, Pause, Play, Plus, RefreshCw,
+  Scissors, Search, Send, Settings, Share2, Sparkles, Trash2, Wand2, X,
 } from "lucide-react";
 import Image from "next/image";
 
-import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
-import { ProcessingPanel, ProcessingSlots } from "@/components/app/clip-wall";
+import { ClipCover } from "@/components/app/clip-cover";
+import { ProcessingPanel, ProcessingSlots, ViralityScore } from "@/components/app/clip-wall";
 import { StatusBadge } from "@/components/app/status-badge";
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { Button } from "@/components/ui/button";
@@ -81,10 +81,7 @@ const PATH: Waypoint[] = [
 ];
 const CURSOR_HOME = { x: 900, y: 560 };
 
-const SCORES = [
-  { score: 92, hook: 24, engagement: 22, value: 23, shareability: 23 },
-  { score: 87, hook: 22, engagement: 22, value: 21, shareability: 22 },
-];
+const SCORES = [92, 87];
 
 function ease(x: number) {
   return x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2;
@@ -274,7 +271,7 @@ function FilmTile({ index, onTarget }: { index: number; onTarget?: boolean }) {
       </div>
       <div className="mt-2.5 px-0.5">
         <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{clip.hook}</h3>
-        <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{clip.range}</p>
+        <ViralityScore clip={{ virality_score: SCORES[index] }} compact />
         <div className="mt-2 flex items-center gap-1">
           <span className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md border bg-background px-2 text-xs font-medium shadow-xs">
             <Download className="size-3.5" />{t("download")}
@@ -368,13 +365,6 @@ function FocusDialog() {
   const t = useTranslations("task");
   const tSocial = useTranslations("social");
   const clip = DEMO_CLIPS[0];
-  const scores = SCORES[0];
-  const breakdown = [
-    { key: "hook", icon: MessageSquare },
-    { key: "engagement", icon: TrendingUp },
-    { key: "value", icon: Star },
-    { key: "shareability", icon: Share2 },
-  ] as const;
   return (
     <>
       <motion.div className="absolute inset-0 z-40 bg-black/50" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} />
@@ -402,28 +392,7 @@ function FocusDialog() {
               <h2 className="font-display text-xl font-bold leading-tight">{clip.hook}</h2>
               <p className="mt-1 text-sm tabular-nums text-muted-foreground">{clip.range} · {clip.duration}</p>
             </div>
-            <section className="rounded-xl border p-4">
-              <div className="flex items-center gap-4">
-                <ScoreRing score={scores.score} size={56} className="text-foreground [&>span]:text-base" />
-                <div>
-                  <p className="text-sm font-semibold">{t("virality")}</p>
-                  <p className="text-xs text-muted-foreground">{t("hooks.statistic")}</p>
-                </div>
-              </div>
-              <div className="mt-4 grid grid-cols-2 gap-x-5 gap-y-3">
-                {breakdown.map(({ key, icon: Icon }) => (
-                  <div key={key} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1.5 text-muted-foreground"><Icon className="size-3" />{t(`scores.${key}`)}</span>
-                      <span className="font-medium tabular-nums">{scores[key]}/25</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-foreground" style={{ width: `${(scores[key] / 25) * 100}%` }} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
+            <ViralityScore clip={{ virality_score: SCORES[0] }} />
           </div>
           <div className="mt-auto flex items-center gap-2 border-t bg-muted/30 px-5 py-3">
             <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"><Download className="size-4" />{t("download")}</span>

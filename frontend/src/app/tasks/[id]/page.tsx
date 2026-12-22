@@ -57,7 +57,6 @@ import {
   MoreHorizontal,
   PauseCircle,
   RotateCcw,
-  Scaling,
   Settings2,
   Share2,
   Trash2,
@@ -282,7 +281,6 @@ const TaskClipTile = memo(function TaskClipTile({
   rendering,
   renderingLabel,
   showScore,
-  hookLabel,
   best,
   editable,
   partTotal,
@@ -295,7 +293,6 @@ const TaskClipTile = memo(function TaskClipTile({
   rendering: boolean;
   renderingLabel: string;
   showScore: boolean;
-  hookLabel?: string;
   best: boolean;
   editable: boolean;
   partTotal?: number;
@@ -310,7 +307,7 @@ const TaskClipTile = memo(function TaskClipTile({
       taskId={taskId}
       busy={busy || rendering}
       rendering={rendering ? renderingLabel : undefined}
-      score={showScore && <ViralityScore compact clip={clip} hookLabel={hookLabel} />}
+      score={showScore && <ViralityScore compact clip={clip} />}
       best={best}
       partTotal={partTotal}
       onOpen={handleOpen}
@@ -592,18 +589,6 @@ function TaskResults({ params }: { params: { id: string } }) {
     const mins = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs.toString().padStart(2, "0")}`;
-  };
-
-  const getHookTypeLabel = (hookType: string | null) => {
-    if (!hookType || hookType === "none") return "";
-    const labels: Record<string, string> = {
-      question: t("hooks.question"),
-      statement: t("hooks.statement"),
-      statistic: t("hooks.statistic"),
-      story: t("hooks.story"),
-      contrast: t("hooks.contrast"),
-    };
-    return labels[hookType] || hookType;
   };
 
   const handleEditTitle = async () => {
@@ -1104,7 +1089,6 @@ function TaskResults({ params }: { params: { id: string } }) {
       rendering={renderingClip(clip)}
       renderingLabel={tileRenderingLabel}
       showScore={hasClips && !lockedPreview && SCORED.has(workflow)}
-      hookLabel={getHookTypeLabel(clip.hook_type)}
       best={!isActive && bestScore > 0 && clip.virality_score === bestScore}
       partTotal={partTotal}
       editable={tileEditable}
@@ -1444,7 +1428,6 @@ function TaskResults({ params }: { params: { id: string } }) {
               <SingleClipResult
                 key={clips[0].id}
                 clip={clips[0]}
-                hookLabel={getHookTypeLabel(clips[0].hook_type)}
                 taskId={tileTaskId}
                 busy={pendingAction === clips[0].id}
                 rendering={renderingClip(clips[0])}
@@ -1512,7 +1495,10 @@ function TaskResults({ params }: { params: { id: string } }) {
           onClose={() => setOpenClipId(null)}
           onDownload={preset => handleDownloadClip(focusedClip, preset)}
           onDelete={readOnly || focusedRendering ? undefined : () => { setDeletingClipId(focusedClip.id); setOpenClipId(null); }}
-          hookTypeLabel={getHookTypeLabel}
+          onNewClip={tileEditable && !focusedRendering ? () => {
+            setOpenClipId(null);
+            setMomentSeed({ start_time: focusedClip.start_time, end_time: focusedClip.end_time });
+          } : undefined}
           actions={publishButton(focusedClip)}
         >
           {clipFxNotes(focusedClip.fx_meta).length > 0 && (
@@ -1520,12 +1506,6 @@ function TaskResults({ params }: { params: { id: string } }) {
               {clipFxNotes(focusedClip.fx_meta).map((note) => <li key={note}>{t(`fx.${note}`)}</li>)}
             </ul>
           )}
-        {!lockedPreview && !readOnly && task?.status === "completed" && (
-          <Button size="sm" variant="outline" className="max-w-full" onClick={() => {
-            setOpenClipId(null);
-            setMomentSeed({ start_time: focusedClip.start_time, end_time: focusedClip.end_time });
-          }}><Scaling />{t("moment.expand")}</Button>
-        )}
           <ClipPostList
             posts={socialPosts.filter((post) => post.clip_id === focusedClip.id)}
             onChanged={loadSocialPosts}

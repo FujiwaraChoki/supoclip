@@ -6,7 +6,9 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-22
 
-- **Improved:** Finished clips lead with a Download button, then Edit, on the results page and in the player. Scores read “Virality 84/100” beside the title. Small batches use more of the screen, and Find a moment is under More actions. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+- **Improved:** Highlights show a single virality score out of 100. To make a separate clip from the same footage, open **… → Create another clip** in the player. Use **Edit** to change the current clip. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
+
+- **Improved:** Finished clips lead with a Download button, then Edit, on the results page and in the player. Small batches use more of the screen, and Find a moment is under More actions. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Create shows only what you need to start: paste a link or choose Upload, then Generate clips. Upload limits are in Clip options. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Studio opens on a large preview with the timeline collapsed. Expand it to cut or arrange, and it stays open for your next clip. The opening title is above your captions, word times appear one word at a time, and playback speed, looping and the safe area share one menu. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Restyle is now Change caption style. Pick a look first, then update every eligible clip at once or clear the ones to keep. Clips with your own edits stay protected. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
@@ -18,7 +20,6 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **New:** Open a clip to play, edit, download or share it. Choose a different format from the arrow beside Download. The project page lets you download or share all clips together. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** See more of each clip on your phone, compare animated caption styles in Restyle and collapse the Studio timeline for a larger preview. Expand it to pick up where you left off. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Start a project with one Create button, paste a link or choose Upload. Feedback is in the account menu so it stays clear of the video controls. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
-- **Improved:** See each highlight’s virality score on the results page. Select the score to check hook, engagement, value and shareability when available. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** When you get one clip, play it right on the results page, edit it or download the saved video in one click. Copy the transcript, open “Why this moment” for the selection notes, or use the arrow beside Download for other formats. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Compare caption styles on a plain background in Create and Studio. The same sample sentence loops in each style so you can see the timing and highlights before choosing. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 

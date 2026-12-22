@@ -4,13 +4,12 @@ import Link from "next/link";
 import { memo, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
-  Check, ChevronDown, ChevronLeft, ChevronRight, Download, Flame, Loader2, MessageSquare, MoreHorizontal,
-  Play, Scissors, Share2, Star, Trash2, TrendingUp,
+  Check, ChevronDown, ChevronLeft, ChevronRight, Download, Flame, Loader2, MoreHorizontal,
+  Play, Plus, Scissors, Trash2,
 } from "lucide-react";
-import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
+import { ClipCover } from "@/components/app/clip-cover";
 import DynamicVideoPlayer from "@/components/dynamic-video-player";
 import { TranscriptPreview } from "@/components/transcript-preview";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ClipActions } from "./clip-download";
 import { ClipTranscript } from "./clip-transcript";
@@ -46,8 +45,8 @@ export interface WallClip extends WorkflowClipFields {
   hook_title: string | null;
 }
 
-/** What the score needs; older clips and the studio's list may lack parts of it. */
-export type ScoredClip = Partial<Pick<WallClip, "virality_score" | "hook_score" | "engagement_score" | "value_score" | "shareability_score" | "reasoning" | "workflow_meta">> & { workflow_role?: string | null };
+/** Older clips and the Studio list may have no score. */
+export type ScoredClip = Partial<Pick<WallClip, "virality_score" | "reasoning" | "workflow_meta">> & { workflow_role?: string | null };
 
 type TaskT = ReturnType<typeof useTranslations<"task">>;
 
@@ -116,8 +115,22 @@ export function EditStatus({ clip }: { clip: WallClip }) {
   );
 }
 
-export function whyPicked(clip: ScoredClip) {
+function whyPicked(clip: ScoredClip) {
   return clip.workflow_meta?.why?.trim() || (showsScore(clip) ? clip.reasoning?.trim() : "");
+}
+
+export function MomentReason({ clip }: { clip: ScoredClip }) {
+  const t = useTranslations("task");
+  const why = whyPicked(clip);
+  if (!why) return null;
+  return (
+    <details className="group border-t">
+      <summary className="flex cursor-pointer list-none items-center gap-2 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+        {t("review.why")}<ChevronDown className="size-4 text-muted-foreground group-open:rotate-180" />
+      </summary>
+      <p className="pb-4 text-sm leading-relaxed break-words text-muted-foreground">{why}</p>
+    </details>
+  );
 }
 
 export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, single, score, rendering }: {
@@ -227,79 +240,21 @@ export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, edita
   );
 });
 
-const BREAKDOWN = [
-  { key: "hook_score", labelKey: "hook", icon: MessageSquare },
-  { key: "engagement_score", labelKey: "engagement", icon: TrendingUp },
-  { key: "value_score", labelKey: "value", icon: Star },
-  { key: "shareability_score", labelKey: "shareability", icon: Share2 },
-] as const;
-
-function ScoreDetails({ clip, hookLabel }: { clip: ScoredClip; hookLabel?: string }) {
-  const t = useTranslations("task");
-  return (
-    <>
-      <div className="flex items-center gap-3">
-        <ScoreRing score={clip.virality_score ?? 0} size={56} className="text-foreground [&>span]:text-base" />
-        <div>
-          <p className="text-sm font-semibold">{t("virality")}</p>
-          {hookLabel && <p className="text-xs text-muted-foreground">{hookLabel}</p>}
-        </div>
-      </div>
-      {BREAKDOWN.some(({ key }) => (clip[key] ?? 0) > 0) && <div className="mt-4 grid gap-x-4 gap-y-3 @min-[23rem]:grid-cols-2">
-        {BREAKDOWN.map(({ key, labelKey, icon: Icon }) => (
-          <div key={key} className="space-y-1.5">
-            <div className="flex items-center justify-between gap-1 text-xs">
-              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground [overflow-wrap:anywhere]"><Icon className="size-3 shrink-0" />{t(`scores.${labelKey}`)}</span>
-              <span className="shrink-0 font-medium tabular-nums">{clip[key] ?? 0}/25</span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-              <div className="h-full rounded-full bg-foreground transition-[width] duration-500" style={{ width: `${((clip[key] ?? 0) / 25) * 100}%` }} />
-            </div>
-          </div>
-        ))}
-      </div>}
-    </>
-  );
-}
-
-export function ViralityScore({ clip, hookLabel, compact = false, includeReason = compact }: { clip: ScoredClip; hookLabel?: string; compact?: boolean; includeReason?: boolean }) {
+export function ViralityScore({ clip, compact = false }: { clip: ScoredClip; compact?: boolean }) {
   const t = useTranslations("task");
   if (!showsScore(clip)) return null;
-  const why = includeReason && whyPicked(clip);
-  const label = `${t("virality")} ${clip.virality_score}/100`;
-  const content = (
-    <>
-      <Flame className={cn("size-4 shrink-0 fill-brand/15 text-brand", compact && "@max-[11rem]:hidden")} />
-      <span>{t(compact ? "viralityShort" : "virality")}</span>
-      <span className="font-semibold tabular-nums">{clip.virality_score}<span className="font-normal text-muted-foreground">/100</span></span>
-    </>
-  );
-  const style = cn("inline-flex shrink-0 items-center gap-1 rounded-full bg-brand/10 text-xs font-medium text-foreground",
-    compact ? "h-7 px-2" : "min-h-8 gap-1.5 px-2.5");
-  if (!why && !hookLabel && !BREAKDOWN.some(({ key }) => (clip[key] ?? 0) > 0)) {
-    return <span aria-label={label} role="img" className={style}>{content}</span>;
-  }
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button type="button" aria-label={label} title={t("review.details")}
-          className={cn(style, "transition-colors hover:bg-brand/20 focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-brand/20")}>
-          {content}<ChevronDown className="size-3.5 text-muted-foreground" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" collisionPadding={12} aria-label={t("review.details")}
-        className="max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-1.5rem)] overflow-auto rounded-xl p-4 shadow-lg">
-        <ScoreDetails clip={clip} hookLabel={hookLabel} />
-        {why && <div className="mt-4 border-t pt-3">
-          <p className="mb-1 text-xs font-semibold">{t("review.why")}</p>
-          <p className="text-sm leading-relaxed break-words text-muted-foreground">{why}</p>
-        </div>}
-      </PopoverContent>
-    </Popover>
+    <span role="img" aria-label={`${t("virality")} ${clip.virality_score}/100`}
+      className={cn("inline-flex items-center gap-1.5 rounded-full bg-brand/10 font-medium text-foreground",
+        compact ? "min-h-7 gap-1 px-2 text-xs" : "min-h-8 px-2.5 text-sm")}>
+      <Flame aria-hidden className={cn("size-4 shrink-0 fill-brand/15 text-brand", compact && "@max-[11rem]:hidden")} />
+      <span>{t(compact ? "viralityShort" : "virality")}</span>
+      <span className="whitespace-nowrap font-bold tabular-nums">{clip.virality_score}<span className="text-xs font-normal text-muted-foreground">/100</span></span>
+    </span>
   );
 }
 
-export function ClipFocus({ clip, taskId, index, total, busy, editable, onNavigate, onClose, onDownload, onDelete, onShare, sharing, hookTypeLabel, actions, children }: {
+export function ClipFocus({ clip, taskId, index, total, busy, editable, onNavigate, onClose, onDownload, onDelete, onShare, sharing, onNewClip, actions, children }: {
   clip: WallClip | null;
   taskId: string;
   index: number;
@@ -312,7 +267,7 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
   onDelete?: () => void;
   onShare?: () => void;
   sharing?: boolean;
-  hookTypeLabel: (hookType: string | null) => string;
+  onNewClip?: () => void;
   /** Extra footer actions for the focused clip (e.g. publishing). */
   actions?: React.ReactNode;
   /** Extra detail content rendered below the transcript. */
@@ -321,7 +276,7 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
   const t = useTranslations("task");
   const moments = clip ? sourceMoments(clip) : null;
   const meta = clip?.workflow_meta;
-  const why = clip && whyPicked(clip);
+  const hasMenu = !!(onNewClip || onDelete);
   useEffect(() => {
     if (!clip || total < 2) return;
     const onKey = (event: KeyboardEvent) => {
@@ -355,26 +310,27 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
               />
             </div>
             <div key={clip.id} className="flex min-h-0 min-w-0 flex-col overflow-y-auto">
-              {(total > 1 || onDelete) && (
+              {(total > 1 || hasMenu) && (
                 <div className="sticky top-0 z-10 flex min-h-12 shrink-0 items-center border-b bg-background px-2 text-xs text-muted-foreground md:pr-12">
                   {total > 1 && <>
                     <Button size="icon" variant="ghost" onClick={() => onNavigate(-1)} aria-label={t("previous")}><ChevronLeft /></Button>
                     <span className="tabular-nums" aria-label={t("position", { current: index + 1, total })}>{index + 1}/{total}</span>
                     <Button size="icon" variant="ghost" onClick={() => onNavigate(1)} aria-label={t("next")}><ChevronRight /></Button>
                   </>}
-                  {onDelete && (
+                  {hasMenu && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button size="icon" variant="ghost" className="ml-auto" aria-label={t("clipActions")}><MoreHorizontal /></Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />{t("deleteClip")}</DropdownMenuItem>
+                        {onNewClip && <DropdownMenuItem onSelect={onNewClip}><Plus />{t("moment.fromClip")}</DropdownMenuItem>}
+                        {onDelete && <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />{t("deleteClip")}</DropdownMenuItem>}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
                 </div>
               )}
-              <div className={cn("space-y-4 p-4 sm:p-5", total === 1 && !onDelete && "md:pt-12")}>
+              <div className={cn("space-y-4 p-4 sm:p-5", total === 1 && !hasMenu && "md:pt-12")}>
                 <div>
                   {isPart(clip) && (
                     <p className="mb-1 text-xs font-medium tabular-nums text-muted-foreground">
@@ -388,14 +344,7 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                   </DialogDescription>
                 </div>
 
-                {showsScore(clip) ? (
-                  <ViralityScore clip={clip} hookLabel={hookTypeLabel(clip.hook_type)} includeReason />
-                ) : why && (
-                  <details className="text-sm">
-                    <summary className="cursor-pointer text-muted-foreground">{t("review.why")}</summary>
-                    <p className="mt-2 leading-relaxed">{why}</p>
-                  </details>
-                )}
+                <ViralityScore clip={clip} />
 
                 <ClipActions clip={clip} taskId={taskId} editable={editable} busy={busy} onDownload={onDownload} onShare={onShare} sharing={sharing}>
                   {actions}
@@ -420,6 +369,7 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                 )}
 
                 {clip.text && <ClipTranscript text={clip.text} />}
+                <MomentReason clip={clip} />
                 {children}
               </div>
             </div>

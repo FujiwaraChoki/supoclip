@@ -2,14 +2,14 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { ChevronDown, Expand, Loader2, Play } from "lucide-react";
+import { Expand, Loader2, Play } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ClipActions } from "./clip-download";
 import { ClipTranscript } from "./clip-transcript";
 import { getClipUrl } from "@/lib/clip-actions";
 import { formatClipDuration } from "@/lib/generations";
-import { clipTitle, EditStatus, ViralityScore, whyPicked, type WallClip } from "./clip-wall";
+import { clipTitle, EditStatus, ViralityScore, MomentReason, type WallClip } from "./clip-wall";
 
 function ResultPlayer({ clip, title, onOpen, rendering }: {
   clip: WallClip;
@@ -85,9 +85,8 @@ function ResultPlayer({ clip, title, onOpen, rendering }: {
   );
 }
 
-export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, editable, onOpen, onDownload, onShare, sharing, publish }: {
+export function SingleClipResult({ clip, taskId, rendering, busy, editable, onOpen, onDownload, onShare, sharing, publish }: {
   clip: WallClip;
-  hookLabel?: string;
   taskId: string;
   rendering: boolean;
   busy: boolean;
@@ -100,7 +99,6 @@ export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, edi
 }) {
   const t = useTranslations("task");
   const title = clipTitle(clip, t);
-  const why = whyPicked(clip);
   return (
     <article data-tour="task-clips" aria-busy={rendering} className="flex min-w-0 flex-col gap-5 md:flex-row md:gap-10 lg:gap-14">
       <ResultPlayer key={rendering ? "rendering" : clip.media_version ?? clip.filename} clip={clip} title={title} rendering={rendering} onOpen={onOpen} />
@@ -108,7 +106,7 @@ export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, edi
         <div>
           <h2 className="font-display text-xl font-bold leading-tight tracking-tight break-words sm:text-2xl lg:text-3xl">{title}</h2>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums text-muted-foreground">
-            <ViralityScore clip={clip} hookLabel={hookLabel} />
+            <ViralityScore clip={clip} />
             {clip.start_time && <span className="max-sm:text-xs">{t("sourceMoment", { time: clip.start_time })}</span>}
             {editable && <EditStatus clip={clip} />}
           </div>
@@ -118,14 +116,7 @@ export function SingleClipResult({ clip, hookLabel, taskId, rendering, busy, edi
           {publish}
         </ClipActions>
         {clip.text && <ClipTranscript text={clip.text} />}
-        {why && (
-          <details className="group border-t">
-            <summary className="flex cursor-pointer list-none items-center gap-2 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-              {t("review.why")}<ChevronDown className="size-4 text-muted-foreground group-open:rotate-180" />
-            </summary>
-            <p className="pb-4 text-sm leading-relaxed break-words text-muted-foreground">{why}</p>
-          </details>
-        )}
+        <MomentReason clip={clip} />
       </div>
     </article>
   );

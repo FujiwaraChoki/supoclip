@@ -241,7 +241,6 @@ export default function SharedGenerationPage() {
         onNavigate={(delta) => setFocusIndex((i) => (i === null ? i : (i + delta + clips.length) % clips.length))}
         onClose={() => setFocusIndex(null)}
         onDownload={() => { if (focused) download(task.clips.find((item) => item.id === focused.id)!); }}
-        hookTypeLabel={() => ""}
       />
     </main>
   );
