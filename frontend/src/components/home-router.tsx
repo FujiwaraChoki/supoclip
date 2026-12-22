@@ -91,7 +91,8 @@ function SignedInHome() {
   const status = useAgentStatus();
   const onboarding = useOnboardingStatus();
   const [flow, updateFlow] = usePebbleFlow(session?.user?.id);
-  const mode = params.get("mode");
+  // A saved link (`/?resume=generation`) goes back into the create form, whichever home the person chose.
+  const mode = params.get("mode") ?? (params.get("resume") === "generation" ? "manual" : null);
   const waiting = status === undefined || onboarding === undefined;
   const pebble = onboarding?.variant === "pebble";
   const home = homeScreenFor(pebble && status ? { ...status, offer_choice: false } : status, mode);

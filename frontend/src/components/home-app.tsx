@@ -412,7 +412,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     const outcome = checkoutOutcome(searchParams);
     const pending = readPendingGeneration();
     clearPendingGeneration();
-    router.replace("/", { scroll: false });
+    // Where the agent is home, "/" would swap this form, and the link in it, for the agent.
+    router.replace(agentLink === "/" ? "/?mode=manual" : "/", { scroll: false });
     if (!pending) return;
     if (pending.url) setUrl(pending.url);
     setResumed({ pending, outcome });
