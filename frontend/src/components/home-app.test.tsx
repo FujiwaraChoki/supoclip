@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -107,6 +108,7 @@ let preferenceSaves: unknown[];
 let settingsSaves: Array<{ createSettings: Record<string, unknown>; fontFamily?: string }>;
 let savedCreateSettings: unknown;
 let savedStudioSettings: unknown;
+let savedTasks: unknown[] = [];
 let savedFontFamily: string;
 let storage: Map<string, string>;
 let summaryResponse: Record<string, unknown>;
@@ -132,6 +134,7 @@ beforeEach(() => {
   settingsSaves = [];
   savedCreateSettings = undefined;
   savedStudioSettings = undefined;
+  savedTasks = [];
   savedFontFamily = "TikTokSans-Regular";
   storage = new Map();
   vi.stubGlobal("localStorage", {
@@ -156,7 +159,7 @@ beforeEach(() => {
       }
       return Response.json({ clipLength: savedClipLength, createSettings: savedCreateSettings, fontFamily: savedFontFamily, studioSettings: savedStudioSettings });
     }
-    if (url.includes("/api/tasks")) return Response.json({ tasks: [] });
+    if (url.includes("/api/tasks")) return Response.json({ tasks: savedTasks });
     if (url.includes("/api/fonts")) return Response.json({ fonts: [] });
     if (url.includes("caption-templates")) {
       templateRequests.push(url);
@@ -201,10 +204,10 @@ function pasteIntoUrl(text: string) {
   fireEvent.change(input, { target: { value: text } });
 }
 
-const settingsChip = () => screen.getByRole("button", { name: /^Settings:/ });
+const settingsChip = () => screen.getByRole("button", { name: /^Clip options:/ });
 
 function openSettings() {
-  if (!screen.queryByRole("tablist", { name: "Settings" })) fireEvent.click(settingsChip());
+  if (!screen.queryByRole("tablist", { name: "Clip options" })) fireEvent.click(settingsChip());
 }
 
 function openSection(name: RegExp) {
@@ -225,12 +228,36 @@ async function submit(name: string) {
   return created[0];
 }
 
+describe("before the first batch", () => {
+  const locked = { reason: "plan", lapsed: false } as NonNullable<ComponentProps<typeof HomeApp>>["agentLocked"];
+
+  it("shows only the composer, with every action named", async () => {
+    render(<HomeApp agentLocked={locked} />, { wrapper: TooltipProvider });
+    expect(await screen.findByPlaceholderText("Paste a video link")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate clips" })).toHaveTextContent("Generate clips");
+    expect(screen.getByText("Upload")).toBeInTheDocument();
+    expect(screen.getByText("YouTube, Twitch or Kick link, or your own video up to 2 GB")).toBeInTheDocument();
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith("/api/tasks/"))).toBe(true));
+    await act(async () => {});
+    expect(screen.queryByRole("heading", { name: "Recent" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Ask the agent instead")).not.toBeInTheDocument();
+    expect(screen.queryByText("Creator")).not.toBeInTheDocument();
+  });
+
+  it("brings recent projects and the agent back afterwards", async () => {
+    savedTasks = [{ id: "one", source_title: "Talk", source_type: "upload", status: "completed", clips_count: 2, created_at: "2026-01-01T00:00:00Z" }];
+    render(<HomeApp agentLocked={locked} />, { wrapper: TooltipProvider });
+    expect(await screen.findByRole("heading", { name: "Recent" })).toBeInTheDocument();
+    expect(screen.getByText("Creator")).toBeInTheDocument();
+  });
+});
+
 it("states the upload limit and rejects a file over it before upload", async () => {
   render(<HomeApp />, { wrapper: TooltipProvider });
 
   expect(await screen.findByText(/Uploads up to 2 GB/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Upload limits and details" }));
-  const details = within(await screen.findByRole("dialog"));
+  openSection(/^Upload limits/);
+  const details = within(await screen.findByRole("tabpanel"));
   expect(details.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
   expect(details.getByText(/above 1080p or 60 fps are scaled down automatically/)).toBeInTheDocument();
 
@@ -287,7 +314,7 @@ describe("when the server does not offer workflows", () => {
       expect(document.querySelector('[data-tour="workflow-picker"]')).toBeNull();
       openSettings();
       expect(screen.queryByRole("tab", { name: /Advanced/ })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Upload limits and details" }));
+      openSection(/^Upload limits/);
       expect(screen.queryByRole("button", { name: "Take the tour" })).not.toBeInTheDocument();
       fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
@@ -379,7 +406,7 @@ describe("when workflows are enabled", () => {
   it("links to the workflows tour", async () => {
     await renderHome();
     expect(document.querySelector('[data-tour="workflow-picker"]')).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Upload limits and details" }));
+    openSection(/^Upload limits/);
     expect(await screen.findByRole("button", { name: "Take the tour" })).toBeInTheDocument();
   });
 
@@ -1133,7 +1160,7 @@ describe("dynamic edits", () => {
 
   it("opens the settings menu on the section a tour step talks about, and closes it after", async () => {
     await renderWithEdits();
-    expect(screen.queryByRole("tablist", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "Clip options" })).not.toBeInTheDocument();
     act(() => tour.props?.onSettingsSection?.("edits"));
     await waitFor(() => expect(screen.getByRole("tab", { name: /Edits/ })).toHaveAttribute("aria-selected", "true"));
     expect(document.querySelector('[data-tour="edit-intensity"]')).not.toBeNull();
@@ -1141,7 +1168,7 @@ describe("dynamic edits", () => {
     act(() => tour.props?.onSettingsSection?.("captions"));
     await waitFor(() => expect(document.querySelector('[data-tour="caption-styles"]')).not.toBeNull());
     act(() => tour.props?.onEnd?.());
-    await waitFor(() => expect(screen.queryByRole("tablist", { name: "Settings" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("tablist", { name: "Clip options" })).not.toBeInTheDocument());
   });
 });
 

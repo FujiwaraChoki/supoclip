@@ -41,7 +41,6 @@ import { UpgradeDialog, UpgradeNudge, getUpgradeState, memberLimitReason, upgrad
 import { getPublicBillingPlans, type PublicBillingPlan } from "@/lib/billing-plans";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
 import { useSession } from "@/lib/auth-client";
@@ -297,6 +296,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     if (generations.data) return generations.data.slice(0, RECENT_COUNT);
     return generations.isError ? [] : null;
   }, [generations.data, generations.isError]);
+  // Before the first batch the page is only the composer: no empty library, no second way to start.
+  const hasGenerations = Boolean(recent?.length);
   const [billingSummary, updateBillingSummary] = useBillingSummary(Boolean(session?.user?.id));
   const [upgradeReason, setUpgradeReason] = useState<UpgradeReason | null>(null);
   const [lastUpgradeReason, setLastUpgradeReason] = useState<UpgradeReason>({ kind: "start" });
@@ -1323,6 +1324,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         minutes: billingSummary.max_youtube_duration_seconds / 60,
       })
     : null;
+  const sourceLimits = `${t("uploadLimits", { size: formatUploadLimit(uploadLimitBytes) })}${limitNote ? ` ${limitNote}` : ""}`;
+  const liveHintShown = Boolean(liveClippingOn && billingSummary?.can_clip_live && !url.trim() && !file);
 
   return (
     <AppShell tour={{ busy: hasSource || isLoading || upgradeReason !== null, onWorkflow: previewWorkflow, onEnd: endTour, onSettingsSection: openSettingsSection }}>
@@ -1564,9 +1567,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               </div>
             )}
 
-            <div className="flex items-center gap-1 px-3 pb-3 sm:px-4">
+            <div className="flex flex-wrap items-center gap-1 px-3 pb-3 sm:flex-nowrap sm:px-4">
               {!file && (
-                <Chip className="h-9 shrink-0 rounded-lg border-foreground/25 bg-background px-2 text-sm text-foreground shadow-xs sm:px-3" onClick={() => fileInputRef.current?.click()} disabled={controlsDisabled} aria-label={t("uploadFile")} aria-describedby="source-limits">
+                <Chip className="h-9 shrink-0 rounded-lg border-foreground/25 bg-background px-2 text-sm text-foreground shadow-xs sm:px-3" onClick={() => fileInputRef.current?.click()} disabled={controlsDisabled} aria-label={t("uploadFile")} title={sourceLimits} aria-describedby="source-limits">
                   <Upload className="size-4" />{t("upload")}
                 </Chip>
               )}
@@ -1798,73 +1801,72 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                       disabled={controlsDisabled}
                     />
                   ) }] : []),
+                  { id: "limits", additional: (brollAvailable && !brollInEdits) || (workflowsEnabled && advancedSchema.length > 0), label: t("composerSettings.limits"), icon: <Info />, content: (
+                    <div className="space-y-3 text-sm text-muted-foreground">
+                      <p>{t("uploadLimits", { size: formatUploadLimit(uploadLimitBytes) })}</p>
+                      {limitNote && <p>{limitNote}</p>}
+                      <p>
+                        {t.rich("completionEmails", {
+                          settings: (chunks) => (
+                            <Link href="/settings" className="font-medium text-foreground underline-offset-2 hover:underline">{chunks}</Link>
+                          ),
+                        })}
+                      </p>
+                      {workflowsEnabled && <button type="button" onClick={() => window.location.assign("/?tour=workflows")} className="block font-medium text-foreground underline-offset-2 hover:underline">{t("composerSettings.tour")}</button>}
+                    </div>
+                  ) },
                 ]}
                 trigger={
-                  <Chip data-tour="composer-settings" disabled={controlsDisabled} active={settingsChanged} className="min-w-0 max-sm:gap-1 max-sm:px-2">
+                  <Chip data-tour="composer-settings" disabled={controlsDisabled} active={settingsChanged} className="min-w-0 max-sm:h-9">
                     <SlidersHorizontal className="size-3.5 shrink-0" />
                     <span className="sr-only">{t("composerSettings.chip")}: </span>
                     <span className="truncate max-sm:sr-only">{activePreset && activePreset.name + " · "}{settingsSummary}</span>
-                    <span aria-hidden className="truncate sm:hidden max-[390px]:hidden">{t("composerSettings.chip")}</span>
+                    <span aria-hidden className="truncate sm:hidden">{t("composerSettings.chip")}</span>
                     {changedCount > 0 && <span className="shrink-0 rounded-full bg-foreground px-1.5 text-[10px] text-background">{changedCount}</span>}
                     <ChevronDown className="size-3 shrink-0 opacity-60" />
                   </Chip>
                 }
               />
 
-              <div className="ml-auto flex shrink-0 items-center gap-2">
+              <div className="flex items-center gap-2 max-sm:mt-1 max-sm:w-full sm:ml-auto sm:shrink-0">
                 {/* The shortcut hint gives way to the workflow chips; empty, it takes no room. */}
                 <span className="hidden text-xs text-muted-foreground sm:inline-flex sm:items-center sm:gap-1 sm:empty:hidden">
                   {isLoading ? <span role="status">{statusMessage || t("status.working")}</span> : hasSource && !workflowsEnabled ? <><Kbd>⌘</Kbd><Kbd>↵</Kbd></> : null}
                 </span>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <button type="button" aria-label={t("composerSettings.limits")} title={t("composerSettings.limits")} className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <Info className="size-4" />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverContent align="end" collisionPadding={12} className="w-[min(92vw,320px)] space-y-2 rounded-2xl text-xs text-muted-foreground">
-                    <p>{t("uploadLimits", { size: formatUploadLimit(uploadLimitBytes) })}</p>
-                    {limitNote && <p>{limitNote}</p>}
-                    {workflowsEnabled && <button type="button" onClick={() => window.location.assign("/?tour=workflows")} className="block font-medium text-foreground underline-offset-2 hover:underline">{t("composerSettings.tour")}</button>}
-                    <p>
-                      {t.rich("completionEmails", {
-                        settings: (chunks) => (
-                          <Link href="/settings" className="font-medium text-foreground underline-offset-2 hover:underline">{chunks}</Link>
-                        ),
-                      })}
-                    </p>
-                  </PopoverContent>
-                </Popover>
                 <Button
                   type="submit"
-                  size="icon"
                   data-tour="composer-generate"
                   aria-label={liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}
                   title={liveSubmitLabel ?? undefined}
                   disabled={!hasSource || isLoading || lengthLoading || awaitingWorkflows || awaitingEditStyles || topicProblem !== null || instructionsTooLong || advancedProblem !== null}
-                  className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 lg:w-auto lg:rounded-lg lg:px-4"
+                  className="h-11 rounded-lg bg-brand px-4 text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 max-sm:w-full sm:h-9"
                 >
-                  <span className="hidden lg:inline">{liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}</span>
+                  <span className="truncate">{liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}</span>
                   {isLoading ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
                 </Button>
               </div>
             </div>
           </form>
 
-          {liveClippingOn && billingSummary?.can_clip_live && !url.trim() && !file && (
+          {!url.trim() && !file && !liveHintShown && (
+            <p className="mt-3 text-center text-xs text-muted-foreground">
+              {t("sourceHint", { size: formatUploadLimit(uploadLimitBytes) })}
+            </p>
+          )}
+          {liveHintShown && (
             <p data-tour="live-hint" className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
               <span aria-hidden className="inline-flex size-1.5 shrink-0 rounded-full bg-red-500" />
               {t("liveHint")}
             </p>
           )}
-          {agentLink && (
+          {agentLink && hasGenerations && (
             <p className="mt-3 text-center text-xs text-muted-foreground">
               <Link href={agentLink} className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline">
                 <PebbleIcon className="size-3.5" />{t("askAgentInstead")}
               </Link>
             </p>
           )}
-          {agentLocked && (
+          {agentLocked && (hasGenerations || agentLocked.lapsed) && (
             <p className="mt-3 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center text-xs text-muted-foreground">
               {agentLocked.lapsed && <span>{t(agentLocked.reason === "trial_used" ? "agentTrialEnded" : "agentLapsed")}</span>}
               <button
@@ -1941,33 +1943,23 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
           )}
 
           <p id="source-limits" className="sr-only">
-            {t("uploadLimits", { size: formatUploadLimit(uploadLimitBytes) })}{limitNote ? ` ${limitNote}` : ""}
+            {sourceLimits}
           </p>
         </div>
 
-        <section className="mt-16 md:mt-24" aria-labelledby="recent-heading">
-          <div className="mb-4 flex items-end justify-between">
-            <h2 id="recent-heading" className="font-display text-lg font-bold tracking-tight">{t("recent")}</h2>
-            {recent && recent.length > 0 && (
+        {recent && hasGenerations && (
+          <section className="mt-16 md:mt-24" aria-labelledby="recent-heading">
+            <div className="mb-4 flex items-end justify-between">
+              <h2 id="recent-heading" className="font-display text-lg font-bold tracking-tight">{t("recent")}</h2>
               <Link href="/list" className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
                 {t("viewLibrary")}<ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
               </Link>
-            )}
-          </div>
-          {recent === null ? (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-              {[0, 1, 2, 3].map((key) => <Skeleton key={key} className="aspect-[3/4] rounded-xl" />)}
             </div>
-          ) : recent.length === 0 ? (
-            <div className="rounded-2xl border border-dashed p-10 text-center text-sm text-muted-foreground">
-              {t("recentEmpty")}
-            </div>
-          ) : (
             <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
               {recent.map((generation) => <GenerationCard key={generation.id} generation={generation} />)}
             </div>
-          )}
-        </section>
+          </section>
+        )}
       </main>
       <UpgradeDialog
         open={upgradeReason !== null}

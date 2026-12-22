@@ -27,8 +27,8 @@
   "drop": "Loslassen, um dein Video hochzuladen",
   "readyToUpload": "{size} · bereit zum Hochladen",
   "removeFile": "Datei entfernen",
-  "youtubeUrl": "YouTube-URL",
-  "urlPlaceholder": "Füg einen YouTube-Link ein oder zieh eine Videodatei hierher",
+  "youtubeUrl": "YouTube-, Twitch- oder Kick-Link",
+  "urlPlaceholder": "Video-Link einfügen",
   "uploadFile": "Eine Videodatei hochladen",
   "upload": "Hochladen",
   "defaultTemplate": "Standard",
@@ -77,9 +77,9 @@
   "brollHint": "Fügt Stock-Footage von Pexels ein, wo der Sprecher etwas Zeigbares nennt",
   "cleanup": "Bereinigung",
   "composerSettings": {
-    "chip": "Einstellungen",
+    "chip": "Clip-Optionen",
     "tour": "Tour starten",
-    "limits": "Upload-Limits und Details",
+    "limits": "Upload-Limits",
     "reset": "Alle Einstellungen zurücksetzen",
     "on": "An",
     "off": "Aus"
@@ -100,7 +100,6 @@
   "completionEmails": "E-Mails zum Abschluss folgen deiner Einstellung unter <settings>Einstellungen</settings>.",
   "recent": "Zuletzt",
   "viewLibrary": "Bibliothek ansehen",
-  "recentEmpty": "Deine Clips erscheinen hier. Füg oben einen Link ein, um deine erste Runde zu machen.",
   "previewHook": "Dein Hook-Titel landet hier",
   "previewCaptions": "So sehen deine Untertitel aus",
   "captionSize": {
@@ -630,5 +629,6 @@
     "bottom": "Unten",
     "auto": "Auto",
     "fontError": "Die Untertitelschrift konnte nicht geladen werden. Das gespeicherte Video kann anders aussehen."
-  }
+  },
+  "sourceHint": "Link von YouTube, Twitch oder Kick oder dein eigenes Video bis {size}"
 }

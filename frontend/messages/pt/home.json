@@ -27,8 +27,8 @@
   "drop": "Solte para enviar seu vídeo",
   "readyToUpload": "{size} · pronto para enviar",
   "removeFile": "Remover arquivo",
-  "youtubeUrl": "URL do YouTube",
-  "urlPlaceholder": "Cole um link do YouTube ou solte um arquivo de vídeo",
+  "youtubeUrl": "Link do YouTube, Twitch ou Kick",
+  "urlPlaceholder": "Cole o link de um vídeo",
   "uploadFile": "Enviar um arquivo de vídeo",
   "upload": "Enviar",
   "defaultTemplate": "Padrão",
@@ -77,9 +77,9 @@
   "brollHint": "Adiciona imagens de banco do Pexels quando quem fala cita algo que dá para mostrar",
   "cleanup": "Limpeza",
   "composerSettings": {
-    "chip": "Configurações",
+    "chip": "Opções de clipe",
     "tour": "Fazer o tour",
-    "limits": "Limites de envio e detalhes",
+    "limits": "Limites de envio",
     "reset": "Redefinir todas as configurações",
     "on": "Ativado",
     "off": "Desativado"
@@ -100,7 +100,6 @@
   "completionEmails": "Os e-mails de conclusão seguem sua preferência em <settings>Configurações</settings>.",
   "recent": "Recentes",
   "viewLibrary": "Ver biblioteca",
-  "recentEmpty": "Seus clipes aparecem aqui. Cole um link acima para fazer o primeiro lote.",
   "previewHook": "O título do seu gancho fica aqui",
   "previewCaptions": "É assim que suas legendas aparecem",
   "captionSize": {
@@ -630,5 +629,6 @@
     "bottom": "Base",
     "auto": "Auto",
     "fontError": "Não foi possível carregar a fonte das legendas. O vídeo salvo pode ficar diferente."
-  }
+  },
+  "sourceHint": "Link do YouTube, Twitch ou Kick, ou seu próprio vídeo de até {size}"
 }

@@ -27,8 +27,8 @@
   "drop": "Lepas untuk mengunggah videomu",
   "readyToUpload": "{size} · siap diunggah",
   "removeFile": "Hapus file",
-  "youtubeUrl": "URL YouTube, Twitch, atau Kick",
-  "urlPlaceholder": "Tempel tautan VOD/clip YouTube, Twitch, atau Kick",
+  "youtubeUrl": "Tautan YouTube, Twitch, atau Kick",
+  "urlPlaceholder": "Tempel tautan video",
   "uploadFile": "Unggah file video",
   "upload": "Unggah",
   "defaultTemplate": "Bawaan",
@@ -77,9 +77,9 @@
   "brollHint": "Menambahkan stok video dari Pexels saat pembicara menyebut sesuatu yang bisa ditampilkan",
   "cleanup": "Pembersihan",
   "composerSettings": {
-    "chip": "Pengaturan",
+    "chip": "Opsi clip",
     "tour": "Ikuti tur",
-    "limits": "Batas unggahan dan detail",
+    "limits": "Batas unggahan",
     "reset": "Atur ulang semua pengaturan",
     "on": "Aktif",
     "off": "Nonaktif"
@@ -100,7 +100,6 @@
   "completionEmails": "Email selesai mengikuti preferensimu di <settings>Pengaturan</settings>.",
   "recent": "Terbaru",
   "viewLibrary": "Lihat pustaka",
-  "recentEmpty": "Clip-mu akan muncul di sini. Tempel tautan di atas untuk batch pertama.",
   "previewHook": "Judul hook-mu mendarat di sini",
   "previewCaptions": "Begini tampilan caption-mu",
   "captionSize": {
@@ -630,5 +629,6 @@
     "bottom": "Bawah",
     "auto": "Otomatis",
     "fontError": "Font takarir gagal dimuat. Tampilan video yang disimpan mungkin berbeda."
-  }
+  },
+  "sourceHint": "Tautan YouTube, Twitch, atau Kick, atau videomu sendiri hingga {size}"
 }

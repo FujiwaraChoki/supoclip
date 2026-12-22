@@ -28,7 +28,7 @@
   "readyToUpload": "{size} · ready to upload",
   "removeFile": "Remove file",
   "youtubeUrl": "YouTube, Twitch, or Kick URL",
-  "urlPlaceholder": "Paste a YouTube, Twitch, or Kick VOD/clip link",
+  "urlPlaceholder": "Paste a video link",
   "uploadFile": "Upload a video file",
   "upload": "Upload",
   "defaultTemplate": "Default",
@@ -77,9 +77,9 @@
   "brollHint": "Adds stock footage from Pexels where the speaker names something you can show",
   "cleanup": "Cleanup",
   "composerSettings": {
-    "chip": "Settings",
+    "chip": "Clip options",
     "tour": "Take the tour",
-    "limits": "Upload limits and details",
+    "limits": "Upload limits",
     "reset": "Reset all settings",
     "on": "On",
     "off": "Off"
@@ -100,7 +100,6 @@
   "completionEmails": "Completion emails follow your preference in <settings>Settings</settings>.",
   "recent": "Recent",
   "viewLibrary": "View library",
-  "recentEmpty": "Your clips will show up here. Paste a link above to make your first batch.",
   "previewHook": "Your hook title lands here",
   "previewCaptions": "This is how your captions look",
   "captionSize": {
@@ -630,5 +629,6 @@
     "bottom": "Bottom",
     "auto": "Auto",
     "fontError": "The caption font couldn’t load. The saved video may look different."
-  }
+  },
+  "sourceHint": "YouTube, Twitch or Kick link, or your own video up to {size}"
 }

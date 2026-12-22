@@ -27,8 +27,8 @@
   "drop": "Suelta para subir tu video",
   "readyToUpload": "{size} · listo para subir",
   "removeFile": "Quitar archivo",
-  "youtubeUrl": "URL de YouTube",
-  "urlPlaceholder": "Pega un enlace de YouTube o suelta un archivo de video",
+  "youtubeUrl": "Enlace de YouTube, Twitch o Kick",
+  "urlPlaceholder": "Pega el enlace de un vídeo",
   "uploadFile": "Subir un archivo de video",
   "upload": "Subir",
   "defaultTemplate": "Predeterminado",
@@ -77,9 +77,9 @@
   "brollHint": "Añade metraje de archivo de Pexels cuando se menciona algo que se puede mostrar",
   "cleanup": "Limpieza",
   "composerSettings": {
-    "chip": "Ajustes",
+    "chip": "Opciones de clip",
     "tour": "Ver el recorrido",
-    "limits": "Límites de subida y detalles",
+    "limits": "Límites de subida",
     "reset": "Restablecer todos los ajustes",
     "on": "Activado",
     "off": "Desactivado"
@@ -100,7 +100,6 @@
   "completionEmails": "Los correos de finalización siguen tu preferencia en <settings>Ajustes</settings>.",
   "recent": "Recientes",
   "viewLibrary": "Ver biblioteca",
-  "recentEmpty": "Tus clips aparecerán aquí. Pega un enlace arriba para crear tu primer lote.",
   "previewHook": "El título de tu gancho va aquí",
   "previewCaptions": "Así se ven tus subtítulos",
   "captionSize": {
@@ -630,5 +629,6 @@
     "bottom": "Abajo",
     "auto": "Auto",
     "fontError": "No se pudo cargar la fuente de los subtítulos. El vídeo guardado puede verse diferente."
-  }
+  },
+  "sourceHint": "Enlace de YouTube, Twitch o Kick, o tu propio vídeo de hasta {size}"
 }
