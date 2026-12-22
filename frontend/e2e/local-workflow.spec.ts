@@ -38,14 +38,14 @@ test.describe.serial("real local processing and editing", () => {
   test("YouTube submission, live completion, playback and mobile layout", async ({ page }, info) => {
     test.setTimeout(540_000);
     await page.locator("#youtube-url").fill(sourceUrl);
-    await page.getByRole("button", { name: "Process Video", exact: true }).click();
+    await page.getByRole("button", { name: "Generate clips", exact: true }).click();
     await page.waitForURL(/\/tasks\/[^/]+$/);
     taskId = new URL(page.url()).pathname.split("/").pop()!;
     const task = await waitForTask(page, taskId);
     expect(task.clips.length).toBeGreaterThan(0);
     clipId = task.clips[0].id;
     // Completion and clips must appear without a reload.
-    await expect(page.getByText("Completed", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Download", exact: true }).first()).toBeVisible();
     const video = page.locator("video").first();
     await expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2);
     await video.evaluate(async v => { const el = v as HTMLVideoElement; el.muted = true; await el.play(); });
@@ -160,9 +160,9 @@ test.describe.serial("real local processing and editing", () => {
   test("upload uses direct authorization and processes a real local video", async ({ page }) => {
     test.skip(!sourceFile, "Set LOCAL_TEST_VIDEO_PATH to a real video fixture");
     test.setTimeout(540_000);
-    await page.getByRole("button", { name: "Upload Video", exact: true }).click();
+    await page.getByRole("button", { name: "Upload a video file", exact: true }).click();
     await page.locator("#video-upload").setInputFiles(sourceFile!);
-    await page.getByRole("button", { name: "Process Video", exact: true }).click();
+    await page.getByRole("button", { name: "Generate clips", exact: true }).click();
     await page.waitForURL(/\/tasks\/[^/]+$/);
     const uploadedTaskId = new URL(page.url()).pathname.split("/").pop()!;
     const task = await waitForTask(page, uploadedTaskId);
