@@ -705,5 +705,118 @@
         "answer": "Cakupan bahasa bergantung pada penyedia transkripsi yang dikonfigurasi. AssemblyAI dengan Universal-2 menggunakan daftar di atas; Whisper lokal bergantung pada model yang diinstal. Penyedia subtitle YouTube bergantung pada subtitle yang tersedia untuk video tersebut dan memerlukan sumber YouTube. Penyedia analisis AI dikonfigurasi terpisah dari transkripsi."
       }
     }
+  },
+  "combined": {
+    "hero": {
+      "title": "Ubah satu video panjang jadi <mark>klip untuk seminggu</mark>",
+      "body": "Tempel tautan YouTube, Twitch, atau Kick. SupoClip menemukan momen terbaik, memotongnya jadi vertikal, dan menambahkan subtitle.",
+      "linkLabel": "Tautan video",
+      "linkPlaceholder": "Tempel tautan video",
+      "cta": "Buat klip gratis",
+      "ctaHosted": "Coba aplikasi host",
+      "upload": "Unggah file",
+      "note": "Klip pertama gratis. Tanpa kartu, tanpa watermark."
+    },
+    "demo": {
+      "label": "Yang dikerjakan SupoClip pada video Anda",
+      "raw": "Video Anda",
+      "clipAlt": "Klip vertikal siap unggah dengan subtitle",
+      "tabs": {
+        "clips": {
+          "name": "Klip AI",
+          "body": "Menemukan momen terbaik di video Anda, siap untuk diunggah."
+        },
+        "captions": {
+          "name": "Subtitle",
+          "body": "Setiap kata diberi subtitle tepat waktu, dalam 99+ bahasa."
+        },
+        "effects": {
+          "name": "Efek",
+          "body": "Zoom, efek suara, dan musik. Pilih seberapa banyak yang diinginkan."
+        },
+        "posting": {
+          "name": "Posting",
+          "body": "Posting sekarang, atau pilih waktu lalu biarkan berjalan."
+        }
+      },
+      "effects": {
+        "off": "Mati",
+        "subtle": "Halus",
+        "max": "Maks"
+      }
+    },
+    "proof": {
+      "people": "orang mendaftar",
+      "stars": "bintang di GitHub",
+      "watermarks": "watermark"
+    },
+    "steps": {
+      "title": "Dari video panjang jadi klip tayang dalam 3 langkah",
+      "body": "Tidak perlu keahlian editing.",
+      "items": {
+        "paste": {
+          "title": "Tempel tautan",
+          "body": "YouTube, Twitch, Kick, atau file Anda sendiri hingga 3 jam."
+        },
+        "pick": {
+          "title": "AI memilih momen terbaik",
+          "body": "Setiap klip dipotong, dibuat vertikal, diberi subtitle, dan diurutkan dari terbaik."
+        },
+        "post": {
+          "title": "Unduh atau posting",
+          "body": "Unduh MP4 bersih atau posting langsung ke YouTube Shorts dan TikTok."
+        }
+      }
+    },
+    "finished": {
+      "title": "Klip sungguhan buatan SupoClip",
+      "body": "Ketuk klip mana saja untuk mendengarnya.",
+      "sound": "Nyalakan suara",
+      "mute": "Matikan suara",
+      "credit": "Dibuat dari:"
+    },
+    "editor": {
+      "title": "Ubah apa saja, langsung di browser Anda",
+      "body": "Betulkan kata, pangkas sedetik, geser frame. Tidak perlu CapCut atau Premiere.",
+      "tryIt": "Coba saja, tombolnya berfungsi."
+    },
+    "week": {
+      "title": "Jadwalkan klip seminggu dalam sekali duduk",
+      "body": "SupoClip menulis judul dan memposting klip Anda tepat waktu, meski laptop tertutup. Penjadwalan tersedia di Creator dan Team.",
+      "cta": "Buat klip gratis"
+    },
+    "more": {
+      "live": {
+        "title": "Klip live stream",
+        "body": "Dapatkan klip selagi Anda masih live di YouTube, Twitch, atau Kick. Di Creator dan Team."
+      },
+      "agent": {
+        "title": "Serahkan pada Agen",
+        "body": "Katakan yang Anda mau. Agen memotong, mengedit, dan menjadwalkan."
+      },
+      "assistants": {
+        "title": "Terhubung dengan AI Anda",
+        "body": "Minta Claude, ChatGPT, atau Grok membuatkan klip."
+      },
+      "phone": {
+        "title": "Tersedia juga di iPhone",
+        "body": "Buat dan periksa klip dari aplikasi iPhone."
+      }
+    },
+    "pricing": {
+      "title": "Mulai gratis. Lalu mulai ${price} per bulan.",
+      "body": "Anda membayar per jam video, bukan per klip.",
+      "selfHost": "Host sendiri gratis untuk penggunaan nonkomersial dan kanal Anda sendiri dengan Docker dan kunci model Anda.",
+      "showAll": "Lihat semua yang termasuk",
+      "showLess": "Tampilkan lebih sedikit"
+    },
+    "faq": {
+      "title": "Yang paling sering ditanyakan",
+      "viewAll": "Lihat semua pertanyaan"
+    },
+    "end": {
+      "title": "Klip pertama Anda gratis. Tempel satu video.",
+      "selfHost": "Atau host sendiri gratis"
+    }
   }
 }

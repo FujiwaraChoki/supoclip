@@ -1,11 +1,10 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 
-import LandingPage from "@/components/landing-page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAgentStatus } from "@/hooks/use-agent-status";
 import { useSession } from "@/lib/auth-client";
@@ -14,8 +13,12 @@ import { agentKeys, agentOffered, type AgentStatus } from "@/lib/agent";
 import { usePebbleFlow } from "@/components/onboarding/pebble-flow";
 import { useOnboardingStatus } from "@/hooks/use-onboarding-status";
 import { trackEvent } from "@/lib/analytics";
+import { landingCookie, type LandingAssignment } from "@/lib/landing-experiment";
 import { completeOnboarding, onboardingKeys, type OnboardingStatus } from "@/lib/onboarding";
 
+// One landing page per visit: nobody downloads the versions they don't see.
+const LandingPage = dynamic(() => import("@/components/landing-page"));
+const CombinedLanding = dynamic(() => import("@/components/landing-combined/landing"));
 const HomeApp = dynamic(() => import("@/components/home-app"), { ssr: false });
 const AgentHome = dynamic(() => import("@/components/agent/agent-home").then((m) => m.AgentHome), { ssr: false });
 const PebbleIntro = dynamic(() => import("@/components/onboarding/pebble-intro").then((m) => m.PebbleIntro), { ssr: false });
@@ -140,8 +143,20 @@ function SignedInHome() {
   }
 }
 
-export function HomeRouter() {
+const NO_LANDING_TEST: LandingAssignment = { variant: "control", counted: false };
+
+export function HomeRouter({ landing = NO_LANDING_TEST }: { landing?: LandingAssignment }) {
   const { data: session, isPending } = useSession();
+  const { variant, counted } = landing;
+  // The landing page also shows while the session loads, so a visit only counts once it is known to be signed out.
+  const seen = counted && !isPending && !session?.user;
+  const sent = useRef(false);
+  useEffect(() => {
+    if (!seen || sent.current) return;
+    sent.current = true;
+    document.cookie = landingCookie(variant);
+    trackEvent("landing_viewed", { variant, "$feature/landing-page": variant });
+  }, [seen, variant]);
 
   if (!isLandingOnlyModeEnabled && !isPending && session?.user) {
     return (
@@ -151,5 +166,5 @@ export function HomeRouter() {
     );
   }
 
-  return <LandingPage />;
+  return variant === "control" ? <LandingPage /> : <CombinedLanding />;
 }

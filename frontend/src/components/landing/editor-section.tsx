@@ -108,7 +108,7 @@ function Segmented<T extends string>({ options, value, onChange }: {
   );
 }
 
-function StudioMock() {
+export function StudioMock() {
   const t = useTranslations("editor");
   const videoRef = useRef<HTMLVideoElement>(null);
   const [active, setActive] = useState(0);

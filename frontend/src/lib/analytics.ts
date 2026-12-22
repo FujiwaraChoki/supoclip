@@ -6,6 +6,7 @@ import type { UpgradeReason } from "@/components/billing/upgrade-prompt";
 import type { ClipExportSurface } from "@/lib/clip-export-tracking";
 import { isPostHogEnabled } from "@/lib/posthog-config";
 import type { SupportedVideoSource } from "@/lib/video-upload";
+import type { LandingVariant } from "@/lib/landing-experiment";
 import type { Workflow } from "@/lib/workflows";
 
 /**
@@ -20,6 +21,8 @@ import type { Workflow } from "@/lib/workflows";
 export type SourceKind = SupportedVideoSource | "upload";
 
 export type ProductEvents = {
+  /** A signed-out visitor saw the landing page while its A/B test runs (docs/landing-experiment.md). */
+  landing_viewed: { variant: LandingVariant; "$feature/landing-page": LandingVariant };
   first_clip_can_play: { workflow: Workflow; seconds_since_creation: number; seconds_since_visible: number };
   signup_completed: { method: "email" };
   /** A recognised link in the create composer, or a picked video file. */
