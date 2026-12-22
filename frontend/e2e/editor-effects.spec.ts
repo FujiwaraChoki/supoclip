@@ -142,6 +142,7 @@ async function setup(page: Page) {
   await page.route("**/editor/media/thumbnails.jpg", (r) => r.fulfill({ body: readFileSync(thumbsPath), contentType: "image/jpeg" }));
   await page.goto("/tasks/one/edit?clip=clip1");
   await expect(page.getByLabel("Word 1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Expand timeline" }).click();
   return { saved: () => saved, resolves, exports };
 }
 
@@ -205,7 +206,7 @@ test("intensity → resolve → FX lane; delete suppresses, undo restores; the p
   expect(zoom.end - zoom.start).toBeCloseTo(0.7, 3);
 
   // Double-click opens the cue in the inspector's Edits tab.
-  await page.getByRole("tab", { name: "Words", exact: true }).click();
+  await page.getByRole("tab", { name: "Captions", exact: true }).click();
   await cue(page, "b1.sfx").dblclick();
   await expect(page.getByRole("tab", { name: "Edits", exact: true })).toHaveAttribute("aria-selected", "true");
 

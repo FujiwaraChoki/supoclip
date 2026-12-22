@@ -48,7 +48,7 @@ test.beforeAll(() => {
     mediaPath,
   ]);
 });
-async function setup(page: Page, failSave = false, filmstrip?: string, initial: EditDocument = draft, layout = false, trimRoom?: { before: number; after: number }) {
+async function setup(page: Page, failSave = false, filmstrip?: string, initial: EditDocument = draft, layout = false, trimRoom?: { before: number; after: number }, { timeline = true } = {}) {
   let library = { revision: 0, styles: [], presets: [], corrections: [], defaultPreset: null };
   await page.route("**/api/preferences/studio", async route => {
     if (route.request().method() === "PATCH") {
@@ -167,8 +167,48 @@ async function setup(page: Page, failSave = false, filmstrip?: string, initial: 
       page.locator("video").evaluate((v) => (v as HTMLVideoElement).readyState),
     )
     .toBeGreaterThanOrEqual(2);
+  if (timeline) {
+    // These tests cut and trim: open the timeline and its exact trim fields.
+    await page.getByRole("button", { name: "Expand timeline" }).click();
+    await page.getByRole("button", { name: "Trim", exact: true }).click();
+  }
   return documents;
 }
+
+test("the studio opens on the preview, with the timeline one tap away", async ({ page }) => {
+  await setup(page, false, undefined, undefined, false, undefined, { timeline: false });
+  const timeline = page.getByRole("region", { name: "Clip timeline", exact: true });
+  await expect(timeline.getByRole("button", { name: "Expand timeline" })).toHaveAttribute("aria-expanded", "false");
+  await expect(timeline.getByRole("button", { name: "Select part" })).toBeHidden();
+  const preview = page.getByLabel("Edited video preview");
+  const small = (await preview.boundingBox())!.height;
+  // Seeking works without opening it, and only the word being spoken shows its times.
+  const playhead = timeline.getByRole("slider", { name: "Playhead" });
+  await expect(playhead).toBeInViewport();
+  await playhead.focus();
+  await playhead.press("ArrowRight");
+  expect(Number(await playhead.inputValue())).toBeGreaterThan(0);
+  await expect(page.getByLabel(/^Word \d+ start$/)).toHaveCount(1);
+  await expect(page.getByText("Safe area")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Saved video", exact: true })).toHaveCount(0);
+  // The framing hint sits under the picture, never on it.
+  const hint = (await page.getByText("Drag the picture to reframe · click text to edit").boundingBox())!;
+  const picture = (await preview.boundingBox())!;
+  expect(hint.y).toBeGreaterThanOrEqual(picture.y + picture.height);
+
+  await page.getByRole("button", { name: "Preview options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: /Safe area/ }).click();
+  await page.getByRole("menuitemradio", { name: "1.5×" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Keep important content here")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Preview options" })).toContainText("1.5×");
+
+  // Marking a part opens the tools it needs.
+  await preview.focus().catch(() => {});
+  await page.keyboard.press("m");
+  await expect(timeline.getByRole("button", { name: "Collapse timeline" })).toBeVisible();
+  expect((await preview.boundingBox())!.height).toBeLessThan(small);
+});
 
 test("all languages show the full tool labels and playback clock at 320px", async ({ page, context }) => {
   test.setTimeout(60_000);
@@ -361,21 +401,21 @@ test("splitting through a spoken word does not duplicate its caption", async ({ 
 
 test("hook title is edited inline on its timed track with undo, redo and cancel", async ({ page }) => {
   await setup(page);
-  const title = page.getByRole("textbox", { name: "Hook title", exact: true });
+  const title = page.getByRole("textbox", { name: "Opening title", exact: true });
   await title.fill("A headline worth watching");
-  const lane = page.getByRole("group", { name: "Hook title", exact: true });
-  const clip = lane.getByRole("button", { name: "Hook title: A headline worth watching", exact: true });
+  const lane = page.getByRole("group", { name: "Opening title", exact: true });
+  const clip = lane.getByRole("button", { name: "Opening title: A headline worth watching", exact: true });
   await expect(clip).toBeVisible();
   // A 3s edit shows the title from 0.12s until 2.75s, leaving the closing margin.
   await expect(clip).toHaveAttribute("title", /0:00.12 – 0:02.75/);
   await page.getByRole("tab", { name: "Audio", exact: true }).click();
   await clip.click();
-  const editor = lane.getByRole("textbox", { name: "Hook title", exact: true });
+  const editor = lane.getByRole("textbox", { name: "Opening title", exact: true });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(editor).toBeFocused();
   await editor.fill("A revised headline");
   await editor.press("Enter");
-  const revised = lane.getByRole("button", { name: "Hook title: A revised headline", exact: true });
+  const revised = lane.getByRole("button", { name: "Opening title: A revised headline", exact: true });
   await expect(revised).toBeVisible();
   await revised.click();
   await editor.fill("Uncommitted text");
@@ -394,18 +434,18 @@ test("hook title is edited inline on its timed track with undo, redo and cancel"
 for (const width of [1440, 390]) test(`titles and captions edit in place as separate preview layers at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 1100 });
   const documents = await setup(page);
-  await page.getByRole("textbox", { name: "Hook title", exact: true }).fill("Editable title");
-  const lane = page.getByRole("group", { name: "Hook title", exact: true });
+  await page.getByRole("textbox", { name: "Opening title", exact: true }).fill("Editable title");
+  const lane = page.getByRole("group", { name: "Opening title", exact: true });
   await lane.getByRole("button").click();
   await lane.getByRole("textbox").press("Escape");
   const preview = page.getByRole("region", { name: "Video preview", exact: true });
-  await preview.getByRole("button", { name: "Video preview: Hook title: Editable title", exact: true }).click();
-  const title = preview.getByRole("textbox", { name: "Hook title", exact: true });
+  await preview.getByRole("button", { name: "Video preview: Opening title: Editable title", exact: true }).click();
+  const title = preview.getByRole("textbox", { name: "Opening title", exact: true });
   await expect(title).toBeFocused();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await title.fill("Inline title ✨");
   await title.press("Enter");
-  await expect(lane.getByRole("button", { name: "Hook title: Inline title ✨", exact: true })).toBeVisible();
+  await expect(lane.getByRole("button", { name: "Opening title: Inline title ✨", exact: true })).toBeVisible();
   await expect(preview.locator("canvas")).toHaveCount(3); // picture, title, captions
   const pictureHash = () => preview.getByLabel("Edited video preview", { exact: true }).evaluate((canvas: HTMLCanvasElement) => {
     const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -436,7 +476,7 @@ for (const width of [1440, 390]) test(`titles and captions edit in place as sepa
   await expect(page.getByRole("button", { name: "A timeline caption", exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("button", { name: "A timeline caption", exact: true })).toBeVisible();
-  await expect(lane.getByRole("button", { name: "Hook title: Inline title ✨", exact: true })).toBeVisible();
+  await expect(lane.getByRole("button", { name: "Opening title: Inline title ✨", exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("inline-text-layers.png"), fullPage: true });
 });
 
@@ -444,8 +484,8 @@ for (const width of [1440, 390]) test(`text layers drag and resize with one undo
   test.setTimeout(60_000); // two layers, multiple autosaves, undo and redo, then reload
   await page.setViewportSize({ width, height: 1100 });
   const documents = await setup(page);
-  await page.getByRole("textbox", { name: "Hook title", exact: true }).fill("Move this title");
-  const titleTrack = page.getByRole("group", { name: "Hook title", exact: true });
+  await page.getByRole("textbox", { name: "Opening title", exact: true }).fill("Move this title");
+  const titleTrack = page.getByRole("group", { name: "Opening title", exact: true });
   await titleTrack.getByRole("button").click();
   await titleTrack.getByRole("textbox").press("Escape");
   const preview = page.getByRole("region", { name: "Video preview", exact: true });
@@ -454,7 +494,7 @@ for (const width of [1440, 390]) test(`text layers drag and resize with one undo
   const saved = () => documents.get("clip1")!.document;
   const transform = (doc: EditDocument, layer: "hook" | "captions") => layer === "captions" ? Object.values(doc.captionTransforms ?? {})[0] : doc.textTransforms?.hook;
   await expect.poll(() => saved().hookTitle).toBe("Move this title");
-  for (const [layer, label] of [["hook", "Hook title"], ["captions", "Captions"]] as const) {
+  for (const [layer, label] of [["hook", "Opening title"], ["captions", "Captions"]] as const) {
     await preview.getByLabel("Edited video preview").scrollIntoViewIfNeeded();
     const box = preview.getByRole("group", { name: `Video preview: ${label}`, exact: true });
     const original = structuredClone(saved());
@@ -514,7 +554,7 @@ for (const width of [1440, 390]) test(`text layers drag and resize with one undo
   const final = structuredClone(saved());
   await page.reload();
   await expect.poll(() => saved()).toEqual(final);
-  await expect(page.getByRole("button", { name: "Hook title: Move this title", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Opening title: Move this title", exact: true })).toBeVisible();
 });
 
 for (const width of [1440, 390]) test(`moving and resizing one caption leaves neighbors and repeated footage unchanged at ${width}px`, async ({ page }) => {
@@ -581,7 +621,7 @@ for (const width of [1440, 390]) test(`title duration edges drag, persist and un
   const documents = await setup(page, false, undefined, initial);
   const end = page.getByRole("slider", { name: "Title end, seconds", exact: true });
   const start = page.getByRole("slider", { name: "Title start, seconds", exact: true });
-  const track = page.getByRole("group", { name: "Hook title", exact: true });
+  const track = page.getByRole("group", { name: "Opening title", exact: true });
   await end.scrollIntoViewIfNeeded();
   const box = (await end.boundingBox())!, lane = (await track.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
@@ -601,7 +641,7 @@ for (const width of [1440, 390]) test(`title duration edges drag, persist and un
 
 test("custom title timing controls its transparent preview layer", async ({ page }) => {
   await setup(page, false, undefined, { ...structuredClone(draft), hookTitle: "Timed title", hookTiming: { start: .75, end: 2.25 } });
-  const pixels = () => page.getByRole("region", { name: "Video preview", exact: true }).getByLabel("Hook title", { exact: true }).evaluate((c: HTMLCanvasElement) => c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0));
+  const pixels = () => page.getByRole("region", { name: "Video preview", exact: true }).getByLabel("Opening title", { exact: true }).evaluate((c: HTMLCanvasElement) => c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0));
   for (const [time, visible] of [[.5, false], [1.5, true], [2.5, false]] as const) {
     await page.getByRole("slider", { name: "Playhead", exact: true }).evaluate((e: HTMLInputElement, time) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(e, String(time));
@@ -627,8 +667,8 @@ for (const width of [1440, 390]) test(`timeline typing updates the video before 
     }
     return { hash, lit };
   });
-  for (const [label, before, after] of [["Captions", "Hello world today", "Hello corrected today"], ["Hook title", "Original title", "Corrected title"]]) {
-    const buttonName = label === "Hook title" ? `Hook title: ${before}` : before;
+  for (const [label, before, after] of [["Captions", "Hello world today", "Hello corrected today"], ["Opening title", "Original title", "Corrected title"]]) {
+    const buttonName = label === "Opening title" ? `Opening title: ${before}` : before;
     await timeline.getByRole("button", { name: buttonName, exact: true }).click();
     const input = timeline.getByRole("textbox", { name: label, exact: true });
     await expect(input).toBeFocused();
@@ -655,7 +695,7 @@ for (const width of [1440, 390]) test(`timeline typing updates the video before 
     const typed = await pixels(label);
     await input.press("Enter");
     await expect.poll(() => pixels(label)).toEqual(typed);
-    const text = () => label === "Hook title" ? documents.get("clip1")!.document.hookTitle : documents.get("clip1")!.document.words.map(w => w.text).join(" ");
+    const text = () => label === "Opening title" ? documents.get("clip1")!.document.hookTitle : documents.get("clip1")!.document.words.map(w => w.text).join(" ");
     await expect.poll(text).toBe(after);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(text).toBe(before);
@@ -667,7 +707,7 @@ for (const width of [1440, 390]) test(`timeline typing updates the video before 
   }
   await page.reload();
   await expect(timeline.getByRole("button", { name: "Hello corrected today", exact: true })).toBeVisible();
-  await expect(timeline.getByRole("button", { name: "Hook title: Corrected title", exact: true })).toBeVisible();
+  await expect(timeline.getByRole("button", { name: "Opening title: Corrected title", exact: true })).toBeVisible();
 });
 
 for (const dpr of [1, 2]) test.describe(`text editing parity at DPR ${dpr}`, () => {
@@ -676,8 +716,8 @@ for (const dpr of [1, 2]) test.describe(`text editing parity at DPR ${dpr}`, () 
     await page.setViewportSize({ width: 1440, height: 1100 });
     await setup(page);
     const headline = "A headline that stays sharp while editing";
-    await page.getByRole("textbox", { name: "Hook title", exact: true }).fill(headline);
-    const track = page.getByRole("group", { name: "Hook title", exact: true });
+    await page.getByRole("textbox", { name: "Opening title", exact: true }).fill(headline);
+    const track = page.getByRole("group", { name: "Opening title", exact: true });
     await track.getByRole("button").click();
     await track.getByRole("textbox").press("Escape");
     await expect.poll(() => page.evaluate(() => document.fonts.check('20px "Editor-TikTokSans-Regular"'))).toBe(true);
@@ -694,7 +734,7 @@ for (const dpr of [1, 2]) test.describe(`text editing parity at DPR ${dpr}`, () 
       return { hash, lit };
     });
     for (const [index, label, button, replacement] of [
-      [1, "Hook title", `Video preview: Hook title: ${headline}`, "A revised sharp title"],
+      [1, "Opening title", `Video preview: Opening title: ${headline}`, "A revised sharp title"],
       [2, "Captions", "Video preview: Hello world today", "A longer replacement caption"],
     ] as const) {
       const canvas = preview.locator("canvas").nth(index);
@@ -725,7 +765,7 @@ for (const dpr of [1, 2]) test.describe(`text editing parity at DPR ${dpr}`, () 
       await expect.poll(async () => (await pixels(index)).hash).not.toBe(before.hash);
       const typed = await pixels(index);
       await input.press("Enter");
-      await expect(page.getByRole("button", { name: index === 1 ? `Hook title: ${replacement}` : replacement, exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: index === 1 ? `Opening title: ${replacement}` : replacement, exact: true })).toBeVisible();
       await expect.poll(() => pixels(index)).toEqual(typed);
     }
     await page.setViewportSize({ width: 960, height: 900 });
@@ -806,9 +846,9 @@ for (const removeRange of [false, true]) test(`browser export contains edited vi
   await page.getByLabel("Seek to word 2", { exact: true }).click();
   await page.getByRole("button", { name: "Split at playhead" }).click();
   if (removeRange) {
-    await page.getByRole("button", { name: "Mark range" }).click();
+    await page.getByRole("button", { name: "Select part" }).click();
     await page.getByLabel("Seek to word 3", { exact: true }).click();
-    await page.getByRole("button", { name: "Remove range" }).click();
+    await page.getByRole("button", { name: "Remove part" }).click();
   }
   await page.getByRole("tab", { name: "Framing" }).click();
   await page.getByRole("radio", { name: "Original", exact: true }).click();
@@ -908,11 +948,11 @@ test("mark a range across a cut, remove it, undo and keep just that range after 
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const saved = () => documents.get("clip1")!.document.segments.map(s => [s.start, s.end]);
   await button("Seek to word 2").click();
-  await button("Mark range").click();
+  await button("Select part").click();
   await button("Seek to word 3").click();
-  await expect(button("Remove range")).toBeEnabled();
+  await expect(button("Remove part")).toBeEnabled();
   await page.screenshot({ path: info.outputPath("marked-range.png") });
-  await button("Remove range").click();
+  await button("Remove part").click();
   await expect.poll(saved).toEqual([[0, 1], [2, 3]]);
   await expect(page.getByLabel("In point seconds")).toHaveValue("2");
   await button("Undo").click();
@@ -920,9 +960,11 @@ test("mark a range across a cut, remove it, undo and keep just that range after 
   await button("Seek to word 3").click();
   await page.keyboard.press("m");
   await page.keyboard.press("Shift+ArrowLeft");
-  await button("Keep only range").click();
+  await button("Keep only this part").click();
   await expect.poll(saved).toEqual([[1, 1.5], [1.5, 2]]);
   await page.reload();
+  // The timeline stays open for someone who opened it.
+  await page.getByRole("button", { name: "Trim", exact: true }).click();
   await expect(page.getByLabel("In point seconds")).toHaveValue("1");
   // The transcript only contains words that remain in the edit.
   await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("world");
@@ -939,7 +981,9 @@ test("preview continues after the source ends mid-edit with looping off", async 
     ...draft,
     segments: [{ id: "tail", start: 2.7, end: 3 }, { id: "head", start: 0, end: 0.6 }],
   });
-  await page.getByRole("button", { name: "Loop selected edit" }).click();
+  await page.getByRole("button", { name: "Preview options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Loop playback" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Segment 2,/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
@@ -949,14 +993,14 @@ test("preview continues after the source ends mid-edit with looping off", async 
 test("marking and cancelling on a narrow screen leaves the draft unchanged", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const documents = await setup(page);
-  await page.getByRole("button", { name: "Mark range" }).click();
+  await page.getByRole("button", { name: "Select part" }).click();
   await page.getByRole("button", { name: "Seek to word 2" }).click();
   const timeline = page.getByLabel("Clip timeline", { exact: true });
-  await expect(timeline.getByRole("button", { name: "Keep only range" })).toBeEnabled();
+  await expect(timeline.getByRole("button", { name: "Keep only this part" })).toBeEnabled();
   await timeline.screenshot({ path: info.outputPath("mobile-range.png") });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Mark range" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Select part" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
   expect(documents.get("clip1")!.revision).toBe(0);
 });
@@ -1017,7 +1061,7 @@ test("Back offers to save the video and only navigates after success", async ({ 
 test("Cut by words removes footage, leaves caption timings editable and undoes in one step", async ({ page }) => {
   const docs = await setup(page);
   await page.getByRole("radio", { name: "Cut video", exact: true }).click();
-  const panel = page.getByRole("tabpanel", { name: "Words", exact: true });
+  const panel = page.getByRole("tabpanel", { name: "Captions", exact: true });
   await panel.getByRole("button", { name: "world", exact: true }).click();
   await panel.getByRole("button", { name: "Cut out" }).click();
   await expect(panel.getByRole("button", { name: "world", exact: true })).toHaveCount(0);
@@ -1030,6 +1074,7 @@ test("Cut by words removes footage, leaves caption timings editable and undoes i
   await expect.poll(() => docs.get("clip1")?.document.segments.map(({ start, end }) => [start, end])).toEqual([[1, 2.5]]);
   await expect(page.getByLabel("In point seconds")).toHaveValue("1");
   await page.reload();
+  await page.getByRole("button", { name: "Trim", exact: true }).click();
   await expect(page.getByLabel("Out point seconds")).toHaveValue("2.5");
 });
 
@@ -1171,7 +1216,8 @@ test("compare with the last MP4 and try an earlier save as one undoable draft ch
 
 test("corrections persist independently, changing text is undoable, and multiple styles can be reused", async ({ page }, info) => {
   const docs = await setup(page);
-  await page.getByRole("button", { name: "Find and replace" }).click();
+  await page.getByRole("button", { name: "More caption tools" }).click();
+  await page.getByRole("menuitem", { name: "Find and replace" }).click();
   await page.getByLabel("Find", { exact: true }).fill("HELLO world");
   await page.getByLabel("Replace with").fill("Welcome");
   await page.getByRole("button", { name: "Remember", exact: true }).click();
@@ -1196,8 +1242,9 @@ test("corrections persist independently, changing text is undoable, and multiple
   await expect(page.getByLabel("Words per caption")).toHaveText("4");
   await page.getByRole("button", { name: "Remove Bright" }).click();
   await expect(page.getByText("My styles (1)")).toBeVisible();
-  await page.getByRole("tab", { name: "Words", exact: true }).click();
-  await page.getByRole("button", { name: "Find and replace" }).click();
+  await page.getByRole("tab", { name: "Captions", exact: true }).click();
+  await page.getByRole("button", { name: "More caption tools" }).click();
+  await page.getByRole("menuitem", { name: "Find and replace" }).click();
   await page.getByText("Saved spellings (1)").click();
   await page.getByRole("button", { name: "Apply all (1)" }).click();
   await expect(page.getByLabel("Word 1", { exact: true })).toHaveValue("Welcome");

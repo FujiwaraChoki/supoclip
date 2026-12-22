@@ -13,6 +13,7 @@ import {
   Film,
   Music,
   Flag,
+  MoveHorizontal,
   Scissors,
   Sparkles,
   Trash2,
@@ -624,6 +625,7 @@ export const Timeline = memo(function Timeline({
   }, [openFxCue, selectBroll, selectFxCue]);
 
   const pieces = mappedBroll(doc);
+  const [trimming, setTrimming] = useState(false);
   const [rulerWidth, setRulerWidth] = useState(640);
   useEffect(() => {
     if (!scroller.current) return;
@@ -645,7 +647,7 @@ export const Timeline = memo(function Timeline({
   const thumbnailUrl = `${endpoint}/media/thumbnails.jpg${asset.mediaVersion ? `?v=${encodeURIComponent(asset.mediaVersion)}` : ""}`;
 
   return (
-    <Panel aria-label={t("timeline.region")} className="flex min-h-0 flex-col lg:h-full">
+    <Panel aria-label={t("timeline.region")} className={cn("flex min-h-0", collapsed ? "items-center" : "flex-col lg:h-full")}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 py-1.5">
         {onCollapse && (
           <ToolButton label={t(collapsed ? "timeline.expand" : "timeline.collapse")} size="sm"
@@ -654,7 +656,6 @@ export const Timeline = memo(function Timeline({
             <span className={collapsed ? undefined : "max-xl:hidden"}>{t("timeline.title")}</span>
           </ToolButton>
         )}
-        {collapsed && <span className="ml-auto pr-2 text-xs tabular-nums text-muted-foreground">{timecode(playhead)} / {timecode(total)}</span>}
         <div className={collapsed ? "hidden" : "contents"}>
           {range ? (
             <>
@@ -746,41 +747,47 @@ export const Timeline = memo(function Timeline({
                 </ToolButton>
               </>}
               <Separator orientation="vertical" className="mx-1.5 !h-4" />
-              {(["in", "out"] as const).map((edge) => (
-                <label key={edge} htmlFor={`studio-${edge}`} className="flex items-center gap-1 text-xs text-muted-foreground">
-                  {t(`timeline.${edge}`)}
-                  <TimeInput
-                    id={`studio-${edge}`}
-                    className="h-9 w-[4.5rem] rounded-md border-0 bg-stone-100 px-2 font-mono text-xs shadow-none [appearance:textfield] tabular-nums focus-visible:ring-2 dark:bg-stone-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                    aria-label={t(edge === "in" ? "timeline.inPoint" : "timeline.outPoint")}
-                    type="number"
-                    min={(edge === "in" ? 0 : active.start + MIN_SEGMENT) - origin}
-                    max={(edge === "in" ? active.end - MIN_SEGMENT : asset.duration) - origin}
-                    step="0.01"
-                    onFocus={pause}
-                    seconds={(edge === "in" ? active.start : active.end) - origin}
-                    commit={value => setEdge(edge === "in" ? "start" : "end", value + origin)}
-                  />
-                </label>
-              ))}
-              <ToolButton
-                label={t("timeline.setIn")}
-                shortcut="I"
-                size="sm"
-                className="h-9 rounded-md px-2 text-sm text-muted-foreground hover:text-foreground"
-                onClick={() => setEdge("start", currentTime)}
-              >
-                {t("timeline.setIn")}
+              <ToolButton label={t("timeline.trim")} size="sm" aria-expanded={trimming}
+                className="h-9 rounded-md px-2 text-sm" onClick={() => setTrimming(open => !open)}>
+                <MoveHorizontal />{t("timeline.trim")}
               </ToolButton>
-              <ToolButton
-                label={t("timeline.setOut")}
-                shortcut="O"
-                size="sm"
-                className="h-9 rounded-md px-2 text-sm text-muted-foreground hover:text-foreground"
-                onClick={() => setEdge("end", currentTime)}
-              >
-                {t("timeline.setOut")}
-              </ToolButton>
+              {trimming && <>
+                {(["in", "out"] as const).map((edge) => (
+                  <label key={edge} htmlFor={`studio-${edge}`} className="flex items-center gap-1 text-xs text-muted-foreground">
+                    {t(`timeline.${edge}`)}
+                    <TimeInput
+                      id={`studio-${edge}`}
+                      className="h-9 w-[4.5rem] rounded-md border-0 bg-stone-100 px-2 font-mono text-xs shadow-none [appearance:textfield] tabular-nums focus-visible:ring-2 dark:bg-stone-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      aria-label={t(edge === "in" ? "timeline.inPoint" : "timeline.outPoint")}
+                      type="number"
+                      min={(edge === "in" ? 0 : active.start + MIN_SEGMENT) - origin}
+                      max={(edge === "in" ? active.end - MIN_SEGMENT : asset.duration) - origin}
+                      step="0.01"
+                      onFocus={pause}
+                      seconds={(edge === "in" ? active.start : active.end) - origin}
+                      commit={value => setEdge(edge === "in" ? "start" : "end", value + origin)}
+                    />
+                  </label>
+                ))}
+                <ToolButton
+                  label={t("timeline.setIn")}
+                  shortcut="I"
+                  size="sm"
+                  className="h-9 rounded-md px-2 text-sm text-muted-foreground hover:text-foreground"
+                  onClick={() => setEdge("start", currentTime)}
+                >
+                  {t("timeline.setIn")}
+                </ToolButton>
+                <ToolButton
+                  label={t("timeline.setOut")}
+                  shortcut="O"
+                  size="sm"
+                  className="h-9 rounded-md px-2 text-sm text-muted-foreground hover:text-foreground"
+                  onClick={() => setEdge("end", currentTime)}
+                >
+                  {t("timeline.setOut")}
+                </ToolButton>
+              </>}
               <ToolButton label={t("timeline.mark")} shortcut="M" size="sm"
                 className="h-9 rounded-md px-2 text-sm" onClick={toggleMark}>
                 <Flag />{t("timeline.mark")}
@@ -970,7 +977,7 @@ export const Timeline = memo(function Timeline({
       </label>
       <input
         id="studio-playhead"
-        className={collapsed ? "mx-4 mb-3 h-5 cursor-pointer accent-foreground" : "sr-only focus:not-sr-only"}
+        className={collapsed ? "mr-4 ml-1 h-5 min-w-0 flex-1 cursor-pointer accent-foreground" : "sr-only focus:not-sr-only"}
         type="range"
         min={0}
         max={total}

@@ -64,7 +64,7 @@ import { VersionHistory } from "./version-history";
 import { Timeline } from "./timeline";
 import { Inspector, type InspectorTab } from "./inspector";
 import { ExportPanel, readyEditor, type ClipSummary } from "./export-panel";
-import { partTitle } from "@/components/app/clip-wall";
+import { partTitle, ViralityScore } from "@/components/app/clip-wall";
 import { AIPrompt } from "./ai-prompt";
 import {
   BrowserBackupsDialog,
@@ -133,6 +133,23 @@ export function clipPickerLabel(t: ReturnType<typeof useTranslations<"editor">>,
   return clip.hook_title?.trim() || t("clipLabel", { order: clip.clip_order });
 }
 
+const TIMELINE_OPEN_KEY = "supoclip.studio.timelineOpen";
+function readTimelineOpen(): boolean {
+  try {
+    return window.localStorage.getItem(TIMELINE_OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function rememberTimelineOpen(open: boolean) {
+  try {
+    if (open) window.localStorage.setItem(TIMELINE_OPEN_KEY, "1");
+    else window.localStorage.removeItem(TIMELINE_OPEN_KEY);
+  } catch {
+    // Private windows can refuse storage; the timeline still opens and closes.
+  }
+}
+
 interface Props {
   taskId: string;
   journey?: EditorJourney;
@@ -165,7 +182,19 @@ export function EditorWorkspace({
   const [tab, setTab] = useState<InspectorTab>("captions"),
     [segmentIndex, setSegmentIndex] = useState(0),
     [sourceTime, setTime] = useState(0);
-  const [timelineCollapsed, setTimelineCollapsed] = useState(false);
+  // The preview leads; the timeline opens when asked, or when a tool needs it.
+  const [timelineCollapsed, setTimelineCollapsed] = useState(() => !readTimelineOpen());
+  // Someone who works on the timeline keeps it open for the next clip.
+  const toggleTimeline = useCallback((collapsed: boolean) => {
+    setTimelineCollapsed(collapsed);
+    rememberTimelineOpen(!collapsed);
+  }, []);
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const timelineWasCollapsed = useRef(timelineCollapsed);
+  useEffect(() => {
+    if (timelineWasCollapsed.current && !timelineCollapsed) timelineRef.current?.scrollIntoView?.({ block: "nearest" });
+    timelineWasCollapsed.current = timelineCollapsed;
+  }, [timelineCollapsed]);
   // Paint timeline typing immediately without adding a history/save entry per key.
   const [timelineTextDraft, setTimelineTextDraft] = useState<TextDraft>();
   const [seekRequest, setSeekRequest] = useState({ time: 0, nonce: 0 });
@@ -327,13 +356,17 @@ export function EditorWorkspace({
   const selectBroll = useCallback((id: string | null) => {
     setBrollId(id);
     if (id) {
+      setTimelineCollapsed(false);
       setSelectedCue(null);
       setTab("broll");
     }
   }, []);
   const selectFxCue = useCallback((id: string | null) => {
     setSelectedCue(id);
-    if (id) setBrollId(null);
+    if (id) {
+      setTimelineCollapsed(false);
+      setBrollId(null);
+    }
   }, []);
   const openFxCue = useCallback((id: string) => {
     setSelectedCue(id);
@@ -341,6 +374,8 @@ export function EditorWorkspace({
   }, []);
   const openInspectorTab = useCallback((id: string) => {
     if (isInspectorTab(id)) setTab(id);
+    // The tour's next step points at the lane inside the timeline.
+    if (id === "edits") setTimelineCollapsed(false);
   }, []);
   const [leaveTarget, setLeaveTarget] = useState<string | null>(null);
   const [returnAfterSave, setReturnAfterSave] = useState(false);
@@ -543,11 +578,13 @@ export function EditorWorkspace({
       if (key === "escape") setMark(null);
       if (key === "i" || key === "o") {
         event.preventDefault();
+        setTimelineCollapsed(false);
         const at = videoRef.current?.currentTime ?? timeRef.current;
         updateEditor(d => trimSegment(d, segment.id, key === "i" ? "start" : "end", at, currentAsset.duration));
       }
       if (key === "s") {
         event.preventDefault();
+        setTimelineCollapsed(false);
         split();
       }
       if ((key === "delete" || key === "backspace") && s.brollId) {
@@ -594,16 +631,16 @@ export function EditorWorkspace({
           <ArrowLeft />
         </Button>
         <div className="flex min-w-0 flex-1 items-center gap-2 max-lg:basis-[calc(100%-3rem)]">
-          <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
+          <h1 className="min-w-0 truncate text-sm font-semibold max-sm:sr-only">{title}</h1>
           {clips.length > 1 && (
             <>
-              <span aria-hidden className="text-muted-foreground">/</span>
+              <span aria-hidden className="text-muted-foreground max-sm:hidden">/</span>
               <Popover open={clipsOpen} onOpenChange={setClipsOpen}>
                 <PopoverTrigger asChild>
                   <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1.5 rounded-full bg-background px-3 shadow-[0_1px_2px_rgb(0_0_0/0.05)] ring-1 ring-black/[0.06] hover:bg-background/80 dark:ring-white/10" aria-label={t("workspace.switchClip")}>
-                    <Film className="size-3.5 text-muted-foreground" />
+                    <Film className="size-3.5 text-muted-foreground max-sm:hidden" />
                     <span>{t("clipLabel", { order: clips.findIndex(c => c.id === clip.id) + 1 })}</span>
-                    <span className="text-muted-foreground tabular-nums">
+                    <span className="text-muted-foreground tabular-nums max-[360px]:hidden">
                       {t("workspace.clipOf", { count: clips.length })}
                     </span>
                     <ChevronDown className="opacity-60" />
@@ -677,6 +714,7 @@ export function EditorWorkspace({
               </Popover>
             </>
           )}
+          <ViralityScore clip={clip} compact />
         </div>
         <span
           role="status"
@@ -713,13 +751,6 @@ export function EditorWorkspace({
             onClick={editor.redo}
           >
             <Redo2 />
-          </ToolButton>
-          <ToolButton
-            label={t("workspace.shortcuts")}
-            shortcut="?"
-            onClick={() => setHelpOpen(true)}
-          >
-            <Keyboard />
           </ToolButton>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -765,6 +796,10 @@ export function EditorWorkspace({
               <DropdownMenuItem onSelect={() => setBackupsOpen(true)}>
                 <HardDrive />
                 {t("recovery.browserBackups")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setHelpOpen(true)}>
+                <Keyboard />
+                {t("workspace.shortcuts")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("workspace.draftNote")}</p>
@@ -921,6 +956,7 @@ export function EditorWorkspace({
                   savedPlayer={savedPlayer}
                   jump={jump}
                   videoSaved={videoSaved}
+                  videoChanged={editor.videoChanged}
                   select={setSegmentIndex}
                   time={time}
                   onTime={setTime}
@@ -989,7 +1025,9 @@ export function EditorWorkspace({
         {doc && asset?.status === "ready" && (
           // Grows by the FX and music lanes (plus their 4 px gaps) when the draft has them.
           <div
-            className={timelineCollapsed ? "shrink-0 p-2" : "shrink-0 p-2 lg:h-[var(--studio-timeline-height)]"}
+            ref={timelineRef}
+            // Collapsed, it is one row with the playhead: on phones it stays in reach under the preview.
+            className={timelineCollapsed ? "shrink-0 bg-stone-100 p-2 max-lg:sticky max-lg:bottom-0 max-lg:z-20 dark:bg-stone-950" : "shrink-0 p-2 lg:h-[var(--studio-timeline-height)]"}
             style={
               {
                 "--studio-timeline-height": `${
@@ -1003,7 +1041,7 @@ export function EditorWorkspace({
           >
             <Timeline
               collapsed={timelineCollapsed}
-              onCollapse={setTimelineCollapsed}
+              onCollapse={toggleTimeline}
               pause={pausePreview}
               doc={doc}
               asset={asset}

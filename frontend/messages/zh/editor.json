@@ -45,7 +45,7 @@
     "mod": "Ctrl/⌘"
   },
   "tabs": {
-    "captions": "文字",
+    "captions": "字幕",
     "framing": "构图",
     "broll": "B-roll",
     "audio": "音频",
@@ -82,7 +82,7 @@
     "saved": "字幕样式已保存",
     "saveStyle": "保存样式",
     "hookTitle": "开场标题",
-    "hookDescription": "拖动时间轴上标题的边缘，设置显示时间。留空即可移除。",
+    "hookDescription": "显示在片段开头。留空则不显示标题。",
     "hookPlaceholder": "无开场标题",
     "transcript": "文字稿",
     "wordCount": "{count} 个词",
@@ -100,13 +100,15 @@
     "wordEnd": "第 {n} 个词的结束",
     "newWord": "新词",
     "addWord": "在播放头处添加词",
-    "correct": "修正文字",
+    "correct": "修正字幕",
     "cutVideo": "剪切视频",
     "scope": "大小和位置",
     "one": "当前组",
     "all": "所有组",
     "resetOne": "重置当前组",
-    "dragHint": "单独移动过的字幕组会保留自己的位置。要单独调整某组，请在它出现时暂停视频。"
+    "dragHint": "单独移动过的字幕组会保留自己的位置。要单独调整某组，请在它出现时暂停视频。",
+    "more": "更多字幕工具",
+    "closeFind": "关闭查找和替换"
   },
   "framing": {
     "title": "构图",
@@ -164,7 +166,6 @@
     "safeContent": "把重要内容放在这里",
     "loadFailed": "预览无法加载。",
     "retry": "重试预览",
-    "loop": "循环播放当前剪辑",
     "loopTip": "循环播放",
     "speed": "预览播放速度",
     "previousFrame": "上一帧",
@@ -178,7 +179,8 @@
       "ne": "右上角",
       "sw": "左下角",
       "se": "右下角"
-    }
+    },
+    "options": "预览选项"
   },
   "timeline": {
     "region": "片段时间线",
@@ -186,15 +188,15 @@
     "summaryOne": "{count} 段 · {duration}",
     "summaryOther": "{count} 段 · {duration}",
     "zoom": "时间线缩放",
-    "mark": "标记范围",
-    "clearRange": "清除选区",
-    "rangeHint": "移动播放头以选择范围。",
-    "removeRange": "删除选区",
-    "keepRange": "仅保留选区",
+    "mark": "选择部分",
+    "clearRange": "清除选择",
+    "rangeHint": "将播放头移到该部分的结尾。",
+    "removeRange": "删除该部分",
+    "keepRange": "仅保留该部分",
     "tooShort": "每个保留的片段至少需要 0.04 秒。请调整选区。",
     "tooMany": "此次编辑将超出 100 个片段的上限。",
     "split": "在播放头处分割",
-    "trim": "修剪范围",
+    "trim": "修剪",
     "playhead": "播放头",
     "in": "入点",
     "inPoint": "入点秒数",

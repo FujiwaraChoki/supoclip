@@ -45,7 +45,7 @@
     "mod": "Ctrl/⌘"
   },
   "tabs": {
-    "captions": "Palavras",
+    "captions": "Legendas",
     "framing": "Quadro",
     "broll": "B-roll",
     "audio": "Áudio",
@@ -81,9 +81,9 @@
     "wordsPerCaption": "Palavras por legenda",
     "saved": "Estilo das legendas salvo",
     "saveStyle": "Salvar estilo",
-    "hookTitle": "Título de gancho",
-    "hookDescription": "Arraste as bordas do título na linha do tempo para definir quando ele aparece. Deixe vazio para removê-lo.",
-    "hookPlaceholder": "Sem título de gancho",
+    "hookTitle": "Título de abertura",
+    "hookDescription": "Aparece no início do clipe. Deixe vazio para não mostrar.",
+    "hookPlaceholder": "Sem título de abertura",
     "transcript": "Transcrição",
     "wordCount": "{count} palavras",
     "transcriptDescription": "Corrija as palavras sem alterar o áudio ou o vídeo.",
@@ -100,13 +100,15 @@
     "wordEnd": "Fim da palavra {n}",
     "newWord": "Nova",
     "addWord": "Adicionar palavra no cursor",
-    "correct": "Corrigir texto",
+    "correct": "Corrigir legendas",
     "cutVideo": "Cortar vídeo",
     "scope": "Tamanho e posição",
     "one": "Este grupo",
     "all": "Todos os grupos",
     "resetOne": "Redefinir este grupo",
-    "dragHint": "Os grupos que você moveu mantêm a posição. Pause em uma legenda para ajustá-la separadamente."
+    "dragHint": "Os grupos que você moveu mantêm a posição. Pause em uma legenda para ajustá-la separadamente.",
+    "more": "Mais ferramentas de legenda",
+    "closeFind": "Fechar localizar e substituir"
   },
   "framing": {
     "title": "Enquadramento",
@@ -164,7 +166,6 @@
     "safeContent": "Mantenha o conteúdo importante aqui",
     "loadFailed": "Não foi possível carregar a prévia.",
     "retry": "Tentar prévia de novo",
-    "loop": "Repetir a edição selecionada",
     "loopTip": "Reproduzir em loop",
     "speed": "Velocidade de reprodução da prévia",
     "previousFrame": "Quadro anterior",
@@ -178,7 +179,8 @@
       "ne": "superior direito",
       "sw": "inferior esquerdo",
       "se": "inferior direito"
-    }
+    },
+    "options": "Opções de prévia"
   },
   "timeline": {
     "region": "Linha do tempo do clipe",
@@ -186,15 +188,15 @@
     "summaryOne": "{count} segmento · {duration}",
     "summaryOther": "{count} segmentos · {duration}",
     "zoom": "Zoom da linha do tempo",
-    "mark": "Marcar intervalo",
+    "mark": "Selecionar parte",
     "clearRange": "Limpar seleção",
-    "rangeHint": "Mova o cursor de reprodução para selecionar um intervalo.",
-    "removeRange": "Remover intervalo",
-    "keepRange": "Manter só o intervalo",
+    "rangeHint": "Mova o cursor até o fim da parte.",
+    "removeRange": "Remover parte",
+    "keepRange": "Manter só esta parte",
     "tooShort": "Cada segmento restante precisa ter pelo menos 0,04 segundos. Ajuste a seleção.",
     "tooMany": "Esta edição ultrapassaria o limite de 100 segmentos.",
     "split": "Dividir no cursor",
-    "trim": "Intervalo de corte",
+    "trim": "Aparar",
     "playhead": "Cursor de reprodução",
     "in": "Entrada",
     "inPoint": "Segundos do ponto de entrada",

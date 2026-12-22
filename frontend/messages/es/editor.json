@@ -45,7 +45,7 @@
     "mod": "Ctrl/⌘"
   },
   "tabs": {
-    "captions": "Palabras",
+    "captions": "Subtítulos",
     "framing": "Encuadre",
     "broll": "B-roll",
     "audio": "Audio",
@@ -81,9 +81,9 @@
     "wordsPerCaption": "Palabras por subtítulo",
     "saved": "Estilo de subtítulos guardado",
     "saveStyle": "Guardar estilo",
-    "hookTitle": "Título gancho",
-    "hookDescription": "Arrastra los bordes del título en la línea de tiempo para ajustar cuándo aparece. Déjalo vacío para eliminarlo.",
-    "hookPlaceholder": "Sin título gancho",
+    "hookTitle": "Título inicial",
+    "hookDescription": "Aparece al principio del clip. Déjalo vacío para no mostrarlo.",
+    "hookPlaceholder": "Sin título inicial",
     "transcript": "Transcripción",
     "wordCount": "{count} palabras",
     "transcriptDescription": "Corrige las palabras sin cambiar el audio ni el vídeo.",
@@ -100,13 +100,15 @@
     "wordEnd": "Fin de la palabra {n}",
     "newWord": "Nueva",
     "addWord": "Agregar palabra en el cursor",
-    "correct": "Corregir texto",
+    "correct": "Corregir subtítulos",
     "cutVideo": "Cortar vídeo",
     "scope": "Tamaño y posición",
     "one": "Este grupo",
     "all": "Todos los grupos",
     "resetOne": "Restablecer este grupo",
-    "dragHint": "Los grupos que moviste conservan su posición. Pausa el vídeo en un subtítulo para ajustarlo por separado."
+    "dragHint": "Los grupos que moviste conservan su posición. Pausa el vídeo en un subtítulo para ajustarlo por separado.",
+    "more": "Más herramientas de subtítulos",
+    "closeFind": "Cerrar buscar y reemplazar"
   },
   "framing": {
     "title": "Encuadre",
@@ -164,7 +166,6 @@
     "safeContent": "Mantén aquí el contenido importante",
     "loadFailed": "No se pudo cargar la vista previa.",
     "retry": "Reintentar vista previa",
-    "loop": "Repetir la edición seleccionada",
     "loopTip": "Reproducir en bucle",
     "speed": "Velocidad de reproducción de la vista previa",
     "previousFrame": "Fotograma anterior",
@@ -178,7 +179,8 @@
       "ne": "arriba a la derecha",
       "sw": "abajo a la izquierda",
       "se": "abajo a la derecha"
-    }
+    },
+    "options": "Opciones de vista previa"
   },
   "timeline": {
     "region": "Línea de tiempo del clip",
@@ -186,15 +188,15 @@
     "summaryOne": "{count} segmento · {duration}",
     "summaryOther": "{count} segmentos · {duration}",
     "zoom": "Zoom de la línea de tiempo",
-    "mark": "Marcar rango",
+    "mark": "Seleccionar parte",
     "clearRange": "Borrar selección",
-    "rangeHint": "Mueve el cabezal de reproducción para seleccionar un rango.",
-    "removeRange": "Eliminar rango",
-    "keepRange": "Conservar solo el rango",
+    "rangeHint": "Mueve el cabezal hasta el final de la parte.",
+    "removeRange": "Eliminar parte",
+    "keepRange": "Conservar solo esta parte",
     "tooShort": "Cada segmento restante debe durar al menos 0,04 segundos. Ajusta la selección.",
     "tooMany": "Este cambio superaría el límite de 100 segmentos.",
     "split": "Dividir en el cursor",
-    "trim": "Rango de recorte",
+    "trim": "Recortar",
     "playhead": "Cursor de reproducción",
     "in": "Entrada",
     "inPoint": "Segundos del punto de entrada",

@@ -136,7 +136,7 @@ it("virtualizes long transcripts with accurate ARIA set metadata and updates vis
   expect(firstItem).toHaveAttribute("aria-posinset", "1");
 
   const scroller = firstItem!.closest("ol")!.parentElement!;
-  fireEvent.scroll(scroller, { target: { scrollTop: 3000 } });
+  fireEvent.scroll(scroller, { target: { scrollTop: 2100 } });
   expect(screen.getByLabelText("Word 55")).toHaveValue("token55");
   expect(screen.getByLabelText("Word 55").closest("li")).toHaveAttribute("aria-posinset", "55");
 });
@@ -186,4 +186,19 @@ it("updates active word highlight on playhead ticks when Edits tab falls back to
   view.rerender({ time: 1.2, editTime: 1.2 });
   expect(screen.getByLabelText("Word 2").closest("li")).toHaveClass("bg-accent");
   expect(screen.getByLabelText("Word 1").closest("li")).not.toHaveClass("bg-accent");
+});
+
+it("shows timings only for the word being edited or spoken", () => {
+  setup();
+  expect(screen.getByLabelText("Word 1 start")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Word 2 start")).not.toBeInTheDocument();
+  fireEvent.focus(screen.getByLabelText("Word 2"));
+  expect(screen.getByLabelText("Word 2 start")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Word 1 start")).not.toBeInTheDocument();
+});
+
+it("puts the opening title above the word list", () => {
+  setup();
+  const title = screen.getByRole("textbox", { name: "Opening title" });
+  expect(title.compareDocumentPosition(screen.getByLabelText("Word 1")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

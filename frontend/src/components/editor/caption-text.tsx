@@ -2,9 +2,10 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Highlighter, Play, Plus, Trash2 } from "lucide-react";
+import { Highlighter, MoreHorizontal, Play, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -37,6 +38,21 @@ export function CaptionText({ doc, activeWordId, playhead, seek, update }: Props
   const script = editing?.words === doc.words && editing.original.segments === doc.segments ? editing : null;
   return (
     <>
+      <Section
+        title={t("captions.hookTitle")}
+        description={t("captions.hookDescription")}
+      >
+        <Input
+          aria-label={t("captions.hookTitle")}
+          maxLength={200}
+          placeholder={t("captions.hookPlaceholder")}
+          value={doc.hookTitle ?? ""}
+          onChange={(e) => {
+            const hookTitle = e.target.value;
+            update((d) => ({ ...d, hookTitle }), "hook-title");
+          }}
+        />
+      </Section>
       <label className="flex items-center justify-between gap-3 text-sm font-medium">
         {t("captions.show")}
         <Switch checked={doc.captions.enabled}
@@ -53,11 +69,7 @@ export function CaptionText({ doc, activeWordId, playhead, seek, update }: Props
         }
         description={t("captions.transcriptDescription")}
       >
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" aria-expanded={finding}
-            onClick={() => { setFinding(!finding); setScript(null); }}>
-            {t("library.title")}
-          </Button>
+        <div className="flex items-center gap-1">
           <Button
             size="sm"
             variant="outline"
@@ -70,6 +82,18 @@ export function CaptionText({ doc, activeWordId, playhead, seek, update }: Props
           >
             {!script ? t("captions.editScript") : t("captions.closeScript")}
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="icon-sm" variant="ghost" className="size-7" aria-label={t("captions.more")} title={t("captions.more")}>
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => { setFinding(!finding); setScript(null); }}>
+                <Search />{t(finding ? "captions.closeFind" : "library.title")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         {finding && <FindReplace doc={doc} seek={seek} update={update} />}
         {script ? (
@@ -120,27 +144,12 @@ export function CaptionText({ doc, activeWordId, playhead, seek, update }: Props
           </>
         )}
       </Section>
-      <Section
-        title={t("captions.hookTitle")}
-        description={t("captions.hookDescription")}
-      >
-        <Input
-          aria-label={t("captions.hookTitle")}
-          maxLength={200}
-          placeholder={t("captions.hookPlaceholder")}
-          value={doc.hookTitle ?? ""}
-          onChange={(e) => {
-            const hookTitle = e.target.value;
-            update((d) => ({ ...d, hookTitle }), "hook-title");
-          }}
-        />
-      </Section>
     </>
   );
 }
 
 const VIRTUALIZE_WORDS_THRESHOLD = 40;
-const WORD_ROW_STRIDE = 60;
+const WORD_ROW_STRIDE = 40;
 const WORD_OVERSCAN = 3;
 
 const TranscriptWordRow = memo(function TranscriptWordRow({
@@ -148,6 +157,7 @@ const TranscriptWordRow = memo(function TranscriptWordRow({
   index,
   totalWords,
   isCurrent,
+  showTiming,
   virtualized,
   onSeek,
   onChangeText,
@@ -161,6 +171,8 @@ const TranscriptWordRow = memo(function TranscriptWordRow({
   index: number;
   totalWords: number;
   isCurrent: boolean;
+  /** One word at a time shows its start and end: the one being edited, else the one being spoken. */
+  showTiming: boolean;
   virtualized: boolean;
   onSeek: (start: number) => void;
   onChangeText: (wordId: string, text: string) => void;
@@ -177,9 +189,9 @@ const TranscriptWordRow = memo(function TranscriptWordRow({
       aria-posinset={index + 1}
       onFocus={() => onFocusWord(word.id)}
       onBlur={onBlurWord}
-      style={virtualized ? { position: "absolute", top: index * WORD_ROW_STRIDE, left: 0, right: 0, height: 56 } : undefined}
+      style={virtualized ? { position: "absolute", top: index * WORD_ROW_STRIDE, left: 0, right: 0, height: 36 } : undefined}
       className={cn(
-        "group grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-1 rounded-md py-1 pr-1 transition-colors hover:bg-accent/60",
+        "group grid grid-cols-[28px_minmax(0,1fr)_auto_auto] items-center gap-x-1 rounded-md py-1 pr-1 transition-colors hover:bg-accent/60",
         virtualized && "box-border",
         isCurrent && "bg-accent",
       )}
@@ -201,7 +213,24 @@ const TranscriptWordRow = memo(function TranscriptWordRow({
         value={word.text}
         onChange={(e) => onChangeText(word.id, e.target.value)}
       />
-      <span className="flex items-center">
+      {showTiming && <div className="flex items-center gap-0.5 text-[11px] text-muted-foreground tabular-nums">
+        {(["start", "end"] as const).map(edge => (
+          <span className="flex items-center gap-0.5" key={edge}>
+            {edge === "end" && <span aria-hidden>→</span>}
+            <TimeInput
+              aria-label={t(edge === "start" ? "captions.wordStart" : "captions.wordEnd", { n: index + 1 })}
+              className={cn(edge === "start" && "text-right", "h-6 w-11 [appearance:textfield] rounded-sm border-none bg-transparent px-1 text-[11px] shadow-none hover:bg-background focus:bg-background md:text-[11px] dark:bg-transparent [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none")}
+              type="number"
+              min={edge === "start" ? 0 : word.start + 0.01}
+              max={edge === "start" ? word.end - 0.01 : undefined}
+              step="0.01"
+              seconds={word[edge]}
+              commit={value => onTiming(word.id, edge, value)}
+            />
+          </span>
+        ))}
+      </div>}
+      <span className="col-start-4 flex items-center">
         <Button
           size="icon-sm"
           variant="ghost"
@@ -227,23 +256,6 @@ const TranscriptWordRow = memo(function TranscriptWordRow({
           <Trash2 className="size-3.5" />
         </Button>
       </span>
-      <div className="col-start-2 col-span-2 flex items-center gap-1.5 px-1.5 text-[11px] text-muted-foreground tabular-nums">
-        {(["start", "end"] as const).map(edge => (
-          <span className="flex items-center gap-1.5" key={edge}>
-            {edge === "end" && <span aria-hidden>→</span>}
-            <TimeInput
-              aria-label={t(edge === "start" ? "captions.wordStart" : "captions.wordEnd", { n: index + 1 })}
-              className="h-6 w-14 [appearance:textfield] rounded-sm border-none bg-transparent px-1 text-[11px] shadow-none hover:bg-background focus:bg-background md:text-[11px] dark:bg-transparent [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              type="number"
-              min={edge === "start" ? 0 : word.start + 0.01}
-              max={edge === "start" ? word.end - 0.01 : undefined}
-              step="0.01"
-              seconds={word[edge]}
-              commit={value => onTiming(word.id, edge, value)}
-            />
-          </span>
-        ))}
-      </div>
     </li>
   );
 });
@@ -338,6 +350,7 @@ const TranscriptWordList = memo(function TranscriptWordList({
         index={i}
         totalWords={words.length}
         isCurrent={word.id === activeWordId}
+        showTiming={word.id === (focusedWordId ?? activeWordId)}
         virtualized={virtualized}
         onSeek={seek}
         onChangeText={handleChangeText}
