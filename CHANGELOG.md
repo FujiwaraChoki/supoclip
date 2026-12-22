@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-21
 
+- **Fixed:** Vertical clips follow people when the camera moves, instead of resting on a wall or a picture behind them. ([#750](https://github.com/FujiwaraChoki/supoclip/pull/750))
 - **Fixed:** Opening titles stay off people's faces in every clip format, including stacked speakers, close-ups and clips with dynamic edits. ([#746](https://github.com/FujiwaraChoki/supoclip/pull/746))
 - **Fixed:** Vertical clips keep people in frame when they appear only briefly or when the video cuts between two dark shots. ([#749](https://github.com/FujiwaraChoki/supoclip/pull/749))
 - **Fixed:** Captions and titles with dynamic edits now show Tamil, Malayalam, Gujarati, Bengali, Telugu, Hebrew and other scripts that appeared as empty boxes. Hindi words stay whole in animated captions, and Arabic and Hebrew lines start on the right, also in Clip Studio's preview. ([#745](https://github.com/FujiwaraChoki/supoclip/pull/745))

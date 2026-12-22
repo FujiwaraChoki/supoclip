@@ -17,7 +17,7 @@ Now every shot fills the frame unless it is *content*:
 
 - **face**: a confident subject. The tracked full-height crop follows it.
 - **cover**: any other footage (no close subject, a group, a wide shot,
-  b-roll, gameplay, a subtitled scene). A still full-height 9:16 crop on the
+  b-roll, gameplay, a subtitled scene). A full-height 9:16 crop on the
   shot's subject: the face seen in half of the shot (the largest of a group),
   else the visible detail, which is the middle of the frame for most footage.
 - **fit**: content, where the full width is what the viewer came for. Only
@@ -49,6 +49,15 @@ stays in the window.
 
 A cover shot without a face is centred on its action when the movement stays
 in one part of the picture, else on the visible detail.
+
+A cover shot with people goes where they are (`media/people_path.py`). Every
+sample scores each position of the crop by the faces it would show whole, the
+large ones most, and moving the crop has a cost. So it stands still while it
+shows people, follows them when the camera or they move, and turns to others
+only when that is worth the move. A still crop that does nearly as well wins.
+A portrait on the wall counts for little beside larger faces and in full when
+it is alone. Whether a face is a picture is not decided: at this resolution a
+painting and somebody sitting still move alike.
 
 **Mixed clips.** A clip that cuts between people and other footage is planned
 shot by shot (`media/mixed_layout.py`). A shot the plan could not crop to one
@@ -104,7 +113,7 @@ Cuts are localized to the sampling interval (about 0.33 seconds); very short
 shots and subtle edits can be missed. A cut between two dark or two busy shots
 changes the picture no more than its own movement does. It is found by the
 arrangement of light and dark instead (`_scene_cuts_from_shape`), and confirmed
-at the full frame rate. A cover crop is still: it does not follow
+at the full frame rate. A cover crop follows faces only, not
 a ball or a player, so a wide sports shot shows the middle of the play.
 
 ## Text the source burns in
@@ -222,8 +231,10 @@ instead (layout kind `interview`, logged as `Interview layout`):
   head-and-shoulders 9:16 crop (face about a quarter of the frame height).
 - **cover**: footage without a close subject (a plate of food, a product, a
   street, a distant figure), five or more people, or a group that is not a row
-  (faces of very different size). A still full-height 9:16 crop on a steady
-  face, however small, on the part of a group that shares one crop, or else on
+  (faces of very different size). A full-height 9:16 crop on a steady
+  face, however small, along the people of a moving shot (reason
+  `people_in_front` when the only steady face is a small one behind them), on
+  the part of a group that shares one crop, or else on
   the picture's subject (`focus_center`: edges and saturated colour per column,
   weighted towards the middle). The layout report lists it as `single` with
   reason `cover`.
