@@ -99,6 +99,7 @@ Names and properties are typed in one place per side:
 
 | Event | Fired | Properties |
 |-------|-------|------------|
+| `landing_viewed` | A signed-out visitor saw the landing page while its A/B test runs; once per page load ([landing-experiment.md](landing-experiment.md)) | `variant` (`control`, `combined`), `$feature/landing-page` |
 | `signup_completed` | Email sign-up succeeded (`components/auth/sign-up.tsx`) | `method` |
 | `source_entered` | A supported link is in the create composer, or a video file was picked; once per distinct source | `source_kind` (`youtube`, `twitch`, `kick`, `upload`) |
 | `generate_clicked` | Generate pressed with a valid request, before the plan check | `workflow`, `source_kind` (or `unknown`), `has_instructions`, `blocked_by_upgrade` |

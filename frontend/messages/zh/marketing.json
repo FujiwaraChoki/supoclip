@@ -705,5 +705,118 @@
         "answer": "语言覆盖范围取决于配置的转录服务。使用 Universal-2 的 AssemblyAI 适用上方列表；本地 Whisper 则取决于安装的模型。YouTube 字幕服务需要 YouTube 视频来源，支持范围取决于该视频可用的字幕。AI 分析服务与转录服务分开配置。"
       }
     }
+  },
+  "combined": {
+    "hero": {
+      "title": "把一条长视频变成<mark>一整周的短片</mark>",
+      "body": "粘贴 YouTube、Twitch 或 Kick 链接。SupoClip 自动找出精彩片段，裁成竖屏并加上字幕。",
+      "linkLabel": "视频链接",
+      "linkPlaceholder": "粘贴视频链接",
+      "cta": "免费生成短片",
+      "ctaHosted": "试用托管版",
+      "upload": "上传文件",
+      "note": "首条短片免费。无需绑卡，绝无水印。"
+    },
+    "demo": {
+      "label": "SupoClip 如何处理你的视频",
+      "raw": "你的视频",
+      "clipAlt": "带字幕的竖屏成品短片",
+      "tabs": {
+        "clips": {
+          "name": "AI 切片",
+          "body": "自动找出视频里最值得发的高光片段。"
+        },
+        "captions": {
+          "name": "字幕",
+          "body": "逐词同步字幕，支持 99+ 种语言。"
+        },
+        "effects": {
+          "name": "特效",
+          "body": "推镜头、音效和配乐，强度随你选。"
+        },
+        "posting": {
+          "name": "发布",
+          "body": "立即发布，或定好时间自动发出。"
+        }
+      },
+      "effects": {
+        "off": "关闭",
+        "subtle": "轻微",
+        "max": "极致"
+      }
+    },
+    "proof": {
+      "people": "已注册用户",
+      "stars": "GitHub 星标",
+      "watermarks": "水印"
+    },
+    "steps": {
+      "title": "3 步把长视频变成已发布的短片",
+      "body": "不需要任何剪辑基础。",
+      "items": {
+        "paste": {
+          "title": "粘贴链接",
+          "body": "支持 YouTube、Twitch、Kick，或上传最长 3 小时的本地文件。"
+        },
+        "pick": {
+          "title": "AI 挑出最佳片段",
+          "body": "每条短片自动裁成竖屏、加字幕并打分，最好的排在最前面。"
+        },
+        "post": {
+          "title": "下载或发布",
+          "body": "下载无水印 MP4，或直接发到 YouTube Shorts 和 TikTok。"
+        }
+      }
+    },
+    "finished": {
+      "title": "用 SupoClip 剪出的真实短片",
+      "body": "点击任意一条试听。",
+      "sound": "打开声音",
+      "mute": "静音",
+      "credit": "原视频："
+    },
+    "editor": {
+      "title": "直接在浏览器里改任何细节",
+      "body": "改一个字、修剪一秒、挪动画面，不用再开剪映或 Premiere。",
+      "tryIt": "点点看，按钮都能用。"
+    },
+    "week": {
+      "title": "一次排完一整周的发布计划",
+      "body": "SupoClip 替你写好标题并按点发布，合上电脑也能自动发出。定时发布包含在 Creator 和 Team 套餐中。",
+      "cta": "免费生成短片"
+    },
+    "more": {
+      "live": {
+        "title": "剪辑直播",
+        "body": "在 YouTube、Twitch 或 Kick 直播期间就能出片。包含在 Creator 和 Team 套餐中。"
+      },
+      "agent": {
+        "title": "交给 Agent 处理",
+        "body": "告诉它你想要什么，它来切片、编辑并排期。"
+      },
+      "assistants": {
+        "title": "配合你的 AI 使用",
+        "body": "直接让 Claude、ChatGPT 或 Grok 帮你做短片。"
+      },
+      "phone": {
+        "title": "支持 iPhone",
+        "body": "在 iPhone 应用里也能生成和查看短片。"
+      }
+    },
+    "pricing": {
+      "title": "免费开始，之后每月 ${price} 起。",
+      "body": "按原视频时长计费，不按短片条数收钱。",
+      "selfHost": "非商业用途和个人频道可通过 Docker 和自有模型密钥免费自托管。",
+      "showAll": "查看全部包含内容",
+      "showLess": "收起"
+    },
+    "faq": {
+      "title": "大家开始前最常问的事",
+      "viewAll": "查看全部问题"
+    },
+    "end": {
+      "title": "你的第一条短片免费。粘贴视频试试。",
+      "selfHost": "或免费自托管"
+    }
   }
 }

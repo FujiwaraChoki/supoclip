@@ -26,7 +26,7 @@ const SLOTS: Slot[] = [
   { day: 6, hour: 17, minute: 30, clip: 0, provider: "youtube" },
 ];
 
-function WeekCalendar() {
+export function WeekCalendar() {
   const t = useTranslations("marketing.publish.calendar");
   const locale = useLocale();
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });

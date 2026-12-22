@@ -1408,6 +1408,13 @@ describe("a video over the per-video limit", () => {
       expect(eventsNamed("pending_generation_restored")[0][1]).toEqual({ outcome: "cancelled", has_link: true, live: false });
     });
 
+    it("stays on the form where the agent is home", async () => {
+      cameBack("cancelled");
+      render(<HomeApp agentLink="/" />, { wrapper: TooltipProvider });
+      await waitFor(() => expect(urlInput().value).toBe(LINK));
+      expect(navigation.replace).toHaveBeenCalledWith("/?mode=manual", { scroll: false });
+    });
+
     it("asks for an upload again by name", async () => {
       cameBack("upgraded", { url: null, fileName: "stream.mp4" });
       summaryResponse = { ...billingSummary, plan: "scale", max_youtube_duration_seconds: 10_800 };

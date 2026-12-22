@@ -705,5 +705,118 @@
         "answer": "La cobertura depende del proveedor de transcripción que configures. AssemblyAI con Universal-2 utiliza la lista anterior; Whisper local depende del modelo instalado. El proveedor de subtítulos de YouTube depende de los subtítulos disponibles para ese vídeo y requiere una fuente de YouTube. El proveedor de análisis con IA se configura por separado."
       }
     }
+  },
+  "combined": {
+    "hero": {
+      "title": "Convierte un video largo en <mark>una semana de clips</mark>",
+      "body": "Pega un enlace de YouTube, Twitch o Kick. SupoClip encuentra los mejores momentos, los pasa a vertical y añade subtítulos.",
+      "linkLabel": "Enlace del video",
+      "linkPlaceholder": "Pega un enlace",
+      "cta": "Crear clips gratis",
+      "ctaHosted": "Probar la app alojada",
+      "upload": "Subir un archivo",
+      "note": "Primer clip gratis. Sin tarjeta, sin marca de agua."
+    },
+    "demo": {
+      "label": "Lo que SupoClip hace con tu video",
+      "raw": "Tu video",
+      "clipAlt": "El clip vertical terminado con subtítulos",
+      "tabs": {
+        "clips": {
+          "name": "Clips IA",
+          "body": "Encuentra los mejores momentos de tu video, listos para publicar."
+        },
+        "captions": {
+          "name": "Subtítulos",
+          "body": "Cada palabra subtitulada al decirla, en más de 99 idiomas."
+        },
+        "effects": {
+          "name": "Efectos",
+          "body": "Zooms, sonido y música. Elige cuánto quieres añadir."
+        },
+        "posting": {
+          "name": "Publicar",
+          "body": "Publica ahora o elige una hora y olvídate."
+        }
+      },
+      "effects": {
+        "off": "Desactivada",
+        "subtle": "Sutil",
+        "max": "Máxima"
+      }
+    },
+    "proof": {
+      "people": "personas registradas",
+      "stars": "estrellas en GitHub",
+      "watermarks": "marcas de agua"
+    },
+    "steps": {
+      "title": "De video largo a clip publicado en 3 pasos",
+      "body": "No necesitas saber editar.",
+      "items": {
+        "paste": {
+          "title": "Pega un enlace",
+          "body": "YouTube, Twitch, Kick o tu propio archivo de hasta 3 horas."
+        },
+        "pick": {
+          "title": "La IA elige lo mejor",
+          "body": "Cada clip sale cortado, en vertical, subtitulado y ordenado de mejor a menor."
+        },
+        "post": {
+          "title": "Descarga o publica",
+          "body": "Descarga MP4 limpios o publica directo en YouTube Shorts y TikTok."
+        }
+      }
+    },
+    "finished": {
+      "title": "Clips reales hechos con SupoClip",
+      "body": "Toca cualquier clip para escucharlo.",
+      "sound": "Activar sonido",
+      "mute": "Silenciar",
+      "credit": "Hecho a partir de:"
+    },
+    "editor": {
+      "title": "Cambia lo que quieras desde tu navegador",
+      "body": "Corrige una palabra, recorta un segundo, mueve el encuadre. Sin CapCut ni Premiere.",
+      "tryIt": "Pruébalo, los botones funcionan."
+    },
+    "week": {
+      "title": "Programa toda una semana de una sentada",
+      "body": "SupoClip escribe los títulos y publica tus clips a su hora, aunque cierres el portátil. La programación está en Creator y Team.",
+      "cta": "Crear clips gratis"
+    },
+    "more": {
+      "live": {
+        "title": "Recorta directos",
+        "body": "Saca clips mientras sigues en directo en YouTube, Twitch o Kick. En Creator y Team."
+      },
+      "agent": {
+        "title": "Deja que el Agente lo haga",
+        "body": "Dile qué necesitas. Recorta, edita y programa por ti."
+      },
+      "assistants": {
+        "title": "Funciona con tu IA",
+        "body": "Pide clips desde Claude, ChatGPT o Grok."
+      },
+      "phone": {
+        "title": "También en iPhone",
+        "body": "Crea y revisa clips desde la app para iPhone."
+      }
+    },
+    "pricing": {
+      "title": "Empieza gratis. Luego desde ${price} al mes.",
+      "body": "Pagas por horas de video, no por clip.",
+      "selfHost": "Autoalójalo gratis para uso no comercial y tus propios canales con Docker y tus propias claves de modelo.",
+      "showAll": "Ver todo lo incluido",
+      "showLess": "Ver menos"
+    },
+    "faq": {
+      "title": "Lo que más preguntan al empezar",
+      "viewAll": "Ver todas las preguntas"
+    },
+    "end": {
+      "title": "Tu primer clip es gratis. Pega un video.",
+      "selfHost": "O autoalójalo gratis"
+    }
   }
 }

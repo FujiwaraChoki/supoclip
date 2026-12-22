@@ -705,5 +705,118 @@
         "answer": "Language coverage depends on the transcription provider you configure. AssemblyAI with Universal-2 uses the list above; local Whisper depends on the model you install. The YouTube captions provider depends on captions available for that video and requires a YouTube source. Your AI analysis provider is configured separately from transcription."
       }
     }
+  },
+  "combined": {
+    "hero": {
+      "title": "Turn one long video into <mark>a week of clips</mark>",
+      "body": "Paste a YouTube, Twitch, or Kick link. SupoClip finds the best moments, crops them vertical, and adds captions.",
+      "linkLabel": "Video link",
+      "linkPlaceholder": "Paste a video link",
+      "cta": "Get free clips",
+      "ctaHosted": "Try the hosted app",
+      "upload": "Upload a file",
+      "note": "First clip free. No card, no watermark."
+    },
+    "demo": {
+      "label": "What SupoClip does with your video",
+      "raw": "Your video",
+      "clipAlt": "The finished vertical clip with captions",
+      "tabs": {
+        "clips": {
+          "name": "AI clips",
+          "body": "Finds the best moments in your video, ready to post."
+        },
+        "captions": {
+          "name": "Captions",
+          "body": "Every word captioned as it is spoken, in 99+ languages."
+        },
+        "effects": {
+          "name": "Effects",
+          "body": "Zooms, sound, and music. Pick how much you want."
+        },
+        "posting": {
+          "name": "Posting",
+          "body": "Post now, or pick a time and let it run."
+        }
+      },
+      "effects": {
+        "off": "Off",
+        "subtle": "Subtle",
+        "max": "Max"
+      }
+    },
+    "proof": {
+      "people": "people signed up",
+      "stars": "stars on GitHub",
+      "watermarks": "watermarks, ever"
+    },
+    "steps": {
+      "title": "From long video to posted clip in 3 steps",
+      "body": "No editing skills needed.",
+      "items": {
+        "paste": {
+          "title": "Paste a link",
+          "body": "YouTube, Twitch, Kick, or your own file up to 3 hours long."
+        },
+        "pick": {
+          "title": "AI picks the best moments",
+          "body": "Each clip is cut, cropped vertical, captioned, and ranked best first."
+        },
+        "post": {
+          "title": "Download or post",
+          "body": "Download clean MP4s or post straight to YouTube Shorts and TikTok."
+        }
+      }
+    },
+    "finished": {
+      "title": "Real clips made with SupoClip",
+      "body": "Tap any clip to hear it.",
+      "sound": "Turn sound on",
+      "mute": "Turn sound off",
+      "credit": "Made from:"
+    },
+    "editor": {
+      "title": "Change anything, right in your browser",
+      "body": "Fix a word, trim a second, move the frame. No CapCut or Premiere needed.",
+      "tryIt": "Try it, the buttons work."
+    },
+    "week": {
+      "title": "Schedule a whole week in one sitting",
+      "body": "SupoClip writes the titles and posts your clips on time, even with your laptop closed. Scheduling is on Creator and Team.",
+      "cta": "Get free clips"
+    },
+    "more": {
+      "live": {
+        "title": "Clip live streams",
+        "body": "Get clips while you are still live on YouTube, Twitch, or Kick. On Creator and Team."
+      },
+      "agent": {
+        "title": "Let the Agent do it",
+        "body": "Tell it what you want. It clips, edits, and schedules."
+      },
+      "assistants": {
+        "title": "Works with your AI",
+        "body": "Ask Claude, ChatGPT, or Grok to make clips."
+      },
+      "phone": {
+        "title": "Also on iPhone",
+        "body": "Make and review clips from the iPhone app."
+      }
+    },
+    "pricing": {
+      "title": "Start free. Then from ${price} a month.",
+      "body": "Pay for hours of video, not per clip.",
+      "selfHost": "Self-host free for noncommercial use and your own channels with Docker and your own model keys.",
+      "showAll": "Show everything included",
+      "showLess": "Show less"
+    },
+    "faq": {
+      "title": "Questions people ask first",
+      "viewAll": "View all questions"
+    },
+    "end": {
+      "title": "Your first clip is free. Paste a video.",
+      "selfHost": "Or self-host free"
+    }
   }
 }

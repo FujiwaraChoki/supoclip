@@ -705,5 +705,118 @@
         "answer": "Die Sprachabdeckung hängt vom konfigurierten Transkriptionsanbieter ab. AssemblyAI mit Universal-2 nutzt die obige Liste; lokales Whisper hängt vom installierten Modell ab. Der Anbieter für YouTube-Untertitel benötigt eine YouTube-Quelle und hängt von den dort verfügbaren Untertiteln ab. Der Anbieter für die KI-Analyse wird getrennt konfiguriert."
       }
     }
+  },
+  "combined": {
+    "hero": {
+      "title": "Mach aus einem langen Video <mark>eine Woche Clips</mark>",
+      "body": "Füge einen YouTube-, Twitch- oder Kick-Link ein. SupoClip findet die besten Momente, schneidet sie hochkant und setzt Untertitel.",
+      "linkLabel": "Videolink",
+      "linkPlaceholder": "Videolink einfügen",
+      "cta": "Kostenlos starten",
+      "ctaHosted": "Gehostete App testen",
+      "upload": "Datei hochladen",
+      "note": "Erster Clip kostenlos. Ohne Karte, ohne Wasserzeichen."
+    },
+    "demo": {
+      "label": "Was SupoClip aus deinem Video macht",
+      "raw": "Dein Video",
+      "clipAlt": "Der fertige Hochformat-Clip mit Untertiteln",
+      "tabs": {
+        "clips": {
+          "name": "KI-Clips",
+          "body": "Findet die besten Momente in deinem Video, bereit zum Posten."
+        },
+        "captions": {
+          "name": "Untertitel",
+          "body": "Jedes Wort als Untertitel im Takt, in über 99 Sprachen."
+        },
+        "effects": {
+          "name": "Effekte",
+          "body": "Zooms, Sound und Musik. Du wählst, wie viel du willst."
+        },
+        "posting": {
+          "name": "Posten",
+          "body": "Sofort posten oder eine Zeit wählen und laufen lassen."
+        }
+      },
+      "effects": {
+        "off": "Aus",
+        "subtle": "Dezent",
+        "max": "Max"
+      }
+    },
+    "proof": {
+      "people": "angemeldete Nutzer",
+      "stars": "Sterne auf GitHub",
+      "watermarks": "Wasserzeichen"
+    },
+    "steps": {
+      "title": "Vom langen Video zum fertigen Clip in 3 Schritten",
+      "body": "Keine Schnittkenntnisse nötig.",
+      "items": {
+        "paste": {
+          "title": "Link einfügen",
+          "body": "YouTube, Twitch, Kick oder deine eigene Datei bis zu 3 Stunden Länge."
+        },
+        "pick": {
+          "title": "KI wählt die besten Momente",
+          "body": "Jeder Clip wird geschnitten, hochkant gerahmt, untertitelt und nach Stärke sortiert."
+        },
+        "post": {
+          "title": "Herunterladen oder posten",
+          "body": "Saubere MP4s laden oder direkt auf YouTube Shorts und TikTok posten."
+        }
+      }
+    },
+    "finished": {
+      "title": "Echte Clips aus SupoClip",
+      "body": "Tippe einen Clip an, um ihn zu hören.",
+      "sound": "Ton einschalten",
+      "mute": "Ton ausschalten",
+      "credit": "Erstellt aus:"
+    },
+    "editor": {
+      "title": "Alles direkt im Browser anpassen",
+      "body": "Korrigiere ein Wort, kürze eine Sekunde, verschiebe den Ausschnitt. Kein CapCut oder Premiere nötig.",
+      "tryIt": "Probier es aus, die Buttons funktionieren."
+    },
+    "week": {
+      "title": "Eine ganze Woche in einer Sitzung planen",
+      "body": "SupoClip schreibt die Titel und postet deine Clips pünktlich, auch wenn dein Laptop zu ist. Zeitplanung gibt es in Creator und Team.",
+      "cta": "Kostenlos starten"
+    },
+    "more": {
+      "live": {
+        "title": "Livestreams clippen",
+        "body": "Hol dir Clips, während du auf YouTube, Twitch oder Kick noch live bist. In Creator und Team."
+      },
+      "agent": {
+        "title": "Lass den Agenten ran",
+        "body": "Sag ihm, was du brauchst. Er schneidet, bearbeitet und plant."
+      },
+      "assistants": {
+        "title": "Läuft mit deiner KI",
+        "body": "Bitte Claude, ChatGPT oder Grok um Clips."
+      },
+      "phone": {
+        "title": "Auch auf dem iPhone",
+        "body": "Erstelle und prüfe Clips direkt in der iPhone-App."
+      }
+    },
+    "pricing": {
+      "title": "Kostenlos starten. Danach ab ${price} im Monat.",
+      "body": "Du zahlst für Videostunden, nicht pro Clip.",
+      "selfHost": "Kostenlos selbst hosten: für nichtkommerzielle Nutzung und deine eigenen Kanäle, mit Docker und eigenen Modell-Keys.",
+      "showAll": "Alles Enthaltene zeigen",
+      "showLess": "Weniger zeigen"
+    },
+    "faq": {
+      "title": "Was die meisten zuerst fragen",
+      "viewAll": "Alle Fragen ansehen"
+    },
+    "end": {
+      "title": "Dein erster Clip ist kostenlos. Füge ein Video ein.",
+      "selfHost": "Oder kostenlos selbst hosten"
+    }
   }
 }

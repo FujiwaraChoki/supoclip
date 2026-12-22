@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 // YouTube's brand page sets a minimum height of 100px for digital use. Compact UI (rows,
 // badges, chips) has no room for that, so below it we never draw the icon: we write the
 // name "YouTube" instead, or nothing when the name is already printed next to it.
+// The one exception is YouTubeSmallIcon: separate official files made for small sizes.
 const SOURCES = {
   red: "/brand/youtube/yt_icon_red_digital.png",
   white: "/brand/youtube/yt_icon_white_digital.png",
@@ -108,6 +109,36 @@ export function YouTubeIcon({
       style={{ width, height }}
     >
       {image}
+    </a>
+  );
+}
+
+// YouTube's own small-use icons, for the 12-22px range its API branding guidelines allow
+// (https://developers.google.com/youtube/terms/branding-guidelines). Each file is drawn for one
+// height, so only these sizes exist: never scale one to another size.
+const SMALL = {
+  14: { src: "/brand/youtube/yt_icon_red_small_14px.svg", width: 19.99 },
+  22: { src: "/brand/youtube/yt_icon_red_small_22px.svg", width: 31.41 },
+} as const;
+
+/**
+ * The red YouTube icon at a small size, always linking to YouTube. Put it upright on a plain white
+ * background with nothing over it, and keep about half its height free on every side.
+ */
+export function YouTubeSmallIcon({
+  size,
+  href = YOUTUBE_URL,
+  className,
+}: {
+  size: keyof typeof SMALL;
+  href?: string;
+  className?: string;
+}) {
+  const { src, width } = SMALL[size];
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={cn("inline-flex shrink-0 items-center justify-center", className)}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- the official file must be served byte for byte */}
+      <img src={src} alt="YouTube" draggable={false} data-youtube-icon="small" className="block max-w-none select-none" style={{ width, height: size }} />
     </a>
   );
 }

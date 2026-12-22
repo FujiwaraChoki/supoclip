@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-22
+
+- **New:** We're testing a shorter home page. Some visitors can paste a video link at the top and compare the original video with the finished clip before they sign up. ([#752](https://github.com/FujiwaraChoki/supoclip/pull/752))
+
 ## 2026-12-21
 
 - **Fixed:** Vertical clips follow people when the camera moves, instead of resting on a wall or a picture behind them. ([#750](https://github.com/FujiwaraChoki/supoclip/pull/750))
