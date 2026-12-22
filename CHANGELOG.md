@@ -7,7 +7,6 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-22
 
 - **Improved:** Highlights show a single virality score out of 100. To make a separate clip from the same footage, open **… → Create another clip** in the player. Use **Edit** to change the current clip. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
-
 - **Improved:** Finished clips lead with a Download button, then Edit, on the results page and in the player. Small batches use more of the screen, and Find a moment is under More actions. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Create shows only what you need to start: paste a link or choose Upload, then Generate clips. Upload limits are in Clip options. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
 - **Improved:** Studio opens on a large preview with the timeline collapsed. Expand it to cut or arrange, and it stays open for your next clip. The opening title is above your captions, word times appear one word at a time, and playback speed, looping and the safe area share one menu. ([#704](https://github.com/FujiwaraChoki/supoclip/pull/704))
