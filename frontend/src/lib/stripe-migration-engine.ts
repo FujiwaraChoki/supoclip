@@ -1,4 +1,5 @@
 import { cancellationDetails, cancellationUpdate } from "./cancellation-feedback";
+import { releaseSubscriptionSchedule } from "./stripe-subscription-schedule";
 import type Stripe from "stripe";
 import {
   parseBillingMigration,
@@ -124,6 +125,9 @@ export async function cancelMigrationReplacement(
     if (stripeObjectId(current.customer) !== destination.customerId)
       throw new Error("Destination cancellation owner mismatch");
     if (current.status !== "canceled" && !current.cancel_at_period_end) {
+      await releaseSubscriptionSchedule(client, current, {
+        idempotencyKey: key + ":schedule-release",
+      });
       await client.subscriptions.update(
         current.id,
         cancellationUpdate(reason),

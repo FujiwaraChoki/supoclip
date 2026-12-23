@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { BillingIntervalToggle, useBillingPlanText } from "@/components/billing/upgrade-prompt";
 import { getPublicBillingPlans, planPrice, type BillingInterval, type BillingPlanId } from "@/lib/billing-plans";
+import { usePageRestored } from "@/hooks/use-page-restored";
 import { trackEvent } from "@/lib/analytics";
 import { requestUnlockWhenPaid } from "@/lib/onboarding";
 import { startUpgrade } from "@/lib/start-upgrade";
@@ -32,6 +33,7 @@ export function PlanCard({ suggested, returnTo, more, previewTaskId, compact = f
   const [selected, setSelected] = useState<BillingPlanId>(suggested);
   const [interval, setInterval] = useState<BillingInterval>("month");
   const [opening, setOpening] = useState(false);
+  usePageRestored(() => setOpening(false));
   const chosen = plans.find((plan) => plan.id === selected) ?? plans[0];
 
   const go = async () => {

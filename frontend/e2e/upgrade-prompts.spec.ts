@@ -86,6 +86,23 @@ test("free users explore first and see plans when they generate", async ({ page 
   await expect(dialog).toHaveCount(0);
 });
 
+test("the pasted link is still in the form after leaving checkout", async ({ page }) => {
+  await mockApp(page, free);
+  await page.route("**/api/billing/checkout", (route) => {
+    const returnTo = route.request().postDataJSON().return_to;
+    return route.fulfill({ json: { url: `${new URL(page.url()).origin}${returnTo}&billing=cancelled` } });
+  });
+  await page.goto("/");
+  const link = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  await page.getByRole("textbox").first().fill(link);
+  await page.getByRole("button", { name: "Generate clips" }).click();
+  const reloaded = page.waitForEvent("load");
+  await page.getByRole("dialog").getByRole("button", { name: "Continue with Pro" }).click();
+  await reloaded;
+  await expect(page.getByRole("textbox").first()).toHaveValue(link);
+  await expect(page).toHaveURL(/\/$/);
+});
+
 test("Pro users at their limit are offered Creator, not told to pay", async ({ page }) => {
   await mockApp(page, proAtLimit);
   await page.goto("/");

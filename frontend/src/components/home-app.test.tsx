@@ -1375,6 +1375,25 @@ describe("a video over the per-video limit", () => {
       navigation.params = new URLSearchParams(`resume=generation&billing=${billing}`);
     }
 
+    it("keeps a free account's link when the paywall sends it to checkout", async () => {
+      summaryResponse = {
+        ...billingSummary, plan: "free", subscription_status: "inactive", subscription_provider: null, can_create_task: false, upgrade_required: true,
+      };
+      let checkoutBody: Record<string, unknown> | null = null;
+      respond({
+        "/api/billing/checkout": (init) => {
+          checkoutBody = JSON.parse(String(init?.body));
+          return Response.json({ url: "https://checkout.example/pro" });
+        },
+      });
+      await renderHome();
+      await submitLink();
+      fireEvent.click(await screen.findByRole("button", { name: "Continue with Pro" }));
+      await waitFor(() => expect(checkoutBody).not.toBeNull());
+      expect(checkoutBody).toMatchObject({ plan: "pro", return_to: "/?resume=generation" });
+      expect(JSON.parse(storage.get("supoclip:pending-generation")!)).toMatchObject({ url: LINK, fileName: null, live: false, plan: "pro" });
+    });
+
     it("puts the link back and says it can be clipped whole once the plan is in effect", async () => {
       cameBack("upgraded");
       summaryResponse = { ...billingSummary, plan: "scale", max_youtube_duration_seconds: 10_800 };

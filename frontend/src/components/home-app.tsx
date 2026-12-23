@@ -42,6 +42,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
 import { useSession } from "@/lib/auth-client";
+import { usePageRestored } from "@/hooks/use-page-restored";
 import { billingSummaryKey, useBillingSummary, type BillingSummary } from "@/hooks/use-billing-summary";
 import { useTeamRole, type TeamRole } from "@/hooks/use-workspace";
 import { workspaceAllowance } from "@/lib/workspace-usage";
@@ -1929,11 +1930,17 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         reason={upgradeReason ?? lastUpgradeReason}
         billing={billingSummary}
         source="home"
-        // From a live link: checkout comes back here with the link, like the live panel's own button.
-        returnTo={(upgradeReason ?? lastUpgradeReason).kind === "live" && url.trim() ? RESUME_RETURN_PATH : undefined}
+        // With a video in the form, checkout comes back here and puts it back; otherwise to Settings.
+        returnTo={urlSource || file ? RESUME_RETURN_PATH : undefined}
         onCheckoutStart={(plan) => {
-          if ((upgradeReason ?? lastUpgradeReason).kind !== "live" || !url.trim()) return;
-          savePendingGeneration({ url: url.trim(), fileName: null, durationSeconds: null, live: true, plan });
+          if (!urlSource && !file) return;
+          savePendingGeneration({
+            url: file ? null : url.trim(),
+            fileName: file?.name ?? null,
+            durationSeconds: null,
+            live: (upgradeReason ?? lastUpgradeReason).kind === "live",
+            plan,
+          });
         }}
         onCheckoutFailed={clearPendingGeneration}
       />
@@ -1965,6 +1972,7 @@ function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxS
   const locale = useLocale();
   const headingId = useId();
   const [upgrading, setUpgrading] = useState(false);
+  usePageRestored(() => setUpgrading(false));
   const [upgradeFailed, setUpgradeFailed] = useState(false);
   const prorated = useProratedUpgradePrice(nextPlan && showProratedPrice ? nextPlan.id : null);
   const upgrade = async (plan: PublicBillingPlan) => {

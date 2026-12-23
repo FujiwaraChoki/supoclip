@@ -96,4 +96,34 @@ describe("authenticated cancellation", () => {
     });
     expect(syncSubscriptionUpdate).toHaveBeenCalledWith(result);
   });
+
+  it("releases the schedule of a subscription moved between accounts before cancelling it", async () => {
+    vi.mocked(billingAccountRoute).mockImplementation(async (_id, _action, callback) => callback());
+    vi.mocked(getPrismaClient).mockReturnValue({
+      user: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          subscription_provider: "stripe", stripe_customer_id: "owner", stripe_subscription_id: "sub_owned",
+        })),
+      },
+    } as never);
+    const steps: string[] = [];
+    const current = {
+      id: "sub_owned", status: "active", customer: "owner", cancel_at_period_end: false, cancel_at: null,
+      schedule: "sub_sched_example",
+    };
+    // Stripe refuses the update while the schedule still manages the subscription.
+    const update = vi.fn(async () => {
+      if (!steps.includes("release")) throw new Error("The subscription is managed by the subscription schedule");
+      steps.push("update");
+      return { ...current, schedule: null, cancel_at_period_end: true };
+    });
+    vi.mocked(getServerStripeClient).mockReturnValue({
+      subscriptions: { retrieve: vi.fn(async () => current), update },
+      subscriptionSchedules: { release: vi.fn(async () => { steps.push("release"); }) },
+    } as never);
+
+    expect((await POST(request())).status).toBe(200);
+    expect(steps).toEqual(["release", "update"]);
+    expect(syncSubscriptionUpdate).toHaveBeenCalledWith(expect.objectContaining({ cancel_at_period_end: true }));
+  });
 });
