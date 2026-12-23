@@ -7,9 +7,9 @@ import time
 from typing import TYPE_CHECKING, Optional
 
 from fastapi import HTTPException, Request
+import lens_logs
 
 from .config import Config
-from .observability import bind_request_user
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -152,7 +152,7 @@ def get_authenticated_identity(
     request: Request, config: Config
 ) -> tuple[str, Optional[str]]:
     user_id, team_id = _get_authenticated_identity(request, config)
-    bind_request_user(request, user_id)
+    lens_logs.add_context(user_id=user_id)
     return user_id, team_id
 
 
@@ -175,7 +175,7 @@ async def _resolve_api_key_context(
 
     user_id = str(key_context["user_id"])
     team_id = _normalize_team_id(key_context.get("team_id"))
-    bind_request_user(request, user_id)
+    lens_logs.add_context(user_id=user_id)
 
     team_role: Optional[str] = None
     if team_id:

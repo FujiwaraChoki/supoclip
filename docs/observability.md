@@ -1,19 +1,20 @@
 # Observability
 
-SupoClip reports errors and product analytics to **PostHog** and ships logs to
-**Axiom**. Both are optional: with no tokens configured nothing is sent, which
+SupoClip reports errors and product analytics to **PostHog** and sends logs to
+**[Lens](https://lens.yves.computer)**. Both are optional: with no tokens configured nothing is sent, which
 is the default for self-hosted installs.
 
 | Surface | PostHog | Logs |
 |---------|---------|------|
-| Backend API, ARQ worker | exceptions, product events (`posthog` Python SDK) | JSON on stdout → Vector → Axiom |
-| Web (Next.js) | analytics, product events, session replay, exceptions | container stdout → Vector → Axiom |
+| Backend API, ARQ worker | exceptions, product events (`posthog` Python SDK) | `lens-logs` Python SDK |
+| Web (Next.js) | analytics, product events, session replay, exceptions | server `console.*` calls through `@yvescomputer/lens` |
+| MCP server (HTTP mode) | — | `lens-logs`, one event per request |
+| PostgreSQL, Redis, bgutil, nginx | — | Vector |
 | Desktop (Electron) | analytics, session replay, exceptions | — |
 | iOS | analytics, crashes | — |
 
 Production uses the PostHog project **SupoClip** (self-hosted at
-`https://ph.supoclip.com`, project id `1`) and the Axiom dataset **`supoclip-prod`**
-(org `supoclip-tjzv`). Data from before 2026-11-24 stays in the old EU cloud project
+`https://ph.supoclip.com`, project id `1`) and the Lens dataset **`supoclip-prod`**. Data from before 2026-11-24 stays in the old EU cloud project
 `314504`.
 
 ## Following an error from PostHog to the logs
@@ -25,21 +26,31 @@ and stamps it on every log line. Worker jobs use `task-<task_id>` and
 
 Exceptions in PostHog carry the same `trace_id` property and, when a user was
 authenticated, the Better Auth user id as the distinct id. To see what the
-backend did around an error, query Axiom with the trace id:
+backend did around an error, query Lens with the trace id:
 
-```kusto
+```lql
 ['supoclip-prod']
 | where trace_id == "task-6f1c..."
 | sort by _time asc
 ```
 
 All logs for one user: `| where user_id == "<user id>"`. Errors only:
-`| where level == "ERROR"`. Each line has a `service` field (`backend`,
-`worker`, `frontend`, `mcp`, `nginx`, ...).
+`| where level == "error"` (levels are lowercase: `debug`, `info`, `warn`,
+`error`, `fatal`). Each event has a `service` field (`backend`, `worker`,
+`cron-worker`, `ai-worker`, `frontend`, `mcp`, `nginx`, `postgres`, `redis`,
+`bgutil`), and the Python ones a `logger` and a `source` (file and line). A
+traceback is in `error.stack`, with `error.type` and `error.message` next to it.
+
+Run queries on the website, with `lens query "..."` or from an agent through
+the MCP server at `https://lens.yves.computer/mcp`.
 
 ## Backend and worker
 
-`src/observability.py` configures logging. Every record logged with a
+`src/observability.py` sets up the Lens SDK, which handles the standard
+`logging` module: use `logging.getLogger(__name__)` as usual, and everything in
+`extra` becomes a field, so never put secrets, signed URLs or user content
+there. `lens_logs.bind(...)` adds fields to every later line of a job. The same
+JSON lines go to stdout and to `logs/`. Every record logged with a
 traceback (`logger.exception(...)` or `exc_info=True`) is also sent to PostHog
 error tracking, as are uncaught exceptions. Records without a traceback only
 go to the logs.
@@ -48,7 +59,8 @@ go to the logs.
 |----------|---------|
 | `POSTHOG_PROJECT_TOKEN` | Project token (`phc_...`). Empty disables PostHog. |
 | `POSTHOG_HOST` | Ingest host, default `https://eu.i.posthog.com`. |
-| `SUPOCLIP_SERVICE` | `backend`, `worker`, or `cron-worker`; set by docker-compose. |
+| `SUPOCLIP_SERVICE` | `backend` or `worker`, set by docker-compose. The cron and AI workers set their own. |
+| `LOG_LEVEL` | Lowest level that is logged, default `INFO`. |
 
 A video-queue job that waits longer than `QUEUE_DELAY_ALERT_SECONDS` (default
 10 minutes) before a worker starts it sends one PostHog exception,
@@ -167,22 +179,38 @@ API-key request comes from the MCP server (`User-Agent: supoclip-mcp/<version>`)
 `subscription_renewed` against `subscription_cancel_scheduled` and
 `subscription_canceled`, broken down by `plan` and `provider`.
 
-## Shipping logs to Axiom
+## Sending logs to Lens
 
-The `vector` service in `docker-compose.yml` (config in
-`observability/vector.yaml`) reads the logs of every `supoclip-*` container
-through the Docker socket, parses the backend's JSON lines into fields, drops
-health-check noise and sends everything to Axiom. It only starts with the
-`axiom` profile:
+The backend, workers, frontend server and MCP server send their own logs.
+Without a token they only print.
+
+| Variable | Purpose |
+|----------|---------|
+| `LENS_TOKEN` | Token with the ingest scope. Empty sends nothing. |
+| `LENS_DATASET` | Dataset, default `supoclip-prod`. |
+| `LENS_URL` | Lens server, default `https://lens.yves.computer`. |
+
+Workers on other machines read them from their own env file
+([render-worker.md](render-worker.md)). `GET /health*` requests are logged only
+at `LOG_LEVEL=debug`, and the container health checks of the workers run
+without the token, because they would add a line every 30 seconds.
+
+What has no SDK goes through the `vector` service in `docker-compose.yml`
+(config in `observability/vector.yaml`): the PostgreSQL, Redis and bgutil
+containers and nginx. It starts only with the `lens` profile:
 
 ```bash
 # in the production .env
-COMPOSE_PROFILES=axiom
-AXIOM_TOKEN=xaat-...        # ingest-only token for the dataset
-AXIOM_DATASET=supoclip-prod
+COMPOSE_PROFILES=lens
+LENS_TOKEN=lens_...
+LENS_DATASET=supoclip-prod
 
 docker compose up -d vector
 ```
+
+Do not add a container that uses the SDK to `include_containers`: its lines
+would be stored twice. What a process prints outside its logger, such as a
+crash of the interpreter, is only in `docker logs`.
 
 ### nginx
 

@@ -415,7 +415,7 @@ def _log_stream(
     attempt: int = 1,
     fallback: str = "-",
 ) -> None:
-    """One line per stage. The message is the Axiom search text; extras are JSON fields."""
+    """One line per stage. The message is the Lens search text; extras are JSON fields."""
     exc_type = "-"
     exc_message = "-"
     if isinstance(exc, BaseException):

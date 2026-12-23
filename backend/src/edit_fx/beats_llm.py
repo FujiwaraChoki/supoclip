@@ -25,6 +25,7 @@ import logging
 import time
 from typing import Any, Optional, Sequence
 
+import lens_logs
 from pydantic import ValidationError
 from pydantic_ai import Agent, NativeOutput
 from pydantic_ai.exceptions import UnexpectedModelBehavior
@@ -32,7 +33,7 @@ from pydantic_ai.exceptions import UnexpectedModelBehavior
 from .. import ai as _ai
 from ..config import get_config
 from ..emoji_captions import EMOJI_KEYWORD_MAP
-from ..observability import get_posthog_client, get_trace_id, get_user_id
+from ..observability import get_posthog_client
 from ..runtime_settings import apply_settings_to_process_env
 from .beats import (
     KIND_PRIORITY,
@@ -276,16 +277,16 @@ def _capture_fallback(reason: str, *, model_name: str, word_count: int) -> None:
         client = get_posthog_client()
         if client is None:
             return
-        user_id = get_user_id()
+        context = lens_logs.context()
+        user_id = context.get("user_id")
         properties: dict[str, Any] = {
             "reason": reason,
             "provider": _provider(model_name),
             "words": word_count,
             "beats_version": BEATS_VERSION,
         }
-        trace_id = get_trace_id()
-        if trace_id and trace_id != "-":
-            properties["trace_id"] = trace_id
+        if context.get("trace_id"):
+            properties["trace_id"] = context["trace_id"]
         if not user_id:
             properties["$process_person_profile"] = False   # worker jobs have no bound user: no person profile
         client.capture(FALLBACK_EVENT, distinct_id=str(user_id or "supoclip-worker"), properties=properties)

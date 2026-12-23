@@ -6,6 +6,9 @@ function firstHeader(value: string | string[] | undefined) {
 
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  const { registerLens } = await import("@yvescomputer/lens/next");
+  // Every console call on the server goes to Lens; console: false, because the original call still prints.
+  registerLens({ service: "frontend", captureConsole: true, console: false });
   const { warnIfSchemaOutOfDate } = await import("@/server/schema-check");
   // Not awaited: the check must never delay startup.
   void warnIfSchemaOutOfDate();

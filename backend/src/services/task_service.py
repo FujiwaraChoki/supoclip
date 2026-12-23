@@ -878,10 +878,6 @@ class TaskService(ClipEditingMixin):
             # Dynamic edits: read from the row (create stores it; resumes and retries keep it).
             edit_style = read_edit_style(task_row.get("edit_style"))
             fx_on = fx_active(edit_style, caption_template)
-            if fx_on and user_id:
-                from ..observability import set_user_id
-
-                set_user_id(user_id)
 
             async def _merge_beats(position: int, beats: Dict[str, Any]) -> None:
                 # Serialise DB checkpoint writes when multiple clips render concurrently.

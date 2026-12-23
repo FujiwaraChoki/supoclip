@@ -1175,16 +1175,18 @@ def _without_warp(plan: "FxPlan") -> "FxPlan":
 def _capture_fx_event(event: str, properties: Dict[str, Any]) -> None:
     """PostHog ``fx_render`` / ``fx_render_failed`` (no content). Never raises."""
     try:
-        from .observability import get_posthog_client, get_trace_id, get_user_id
+        import lens_logs
+
+        from .observability import get_posthog_client
 
         client = get_posthog_client()
         if client is None:
             return
         props = dict(properties)
-        trace_id = get_trace_id()
-        if trace_id and trace_id != "-":
-            props["trace_id"] = trace_id
-        user_id = get_user_id()
+        context = lens_logs.context()
+        if context.get("trace_id"):
+            props["trace_id"] = context["trace_id"]
+        user_id = context.get("user_id")
         if not user_id:
             props["$process_person_profile"] = False
         client.capture(event, distinct_id=str(user_id or "supoclip-worker"), properties=props)

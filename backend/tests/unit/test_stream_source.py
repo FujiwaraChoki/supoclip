@@ -711,7 +711,7 @@ def test_failure_log_records_the_cause_without_secrets(env, caplog):
 
 def test_stream_log_json_keeps_stage_fields_and_drops_secrets(caplog):
     import json
-    from src.observability import JsonLogFormatter
+    from lens_logs import JsonFormatter
 
     with caplog.at_level(logging.INFO):
         subject._log_stream(
@@ -720,7 +720,7 @@ def test_stream_log_json_keeps_stage_fields_and_drops_secrets(caplog):
             exc=RuntimeError("timed out http://user:s3cret@proxy.test:8000 https://vod.example/a.ts?token=sekret"),
             bytes_transferred=1234, elapsed=1.5, attempt=2, fallback="direct",
         )
-    payload = json.loads(JsonLogFormatter().format(caplog.records[-1]))
+    payload = json.loads(JsonFormatter().format(caplog.records[-1]))
     assert payload["stream_stage"] == "attempt_failed"
     assert payload["stream_provider"] == "proxy"
     assert payload["stream_source"] == "twitch"

@@ -16,7 +16,8 @@ import logging
 import time
 from typing import Any, Awaitable, Callable, Dict, Optional
 
-from ..observability import set_trace_id, set_user_id
+import lens_logs
+
 from ..repositories.edit_transaction import allow_long_edit
 from .clip_service import (
     FX_CLIP_JOB_CLOSED,
@@ -356,8 +357,8 @@ async def _run_fx_clip_job(
 async def fx_clip_job(ctx: Dict[str, Any], job: Dict[str, Any]) -> Dict[str, Any]:
     """ARQ entry point (video worker queue, one try). ``job = {"job_id", "task_id", "user_id", "kind", "args"}``."""
     task_id = str((job or {}).get("task_id") or "")
-    set_trace_id(f"task-{task_id}")
+    lens_logs.bind(trace_id=f"task-{task_id}")
     if (job or {}).get("user_id"):
-        set_user_id(str(job["user_id"]))
+        lens_logs.bind(user_id=str(job["user_id"]))
     final = await run_fx_clip_job(dict(job or {}))
     return {"job_id": final.get("job_id"), "status": final.get("status")}

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import lens_logs
 import pytest
 
 from src import analytics, observability
@@ -38,16 +39,13 @@ def test_capture_is_a_no_op_without_a_token(monkeypatch):
 
 
 def test_capture_sends_event_with_user_trace_and_set(posthog):
-    observability.set_trace_id("task-123")
-    try:
+    with lens_logs.bind(trace_id="task-123"):
         analytics.capture_event(
             "task_completed",
             "user-1",
             {"workflow": "series", "clip_count": 3, "cache_hit": None},
             set_properties={"plan": "pro"},
         )
-    finally:
-        observability.clear_trace_id()
 
     [(event, kwargs)] = posthog.calls
     assert event == "task_completed"

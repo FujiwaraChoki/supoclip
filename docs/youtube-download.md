@@ -8,7 +8,7 @@ SupoClip can download YouTube media with `yt-dlp` through a residential proxy, t
 2. Modest audio only (about 128 kbps m4a) for the duration check, transcription, audio peaks, and clip selection.
 3. After clips are chosen, only those time ranges, padded (default ±10 seconds) with overlaps merged, at or below 1080p. A highlight's range runs from its reviewed first word to its reviewed last one when those sit outside its whole-second labels, so the words it is cut on are in its own section.
 4. Audio and sections land in `{TEMP_DIR}/youtube-cache/{video_id}/`. Regenerating clips, editing captions, and opening the editor reuse that cache. A new section is fetched only when an edit extends past the cached ranges.
-5. Each attempt logs `youtube_provider`, `youtube_video_id`, `youtube_download_kind`, `youtube_outcome`, `youtube_bytes`, and `task_id`. A successful HLS or full-timeline section retry also sets `youtube_fallback` to `hls_audio` or `section`. Axiom can sum bytes per provider. Proxy URLs and signed media URLs are redacted.
+5. Each attempt logs `youtube_provider`, `youtube_video_id`, `youtube_download_kind`, `youtube_outcome`, `youtube_bytes`, and `task_id`. A successful HLS or full-timeline section retry also sets `youtube_fallback` to `hls_audio` or `section`. Lens can sum bytes per provider. Proxy URLs and signed media URLs are redacted.
 
 When the modest https audio download fails with HTTP 403 or yt-dlp's "unable to download video data" error, the job retries once with an HLS audio format already present in that info response: audio-only `m3u8` / `m3u8_native`, or the lowest muxed HLS rendition at or below the height cap when no audio-only HLS exists. If that also fails and the duration is known, it asks the section downloader for the full timeline (that path prefers timed HLS). Only then does it use the existing chain. With a proxy configured, this audio failure still skips a second full-file proxy attempt and continues to API Router, then Apify, then direct yt-dlp. A byte-budget failure stops the job. A YouTube bot-check retries once with a fresh `{session}` exit IP before falling back to that chain; other non-transient audio errors go straight to that chain. The first audio attempt is unchanged when https audio works.
 
@@ -204,7 +204,7 @@ Use one short public video before pointing production at the proxy.
 
 1. Set the proxy URL (and the PO token URL if the sidecar is up) on a single worker, not the whole fleet.
 2. Submit that video and wait for clips.
-3. In Axiom, filter `youtube_provider` and `youtube_bytes`. Expect `yt_dlp_proxy` with `kind=audio` then `kind=section`, and a byte total near the table above for the video's length. `outcome=failure` with a bot-check in the message means the exit IP is burned; the job should continue to the next provider.
+3. In Lens, filter `youtube_provider` and `youtube_bytes`. Expect `yt_dlp_proxy` with `kind=audio` then `kind=section`, and a byte total near the table above for the video's length. `outcome=failure` with a bot-check in the message means the exit IP is burned; the job should continue to the next provider.
 4. Regenerate a clip or open the editor. The next lines should be `provider=cache` `outcome=cache_hit` `bytes=0`, or a section fetch only for a range that was not cached.
 5. Confirm captions still match speech. A shifted timeline that is wrong shows up as captions sliding off the words.
 

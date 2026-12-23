@@ -6,7 +6,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 
 **This repository is public.** Everything written to it or about it is world-readable and cached forever: PR titles and bodies, commit messages, branch names, code comments, tests and fixtures, `CHANGELOG.md` entries, issues, and review comments. None of it may contain:
 
-- Monitoring issue IDs or URLs (PostHog, Axiom, Sentry, or any other tool), or links into any internal dashboard.
+- Monitoring issue IDs or URLs (PostHog, Lens, Sentry, or any other tool), or links into any internal dashboard.
 - Task, job, user, account, Stripe, customer, subscription, invoice, or charge IDs (including `cus_`, `sub_`, `in_`, `ch_`, `pi_`, `re_` ids and UUIDs that belong to real records).
 - Emails, names, usernames, IP addresses, hostnames, or server names (render workers, cloud machines, and the like).
 - Internal URLs or filesystem paths that reveal private data.

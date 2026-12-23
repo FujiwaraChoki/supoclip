@@ -428,7 +428,7 @@ with `cd backend/src/fx_runtime && deno task selftest` (one JSON line ending in 
 - PostHog `fx_render_failed {stage, level, error, template, intensity}` on each downgrade; `stage` is one of
   `p1`, `p2`, `p3`, `q`, `output`, `timeout`, `setup`, `analysis`, `av_check`.
 - PostHog `edit_beats_fallback {reason}` when heuristic beats replace the model. No transcript text is sent.
-- Logs (Axiom) carry `fx_render_failed level=… error=…` (generation) and `fx_render_failed surface=studio
+- Logs (Lens) carry `fx_render_failed level=… error=…` (generation) and `fx_render_failed surface=studio
   stage=…` (studio export), plus warnings that degrade one part of a render: `fx_bus_failed` (no SFX or music),
   `fx_analysis_failed` (no face or matte), `fx_atlas_unavailable` (no emoji). Render timings are in the
   `fx_render` event.
@@ -604,7 +604,7 @@ when the feature branch was finished; repeat them if the code changes.
 
 - [ ] Deploy in the order under Rollout: migration, workers (video, render on sora, AI), API, frontend.
 - [ ] Phase 0 (dark, admins): `fx_render_failed` and `edit_beats_fallback` under 1 % of `fx_render` for a few
-      days; Axiom `fx_chain` timings within budget.
+      days; Lens `fx_chain` timings within budget.
 - [ ] Phase 1: studio and clip edits with effects, admins only. Clip jobs finish (no `WORKER_STOPPED` or
       `WORKER_UNAVAILABLE` in normal operation).
 - [ ] Phase 2: `web_enabled` on in `/admin`, the tours' `releasedAt` set to that day, the CHANGELOG **New**

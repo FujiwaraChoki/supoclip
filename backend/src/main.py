@@ -11,7 +11,9 @@ This is the new main entry point with:
 from contextlib import asynccontextmanager
 import logging
 import time
+from uuid import uuid4
 
+import lens_logs
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -26,15 +28,7 @@ from .workers.job_queue import JobQueue
 from .api.compression import CompressionMiddleware
 from .api.routes import tasks
 from .api.routes.admin import router as admin_router
-from .observability import (
-    TRACE_HEADER,
-    clear_trace_id,
-    configure_logging,
-    generate_trace_id,
-    get_trace_id,
-    set_trace_id,
-    set_user_id,
-)
+from .observability import TRACE_HEADER, configure_logging
 from .source_submission import is_task_create_request, log_task_create_validation_error
 
 configure_logging()
@@ -116,6 +110,8 @@ def create_app(
             await close_db()
             await queue_adapter.close_pool()
             logger.info("✅ Cleanup complete")
+            # uvicorn ends by re-raising the signal that stopped it, which skips the SDK's flush at exit.
+            await lens_logs.get_client().aflush(5)
 
     app = FastAPI(
         title="SupoClip API",
@@ -154,40 +150,35 @@ def create_app(
 
     @app.middleware("http")
     async def trace_and_request_logging_middleware(request: Request, call_next):
-        trace_id = request.headers.get(TRACE_HEADER) or generate_trace_id()
-        set_trace_id(trace_id)
+        # Not the SDK's middleware: clients and the agent send trace ids that are not W3C hex.
+        trace_id = request.state.trace_id = request.headers.get(TRACE_HEADER) or uuid4().hex
+        # Health checks hit every 30s and say nothing.
+        level = logging.DEBUG if request.url.path.startswith("/health") else logging.INFO
         started_at = time.perf_counter()
 
-        logger.info("Incoming request %s %s", request.method, request.url.path)
+        with lens_logs.bind(trace_id=trace_id):
+            logger.log(level, "Incoming request %s %s", request.method, request.url.path)
+            try:
+                response = await call_next(request)
+            except Exception:
+                logger.exception("Unhandled exception while processing request")
+                raise
 
-        try:
-            response = await call_next(request)
-        except Exception:
-            set_user_id(getattr(request.state, "user_id", None))
-            logger.exception("Unhandled exception while processing request")
-            clear_trace_id()
-            set_user_id(None)
-            raise
-
-        # The endpoint ran in its own context; bring the user it authenticated
-        # back into this one so the completion log line carries it.
-        set_user_id(getattr(request.state, "user_id", None))
-        elapsed_ms = round((time.perf_counter() - started_at) * 1000, 2)
-        response.headers[TRACE_HEADER] = trace_id
-        logger.info(
-            "Completed request %s %s with status %s in %sms",
-            request.method,
-            request.url.path,
-            response.status_code,
-            elapsed_ms,
-        )
-        clear_trace_id()
-        set_user_id(None)
-        return response
+            elapsed_ms = round((time.perf_counter() - started_at) * 1000, 2)
+            response.headers[TRACE_HEADER] = trace_id
+            logger.log(
+                level,
+                "Completed request %s %s with status %s in %sms",
+                request.method,
+                request.url.path,
+                response.status_code,
+                elapsed_ms,
+            )
+            return response
 
     @app.exception_handler(HTTPException)
-    async def http_exception_handler(_: Request, exc: HTTPException):
-        trace_id = get_trace_id()
+    async def http_exception_handler(request: Request, exc: HTTPException):
+        trace_id = request.state.trace_id
         logger.warning(
             "HTTP exception: status=%s detail=%s", exc.status_code, exc.detail
         )
@@ -199,7 +190,7 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
-        trace_id = get_trace_id()
+        trace_id = request.state.trace_id
         # Task creation logs a sanitized source line instead of exc.errors(),
         # which includes the submitted input (query tokens and all).
         errors = exc.errors()
@@ -219,9 +210,8 @@ def create_app(
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
-        trace_id = get_trace_id()
-        set_user_id(getattr(request.state, "user_id", None))
-        logger.error("Unhandled server error: %s", exc, exc_info=True)
+        # Logged by the request middleware, which still has the request's trace and user ids.
+        trace_id = request.state.trace_id
         return JSONResponse(
             status_code=500,
             content={
