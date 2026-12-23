@@ -24,6 +24,7 @@ import type Stripe from "stripe";
 import { HOSTED_APP_URL } from "@/lib/site";
 import { pixPaymentMethodOptions } from "@/server/pix-mandate";
 import { checkoutSale, planChangeSale } from "@/server/sale-coupon";
+import { releaseFinishedSubscriptionSchedule } from "@/lib/stripe-subscription-schedule";
 
 // The Stripe account (Yves Computer Company LLC) also sells other products, so SupoClip's look is set per session
 // instead of in the account's branding settings. The icon comes from the hosted site so Stripe can
@@ -336,6 +337,13 @@ async function createPlanChangeSession(
   }
   if (item.price.id === priceId) {
     return NextResponse.json({ error: "You're already on this plan" }, { status: 409 });
+  }
+
+  try {
+    await releaseFinishedSubscriptionSchedule(stripe, subscription);
+  } catch (error) {
+    // The plain portal below still opens.
+    console.error("Could not release the subscription schedule before a plan change", error);
   }
 
   // Pro subscribers moving to Creator during a sale get its coupon here, like a new checkout does.

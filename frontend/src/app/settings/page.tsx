@@ -43,6 +43,7 @@ import {
 } from "@/lib/queries/settings-preferences";
 import { startUpgrade } from "@/lib/start-upgrade";
 import { CreatorCodeField } from "@/components/billing/creator-code-field";
+import { usePageRestored } from "@/hooks/use-page-restored";
 import { CancelSubscriptionDialog } from "@/components/billing/cancel-subscription-dialog";
 import { pickCancellationOffer } from "@/lib/cancellation-feedback";
 import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
@@ -103,6 +104,7 @@ export default function SettingsPage() {
   // The preferences answer the form was filled from; it is filled once, never over edits.
   const [seeded, setSeeded] = useState(false);
   const [isBillingActionLoading, setIsBillingActionLoading] = useState(false);
+  usePageRestored(() => setIsBillingActionLoading(false));
   const [canCancelTransfer, setCanCancelTransfer] = useState(false);
   const [billingInterval, setBillingInterval] = useState<BillingInterval>("month");
   // Back from checkout: wait for the paid plan, then thank them on the plan card.

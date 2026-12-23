@@ -13,6 +13,7 @@ import { AgentFilm } from "@/components/agent/onboarding/agent-film";
 import { CountUp, FontIllustration, LengthIllustration } from "@/components/billing/upgrade-illustrations";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { BillingSummary } from "@/hooks/use-billing-summary";
+import { usePageRestored } from "@/hooks/use-page-restored";
 import { useTeamRole } from "@/hooks/use-workspace";
 import {
   annualFullPrice,
@@ -349,6 +350,7 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
   const [selected, setSelected] = useState<BillingPlanId | undefined>(preferred);
   const [billingInterval, setBillingInterval] = useState<BillingInterval>("month");
   const [isRedirecting, setIsRedirecting] = useState(false);
+  usePageRestored(() => setIsRedirecting(false));
 
   useEffect(() => {
     if (open) {
