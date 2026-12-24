@@ -23,6 +23,23 @@ function Harness({ initial = { start: 0, end: 7200 }, onChange }: { initial?: So
   );
 }
 
+it("lets the end reach the video's last second, and offers shortcuts that fit inside it", () => {
+  const onChange = vi.fn();
+  function Fitting() {
+    const [range, setRange] = useState({ start: 0, end: 2520 });
+    return <SourceRangePicker durationSeconds={2550} maxSeconds={2550} value={range} onChange={(next) => { setRange(next); onChange(next); }} />;
+  }
+  render(<Fitting />);
+  const end = screen.getByRole("slider", { name: "End" });
+  end.focus();
+  fireEvent.keyDown(end, { key: "ArrowRight" });
+  expect(onChange).toHaveBeenLastCalledWith({ start: 0, end: 2550 });
+  fireEvent.keyDown(end, { key: "ArrowLeft" });
+  expect(onChange.mock.lastCall![0].end).toBeLessThan(2550);
+  fireEvent.click(screen.getByRole("button", { name: "Last 15 min" }));
+  expect(onChange).toHaveBeenLastCalledWith({ start: 1650, end: 2550 });
+});
+
 it("starts on the first part and says how many minutes it uses", () => {
   render(<Harness />);
   expect(screen.getByRole("textbox", { name: "Start" })).toHaveValue("0:00");

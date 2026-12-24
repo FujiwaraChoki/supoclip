@@ -495,6 +495,10 @@
       }
     }
   },
+  "clipPart": {
+    "toggle": "只剪辑这个视频的一部分",
+    "hint": "只有你选择的片段计入你的分钟数。"
+  },
   "sourceRange": {
     "start": "开始",
     "end": "结束",
@@ -502,6 +506,7 @@
     "first": "前 {minutes} 分钟",
     "last": "最后 {minutes} 分钟",
     "selected": "将剪辑 {length}，消耗 {minutes} 分钟。",
+    "whole": "当前为整个视频。移动开始或结束位置即可选择片段。",
     "problems": {
       "invalid": "请输入开始和结束时间。",
       "order": "结束时间必须晚于开始时间。",

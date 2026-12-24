@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   defaultSourceRange,
+  fittingSourceLimits,
   formatClock,
   moveSourceRange,
   parseClock,
@@ -128,5 +129,16 @@ describe("shiftStart", () => {
 
   it("never keeps a length over the limit", () => {
     expect(shiftStart({ start: 0, end: 10800 }, 3600, EIGHT_HOURS)).toEqual({ start: 3600, end: 10800 });
+  });
+});
+
+describe("a video that fits the plan", () => {
+  it("offers a part only when there is one to pick", () => {
+    expect(fittingSourceLimits(1830.4, 7200)).toEqual({ durationSeconds: 1830, maxSeconds: 1830, minSeconds: 60 });
+    // Self-hosted: no limit.
+    expect(fittingSourceLimits(40_000, null)).toMatchObject({ maxSeconds: 40_000 });
+    expect(fittingSourceLimits(7300, 7200)).toBeNull();
+    expect(fittingSourceLimits(60, 7200)).toBeNull();
+    expect(fittingSourceLimits(null, 7200)).toBeNull();
   });
 });

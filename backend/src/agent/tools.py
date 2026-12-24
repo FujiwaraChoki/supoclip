@@ -1271,7 +1271,7 @@ TOOLS: list[Tool] = [
                 "broll": {"type": "boolean", "description": "Add stock B-roll."},
                 "output_format": {"type": "string", "enum": list(OUTPUT_FORMATS)},
                 "title": {"type": "string"},
-                "start_seconds": {"type": "integer", "description": "Clip only part of a long video (highlights only)."},
+                "start_seconds": {"type": "integer", "description": "Clip only part of the video, however long it is (highlights only). Only that part uses minutes."},
                 "end_seconds": {"type": "integer"},
                 "live_minutes": {"type": "integer", "description": "Live stream only: clip its newest N minutes (1-360)."},
                 "keep_clipping": {"type": "boolean", "description": "Live stream only: keep clipping until the stream ends."},

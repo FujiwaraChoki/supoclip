@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import {
   AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
-  Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
+  Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Scissors, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
 } from "lucide-react";
 import { CaptionSizeControl } from "@/components/caption-size-control";
 import { ComposerSettings } from "@/components/composer-settings";
@@ -23,6 +23,7 @@ import { FONT_SEARCH_THRESHOLD, formatUploadLimit, getYouTubeThumbnailUrl, maxVi
 import { AppShell } from "@/components/app/app-shell";
 import { GenerationCard } from "@/components/app/generation-card";
 import { VideoDownloadStatus } from "@/components/app/video-download-status";
+import { ClipPartRow } from "@/components/clip-part-row";
 import { SourceRangePicker } from "@/components/source-range-picker";
 import { LiveStreamPanel, useLiveSubmitLabel, type LiveUpgrade } from "@/components/live-stream-panel";
 import { defaultLiveChoice, LIVE_REQUIRES_CREATOR, liveOfferFromError, liveSourceFields, type LiveChoice, type LiveOffer } from "@/lib/live-clipping";
@@ -65,8 +66,8 @@ import {
 } from "@/lib/workflows";
 import { detectWorkflowIntent, looksLikeInstruction, splitSourceAndInstructions, type WorkflowIntent } from "@/lib/workflow-intent";
 import { cn } from "@/lib/utils";
-import { DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
-import { checkableLink, fetchSourceCheck, isLiveOnlyLink, lengthProblemForError, liveChannelVideosUrl, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem, type PartsOffer } from "@/lib/source-check";
+import { coversWholeSource, DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, fittingSourceLimits, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
+import { checkableLink, fetchSourceCheck, isLiveOnlyLink, lengthProblemForError, liveChannelVideosUrl, partLimitsForCheck, rangeOfferForCheck, SOURCE_CHECK_DELAY_MS, type LengthProblem, type PartsOffer } from "@/lib/source-check";
 import { checkoutOutcome, clearPendingGeneration, coversWholeVideo, planCoversPending, readPendingGeneration, RESUME_RETURN_PATH, savePendingGeneration, type CheckoutOutcome, type PendingGeneration } from "@/lib/pending-generation";
 import { useAwaitPlanChange } from "@/lib/queries/settings-preferences";
 import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
@@ -307,6 +308,11 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const [rangeOffer, setRangeOffer] = useState<{ durationSeconds: number; maxSeconds: number; minSeconds: number; uploadedUrl?: string; partsOffer?: PartsOffer } | null>(null);
   const [sourceRange, setSourceRange] = useState<SourceRange | null>(null);
   const rangePanelRef = useRef<HTMLElement | null>(null);
+  // A source the plan takes whole can still be clipped in part: a link's length from the paste
+  // check, and the part once it is switched on (null = the whole video).
+  const [linkLimits, setLinkLimits] = useState<ReturnType<typeof partLimitsForCheck>>(null);
+  const [pickedPart, setPickedPart] = useState<SourceRange | null>(null);
+  const clipPartRef = useRef<HTMLDivElement | null>(null);
   // Whether the limit was found when the link was pasted or only on Generate (analytics).
   const lengthDetectedOn = useRef<"paste" | "generate">("generate");
   const offerRange = useCallback((offer: NonNullable<typeof rangeOffer>) => {
@@ -327,6 +333,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     // A different link or file starts over.
     setRangeOffer(null);
     setSourceRange(null);
+    setLinkLimits(null);
+    setPickedPart(null);
     setLengthError(null);
     setLiveOffer(null);
     setLiveChoice(null);
@@ -385,10 +393,11 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         }
         const offer = rangeOfferForCheck(result.check);
         if (!offer) {
-          // The plan takes it whole now (say, right after an upgrade): nothing to pick.
+          // The plan takes it whole (maybe only since an upgrade): picking a part is optional.
           setRangeOffer(null);
           setSourceRange(null);
           setLengthError(null);
+          setLinkLimits(partLimitsForCheck(result.check));
           return;
         }
         // Generate already got the same answer and the picker is open: leave the user's part alone.
@@ -878,7 +887,13 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     if (rangeOffer) return;
     offerRange({ durationSeconds: sourceSeconds, maxSeconds: uploadMaxSeconds, minSeconds: DEFAULT_MIN_RANGE_SECONDS });
   }, [sourceType, sourceSeconds, uploadMaxSeconds, rangeOffer, offerRange]);
-  const rangeProblem = rangeOffer && sourceRange ? sourceRangeProblem(sourceRange, rangeOffer) : null;
+  // Parts work with highlights only, and a free preview is always the whole video (`canCheckSources`).
+  const partLimits = activeWorkflow === "highlights" && canCheckSources && !rangeOffer && !liveOffer
+    ? file ? fittingSourceLimits(sourceSeconds, uploadMaxSeconds) : linkLimits
+    : null;
+  const chosenLimits = rangeOffer ?? partLimits;
+  const chosenRange = rangeOffer ? sourceRange : partLimits ? pickedPart : null;
+  const rangeProblem = chosenLimits && chosenRange ? sourceRangeProblem(chosenRange, chosenLimits) : null;
   // The next plan's per-video cap as the server states it; the build-time copy only when it doesn't say.
   const nextPlanMaxSeconds = upgradeState?.nextPlan
     ? billingSummary?.plan_max_duration_seconds?.[upgradeState.nextPlan.id as "pro" | "scale"] ?? upgradeState.nextPlan.youtubeMaxMinutes * 60
@@ -1049,8 +1064,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     // Clicking Generate first blurs the link box; if that blur just held a request back, let the user see it.
     if (heldAt.current > 0 && performance.now() - heldAt.current < 800) return;
     const wholeInParts = whole && Boolean(rangeOffer?.partsOffer?.allowed);
-    if (rangeOffer && rangeProblem && !wholeInParts) {
-      rangePanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (rangeProblem && !wholeInParts) {
+      (rangeOffer ? rangePanelRef : clipPartRef).current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
     let sourceUrl = url;
@@ -1094,6 +1109,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
       if (validation.error) { setError(validation.error); return; }
     }
 
+    // Both ends left where they were is the whole video: that request stays exactly as before.
+    const requestedPart = !wholeInParts && chosenLimits && chosenRange && !coversWholeSource(chosenRange, chosenLimits) ? chosenRange : null;
+
     setIsLoading(true);
     setError(null);
     setStatusMessage("");
@@ -1123,7 +1141,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
           url: videoUrl,
           title: sourceType === "upload" && file?.name ? file.name.slice(0, 500) : null,
           // Only once a part was picked: a whole-video request stays exactly as before.
-          ...(wholeInParts ? { parts: "all" } : sourceRangeFields(rangeOffer ? sourceRange : null)),
+          ...(wholeInParts ? { parts: "all" } : sourceRangeFields(requestedPart)),
           // Only after the server said the link is live and the person chose what to clip.
           ...liveSourceFields(liveOffer?.canClipLive ? liveChoice : null),
         },
@@ -1235,12 +1253,13 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         parts: rangeOffer.partsOffer.parts,
         duration_minutes: Math.round(rangeOffer.durationSeconds / 60),
       });
-      if (rangeOffer && sourceRange && !wholeInParts && !alreadyProcessing) trackEvent("source_range_chosen", {
+      if (requestedPart && chosenLimits && !alreadyProcessing) trackEvent("source_range_chosen", {
         source_kind: analyticsSourceKind(),
         plan: billingSummary?.plan ?? "unknown",
-        range_minutes: Math.ceil((sourceRange.end - sourceRange.start) / 60),
-        start_minutes: Math.floor(sourceRange.start / 60),
-        duration_minutes: Math.round(rangeOffer.durationSeconds / 60),
+        range_minutes: Math.ceil((requestedPart.end - requestedPart.start) / 60),
+        start_minutes: Math.floor(requestedPart.start / 60),
+        duration_minutes: Math.round(chosenLimits.durationSeconds / 60),
+        over_limit: Boolean(rangeOffer),
       });
       if (!alreadyProcessing) track("task_created", {
         // Analytics keeps ten fields, so workflow runs lead with theirs; plain highlights reports as before.
@@ -1428,6 +1447,14 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   pastBroadcastsUrl={liveChannelVideosUrl(url)}
                   busy={isLoading}
                 />
+              </div>
+            )}
+
+            {partLimits && (
+              <div ref={clipPartRef} className="relative flex items-start gap-2 pb-3 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
+                <SourceBranch continues={instructionsOffered && instructionsOpen} />
+                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Scissors className="size-4" aria-hidden /></span>
+                <ClipPartRow limits={partLimits} part={pickedPart} onPartChange={setPickedPart} disabled={controlsDisabled} />
               </div>
             )}
 

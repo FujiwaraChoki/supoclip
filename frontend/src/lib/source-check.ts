@@ -1,12 +1,13 @@
 /**
  * The length check a pasted link gets before Generate (`POST /tasks/source-check`):
  * a video over the plan's per-video limit offers a part to clip, or the plan that
- * takes it whole, and a livestream says so, before the rest of the form is set up.
+ * takes it whole, a video that fits can be clipped whole or in part, and a livestream
+ * says so, before the rest of the form is set up.
  * Nothing is charged; creating the task checks again.
  */
 
 import { parseApiError, type ApiErrorInfo } from "@/lib/api-error";
-import { DEFAULT_MIN_RANGE_SECONDS } from "@/lib/source-range";
+import { DEFAULT_MIN_RANGE_SECONDS, fittingSourceLimits } from "@/lib/source-range";
 import { validateVideoSourceUrl } from "@/lib/video-upload";
 
 export type SourceCheck = {
@@ -96,6 +97,13 @@ export function rangeOfferForCheck(check: SourceCheck): { durationSeconds: numbe
   const minSeconds = check.min_range_seconds > 0 ? check.min_range_seconds : DEFAULT_MIN_RANGE_SECONDS;
   const partsOffer = partsOfferForCheck(check);
   return { durationSeconds: check.duration_seconds, maxSeconds: max, minSeconds, ...(partsOffer ? { partsOffer } : {}) };
+}
+
+/** A checked video the plan takes whole, when a part of it can be picked instead. */
+export function partLimitsForCheck(check: SourceCheck) {
+  return check.fits
+    ? fittingSourceLimits(check.duration_seconds, check.max_duration_seconds, check.min_range_seconds > 0 ? check.min_range_seconds : undefined)
+    : null;
 }
 
 function partsOfferForCheck(check: SourceCheck): PartsOffer | null {

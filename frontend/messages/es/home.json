@@ -495,6 +495,10 @@
       }
     }
   },
+  "clipPart": {
+    "toggle": "Recortar solo una parte de este video",
+    "hint": "Solo la parte que elijas cuenta para tus minutos."
+  },
   "sourceRange": {
     "start": "Inicio",
     "end": "Fin",
@@ -502,6 +506,7 @@
     "first": "Primeros {minutes} min",
     "last": "Últimos {minutes} min",
     "selected": "Se recortarán {length}. Usa {minutes} minutos.",
+    "whole": "Es el video completo. Mueve el inicio o el fin para elegir una parte.",
     "problems": {
       "invalid": "Escribe una hora de inicio y una de fin.",
       "order": "El fin tiene que ir después del inicio.",
