@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  coversWholeSource,
   defaultSourceRange,
   fittingSourceLimits,
   formatClock,
   moveSourceRange,
   parseClock,
+  presetSeconds,
   shiftStart,
   sourceRangeFields,
   sourceRangeProblem,
@@ -129,6 +131,15 @@ describe("shiftStart", () => {
 
   it("never keeps a length over the limit", () => {
     expect(shiftStart({ start: 0, end: 10800 }, 3600, EIGHT_HOURS)).toEqual({ start: 3600, end: 10800 });
+  });
+});
+
+describe("a video a fraction of a second over the limit", () => {
+  const limits = { durationSeconds: 7200.4, maxSeconds: 7200 };
+
+  it("treats the longest part allowed as a part, not the whole video", () => {
+    expect(coversWholeSource(defaultSourceRange(limits), limits)).toBe(false);
+    expect(presetSeconds(limits)).toBe(7200);
   });
 });
 

@@ -61,8 +61,12 @@ export function wholeSource({ durationSeconds }: SourceRangeLimits): SourceRange
   return { start: 0, end: Math.floor(durationSeconds) };
 }
 
+/**
+ * Whether a range is the whole source, so none has to be sent. The length isn't rounded: 0-7200 of a
+ * 7200.4 s video over a 7200 s limit is a part, and dropping it would ask for the video the plan refuses.
+ */
 export function coversWholeSource(range: SourceRange, { durationSeconds }: SourceRangeLimits): boolean {
-  return range.start <= 0 && range.end >= Math.floor(durationSeconds);
+  return range.start <= 0 && range.end >= durationSeconds;
 }
 
 /**
@@ -83,7 +87,7 @@ export function fittingSourceLimits(
 
 /** How long the "First/Last … min" shortcuts are: the plan's limit, or a round length well inside a video that fits it. */
 export function presetSeconds({ durationSeconds, maxSeconds }: SourceRangeLimits): number | null {
-  if (maxSeconds < Math.floor(durationSeconds)) return maxSeconds;
+  if (maxSeconds < durationSeconds) return maxSeconds;
   return [1800, 900, 600, 300].find((seconds) => seconds <= durationSeconds / 2) ?? null;
 }
 
