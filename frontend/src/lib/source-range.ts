@@ -1,6 +1,6 @@
 /**
- * Clip only part of a long source: the range a user picks when a video is over
- * the plan's per-video limit. Times are whole seconds into the source. The
+ * Clip only part of a source: the range a user picks, because they only want that
+ * part or because the video is over the plan's per-video limit. Times are whole seconds into the source. The
  * server validates the same rules (`INVALID_SOURCE_RANGE`); this is only so the
  * form can say what's wrong before sending.
  */
@@ -54,6 +54,41 @@ export function parseClock(text: string): number | null {
 /** The first part of the video, as long as the plan allows. */
 export function defaultSourceRange({ durationSeconds, maxSeconds }: SourceRangeLimits): SourceRange {
   return { start: 0, end: Math.floor(Math.min(durationSeconds, maxSeconds)) };
+}
+
+/** Every second of the source: where picking a part of a video that fits the plan starts. */
+export function wholeSource({ durationSeconds }: SourceRangeLimits): SourceRange {
+  return { start: 0, end: Math.floor(durationSeconds) };
+}
+
+/**
+ * Whether a range is the whole source, so none has to be sent. The length isn't rounded: 0-7200 of a
+ * 7200.4 s video over a 7200 s limit is a part, and dropping it would ask for the video the plan refuses.
+ */
+export function coversWholeSource(range: SourceRange, { durationSeconds }: SourceRangeLimits): boolean {
+  return range.start <= 0 && range.end >= durationSeconds;
+}
+
+/**
+ * Limits for picking a part of a video the plan takes whole. Null when there is nothing
+ * to pick: its length is unknown, it is no longer than the shortest part, or it is over
+ * the limit (`rangeOfferForCheck` handles that one).
+ */
+export function fittingSourceLimits(
+  durationSeconds: number | null,
+  planMaxSeconds: number | null,
+  minSeconds: number = DEFAULT_MIN_RANGE_SECONDS,
+): (SourceRangeLimits & { minSeconds: number }) | null {
+  if (durationSeconds === null || !Number.isFinite(durationSeconds)) return null;
+  if (planMaxSeconds && durationSeconds > planMaxSeconds) return null;
+  const duration = Math.floor(durationSeconds);
+  return duration > minSeconds ? { durationSeconds: duration, maxSeconds: duration, minSeconds } : null;
+}
+
+/** How long the "First/Last … min" shortcuts are: the plan's limit, or a round length well inside a video that fits it. */
+export function presetSeconds({ durationSeconds, maxSeconds }: SourceRangeLimits): number | null {
+  if (maxSeconds < durationSeconds) return maxSeconds;
+  return [1800, 900, 600, 300].find((seconds) => seconds <= durationSeconds / 2) ?? null;
 }
 
 export function sourceRangeProblem(range: SourceRange, limits: SourceRangeLimits): SourceRangeProblem | null {

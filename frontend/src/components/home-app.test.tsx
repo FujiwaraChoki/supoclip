@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { invalidateWorkspaces } from "@/hooks/use-workspace";
+import { uploadVideoFile } from "@/lib/video-upload";
 import { WORKFLOWS } from "@/lib/workflows";
 import HomeApp from "./home-app";
 
@@ -27,6 +28,7 @@ vi.mock("@/lib/auth-client", () => ({
 vi.mock("@/lib/video-upload", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/video-upload")>()),
   readVideoDuration: vi.fn(async () => durations.seconds),
+  uploadVideoFile: vi.fn((await importOriginal<typeof import("@/lib/video-upload")>()).uploadVideoFile),
 }));
 
 vi.mock("@/lib/datafast", () => ({ track: analytics.track }));
@@ -112,6 +114,8 @@ let summaryResponse: Record<string, unknown>;
 let teamsResponse: Record<string, unknown>;
 
 beforeEach(() => {
+  // Switches and the part picker's slider measure themselves.
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   summaryResponse = billingSummary;
   teamsResponse = {};
   // The billing and workspace hooks keep their last answer for a few seconds. Nothing is
@@ -1098,8 +1102,6 @@ describe("a video over the per-video limit", () => {
 
   beforeEach(() => {
     productEvents.trackEvent.mockClear();
-    // The part picker's slider measures itself.
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => invalidateWorkspaces());
@@ -1169,6 +1171,17 @@ describe("a video over the per-video limit", () => {
     expect(eventsNamed("video_too_long_shown")[0][1]).toMatchObject({ detected_on: "paste", duration_minutes: 167 });
   });
 
+  it("sends the default part of a video a fraction of a second over the limit", async () => {
+    await renderHome();
+    respond({ "/api/tasks/source-check": check({ duration_seconds: 7200.4 }) });
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const panel = await screen.findByTestId("source-range-panel");
+    expect(within(panel).queryByText(/That's the whole video/)).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Clip this part" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0].source).toMatchObject({ start_seconds: 0, end_seconds: 7200 });
+  });
+
   it("leaves the form alone when the pasted link fits the plan", async () => {
     await renderHome();
     respond({ "/api/tasks/source-check": check({ duration_seconds: 1800, fits: true }) });
@@ -1177,6 +1190,89 @@ describe("a video over the per-video limit", () => {
     await act(async () => {});
     expect(screen.queryByTestId("source-range-panel")).toBeNull();
     expect(screen.queryByTestId("length-error")).toBeNull();
+  });
+
+  describe("when the plan takes the whole video", () => {
+    const generate = async () => {
+      const button = screen.getByRole("button", { name: "Generate clips" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => expect(created).toHaveLength(1));
+      return created[0].source as Record<string, unknown>;
+    };
+    const setTime = (name: string, value: string) => {
+      const field = screen.getByRole("textbox", { name });
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+
+    async function pasteFittingLink() {
+      await renderHome();
+      respond({ "/api/tasks/source-check": check({ duration_seconds: 1830, fits: true }) });
+      fireEvent.change(urlInput(), { target: { value: LINK } });
+      return screen.findByRole("switch", { name: "Clip only part of this video" });
+    }
+
+    it("clips only the part that was picked", async () => {
+      fireEvent.click(await pasteFittingLink());
+      setTime("Start", "5:00");
+      setTime("End", "15:00");
+      expect(screen.getByText("Clipping 10:00. Uses 10 minutes.")).toBeVisible();
+      expect(await generate()).toMatchObject({ url: LINK, start_seconds: 300, end_seconds: 900 });
+      await waitFor(() => expect(eventsNamed("source_range_chosen")[0]?.[1]).toMatchObject({ range_minutes: 10, over_limit: false }));
+      expect(eventsNamed("video_too_long_shown")).toHaveLength(0);
+    });
+
+    it("sends today's request when no part, or all of it, is picked", async () => {
+      const toggle = await pasteFittingLink();
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(toggle);
+      expect(screen.getByText(/That's the whole video/)).toBeVisible();
+      const source = await generate();
+      expect(source).not.toHaveProperty("start_seconds");
+      expect(source).not.toHaveProperty("end_seconds");
+    });
+
+    it("clips part of an uploaded file, and leaves the part out of another workflow", async () => {
+      durations.seconds = 1830.4;
+      await renderHome();
+      vi.mocked(uploadVideoFile).mockResolvedValueOnce("upload://demo.mp4");
+      fireEvent.change(document.getElementById("video-upload") as HTMLInputElement, { target: { files: [videoFile("talk.mp4", 1000)] } });
+      fireEvent.click(await screen.findByRole("switch", { name: "Clip only part of this video" }));
+      setTime("Start", "10:00");
+      expect(screen.getByText("Clipping 20:30. Uses 21 minutes.")).toBeVisible();
+
+      pick(/Recap/);
+      expect(screen.queryByTestId("clip-part")).toBeNull();
+      const recap = screen.getByRole("button", { name: "Make recap" });
+      await waitFor(() => expect(recap).toBeEnabled());
+      createResponse = () => Response.json({ detail: "Try again" }, { status: 500 });
+      fireEvent.click(recap);
+      await waitFor(() => expect(created).toHaveLength(1));
+      expect(created[0].source).not.toHaveProperty("start_seconds");
+
+      createResponse = () => Response.json({ task_id: "task-1" });
+      vi.mocked(uploadVideoFile).mockResolvedValueOnce("upload://demo.mp4");
+      pick(/Highlights/);
+      const button = screen.getByRole("button", { name: "Generate clips" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(created[1].source).toMatchObject({ url: "upload://demo.mp4", start_seconds: 600, end_seconds: 1830 });
+    });
+
+    it("holds Generate while the part is too short, and forgets it with the link", async () => {
+      fireEvent.click(await pasteFittingLink());
+      setTime("End", "0:30");
+      fireEvent.click(screen.getByRole("button", { name: "Generate clips" }));
+      await act(async () => {});
+      expect(screen.getByRole("alert")).toHaveTextContent("Pick at least 1 minute.");
+      expect(created).toHaveLength(0);
+
+      fireEvent.change(urlInput(), { target: { value: `${LINK}&t=1` } });
+      expect(screen.queryByTestId("clip-part")).toBeNull();
+      expect(await screen.findByRole("switch", { name: "Clip only part of this video" })).not.toBeChecked();
+    });
   });
 
   it("says a pasted stream is still live", async () => {

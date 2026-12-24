@@ -43,8 +43,8 @@ export type ProductEvents = {
   pending_generation_restored: { outcome: "success" | "upgraded" | "cancelled" | "returned"; has_link: boolean; live: boolean };
   /** "Upgrade to Creator to clip … live" in the live panel, before checkout opens. */
   live_upgrade_clicked: { platform: "youtube" | "twitch" | "kick"; plan: string; price_shown: boolean };
-  /** A task was created for a part of a video that was over the limit. */
-  source_range_chosen: { source_kind: SourceKind | "unknown"; plan: string; range_minutes: number; start_minutes: number; duration_minutes: number };
+  /** A task was created for a picked part of a video; `over_limit`: the plan wouldn't take it whole. */
+  source_range_chosen: { source_kind: SourceKind | "unknown"; plan: string; range_minutes: number; start_minutes: number; duration_minutes: number; over_limit: boolean };
   whole_video_parts_chosen: { source_kind: SourceKind | "unknown"; plan: string; parts: number; duration_minutes: number };
   /** The pasted link was a stream that is live right now (the live panel opened). */
   live_stream_detected: { platform: "youtube" | "twitch" | "kick"; can_clip_live: boolean; plan: string };

@@ -465,12 +465,12 @@ async def supoclip_create_clip_task(
     Both need dynamic edits on for the account (403 DYNAMIC_EDITS_NOT_AVAILABLE);
     ``supoclip_list_edit_styles`` tells you first.
 
-    Long videos: a video longer than the plan's per-video limit fails with 422
+    Part of a video: pass ``start_seconds``/``end_seconds`` to clip one part of
+    any video (highlights only). The part may be up to the plan's per-video
+    limit and at least 60 s, only the part is downloaded and processed, and only
+    its minutes are charged. A whole video longer than that limit fails with 422
     VIDEO_TOO_LONG (``detail.duration_seconds``, ``max_duration_seconds``,
-    ``range_allowed``). Pass ``start_seconds``/``end_seconds`` to clip one part
-    of it instead (highlights only): the part may be up to the plan's limit and
-    at least 60 s, only the part is downloaded and processed, and only its
-    minutes are charged. Clip timestamps stay on the full video's timeline.
+    ``range_allowed``); clip a part of it instead. Clip timestamps stay on the full video's timeline.
     An invalid part fails with 422 INVALID_SOURCE_RANGE.
 
     Live streams (Creator plan): a link to a stream that is live right now (a

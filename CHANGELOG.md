@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-24
+
+- **New:** You can now clip only part of any video, not just ones over your plan's limit. Add a link or a file, switch on "Clip only part of this video" and pick the start and end. Only that part counts toward your minutes. ([#755](https://github.com/FujiwaraChoki/supoclip/pull/755))
+
 ## 2026-12-23
 
 - **Fixed:** Cancelling your subscription in Settings works again for subscribers whose billing we moved to our new Stripe account. ([#753](https://github.com/FujiwaraChoki/supoclip/pull/753))

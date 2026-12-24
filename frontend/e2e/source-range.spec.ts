@@ -61,6 +61,41 @@ test("an 8-hour stream: pick two hours of it and clip just that part", async ({ 
   expect(bodies[0].source).not.toHaveProperty("start_seconds");
 });
 
+test("a video that fits the plan can be clipped in part, without uploading or refusing anything first", async ({ page }) => {
+  await mockApp(page);
+  const bodies: Array<{ source: Record<string, unknown> }> = [];
+  await page.route("**/api/tasks/source-check", (route) => route.fulfill({ json: {
+    source_type: "youtube", title: "Demo talk", duration_seconds: 2530, max_duration_seconds: 7200, fits: true, min_range_seconds: 60,
+  } }));
+  await page.route("**/api/tasks/create", async (route) => {
+    bodies.push(route.request().postDataJSON());
+    await route.fulfill({ json: { task_id: "demo-task" } });
+  });
+  await page.route("**/tasks/demo-task**", (route) => route.fulfill({ contentType: "text/html", body: "Demo task page" }));
+
+  await page.goto("/");
+  await page.getByRole("textbox").first().fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  await page.getByRole("switch", { name: "Clip only part of this video" }).click();
+  const row = page.getByTestId("clip-part");
+  await expect(row.getByText("That's the whole video.")).toBeVisible();
+  // Drag the end in, then type an exact start.
+  const track = (await row.getByRole("slider", { name: "End" }).boundingBox())!;
+  const first = (await row.getByRole("slider", { name: "Start" }).boundingBox())!;
+  await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move((first.x + track.x) / 2, track.y + track.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect(row.getByText(/^Clipping 2\d:\d\d\./)).toBeVisible();
+  await row.getByRole("textbox", { name: "End" }).fill("20:15");
+  await row.getByRole("textbox", { name: "End" }).press("Enter");
+  await row.getByRole("slider", { name: "Start" }).focus();
+  for (let i = 0; i < 5; i += 1) await page.keyboard.press("ArrowRight");
+  await expect(row.getByText("Clipping 15:15. Uses 16 minutes.")).toBeVisible();
+  await page.getByRole("button", { name: "Generate clips" }).click();
+  await expect.poll(() => bodies.length).toBe(1);
+  expect(bodies[0].source).toMatchObject({ start_seconds: 300, end_seconds: 1215 });
+});
+
 test("a part longer than the plan allows can't be sent", async ({ page }) => {
   await mockApp(page);
   await page.route("**/api/tasks/create", (route) => route.fulfill({ status: 422, json: { detail: {
