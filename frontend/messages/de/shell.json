@@ -2,6 +2,7 @@
   "nav": {
     "create": "Erstellen",
     "library": "Mediathek",
+    "chat": "Chat",
     "social": "Social",
     "analytics": "Analysen",
     "agents": "Agenten & API",
@@ -29,7 +30,8 @@
     "agentsHint": "API-Schlüssel & MCP",
     "team": "Team & Workspaces",
     "teamHint": "Mitglieder, Plätze & gemeinsame Stunden verwalten",
-    "calendarHint": "Alles Geplante und Veröffentlichte"
+    "calendarHint": "Alles Geplante und Veröffentlichte",
+    "chatHint": "Lass deinen Agenten clippen, bearbeiten oder posten"
   },
   "usage": {
     "pickPlan": "Wähl einen Tarif, um loszulegen",
@@ -101,5 +103,13 @@
     "theme": "Design",
     "themeLight": "Hell",
     "themeDark": "Dunkel"
+  },
+  "chatMoved": {
+    "title": "Dein Agent ist in den Chat umgezogen",
+    "body": "Die Startseite ist jetzt nur noch zum Erstellen von Clips da. Deinen Agenten findest du hier, mit all deinen Chats und allem, was er sich gemerkt hat.",
+    "recent": "Mach weiter, wo du aufgehört hast",
+    "untitled": "Neuer Chat",
+    "gotIt": "Verstanden",
+    "open": "Chat öffnen"
   }
 }

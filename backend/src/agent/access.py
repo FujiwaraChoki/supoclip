@@ -1,22 +1,18 @@
-"""Who gets the agent, and who is asked "How do you want to work?".
+"""Who gets the agent (the Chat tab), and who still has to be told it moved there.
 
 - **Full:** Creator ("scale") and Team plans while paid, admins, and every self-hosted install.
 - **Trial:** Pro, while paid: a few messages to try it (``AGENT_TRIAL_MESSAGES``, default 5), counted
   over the account's lifetime. Follow-ups and approvals don't count.
-- **None:** free accounts, and Pro once the trial is used. They still see the agent and are offered Creator.
+- **None:** free accounts, and Pro once the trial is used. Someone with chats from before keeps the tab,
+  so those stay readable; everyone else doesn't see it.
 
-Checked on every message, not only when home loads, so a plan that lapses mid-chat stops new turns.
+Checked on every message, not only when a page loads, so a plan that lapses mid-chat stops new turns.
 The ``creator_agent`` feature flag switches the whole thing off per platform from /admin.
-
-The choice screen is shown once to everyone with full access, and to accounts created since the agent
-launched (``AGENT_ONBOARDING_SINCE``). Existing Free and Pro accounts aren't interrupted; they find the
-agent from the home screen and Settings.
 """
 
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import text
@@ -28,8 +24,10 @@ from .loop import agent_configured
 
 DEFAULT_DAILY_TURNS = 150
 DEFAULT_TRIAL_MESSAGES = 5
-DEFAULT_ONBOARDING_SINCE = "2026-11-24T00:00:00+00:00"
 FULL_PLANS = {"scale", "team"}
+# Rows in ``user_feature_tours``, written by the web app (``frontend/src/lib/chat-move.ts``).
+CHAT_MOVED = "chat-moved"
+CHAT_OPENED = "chat-opened"
 
 
 def daily_turn_limit() -> int:
@@ -44,15 +42,6 @@ def trial_message_limit() -> int:
         return max(0, int(os.getenv("AGENT_TRIAL_MESSAGES", str(DEFAULT_TRIAL_MESSAGES))))
     except ValueError:
         return DEFAULT_TRIAL_MESSAGES
-
-
-def onboarding_since() -> datetime:
-    raw = os.getenv("AGENT_ONBOARDING_SINCE") or DEFAULT_ONBOARDING_SINCE
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        parsed = datetime.fromisoformat(DEFAULT_ONBOARDING_SINCE)
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 async def trial_messages_used(db: AsyncSession, user_id: str) -> int:
@@ -103,25 +92,35 @@ async def agent_access(
     return {"available": False, "reason": "plan", "access": None, "trial": None, "plan": plan}
 
 
-async def offer_choice(db: AsyncSession, user_id: str, access: dict, mode: Optional[str]) -> bool:
-    """Whether home asks "How do you want to work?" (only before a choice was saved)."""
-    if mode is not None or access.get("reason") in {"disabled", "not_configured"}:
-        return False
-    if access.get("access") == "full":
-        return True
-    row = (await db.execute(text('SELECT "createdAt" AS created FROM users WHERE id = :id'), {"id": user_id})).fetchone()
-    created = getattr(row, "created", None) if row else None
-    if created is None:
-        return False
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
-    return created >= onboarding_since()
+async def chat_state(db: AsyncSession, user_id: str, team_id: Optional[str]) -> dict:
+    """``{"has_chats", "chat_opened", "chat_move"}`` for the Chat tab.
 
-
-async def home_mode(db: AsyncSession, user_id: str) -> Optional[str]:
-    row = (await db.execute(text("SELECT home_mode FROM users WHERE id = :id"), {"id": user_id})).fetchone()
-    value = getattr(row, "home_mode", None) if row else None
-    return value if value in {"agent", "manual"} else None
+    The agent used to be the home screen for people who chose it; it is the Chat tab now. ``chat_move`` is
+    for the people who knew it there: ``new`` until they've been shown where it went, ``seen`` until they
+    open Chat, then ``None``. ``users.home_mode`` is what they chose back then; nothing writes it anymore.
+    ``has_chats`` is about this workspace, like the list of chats.
+    """
+    scope = "team_id = :team_id" if team_id else "team_id IS NULL"
+    row = (
+        await db.execute(
+            text(
+                f"""
+                SELECT u.home_mode = 'agent' AS was_home,
+                       EXISTS (SELECT 1 FROM agent_conversations c WHERE c.user_id = u.id) AS any_chats,
+                       EXISTS (SELECT 1 FROM agent_conversations c WHERE c.user_id = u.id AND c.{scope}) AS has_chats,
+                       EXISTS (SELECT 1 FROM user_feature_tours f WHERE f.user_id = u.id AND f.tour_id = :opened) AS opened,
+                       EXISTS (SELECT 1 FROM user_feature_tours f WHERE f.user_id = u.id AND f.tour_id = :moved) AS moved
+                FROM users u WHERE u.id = :id
+                """
+            ),
+            {"id": user_id, "opened": CHAT_OPENED, "moved": CHAT_MOVED, **({"team_id": team_id} if team_id else {})},
+        )
+    ).fetchone()
+    if not row:
+        return {"has_chats": False, "chat_opened": False, "chat_move": None}
+    knew_it = bool(row.was_home or row.any_chats)
+    move = None if row.opened or not knew_it else "seen" if row.moved else "new"
+    return {"has_chats": bool(row.has_chats), "chat_opened": bool(row.opened), "chat_move": move}
 
 
 async def first_name(db: AsyncSession, user_id: str) -> Optional[str]:

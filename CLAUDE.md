@@ -399,10 +399,9 @@ CLIP_EDGE_LISTEN=auto                # Bundled Whisper checks word times at each
 CLIP_EDGE_LISTEN_MODEL=small         # Whisper model for that check; the image bakes this one in (build arg EDGE_LISTEN_MODEL)
 UPLOAD_COPY_WAIT_SECONDS=1800        # Worker on another machine: wait for an upload to reach the bucket
 AI_EDIT_DAILY_LIMIT=150              # Studio AI edits per user per day (needs ANTHROPIC_API_KEY)
-AGENT_MODEL=claude-sonnet-5-5        # Agent home screen model (needs ANTHROPIC_API_KEY)
+AGENT_MODEL=claude-sonnet-5-5        # Agent (Chat tab) model (needs ANTHROPIC_API_KEY)
 AGENT_DAILY_TURN_LIMIT=150           # Agent messages per user per 24 hours
 AGENT_TRIAL_MESSAGES=5               # Free Agent messages for paid Pro accounts (lifetime)
-AGENT_ONBOARDING_SINCE=2026-11-24T00:00:00Z # Accounts created since then get the home choice screen
 PREVIEW_MAX_MINUTES=90               # Longest video a free preview clip takes (PREVIEW_DAILY_LIMIT caps them per day)
 TEMP_DIR=/tmp                        # Uploads, caches, renders; per machine when MEDIA_STORAGE=s3
 EDIT_PLAN_LLM=                       # Dynamic edits beat tagging model (default: LLM)
@@ -518,14 +517,14 @@ meanwhile). Keep the output schema free of optional fields: the API rejects sche
 
 ### Creator agent and posting calendar
 
-Creator (and Team) plans can make home an agent: a chat where Claude Sonnet 5.5 clips, edits, schedules and
-publishes for them. Full design in `docs/creator-agent.md`.
+Creator (and Team) plans have an agent in the **Chat** tab (`/agent`): Claude Sonnet 5.5 clips, edits, schedules and
+publishes for them. Home is the create form for everyone. Full design in `docs/creator-agent.md`.
 
-- **Home:** `users.home_mode` (`agent` | `manual` | NULL = ask once); Settings → Home screen; `?mode=manual|agent`
-  opens the other one once (`homeScreenFor` in `home-router.tsx`). Gate: `agent/access.py` (Creator/Team paid,
-  admins, every self-host; paid Pro gets `AGENT_TRIAL_MESSAGES` free messages; Free sees it locked and gets the
-  upgrade dialog's `agent` reason) plus the `creator_agent` feature flag. The choice screen goes to full access
-  and accounts created since `AGENT_ONBOARDING_SINCE` (`offer_choice`).
+- **Who sees Chat** (`chatVisible` in `lib/agent.ts`): Creator/Team paid, admins, every self-host; paid Pro with
+  `AGENT_TRIAL_MESSAGES` free messages; anyone with chats from before (readable, composer locked). Free accounts don't.
+  Gate: `agent/access.py` plus the `creator_agent` feature flag.
+- **The move from home** (Dec 2026): `chat_move` in `/agent/status` shows people who had the agent as home where it
+  went, once (`chat-moved.tsx`), then a line under the composer until they open Chat. `users.home_mode` is read only for this.
 - **Turns run in the API process** (`backend/src/agent/runtime.py`), stream over a Redis stream to SSE
   (`/agent/conversations/{id}/events`), and call SupoClip's own routes in-process as the user
   (`agent/api_client.py`), so every limit and check applies. Transcript is append-only content blocks in

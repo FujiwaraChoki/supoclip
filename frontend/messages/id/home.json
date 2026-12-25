@@ -560,11 +560,6 @@
       "body": "Siarannya sudah selesai, tapi rekamannya belum siap. Siaran panjang bisa butuh beberapa jam. Coba lagi setelah siap. Tidak ada menit yang terpakai."
     }
   },
-  "askAgentInstead": "Tanya agen saja",
-  "creatorTag": "Creator",
-  "agentLapsed": "Obrolan Agent-mu tersimpan.",
-  "agentTrialEnded": "Pesan Agent gratismu sudah habis.",
-  "agentBackWithCreator": "Lanjutkan dengan Creator",
   "livePanel": {
     "title": "{channel} sedang live",
     "elapsed": "sudah live {time}",
@@ -602,5 +597,6 @@
     "pendingBody": "Stripe belum mengonfirmasinya. Muat ulang halaman ini sebentar lagi.",
     "dismiss": "Tutup",
     "readyLive": "Tautan siaranmu sudah kembali di kotak. Pilih berapa banyak yang dipotong lalu tekan Buat."
-  }
+  },
+  "agentMoved": "Cari agenmu? Sekarang ada di Chat"
 }

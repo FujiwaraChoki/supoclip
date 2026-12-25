@@ -96,19 +96,10 @@
       "thanks": "You're in! Making the rest of your clips now, right here."
     },
     "choose": {
-      "ask": "One last thing: how should home open for you?",
       "allSet": "You're all set. Paste another link any time and I'll take it from there.",
       "tryAgent": "{count, plural, one {Try Agent (one free message)} other {Try Agent (# free messages)}}",
-      "finish": "Done",
-      "saveFailed": "Couldn't save that. You can change it in Settings.",
-      "agent": {
-        "title": "Ask Agent",
-        "body": "Just say what you want"
-      },
-      "manual": {
-        "title": "Fill in the details",
-        "body": "Every setting yourself"
-      }
+      "openChat": "Open Chat",
+      "finish": "Done"
     },
     "done": {
       "bye": "That's the tour! I'll pop up when you open something new."

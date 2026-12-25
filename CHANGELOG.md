@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-26
 
+- **Improved:** Home is now just for making clips, and your agent has its own **Chat** tab in the sidebar (on phones, the icon at the top). All your chats and everything it remembers came along. If you used the agent before, SupoClip shows you once where it went. ([#761](https://github.com/FujiwaraChoki/supoclip/pull/761))
 - **Improved:** Free previews no longer work with temporary email addresses. Change your email in Settings to get yours; private relay addresses from Apple, DuckDuckGo, Firefox and similar services still work. ([#759](https://github.com/FujiwaraChoki/supoclip/pull/759))
 
 ## 2026-12-25

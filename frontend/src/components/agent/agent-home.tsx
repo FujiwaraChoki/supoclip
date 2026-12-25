@@ -12,7 +12,6 @@ import { toast } from "sonner";
 import { AgentComposer } from "@/components/agent/agent-composer";
 import { AgentMark } from "@/components/agent/agent-mark";
 import { PostRow } from "@/components/agent/agent-cards";
-import { AppShell } from "@/components/app/app-shell";
 import { ClipCover } from "@/components/app/clip-cover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSocialAccess } from "@/hooks/use-social-access";
@@ -110,8 +109,8 @@ function SuggestionCard({ suggestion, onPick, disabled }: { suggestion: Suggesti
   );
 }
 
-/** The home screen for people who chose the agent: say what you want, it does the rest. */
-export function AgentHome({ manualHref = "/?mode=manual" }: { manualHref?: string }) {
+/** The Chat tab: say what you want and the agent does the rest, or go back to an earlier chat. */
+export function AgentHome() {
   const t = useTranslations("agent");
   const locale = useLocale();
   const router = useRouter();
@@ -159,92 +158,85 @@ export function AgentHome({ manualHref = "/?mode=manual" }: { manualHref?: strin
   };
 
   return (
-    <AppShell tour={{ busy: starting }}>
-      <main className="relative mx-auto w-full max-w-5xl px-4 pb-24 pt-10 sm:px-8 md:pt-[13vh]">
-        {/* A faint warm light behind the composer; the accent stays a whisper. */}
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-0 mx-auto h-[28rem] max-w-3xl bg-[radial-gradient(60%_55%_at_50%_35%,color-mix(in_oklch,var(--brand)_9%,transparent),transparent_70%)]" />
-        <div className="relative mx-auto max-w-2xl">
-          <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }} className="text-center">
-            <AgentMark size="lg" follow mood={starting ? "thinking" : listening ? "listening" : "idle"} className="mx-auto" />
-            <h1 className="mt-5 font-display text-3xl font-bold tracking-tight sm:text-[2.5rem] sm:leading-tight">{greeting}</h1>
-            <p className="mt-2 text-muted-foreground">{t("subtitle")}</p>
-          </motion.div>
+    <main className="relative mx-auto w-full max-w-5xl px-4 pb-24 pt-10 sm:px-8 md:pt-[13vh]">
+      {/* A faint warm light behind the composer; the accent stays a whisper. */}
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-0 mx-auto h-[28rem] max-w-3xl bg-[radial-gradient(60%_55%_at_50%_35%,color-mix(in_oklch,var(--brand)_9%,transparent),transparent_70%)]" />
+      <div className="relative mx-auto max-w-2xl">
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }} className="text-center">
+          <AgentMark size="lg" follow mood={starting ? "thinking" : listening ? "listening" : "idle"} className="mx-auto" />
+          <h1 className="mt-5 font-display text-3xl font-bold tracking-tight sm:text-[2.5rem] sm:leading-tight">{greeting}</h1>
+          <p className="mt-2 text-muted-foreground">{t("subtitle")}</p>
+        </motion.div>
 
-          <motion.div data-tour="agent-composer" onFocusCapture={() => setListening(true)} onBlurCapture={() => setListening(false)} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, delay: 0.05, ease: [0.16, 1, 0.3, 1] }} className="mt-8">
-            <AgentComposer onSend={start} disabled={starting} autoFocus size="large" seed={seed} placeholder={t("composer.placeholderHome")} />
-            <TrialNote status={gate.status} onUpgrade={gate.show} className="mt-3" />
-          </motion.div>
+        <motion.div data-tour="agent-composer" onFocusCapture={() => setListening(true)} onBlurCapture={() => setListening(false)} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, delay: 0.05, ease: [0.16, 1, 0.3, 1] }} className="mt-8">
+          <AgentComposer onSend={start} disabled={starting || gate.locked} autoFocus size="large" seed={seed} placeholder={t(gate.locked ? "composer.placeholderLocked" : "composer.placeholderHome")} />
+          <TrialNote status={gate.status} onUpgrade={gate.show} className="mt-3" />
+        </motion.div>
 
-          <motion.div
-            data-tour="agent-suggestions"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
-            className="-mx-4 mt-4 flex snap-x gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 sm:pb-0"
-          >
-            {suggestions.map((suggestion) => (
-              <SuggestionCard key={suggestion.id} suggestion={suggestion} disabled={starting} onPick={() => pick(suggestion)} />
-            ))}
-          </motion.div>
+        {!gate.locked && <motion.div
+          data-tour="agent-suggestions"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+          className="-mx-4 mt-4 flex snap-x gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 sm:pb-0"
+        >
+          {suggestions.map((suggestion) => (
+            <SuggestionCard key={suggestion.id} suggestion={suggestion} disabled={starting} onPick={() => pick(suggestion)} />
+          ))}
+        </motion.div>}
+        {gate.dialog}
+      </div>
 
-          <p className="mt-6 text-center text-xs text-muted-foreground">
-            <Link href={manualHref} data-tour="agent-manual-link" className="underline-offset-2 hover:text-foreground hover:underline">
-              {t("manualLink")}
-            </Link>
-          </p>
-          {gate.dialog}
-        </div>
+      <div className={cn("relative mx-auto mt-16 grid max-w-4xl grid-cols-1 gap-8 md:mt-24", socialAccess === true && "md:grid-cols-2")}>
+        <section aria-labelledby="agent-chats">
+          <h2 id="agent-chats" className="mb-3 font-display text-base font-bold tracking-tight">{t("home.recentChats")}</h2>
+          {conversations === undefined ? (
+            <div className="space-y-2">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-11 rounded-xl" />)}</div>
+          ) : conversations.length === 0 ? (
+            <p className="rounded-2xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("home.noChats")}</p>
+          ) : (
+            <ul className="overflow-hidden rounded-2xl border bg-background">
+              {conversations.slice(0, 6).map((conversation) => (
+                <li key={conversation.id} className="border-b last:border-b-0">
+                  <Link href={`/agent/${conversation.id}`} className="group flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-accent">
+                    <MessageSquareText className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate text-sm">{conversation.title || t("home.untitled")}</span>
+                    {conversation.status === "awaiting_approval" && <span className="size-1.5 rounded-full bg-brand" aria-label={t("home.needsYou")} />}
+                    <span className="shrink-0 text-xs text-muted-foreground">{conversation.updated_at ? timeAgo(conversation.updated_at, locale) : ""}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
-        <div className={cn("relative mx-auto mt-16 grid max-w-4xl grid-cols-1 gap-8 md:mt-24", socialAccess === true && "md:grid-cols-2")}>
-          <section aria-labelledby="agent-chats">
-            <h2 id="agent-chats" className="mb-3 font-display text-base font-bold tracking-tight">{t("home.recentChats")}</h2>
-            {conversations === undefined ? (
-              <div className="space-y-2">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-11 rounded-xl" />)}</div>
-            ) : conversations.length === 0 ? (
-              <p className="rounded-2xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("home.noChats")}</p>
+        {socialAccess === true && (
+          <section aria-labelledby="agent-upcoming">
+            <div className="mb-3 flex items-end justify-between">
+              <h2 id="agent-upcoming" className="font-display text-base font-bold tracking-tight">{t("home.comingUp")}</h2>
+              <Link href="/calendar" data-tour="agent-calendar-link" className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+                {t("home.calendar")}<ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
+              </Link>
+            </div>
+            {scheduled === undefined ? (
+              <div className="space-y-2">{[0, 1].map((key) => <Skeleton key={key} className="h-14 rounded-xl" />)}</div>
+            ) : upcoming.length === 0 ? (
+              <button
+                type="button"
+                disabled={starting || gate.locked}
+                onClick={() => void start(t("suggest.fill.prompt"), [])}
+                className="flex w-full items-center gap-3 rounded-2xl border border-dashed px-4 py-5 text-left text-sm text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+              >
+                <PenLine className="size-4 shrink-0" />{t("home.nothingScheduled")}
+              </button>
             ) : (
-              <ul className="overflow-hidden rounded-2xl border bg-background">
-                {conversations.slice(0, 6).map((conversation) => (
-                  <li key={conversation.id} className="border-b last:border-b-0">
-                    <Link href={`/agent/${conversation.id}`} className="group flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-accent">
-                      <MessageSquareText className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate text-sm">{conversation.title || t("home.untitled")}</span>
-                      {conversation.status === "awaiting_approval" && <span className="size-1.5 rounded-full bg-brand" aria-label={t("home.needsYou")} />}
-                      <span className="shrink-0 text-xs text-muted-foreground">{conversation.updated_at ? timeAgo(conversation.updated_at, locale) : ""}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+              <div className="divide-y overflow-hidden rounded-2xl border bg-background">
+                {upcoming.map((post) => <PostRow key={post.id} post={post as unknown as CardPost} />)}
+              </div>
             )}
           </section>
-
-          {socialAccess === true && (
-            <section aria-labelledby="agent-upcoming">
-              <div className="mb-3 flex items-end justify-between">
-                <h2 id="agent-upcoming" className="font-display text-base font-bold tracking-tight">{t("home.comingUp")}</h2>
-                <Link href="/calendar" data-tour="agent-calendar-link" className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                  {t("home.calendar")}<ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
-                </Link>
-              </div>
-              {scheduled === undefined ? (
-                <div className="space-y-2">{[0, 1].map((key) => <Skeleton key={key} className="h-14 rounded-xl" />)}</div>
-              ) : upcoming.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => void start(t("suggest.fill.prompt"), [])}
-                  className="flex w-full items-center gap-3 rounded-2xl border border-dashed px-4 py-5 text-left text-sm text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
-                >
-                  <PenLine className="size-4 shrink-0" />{t("home.nothingScheduled")}
-                </button>
-              ) : (
-                <div className="divide-y overflow-hidden rounded-2xl border bg-background">
-                  {upcoming.map((post) => <PostRow key={post.id} post={post as unknown as CardPost} />)}
-                </div>
-              )}
-            </section>
-          )}
-        </div>
-      </main>
-    </AppShell>
+        )}
+      </div>
+    </main>
   );
 }

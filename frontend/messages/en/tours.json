@@ -60,7 +60,7 @@
   "creator-agent": {
     "intro": {
       "title": "Meet your agent",
-      "body": "Your home screen can now do the work for you. Tell the agent what you want and it clips, edits, writes captions, schedules and posts, using the same tools you do."
+      "body": "Hand the work over here. Tell the agent what you want and it clips, edits, writes captions, schedules and posts, using the same tools you do."
     },
     "talk": {
       "title": "Say it like you'd say it to an editor",
@@ -69,10 +69,6 @@
     "suggestions": {
       "title": "Ideas made for you",
       "body": "These come from your own account: post clips from your latest project, turn it into a series, or see what's coming up. One tap and Agent gets to work."
-    },
-    "manual": {
-      "title": "Your controls stay one click away",
-      "body": "Want every setting in front of you for one video? This link opens the create form just this time. You can change which one opens first in Settings."
     },
     "calendar": {
       "title": "Everything on one calendar",

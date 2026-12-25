@@ -14,7 +14,7 @@ import type { LinkLook, Makes } from "@/lib/onboarding";
  * making  the free preview is being made
  * ready   the preview is ready: the best clip, the locked rest, the plans
  * paid    back from checkout: unlocking the rest
- * choose  Creator: agent or form as home (Pro skips to done)
+ * choose  all set, plus an offer to try Chat
  * done    finished; the dock says goodbye and goes away
  */
 export type PebbleStage = "intro" | "link" | "making" | "ready" | "paid" | "choose" | "done";

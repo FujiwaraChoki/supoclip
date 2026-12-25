@@ -96,19 +96,10 @@
       "thanks": "Kamu sudah masuk! Aku sedang membuat sisa klipmu, di sini juga."
     },
     "choose": {
-      "ask": "Satu hal terakhir: beranda kamu mau dibuka dengan apa?",
       "allSet": "Semua siap. Tempel tautan lain kapan saja dan sisanya serahkan padaku.",
       "tryAgent": "Coba Agent ({count} pesan gratis)",
-      "finish": "Selesai",
-      "saveFailed": "Tidak bisa menyimpan. Kamu bisa mengubahnya di Pengaturan.",
-      "agent": {
-        "title": "Tanya Agent",
-        "body": "Cukup bilang maumu"
-      },
-      "manual": {
-        "title": "Isi detailnya",
-        "body": "Atur semuanya sendiri"
-      }
+      "openChat": "Buka Chat",
+      "finish": "Selesai"
     },
     "done": {
       "bye": "Begitulah turnya! Aku akan muncul saat kamu membuka hal baru."

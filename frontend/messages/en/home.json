@@ -560,11 +560,6 @@
       "body": "The stream has ended, but its recording isn't ready yet. Long streams can take a few hours. Try again once it's done. No minutes were used."
     }
   },
-  "askAgentInstead": "Ask the agent instead",
-  "creatorTag": "Creator",
-  "agentLapsed": "Your Agent chats are saved.",
-  "agentTrialEnded": "You've used your free Agent messages.",
-  "agentBackWithCreator": "Keep going with Creator",
   "livePanel": {
     "title": "{channel} is live",
     "elapsed": "live for {time}",
@@ -602,5 +597,6 @@
     "pendingBody": "Stripe hasn't confirmed it yet. Refresh this page in a minute.",
     "dismiss": "Dismiss",
     "readyLive": "Your stream link is back in the box. Choose how much of it to clip and press Generate."
-  }
+  },
+  "agentMoved": "Looking for your agent? It's in Chat now"
 }
