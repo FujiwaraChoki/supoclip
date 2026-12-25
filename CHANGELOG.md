@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-26
+
+- **Improved:** Home is now just for making clips, and your agent has its own **Chat** tab in the sidebar (on phones, the icon at the top). All your chats and everything it remembers came along. If you used the agent before, SupoClip shows you once where it went. ([#PRNUM](https://github.com/FujiwaraChoki/supoclip/pull/PRNUM))
+
 ## 2026-12-25
 
 - **New:** Creators can apply through a registered company and use its registration country for Stripe payout eligibility while keeping their own residence separate. ([#756](https://github.com/FujiwaraChoki/supoclip/pull/756))

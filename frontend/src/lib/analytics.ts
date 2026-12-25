@@ -68,6 +68,8 @@ export type ProductEvents = {
   preview_unlocked: { plan: string };
   onboarding_completed: { skipped: boolean; stage: string };
   pebble_hint_shown: { page: string };
+  chat_moved_shown: Record<string, never>;
+  chat_moved_closed: { how: "got_it" | "opened" | "working" };
 };
 
 export type ProductEventName = keyof ProductEvents;

@@ -2,6 +2,7 @@
   "nav": {
     "create": "创建",
     "library": "素材库",
+    "chat": "聊天",
     "social": "社交",
     "analytics": "数据分析",
     "agents": "智能体与 API",
@@ -29,7 +30,8 @@
     "agentsHint": "API 密钥与 MCP",
     "team": "团队与工作区",
     "teamHint": "管理成员、席位与共享时长",
-    "calendarHint": "所有已排期和已发布的内容"
+    "calendarHint": "所有已排期和已发布的内容",
+    "chatHint": "让智能体帮你剪辑、编辑或发布"
   },
   "usage": {
     "pickPlan": "选择套餐，开始剪辑",
@@ -101,5 +103,13 @@
     "theme": "主题",
     "themeLight": "浅色",
     "themeDark": "深色"
+  },
+  "chatMoved": {
+    "title": "你的智能体搬到“聊天”了",
+    "body": "首页现在只用来制作片段。你的智能体在这里，所有对话和它记住的内容都还在。",
+    "recent": "接着上次继续",
+    "untitled": "新对话",
+    "gotIt": "知道了",
+    "open": "打开聊天"
   }
 }

@@ -6,7 +6,6 @@
     "evening": "晚上好，{name}。"
   },
   "subtitle": "丢个视频进来，或者告诉我你需要什么。我来切片段、打磨，再帮你发出去。",
-  "manualLink": "想自己填细节？手动制作片段",
   "thinking": "思考中",
   "composer": {
     "label": "给智能体发消息",
@@ -36,7 +35,7 @@
       "pdf": "PDF",
       "text": "文本"
     },
-    "placeholderLocked": "Agent 包含在 Creator 方案中"
+    "placeholderLocked": "Chat 包含在 Creator 方案中"
   },
   "home": {
     "recentChats": "最近的对话",
@@ -55,7 +54,7 @@
     "delete": "无法删除对话。"
   },
   "chat": {
-    "back": "返回首页",
+    "back": "返回所有对话",
     "newChat": "新对话",
     "more": "更多",
     "rename": "重命名",
@@ -229,57 +228,12 @@
       "done": "这里有几个选项"
     }
   },
-  "choice": {
-    "title": "你想怎么工作？",
-    "subtitle": "让 Agent 替你切片段、剪辑和发布，也可以全部自己掌控。随时都能切换。",
-    "recommended": "推荐",
-    "changeLater": "随时可以在设置里切换，也可以从首页临时换一次。",
-    "saveFailed": "没保存成功，再试一次吧。",
-    "agent": {
-      "title": "和智能体一起工作",
-      "body": "用你自己的话告诉它你想要什么，剩下的交给它。",
-      "perks": {
-        "0": "粘贴链接，说说想做什么",
-        "1": "它会剪辑、写文案、排期发布",
-        "2": "记住你的风格和最佳发布时间"
-      },
-      "cta": "从智能体开始"
-    },
-    "manual": {
-      "title": "自己填细节",
-      "body": "每次都自己选工作流、字幕和时长。",
-      "perks": {
-        "0": "所有设置都摆在眼前",
-        "1": "同样的效果，更多掌控",
-        "2": "想用智能体时，一键就到"
-      },
-      "cta": "使用创建表单"
-    },
-    "creatorTag": "Creator",
-    "trial": {
-      "cta": "免费试用 {count} 条消息"
-    },
-    "locked": {
-      "cta": "查看 Creator"
-    },
-    "subtitleGated": "两种方式剪出的片段完全一样。你可以自己填写细节，也可以升级 Creator 让 Agent 全部搞定。",
-    "includedInPro": "Pro 已包含",
-    "proTag": "Pro"
-  },
   "settings": {
-    "title": "首页",
-    "description": "打开 SupoClip 时你会看到什么。",
-    "creatorOnly": "你的专属制作人：告诉它你想要什么，它就会剪辑、编辑、排期和发布。包含在 Creator 方案中。",
-    "agentHint": "和你的智能体聊天，制作、编辑和发布片段",
-    "manualHint": "包含所有设置的创建表单",
-    "oneTime": "无论选哪个，输入框下方都有一个链接可以临时打开另一个。",
-    "memoryTitle": "智能体记住的内容",
-    "memoryHint": "它在对话之间保留的关于你的笔记。可以让它记住或忘掉某件事，也可以在这里删除笔记。",
+    "title": "聊天",
+    "description": "智能体在对话之间记住的内容。可以让它记住或忘掉某件事，也可以在这里删除笔记。",
     "memoryEmpty": "还没有内容。",
     "forget": "忘掉",
-    "forgetFailed": "无法删除这条笔记。",
-    "saved": "首页已更新",
-    "trialUsed": "免费消息已用完。Agent 包含在 Creator 方案中，你的对话都会保留。"
+    "forgetFailed": "无法删除这条笔记。"
   },
   "onboarding": {
     "film": {
@@ -306,28 +260,7 @@
         "0": "把片段 2 剪得更紧凑",
         "1": "规划下周"
       },
-      "manualTitle": "我们要做什么？",
-      "manualPlaceholder": "粘贴 YouTube、Twitch 或 Kick 链接",
-      "manualSource": "How I Make $1.2 Million A Year From This Podcast",
-      "whatToMake": "做什么",
-      "captionStyle": "字幕样式",
-      "captionSample": "大多数",
-      "captionAccent": "人",
-      "length": "时长",
-      "lengths": {
-        "0": "自动",
-        "1": "15–30秒",
-        "2": "30–60秒",
-        "3": "60–90秒"
-      },
-      "generate": "生成",
-      "processing": {
-        "0": "正在下载视频",
-        "1": "正在找最精彩的时刻",
-        "2": "构图、字幕和剪辑"
-      },
       "ready": "3 个片段已就绪",
-      "part": "第 {n} 集",
       "working": "正在处理",
       "done": "全部完成",
       "thisWeek": "本周",
@@ -341,64 +274,7 @@
         "0": "剪辑视频",
         "1": "规划本周发布",
         "2": "我的片段表现如何？"
-      },
-      "sourcesHint": "YouTube、Twitch 和 Kick 链接，或上传文件"
-    },
-    "welcome": {
-      "skip": "先跳过",
-      "hello": "嗨，{name}！我是 SupoClip 的 Agent！",
-      "helloNoName": "嗨！我是 SupoClip 的 Agent！",
-      "intro": "发给我一段长视频，告诉我你想要什么。我会找出最精彩的时刻，剪好，写好文案，在你的观众在线时发出去。你想先做什么？",
-      "choices": {
-        "examples": "给我看看例子",
-        "abilities": "你能做什么？",
-        "start": "开始吧"
-      },
-      "examplesIntro": "这是 SupoClip 用长视频做出来的几个片段。每一个都只从一个链接开始。",
-      "examplesOutro": "每一个都自动找到了精彩时刻，完成构图并配上字幕，全程没人打开剪辑软件。接下来就轮到你的了。",
-      "abilitiesIntro": "用你自己的话告诉我就行。大家常让我做这些：",
-      "abilitiesOutro": "点一个试试，或者在下面写你自己的。",
-      "abilities": {
-        "series": {
-          "title": "把一个视频做成系列",
-          "prompt": "把我最新一期播客做成 5 集系列"
-        },
-        "schedule": {
-          "title": "规划你的发布",
-          "prompt": "这周晚上 7 点发布我最好的 3 个片段"
-        },
-        "edit": {
-          "title": "打磨一个片段",
-          "prompt": "把片段 2 里的嗯啊和停顿剪掉"
-        },
-        "stats": {
-          "title": "看看什么最有效",
-          "prompt": "我这个月的片段表现怎么样？"
-        }
-      },
-      "startLine": "在下面粘贴链接或拖入视频，告诉我你想要什么。剩下的交给我。",
-      "composerPlaceholder": "粘贴视频链接，告诉我你想要什么…",
-      "sendFailed": "没发出去，再试一次吧。"
-    },
-    "manual": {
-      "title": "一切由你掌控。",
-      "subtitle": "从长视频到可直接发布的片段，只需三步。",
-      "steps": {
-        "paste": {
-          "title": "粘贴链接",
-          "body": "YouTube、Twitch 或 Kick 链接，也可以上传文件。"
-        },
-        "pick": {
-          "title": "选择要做什么",
-          "body": "精彩片段、系列、某个话题下的所有时刻、回顾或预告。然后选字幕和时长。"
-        },
-        "clips": {
-          "title": "拿到你的片段",
-          "body": "已构图、配好字幕并打好分。在工作室里编辑任意一个，然后发布或排期。"
-        }
-      },
-      "cta": "开始制作片段",
-      "agentNearby": "想用 Agent 时，在输入框下方点一下就到。"
+      }
     }
   },
   "suggest": {
@@ -448,7 +324,7 @@
   "trial": {
     "left": "还剩 {count} 条免费消息",
     "unlimited": "Creator 不限次数",
-    "locked": "Agent 包含在 Creator 方案中。",
+    "locked": "Chat 包含在 Creator 方案中。",
     "used": "免费消息已用完。",
     "cta": "升级 Creator"
   }

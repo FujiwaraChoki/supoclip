@@ -6,7 +6,6 @@
     "evening": "Malam, {name}."
   },
   "subtitle": "Masukkan video atau bilang apa yang kamu butuhkan. Aku potong, poles, dan posting.",
-  "manualLink": "Lebih suka isi detailnya sendiri? Buat clip secara manual",
   "thinking": "Berpikir",
   "composer": {
     "label": "Kirim pesan ke agen",
@@ -36,7 +35,7 @@
       "pdf": "PDF",
       "text": "Teks"
     },
-    "placeholderLocked": "Agent termasuk dalam Creator"
+    "placeholderLocked": "Chat termasuk dalam Creator"
   },
   "home": {
     "recentChats": "Chat terbaru",
@@ -55,7 +54,7 @@
     "delete": "Tidak bisa menghapus chat."
   },
   "chat": {
-    "back": "Kembali ke beranda",
+    "back": "Kembali ke semua chat",
     "newChat": "Chat baru",
     "more": "Lainnya",
     "rename": "Ganti nama",
@@ -229,57 +228,12 @@
       "done": "Ini beberapa pilihan"
     }
   },
-  "choice": {
-    "title": "Kamu mau kerja dengan cara apa?",
-    "subtitle": "Biarkan Agent membuat clip, mengedit, dan memposting untukmu, atau pegang sendiri semua kendalinya. Kamu bisa ganti kapan saja.",
-    "recommended": "Disarankan",
-    "changeLater": "Kamu bisa ganti kapan saja di Pengaturan, atau sekali saja dari beranda.",
-    "saveFailed": "Tidak bisa disimpan. Coba lagi.",
-    "agent": {
-      "title": "Kerja bareng agen",
-      "body": "Bilang apa yang kamu mau dengan kata-katamu sendiri. Sisanya dia yang urus.",
-      "perks": {
-        "0": "Tempel tautan dan bilang mau dibuat apa",
-        "1": "Dia mengedit, menulis caption, dan menjadwalkan postingan",
-        "2": "Ingat gayamu dan waktu posting terbaikmu"
-      },
-      "cta": "Mulai dengan agen"
-    },
-    "manual": {
-      "title": "Isi detailnya sendiri",
-      "body": "Pilih alur kerja, caption, dan durasi sendiri, setiap kali.",
-      "perks": {
-        "0": "Semua pengaturan ada di depanmu",
-        "1": "Hasil sama, kontrol lebih banyak",
-        "2": "Agen tetap satu klik saja kalau kamu butuh"
-      },
-      "cta": "Pakai formulir pembuatan"
-    },
-    "creatorTag": "Creator",
-    "trial": {
-      "cta": "Coba {count} pesan gratis"
-    },
-    "locked": {
-      "cta": "Lihat Creator"
-    },
-    "subtitleGated": "Keduanya membuat klip yang sama. Isi detailnya sendiri, atau biarkan Agent mengerjakan semuanya dengan Creator.",
-    "includedInPro": "Termasuk di Pro",
-    "proTag": "Pro"
-  },
   "settings": {
-    "title": "Beranda",
-    "description": "Yang kamu lihat saat membuka SupoClip.",
-    "creatorOnly": "Produser pribadimu: bilang maumu, lalu ia membuat klip, mengedit, menjadwalkan, dan memposting. Bagian dari paket Creator.",
-    "agentHint": "Chat dengan agenmu untuk membuat, mengedit, dan memposting clip",
-    "manualHint": "Formulir pembuatan dengan semua pengaturan",
-    "oneTime": "Apa pun pilihanmu, tautan di bawah kolom pesan membuka yang satunya untuk sekali saja.",
-    "memoryTitle": "Yang diingat agen",
-    "memoryHint": "Catatan tentang kamu yang dia simpan antar-chat. Minta dia mengingat atau melupakan sesuatu, atau hapus catatan di sini.",
+    "title": "Chat",
+    "description": "Yang diingat agenmu antar-chat. Minta dia mengingat atau melupakan sesuatu, atau hapus catatan di sini.",
     "memoryEmpty": "Belum ada.",
     "forget": "Lupakan",
-    "forgetFailed": "Tidak bisa menghapus catatan itu.",
-    "saved": "Beranda diperbarui",
-    "trialUsed": "Pesan gratismu sudah habis. Agent termasuk dalam Creator, dan obrolanmu tetap tersimpan."
+    "forgetFailed": "Tidak bisa menghapus catatan itu."
   },
   "onboarding": {
     "film": {
@@ -306,28 +260,7 @@
         "0": "Padatkan clip 2",
         "1": "Rencanakan minggu depan"
       },
-      "manualTitle": "Kita mau bikin apa?",
-      "manualPlaceholder": "Tempel tautan YouTube, Twitch, atau Kick",
-      "manualSource": "How I Make $1.2 Million A Year From This Podcast",
-      "whatToMake": "Mau buat apa",
-      "captionStyle": "Gaya caption",
-      "captionSample": "KEBANYAKAN",
-      "captionAccent": "ORANG",
-      "length": "Durasi",
-      "lengths": {
-        "0": "Otomatis",
-        "1": "15–30 dtk",
-        "2": "30–60 dtk",
-        "3": "60–90 dtk"
-      },
-      "generate": "Buat",
-      "processing": {
-        "0": "Mengunduh video",
-        "1": "Mencari momen terbaik",
-        "2": "Framing, caption, dan potongan"
-      },
       "ready": "3 clip siap",
-      "part": "Bagian {n}",
       "working": "Sedang dikerjakan",
       "done": "Semua beres",
       "thisWeek": "Minggu ini",
@@ -341,64 +274,7 @@
         "0": "Potong video",
         "1": "Rencanakan mingguku",
         "2": "Gimana performa clip-ku?"
-      },
-      "sourcesHint": "Link YouTube, Twitch dan Kick, atau unggah file"
-    },
-    "welcome": {
-      "skip": "Lewati dulu",
-      "hello": "Hai {name}! Aku Agent dari SupoClip!",
-      "helloNoName": "Hai! Aku Agent dari SupoClip!",
-      "intro": "Kirim video panjang ke aku dan bilang apa yang kamu mau. Aku cari momen terbaiknya, edit, tulis caption-nya, lalu posting saat penontonmu lagi aktif. Mau mulai dari mana?",
-      "choices": {
-        "examples": "Tunjukkan contohnya",
-        "abilities": "Kamu bisa apa saja?",
-        "start": "Ayo mulai"
-      },
-      "examplesIntro": "Ini beberapa clip yang dibuat SupoClip dari video panjang. Masing-masing berawal dari satu tautan saja.",
-      "examplesOutro": "Semuanya menemukan momennya, dibingkai, dan diberi caption tanpa ada yang menyentuh editor. Berikutnya giliran punyamu.",
-      "abilitiesIntro": "Bilang aja pakai kata-katamu sendiri. Beberapa hal yang sering diminta ke aku:",
-      "abilitiesOutro": "Ketuk salah satu untuk mencoba, atau tulis sendiri di bawah.",
-      "abilities": {
-        "series": {
-          "title": "Jadikan video sebuah seri",
-          "prompt": "Bikin seri 5 bagian dari podcast terbaruku"
-        },
-        "schedule": {
-          "title": "Rencanakan postinganmu",
-          "prompt": "Posting 3 clip terbaikku minggu ini jam 7 malam"
-        },
-        "edit": {
-          "title": "Poles sebuah clip",
-          "prompt": "Hapus kata pengisi dan jeda dari clip 2"
-        },
-        "stats": {
-          "title": "Lihat apa yang berhasil",
-          "prompt": "Gimana performa clip-ku bulan ini?"
-        }
-      },
-      "startLine": "Tempel tautan atau taruh video di bawah, lalu bilang apa yang kamu mau. Sisanya biar aku yang urus.",
-      "composerPlaceholder": "Tempel tautan video dan bilang apa yang kamu mau…",
-      "sendFailed": "Pesan tidak terkirim. Coba lagi."
-    },
-    "manual": {
-      "title": "Kamu yang pegang kendali.",
-      "subtitle": "Tiga langkah dari video panjang ke clip yang siap diposting.",
-      "steps": {
-        "paste": {
-          "title": "Tempel tautan",
-          "body": "Tautan YouTube, Twitch, atau Kick, atau unggah file."
-        },
-        "pick": {
-          "title": "Pilih mau buat apa",
-          "body": "Highlight, seri, setiap momen tentang satu topik, ringkasan, atau trailer. Lalu caption dan durasi."
-        },
-        "clips": {
-          "title": "Dapatkan clip-mu",
-          "body": "Sudah dibingkai, diberi caption, dan diberi skor. Edit yang mana saja di studio, lalu posting atau jadwalkan."
-        }
-      },
-      "cta": "Mulai bikin clip",
-      "agentNearby": "Agent cuma satu klik di bawah kolom pesan, kapan pun kamu butuh."
+      }
     }
   },
   "suggest": {
@@ -448,7 +324,7 @@
   "trial": {
     "left": "Sisa {count} pesan gratis",
     "unlimited": "Tanpa batas dengan Creator",
-    "locked": "Agent termasuk dalam Creator.",
+    "locked": "Chat termasuk dalam Creator.",
     "used": "Pesan gratismu sudah habis.",
     "cta": "Dapatkan Creator"
   }
