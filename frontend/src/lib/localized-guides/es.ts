@@ -109,7 +109,7 @@ export const esGuideBundle: TranslatedGuideBundle = {
       lead: "Hay dos maneras de convertir clips de GTA 6 en dinero, y funcionan de formas muy distintas.",
       li1Label: "Campañas de clipping.",
       li1BeforeLink: " Un streamer o una marca fondea un presupuesto en un mercado como ",
-      li1LinkText: "Whop Content Rewards",
+      li1LinkText: "Content Rewards",
       li1AfterLink:
         ", fija una tarifa por cada 1.000 vistas y establece las reglas del material. Publicas clips en tus propias cuentas, envías los enlaces y cobras por las vistas que pasan la revisión. Whop sitúa el promedio alrededor de US$ 1 por cada 1.000 vistas; cada campaña de GTA define su propia tarifa, a menudo un tope por clip, y deja de pagar en cuanto se agota el presupuesto.",
       li2Label: "Tu propio canal.",

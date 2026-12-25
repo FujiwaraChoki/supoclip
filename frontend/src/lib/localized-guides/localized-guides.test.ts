@@ -210,7 +210,7 @@ describe("localized GTA 6 guide and interactive components", () => {
 
       // Preserve canonical brand and game entity names.
       const serialized = JSON.stringify(copy);
-      for (const entity of ["SupoClip", "Rockstar Games", "Whop Content Rewards", "Lucia", "Jason", "Leonida", "Vice City"]) {
+      for (const entity of ["SupoClip", "Rockstar Games", "Content Rewards", "Lucia", "Jason", "Leonida", "Vice City"]) {
         expect(serialized, `${locale}:${entity}`).toContain(entity);
       }
     }

@@ -108,7 +108,7 @@ export const enGta6Copy: Gta6ArticleCopy = {
     lead: "There are two ways GTA 6 clips turn into money, and they work very differently.",
     li1Label: "Clipping campaigns.",
     li1BeforeLink: " A streamer or brand funds a budget on a marketplace such as ",
-    li1LinkText: "Whop Content Rewards",
+    li1LinkText: "Content Rewards",
     li1AfterLink:
       ", sets a rate per 1,000 views and rules for the footage. You post clips on your own accounts, submit the links, and get paid for views that pass review. Whop puts the average around $1 per 1,000 views; individual GTA campaigns set their own rate, often a cap per clip, and stop paying when the budget is gone.",
     li2Label: "Your own channel.",
