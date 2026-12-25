@@ -8,6 +8,7 @@ import {
   connectPlatformClient,
   ensureConnectAccount,
   onboardingLink,
+  refreshConnectStatus,
   type ConnectAffiliate,
 } from "@/server/affiliate-payouts";
 import { getServerSession } from "@/server/session";
@@ -26,17 +27,17 @@ export async function POST(request: Request) {
   const store = prismaCommissionStore();
   const [affiliate] = await store.query<ConnectAffiliate & { profile_url: string; email: string; country: string | null }>(
     `SELECT a.user_id, a.slug, a.status, a.stripe_connect_account_id, a.stripe_connect_platform_id,
-            a.payout_country, a.payouts_enabled, a.profile_url, a.country, u.email
+            a.payout_country, a.payouts_enabled, a.profile_url, a.business_country, a.country, u.email
        FROM affiliates a JOIN users u ON u.id = a.user_id WHERE a.user_id = $1`,
     [session.user.id],
   );
   if (affiliate?.status !== "approved") {
     return NextResponse.json({ error: "Only approved creators can set up payouts." }, { status: 403 });
   }
-  if (!isPayoutCountry(affiliate.country)) {
+  const country = affiliate.business_country ?? affiliate.country;
+  if (!isPayoutCountry(country)) {
     return NextResponse.json({ error: "Payouts aren't available in your country yet." }, { status: 403 });
   }
-  const country = affiliate.country;
 
   try {
     const client = await connectPlatformClient();
@@ -52,6 +53,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ url: link.url });
     }
 
+    if (body.action === "replace") {
+      // Do not let the normal onboarding flow redirect an enabled payout destination.
+      if (!affiliate.business_country || !connected ||
+          (await refreshConnectStatus(affiliate, { store, client })).status !== "mismatch") {
+        return NextResponse.json({ error: "Refresh your payout status first." }, { status: 409 });
+      }
+      const id = await ensureConnectAccount(
+        affiliate, { country, email: affiliate.email, profileUrl: affiliate.profile_url },
+        { store, client }, connected,
+      );
+      return NextResponse.json({ url: await onboardingLink(client, id, appUrl) });
+    }
     if (body.action !== "onboard") {
       return NextResponse.json({ error: "Unknown action" }, { status: 400 });
     }

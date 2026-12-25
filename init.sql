@@ -838,6 +838,7 @@ ALTER TABLE "affiliates" ADD COLUMN IF NOT EXISTS "payout_country" VARCHAR(2);
 ALTER TABLE "affiliates" ADD COLUMN IF NOT EXISTS "payouts_enabled" BOOLEAN NOT NULL DEFAULT false;
 -- Where the creator lives: commission is only earned where Stripe can pay it ("ZZ" = elsewhere).
 ALTER TABLE "affiliates" ADD COLUMN IF NOT EXISTS "country" VARCHAR(2);
+ALTER TABLE "affiliates" ADD COLUMN IF NOT EXISTS "business_country" VARCHAR(2);
 
 CREATE TABLE IF NOT EXISTS "affiliate_referrals" (
     "id" VARCHAR(36) PRIMARY KEY,

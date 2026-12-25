@@ -59,7 +59,10 @@
     "markStoreCode": "App-Store-Code als hinzugefügt markieren",
     "livesIn": "Wohnt in {country}",
     "noCommission": "Wohnt woanders: keine Provision",
-    "countryUnknown": "Land noch nicht angegeben"
+    "countryUnknown": "Land noch nicht angegeben",
+    "business": "Firma {country} · Wohnsitz {residence}",
+    "elsewhere": "Anderswo",
+    "ineligible": "Keine Provision"
   },
   "creatorPayouts": {
     "title": "Provisionsauszahlungen",

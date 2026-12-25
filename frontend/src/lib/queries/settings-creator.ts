@@ -9,6 +9,7 @@ export interface CreatorApplication {
   app_store_code_added_at: string | null;
   /** A payout country code, "ZZ" for elsewhere, or null for creators who applied before it was asked. */
   country: string | null;
+  business_country: string | null;
 }
 
 export interface CreatorProgramState {

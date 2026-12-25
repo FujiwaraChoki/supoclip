@@ -237,7 +237,7 @@
   },
   "creator": {
     "title": "创作者计划",
-    "intro": "在做关于 SupoClip 的视频？获取你自己的代码：你的观众<em>前 3 个月享 8 折</em>，你免费使用 SupoClip Pro，美国、英国、加拿大、瑞士和欧洲的创作者还能获得<em>观众 {months} 个月内付款的 {percent}%</em>。",
+    "intro": "在做关于 SupoClip 的视频？获取你自己的代码：你的观众<em>前 3 个月享 8 折</em>，你免费使用 SupoClip Pro，符合条件的创作者和企业还能获得<em>观众 {months} 个月内付款的 {percent}%</em>。",
     "howItWorks": "如何运作",
     "signIn": "创建免费账号或登录，申请加入创作者计划。",
     "createAccount": "创建账号",
@@ -285,7 +285,7 @@
     "countryLabel": "你居住的地方",
     "countryPlaceholder": "选择你的国家/地区",
     "countryElsewhere": "其他地方",
-    "countryHint": "佣金支付给美国、英国、加拿大、瑞士和欧洲的创作者。其他地方的创作者可免费使用 Pro，并获得给观众的代码。",
+    "countryHint": "个人资格取决于居住地。对于企业，Stripe 会核实注册地。 即使无法收款，你也可以加入并获得免费 Pro 和观众折扣码。",
     "profileLabel": "主页链接",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "你做过的一条关于 SupoClip 的视频",
@@ -293,7 +293,7 @@
     "videoPlaceholder": "https://",
     "planLabel": "你打算怎么推广 SupoClip？",
     "termsTitle": "计划条款",
-    "termCommission": "美国、英国、加拿大、瑞士和欧洲的创作者，可获得使用其代码的客户在网页上前 {months} 个月付款的 {percent}%。佣金会保留 {days} 天，如果付款被退款或拒付会被扣回。",
+    "termCommission": "符合条件的创作者和企业，可获得使用其代码的客户在网页上前 {months} 个月付款的 {percent}%。佣金会保留 {days} 天，如果付款被退款或拒付会被扣回。",
     "termSponsored": "赞助内容请标明（例如 #ad）。",
     "termAds": "不要用 SupoClip 这个名字投放广告，也不要把代码发到优惠券或折扣网站。",
     "termOwn": "不要使用你自己的代码。",
@@ -311,8 +311,8 @@
       "failed": "无法保存你的国家/地区"
     },
     "noCommission": {
-      "title": "你所在的地方暂不支持佣金",
-      "body": "Stripe 只能向美国、英国、加拿大、瑞士和欧洲的创作者付款。你仍然免费使用 Pro，你的观众用你的代码可享 8 折。"
+      "title": "无法获得佣金",
+      "body": "你的居住地或公司注册地不在支持收款的地区内。你仍可享用免费 Pro 和观众折扣码。"
     },
     "earnings": {
       "title": "你的收入",
@@ -350,8 +350,12 @@
         "available": "可用"
       },
       "loadFailed": "无法加载你的收入",
-      "setupFailed": "无法打开 Stripe。请重试。"
-    }
+      "setupFailed": "无法打开 Stripe。请重试。",
+      "mismatchBody": "Stripe 账户类型或国家与注册企业不符。请使用公司信息重新设置。收益将保留。",
+      "replace": "重新验证公司"
+    },
+    "business": "以注册企业身份申请",
+    "registration": "企业注册国家或地区"
   },
   "deleteAccount": {
     "title": "危险操作",

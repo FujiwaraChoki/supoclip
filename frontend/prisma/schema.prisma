@@ -266,7 +266,9 @@ model Affiliate {
   stripe_connect_platform_id String?  @db.VarChar(255)
   payout_country             String?  @db.VarChar(2)
   payouts_enabled            Boolean  @default(false)
-  /// Where the creator lives. Commission is only earned in PAYOUT_COUNTRIES; "ZZ" = elsewhere.
+  /// Registered company's country for business applications. Null for individuals.
+  business_country         String?   @db.VarChar(2)
+  /// Where the creator lives. "ZZ" = elsewhere.
   country                    String?  @db.VarChar(2)
   created_at               DateTime  @default(now()) @db.Timestamptz
   updated_at               DateTime  @default(now()) @updatedAt @db.Timestamptz

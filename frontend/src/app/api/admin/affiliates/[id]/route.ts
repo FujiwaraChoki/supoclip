@@ -46,7 +46,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const prisma = getPrismaClient();
     const affiliate = await prisma.affiliate.findUnique({
       where: { id },
-      select: { id: true, user_id: true, slug: true, status: true, stripe_promotion_code_id: true, country: true },
+      select: { id: true, user_id: true, slug: true, status: true, stripe_promotion_code_id: true, country: true, business_country: true },
     });
     if (!affiliate) {
       return NextResponse.json({ error: "Application not found" }, { status: 404 });
@@ -84,7 +84,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       sendAffiliateEmail(affiliate.user_id, {
         event: "approved",
         slug: affiliate.slug,
-        commission: earnsCommission(affiliate.country),
+        commission: earnsCommission(affiliate.business_country ?? affiliate.country),
       });
       return NextResponse.json({ status: "approved" });
     }

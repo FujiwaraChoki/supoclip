@@ -22,7 +22,7 @@ function setup(affiliate: Record<string, unknown> | undefined) {
   vi.mocked(getServerSession).mockResolvedValue({ user: { id: "user-1" } } as never);
   vi.mocked(prismaCommissionStore).mockReturnValue({ query: vi.fn().mockResolvedValue(affiliate ? [affiliate] : []), execute } as never);
   const stripe = {
-    accounts: { create: vi.fn().mockResolvedValue({ id: "acct_new" }), createLoginLink: vi.fn().mockResolvedValue({ url: "https://connect.stripe.com/express/x" }) },
+    accounts: { retrieve: vi.fn(), create: vi.fn().mockResolvedValue({ id: "acct_new" }), createLoginLink: vi.fn().mockResolvedValue({ url: "https://connect.stripe.com/express/x" }) },
     accountLinks: { create: vi.fn().mockResolvedValue({ url: "https://connect.stripe.com/setup/x" }) },
   };
   vi.mocked(connectPlatformClient).mockResolvedValue(stripe as never);
@@ -44,6 +44,38 @@ describe("/api/affiliates/payouts", () => {
     const { stripe } = setup({ ...approved, country });
     const response = await post({ action: "onboard" });
     expect(response.status).toBe(403);
+    expect(stripe.accounts.create).not.toHaveBeenCalled();
+  });
+
+  it("only replaces a verified mismatch, once per previous account", async () => {
+    const { stripe, execute } = setup({
+      ...approved, business_country: "US", stripe_connect_account_id: "acct_old", stripe_connect_platform_id: "default",
+    });
+    stripe.accounts.retrieve.mockResolvedValueOnce({ country: "US", business_type: "company" });
+    expect((await post({ action: "replace" })).status).toBe(409);
+    expect(stripe.accounts.create).not.toHaveBeenCalled();
+    stripe.accounts.retrieve.mockResolvedValueOnce({ country: "US", business_type: "individual", details_submitted: true });
+    expect((await post({ action: "replace" })).status).toBe(200);
+    expect(stripe.accounts.create).toHaveBeenCalledWith(
+      expect.objectContaining({ business_type: "company" }),
+      expect.objectContaining({ idempotencyKey: expect.stringContaining("replace-acct_old") }),
+    );
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining("stripe_connect_account_id = $5"),
+      ["user-1", "acct_new", "default", "US", "acct_old"]);
+    expect(stripe.accountLinks.create).toHaveBeenCalledWith(expect.objectContaining({ account: "acct_new" }));
+  });
+
+  it("onboards the registered company even when its representative lives elsewhere", async () => {
+    const { stripe } = setup({ ...approved, country: "ZZ", business_country: "US" });
+    expect((await post({ action: "onboard" })).status).toBe(200);
+    expect(stripe.accounts.create).toHaveBeenCalledWith(
+      expect.objectContaining({ country: "US", business_type: "company" }), expect.anything(),
+    );
+  });
+
+  it("does not fall back to residence for an unsupported company", async () => {
+    const { stripe } = setup({ ...approved, business_country: "ZZ" });
+    expect((await post({ action: "onboard" })).status).toBe(403);
     expect(stripe.accounts.create).not.toHaveBeenCalled();
   });
 

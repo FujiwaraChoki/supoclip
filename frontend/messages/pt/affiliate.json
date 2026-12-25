@@ -28,7 +28,7 @@
     "youDetail": "O Pro normalmente custa ${price}/mês e inclui {limit} horas de vídeo por mês. Criadores aprovados o recebem de graça enquanto estiverem no programa.",
     "youDetailNoLimit": "O Pro normalmente custa ${price}/mês. Criadores aprovados recebem de graça enquanto estiverem no programa.",
     "audienceTitle": "Sua audiência ganha 20% de desconto",
-    "audienceDetail": "Nos primeiros 3 meses, em qualquer plano. Funciona pelo seu link ou digitando o código no checkout."
+    "audienceDetail": "20% de desconto nos primeiros 3 meses de Pro ou Creator na web. No iPhone, apenas Pro. Team não está incluído."
   },
   "how": {
     "heading": "Como funciona"
@@ -71,7 +71,7 @@
     },
     "where": {
       "question": "Posso ganhar comissão onde eu moro?",
-      "answer": "A comissão é paga a criadores que moram nos EUA, Reino Unido, Canadá, Suíça e Europa, porque é para lá que o Stripe consegue pagar. Criadores de qualquer outro lugar também podem participar: você recebe o SupoClip Pro de graça e um código que dá 20% de desconto ao seu público."
+      "answer": "Para pessoas físicas, vale o país de residência. Para empresas, a Stripe verifica o país de registro. Atendemos EUA, Reino Unido, Canadá, Suíça e EEE. Mesmo sem pagamentos, você pode participar com Pro grátis e um código para seu público."
     },
     "iphone": {
       "question": "Assinaturas no iPhone contam?",
@@ -83,7 +83,7 @@
     },
     "audience": {
       "question": "O que minha audiência ganha?",
-      "answer": "Quem se cadastrar pelo seu link ou inserir seu código no checkout ganha 20% de desconto nos primeiros 3 meses. Na web funciona em qualquer plano. No iPhone vale para o Pro: a pessoa toca em “Tem um código de criador?” no app ou abre o seu link de iPhone."
+      "answer": "20% de desconto nos primeiros 3 meses de Pro ou Creator na web. No iPhone, apenas Pro. Team não está incluído."
     },
     "code": {
       "question": "Posso escolher meu próprio código?",

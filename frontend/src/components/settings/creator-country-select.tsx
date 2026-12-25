@@ -23,10 +23,12 @@ export function CreatorCountrySelect({
   value,
   onChange,
   id,
+  label,
 }: {
   value: string;
   onChange: (value: string) => void;
   id?: string;
+  label?: string;
 }) {
   const t = useTranslations("settings.creator");
   const locale = useLocale();
@@ -38,7 +40,7 @@ export function CreatorCountrySelect({
 
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger id={id} className="mt-1.5 w-full" aria-label={t("countryLabel")}>
+      <SelectTrigger id={id} className="mt-1.5 w-full" aria-label={label ?? t("countryLabel")}>
         <SelectValue placeholder={t("countryPlaceholder")} />
       </SelectTrigger>
       <SelectContent>

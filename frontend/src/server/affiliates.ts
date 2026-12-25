@@ -97,6 +97,7 @@ export type AffiliateApplication = {
   promotion_plan: string | null;
   /** A PAYOUT_COUNTRIES code, or OTHER_COUNTRY. */
   country: string;
+  business_country: string | null;
 };
 
 function parseUrl(raw: unknown, label: string, required: boolean): { value: string | null } | { error: string } {
@@ -126,6 +127,11 @@ export function parseApplication(body: unknown): { ok: true; application: Affili
   const country = isPayoutCountry(input.country) || input.country === OTHER_COUNTRY ? (input.country as string) : null;
   if (!country) return { ok: false, error: "Pick where you live." };
 
+  const businessCountry = input.business_country ?? null;
+  if (businessCountry !== null && !isPayoutCountry(businessCountry) && businessCountry !== OTHER_COUNTRY) {
+    return { ok: false, error: "Pick the country of registration." };
+  }
+
   const profile = parseUrl(input.profile_url, "Profile link", true);
   if ("error" in profile) return { ok: false, error: profile.error };
   const video = parseUrl(input.video_url, "Video link", false);
@@ -148,6 +154,7 @@ export function parseApplication(body: unknown): { ok: true; application: Affili
       video_url: video.value,
       promotion_plan: plan || null,
       country,
+      business_country: businessCountry,
     },
   };
 }

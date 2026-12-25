@@ -21,8 +21,13 @@ test fails if the two disagree.
 | Payout countries | US, UK, Canada, Switzerland and the EEA (Stripe Connect cross-border payouts; others need Stripe sales) |
 | Currency | USD |
 
-Commission is earned only by creators who live in a payout country, and only while they are
-approved. The application asks where the creator lives (`affiliates.country`: a payout country
+Approved individuals earn commission based on residence. For a registered company,
+the registration country (`business_country`) determines eligibility instead, even if
+the representative lives elsewhere. A company outside the supported regions cannot
+fall back to the representative's residence. Stripe Connect onboards the company
+and transfers require an enabled company account in that same country. Existing
+applications stay individual. Creator codes apply to Pro and Creator on the web,
+never Team. The application asks where the creator lives (`affiliates.country`: a payout country
 code, or `ZZ` for elsewhere). Creators elsewhere are still welcome: they get free Pro and a code
 for their audience, and their creator page explains that commission isn't available there.
 Creators who applied before the question existed have no country; their creator page asks once

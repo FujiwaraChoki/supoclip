@@ -126,6 +126,8 @@ export default function CreatorProgramPage() {
   const [country, setCountry] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
   const [promotionPlan, setPromotionPlan] = useState("");
+  const [business, setBusiness] = useState(false);
+  const [registration, setRegistration] = useState("");
   const [acceptTerms, setAcceptTerms] = useState(false);
 
   useEffect(() => {
@@ -164,6 +166,7 @@ export default function CreatorProgramPage() {
           video_url: videoUrl,
           promotion_plan: promotionPlan,
           country,
+          business_country: business ? registration : null,
           accept_terms: acceptTerms,
         }),
       });
@@ -209,7 +212,7 @@ export default function CreatorProgramPage() {
 
   const canApply = canApplyAt !== null && new Date(canApplyAt).getTime() <= Date.now();
   const origin = typeof window === "undefined" ? "" : window.location.origin;
-  const canSubmit = slugState.state === "available" && platform && profileUrl.trim() && audienceSize && country && acceptTerms && !isSubmitting;
+  const canSubmit = slugState.state === "available" && platform && profileUrl.trim() && audienceSize && country && (!business || registration) && acceptTerms && !isSubmitting;
   const setSavedCountry = (saved: string) =>
     queryClient.setQueryData<CreatorProgramState>(creatorProgramKeys.detail(userId ?? ""), (state) =>
       state?.application ? { ...state, application: { ...state.application, country: saved } } : state,
@@ -257,7 +260,7 @@ export default function CreatorProgramPage() {
         <div className="mt-6">
           {application.country === null ? (
             <CountryPrompt onSaved={setSavedCountry} />
-          ) : isPayoutCountry(application.country) ? (
+          ) : isPayoutCountry(application.business_country ?? application.country) ? (
             <CreatorEarnings />
           ) : (
             <section className="rounded-2xl border bg-background p-5">
@@ -349,7 +352,17 @@ export default function CreatorProgramPage() {
           <div>
             <Label htmlFor="creator-country">{t("creator.countryLabel")}</Label>
             <CreatorCountrySelect id="creator-country" value={country} onChange={setCountry} />
-            <p className="mt-1.5 text-xs text-muted-foreground">{t("creator.countryHint")}</p>
+            <label className="mt-4 flex items-center gap-2 text-sm font-medium">
+              <Checkbox checked={business} onCheckedChange={(value) => setBusiness(value === true)} />
+              {t("creator.business")}
+            </label>
+            {business && (
+              <div className="mt-3">
+                <Label htmlFor="registration">{t("creator.registration")}</Label>
+                <CreatorCountrySelect id="registration" label={t("creator.registration")} value={registration} onChange={setRegistration} />
+              </div>
+            )}
+            <p className="mt-2 text-xs text-muted-foreground">{t("creator.countryHint")}</p>
           </div>
 
           <div>

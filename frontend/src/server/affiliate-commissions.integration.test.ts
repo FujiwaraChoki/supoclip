@@ -109,9 +109,10 @@ describe("creator commission ledger (real Postgres)", () => {
     await db.exec(`
       DROP TABLE affiliate_commissions; DROP TABLE affiliate_payouts; DROP TABLE affiliate_referrals;
       ALTER TABLE affiliates DROP COLUMN stripe_connect_account_id, DROP COLUMN stripe_connect_platform_id,
-        DROP COLUMN payout_country, DROP COLUMN payouts_enabled, DROP COLUMN country;
+        DROP COLUMN payout_country, DROP COLUMN payouts_enabled, DROP COLUMN country, DROP COLUMN business_country;
     `);
     await db.exec(read("../../prisma/migrations/20261124120000_creator_commissions/migration.sql"));
+    await db.exec(read("../../prisma/migrations/20261225000100_affiliate_business/migration.sql"));
     store = storeFor(db);
   });
 
@@ -325,6 +326,20 @@ describe("creator commission ledger (real Postgres)", () => {
         context(client),
       );
     }
+
+    it("accrues for a supported company but pays only a matching Stripe company", async () => {
+      await db.exec("UPDATE affiliates SET country = 'ZZ', business_country = 'US'");
+      await earn("company", 10000);
+      expect((await rows())[0].amount).toBe(3000);
+      const { client, transfers } = fakeStripe({});
+      for (const [business_type, country] of [["individual", "US"], ["company", "DE"], ["company", "US"]]) {
+        vi.mocked(client.accounts.retrieve).mockResolvedValue({
+          business_type, country, payouts_enabled: true, capabilities: { transfers: "active" },
+        } as never);
+        await runCreatorPayouts(store, client, { adminId: null, now: afterHold });
+        expect(transfers).toHaveLength(business_type === "company" && country === "US" ? 1 : 0);
+      }
+    });
 
     it("waits until the hold is over and the balance reaches $25", async () => {
       await earn("a", 999);

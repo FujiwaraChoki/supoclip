@@ -38,6 +38,7 @@ export type ConnectAffiliate = {
   stripe_connect_account_id: string | null;
   stripe_connect_platform_id: string | null;
   payout_country: string | null;
+  business_country?: string | null;
   payouts_enabled: boolean;
 };
 
@@ -62,15 +63,19 @@ export async function ensureConnectAccount(
   affiliate: ConnectAffiliate,
   input: { country: PayoutCountry; email: string; profileUrl: string },
   { store, client }: { store: SqlRunner; client: Stripe },
+  replaceAccount?: string,
 ): Promise<string> {
   const platformId = connectPlatformAccountId();
-  if (affiliate.stripe_connect_account_id && affiliate.stripe_connect_platform_id === platformId) {
+  if (!replaceAccount && affiliate.stripe_connect_account_id && affiliate.stripe_connect_platform_id === platformId) {
     return affiliate.stripe_connect_account_id;
   }
+  // Concurrent retries of the same replacement must all lead to one new account.
+  const key = `creator-connect-${affiliate.user_id}-${platformId}`;
   const account = await client.accounts.create(
     {
       type: "express",
       country: input.country,
+      ...(affiliate.business_country ? { business_type: "company" as const } : {}),
       email: input.email,
       capabilities: connectCapabilities(input.country),
       business_profile: {
@@ -79,15 +84,17 @@ export async function ensureConnectAccount(
       },
       metadata: { supoclip_user_id: affiliate.user_id, supoclip_creator_code: affiliate.slug ?? "" },
     },
-    { idempotencyKey: `creator-connect-${affiliate.user_id}-${platformId}` },
+    { idempotencyKey: replaceAccount ? `${key}-replace-${replaceAccount}` : key },
   );
-  await store.execute(
+  const updated = await store.execute(
     `UPDATE affiliates
         SET stripe_connect_account_id = $2, stripe_connect_platform_id = $3, payout_country = $4,
             payouts_enabled = false, updated_at = now()
-      WHERE user_id = $1`,
-    [affiliate.user_id, account.id, platformId, input.country],
+      WHERE user_id = $1 AND status = 'approved'
+        ${replaceAccount ? "AND stripe_connect_account_id = $5 AND stripe_connect_platform_id = $3 AND business_country = $4" : ""}`,
+    [affiliate.user_id, account.id, platformId, input.country, ...(replaceAccount ? [replaceAccount] : [])],
   );
+  if (!updated) throw new Error("Creator payout setup changed. Reload before retrying.");
   return account.id;
 }
 
@@ -101,7 +108,7 @@ export async function onboardingLink(client: Stripe, accountId: string, appUrl: 
   return link.url;
 }
 
-export type ConnectStatus = "not_started" | "incomplete" | "enabled";
+export type ConnectStatus = "not_started" | "incomplete" | "mismatch" | "enabled";
 
 /** Read the creator's account from Stripe and store whether it can be paid. */
 export async function refreshConnectStatus(
@@ -112,14 +119,21 @@ export async function refreshConnectStatus(
     return { status: "not_started", detailsSubmitted: false };
   }
   const account = await client.accounts.retrieve(affiliate.stripe_connect_account_id);
-  const enabled = canReceivePayouts(account);
+  // Recheck the verified payee even if the account changed after onboarding.
+  const matchesBusiness = !affiliate.business_country || (
+    account.business_type === "company" && account.country === affiliate.business_country
+  );
+  const mismatch = Boolean(affiliate.business_country && !matchesBusiness &&
+    (account.details_submitted || account.business_type || account.country !== affiliate.business_country));
+  const enabled = matchesBusiness && canReceivePayouts(account);
   if (enabled !== affiliate.payouts_enabled) {
-    await store.execute("UPDATE affiliates SET payouts_enabled = $2, updated_at = now() WHERE user_id = $1", [
+    await store.execute("UPDATE affiliates SET payouts_enabled = $2, updated_at = now() WHERE user_id = $1 AND stripe_connect_account_id = $3", [
       affiliate.user_id,
       enabled,
+      affiliate.stripe_connect_account_id,
     ]);
   }
-  return { status: enabled ? "enabled" : "incomplete", detailsSubmitted: Boolean(account.details_submitted) };
+  return { status: enabled ? "enabled" : mismatch ? "mismatch" : "incomplete", detailsSubmitted: Boolean(account.details_submitted) };
 }
 
 export type PayableBalance = {
@@ -284,7 +298,7 @@ export async function runCreatorPayouts(
   for (const payout of pending) results.push(await sendPayout(store, client, payout));
 
   const balances = await creatorBalances(store, now);
-  const affiliates = new Map<string, ConnectAffiliate>();
+  const affiliates = new Map<string, ConnectAffiliate & { connectStatus: ConnectStatus }>();
   for (const balance of balances) {
     if (balance.available < MINIMUM_PAYOUT_MINOR) continue;
     const skipped = (reason: string) =>
@@ -296,17 +310,19 @@ export async function runCreatorPayouts(
     // Re-check with Stripe: an account can be restricted since it was last seen.
     if (!affiliates.has(balance.user_id)) {
       const rows = await store.query<ConnectAffiliate>(
-        `SELECT user_id, slug, status, stripe_connect_account_id, stripe_connect_platform_id, payout_country, payouts_enabled
+        `SELECT user_id, slug, status, stripe_connect_account_id, stripe_connect_platform_id, payout_country, business_country, payouts_enabled
            FROM affiliates WHERE user_id = $1`,
         [balance.user_id],
       );
       const affiliate = rows[0];
       const { status } = await refreshConnectStatus(affiliate, { store, client });
-      affiliates.set(balance.user_id, { ...affiliate, payouts_enabled: status === "enabled" });
+      affiliates.set(balance.user_id, { ...affiliate, connectStatus: status, payouts_enabled: status === "enabled" });
     }
     const affiliate = affiliates.get(balance.user_id)!;
     if (!affiliate.payouts_enabled || !affiliate.stripe_connect_account_id) {
-      skipped("Stripe account can't receive payouts yet");
+      skipped(affiliate.connectStatus === "mismatch"
+        ? "Stripe account type or country does not match the registered company. Restart company verification."
+        : "Stripe account can't receive payouts yet");
       continue;
     }
     const claim = await claimPayout(store, {

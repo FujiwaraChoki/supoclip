@@ -73,7 +73,7 @@ describe("CreatorProgramPage", () => {
 
     render(<CreatorProgramPage />);
 
-    expect(await screen.findByText("Commission isn't available where you live")).toBeInTheDocument();
+    expect(await screen.findByText("Commission unavailable")).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalledWith("/api/affiliates/earnings", expect.anything());
   });
 

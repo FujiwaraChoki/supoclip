@@ -237,7 +237,7 @@
   },
   "creator": {
     "title": "Creator-Programm",
-    "intro": "Du machst Videos über SupoClip? Hol dir deinen eigenen Code: Deine Zuschauer bekommen <em>20 % Rabatt auf ihre ersten 3 Monate</em>, du bekommst SupoClip Pro kostenlos, und Creator in den USA, Großbritannien, Kanada, der Schweiz und Europa verdienen <em>{percent} % von dem, was ihre Zuschauer {months} Monate lang zahlen</em>.",
+    "intro": "Du machst Videos über SupoClip? Hol dir deinen eigenen Code: Deine Zuschauer bekommen <em>20 % Rabatt auf ihre ersten 3 Monate</em>, du bekommst SupoClip Pro kostenlos, und berechtigte Creator und Unternehmen verdienen <em>{percent} % von dem, was ihre Zuschauer {months} Monate lang zahlen</em>.",
     "howItWorks": "So funktioniert's",
     "signIn": "Erstelle ein kostenloses Konto oder melde dich an, um dich für das Creator-Programm zu bewerben.",
     "createAccount": "Konto erstellen",
@@ -285,7 +285,7 @@
     "countryLabel": "Wo du wohnst",
     "countryPlaceholder": "Wähl dein Land",
     "countryElsewhere": "Woanders",
-    "countryHint": "Provision gibt es für Creator in den USA, Großbritannien, Kanada, der Schweiz und Europa. Creator anderswo bekommen Pro kostenlos und einen Code für ihre Zuschauer.",
+    "countryHint": "Für Einzelpersonen zählt der Wohnsitz. Bei Unternehmen prüft Stripe das Land der Registrierung. Auch ohne Auszahlung kannst du mit kostenlosem Pro und einem Rabattcode teilnehmen.",
     "profileLabel": "Profil-Link",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "Ein Video, das du über SupoClip gemacht hast",
@@ -293,7 +293,7 @@
     "videoPlaceholder": "https://",
     "planLabel": "Wie willst du SupoClip bewerben?",
     "termsTitle": "Programmbedingungen",
-    "termCommission": "Creator in den USA, Großbritannien, Kanada, der Schweiz und Europa verdienen {percent} % von dem, was Kunden mit ihrem Code im Web zahlen, in deren ersten {months} Monaten. Die Provision wird {days} Tage zurückgehalten und abgezogen, wenn eine Zahlung erstattet oder zurückgebucht wird.",
+    "termCommission": "Berechtigte Creator und Unternehmen verdienen {percent} % von dem, was Kunden mit ihrem Code im Web zahlen, in deren ersten {months} Monaten. Die Provision wird {days} Tage zurückgehalten und abgezogen, wenn eine Zahlung erstattet oder zurückgebucht wird.",
     "termSponsored": "Kennzeichne gesponserte Posts (zum Beispiel #ad).",
     "termAds": "Schalt keine Anzeigen auf den Namen SupoClip und stell deinen Code nicht auf Gutschein- oder Deal-Seiten.",
     "termOwn": "Nutze nicht deinen eigenen Code.",
@@ -311,8 +311,8 @@
       "failed": "Dein Land konnte nicht gespeichert werden"
     },
     "noCommission": {
-      "title": "Provision gibt es dort, wo du wohnst, nicht",
-      "body": "Stripe kann nur Creator in den USA, Großbritannien, Kanada, der Schweiz und Europa bezahlen. Du hast weiterhin Pro kostenlos, und deine Zuschauer bekommen mit deinem Code 20 % Rabatt."
+      "title": "Keine Provision verfügbar",
+      "body": "Dein Wohnsitz oder dein Firmensitz liegt außerhalb der unterstützten Regionen. Du behältst Pro und deinen Rabattcode."
     },
     "earnings": {
       "title": "Deine Einnahmen",
@@ -350,8 +350,12 @@
         "available": "Bereit"
       },
       "loadFailed": "Deine Einnahmen konnten nicht geladen werden",
-      "setupFailed": "Stripe konnte nicht geöffnet werden. Bitte versuch es noch mal."
-    }
+      "setupFailed": "Stripe konnte nicht geöffnet werden. Bitte versuch es noch mal.",
+      "mismatchBody": "Kontotyp oder Land bei Stripe passen nicht zum Unternehmen. Starte die Einrichtung mit den Firmendaten neu. Dein Guthaben bleibt erhalten.",
+      "replace": "Firmenprüfung neu starten"
+    },
+    "business": "Als Unternehmen bewerben",
+    "registration": "Land der Registrierung"
   },
   "deleteAccount": {
     "title": "Gefahrenzone",

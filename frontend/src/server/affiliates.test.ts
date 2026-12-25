@@ -52,6 +52,7 @@ describe("parseApplication", () => {
         video_url: null,
         promotion_plan: "Weekly editing tips",
         country: "US",
+        business_country: null,
       },
     });
   });
@@ -63,6 +64,7 @@ describe("parseApplication", () => {
     ["javascript profile link", { profile_url: "javascript:alert(1)" }],
     ["relative video link", { video_url: "/watch" }],
     ["terms not accepted", { accept_terms: "yes" }],
+    ["unsupported registration", { business_country: "XX" }],
     ["no country", { country: undefined }],
     ["a country code that is not offered", { country: "IN" }],
   ])("rejects %s", (_label, override) => {
