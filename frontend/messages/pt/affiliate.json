@@ -71,7 +71,7 @@
     },
     "where": {
       "question": "Posso ganhar comissão onde eu moro?",
-      "answer": "A Stripe verifica a empresa antes do pagamento. A elegibilidade depende do país de registro ou, para pessoas físicas, do país de residência. Disponível nos EUA, Reino Unido, Canadá, Suíça e EEE."
+      "answer": "Para pessoas físicas, vale o país de residência. Para empresas, a Stripe verifica o país de registro. Atendemos EUA, Reino Unido, Canadá, Suíça e EEE. Mesmo sem pagamentos, você pode participar com Pro grátis e um código para seu público."
     },
     "iphone": {
       "question": "Assinaturas no iPhone contam?",

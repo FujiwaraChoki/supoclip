@@ -71,7 +71,7 @@
     },
     "where": {
       "question": "¿Puedo ganar comisión donde vivo?",
-      "answer": "Stripe verifica la empresa antes del pago. La elegibilidad depende del país de registro o, para particulares, del país de residencia. Se admiten EE. UU., Reino Unido, Canadá, Suiza y el EEE."
+      "answer": "Para particulares cuenta el país de residencia. Para empresas, Stripe verifica el país de registro. Admitimos EE. UU., Reino Unido, Canadá, Suiza y el EEE. Sin pagos también puedes participar con Pro gratis y un código para tu audiencia."
     },
     "iphone": {
       "question": "¿Cuentan las suscripciones en iPhone?",

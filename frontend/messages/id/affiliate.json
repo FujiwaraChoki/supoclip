@@ -71,7 +71,7 @@
     },
     "where": {
       "question": "Apakah saya bisa dapat komisi di tempat tinggal saya?",
-      "answer": "Stripe memverifikasi perusahaan sebelum pembayaran. Kelayakan berdasarkan negara pendaftaran perusahaan atau negara tempat tinggal perorangan. Tersedia di AS, Inggris, Kanada, Swiss, dan EEA."
+      "answer": "Untuk perorangan, kelayakan bergantung pada negara tempat tinggal. Untuk perusahaan, Stripe memverifikasi negara pendaftaran. Wilayah yang didukung mencakup AS, Inggris, Kanada, Swiss, dan EEA. Jika pembayaran tidak tersedia, Anda masih bisa bergabung untuk mendapatkan Pro gratis dan kode audiens."
     },
     "iphone": {
       "question": "Apakah langganan di iPhone dihitung?",

@@ -71,7 +71,7 @@
     },
     "where": {
       "question": "Kann ich dort, wo ich wohne, Provision verdienen?",
-      "answer": "Stripe prüft das Unternehmen vor der Auszahlung. Entscheidend ist der Firmensitz oder bei Einzelpersonen der Wohnsitz. Unterstützt werden die USA, Großbritannien, Kanada, die Schweiz und der EWR."
+      "answer": "Für Einzelpersonen zählt der Wohnsitz. Bei Unternehmen prüft Stripe das Land der Registrierung. Unterstützt werden die USA, Großbritannien, Kanada, die Schweiz und der EWR. Auch ohne Auszahlung kannst du mit kostenlosem Pro und einem Rabattcode teilnehmen."
     },
     "iphone": {
       "question": "Zählen Abos auf dem iPhone?",

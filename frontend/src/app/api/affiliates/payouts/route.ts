@@ -8,6 +8,7 @@ import {
   connectPlatformClient,
   ensureConnectAccount,
   onboardingLink,
+  refreshConnectStatus,
   type ConnectAffiliate,
 } from "@/server/affiliate-payouts";
 import { getServerSession } from "@/server/session";
@@ -52,6 +53,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ url: link.url });
     }
 
+    if (body.action === "replace") {
+      // Do not let the normal onboarding flow redirect an enabled payout destination.
+      if (!affiliate.business_country || !connected ||
+          (await refreshConnectStatus(affiliate, { store, client })).status !== "mismatch") {
+        return NextResponse.json({ error: "Refresh your payout status first." }, { status: 409 });
+      }
+      const id = await ensureConnectAccount(
+        affiliate, { country, email: affiliate.email, profileUrl: affiliate.profile_url },
+        { store, client }, connected,
+      );
+      return NextResponse.json({ url: await onboardingLink(client, id, appUrl) });
+    }
     if (body.action !== "onboard") {
       return NextResponse.json({ error: "Unknown action" }, { status: 400 });
     }

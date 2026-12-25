@@ -60,7 +60,9 @@
     "livesIn": "Mora em {country}",
     "noCommission": "Mora em outro lugar: sem comissão",
     "countryUnknown": "País ainda não informado",
-    "business": "Empresa {country} · Residência {residence}"
+    "business": "Empresa {country} · Residência {residence}",
+    "elsewhere": "Outro país",
+    "ineligible": "Sem comissão"
   },
   "creatorPayouts": {
     "title": "Pagamentos de comissão",

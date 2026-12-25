@@ -285,7 +285,7 @@
     "countryLabel": "Onde você mora",
     "countryPlaceholder": "Escolha seu país",
     "countryElsewhere": "Em outro lugar",
-    "countryHint": "A Stripe verifica a empresa antes do pagamento. A elegibilidade depende do país de registro ou, para pessoas físicas, do país de residência.",
+    "countryHint": "Para pessoas físicas, vale o país de residência. Para empresas, a Stripe verifica o país de registro. Mesmo sem pagamentos, você pode participar com Pro grátis e um código para seu público.",
     "profileLabel": "Link do perfil",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "Um vídeo que você fez sobre o SupoClip",
@@ -312,7 +312,7 @@
     },
     "noCommission": {
       "title": "Comissão indisponível",
-      "body": "O Stripe só consegue pagar criadores nos EUA, Reino Unido, Canadá, Suíça e Europa. Você continua com o Pro de graça, e seu público ganha 20% de desconto com seu código."
+      "body": "Sua residência ou o registro da empresa fica fora das regiões atendidas. Você mantém o Pro grátis e seu código."
     },
     "earnings": {
       "title": "Seus ganhos",
@@ -350,7 +350,9 @@
         "available": "Pronto"
       },
       "loadFailed": "Não foi possível carregar seus ganhos",
-      "setupFailed": "Não foi possível abrir o Stripe. Tente de novo."
+      "setupFailed": "Não foi possível abrir o Stripe. Tente de novo.",
+      "mismatchBody": "O tipo de conta ou país da Stripe não corresponde à empresa. Reinicie a configuração com os dados da empresa. Seus ganhos estão salvos.",
+      "replace": "Reiniciar verificação da empresa"
     },
     "business": "Inscrever-se como empresa registrada",
     "registration": "País de registro"

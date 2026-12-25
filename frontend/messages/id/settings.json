@@ -285,7 +285,7 @@
     "countryLabel": "Tempat tinggalmu",
     "countryPlaceholder": "Pilih negaramu",
     "countryElsewhere": "Di tempat lain",
-    "countryHint": "Stripe memverifikasi perusahaan sebelum pembayaran. Kelayakan berdasarkan negara pendaftaran perusahaan atau negara tempat tinggal perorangan.",
+    "countryHint": "Untuk perorangan, kelayakan bergantung pada negara tempat tinggal. Untuk perusahaan, Stripe memverifikasi negara pendaftaran. Jika pembayaran tidak tersedia, Anda masih bisa bergabung untuk mendapatkan Pro gratis dan kode audiens.",
     "profileLabel": "Tautan profil",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "Video yang kamu buat tentang SupoClip",
@@ -312,7 +312,7 @@
     },
     "noCommission": {
       "title": "Komisi tidak tersedia",
-      "body": "Stripe hanya bisa membayar kreator di AS, Inggris, Kanada, Swiss, dan Eropa. Kamu tetap punya Pro gratis, dan penontonmu dapat diskon 20% dengan kodemu."
+      "body": "Tempat tinggal atau pendaftaran perusahaan Anda di luar wilayah yang didukung. Anda tetap mendapat Pro gratis dan kode audiens."
     },
     "earnings": {
       "title": "Penghasilanmu",
@@ -350,7 +350,9 @@
         "available": "Siap"
       },
       "loadFailed": "Gagal memuat penghasilanmu",
-      "setupFailed": "Gagal membuka Stripe. Coba lagi."
+      "setupFailed": "Gagal membuka Stripe. Coba lagi.",
+      "mismatchBody": "Jenis akun atau negara di Stripe tidak cocok dengan perusahaan Anda. Ulangi penyiapan dengan data perusahaan. Saldo Anda tetap tersimpan.",
+      "replace": "Ulangi verifikasi perusahaan"
     },
     "business": "Daftar sebagai perusahaan terdaftar",
     "registration": "Negara pendaftaran"

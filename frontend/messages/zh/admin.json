@@ -60,7 +60,9 @@
     "livesIn": "居住在 {country}",
     "noCommission": "居住在其他地方：无佣金",
     "countryUnknown": "尚未填写国家/地区",
-    "business": "企业 {country} · 居住地 {residence}"
+    "business": "企业 {country} · 居住地 {residence}",
+    "elsewhere": "其他地区",
+    "ineligible": "无佣金"
   },
   "creatorPayouts": {
     "title": "佣金支付",

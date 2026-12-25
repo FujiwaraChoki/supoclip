@@ -49,6 +49,12 @@ def test_applied_email_shows_where_the_creator_lives():
     content = configured_service()._build_applied_email(user, {"slug": "ravi", "country": "ZZ"})
 
     assert "Lives in: elsewhere" in content.text
+    assert "Commission eligible: No" in content.text
+    company = configured_service()._build_applied_email(user, {"country": "ZZ", "business_country": "US"})
+    assert "Commission eligible: Yes" in company.text
+    unsupported = configured_service()._build_applied_email(user, {"country": "US", "business_country": "ZZ"})
+    assert "Business registration: elsewhere" in unsupported.text
+    assert "Commission eligible: No" in unsupported.text
 
 
 def test_declined_email_includes_escaped_reason_only_when_given():
