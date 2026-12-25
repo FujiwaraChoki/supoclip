@@ -481,6 +481,12 @@ Personalized analyses skip the shared `processing_cache` analysis entry.
   Instagram only app testers until Meta review, and YouTube uploads from an unaudited project stay
   private. Provider app IDs and setup notes are in `docs/configuration.md`.
 
+### Account suspension
+
+`/admin` → Users → Suspend: ends sessions, refuses sign-in and API keys (`ACCOUNT_SUSPENDED`), cancels scheduled
+posts, pauses live clipping and agent jobs, and can email the person. Reversible, deletes nothing.
+`frontend/src/server/account-suspension.ts`, `users.suspended_at`. Details: `docs/account-suspension.md`.
+
 ### Account email change
 
 Settings → Account changes the sign-in email after two codes (current address, then new address):

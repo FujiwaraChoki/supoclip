@@ -411,5 +411,17 @@
     "unavailable": "Only free workspaces without pending payments are eligible.",
     "error": "Check the start time, duration and current plan, then try again.",
     "confirm": "Revoke temporary access for {name}?"
+  },
+  "suspend": {
+    "action": "Suspend",
+    "lift": "Lift suspension",
+    "badge": "Suspended",
+    "title": "Suspend {email}?",
+    "body": "They're signed out everywhere and can't sign in or use API keys. Scheduled posts are cancelled. Nothing they made is deleted, and you can lift this later.",
+    "reason": "Internal note (optional, not sent)",
+    "notify": "Email them that the account was suspended",
+    "confirm": "Suspend account",
+    "failed": "Couldn't change the suspension",
+    "emailFailed": "Suspended, but the email couldn't be sent."
   }
 }

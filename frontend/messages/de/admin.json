@@ -411,5 +411,17 @@
     "unavailable": "Nur kostenlose Arbeitsbereiche ohne offene Zahlungen sind berechtigt.",
     "error": "Prüfe Startzeit, Dauer und aktuellen Tarif und versuche es erneut.",
     "confirm": "Temporären Zugriff für {name} entziehen?"
+  },
+  "suspend": {
+    "action": "Sperren",
+    "lift": "Sperre aufheben",
+    "badge": "Gesperrt",
+    "title": "{email} sperren?",
+    "body": "Die Person wird überall abgemeldet und kann sich nicht mehr anmelden oder API-Schlüssel nutzen. Geplante Beiträge werden abgebrochen. Nichts wird gelöscht, und du kannst die Sperre später aufheben.",
+    "reason": "Interne Notiz (optional, wird nicht gesendet)",
+    "notify": "Per E-Mail über die Sperre informieren",
+    "confirm": "Konto sperren",
+    "failed": "Die Sperre konnte nicht geändert werden",
+    "emailFailed": "Gesperrt, aber die E-Mail konnte nicht gesendet werden."
   }
 }

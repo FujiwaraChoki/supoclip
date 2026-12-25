@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-26
+
+- **New:** Admins can suspend an account that abuses SupoClip and lift the suspension later. Suspended people are signed out, told by email and pointed to support; nothing they made is deleted. ([#PRA](https://github.com/FujiwaraChoki/supoclip/pull/PRA))
+
 ## 2026-12-25
 
 - **New:** Creators can apply through a registered company and use its registration country for Stripe payout eligibility while keeping their own residence separate. ([#756](https://github.com/FujiwaraChoki/supoclip/pull/756))

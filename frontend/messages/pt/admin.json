@@ -411,5 +411,17 @@
     "unavailable": "Apenas espaços gratuitos sem pagamentos pendentes são elegíveis.",
     "error": "Confira o início, a duração e o plano atual e tente novamente.",
     "confirm": "Revogar o acesso temporário de {name}?"
+  },
+  "suspend": {
+    "action": "Suspender",
+    "lift": "Remover suspensão",
+    "badge": "Suspensa",
+    "title": "Suspender {email}?",
+    "body": "A sessão é encerrada em todos os lugares e a pessoa não pode entrar nem usar chaves de API. As publicações agendadas são canceladas. Nada do que ela criou é excluído, e você pode remover a suspensão depois.",
+    "reason": "Nota interna (opcional, não é enviada)",
+    "notify": "Avisar por e-mail que a conta foi suspensa",
+    "confirm": "Suspender conta",
+    "failed": "Não foi possível alterar a suspensão",
+    "emailFailed": "Conta suspensa, mas não foi possível enviar o e-mail."
   }
 }

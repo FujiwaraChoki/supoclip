@@ -111,6 +111,11 @@ model User {
   grant_start          DateTime? @db.Timestamptz
   grant_end            DateTime? @db.Timestamptz
   grant_by             String?   @db.VarChar(36)
+  // Suspended: no sign-in, no API keys, no background work (server/account-suspension.ts).
+  suspended_at           DateTime? @db.Timestamptz
+  suspended_by           String?   @db.VarChar(36)
+  suspension_reason      String?   @db.VarChar(500)
+  suspension_notified_at DateTime? @db.Timestamptz
   subscription_provider String?   @db.VarChar(20)
   is_admin             Boolean   @default(false)
   stripe_customer_id   String?   @unique @db.VarChar(255)

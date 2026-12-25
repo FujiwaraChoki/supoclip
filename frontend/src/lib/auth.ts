@@ -11,6 +11,10 @@ const disableSignUp = ["1", "true", "yes"].includes(
   (process.env.DISABLE_SIGN_UP ?? "").toLowerCase()
 );
 
+// Shown as is by clients that don't know the ACCOUNT_SUSPENDED code (the iOS app).
+const ACCOUNT_SUSPENDED_MESSAGE =
+  "This account is suspended. Contact support@supoclip.com if you think that's a mistake.";
+
 /**
  * Accounts created at or after this instant must verify their email before they
  * get a session; older accounts keep signing in as before. Unset = never required.
@@ -70,6 +74,12 @@ export const auth = betterAuth({
         type: "boolean",
         input: false,
       },
+      suspended_at: {
+        type: "date",
+        required: false,
+        input: false,
+        returned: false,
+      },
     },
   },
   trustedOrigins,
@@ -117,12 +127,16 @@ export const auth = betterAuth({
     session: {
       create: {
         // Every way of getting a session passes here, after the password check, so
-        // an unverified new account can't sign in by any route. Better Auth's own
+        // a suspended or unverified new account can't sign in by any route. Better Auth's own
         // requireEmailVerification would also lock out every older unverified account.
         before: async (session, ctx) => {
-          if (!verificationRequiredSince || !ctx) return;
+          if (!ctx) return;
           const user = await ctx.context.internalAdapter.findUserById(session.userId);
-          if (!user || user.emailVerified) return;
+          if (!user) return;
+          if ((user as { suspended_at?: Date | null }).suspended_at) {
+            throw new APIError("FORBIDDEN", { code: "ACCOUNT_SUSPENDED", message: ACCOUNT_SUSPENDED_MESSAGE });
+          }
+          if (!verificationRequiredSince || user.emailVerified) return;
           if (new Date(user.createdAt).getTime() < verificationRequiredSince.getTime()) return;
           if (ctx.path === "/sign-in/email") {
             // Signing in resends the link, so "check your inbox" is always true.
