@@ -7,6 +7,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { auth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { AdminUserToggle } from "@/components/admin/admin-user-toggle";
+import { SuspendUser } from "@/components/admin/suspend-user";
 import { LegacyHdToggle } from "@/components/admin/legacy-hd-toggle";
 import { FeatureFlagSwitch } from "@/components/admin/feature-flag-switch";
 import { formatBillingPlanName } from "@/lib/billing-plans";
@@ -167,6 +168,7 @@ export default async function AdminPage({
         subscription_status: true,
         subscription_provider: true,
         legacy_hd: true,
+        suspended_at: true,
         createdAt: true,
       },
     }),
@@ -458,6 +460,7 @@ export default async function AdminPage({
                       <p className="flex items-center gap-2 font-medium">
                         {user.name || t("unnamedUser")}
                         {user.is_admin && <Badge className="bg-foreground text-background">{t("users.adminBadge")}</Badge>}
+                        {user.suspended_at && <Badge variant="destructive">{t("suspend.badge")}</Badge>}
                       </p>
                       <p className="text-xs text-muted-foreground">{t("users.joined", { email: user.email, date: user.createdAt.toLocaleDateString(dateLocale) })}</p>
                     </td>
@@ -487,6 +490,7 @@ export default async function AdminPage({
                         <AdminUserToggle userId={user.id} isAdmin={user.is_admin} isCurrentUser={user.id === session.user.id} />
                         {/* 1080p is only grandfathered on Pro; still allow removing a stale flag. */}
                         {(user.plan === "pro" || user.legacy_hd) && <LegacyHdToggle userId={user.id} legacyHd={user.legacy_hd} />}
+                        {!user.is_admin && <SuspendUser userId={user.id} email={user.email} suspended={user.suspended_at !== null} />}
                       </div>
                     </td>
                   </tr>

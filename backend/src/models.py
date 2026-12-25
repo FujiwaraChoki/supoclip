@@ -79,6 +79,10 @@ class User(Base):
     grant_start: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     grant_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     grant_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    suspended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    suspended_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    suspension_reason: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    suspension_notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     subscription_status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=sql_text("'inactive'")
     )

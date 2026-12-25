@@ -87,14 +87,18 @@ class ApiKeyRepository:
     @staticmethod
     async def resolve_key_context(
         db: AsyncSession, key_hash: str
-    ) -> Optional[Dict[str, Optional[str]]]:
-        """Resolve an active key hash to ``{"user_id": ..., "team_id": ...}``."""
+    ) -> Optional[Dict[str, Any]]:
+        """Resolve an active key hash to ``{"user_id": ..., "team_id": ...}``.
+
+        A suspended owner's key resolves with ``"suspended": True`` and isn't marked as used.
+        """
         result = await db.execute(
             text(
                 """
-                SELECT user_id, team_id
-                FROM api_keys
-                WHERE key_hash = :key_hash AND revoked_at IS NULL
+                SELECT k.user_id, k.team_id, u.suspended_at
+                FROM api_keys k
+                JOIN users u ON u.id = k.user_id
+                WHERE k.key_hash = :key_hash AND k.revoked_at IS NULL
                 LIMIT 1
                 """
             ),
@@ -103,6 +107,8 @@ class ApiKeyRepository:
         row = result.fetchone()
         if not row:
             return None
+        if row.suspended_at is not None:
+            return {"user_id": row.user_id, "team_id": row.team_id, "suspended": True}
 
         await db.execute(
             text(
@@ -120,7 +126,7 @@ class ApiKeyRepository:
     async def resolve_user_id(db: AsyncSession, key_hash: str) -> Optional[str]:
         """Resolve a key hash to its owning user_id for active (non-revoked) keys."""
         context = await ApiKeyRepository.resolve_key_context(db, key_hash)
-        return context["user_id"] if context else None
+        return context["user_id"] if context and not context.get("suspended") else None
 
     @staticmethod
     async def revoke_api_key(
