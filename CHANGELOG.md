@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-26
 
-- **New:** Admins can suspend an account that abuses SupoClip and lift the suspension later. Suspended people are signed out, told by email and pointed to support; nothing they made is deleted. ([#PRA](https://github.com/FujiwaraChoki/supoclip/pull/PRA))
+- **New:** Admins can suspend an account that abuses SupoClip and lift the suspension later. Suspended people are signed out, told by email and pointed to support; nothing they made is deleted. ([#758](https://github.com/FujiwaraChoki/supoclip/pull/758))
 
 ## 2026-12-25
 
