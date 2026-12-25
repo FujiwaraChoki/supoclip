@@ -560,11 +560,6 @@
       "body": "La transmisión terminó, pero su grabación aún no está lista. Las transmisiones largas pueden tardar unas horas. Inténtalo de nuevo cuando esté lista. No se usaron minutos."
     }
   },
-  "askAgentInstead": "Mejor pregúntale al agente",
-  "creatorTag": "Creator",
-  "agentLapsed": "Tus chats con Agent están guardados.",
-  "agentTrialEnded": "Ya usaste tus mensajes gratis de Agent.",
-  "agentBackWithCreator": "Sigue con Creator",
   "livePanel": {
     "title": "{channel} está en directo",
     "elapsed": "en directo desde hace {time}",
@@ -602,5 +597,6 @@
     "pendingBody": "Stripe aún no la ha confirmado. Recarga esta página en un minuto.",
     "dismiss": "Cerrar",
     "readyLive": "El enlace de tu transmisión está de vuelta en el cuadro. Elige cuánto recortar y pulsa Generar."
-  }
+  },
+  "agentMoved": "¿Buscas a tu agente? Ahora está en Chat"
 }

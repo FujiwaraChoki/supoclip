@@ -6,7 +6,6 @@
     "evening": "Buenas noches, {name}."
   },
   "subtitle": "Suelta un video o dime qué necesitas. Lo recorto, lo pulo y lo publico.",
-  "manualLink": "¿Prefieres poner los detalles tú? Crear clips a mano",
   "thinking": "Pensando",
   "composer": {
     "label": "Escribe al agente",
@@ -36,7 +35,7 @@
       "pdf": "PDF",
       "text": "Texto"
     },
-    "placeholderLocked": "Agent forma parte de Creator"
+    "placeholderLocked": "Chat forma parte de Creator"
   },
   "home": {
     "recentChats": "Chats recientes",
@@ -55,7 +54,7 @@
     "delete": "No se pudo eliminar el chat."
   },
   "chat": {
-    "back": "Volver al inicio",
+    "back": "Volver a todos los chats",
     "newChat": "Chat nuevo",
     "more": "Más",
     "rename": "Renombrar",
@@ -229,57 +228,12 @@
       "done": "Aquí tienes unas opciones"
     }
   },
-  "choice": {
-    "title": "¿Cómo quieres trabajar?",
-    "subtitle": "Deja que Agent saque los clips, los edite y los publique por ti, o quédate tú con todos los controles. Puedes cambiar cuando quieras.",
-    "recommended": "Recomendado",
-    "changeLater": "Puedes cambiarlo cuando quieras en Ajustes, o solo por esta vez desde la pantalla de inicio.",
-    "saveFailed": "No se pudo guardar. Inténtalo de nuevo.",
-    "agent": {
-      "title": "Trabajar con el agente",
-      "body": "Dile lo que quieres con tus propias palabras. Él se encarga del resto.",
-      "perks": {
-        "0": "Pega un enlace y di qué quieres crear",
-        "1": "Edita, escribe descripciones y programa publicaciones",
-        "2": "Recuerda tu estilo y tus mejores horarios para publicar"
-      },
-      "cta": "Empezar con el agente"
-    },
-    "manual": {
-      "title": "Poner los detalles tú",
-      "body": "Elige tú el flujo, los subtítulos y la duración, cada vez.",
-      "perks": {
-        "0": "Todos los ajustes a la vista",
-        "1": "Mismos resultados, más control",
-        "2": "El agente está a un clic cuando lo quieras"
-      },
-      "cta": "Usar el formulario de creación"
-    },
-    "creatorTag": "Creator",
-    "trial": {
-      "cta": "{count, plural, one {Prueba # mensaje gratis} other {Prueba # mensajes gratis}}"
-    },
-    "locked": {
-      "cta": "Ver Creator"
-    },
-    "subtitleGated": "Los dos hacen los mismos clips. Completa los detalles tú mismo o deja que Agent lo haga todo con Creator.",
-    "includedInPro": "Incluido en Pro",
-    "proTag": "Pro"
-  },
   "settings": {
-    "title": "Pantalla de inicio",
-    "description": "Lo que ves al abrir SupoClip.",
-    "creatorOnly": "Tu propio productor: dile lo que quieres y recorta, edita, programa y publica. Parte del plan Creator.",
-    "agentHint": "Chatea con tu agente para crear, editar y publicar clips",
-    "manualHint": "El formulario de creación con todos los ajustes",
-    "oneTime": "Elijas lo que elijas, un enlace bajo el cuadro de mensaje abre la otra opción solo una vez.",
-    "memoryTitle": "Lo que recuerda el agente",
-    "memoryHint": "Notas que guarda sobre ti entre chats. Pídele que recuerde u olvide algo, o borra una nota aquí.",
+    "title": "Chat",
+    "description": "Lo que tu agente recuerda entre chats. Pídele que recuerde u olvide algo, o borra una nota aquí.",
     "memoryEmpty": "Nada todavía.",
     "forget": "Olvidar",
-    "forgetFailed": "No se pudo borrar esa nota.",
-    "saved": "Pantalla de inicio actualizada",
-    "trialUsed": "Ya usaste tus mensajes gratis. Agent forma parte de Creator y tus chats se guardan."
+    "forgetFailed": "No se pudo borrar esa nota."
   },
   "onboarding": {
     "film": {
@@ -306,28 +260,7 @@
         "0": "Dale más ritmo al clip 2",
         "1": "Planea la próxima semana"
       },
-      "manualTitle": "¿Qué vamos a crear?",
-      "manualPlaceholder": "Pega un enlace de YouTube, Twitch o Kick",
-      "manualSource": "How I Make $1.2 Million A Year From This Podcast",
-      "whatToMake": "Qué crear",
-      "captionStyle": "Estilo de subtítulos",
-      "captionSample": "LA",
-      "captionAccent": "MAYORÍA",
-      "length": "Duración",
-      "lengths": {
-        "0": "Auto",
-        "1": "15–30 s",
-        "2": "30–60 s",
-        "3": "60–90 s"
-      },
-      "generate": "Generar",
-      "processing": {
-        "0": "Descargando el video",
-        "1": "Buscando los mejores momentos",
-        "2": "Encuadre, subtítulos y cortes"
-      },
       "ready": "3 clips listos",
-      "part": "Parte {n}",
       "working": "Trabajando en ello",
       "done": "Listo",
       "thisWeek": "Esta semana",
@@ -341,64 +274,7 @@
         "0": "Recortar un video",
         "1": "Planear mi semana",
         "2": "¿Cómo van mis clips?"
-      },
-      "sourcesHint": "Enlaces de YouTube, Twitch y Kick, o sube un archivo"
-    },
-    "welcome": {
-      "skip": "Saltar por ahora",
-      "hello": "¡Hola, {name}! ¡Soy el Agent de SupoClip!",
-      "helloNoName": "¡Hola! ¡Soy el Agent de SupoClip!",
-      "intro": "Mándame un video largo y dime qué quieres. Encuentro los mejores momentos, los edito, escribo las descripciones y los publico cuando tu audiencia está conectada. ¿Qué quieres hacer primero?",
-      "choices": {
-        "examples": "Muéstrame ejemplos",
-        "abilities": "¿Qué sabes hacer?",
-        "start": "Empecemos"
-      },
-      "examplesIntro": "Aquí tienes algunos clips que SupoClip sacó de videos largos. Cada uno empezó con un solo enlace.",
-      "examplesOutro": "Cada uno encontró su momento, se encuadró y se subtituló sin que nadie tocara un editor. Los tuyos son los siguientes.",
-      "abilitiesIntro": "Dímelo con tus propias palabras. Algunas cosas que me piden:",
-      "abilitiesOutro": "Toca una para probarla o escribe la tuya abajo.",
-      "abilities": {
-        "series": {
-          "title": "Convierte un video en una serie",
-          "prompt": "Haz una serie de 5 partes con mi último pódcast"
-        },
-        "schedule": {
-          "title": "Planea tus publicaciones",
-          "prompt": "Publica mis 3 mejores clips esta semana a las 7 p. m."
-        },
-        "edit": {
-          "title": "Pule un clip",
-          "prompt": "Quita las muletillas y las pausas del clip 2"
-        },
-        "stats": {
-          "title": "Mira qué funciona",
-          "prompt": "¿Cómo les va a mis clips este mes?"
-        }
-      },
-      "startLine": "Pega un enlace o suelta un video abajo y dime qué quieres. Yo me encargo del resto.",
-      "composerPlaceholder": "Pega el enlace de un video y dime qué quieres…",
-      "sendFailed": "No se envió. Inténtalo de nuevo."
-    },
-    "manual": {
-      "title": "Tú tienes el control.",
-      "subtitle": "Tres pasos de un video largo a clips listos para publicar.",
-      "steps": {
-        "paste": {
-          "title": "Pega un enlace",
-          "body": "Un enlace de YouTube, Twitch o Kick, o sube un archivo."
-        },
-        "pick": {
-          "title": "Elige qué crear",
-          "body": "Destacados, una serie, cada momento sobre un tema, un resumen o un tráiler. Luego, subtítulos y duración."
-        },
-        "clips": {
-          "title": "Recibe tus clips",
-          "body": "Encuadrados, con subtítulos y puntuados. Edita cualquiera en el estudio y luego publícalo o prográmalo."
-        }
-      },
-      "cta": "Empezar a crear clips",
-      "agentNearby": "Agent está a un clic, bajo el cuadro de mensaje, cuando lo quieras."
+      }
     }
   },
   "suggest": {
@@ -448,7 +324,7 @@
   "trial": {
     "left": "{count, plural, one {Te queda # mensaje gratis} other {Te quedan # mensajes gratis}}",
     "unlimited": "Ilimitado con Creator",
-    "locked": "Agent forma parte de Creator.",
+    "locked": "Chat forma parte de Creator.",
     "used": "Ya usaste tus mensajes gratis.",
     "cta": "Obtener Creator"
   }

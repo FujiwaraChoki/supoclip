@@ -1,4 +1,4 @@
-"""The agent home screen: conversations, turns, approvals and the live event stream.
+"""The agent (the Chat tab): conversations, turns, approvals and the live event stream.
 
 Session auth only (the signed headers the web app sends): an API key drives
 SupoClip through the REST API or MCP, not through this chat.
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from ...agent import events, runtime, store, timeline
-from ...agent.access import agent_access, daily_turn_limit, first_name, home_mode, offer_choice
+from ...agent.access import agent_access, chat_state, daily_turn_limit, first_name
 from ...agent.attachments import AttachmentError, parse_attachments
 from ...agent.loop import agent_model
 from ...auth_headers import AuthContext, resolve_auth_context
@@ -121,14 +121,12 @@ async def _start(request: Request, db: AsyncSession, ctx: AuthContext, conversat
 
 @router.get("/status")
 async def status(request: Request, db: AsyncSession = Depends(get_db)):
-    """Whether the agent home is offered to the caller, and what they picked."""
+    """Whether the caller can use the agent, and what the Chat tab needs to know about them."""
     ctx = await _ctx(request, db)
     access = await agent_access(db, ctx.user_id, ctx.team_id, client_platform(request))
-    mode = await home_mode(db, ctx.user_id)
     return {
         **access,
-        "home_mode": mode,
-        "offer_choice": await offer_choice(db, ctx.user_id, access, mode),
+        **await chat_state(db, ctx.user_id, ctx.team_id),
         "model": agent_model() if access["available"] else None,
         "daily_limit": daily_turn_limit(),
     }

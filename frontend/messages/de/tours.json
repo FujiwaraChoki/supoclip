@@ -60,7 +60,7 @@
   "creator-agent": {
     "intro": {
       "title": "Lern deinen Agenten kennen",
-      "body": "Deine Startseite kann dir jetzt die Arbeit abnehmen. Sag dem Agenten, was du willst, und er clippt, bearbeitet, schreibt Beschreibungen, plant und postet, mit denselben Werkzeugen wie du."
+      "body": "Hier gibst du die Arbeit ab. Sag dem Agenten, was du willst, und er clippt, bearbeitet, schreibt Beschreibungen, plant und postet, mit denselben Werkzeugen wie du."
     },
     "talk": {
       "title": "Sag es, wie du es einem Cutter sagen würdest",
@@ -69,10 +69,6 @@
     "suggestions": {
       "title": "Ideen nur für dich",
       "body": "Diese Vorschläge kommen aus deinem eigenen Konto: Clips aus deinem neuesten Projekt posten, eine Serie daraus machen oder sehen, was ansteht. Ein Tipp, und Agent legt los."
-    },
-    "manual": {
-      "title": "Deine Einstellungen bleiben einen Klick entfernt",
-      "body": "Willst du für ein Video jede Einstellung vor dir haben? Dieser Link öffnet das Erstellformular nur dieses eine Mal. Was zuerst aufgeht, legst du in den Einstellungen fest."
     },
     "calendar": {
       "title": "Alles in einem Kalender",

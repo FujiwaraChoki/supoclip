@@ -60,7 +60,7 @@
   "creator-agent": {
     "intro": {
       "title": "Kenalan dengan agenmu",
-      "body": "Beranda kamu sekarang bisa mengerjakan semuanya untukmu. Bilang ke agen apa yang kamu mau, dan dia akan membuat clip, mengedit, menulis caption, menjadwalkan, dan memposting, dengan alat yang sama seperti yang kamu pakai."
+      "body": "Di sini kamu bisa menyerahkan pekerjaan. Bilang ke agen apa yang kamu mau, dan dia akan membuat clip, mengedit, menulis caption, menjadwalkan, dan memposting, dengan alat yang sama seperti yang kamu pakai."
     },
     "talk": {
       "title": "Bilang saja seperti ke editor",
@@ -69,10 +69,6 @@
     "suggestions": {
       "title": "Ide khusus untukmu",
       "body": "Saran ini berasal dari akunmu sendiri: posting clip dari proyek terbarumu, jadikan serial, atau lihat yang akan datang. Sekali ketuk, Agent langsung bekerja."
-    },
-    "manual": {
-      "title": "Kontrolmu tetap satu klik saja",
-      "body": "Mau semua pengaturan ada di depanmu untuk satu video? Tautan ini membuka formulir pembuatan untuk kali ini saja. Kamu bisa memilih mana yang terbuka duluan di Pengaturan."
     },
     "calendar": {
       "title": "Semuanya dalam satu kalender",

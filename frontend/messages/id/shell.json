@@ -2,6 +2,7 @@
   "nav": {
     "create": "Buat",
     "library": "Pustaka",
+    "chat": "Chat",
     "social": "Sosial",
     "analytics": "Analitik",
     "agents": "Agen & API",
@@ -29,7 +30,8 @@
     "agentsHint": "Kunci API & MCP",
     "team": "Tim & ruang kerja",
     "teamHint": "Kelola anggota, kursi & jam bersama",
-    "calendarHint": "Semua yang terjadwal dan sudah dipublikasikan"
+    "calendarHint": "Semua yang terjadwal dan sudah dipublikasikan",
+    "chatHint": "Minta agenmu membuat clip, mengedit, atau memposting"
   },
   "usage": {
     "pickPlan": "Pilih paket untuk mulai buat clip",
@@ -101,5 +103,13 @@
     "theme": "Tema",
     "themeLight": "Terang",
     "themeDark": "Gelap"
+  },
+  "chatMoved": {
+    "title": "Agenmu pindah ke Chat",
+    "body": "Beranda sekarang khusus untuk membuat clip. Agenmu ada di sini, lengkap dengan semua chat dan semua yang dia ingat.",
+    "recent": "Lanjutkan yang terakhir",
+    "untitled": "Chat baru",
+    "gotIt": "Mengerti",
+    "open": "Buka Chat"
   }
 }

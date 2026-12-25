@@ -2,6 +2,7 @@
   "nav": {
     "create": "Criar",
     "library": "Biblioteca",
+    "chat": "Chat",
     "social": "Redes",
     "analytics": "Análises",
     "agents": "Agentes e API",
@@ -29,7 +30,8 @@
     "agentsHint": "Chaves de API e MCP",
     "team": "Equipe e espaços",
     "teamHint": "Gerencie membros, assentos e horas compartilhadas",
-    "calendarHint": "Tudo que está agendado e publicado"
+    "calendarHint": "Tudo que está agendado e publicado",
+    "chatHint": "Peça ao seu agente para cortar, editar ou publicar"
   },
   "usage": {
     "pickPlan": "Escolha um plano para começar a criar clipes",
@@ -101,5 +103,13 @@
     "theme": "Tema",
     "themeLight": "Claro",
     "themeDark": "Escuro"
+  },
+  "chatMoved": {
+    "title": "Seu agente mudou para o Chat",
+    "body": "A tela inicial agora é só para criar clipes. Seu agente está aqui, com todas as suas conversas e tudo o que ele lembra.",
+    "recent": "Continue de onde parou",
+    "untitled": "Nova conversa",
+    "gotIt": "Entendi",
+    "open": "Abrir o Chat"
   }
 }

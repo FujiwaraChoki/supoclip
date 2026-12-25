@@ -6,7 +6,6 @@
     "evening": "Evening, {name}."
   },
   "subtitle": "Drop a video or tell me what you need. I'll clip it, polish it and get it posted.",
-  "manualLink": "Prefer to fill in the details yourself? Clip manually",
   "thinking": "Thinking",
   "composer": {
     "label": "Message the agent",
@@ -36,7 +35,7 @@
       "pdf": "PDF",
       "text": "Text"
     },
-    "placeholderLocked": "Agent is part of Creator"
+    "placeholderLocked": "Chat is part of Creator"
   },
   "home": {
     "recentChats": "Recent chats",
@@ -55,7 +54,7 @@
     "delete": "Couldn't delete the chat."
   },
   "chat": {
-    "back": "Back to home",
+    "back": "Back to all chats",
     "newChat": "New chat",
     "more": "More",
     "rename": "Rename",
@@ -229,57 +228,12 @@
       "done": "Here are some choices"
     }
   },
-  "choice": {
-    "title": "How do you want to work?",
-    "subtitle": "Let Agent do the clipping, editing and posting for you, or keep every control in your hands. You can switch any time.",
-    "recommended": "Recommended",
-    "changeLater": "You can switch any time in Settings, or just once from the home screen.",
-    "saveFailed": "Couldn't save that. Try again.",
-    "agent": {
-      "title": "Work with the agent",
-      "body": "Tell it what you want in your own words. It handles the rest.",
-      "perks": {
-        "0": "Paste a link and say what to make",
-        "1": "It edits, writes captions and schedules posts",
-        "2": "Remembers your style and best posting times"
-      },
-      "cta": "Start with the agent"
-    },
-    "manual": {
-      "title": "Fill in the details",
-      "body": "Pick the workflow, captions and length yourself, every time.",
-      "perks": {
-        "0": "Every setting in front of you",
-        "1": "Same results, more control",
-        "2": "The agent is one click away when you want it"
-      },
-      "cta": "Use the create form"
-    },
-    "creatorTag": "Creator",
-    "trial": {
-      "cta": "{count, plural, one {Try # free message} other {Try # free messages}}"
-    },
-    "locked": {
-      "cta": "See Creator"
-    },
-    "subtitleGated": "Both make the same clips. Fill in the details yourself, or let Agent do it all with Creator.",
-    "includedInPro": "Included in Pro",
-    "proTag": "Pro"
-  },
   "settings": {
-    "title": "Home screen",
-    "description": "What you see when you open SupoClip.",
-    "creatorOnly": "Your own producer: tell it what you want and it clips, edits, schedules and posts. Part of the Creator plan.",
-    "agentHint": "Chat with your agent to make, edit and post clips",
-    "manualHint": "The create form with every setting",
-    "oneTime": "Either way, a link under the composer opens the other one just once.",
-    "memoryTitle": "What the agent remembers",
-    "memoryHint": "Notes it keeps about you between chats. Ask it to remember or forget something, or remove a note here.",
+    "title": "Chat",
+    "description": "What your agent remembers between chats. Ask it to remember or forget something, or remove a note here.",
     "memoryEmpty": "Nothing yet.",
     "forget": "Forget",
-    "forgetFailed": "Couldn't remove that note.",
-    "saved": "Home screen updated",
-    "trialUsed": "You've used your free messages. Agent is part of Creator, and your chats are kept."
+    "forgetFailed": "Couldn't remove that note."
   },
   "onboarding": {
     "film": {
@@ -306,28 +260,7 @@
         "0": "Tighten clip 2",
         "1": "Plan next week"
       },
-      "manualTitle": "What are we making?",
-      "manualPlaceholder": "Paste a YouTube, Twitch or Kick link",
-      "manualSource": "How I Make $1.2 Million A Year From This Podcast",
-      "whatToMake": "What to make",
-      "captionStyle": "Caption style",
-      "captionSample": "MOST",
-      "captionAccent": "PEOPLE",
-      "length": "Length",
-      "lengths": {
-        "0": "Auto",
-        "1": "15–30s",
-        "2": "30–60s",
-        "3": "60–90s"
-      },
-      "generate": "Generate",
-      "processing": {
-        "0": "Downloading the video",
-        "1": "Finding the best moments",
-        "2": "Framing, captions and cuts"
-      },
       "ready": "3 clips ready",
-      "part": "Part {n}",
       "working": "Working on it",
       "done": "All done",
       "thisWeek": "This week",
@@ -341,64 +274,7 @@
         "0": "Clip a video",
         "1": "Plan my week",
         "2": "How are my clips doing?"
-      },
-      "sourcesHint": "YouTube, Twitch and Kick links, or upload a file"
-    },
-    "welcome": {
-      "skip": "Skip for now",
-      "hello": "Hey {name}! I'm SupoClip's Agent!",
-      "helloNoName": "Hey! I'm SupoClip's Agent!",
-      "intro": "Send me a long video and tell me what you want. I'll find the best moments, edit them, write the captions and post them when your audience is around. What do you want to do first?",
-      "choices": {
-        "examples": "Show me examples",
-        "abilities": "What can you do?",
-        "start": "Let's start"
-      },
-      "examplesIntro": "Here are a few clips SupoClip made from long videos. Each one started as a single link.",
-      "examplesOutro": "Every one of these found its moment, got framed and captioned without anyone touching an editor. Yours are next.",
-      "abilitiesIntro": "Just tell me in your own words. A few things people ask me:",
-      "abilitiesOutro": "Tap one to try it, or write your own below.",
-      "abilities": {
-        "series": {
-          "title": "Turn a video into a series",
-          "prompt": "Make a 5-part series from my latest podcast"
-        },
-        "schedule": {
-          "title": "Plan your posting",
-          "prompt": "Post my 3 best clips this week at 7pm"
-        },
-        "edit": {
-          "title": "Polish a clip",
-          "prompt": "Cut the ums and pauses from clip 2"
-        },
-        "stats": {
-          "title": "See what's working",
-          "prompt": "How are my clips doing this month?"
-        }
-      },
-      "startLine": "Paste a link or drop a video below and tell me what you want. I'll take it from there.",
-      "composerPlaceholder": "Paste a video link and tell me what you want…",
-      "sendFailed": "That didn't go through. Try again."
-    },
-    "manual": {
-      "title": "You're in control.",
-      "subtitle": "Three steps from a long video to clips that are ready to post.",
-      "steps": {
-        "paste": {
-          "title": "Paste a link",
-          "body": "A YouTube, Twitch or Kick link, or upload a file."
-        },
-        "pick": {
-          "title": "Pick what to make",
-          "body": "Highlights, a series, every moment on a topic, a recap or a trailer. Then captions and length."
-        },
-        "clips": {
-          "title": "Get your clips",
-          "body": "Framed, captioned and scored. Edit any of them in the studio, then post or schedule."
-        }
-      },
-      "cta": "Start clipping",
-      "agentNearby": "Agent is one click away under the composer whenever you want it."
+      }
     }
   },
   "suggest": {
@@ -448,7 +324,7 @@
   "trial": {
     "left": "{count, plural, one {# free message left} other {# free messages left}}",
     "unlimited": "Unlimited with Creator",
-    "locked": "Agent is part of Creator.",
+    "locked": "Chat is part of Creator.",
     "used": "You've used your free messages.",
     "cta": "Get Creator"
   }

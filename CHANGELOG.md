@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-26
 
+- **Improved:** Home is now just for making clips, and your agent has its own **Chat** tab in the sidebar (on phones, the icon at the top). All your chats and everything it remembers came along. If you used the agent before, SupoClip shows you once where it went. ([#761](https://github.com/FujiwaraChoki/supoclip/pull/761))
 - **New:** Admins can suspend an account that abuses SupoClip and lift the suspension later. Suspended people are signed out, told by email and pointed to support; nothing they made is deleted. ([#758](https://github.com/FujiwaraChoki/supoclip/pull/758))
 
 ## 2026-12-25

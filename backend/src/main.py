@@ -100,7 +100,7 @@ def create_app(
             except Exception:
                 logger.warning("Could not publish the API media volume id", exc_info=True)
 
-            # The agent home screen: turns and background jobs run in this process.
+            # The agent (Chat tab): turns and background jobs run in this process.
             from .agent import runtime as agent_runtime
 
             agent_runtime.start(app)
