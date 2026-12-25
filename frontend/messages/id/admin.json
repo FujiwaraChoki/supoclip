@@ -411,5 +411,17 @@
     "unavailable": "Hanya untuk ruang kerja gratis tanpa pembayaran tertunda.",
     "error": "Periksa waktu mulai, durasi, dan paket saat ini, lalu coba lagi.",
     "confirm": "Cabut akses sementara untuk {name}?"
+  },
+  "suspend": {
+    "action": "Tangguhkan",
+    "lift": "Cabut penangguhan",
+    "badge": "Ditangguhkan",
+    "title": "Tangguhkan {email}?",
+    "body": "Pengguna dikeluarkan dari semua perangkat dan tidak bisa masuk atau memakai kunci API. Postingan terjadwal dibatalkan. Tidak ada yang dihapus, dan penangguhan bisa dicabut nanti.",
+    "reason": "Catatan internal (opsional, tidak dikirim)",
+    "notify": "Beri tahu lewat email bahwa akun ditangguhkan",
+    "confirm": "Tangguhkan akun",
+    "failed": "Penangguhan tidak dapat diubah",
+    "emailFailed": "Akun ditangguhkan, tetapi email tidak dapat dikirim."
   }
 }

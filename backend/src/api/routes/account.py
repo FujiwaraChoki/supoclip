@@ -14,6 +14,7 @@ from ...models import User
 from ...services.affiliate_email_service import AffiliateEmailService
 from ...services.email_change_email_service import EmailChangeEmailService
 from ...services.password_reset_email_service import PasswordResetEmailService
+from ...services.suspension_email_service import SuspensionEmailService
 from ...services.verification_email_service import VerificationEmailService
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,35 @@ async def send_verification_email(
     except Exception as exc:
         logger.exception("Failed to send verification email for user %s", user_id)
         raise HTTPException(status_code=502, detail="Failed to send verification email") from exc
+    return {"status": "ok"}
+
+
+@router.post("/suspension-email")
+async def send_suspension_email(request: Request, db: AsyncSession = Depends(get_db)):
+    """Tell a suspended person about it, once per suspension. The admin route signs as that person."""
+    config = get_config()
+    user_id = get_authenticated_user_id(request, config)
+    # Claimed first, so two requests at once can't both send.
+    claimed = await db.execute(
+        text(
+            "UPDATE users SET suspension_notified_at = NOW() "
+            "WHERE id = :id AND suspended_at IS NOT NULL AND suspension_notified_at IS NULL RETURNING id"
+        ),
+        {"id": user_id},
+    )
+    if claimed.first() is None:
+        raise HTTPException(status_code=409, detail="Not suspended, or already notified")
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one()
+    await db.commit()
+    try:
+        await SuspensionEmailService(config).send_suspended_email(user)
+    except Exception as exc:
+        await db.execute(text("UPDATE users SET suspension_notified_at = NULL WHERE id = :id"), {"id": user_id})
+        await db.commit()
+        if isinstance(exc, RuntimeError):
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.exception("Failed to send suspension email for user %s", user_id)
+        raise HTTPException(status_code=502, detail="Failed to send suspension email") from exc
     return {"status": "ok"}
 
 
