@@ -1114,7 +1114,11 @@ export default function TeamSettingsPage() {
           </div>
         </section>
 
-        {/* Team Plan & Manage Seats */}
+        {detail.team.subscriptionProvider === "grant" && detail.team.billingPeriodEnd ? (
+          <p className="rounded-xl border p-4 text-sm" id="seats">
+            {common("grantExpiry", { date: new Date(detail.team.billingPeriodEnd).toLocaleString() })}
+          </p>
+        ) : (
         <section id="seats" className="scroll-mt-6 rounded-2xl border bg-background">
           <div className="flex items-start gap-3 border-b px-5 py-4">
             <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
@@ -1293,6 +1297,8 @@ export default function TeamSettingsPage() {
             )}
           </div>
         </section>
+
+        )}
 
         {/* Members & Pending Invitations */}
         <section className="rounded-2xl border bg-background">

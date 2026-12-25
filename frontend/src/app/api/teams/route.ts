@@ -1,3 +1,4 @@
+import { teamAccess } from "@/server/plan-grants";
 import { NextResponse } from "next/server";
 import { teamErrorResponse } from "@/app/api/teams/responses";
 import { monetizationEnabled } from "@/lib/monetization";
@@ -42,20 +43,23 @@ export async function GET() {
     getVerifiedActiveTeamId(session.user.id),
   ]);
 
-  const teams = memberships.map((membership) => ({
-    id: membership.team.id,
-    name: membership.team.name,
-    slug: membership.team.slug,
-    ownerId: membership.team.owner_id,
-    role: membership.role,
-    plan: membership.team.plan,
-    subscriptionStatus: membership.team.subscription_status,
-    seatLimit: membership.team.seat_limit,
-    memberCount: membership.team._count.members,
-    pendingInviteCount: membership.team.invitations.length,
-    occupiedSeats:
-      membership.team._count.members + membership.team.invitations.length,
-  }));
+  const teams = memberships.map((membership) => {
+    const team = teamAccess(membership.team, now);
+    return {
+      id: team.id,
+      name: team.name,
+      slug: team.slug,
+      ownerId: team.owner_id,
+      role: membership.role,
+      plan: team.plan,
+      subscriptionStatus: team.subscription_status,
+      seatLimit: team.seat_limit,
+      memberCount: team._count.members,
+      pendingInviteCount: team.invitations.length,
+      occupiedSeats:
+        team._count.members + team.invitations.length,
+    };
+  });
 
   const response = NextResponse.json(
     { activeTeamId, teams, available: teamPlanAvailable(monetizationEnabled) },

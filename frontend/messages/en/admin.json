@@ -391,5 +391,23 @@
     "delete": "Delete",
     "confirmDelete": "Delete permanently",
     "zurich": "(Zurich)"
+  },
+  "grant": {
+    "title": "Temporary access",
+    "workspace": "Workspace",
+    "personal": "Personal",
+    "scheduled": "Scheduled",
+    "active": "Active",
+    "suspended": "Suspended",
+    "plan": "Plan",
+    "start": "Start (local time)",
+    "days": "Days",
+    "hint": "Leave the start empty to begin now. No card, charge or renewal. Team requires an existing workspace.",
+    "revoke": "Revoke access",
+    "schedule": "Schedule access",
+    "now": "Grant access now",
+    "unavailable": "Only free workspaces without pending payments are eligible.",
+    "error": "Check the start time, duration and current plan, then try again.",
+    "confirm": "Revoke temporary access for {name}?"
   }
 }

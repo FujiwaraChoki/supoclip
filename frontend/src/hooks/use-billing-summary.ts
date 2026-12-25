@@ -13,6 +13,7 @@ export interface BillingSummary {
   subscription_provider?: string | null;
   cancel_at?: string | null;
   period_end?: string | null;
+  trial_ends_at?: string | null;
   usage_count: number;
   /** Legacy per-task cap; plans are metered in minutes, so this is null for them. */
   usage_limit: number | null;

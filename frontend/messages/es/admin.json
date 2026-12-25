@@ -391,5 +391,23 @@
     "delete": "Eliminar",
     "confirmDelete": "Eliminar definitivamente",
     "zurich": "(Zúrich)"
+  },
+  "grant": {
+    "title": "Acceso temporal",
+    "workspace": "Espacio de trabajo",
+    "personal": "Personal",
+    "scheduled": "Programado",
+    "active": "Activo",
+    "suspended": "Suspendido",
+    "plan": "Plan",
+    "start": "Inicio (hora local)",
+    "days": "Días",
+    "hint": "Deja el inicio vacío para empezar ahora. Sin tarjeta, cobros ni renovación. Team requiere un espacio existente.",
+    "revoke": "Revocar acceso",
+    "schedule": "Programar acceso",
+    "now": "Dar acceso ahora",
+    "unavailable": "Solo para espacios gratuitos sin pagos pendientes.",
+    "error": "Revisa la hora de inicio, la duración y el plan actual e inténtalo de nuevo.",
+    "confirm": "¿Revocar el acceso temporal de {name}?"
   }
 }

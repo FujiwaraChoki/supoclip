@@ -7,6 +7,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-25
 
 - **New:** Creators can apply through a registered company and use its registration country for Stripe payout eligibility while keeping their own residence separate. ([#756](https://github.com/FujiwaraChoki/supoclip/pull/756))
+- **New:** Admins can give a person temporary Pro or Creator access or schedule Team access for an existing workspace. Access ends automatically without a charge. ([#757](https://github.com/FujiwaraChoki/supoclip/pull/757))
 
 ## 2026-12-24
 

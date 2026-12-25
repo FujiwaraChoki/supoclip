@@ -391,5 +391,23 @@
     "delete": "Löschen",
     "confirmDelete": "Endgültig löschen",
     "zurich": "(Zürich)"
+  },
+  "grant": {
+    "title": "Temporärer Zugriff",
+    "workspace": "Arbeitsbereich",
+    "personal": "Persönlich",
+    "scheduled": "Geplant",
+    "active": "Aktiv",
+    "suspended": "Pausiert",
+    "plan": "Tarif",
+    "start": "Start (Ortszeit)",
+    "days": "Tage",
+    "hint": "Start für sofortigen Zugriff leer lassen. Keine Karte, Zahlung oder Verlängerung. Team erfordert einen bestehenden Arbeitsbereich.",
+    "revoke": "Zugriff entziehen",
+    "schedule": "Zugriff planen",
+    "now": "Jetzt Zugriff gewähren",
+    "unavailable": "Nur kostenlose Arbeitsbereiche ohne offene Zahlungen sind berechtigt.",
+    "error": "Prüfe Startzeit, Dauer und aktuellen Tarif und versuche es erneut.",
+    "confirm": "Temporären Zugriff für {name} entziehen?"
   }
 }

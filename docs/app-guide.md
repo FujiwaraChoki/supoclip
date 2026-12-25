@@ -160,6 +160,11 @@ It includes:
 - Per-user generation stats
 - Admin status toggles for users
 - YouTube auth management tools
+- Temporary access for hosted workspaces
+
+In **Users**, choose **Temporary access** for the person or team owner. Select Pro or Creator for a personal workspace, or select an existing team for Team access with the included seats. Enter 1–365 days and optionally a start time in your local time zone. Leave the start blank to begin immediately.
+
+Only free workspaces without pending payments qualify. A workspace can have one active or scheduled grant. You can revoke it early from the same screen. A subscription takes precedence. Grants require no card, never renew and leave checkout prices unchanged. Short evaluations use a single allowance even across a calendar month boundary. Longer grants use the plan’s monthly usage windows.
 
 ### Feedback
 

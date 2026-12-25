@@ -1,3 +1,4 @@
+import { teamAccess } from "@/server/plan-grants";
 import { NextResponse } from "next/server";
 import { teamErrorResponse } from "@/app/api/teams/responses";
 import { monetizationEnabled } from "@/lib/monetization";
@@ -37,7 +38,7 @@ export async function GET(
   }
 
   const now = new Date();
-  const team = await prisma.team.findUnique({
+  const storedTeam = await prisma.team.findUnique({
     where: { id: teamId },
     include: {
       members: {
@@ -60,10 +61,11 @@ export async function GET(
     },
   });
 
-  if (!team) {
+  if (!storedTeam) {
     return NextResponse.json({ error: "Team not found" }, { status: 404 });
   }
 
+  const team = teamAccess(storedTeam, now);
   // Pull pooled video-minute, AI-edit, and per-member usage from the backend (best effort).
   let usage: {
     billing: unknown;

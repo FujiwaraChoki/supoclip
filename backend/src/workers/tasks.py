@@ -3,6 +3,7 @@ Worker tasks - background jobs processed by arq workers.
 """
 
 import logging
+from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 import json
 from arq import Retry
@@ -288,14 +289,16 @@ async def unlock_paid_previews(ctx: Dict[str, Any]) -> Dict[str, Any]:
 
     from ..api.routes.tasks import unlock_requested_preview
     from ..database import AsyncSessionLocal
-    from ..services.billing_service import grants_paid_access
+    from ..services.billing_service import active_grant, grants_paid_access
 
     async with AsyncSessionLocal() as db:
         pending = (
             await db.execute(
                 text(
                     """
-                    SELECT t.id, u.plan, u.subscription_status, u.subscription_provider
+                    SELECT t.id, u.plan, u.subscription_status, u.subscription_provider,
+                           u.pending_plan, u.pending_plan_invoice_id,
+                           u.grant_plan, u.grant_start, u.grant_end
                     FROM tasks t JOIN users u ON u.id = t.user_id
                     WHERE t.preview IS NOT NULL
                       AND t.preview ? 'unlock_requested_at'
@@ -313,6 +316,7 @@ async def unlock_paid_previews(ctx: Dict[str, Any]) -> Dict[str, Any]:
     rows = [
         row for row in pending
         if grants_paid_access(row.plan, row.subscription_status, row.subscription_provider)
+        or active_grant(row, datetime.now(timezone.utc))
     ][:UNLOCKS_PER_RUN]
     unlocked = 0
     for row in rows:

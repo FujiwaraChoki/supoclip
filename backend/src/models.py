@@ -75,6 +75,10 @@ class User(Base):
     plan: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=sql_text("'free'")
     )
+    grant_plan: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    grant_start: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    grant_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    grant_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     subscription_status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=sql_text("'inactive'")
     )
@@ -176,6 +180,10 @@ class Team(Base):
     plan: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=sql_text("'free'")
     )
+    grant_plan: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    grant_start: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    grant_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    grant_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     subscription_status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=sql_text("'inactive'")
     )

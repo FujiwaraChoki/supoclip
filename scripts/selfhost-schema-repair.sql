@@ -357,3 +357,13 @@ CREATE TABLE IF NOT EXISTS maintenance_windows (
     CONSTRAINT maintenance_windows_ends_after_start CHECK (ends_at > starts_at)
 );
 CREATE INDEX IF NOT EXISTS maintenance_windows_is_published_ends_at_idx ON maintenance_windows (is_published, ends_at);
+
+-- Temporary plan access is independent of subscriptions.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS grant_plan VARCHAR(20);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS grant_start TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS grant_end TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS grant_by VARCHAR(36);
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS grant_plan VARCHAR(20);
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS grant_start TIMESTAMPTZ;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS grant_end TIMESTAMPTZ;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS grant_by VARCHAR(36);

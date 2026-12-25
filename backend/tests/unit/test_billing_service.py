@@ -289,3 +289,59 @@ def test_reduced_quality_youtube_sources_get_their_own_cache_entry():
     assert TaskService._build_cache_key("upload://a.mp4", "video_url", "fast", "720") == (
         TaskService._build_cache_key("upload://a.mp4", "video_url", "fast")
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("plan", ["pro", "scale", "team"])
+async def test_grant_uses_one_allowance_across_month_boundary(plan, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2030, 1, 1, tzinfo=tz)
+
+    monkeypatch.setattr("src.services.billing_service.datetime", Clock)
+    row = _billing_row("free", "inactive")
+    row.grant_plan = plan
+    row.grant_start = datetime(2029, 12, 28, tzinfo=timezone.utc)
+    row.grant_end = datetime(2030, 1, 11, tzinfo=timezone.utc)
+    row.name = "Studio"
+    row.seat_limit = 99
+    service = BillingService(_FakeSession([row, _usage_row(1, 599)]))
+    monkeypatch.setattr(service.config, "self_host", False)
+    monkeypatch.setattr(service.config, "monetization_enabled", True)
+    monkeypatch.setattr(service.config, "pro_plan_minute_limit", 600)
+    monkeypatch.setattr(service, "_load_member_limits", AsyncMock(return_value=(None, None)))
+    summary = await service.get_usage_summary("user-1", team_id="team-1" if plan == "team" else None)
+    assert summary["plan"] == plan
+    assert summary["subscription_provider"] == "grant"
+    assert summary["period_start"] == row.grant_start
+    assert summary["period_end"] == summary["trial_ends_at"] == row.grant_end
+    assert summary["can_create_task"]
+    if plan == "pro":
+        assert summary["remaining_minutes"] == 1
+    if plan == "team":
+        assert summary["seat_limit"] == service.config.team_included_seats
+    assert row.plan == "free"
+
+
+def test_grant_boundaries_and_paid_priority():
+    from datetime import timedelta
+    from src.services.billing_service import active_grant
+
+    row = _billing_row("free", "inactive")
+    row.grant_plan = "pro"
+    row.grant_start = datetime.now(timezone.utc)
+    row.grant_end = row.grant_start + timedelta(days=14)
+    assert not active_grant(row, row.grant_start - timedelta(seconds=1))
+    assert active_grant(row, row.grant_start)
+    assert not active_grant(row, row.grant_end)
+    assert not active_grant(row, row.grant_start, team=True)
+    row.pending_plan = "scale"
+    assert not active_grant(row, row.grant_start)
+    row.pending_plan = None
+    row.subscription_status = "past_due"
+    assert not active_grant(row, row.grant_start)
+    row.plan, row.subscription_status = "scale", "active"
+    assert not active_grant(row, row.grant_start)

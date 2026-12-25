@@ -20,5 +20,6 @@
   "duration": {
     "hours": "{count} 小时",
     "minutes": "{count} 分钟"
-  }
+  },
+  "grantExpiry": "临时访问权限于 {date} 到期，不会自动续订。"
 }

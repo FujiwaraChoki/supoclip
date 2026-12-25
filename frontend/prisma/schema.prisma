@@ -107,6 +107,10 @@ model User {
   // Monetization and billing
   plan                 String    @default("free") @db.VarChar(20)
   subscription_status  String    @default("inactive") @db.VarChar(20)
+  grant_plan           String?   @db.VarChar(20)
+  grant_start          DateTime? @db.Timestamptz
+  grant_end            DateTime? @db.Timestamptz
+  grant_by             String?   @db.VarChar(36)
   subscription_provider String?   @db.VarChar(20)
   is_admin             Boolean   @default(false)
   stripe_customer_id   String?   @unique @db.VarChar(255)
@@ -159,6 +163,10 @@ model Team {
   owner_id                String    @db.VarChar(36)
   plan                    String    @default("free") @db.VarChar(20)
   subscription_status     String    @default("inactive") @db.VarChar(20)
+  grant_plan              String?   @db.VarChar(20)
+  grant_start             DateTime? @db.Timestamptz
+  grant_end               DateTime? @db.Timestamptz
+  grant_by                String?   @db.VarChar(36)
   subscription_provider   String?   @db.VarChar(20)
   stripe_customer_id      String?   @unique @db.VarChar(255)
   stripe_account_id       String?   @db.VarChar(255)
