@@ -32,7 +32,7 @@ async def agent_app(app, db_session, feature_flag, monkeypatch):
 @pytest.mark.asyncio
 async def test_status_follows_the_feature_flag(client, auth_headers, agent_app, feature_flag):
     status = (await client.get("/agent/status", headers=auth_headers)).json()
-    assert status["available"] is True and status["home_mode"] is None
+    assert status["available"] is True and status["has_chats"] is False and status["chat_move"] is None
     await feature_flag("creator_agent", web_enabled=False, admins_bypass=False)
     status = (await client.get("/agent/status", headers=auth_headers)).json()
     assert status == {**status, "available": False, "reason": "disabled"}
@@ -129,8 +129,6 @@ async def test_pro_gets_a_few_free_messages_then_creator(app, client, auth_heade
         await _set_account(db_session, plan="pro")
         status = (await client.get("/agent/status", headers=auth_headers)).json()
         assert status["access"] == "trial" and status["trial"] == {"limit": 2, "used": 0}
-        # An existing Pro account isn't interrupted by the choice screen.
-        assert status["offer_choice"] is False
 
         first = await client.post("/agent/conversations", headers=auth_headers, json={"message": "hi"})
         assert first.status_code == 201
@@ -143,6 +141,7 @@ async def test_pro_gets_a_few_free_messages_then_creator(app, client, auth_heade
         status = (await client.get("/agent/status", headers=auth_headers)).json()
         assert status["available"] is False and status["reason"] == "trial_used"
         assert status["trial"] == {"limit": 2, "used": 2}
+        assert status["has_chats"] is True
         await db_session.execute(text("UPDATE agent_runs SET status = 'done' WHERE conversation_id = :id"), {"id": conversation_id})
         await db_session.commit()
         refused = await client.post(f"/agent/conversations/{conversation_id}/messages", headers=auth_headers, json={"message": "one more"})
@@ -159,28 +158,36 @@ async def test_pro_gets_a_few_free_messages_then_creator(app, client, auth_heade
 
 
 @pytest.mark.asyncio
-async def test_the_choice_screen_goes_to_new_accounts_and_creators(app, client, auth_headers, agent_app, db_session, monkeypatch):
-    monkeypatch.setenv("AGENT_ONBOARDING_SINCE", "2026-06-01T00:00:00Z")
-    app.state.config.monetization_enabled = True
-    app.state.config.self_host = False
-    try:
-        await _set_account(db_session, plan="free", status="inactive")
+async def test_people_who_knew_the_agent_are_told_it_moved_until_they_open_chat(client, auth_headers, agent_app, db_session):
+    async def state():
         status = (await client.get("/agent/status", headers=auth_headers)).json()
-        assert status["reason"] == "plan" and status["offer_choice"] is False
+        return status["chat_move"], status["chat_opened"], status["has_chats"]
 
-        await _set_account(db_session, plan="free", status="inactive", created_at="2026-07-01T00:00:00+00:00")
-        status = (await client.get("/agent/status", headers=auth_headers)).json()
-        assert status["reason"] == "plan" and status["offer_choice"] is True
-
-        await _set_account(db_session, plan="scale")
-        assert (await client.get("/agent/status", headers=auth_headers)).json()["offer_choice"] is True
-
-        await db_session.execute(text("UPDATE users SET home_mode = 'manual' WHERE id = 'user-1'"))
+    async def run(sql):
+        await db_session.execute(text(sql))
         await db_session.commit()
-        assert (await client.get("/agent/status", headers=auth_headers)).json()["offer_choice"] is False
+
+    async def record(tour_id):
+        await run(f"INSERT INTO user_feature_tours (user_id, tour_id) VALUES ('user-1', '{tour_id}')")
+
+    try:
+        # Someone who never used it has nothing to be told.
+        assert await state() == (None, False, False)
+        # It was their home screen, or they chatted with it.
+        await run("UPDATE users SET home_mode = 'agent' WHERE id = 'user-1'")
+        assert await state() == ("new", False, False)
+        await run("UPDATE users SET home_mode = 'manual' WHERE id = 'user-1'")
+        assert await state() == (None, False, False)
+        assert (await client.post("/agent/conversations", headers=auth_headers, json={"message": "hi"})).status_code == 201
+        assert await state() == ("new", False, True)
+        # Shown once, then a quiet pointer until they open Chat.
+        await record("chat-moved")
+        assert await state() == ("seen", False, True)
+        await record("chat-opened")
+        assert await state() == (None, True, True)
     finally:
-        app.state.config.monetization_enabled = False
-        app.state.config.self_host = True
+        await run("DELETE FROM user_feature_tours WHERE user_id = 'user-1'")
+        await run("UPDATE users SET home_mode = NULL WHERE id = 'user-1'")
 
 
 @pytest.mark.asyncio

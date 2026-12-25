@@ -97,19 +97,10 @@
       "thanks": "Du bist dabei! Ich mache jetzt den Rest deiner Clips, direkt hier."
     },
     "choose": {
-      "ask": "Eine letzte Sache: Womit soll deine Startseite öffnen?",
       "allSet": "Alles bereit. Füg jederzeit einen neuen Link ein, den Rest mache ich.",
       "tryAgent": "{count, plural, one {Agent testen (eine Gratis-Nachricht)} other {Agent testen (# Gratis-Nachrichten)}}",
-      "finish": "Fertig",
-      "saveFailed": "Konnte das nicht speichern. Du kannst es in den Einstellungen ändern.",
-      "agent": {
-        "title": "Agent fragen",
-        "body": "Sag einfach, was du willst"
-      },
-      "manual": {
-        "title": "Details ausfüllen",
-        "body": "Jede Einstellung selbst"
-      }
+      "openChat": "Chat öffnen",
+      "finish": "Fertig"
     },
     "done": {
       "bye": "Das war die Tour! Ich melde mich, wenn du etwas Neues öffnest."

@@ -1,6 +1,6 @@
 # Creator agent and posting calendar
 
-The agent home screen lets a Creator-plan user (Pro accounts get a few free messages) say what they want ("clip this and post the best three this
+The agent, in the **Chat** tab (`/agent`), lets a Creator-plan user (Pro accounts get a few free messages) say what they want ("clip this and post the best three this
 week", "tighten clip 2", "how are my clips doing?") and have it done. The posting calendar shows every
 scheduled, publishing, published and failed post on one month or week grid.
 
@@ -12,30 +12,38 @@ scheduled, publishing, published and failed post on one month or week grid.
   account's lifetime (`agent_runs` with `trigger = 'user'`). Follow-ups never count, and approving an action on
   the last free turn still works. After that, `reason` is `trial_used` and sending answers 402
   `AGENT_TRIAL_USED`.
-- **Free, or Pro after the trial:** the agent stays visible but locked (`reason: plan`, 402 `AGENT_PLAN`). Every
-  place that would start a turn opens the upgrade dialog with the `agent` reason instead (Creator preselected,
-  the onboarding film as its picture). Old chats stay readable; the composer is disabled.
+- **Free, or Pro after the trial:** no turns (`reason: plan` or `trial_used`, 402 `AGENT_PLAN` / `AGENT_TRIAL_USED`).
+  Someone with chats from before keeps the tab: old chats stay readable, the composer is disabled and offers Creator
+  (the upgrade dialog's `agent` reason). Free accounts that never used it don't see the tab at all.
 - **Self-hosted:** everyone (monetization off).
-- **Feature flag `creator_agent`:** seeded on for web, off for iOS. Off shows everyone the create form.
+- **Feature flag `creator_agent`:** seeded on for web, off for iOS. Off hides the tab for everyone, and `/agent` goes to the create screen.
 - **Needs** `ANTHROPIC_API_KEY` (env or the admin runtime settings). `AGENT_MODEL` (default `claude-sonnet-5-5`),
   `AGENT_DAILY_TURN_LIMIT` (default 150 person-started turns per rolling 24 hours).
 
 `GET /agent/status` returns `available`, `reason`, `access` (`full` | `trial`), `trial` (`{limit, used}`),
-`plan`, `home_mode` and `offer_choice`.
+`plan`, `has_chats` (in this workspace), `chat_opened` and `chat_move`.
 
-## Home screen choice
+## The Chat tab
 
-`users.home_mode` is `agent`, `manual` or `NULL`. Settings → Home screen changes it. Under each composer a
-muted link opens the other one just once (`/?mode=manual`, `/?mode=agent`). The decision is `homeScreenFor`
-in `frontend/src/components/home-router.tsx`.
+Home is the create form for everyone. The agent has its own place: `/agent` lists chats and starts new ones,
+`/agent/{id}` is one chat. Chat is in the sidebar, the ⌘K palette, and on phones in the header (the tab bar is full).
+`chatVisible` in `frontend/src/lib/agent.ts` decides who sees it. Settings → Chat shows what the agent remembers.
 
-"How do you want to work?" is asked once (`offer_choice`) to everyone with full access and to accounts
-created since `AGENT_ONBOARDING_SINCE` (the launch). Existing Free and Pro accounts aren't interrupted: they
-keep the create form with an "Ask the agent instead" link (a Pro trial) or the same link with a Creator tag
-(opens the upgrade dialog). Without full access the choice screen reads like a plan comparison: the create
-form comes first and is the suggested one ("Included in Pro", or "Pro" for free accounts), and the agent card is
-tagged "Creator" with "Try N free messages" (Pro) or "See Creator", which opens the dialog without saving a choice. Someone whose
-home was the agent and who lost access sees the form with a note that their chats are kept.
+### Telling people where the agent went
+
+Until December 2026 the agent was a home screen people could choose (`users.home_mode`, which nothing writes anymore).
+People who had it there, or who have chats, are shown the way:
+
+1. **Once, on the create screen** (`components/agent/chat-moved.tsx`): Agent appears in the middle of the page, where it
+   used to be, travels to Chat in the navigation, and a card there says what changed and lists their latest two chats.
+   With reduced motion only the card shows. It waits while they're making a clip, closes when they start, and counts as
+   that day's feature tour.
+2. **Then a quiet line** under the composer ("Looking for your agent? It's in Chat now") until they open Chat.
+
+`chat_move` in the status says which: `new`, `seen` or `null`. It comes from two rows in `user_feature_tours`:
+`chat-moved` (the card was shown, and how it ended) and `chat-opened` (written the first time someone opens Chat, so
+people who find it themselves, and everyone who starts using the agent later, are never told). `/?mode=agent`, the old
+address, goes to Chat.
 
 ## How a turn runs
 
@@ -118,7 +126,7 @@ and looks down while you type (`listening`), and a thought bubble with three dot
 turn runs (`thinking`); then an eyebrow comes in, its mouth goes wavy, and it ponders through three poses
 (one brow up, a frown, the other brow) every 1.6 s. Every change of mood squashes and settles the body and
 squints the eyes into their new shape; mouths are all two-curve paths so they morph into each other. It hops with smiling eyes when a turn finishes (`happy`) and shows flat eyes on an error
-(`sad`). The big Agent on the home screen and the onboarding choice follows the pointer. Sizes are in `em`, so
+(`sad`). The big Agent on the Chat page follows the pointer. Sizes are in `em`, so
 one font size scales the body and its bubble; reduced motion keeps it still.
 
 ## Posting calendar

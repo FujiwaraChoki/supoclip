@@ -242,7 +242,8 @@ CREATE INDEX IF NOT EXISTS idx_social_posts_team_id ON social_posts (team_id);
 ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS team_id VARCHAR(36) REFERENCES teams(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_api_keys_team_id ON api_keys (team_id);
 
--- What the home screen opens on: 'agent', 'manual', or NULL until the person chooses.
+-- What the home screen opened on before the agent became the Chat tab ('agent', 'manual', NULL). Nothing writes it
+-- anymore; it says who to tell about the move (backend/src/agent/access.py).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS home_mode VARCHAR(10);
 
 -- Pebble onboarding (A/B group, answers, finished) and the one free preview clip (docs/onboarding.md).

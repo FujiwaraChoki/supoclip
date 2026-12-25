@@ -2,6 +2,7 @@
   "nav": {
     "create": "Create",
     "library": "Library",
+    "chat": "Chat",
     "social": "Social",
     "analytics": "Analytics",
     "agents": "Agents & API",
@@ -29,7 +30,8 @@
     "agentsHint": "API keys & MCP",
     "team": "Team & workspaces",
     "teamHint": "Manage members, seats & pooled hours",
-    "calendarHint": "Everything scheduled and posted"
+    "calendarHint": "Everything scheduled and posted",
+    "chatHint": "Ask your agent to clip, edit or post"
   },
   "usage": {
     "pickPlan": "Pick a plan to start clipping",
@@ -101,5 +103,13 @@
     "theme": "Theme",
     "themeLight": "Light",
     "themeDark": "Dark"
+  },
+  "chatMoved": {
+    "title": "Your agent moved to Chat",
+    "body": "Home is now just for making clips. Your agent is here, with all your chats and everything it remembers.",
+    "recent": "Pick up where you left off",
+    "untitled": "New chat",
+    "gotIt": "Got it",
+    "open": "Open Chat"
   }
 }

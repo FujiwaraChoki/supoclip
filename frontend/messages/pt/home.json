@@ -560,11 +560,6 @@
       "body": "A transmissão terminou, mas a gravação ainda não está pronta. Transmissões longas podem levar algumas horas. Tente de novo quando estiver pronta. Nenhum minuto foi usado."
     }
   },
-  "askAgentInstead": "Pedir ao agente",
-  "creatorTag": "Creator",
-  "agentLapsed": "Suas conversas com o Agent estão salvas.",
-  "agentTrialEnded": "Você já usou suas mensagens grátis do Agent.",
-  "agentBackWithCreator": "Continue com o Creator",
   "livePanel": {
     "title": "{channel} está ao vivo",
     "elapsed": "ao vivo há {time}",
@@ -602,5 +597,6 @@
     "pendingBody": "A Stripe ainda não confirmou. Recarregue esta página em um minuto.",
     "dismiss": "Fechar",
     "readyLive": "O link da sua transmissão voltou para a caixa. Escolha quanto cortar e toque em Gerar."
-  }
+  },
+  "agentMoved": "Procurando seu agente? Agora ele está no Chat"
 }

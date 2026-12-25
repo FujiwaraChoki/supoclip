@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { isChatMoveId } from "@/lib/chat-move";
 import { isFeatureTourId, MAX_ONBOARDING_STEPS } from "@/lib/feature-tours";
 import { getPrismaClient } from "@/server/prisma";
 import { getServerSession } from "@/server/session";
@@ -35,7 +36,7 @@ export async function POST(request: NextRequest) {
   if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const body = await request.json().catch(() => null);
   const event: TourEvent = body?.event === undefined ? "shown" : body.event;
-  if (!isFeatureTourId(body?.id) || !EVENTS.includes(event)) {
+  if (!(isFeatureTourId(body?.id) || isChatMoveId(body?.id)) || !EVENTS.includes(event)) {
     return NextResponse.json({ error: "Unknown tour or event" }, { status: 400 });
   }
   const step = Number.isInteger(body?.step) && body.step >= 0 && body.step <= MAX_ONBOARDING_STEPS ? body.step as number : undefined;

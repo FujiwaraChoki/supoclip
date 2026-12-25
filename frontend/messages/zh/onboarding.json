@@ -97,19 +97,10 @@
       "thanks": "欢迎加入！我正在这里为你做剩下的片段。"
     },
     "choose": {
-      "ask": "最后一件事：你希望首页打开什么？",
       "allSet": "一切就绪。随时粘贴新链接，剩下的交给我。",
       "tryAgent": "试用 Agent（{count} 条免费消息）",
-      "finish": "完成",
-      "saveFailed": "无法保存。你可以在设置中修改。",
-      "agent": {
-        "title": "问 Agent",
-        "body": "说出你想要的就行"
-      },
-      "manual": {
-        "title": "填写细节",
-        "body": "每项设置都由你决定"
-      }
+      "openChat": "打开聊天",
+      "finish": "完成"
     },
     "done": {
       "bye": "引导结束！当你打开新页面时我会再出现。"

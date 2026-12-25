@@ -344,11 +344,10 @@ services:
       DATABASE_POOL_SIZE: "10"
       DATABASE_MAX_OVERFLOW: "5"
       DATABASE_POOL_TIMEOUT_SECONDS: "10"
-      # The agent home screen (Creator plans) runs in the API process: docs/creator-agent.md
+      # The agent (the Chat tab, Creator plans) runs in the API process: docs/creator-agent.md
       AGENT_MODEL: "${AGENT_MODEL:-claude-sonnet-5-5}"
       AGENT_DAILY_TURN_LIMIT: "${AGENT_DAILY_TURN_LIMIT:-150}"
       AGENT_TRIAL_MESSAGES: "${AGENT_TRIAL_MESSAGES:-5}"
-      AGENT_ONBOARDING_SINCE: "${AGENT_ONBOARDING_SINCE:-}"
       PREVIEW_MAX_MINUTES: "${PREVIEW_MAX_MINUTES:-90}"
       PREVIEW_DAILY_LIMIT: "${PREVIEW_DAILY_LIMIT:-300}"
       PREVIEW_IP_DAILY_LIMIT: "${PREVIEW_IP_DAILY_LIMIT:-3}"

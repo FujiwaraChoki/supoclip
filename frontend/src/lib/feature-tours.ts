@@ -83,6 +83,7 @@ export function crossesPages(tour: FeatureTour): boolean {
 }
 /** Never two tours close together, however many features ship. */
 export const TOUR_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const TOUR_LAST_SHOWN_KEY = "supoclip.featureTour.lastShown";
 
 /** First match wins, so put what matters most first. */
 export const FEATURE_TOURS: readonly FeatureTour[] = [
@@ -127,15 +128,14 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
     ],
   },
   {
-    // The agent home for Creator plans. Its targets exist only on the agent home, so people on the
-    // create form never see it until they switch. The calendar step needs social publishing.
+    // The agent, in the Chat tab. Its targets exist only there, so it waits until someone opens Chat for the
+    // first time; people with chats already know it and skip it (app-shell). The calendar step needs social publishing.
     id: "creator-agent",
     releasedAt: "2026-11-24T00:00:00Z",
     steps: [
       { target: "agent-composer", message: "intro", side: "bottom", intro: true },
       { target: "agent-composer", message: "talk", side: "bottom" },
       { target: "agent-suggestions", message: "suggestions", side: "bottom" },
-      { target: "agent-manual-link", message: "manual", side: "bottom" },
       { target: "agent-calendar-link", message: "calendar", side: "left" },
     ],
   },

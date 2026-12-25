@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 
-const { session, home, trackEvent } = vi.hoisted(() => ({
+const { session, home, router, trackEvent } = vi.hoisted(() => ({
+  router: { replace: vi.fn() },
   session: { value: { data: null as unknown, isPending: false } },
   home: { agent: undefined as unknown, onboarding: undefined as unknown, params: "" },
   trackEvent: vi.fn(),
@@ -11,16 +12,16 @@ vi.mock("@/hooks/use-agent-status", () => ({ useAgentStatus: () => home.agent })
 vi.mock("@/hooks/use-onboarding-status", () => ({ useOnboardingStatus: () => home.onboarding }));
 vi.mock("@/components/onboarding/pebble-flow", () => ({ usePebbleFlow: () => [{}, () => {}] }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(home.params) }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(home.params), useRouter: () => router }));
 vi.mock("@/components/landing-page", () => ({ default: () => <p>control page</p> }));
 vi.mock("@/components/landing-combined/landing", () => ({ default: () => <p>combined page</p> }));
-vi.mock("@/components/home-app", () => ({ default: ({ agentLink }: { agentLink?: string }) => <p>create form, agent at {agentLink}</p> }));
-vi.mock("@/components/agent/agent-home", () => ({ AgentHome: () => <p>agent home</p> }));
+vi.mock("@/components/home-app", () => ({ default: ({ agentMoved }: { agentMoved?: boolean }) => <p>create form{agentMoved ? ", agent moved" : ""}</p> }));
 
 import { HomeRouter } from "./home-router";
 
 beforeEach(() => {
   trackEvent.mockClear();
+  router.replace.mockClear();
   session.value = { data: null, isPending: false };
   Object.assign(home, { agent: undefined, onboarding: undefined, params: "" });
   document.cookie = "supoclip_landing=; max-age=0; path=/";
@@ -60,12 +61,42 @@ it("waits for the session, and never counts someone who is signed in", async () 
   expect(trackEvent).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["", "agent home"],
-  ["resume=generation", "create form, agent at /"],
-])("opens the create form for a saved link, even where the agent is home (?%s)", async (params, expected) => {
-  session.value = { data: { user: { id: "user-1" } }, isPending: false };
-  Object.assign(home, { params, onboarding: null, agent: { available: true, reason: null, home_mode: "agent", offer_choice: false } });
-  render(<HomeRouter />);
-  expect(await screen.findByText(expected)).toBeInTheDocument();
+describe("signed in", () => {
+  const agent = { available: true, reason: null, has_chats: true, chat_move: null };
+  const show = (state: Partial<typeof home>) => {
+    session.value = { data: { user: { id: "user-1" } }, isPending: false };
+    Object.assign(home, { onboarding: null, agent, ...state });
+    render(<HomeRouter />);
+  };
+
+  it("opens the create form for everyone, without waiting for the agent", async () => {
+    show({ agent: undefined });
+    expect(await screen.findByText("create form")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["new", "create form"], // The notice is still telling them.
+    ["seen", "create form, agent moved"],
+    [null, "create form"],
+  ])("keeps pointing to Chat until it has been opened (%s)", async (chat_move, expected) => {
+    show({ agent: { ...agent, chat_move } });
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+
+  it("sends old links to the agent's home screen to Chat", async () => {
+    show({ params: "mode=agent" });
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/agent"));
+    expect(screen.queryByText(/create form/)).toBeNull();
+  });
+
+  it.each([
+    ["mode=agent", { available: false, reason: "plan", has_chats: false }],
+    ["mode=agent", null],
+    ["mode=manual", agent],
+    ["resume=generation", agent],
+  ])("stays on the form for ?%s with %j", async (params, status) => {
+    show({ params, agent: status });
+    expect(await screen.findByText("create form")).toBeInTheDocument();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
 });

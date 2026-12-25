@@ -1,10 +1,8 @@
 /**
- * The agent home screen's contract with the backend (`backend/src/api/routes/agent.py`).
+ * The agent's (the Chat tab's) contract with the backend (`backend/src/api/routes/agent.py`).
  * Card shapes mirror `backend/src/agent/tools.py`.
  */
 import type { SocialPost, SocialProviderId } from "@/lib/social";
-
-export type HomeMode = "agent" | "manual";
 
 export interface AgentStatus {
   available: boolean;
@@ -14,9 +12,12 @@ export interface AgentStatus {
   access?: "full" | "trial" | null;
   trial?: { limit: number; used: number } | null;
   plan?: string | null;
-  home_mode: HomeMode | null;
-  /** Ask "How do you want to work?" (before a choice; new accounts and Creators). */
-  offer_choice?: boolean;
+  /** They have chats in this workspace. */
+  has_chats?: boolean;
+  /** They have been to the Chat tab. */
+  chat_opened?: boolean;
+  /** They knew the agent as their home screen: `new` until shown where it went, `seen` until they open Chat. */
+  chat_move?: "new" | "seen" | null;
   model: string | null;
   daily_limit: number;
 }
@@ -24,6 +25,14 @@ export interface AgentStatus {
 /** The agent is part of the product for this account (it may still need Creator to use). */
 export function agentOffered(status: AgentStatus | null | undefined): boolean {
   return Boolean(status && status.reason !== "disabled" && status.reason !== "not_configured");
+}
+
+/**
+ * Chat is in the navigation for people who can use the agent, and for people who did: their chats stay
+ * readable after a plan ends. Everyone else gets a simpler app instead of a locked tab.
+ */
+export function chatVisible(status: AgentStatus | null | undefined): boolean {
+  return agentOffered(status) && Boolean(status!.available || status!.has_chats || status!.reason === "trial_used");
 }
 
 export function trialLeft(status: AgentStatus | null | undefined): number | null {
@@ -219,16 +228,6 @@ export async function renameConversation(conversationId: string, title: string) 
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title }),
-    }),
-  );
-}
-
-export async function saveHomeMode(homeMode: HomeMode) {
-  return json<{ homeMode: HomeMode | null }>(
-    await fetch("/api/preferences", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ homeMode }),
     }),
   );
 }

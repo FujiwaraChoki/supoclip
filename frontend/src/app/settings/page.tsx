@@ -31,7 +31,7 @@ import {
   type BillingPlanId,
 } from "@/lib/billing-plans";
 import { LanguageSwitcher } from "@/components/language-switcher";
-import { HomeScreenSettings } from "@/components/agent/home-screen-settings";
+import { ChatSettings } from "@/components/agent/chat-settings";
 import { BillingIntervalToggle, ComingSoonTag, UpgradeNudge, getUpgradeState, useBillingPlanText } from "@/components/billing/upgrade-prompt";
 import { billingSummaryKey, useBillingSummary, type BillingSummary } from "@/hooks/use-billing-summary";
 import { createOptionKeys, fetchFonts } from "@/lib/queries/create-options";
@@ -344,7 +344,7 @@ export default function SettingsPage() {
           <LanguageSwitcher />
         </Section>
 
-        <HomeScreenSettings Section={Section} />
+        <ChatSettings Section={Section} />
 
         <EmailChangeSection
           email={session.user.email}

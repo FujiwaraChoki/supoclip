@@ -97,19 +97,10 @@
       "thanks": "¡Ya estás dentro! Estoy haciendo el resto de tus clips, aquí mismo."
     },
     "choose": {
-      "ask": "Una última cosa: ¿con qué quieres que se abra tu inicio?",
       "allSet": "Todo listo. Pega otro enlace cuando quieras y yo me encargo.",
       "tryAgent": "{count, plural, one {Probar Agent (un mensaje gratis)} other {Probar Agent (# mensajes gratis)}}",
-      "finish": "Listo",
-      "saveFailed": "No se pudo guardar. Puedes cambiarlo en Ajustes.",
-      "agent": {
-        "title": "Pedírselo a Agent",
-        "body": "Di lo que quieres y ya"
-      },
-      "manual": {
-        "title": "Rellenar los detalles",
-        "body": "Cada ajuste a tu manera"
-      }
+      "openChat": "Abrir Chat",
+      "finish": "Listo"
     },
     "done": {
       "bye": "¡Eso es todo! Apareceré cuando abras algo nuevo."
