@@ -285,7 +285,7 @@
     "countryLabel": "Where you live",
     "countryPlaceholder": "Pick your country",
     "countryElsewhere": "Somewhere else",
-    "countryHint": "Stripe verifies the company before payout. Eligibility depends on where the company is registered or, for individuals, where you live.",
+    "countryHint": "For individuals, eligibility depends on where you live. For companies, Stripe verifies the country of registration. You can still join for free Pro and an audience code if payouts are unavailable.",
     "profileLabel": "Profile link",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "A video you made about SupoClip",
@@ -312,7 +312,7 @@
     },
     "noCommission": {
       "title": "Commission unavailable",
-      "body": "Stripe can only pay creators in the US, the UK, Canada, Switzerland and Europe. You still have Pro for free, and your audience gets 20% off with your code."
+      "body": "Your residence or company registration is outside the supported payout regions. You keep free Pro and your audience code."
     },
     "earnings": {
       "title": "Your earnings",
@@ -350,7 +350,9 @@
         "available": "Ready"
       },
       "loadFailed": "Couldn't load your earnings",
-      "setupFailed": "Couldn't open Stripe. Please try again."
+      "setupFailed": "Couldn't open Stripe. Please try again.",
+      "mismatchBody": "Stripe’s account type or country does not match your registered company. Restart setup with your company details. Your earnings are saved.",
+      "replace": "Restart company verification"
     },
     "business": "Apply as a registered business",
     "registration": "Country of registration"

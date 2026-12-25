@@ -35,6 +35,8 @@ class AffiliateEmailService:
         return await self.email_service.send_email(user.email, self._build_declined_email(user, reason))
 
     def _build_applied_email(self, applicant: User, application: dict[str, Any]) -> EmailContent:
+        business = application.get("business_country")
+        payee_country = business or application.get("country")
         rows = [
             ("Applicant", f"{applicant.name or ''} <{applicant.email}>".strip()),
             ("Code", str(application.get("slug") or "")),
@@ -42,7 +44,8 @@ class AffiliateEmailService:
             ("Profile", str(application.get("profile_url") or "")),
             ("Audience", str(application.get("audience_size") or "")),
             ("Lives in", "elsewhere" if application.get("country") == "ZZ" else str(application.get("country") or "—")),
-            ("Business registration", str(application.get("business_country") or "Individual")),
+            ("Business registration", "elsewhere" if business == "ZZ" else str(business or "Individual")),
+            ("Commission eligible", "No" if payee_country == "ZZ" else "Yes" if payee_country else "Unknown"),
             ("Video", str(application.get("video_url") or "—")),
             ("Plan", str(application.get("promotion_plan") or "—")),
         ]

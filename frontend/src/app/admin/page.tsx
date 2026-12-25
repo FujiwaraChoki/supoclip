@@ -382,13 +382,17 @@ export default async function AdminPage({
                       <p className="text-xs text-muted-foreground">{t("creators.followers", { count: affiliate.audience_size })}</p>
                       <p className="text-xs text-muted-foreground">
                         {affiliate.business_country
-                          ? t("creators.business", { country: affiliate.business_country, residence: affiliate.country ?? "—" })
+                          ? t("creators.business", { country: affiliate.business_country === "ZZ" ? t("creators.elsewhere") : affiliate.business_country,
+                              residence: affiliate.country === "ZZ" ? t("creators.elsewhere") : affiliate.country ?? "—" })
                           : affiliate.country === null
                           ? t("creators.countryUnknown")
                           : affiliate.country === "ZZ"
                             ? t("creators.noCommission")
                             : t("creators.livesIn", { country: affiliate.country })}
                       </p>
+                      {affiliate.business_country === "ZZ" && (
+                        <p className="text-xs font-medium">{t("creators.ineligible")}</p>
+                      )}
                       {affiliate.video_url && (
                         <a href={affiliate.video_url} target="_blank" rel="noopener noreferrer" className="text-xs underline-offset-4 hover:underline">{t("creators.video")}</a>
                       )}

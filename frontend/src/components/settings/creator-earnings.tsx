@@ -27,7 +27,7 @@ type Earnings = {
   referrals: { total: number; customers: number };
   activity: Activity[];
   payout_history: { created_at: string; amount: number; currency: string; status: string }[];
-  payouts: { status: "not_started" | "incomplete" | "enabled" | "unavailable"; country: string | null; details_submitted: boolean };
+  payouts: { status: "not_started" | "incomplete" | "mismatch" | "enabled" | "unavailable"; country: string | null; details_submitted: boolean };
 };
 
 export const creatorEarningsKey = ["creator-earnings"] as const;
@@ -48,7 +48,7 @@ export function CreatorEarnings() {
   });
 
   const openStripe = useMutation({
-    mutationFn: async (action: "onboard" | "dashboard") => {
+    mutationFn: async (action: "onboard" | "dashboard" | "replace") => {
       const response = await fetch("/api/affiliates/payouts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -130,6 +130,16 @@ export function CreatorEarnings() {
             <Button className="mt-3" onClick={() => openStripe.mutate("onboard")} disabled={busy}>
               {busy && <Loader2 className="size-4 animate-spin" />}
               {t("setup")}
+            </Button>
+          </>
+        )}
+
+        {payouts.status === "mismatch" && (
+          <>
+            <p className="mt-1 text-sm text-muted-foreground">{t("mismatchBody")}</p>
+            <Button className="mt-3" onClick={() => openStripe.mutate("replace")} disabled={busy}>
+              {busy && <Loader2 className="size-4 animate-spin" />}
+              {t("replace")}
             </Button>
           </>
         )}

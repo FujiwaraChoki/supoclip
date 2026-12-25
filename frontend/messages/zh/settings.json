@@ -285,7 +285,7 @@
     "countryLabel": "你居住的地方",
     "countryPlaceholder": "选择你的国家/地区",
     "countryElsewhere": "其他地方",
-    "countryHint": "Stripe 会在付款前验证企业。企业资格取决于注册地，个人资格取决于居住地。",
+    "countryHint": "个人资格取决于居住地。对于企业，Stripe 会核实注册地。 即使无法收款，你也可以加入并获得免费 Pro 和观众折扣码。",
     "profileLabel": "主页链接",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "你做过的一条关于 SupoClip 的视频",
@@ -312,7 +312,7 @@
     },
     "noCommission": {
       "title": "无法获得佣金",
-      "body": "Stripe 只能向美国、英国、加拿大、瑞士和欧洲的创作者付款。你仍然免费使用 Pro，你的观众用你的代码可享 8 折。"
+      "body": "你的居住地或公司注册地不在支持收款的地区内。你仍可享用免费 Pro 和观众折扣码。"
     },
     "earnings": {
       "title": "你的收入",
@@ -350,7 +350,9 @@
         "available": "可用"
       },
       "loadFailed": "无法加载你的收入",
-      "setupFailed": "无法打开 Stripe。请重试。"
+      "setupFailed": "无法打开 Stripe。请重试。",
+      "mismatchBody": "Stripe 账户类型或国家与注册企业不符。请使用公司信息重新设置。收益将保留。",
+      "replace": "重新验证公司"
     },
     "business": "以注册企业身份申请",
     "registration": "企业注册国家或地区"

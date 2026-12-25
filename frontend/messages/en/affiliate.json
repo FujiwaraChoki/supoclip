@@ -71,7 +71,7 @@
     },
     "where": {
       "question": "Can I earn commission where I live?",
-      "answer": "Stripe verifies the company before payout. Eligibility depends on where the company is registered or, for individuals, where you live. Supported regions include the US, UK, Canada, Switzerland and EEA."
+      "answer": "For individuals, eligibility depends on where you live. For companies, Stripe verifies the country of registration. Supported regions include the US, UK, Canada, Switzerland and EEA. You can still join for free Pro and an audience code if payouts are unavailable."
     },
     "iphone": {
       "question": "Do subscriptions on iPhone count?",
