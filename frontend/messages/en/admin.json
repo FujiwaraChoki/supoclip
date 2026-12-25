@@ -59,7 +59,8 @@
     "markStoreCode": "Mark App Store code added",
     "livesIn": "Lives in {country}",
     "noCommission": "Lives elsewhere: no commission",
-    "countryUnknown": "Country not given yet"
+    "countryUnknown": "Country not given yet",
+    "business": "Company {country} · Residence {residence}"
   },
   "creatorPayouts": {
     "title": "Commission payouts",

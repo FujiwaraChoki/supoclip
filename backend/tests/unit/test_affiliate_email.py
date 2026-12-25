@@ -48,7 +48,7 @@ def test_applied_email_shows_where_the_creator_lives():
 
     content = configured_service()._build_applied_email(user, {"slug": "ravi", "country": "ZZ"})
 
-    assert "Lives in: elsewhere (no commission)" in content.text
+    assert "Lives in: elsewhere" in content.text
 
 
 def test_declined_email_includes_escaped_reason_only_when_given():

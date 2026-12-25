@@ -33,26 +33,27 @@ export async function GET() {
     const store = prismaCommissionStore();
     const [affiliate] = await store.query<ConnectAffiliate & { country: string | null }>(
       `SELECT user_id, slug, status, stripe_connect_account_id, stripe_connect_platform_id, payout_country,
-              payouts_enabled, country
+              payouts_enabled, business_country, country
          FROM affiliates WHERE user_id = $1`,
       [userId],
     );
     if (affiliate?.status !== "approved") {
       return NextResponse.json({ error: "Not in the creator program" }, { status: 404 });
     }
-    if (!isPayoutCountry(affiliate.country)) {
+    const country = affiliate.business_country ?? affiliate.country;
+    if (!isPayoutCountry(country)) {
       return NextResponse.json({ error: "Commission isn't available in your country" }, { status: 404 });
     }
 
     let payouts: { status: ConnectStatus | "unavailable"; country: string | null; details_submitted: boolean } = {
       status: affiliate.stripe_connect_account_id ? (affiliate.payouts_enabled ? "enabled" : "incomplete") : "not_started",
-      country: affiliate.country,
+      country,
       details_submitted: false,
     };
     if (affiliate.stripe_connect_account_id) {
       try {
         const refreshed = await refreshConnectStatus(affiliate, { store, client: await connectPlatformClient() });
-        payouts = { status: refreshed.status, country: affiliate.country, details_submitted: refreshed.detailsSubmitted };
+        payouts = { status: refreshed.status, country, details_submitted: refreshed.detailsSubmitted };
       } catch (error) {
         console.error("Failed to refresh creator payout account:", error);
         payouts = { ...payouts, status: "unavailable" };

@@ -248,7 +248,7 @@ export async function recordInvoiceCommission(invoice: Stripe.Invoice, context: 
   // Commission only while the creator is in the program, and only in the window.
   // Cash commission only for creators Stripe can pay (they keep Pro and their code elsewhere).
   const active = await store.query<{ status: string; country: string | null }>(
-    "SELECT status, country FROM affiliates WHERE user_id = $1",
+    "SELECT status, COALESCE(business_country, country) AS country FROM affiliates WHERE user_id = $1",
     [referral.affiliate_user_id],
   );
   if (active[0]?.status !== "approved" || !isPayoutCountry(active[0].country)) return 0;

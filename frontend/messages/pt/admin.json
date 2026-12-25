@@ -59,7 +59,8 @@
     "markStoreCode": "Marcar código da App Store como adicionado",
     "livesIn": "Mora em {country}",
     "noCommission": "Mora em outro lugar: sem comissão",
-    "countryUnknown": "País ainda não informado"
+    "countryUnknown": "País ainda não informado",
+    "business": "Empresa {country} · Residência {residence}"
   },
   "creatorPayouts": {
     "title": "Pagamentos de comissão",

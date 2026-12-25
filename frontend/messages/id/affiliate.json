@@ -28,7 +28,7 @@
     "youDetail": "Pro biasanya ${price}/bulan dan mencakup {limit} jam video sebulan. Kreator yang disetujui mendapatkannya gratis selama mereka ada di program.",
     "youDetailNoLimit": "Pro biasanya ${price}/bulan. Kreator yang disetujui mendapatkannya gratis selama mereka ada di program.",
     "audienceTitle": "Audiensmu mendapat diskon 20%",
-    "audienceDetail": "Untuk 3 bulan pertama di paket apa pun. Berlaku lewat tautanmu atau dengan mengetik kodemu saat checkout."
+    "audienceDetail": "Diskon 20% untuk 3 bulan pertama Pro atau Creator di web. Di iPhone hanya Pro. Team tidak termasuk."
   },
   "how": {
     "heading": "Cara kerjanya"
@@ -71,7 +71,7 @@
     },
     "where": {
       "question": "Apakah saya bisa dapat komisi di tempat tinggal saya?",
-      "answer": "Komisi dibayar ke kreator yang tinggal di AS, Inggris, Kanada, Swiss, dan Eropa, karena hanya ke sana Stripe bisa membayarnya. Kreator di tempat lain tetap bisa ikut: kamu dapat SupoClip Pro gratis dan kode yang memberi penontonmu diskon 20%."
+      "answer": "Stripe memverifikasi perusahaan sebelum pembayaran. Kelayakan berdasarkan negara pendaftaran perusahaan atau negara tempat tinggal perorangan. Tersedia di AS, Inggris, Kanada, Swiss, dan EEA."
     },
     "iphone": {
       "question": "Apakah langganan di iPhone dihitung?",
@@ -83,7 +83,7 @@
     },
     "audience": {
       "question": "Apa yang didapat audiens saya?",
-      "answer": "Siapa pun yang mendaftar lewat tautanmu atau memasukkan kodemu saat checkout mendapat diskon 20% untuk 3 bulan pertama. Di web berlaku untuk paket apa pun. Di iPhone berlaku untuk Pro: orang mengetuk “Punya kode kreator?” di aplikasi atau membuka tautan iPhone-mu."
+      "answer": "Diskon 20% untuk 3 bulan pertama Pro atau Creator di web. Di iPhone hanya Pro. Team tidak termasuk."
     },
     "code": {
       "question": "Bolehkah saya memilih kode sendiri?",

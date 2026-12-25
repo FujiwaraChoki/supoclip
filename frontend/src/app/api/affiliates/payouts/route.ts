@@ -26,17 +26,17 @@ export async function POST(request: Request) {
   const store = prismaCommissionStore();
   const [affiliate] = await store.query<ConnectAffiliate & { profile_url: string; email: string; country: string | null }>(
     `SELECT a.user_id, a.slug, a.status, a.stripe_connect_account_id, a.stripe_connect_platform_id,
-            a.payout_country, a.payouts_enabled, a.profile_url, a.country, u.email
+            a.payout_country, a.payouts_enabled, a.profile_url, a.business_country, a.country, u.email
        FROM affiliates a JOIN users u ON u.id = a.user_id WHERE a.user_id = $1`,
     [session.user.id],
   );
   if (affiliate?.status !== "approved") {
     return NextResponse.json({ error: "Only approved creators can set up payouts." }, { status: 403 });
   }
-  if (!isPayoutCountry(affiliate.country)) {
+  const country = affiliate.business_country ?? affiliate.country;
+  if (!isPayoutCountry(country)) {
     return NextResponse.json({ error: "Payouts aren't available in your country yet." }, { status: 403 });
   }
-  const country = affiliate.country;
 
   try {
     const client = await connectPlatformClient();

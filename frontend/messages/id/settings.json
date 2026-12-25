@@ -237,7 +237,7 @@
   },
   "creator": {
     "title": "Program kreator",
-    "intro": "Bikin video tentang SupoClip? Dapatkan kodemu sendiri: penontonmu dapat <em>diskon 20% untuk 3 bulan pertama</em>, kamu dapat SupoClip Pro gratis, dan kreator di AS, Inggris, Kanada, Swiss, dan Eropa dapat <em>{percent}% dari yang dibayar penontonnya selama {months} bulan</em>.",
+    "intro": "Bikin video tentang SupoClip? Dapatkan kodemu sendiri: penontonmu dapat <em>diskon 20% untuk 3 bulan pertama</em>, kamu dapat SupoClip Pro gratis, dan kreator dan perusahaan yang memenuhi syarat dapat <em>{percent}% dari yang dibayar penontonnya selama {months} bulan</em>.",
     "howItWorks": "Cara kerjanya",
     "signIn": "Buat akun gratis atau masuk untuk mendaftar program kreator.",
     "createAccount": "Buat akun",
@@ -285,7 +285,7 @@
     "countryLabel": "Tempat tinggalmu",
     "countryPlaceholder": "Pilih negaramu",
     "countryElsewhere": "Di tempat lain",
-    "countryHint": "Komisi dibayar ke kreator di AS, Inggris, Kanada, Swiss, dan Eropa. Kreator di tempat lain dapat Pro gratis dan kode untuk penontonnya.",
+    "countryHint": "Stripe memverifikasi perusahaan sebelum pembayaran. Kelayakan berdasarkan negara pendaftaran perusahaan atau negara tempat tinggal perorangan.",
     "profileLabel": "Tautan profil",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "Video yang kamu buat tentang SupoClip",
@@ -293,7 +293,7 @@
     "videoPlaceholder": "https://",
     "planLabel": "Bagaimana kamu akan mempromosikan SupoClip?",
     "termsTitle": "Ketentuan program",
-    "termCommission": "Kreator di AS, Inggris, Kanada, Swiss, dan Eropa dapat {percent}% dari yang dibayar di web oleh pelanggan yang memakai kode mereka, di {months} bulan pertama. Komisi ditahan {days} hari dan dipotong kalau pembayaran di-refund atau di-chargeback.",
+    "termCommission": "Kreator dan perusahaan yang memenuhi syarat dapat {percent}% dari yang dibayar di web oleh pelanggan yang memakai kode mereka, di {months} bulan pertama. Komisi ditahan {days} hari dan dipotong kalau pembayaran di-refund atau di-chargeback.",
     "termSponsored": "Tandai postingan bersponsor sebagaimana mestinya (misalnya #ad).",
     "termAds": "Jangan pasang iklan atas nama SupoClip atau posting kodemu di situs kupon atau diskon.",
     "termOwn": "Jangan pakai kodemu sendiri.",
@@ -311,7 +311,7 @@
       "failed": "Gagal menyimpan negaramu"
     },
     "noCommission": {
-      "title": "Komisi belum tersedia di tempat tinggalmu",
+      "title": "Komisi tidak tersedia",
       "body": "Stripe hanya bisa membayar kreator di AS, Inggris, Kanada, Swiss, dan Eropa. Kamu tetap punya Pro gratis, dan penontonmu dapat diskon 20% dengan kodemu."
     },
     "earnings": {
@@ -351,7 +351,9 @@
       },
       "loadFailed": "Gagal memuat penghasilanmu",
       "setupFailed": "Gagal membuka Stripe. Coba lagi."
-    }
+    },
+    "business": "Daftar sebagai perusahaan terdaftar",
+    "registration": "Negara pendaftaran"
   },
   "deleteAccount": {
     "title": "Zona bahaya",

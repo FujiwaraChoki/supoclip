@@ -38,6 +38,7 @@ export type ConnectAffiliate = {
   stripe_connect_account_id: string | null;
   stripe_connect_platform_id: string | null;
   payout_country: string | null;
+  business_country?: string | null;
   payouts_enabled: boolean;
 };
 
@@ -71,6 +72,7 @@ export async function ensureConnectAccount(
     {
       type: "express",
       country: input.country,
+      ...(affiliate.business_country ? { business_type: "company" as const } : {}),
       email: input.email,
       capabilities: connectCapabilities(input.country),
       business_profile: {
@@ -112,7 +114,11 @@ export async function refreshConnectStatus(
     return { status: "not_started", detailsSubmitted: false };
   }
   const account = await client.accounts.retrieve(affiliate.stripe_connect_account_id);
-  const enabled = canReceivePayouts(account);
+  // Recheck the verified payee even if the account changed after onboarding.
+  const matchesBusiness = !affiliate.business_country || (
+    account.business_type === "company" && account.country === affiliate.business_country
+  );
+  const enabled = matchesBusiness && canReceivePayouts(account);
   if (enabled !== affiliate.payouts_enabled) {
     await store.execute("UPDATE affiliates SET payouts_enabled = $2, updated_at = now() WHERE user_id = $1", [
       affiliate.user_id,
@@ -296,7 +302,7 @@ export async function runCreatorPayouts(
     // Re-check with Stripe: an account can be restricted since it was last seen.
     if (!affiliates.has(balance.user_id)) {
       const rows = await store.query<ConnectAffiliate>(
-        `SELECT user_id, slug, status, stripe_connect_account_id, stripe_connect_platform_id, payout_country, payouts_enabled
+        `SELECT user_id, slug, status, stripe_connect_account_id, stripe_connect_platform_id, payout_country, business_country, payouts_enabled
            FROM affiliates WHERE user_id = $1`,
         [balance.user_id],
       );

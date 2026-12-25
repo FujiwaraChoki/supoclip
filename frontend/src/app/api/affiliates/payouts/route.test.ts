@@ -47,6 +47,20 @@ describe("/api/affiliates/payouts", () => {
     expect(stripe.accounts.create).not.toHaveBeenCalled();
   });
 
+  it("onboards the registered company even when its representative lives elsewhere", async () => {
+    const { stripe } = setup({ ...approved, country: "ZZ", business_country: "US" });
+    expect((await post({ action: "onboard" })).status).toBe(200);
+    expect(stripe.accounts.create).toHaveBeenCalledWith(
+      expect.objectContaining({ country: "US", business_type: "company" }), expect.anything(),
+    );
+  });
+
+  it("does not fall back to residence for an unsupported company", async () => {
+    const { stripe } = setup({ ...approved, business_country: "ZZ" });
+    expect((await post({ action: "onboard" })).status).toBe(403);
+    expect(stripe.accounts.create).not.toHaveBeenCalled();
+  });
+
   it("creates a transfers-only Express account and returns Stripe's onboarding link", async () => {
     const { stripe, execute } = setup(approved);
     const response = await post({ action: "onboard" });

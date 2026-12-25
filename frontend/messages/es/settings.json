@@ -237,7 +237,7 @@
   },
   "creator": {
     "title": "Programa de creadores",
-    "intro": "¿Haces videos sobre SupoClip? Consigue tu propio código: tu audiencia obtiene <em>un 20 % de descuento en sus primeros 3 meses</em>, tú recibes SupoClip Pro gratis, y los creadores en EE. UU., Reino Unido, Canadá, Suiza y Europa ganan <em>el {percent} % de lo que paga su audiencia durante {months} meses</em>.",
+    "intro": "¿Haces videos sobre SupoClip? Consigue tu propio código: tu audiencia obtiene <em>un 20 % de descuento en sus primeros 3 meses</em>, tú recibes SupoClip Pro gratis, y los creadores y empresas elegibles ganan <em>el {percent} % de lo que paga su audiencia durante {months} meses</em>.",
     "howItWorks": "Cómo funciona",
     "signIn": "Crea una cuenta gratis o inicia sesión para postularte al programa de creadores.",
     "createAccount": "Crear cuenta",
@@ -285,7 +285,7 @@
     "countryLabel": "Dónde vives",
     "countryPlaceholder": "Elige tu país",
     "countryElsewhere": "En otro lugar",
-    "countryHint": "La comisión se paga a creadores en EE. UU., Reino Unido, Canadá, Suiza y Europa. Los creadores de otros lugares reciben Pro gratis y un código para su audiencia.",
+    "countryHint": "Stripe verifica la empresa antes del pago. La elegibilidad depende del país de registro o, para particulares, del país de residencia.",
     "profileLabel": "Enlace del perfil",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "Un video que hiciste sobre SupoClip",
@@ -293,7 +293,7 @@
     "videoPlaceholder": "https://",
     "planLabel": "¿Cómo vas a promover SupoClip?",
     "termsTitle": "Términos del programa",
-    "termCommission": "Los creadores en EE. UU., Reino Unido, Canadá, Suiza y Europa ganan el {percent} % de lo que pagan en la web los clientes que usan su código, durante sus primeros {months} meses. La comisión se retiene {days} días y se descuenta si un pago se reembolsa o tiene contracargo.",
+    "termCommission": "Los creadores y empresas elegibles ganan el {percent} % de lo que pagan en la web los clientes que usan su código, durante sus primeros {months} meses. La comisión se retiene {days} días y se descuenta si un pago se reembolsa o tiene contracargo.",
     "termSponsored": "Marca las publicaciones patrocinadas (por ejemplo #ad).",
     "termAds": "No hagas anuncios con el nombre SupoClip ni publiques tu código en sitios de cupones u ofertas.",
     "termOwn": "No uses tu propio código.",
@@ -311,7 +311,7 @@
       "failed": "No se pudo guardar tu país"
     },
     "noCommission": {
-      "title": "La comisión no está disponible donde vives",
+      "title": "Comisión no disponible",
       "body": "Stripe solo puede pagar a creadores en EE. UU., Reino Unido, Canadá, Suiza y Europa. Sigues teniendo Pro gratis, y tu audiencia obtiene un 20 % de descuento con tu código."
     },
     "earnings": {
@@ -351,7 +351,9 @@
       },
       "loadFailed": "No se pudieron cargar tus ganancias",
       "setupFailed": "No se pudo abrir Stripe. Inténtalo de nuevo."
-    }
+    },
+    "business": "Solicitar como empresa registrada",
+    "registration": "País de registro"
   },
   "deleteAccount": {
     "title": "Zona de peligro",

@@ -28,7 +28,7 @@
     "youDetail": "Pro is normally ${price}/month and includes {limit} hours of video a month. Approved creators get it for free for as long as they're in the program.",
     "youDetailNoLimit": "Pro is normally ${price}/month. Approved creators get it for free for as long as they're in the program.",
     "audienceTitle": "Your audience gets 20% off",
-    "audienceDetail": "For their first 3 months on any plan. It works through your link or by typing your code at checkout."
+    "audienceDetail": "20% off the first 3 months of Pro or Creator on the web. On iPhone, Pro only. Team is excluded."
   },
   "how": {
     "heading": "How it works"
@@ -71,7 +71,7 @@
     },
     "where": {
       "question": "Can I earn commission where I live?",
-      "answer": "Commission is paid to creators who live in the US, the UK, Canada, Switzerland and Europe, because that's where Stripe can pay it out. Creators anywhere else can still join: you get SupoClip Pro for free and a code that gives your audience 20% off."
+      "answer": "Stripe verifies the company before payout. Eligibility depends on where the company is registered or, for individuals, where you live. Supported regions include the US, UK, Canada, Switzerland and EEA."
     },
     "iphone": {
       "question": "Do subscriptions on iPhone count?",
@@ -83,7 +83,7 @@
     },
     "audience": {
       "question": "What does my audience get?",
-      "answer": "Anyone who signs up through your link or enters your code at checkout gets 20% off their first 3 months. On the web it works on any plan. On iPhone it applies to Pro: people tap “Have a creator code?” in the app or open your iPhone link."
+      "answer": "20% off the first 3 months of Pro or Creator on the web. On iPhone, Pro only. Team is excluded."
     },
     "code": {
       "question": "Can I pick my own code?",

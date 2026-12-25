@@ -248,6 +248,7 @@ export default async function AdminPage({
         video_url: true,
         promotion_plan: true,
         country: true,
+        business_country: true,
         app_store_code_added_at: true,
         created_at: true,
         user: { select: { email: true, name: true } },
@@ -363,7 +364,9 @@ export default async function AdminPage({
                       <a href={affiliate.profile_url} target="_blank" rel="noopener noreferrer" className="font-medium capitalize underline-offset-4 hover:underline">{affiliate.platform}</a>
                       <p className="text-xs text-muted-foreground">{t("creators.followers", { count: affiliate.audience_size })}</p>
                       <p className="text-xs text-muted-foreground">
-                        {affiliate.country === null
+                        {affiliate.business_country
+                          ? t("creators.business", { country: affiliate.business_country, residence: affiliate.country ?? "—" })
+                          : affiliate.country === null
                           ? t("creators.countryUnknown")
                           : affiliate.country === "ZZ"
                             ? t("creators.noCommission")

@@ -237,7 +237,7 @@
   },
   "creator": {
     "title": "Creator program",
-    "intro": "Making videos about SupoClip? Get your own code: your audience gets <em>20% off their first 3 months</em>, you get SupoClip Pro for free, and creators in the US, the UK, Canada, Switzerland and Europe earn <em>{percent}% of what their audience pays for {months} months</em>.",
+    "intro": "Making videos about SupoClip? Get your own code: your audience gets <em>20% off their first 3 months</em>, you get SupoClip Pro for free, and eligible creators and companies earn <em>{percent}% of what their audience pays for {months} months</em>.",
     "howItWorks": "How it works",
     "signIn": "Create a free account or sign in to apply to the creator program.",
     "createAccount": "Create account",
@@ -285,7 +285,7 @@
     "countryLabel": "Where you live",
     "countryPlaceholder": "Pick your country",
     "countryElsewhere": "Somewhere else",
-    "countryHint": "Commission is paid to creators in the US, the UK, Canada, Switzerland and Europe. Creators elsewhere get Pro for free and a code for their audience.",
+    "countryHint": "Stripe verifies the company before payout. Eligibility depends on where the company is registered or, for individuals, where you live.",
     "profileLabel": "Profile link",
     "profilePlaceholder": "https://www.tiktok.com/@you",
     "videoLabel": "A video you made about SupoClip",
@@ -293,7 +293,7 @@
     "videoPlaceholder": "https://",
     "planLabel": "How will you promote SupoClip?",
     "termsTitle": "Program terms",
-    "termCommission": "Creators in the US, the UK, Canada, Switzerland and Europe earn {percent}% of what customers who use their code pay on the web, for their first {months} months. Commission is held for {days} days and taken back if a payment is refunded or charged back.",
+    "termCommission": "Eligible creators and companies earn {percent}% of what customers who use their code pay on the web, for their first {months} months. Commission is held for {days} days and taken back if a payment is refunded or charged back.",
     "termSponsored": "Mark sponsored posts as such (for example #ad).",
     "termAds": "Don't run ads on the SupoClip name or post your code on coupon or deal sites.",
     "termOwn": "Don't use your own code.",
@@ -311,7 +311,7 @@
       "failed": "Couldn't save your country"
     },
     "noCommission": {
-      "title": "Commission isn't available where you live",
+      "title": "Commission unavailable",
       "body": "Stripe can only pay creators in the US, the UK, Canada, Switzerland and Europe. You still have Pro for free, and your audience gets 20% off with your code."
     },
     "earnings": {
@@ -351,7 +351,9 @@
       },
       "loadFailed": "Couldn't load your earnings",
       "setupFailed": "Couldn't open Stripe. Please try again."
-    }
+    },
+    "business": "Apply as a registered business",
+    "registration": "Country of registration"
   },
   "deleteAccount": {
     "title": "Danger zone",

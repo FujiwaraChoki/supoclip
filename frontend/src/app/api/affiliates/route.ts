@@ -17,6 +17,7 @@ const APPLICATION_SELECT = {
   video_url: true,
   promotion_plan: true,
   country: true,
+  business_country: true,
   decline_reason: true,
   app_store_code_added_at: true,
   reviewed_at: true,

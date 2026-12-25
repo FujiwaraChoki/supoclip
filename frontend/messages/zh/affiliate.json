@@ -28,7 +28,7 @@
     "youDetail": "Pro 通常为每月 ${price}，每月包含 {limit} 小时视频。获批的创作者在参与计划期间可免费使用。",
     "youDetailNoLimit": "Pro 通常为每月 ${price}。获批的创作者在计划期间免费使用。",
     "audienceTitle": "你的观众享 20% 折扣",
-    "audienceDetail": "任意方案的前 3 个月。通过你的链接，或在结账时输入你的代码即可。"
+    "audienceDetail": "网页端 Pro 或 Creator 前 3 个月享 8 折，iPhone 仅限 Pro。Team 不参与优惠。"
   },
   "how": {
     "heading": "如何运作"
@@ -71,7 +71,7 @@
     },
     "where": {
       "question": "我所在的地方能赚佣金吗？",
-      "answer": "佣金支付给居住在美国、英国、加拿大、瑞士和欧洲的创作者，因为 Stripe 只能向这些地方付款。其他地方的创作者也可以加入：你免费使用 SupoClip Pro，并获得一个让观众享 8 折的代码。"
+      "answer": "Stripe 会在付款前验证企业。企业资格取决于注册地，个人资格取决于居住地。 支持美国、英国、加拿大、瑞士和欧洲经济区。"
     },
     "iphone": {
       "question": "iPhone 上的订阅算吗？",
@@ -83,7 +83,7 @@
     },
     "audience": {
       "question": "我的观众能得到什么？",
-      "answer": "通过你的链接注册，或在结账时输入你的代码，前 3 个月可享 20% 折扣。在网页上适用于任何方案。在 iPhone 上适用于 Pro：用户在应用里点“有创作者代码吗？”，或打开你的 iPhone 链接。"
+      "answer": "网页端 Pro 或 Creator 前 3 个月享 8 折，iPhone 仅限 Pro。Team 不参与优惠。"
     },
     "code": {
       "question": "我可以自己选代码吗？",

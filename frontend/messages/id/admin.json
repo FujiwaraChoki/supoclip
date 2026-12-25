@@ -59,7 +59,8 @@
     "markStoreCode": "Tandai kode App Store sudah ditambahkan",
     "livesIn": "Tinggal di {country}",
     "noCommission": "Tinggal di tempat lain: tanpa komisi",
-    "countryUnknown": "Negara belum diisi"
+    "countryUnknown": "Negara belum diisi",
+    "business": "Perusahaan {country} · Domisili {residence}"
   },
   "creatorPayouts": {
     "title": "Pembayaran komisi",

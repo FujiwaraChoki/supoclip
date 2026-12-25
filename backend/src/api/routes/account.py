@@ -102,7 +102,8 @@ class AffiliateEmailRequest(BaseModel):
     promotion_plan: Optional[str] = Field(default=None, max_length=1000)
     decline_reason: Optional[str] = Field(default=None, max_length=1000)
     country: Optional[str] = Field(default=None, max_length=2)
-    # Approval: whether the creator lives where commission can be paid out.
+    business_country: Optional[str] = Field(default=None, max_length=2)
+    # Approval: whether the applicant is in a supported payout region.
     commission: bool = True
 
 

@@ -41,7 +41,8 @@ class AffiliateEmailService:
             ("Platform", str(application.get("platform") or "")),
             ("Profile", str(application.get("profile_url") or "")),
             ("Audience", str(application.get("audience_size") or "")),
-            ("Lives in", "elsewhere (no commission)" if application.get("country") == "ZZ" else str(application.get("country") or "—")),
+            ("Lives in", "elsewhere" if application.get("country") == "ZZ" else str(application.get("country") or "—")),
+            ("Business registration", str(application.get("business_country") or "Individual")),
             ("Video", str(application.get("video_url") or "—")),
             ("Plan", str(application.get("promotion_plan") or "—")),
         ]
