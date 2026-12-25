@@ -8,8 +8,9 @@ the video's minutes and renders the rest in place, reusing the transcript and an
 Who may start one (``preview_eligibility``): the ``pebble_onboarding`` flag is on, the install
 is monetized, the account has no paid plan, isn't in a team workspace, has confirmed its email (one
 that isn't a throwaway inbox, ``throwaway_email.py``),
-hasn't finished a preview, has none running, and today's previews across everyone are under
-``PREVIEW_DAILY_LIMIT`` (a cost brake). The video must be at most ``PREVIEW_MAX_MINUTES`` long.
+hasn't finished a preview, has none running, fewer than ``PREVIEW_IP_DAILY_LIMIT`` other accounts
+on the same network made one today (``preview_ip_limit.py``), and today's previews across everyone are
+under ``PREVIEW_DAILY_LIMIT`` (a cost brake). The video must be at most ``PREVIEW_MAX_MINUTES`` long.
 A preview is used up when its clip is saved; one that fails before that doesn't use it up.
 
 Until unlocked, a preview's clip can be watched, downloaded and posted, but not edited or
@@ -28,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import feature_flags
 from ..config import get_config
 from ..services.billing_service import BillingService, grants_paid_access
+from .preview_ip_limit import has_place
 from .throwaway_email import is_throwaway_email
 from .variant import FLAG
 
@@ -43,6 +45,7 @@ PREVIEW_REFUSALS = {
     "unverified": "Confirm your email address first, then try again.",
     "throwaway_email": "Free previews don't work with temporary email addresses. Change your email in Settings, or pick a plan to make clips now.",
     "used": "You've already made your free preview. Pick a plan to make more clips.",
+    "network_limit": "Your network has used its free previews for today. Try again tomorrow, or pick a plan to make clips now.",
     "running": "Your free preview is already being made.",
     "busy": "Free previews are paused for today. Pick a plan to make clips now.",
 }
@@ -106,9 +109,10 @@ async def preview_eligibility(
     platform: feature_flags.Platform,
     *,
     summary: Optional[dict[str, Any]] = None,
+    network: Optional[str] = None,
 ) -> dict[str, Any]:
     """``{"eligible", "reason", "max_minutes"}``. ``reason`` when not: ``disabled``, ``not_needed``
-    (self-hosted or already paid), ``team``, ``unverified``, ``throwaway_email``, ``used``, ``running``, ``busy``."""
+    (self-hosted or already paid), ``team``, ``unverified``, ``throwaway_email``, ``network_limit``, ``used``, ``running``, ``busy``."""
     result: dict[str, Any] = {"eligible": False, "reason": None, "max_minutes": preview_max_minutes()}
     if not get_config().monetization_enabled:
         return {**result, "reason": "not_needed"}
@@ -142,6 +146,8 @@ async def preview_eligibility(
         return {**result, "reason": "running"}
     if await is_throwaway_email(row.email):
         return {**result, "reason": "throwaway_email"}
+    if not await has_place(network, user_id):
+        return {**result, "reason": "network_limit"}
     limit = preview_daily_limit()
     if limit:
         today = (

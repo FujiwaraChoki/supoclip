@@ -7,6 +7,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-26
 
 - **Improved:** Free previews no longer work with temporary email addresses. Change your email in Settings to get yours; private relay addresses from Apple, DuckDuckGo, Firefox and similar services still work. ([#759](https://github.com/FujiwaraChoki/supoclip/pull/759))
+- **Improved:** Up to three accounts per network can make a free preview each day. Trying a failed preview again does not count twice. ([#760](https://github.com/FujiwaraChoki/supoclip/pull/760))
 
 ## 2026-12-25
 

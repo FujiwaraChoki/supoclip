@@ -47,6 +47,8 @@ const TRACE_ID_PATTERN = /^[A-Za-z0-9._-]{8,128}$/;
 /** Which app made the request. The backend evaluates feature flags per platform. */
 export const CLIENT_HEADER = "x-supoclip-client";
 
+const CLIENT_IP_HEADER = "x-supoclip-client-ip";
+
 /**
  * Headers every backend call carries from the incoming request:
  *
@@ -55,21 +57,26 @@ export const CLIENT_HEADER = "x-supoclip-client";
  *   missing or malformed, a fresh id is used.
  * - `x-supoclip-client: ios` when the iOS app sent it, so feature flags are
  *   evaluated for iOS. Anything else is web, and isn't forwarded.
+ * - `x-supoclip-client-ip`, the browser's address as nginx saw it. The backend trusts it only
+ *   on signed requests and uses it to limit free previews per network.
  */
 export async function backendTraceHeaders(): Promise<Record<string, string>> {
   let trace: string | null = null;
   let client: string | null = null;
+  let ip: string | null = null;
   try {
     const { headers } = await import("next/headers");
     const incoming = await headers();
     trace = incoming.get("x-trace-id");
     client = incoming.get(CLIENT_HEADER);
+    ip = incoming.get("x-real-ip")?.trim() || incoming.get("x-forwarded-for")?.split(",").at(-1)?.trim() || null;
   } catch {
     // Not inside a request scope (scripts, tests).
   }
   return {
     "x-trace-id": trace && TRACE_ID_PATTERN.test(trace) ? trace : randomUUID(),
     ...(client?.trim().toLowerCase() === "ios" ? { [CLIENT_HEADER]: "ios" } : {}),
+    ...(ip && /^[0-9A-Fa-f:.]{2,45}$/.test(ip) ? { [CLIENT_IP_HEADER]: ip } : {}),
   };
 }
 

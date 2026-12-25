@@ -18,6 +18,7 @@ from ...auth_headers import AuthContext, resolve_auth_context
 from ...config import get_config
 from ...database import get_db
 from ...feature_flags import client_platform
+from ...onboarding.preview_ip_limit import client_network
 from ...onboarding.preview import latest_preview_task, preview_eligibility
 from ...onboarding.variant import PEBBLE, onboarding_variant
 from ...services.video_service import VideoService
@@ -64,7 +65,7 @@ async def status(request: Request, db: AsyncSession = Depends(get_db), variant: 
             {"id": ctx.user_id},
         )
     ).fetchone()
-    eligibility = await preview_eligibility(db, ctx.user_id, ctx.team_id, platform)
+    eligibility = await preview_eligibility(db, ctx.user_id, ctx.team_id, platform, network=client_network(request))
     task = await latest_preview_task(db, ctx.user_id)
     return {
         "variant": group,
@@ -154,7 +155,9 @@ async def check_link(request: Request, db: AsyncSession = Depends(get_db)):
         metadata = await _preflight_stream_source(url, source_type, None)
         thumbnail = metadata.get("thumbnail") if isinstance(metadata.get("thumbnail"), str) else None
     duration = float(metadata.get("duration") or 0)
-    eligibility = await preview_eligibility(db, ctx.user_id, ctx.team_id, client_platform(request))
+    eligibility = await preview_eligibility(
+        db, ctx.user_id, ctx.team_id, client_platform(request), network=client_network(request)
+    )
     return {
         "url": url,
         "source_type": source_type,
