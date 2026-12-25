@@ -25,7 +25,7 @@ export interface PreviewState {
   unlocked_at?: string;
 }
 
-export type PreviewRefusal = "disabled" | "not_needed" | "team" | "unverified" | "used" | "running" | "busy";
+export type PreviewRefusal = "disabled" | "not_needed" | "team" | "unverified" | "throwaway_email" | "used" | "running" | "busy";
 
 export interface OnboardingStatus {
   /** `pebble`: the account gets Agent's guided onboarding. */

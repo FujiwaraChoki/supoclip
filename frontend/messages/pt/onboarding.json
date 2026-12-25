@@ -67,7 +67,8 @@
         "disabled": "Clipes grátis não estão disponíveis agora. Escolha um plano e eu corto este vídeo por completo.",
         "team": "Clipes grátis são para contas pessoais. Escolha um plano e eu corto este vídeo por completo.",
         "not_needed": "Seu plano já cobre isso. Toque na seta e eu começo.",
-        "unavailable": "Clipes grátis não estão disponíveis agora. Escolha um plano e eu corto este vídeo por completo."
+        "unavailable": "Clipes grátis não estão disponíveis agora. Escolha um plano e eu corto este vídeo por completo.",
+        "throwaway_email": "Clipes grátis não funcionam com e-mails temporários. Coloque seu e-mail de verdade em Configurações, ou escolha um plano e eu corto este vídeo por completo."
       }
     },
     "making": {

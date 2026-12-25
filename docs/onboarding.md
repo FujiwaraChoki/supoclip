@@ -46,7 +46,8 @@ asks the home question itself after a Creator checkout.
 
 `backend/src/onboarding/preview.py`. `POST /tasks/` with `"preview": true` makes one. It is allowed
 when the flag is on, the install is monetized, the account has no paid plan, isn't in a team, has
-confirmed its email, hasn't finished a preview (`users.preview_used_at`), has none running, and the
+confirmed its email, isn't on a throwaway mail service (`onboarding/throwaway_email.py`: a public domain
+list plus the domain's mail servers; privacy relays are fine and a failed lookup refuses nobody), hasn't finished a preview (`users.preview_used_at`), has none running, and the
 previews started across everyone in the last 24 hours are under `PREVIEW_DAILY_LIMIT` (default 300). The
 video (a link or an upload) must be at most `PREVIEW_MAX_MINUTES` long (default 90). A preview is plain
 highlights of the whole video. The free preview is used up when its clip is saved (so cancelling afterwards doesn't give another);

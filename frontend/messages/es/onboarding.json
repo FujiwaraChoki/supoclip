@@ -67,7 +67,8 @@
         "disabled": "Los clips gratis no están disponibles ahora. Elige un plan y recorto este video completo.",
         "team": "Los clips gratis son para cuentas personales. Elige un plan y recorto este video completo.",
         "not_needed": "Tu plan ya lo cubre. Pulsa la flecha y empiezo.",
-        "unavailable": "Los clips gratis no están disponibles ahora. Elige un plan y recorto este video completo."
+        "unavailable": "Los clips gratis no están disponibles ahora. Elige un plan y recorto este video completo.",
+        "throwaway_email": "Los clips gratis no funcionan con correos temporales. Pon tu correo real en Ajustes, o elige un plan y recorto este video completo."
       }
     },
     "making": {

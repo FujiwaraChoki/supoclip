@@ -67,7 +67,8 @@
         "disabled": "Free clips aren't available right now. Pick a plan and I'll clip this one in full.",
         "team": "Free clips are for personal accounts. Pick a plan and I'll clip this one in full.",
         "not_needed": "Your plan already covers this. Hit the arrow and I'll get started.",
-        "unavailable": "Free clips aren't available right now. Pick a plan and I'll clip this one in full."
+        "unavailable": "Free clips aren't available right now. Pick a plan and I'll clip this one in full.",
+        "throwaway_email": "Free clips don't work with temporary email addresses. Add your real one in Settings, or pick a plan and I'll clip this one in full."
       }
     },
     "making": {

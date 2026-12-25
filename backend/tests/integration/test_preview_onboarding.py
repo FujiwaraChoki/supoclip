@@ -116,6 +116,19 @@ async def test_previews_have_limits(client, app, auth_headers, db_session, hoste
     assert paid.status_code == 403 and paid.json()["detail"]["reason"] == "not_needed"
 
 
+@pytest.mark.asyncio
+async def test_a_throwaway_inbox_gets_no_preview_until_the_email_changes(client, auth_headers, db_session, hosted):
+    await create_user(db_session, user_id="user-1", email="person@yopmail.com", email_verified=True)
+    status = (await client.get("/onboarding/status", headers=auth_headers)).json()["preview"]
+    assert (status["eligible"], status["reason"]) == (False, "throwaway_email")
+    refused = await _preview(client, auth_headers)
+    assert refused.status_code == 403 and refused.json()["detail"]["reason"] == "throwaway_email"
+
+    await db_session.execute(text("UPDATE users SET email = 'person@gmail.com' WHERE id = 'user-1'"))
+    await db_session.commit()
+    assert (await _preview(client, auth_headers)).status_code == 200
+
+
 async def _preview_task(db_session, tmp_path, *, status="completed", clips=1):
     task_id, ids, _ = await make_task(db_session, tmp_path, count=clips, status=status)
     await create_user(db_session, user_id="user-1", email_verified=True)
