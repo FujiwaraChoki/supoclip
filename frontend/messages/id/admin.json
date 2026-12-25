@@ -393,5 +393,23 @@
     "delete": "Hapus",
     "confirmDelete": "Hapus permanen",
     "zurich": "(Zurich)"
+  },
+  "grant": {
+    "title": "Akses sementara",
+    "workspace": "Ruang kerja",
+    "personal": "Pribadi",
+    "scheduled": "Terjadwal",
+    "active": "Aktif",
+    "suspended": "Ditangguhkan",
+    "plan": "Paket",
+    "start": "Mulai (waktu setempat)",
+    "days": "Hari",
+    "hint": "Kosongkan waktu mulai untuk memulai sekarang. Tanpa kartu, biaya, atau perpanjangan. Team memerlukan ruang kerja yang sudah ada.",
+    "revoke": "Cabut akses",
+    "schedule": "Jadwalkan akses",
+    "now": "Berikan akses sekarang",
+    "unavailable": "Hanya untuk ruang kerja gratis tanpa pembayaran tertunda.",
+    "error": "Periksa waktu mulai, durasi, dan paket saat ini, lalu coba lagi.",
+    "confirm": "Cabut akses sementara untuk {name}?"
   }
 }

@@ -935,3 +935,25 @@ CREATE TABLE IF NOT EXISTS maintenance_windows (
     CONSTRAINT maintenance_windows_ends_after_start CHECK (ends_at > starts_at)
 );
 CREATE INDEX IF NOT EXISTS maintenance_windows_is_published_ends_at_idx ON maintenance_windows (is_published, ends_at);
+
+-- Temporary plan access is independent of subscriptions.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS grant_plan VARCHAR(20);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS grant_start TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS grant_end TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS grant_by VARCHAR(36);
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS grant_plan VARCHAR(20);
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS grant_start TIMESTAMPTZ;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS grant_end TIMESTAMPTZ;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS grant_by VARCHAR(36);
+
+CREATE TABLE IF NOT EXISTS plan_grant_events (
+    id BIGSERIAL PRIMARY KEY,
+    actor_id VARCHAR(36) NOT NULL,
+    owner_id VARCHAR(36) NOT NULL,
+    team_id VARCHAR(36),
+    action VARCHAR(10) NOT NULL,
+    plan VARCHAR(20) NOT NULL,
+    starts_at TIMESTAMPTZ NOT NULL,
+    ends_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

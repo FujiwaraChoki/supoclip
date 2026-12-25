@@ -1,3 +1,6 @@
+import { PlanGrant } from "@/components/admin/plan-grant";
+import { grantFields, canGrant, type GrantRow } from "@/server/plan-grants";
+import { monetizationEnabled } from "@/lib/monetization";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { getLocale, getTranslations } from "next-intl/server";
@@ -59,6 +62,19 @@ function Gate({ title, message, children }: { title: string; message: string; ch
       {children}
     </main>
   );
+}
+
+function grantTarget(row: GrantRow & { id: string; name: string }) {
+  const now = new Date();
+  const available = canGrant(row) || (row.plan === "free" && row.grant_plan !== "team" &&
+    !!row.grant_end && row.grant_end > now && ["inactive", "incomplete"].includes(row.subscription_status));
+  return {
+    id: row.id, name: row.name, available,
+    grant: row.grant_plan && row.grant_start && row.grant_end && row.grant_end > now ? {
+      plan: row.grant_plan, start: row.grant_start.toISOString(), end: row.grant_end.toISOString(),
+      scheduled: row.grant_start > now,
+    } : null,
+  };
 }
 
 export default async function AdminPage({
@@ -212,6 +228,8 @@ export default async function AdminPage({
             email: true,
             name: true,
             is_admin: true,
+            ...grantFields,
+            owned_teams: { select: { id: true, name: true, ...grantFields } },
           },
         })
       : Promise.resolve(null),
@@ -461,6 +479,11 @@ export default async function AdminPage({
                     </td>
                     <td className={cn(td, "text-right")}>
                       <div className="flex flex-col items-end gap-2">
+                        {monetizationEnabled && (
+                          <Link href={`/admin?user=${user.id}#plan-grant`} className="text-xs font-medium underline underline-offset-4">
+                            {t("grant.title")}
+                          </Link>
+                        )}
                         <AdminUserToggle userId={user.id} isAdmin={user.is_admin} isCurrentUser={user.id === session.user.id} />
                         {/* 1080p is only grandfathered on Pro; still allow removing a stale flag. */}
                         {(user.plan === "pro" || user.legacy_hd) && <LegacyHdToggle userId={user.id} legacyHd={user.legacy_hd} />}
@@ -478,6 +501,11 @@ export default async function AdminPage({
           description={selectedUser ? t("explorer.viewing", { name: selectedUser.name || selectedUser.email, email: selectedUser.email }) : t("explorer.description")}
           action={selectedUserId ? <Link href="/admin" className="text-xs font-medium underline-offset-4 hover:underline">{t("explorer.clear")}</Link> : undefined}
         >
+          {selectedUser && monetizationEnabled && (
+            <div id="plan-grant" className="scroll-mt-28">
+              <PlanGrant key={selectedUser.id} personal={grantTarget(selectedUser)} teams={selectedUser.owned_teams.map(grantTarget)} />
+            </div>
+          )}
           {!selectedUser ? (
             <p className="px-5 py-10 text-center text-sm text-muted-foreground">{t("explorer.selectUser")}</p>
           ) : (

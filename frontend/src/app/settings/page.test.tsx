@@ -80,6 +80,16 @@ describe("settings plan section", () => {
     expect(screen.queryByText(other, { exact: false })).not.toBeInTheDocument();
   });
 
+  it.each(["pro", "scale"])("offers checkout during a %s evaluation without billing controls", async (plan) => {
+    mockFetches(billing({ plan, subscription_status: "trialing", subscription_provider: "grant",
+      trial_ends_at: "2030-01-01T12:00:00Z", minute_limit: 600, can_create_task: true, upgrade_required: false }));
+    render(<SettingsPage />);
+    expect(await screen.findByText("Choose Pro")).toBeInTheDocument();
+    expect(screen.getByText("Choose Creator")).toBeInTheDocument();
+    expect(screen.getByText(/Temporary access ends/)).toBeInTheDocument();
+    expect(screen.queryByText("Manage Billing")).not.toBeInTheDocument();
+  });
+
   it("keeps cancellation available when a transfer holds the billing portal", async () => {
     const summary = billing({ plan: "pro", subscription_status: "active", subscription_provider: "stripe", billing_interval: "month" });
     const request = vi.fn(async (input: RequestInfo | URL) => {

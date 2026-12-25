@@ -58,7 +58,7 @@ import { FontSelectOption, type FontOption } from "@/components/font-select-opti
 const NO_FONTS: FontOption[] = [];
 
 /** Paid and billed here: what the plan card thanks someone for after checkout. */
-const isPaidSummary = (summary: BillingSummary) => summary.monetization_enabled && isPaidBillingPlan(summary.plan);
+const isPaidSummary = (summary: BillingSummary) => summary.monetization_enabled && summary.subscription_provider !== "grant" && isPaidBillingPlan(summary.plan);
 
 function preferencesSnapshot(preferences: UserPreferences) {
   return JSON.stringify([
@@ -197,7 +197,7 @@ export default function SettingsPage() {
   const handleBillingAction = async (selectedPlan?: BillingPlanId) => {
     if (!billingSummary?.monetization_enabled) return;
 
-    const isPaid = isPaidBillingPlan(billingSummary.plan);
+    const isPaid = isPaidSummary(billingSummary);
 
     if (!isPaid) {
       // Checkout goes through startUpgrade so a remembered creator code is applied.
@@ -486,7 +486,9 @@ export default function SettingsPage() {
                     <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-background"><div className="h-full rounded-full bg-brand" style={{ width: `${usagePct}%` }} /></div>
                   )}
                   <p className="mt-2 text-xs text-muted-foreground">
-                    {paymentNeedsUpdate && !upgradeState?.isPaid
+                    {billingSummary.subscription_provider === "grant" && billingSummary.trial_ends_at
+                      ? common("grantExpiry", { date: new Date(billingSummary.trial_ends_at).toLocaleString() })
+                      : paymentNeedsUpdate && !upgradeState?.isPaid
                       ? t("paymentFailed.paused")
                       : !upgradeState?.isPaid
                       ? t("plan.noneYet")
@@ -505,7 +507,7 @@ export default function SettingsPage() {
                       {billingSummary.legacy_hd
                         ? t("plan.clipsResolutionLegacy", { resolution: `${billingSummary.output_short_side}p` })
                         : t("plan.clipsResolution", { resolution: `${billingSummary.output_short_side}p` })}
-                      {billingSummary.billing_interval === "year" ? ` · ${t("plan.billedYearly")}` : ""}
+                      {billingSummary.subscription_provider !== "grant" && billingSummary.billing_interval === "year" ? ` · ${t("plan.billedYearly")}` : ""}
                     </p>
                   )}
                 </div>
@@ -536,7 +538,7 @@ export default function SettingsPage() {
                     <Link href="/settings/team">{t("plan.manageTeam")}</Link>
                   </Button>
                 </div>
-              ) : isPaidBillingPlan(billingSummary.plan) ? (
+              ) : isPaidSummary(billingSummary) ? (
                 billingSummary.subscription_provider === "apple" ? (
                   <p className="rounded-lg border px-3 py-2 text-sm text-muted-foreground">{t("plan.appStore")}</p>
                 ) : (

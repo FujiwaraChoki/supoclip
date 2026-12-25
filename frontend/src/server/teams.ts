@@ -1,3 +1,4 @@
+import { grantFields, teamAccess } from "@/server/plan-grants";
 import crypto from "crypto";
 import type { Prisma, PrismaClient } from "@/generated/prisma";
 import { getTeamBillingConfig } from "@/lib/billing-plans";
@@ -299,13 +300,14 @@ export async function createTeamInvitation(
       throw new TeamError("Only the team owner can invite an admin", 403, "forbidden");
     }
 
-    const team = await tx.team.findUnique({
+    const stored = await tx.team.findUnique({
       where: { id: teamId },
-      select: { id: true, name: true, seat_limit: true, plan: true, subscription_status: true },
+      select: { id: true, name: true, seat_limit: true, ...grantFields },
     });
-    if (!team) {
+    if (!stored) {
       throw new TeamError("Team not found", 404, "team_not_found");
     }
+    const team = teamAccess(stored);
     assertTeamMayInvite(team);
 
     const sentToday = await tx.teamInvitation.count({
@@ -424,14 +426,15 @@ export async function resendTeamInvitation(
       where: { id: invitationId, team_id: teamId },
       include: {
         team: {
-          select: { id: true, name: true, seat_limit: true, plan: true, subscription_status: true },
+          select: { id: true, name: true, seat_limit: true, ...grantFields },
         },
       },
     });
     if (!invitation || invitation.accepted_at || invitation.revoked_at) {
       throw new TeamError("Invitation not found", 404, "invitation_not_found");
     }
-    assertTeamMayInvite(invitation.team);
+    const currentTeam = teamAccess(invitation.team);
+    assertTeamMayInvite(currentTeam);
     if (now.getTime() - invitation.updated_at.getTime() < INVITATION_RESEND_COOLDOWN_MS) {
       throw new TeamError(
         "This invitation was just sent. Wait a minute before sending it again.",
@@ -443,9 +446,9 @@ export async function resendTeamInvitation(
     // If the old invitation had expired, re-check seat capacity before reviving it.
     if (invitation.expires_at <= now) {
       const seats = await countOccupiedSeats(tx, teamId, now);
-      if (seats.occupiedSeats >= invitation.team.seat_limit) {
+      if (seats.occupiedSeats >= currentTeam.seat_limit) {
         throw new TeamError(
-          `All ${invitation.team.seat_limit} seats are currently in use. Add more seats first.`,
+          `All ${currentTeam.seat_limit} seats are currently in use. Add more seats first.`,
           409,
           "seat_limit_reached",
         );
@@ -630,11 +633,12 @@ export async function acceptTeamInvitation(
     });
     const team = await tx.team.findUniqueOrThrow({
       where: { id: invitation.team_id },
-      select: { id: true, name: true, seat_limit: true },
+      select: { id: true, name: true, seat_limit: true, ...grantFields },
     });
-    if (activeMembers >= team.seat_limit) {
+    const { seat_limit: seatLimit } = teamAccess(team);
+    if (activeMembers >= seatLimit) {
       throw new TeamError(
-        `This team has reached its ${team.seat_limit}-seat limit. Ask the team owner to add more seats.`,
+        `This team has reached its ${seatLimit}-seat limit. Ask the team owner to add more seats.`,
         409,
         "seat_limit_reached",
       );

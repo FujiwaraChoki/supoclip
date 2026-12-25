@@ -48,6 +48,38 @@ def grants_paid_access(
     return normalized_status == "past_due" and (provider or "").lower() == "stripe"
 
 
+def active_grant(row: Any, now: datetime, *, team: bool = False) -> bool:
+    """A paid subscription takes precedence over temporary access."""
+    return (
+        row.plan == "free"
+        # A failed first checkout cannot take an existing evaluation away.
+        # Keep denying new grants during pending payments at the admin boundary.
+        and (
+            row.subscription_status in {"canceled", "incomplete_expired"}
+            or (not team and row.subscription_status in {"inactive", "incomplete"})
+            or (row.subscription_status == "inactive"
+                and not getattr(row, "pending_plan", None)
+                and not getattr(row, "pending_plan_invoice_id", None))
+        )
+        and getattr(row, "grant_plan", None) in ({"team"} if team else {"pro", "scale"})
+        and row.grant_start is not None and row.grant_end is not None
+        and row.grant_start <= now < row.grant_end
+    )
+
+
+def _grant_fields(row: Any) -> dict[str, Any]:
+    return {
+        "plan": row.grant_plan,
+        "subscription_status": "trialing",
+        "subscription_provider": "grant",
+        "billing_period_start": row.grant_start,
+        "billing_period_end": row.grant_end,
+        "trial_ends_at": row.grant_end,
+        "cancel_at": None,
+        "legacy_hd": False,
+    }
+
+
 def source_minutes(duration_seconds: float | None) -> int:
     """Minutes charged for a source video: every started minute counts."""
     if not duration_seconds or duration_seconds <= 0:
@@ -128,6 +160,7 @@ class BillingService:
                         subscription_provider,
                         billing_period_start,
                         billing_period_end,
+                        grant_plan, grant_start, grant_end, pending_plan, pending_plan_invoice_id,
                         trial_ends_at,
                         subscription_cancel_at,
                         legacy_hd
@@ -140,6 +173,8 @@ class BillingService:
             row = result.fetchone()
             if not row:
                 raise ValueError("User not found")
+            if active_grant(row, datetime.now(timezone.utc)):
+                return _grant_fields(row)
 
             return {
                 "plan": (row.plan or "free").lower(),
@@ -179,6 +214,7 @@ class BillingService:
                     subscription_status,
                     subscription_provider,
                     seat_limit,
+                    grant_plan, grant_start, grant_end, pending_plan, pending_plan_invoice_id,
                     billing_period_start,
                     billing_period_end,
                     subscription_cancel_at
@@ -191,6 +227,8 @@ class BillingService:
         row = result.fetchone()
         if not row:
             raise ValueError("Team not found")
+        if active_grant(row, datetime.now(timezone.utc), team=True):
+            return {**_grant_fields(row), "name": row.name, "seat_limit": self.config.team_included_seats}
 
         return {
             "name": row.name,
@@ -535,7 +573,8 @@ class BillingService:
         billing_end = row.get("billing_period_end")
         billing_interval = (
             "year"
-            if billing_start
+            if provider != "grant"
+            and billing_start
             and billing_end
             and (billing_end - billing_start).days > MAX_MONTHLY_PERIOD_DAYS
             else "month"

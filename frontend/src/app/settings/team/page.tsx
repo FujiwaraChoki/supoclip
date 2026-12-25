@@ -171,6 +171,7 @@ async function fetchTeamDetail(teamId: string, loadFailed: string): Promise<Team
 }
 
 const isPaidTeam = (detail: TeamDetailPayload) =>
+  detail.team.subscriptionProvider !== "grant" &&
   hasPaidAccess(detail.team.plan, detail.team.subscriptionStatus, detail.team.subscriptionProvider);
 
 function memberInitials(name?: string | null, email?: string | null) {
@@ -920,7 +921,8 @@ export default function TeamSettingsPage() {
     );
   }
 
-  const isSubscribed = hasPaidAccess(
+  const isSubscribed = isPaidTeam(detail);
+  const hasTeamAccess = hasPaidAccess(
     detail.team.plan,
     detail.team.subscriptionStatus,
     detail.team.subscriptionProvider,
@@ -947,8 +949,8 @@ export default function TeamSettingsPage() {
     : 0;
   const atSeatCap = detail.seats.occupied >= detail.seats.limit;
   // On a hosted install invitations are sent by subscribed teams only.
-  const needsPlanToInvite = monetizationEnabled && !isSubscribed;
-  const minAllowedSeats = isSubscribed
+  const needsPlanToInvite = monetizationEnabled && !hasTeamAccess;
+  const minAllowedSeats = hasTeamAccess
     ? Math.max(teamConfig.includedSeats, detail.seats.occupied)
     : teamConfig.includedSeats;
   const clampedDesiredSeats = Math.min(MAX_TEAM_SEATS, Math.max(minAllowedSeats, desiredSeats));
@@ -974,8 +976,8 @@ export default function TeamSettingsPage() {
             <h1 className="font-display text-3xl font-bold tracking-tight">{detail.team.name}</h1>
             <Badge variant="secondary">{t(`roles.${detail.currentUserRole}`)}</Badge>
             {monetizationEnabled && (
-              <Badge variant={isSubscribed ? "default" : "outline"} className="capitalize">
-                {isSubscribed ? common("plans.team") : detail.team.subscriptionStatus}
+              <Badge variant={hasTeamAccess ? "default" : "outline"} className="capitalize">
+                {hasTeamAccess ? common("plans.team") : detail.team.subscriptionStatus}
               </Badge>
             )}
           </div>
@@ -1114,7 +1116,11 @@ export default function TeamSettingsPage() {
           </div>
         </section>
 
-        {/* Team Plan & Manage Seats */}
+        {detail.team.subscriptionProvider === "grant" && detail.team.billingPeriodEnd && (
+          <p className="rounded-xl border p-4 text-sm">
+            {common("grantExpiry", { date: new Date(detail.team.billingPeriodEnd).toLocaleString() })}
+          </p>
+        )}
         <section id="seats" className="scroll-mt-6 rounded-2xl border bg-background">
           <div className="flex items-start gap-3 border-b px-5 py-4">
             <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">

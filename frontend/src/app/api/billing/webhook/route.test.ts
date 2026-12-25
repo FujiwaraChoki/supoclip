@@ -224,6 +224,8 @@ describe("/api/billing/webhook", () => {
           plan: "free",
           subscription_status: "canceled",
           subscription_provider: null,
+          pending_plan: null,
+          pending_plan_invoice_id: null,
         }),
       }),
     );

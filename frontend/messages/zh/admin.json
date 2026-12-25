@@ -393,5 +393,23 @@
     "delete": "删除",
     "confirmDelete": "永久删除",
     "zurich": "（苏黎世）"
+  },
+  "grant": {
+    "title": "临时访问权限",
+    "workspace": "工作区",
+    "personal": "个人",
+    "scheduled": "已安排",
+    "active": "生效中",
+    "suspended": "已暂停",
+    "plan": "套餐",
+    "start": "开始时间（当地时间）",
+    "days": "天数",
+    "hint": "留空即可立即开始。无需银行卡，不收费，不续订。Team 需要已有的工作区。",
+    "revoke": "撤销权限",
+    "schedule": "安排授权",
+    "now": "立即授权",
+    "unavailable": "仅适用于没有待处理付款的免费工作区。",
+    "error": "请检查开始时间、时长和当前套餐后重试。",
+    "confirm": "撤销 {name} 的临时访问权限？"
   }
 }

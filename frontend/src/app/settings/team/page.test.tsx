@@ -138,6 +138,18 @@ describe("TeamSettingsPage UI & role matrix", () => {
     window.history.replaceState(null, "", "/settings/team");
   });
 
+  it("lets a team owner subscribe and invite during a grant without a seat update or proration", async () => {
+    const team = { ...makeTeamDetail().team, subscriptionProvider: "grant", subscriptionStatus: "trialing",
+      hasStripeSubscription: false, hasStripeCustomer: false };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(makeTeamDetail({ team }))));
+    render(<TeamSettingsPage />);
+    expect(await screen.findByRole("button", { name: "Start Team Plan" })).toBeEnabled();
+    expect(screen.getByText(/Temporary access ends/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Teammate email")).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Increase seats" }));
+    expect(screen.queryByRole("button", { name: /Update to/ })).not.toBeInTheDocument();
+  });
+
   it("renders owner overview, live seat stepper pricing, invite creation, and Danger Zone", async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
       if (url === "/api/teams/team-1") {
