@@ -14,6 +14,8 @@ const disableSignUp = ["1", "true", "yes"].includes(
 // Shown as is by clients that don't know the ACCOUNT_SUSPENDED code (the iOS app).
 const ACCOUNT_SUSPENDED_MESSAGE =
   "This account is suspended. Contact support@supoclip.com if you think that's a mistake.";
+const suspendedError = () =>
+  new APIError("FORBIDDEN", { code: "ACCOUNT_SUSPENDED", message: ACCOUNT_SUSPENDED_MESSAGE });
 
 /**
  * Accounts created at or after this instant must verify their email before they
@@ -134,7 +136,7 @@ export const auth = betterAuth({
           const user = await ctx.context.internalAdapter.findUserById(session.userId);
           if (!user) return;
           if ((user as { suspended_at?: Date | null }).suspended_at) {
-            throw new APIError("FORBIDDEN", { code: "ACCOUNT_SUSPENDED", message: ACCOUNT_SUSPENDED_MESSAGE });
+            throw suspendedError();
           }
           if (!verificationRequiredSince || user.emailVerified) return;
           if (new Date(user.createdAt).getTime() < verificationRequiredSince.getTime()) return;
@@ -148,6 +150,15 @@ export const auth = betterAuth({
               .catch((error) => console.error("Failed to resend verification email", error));
           }
           throw APIError.from("FORBIDDEN", BASE_ERROR_CODES.EMAIL_NOT_VERIFIED);
+        },
+        // A suspension that commits between the check above and the insert misses this session.
+        // suspendAccount locks the user row, so by now its flag is visible.
+        after: async (session, ctx) => {
+          if (!ctx) return;
+          const user = await ctx.context.internalAdapter.findUserById(session.userId);
+          if (!(user as { suspended_at?: Date | null } | null)?.suspended_at) return;
+          await ctx.context.internalAdapter.deleteSession(session.token);
+          throw suspendedError();
         },
       },
     },

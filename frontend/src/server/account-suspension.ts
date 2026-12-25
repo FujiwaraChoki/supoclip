@@ -17,6 +17,9 @@ export async function suspendAccount(
   { by, reason }: { by: string; reason: string | null },
 ): Promise<SuspensionRefusal | null> {
   return getPrismaClient().$transaction(async (tx) => {
+    // A new session needs a share lock on this row (its foreign key), so one being created now
+    // either commits before the delete below or waits and is caught by the check in lib/auth.ts.
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
     // The conditions are in the update, so a subscription starting meanwhile isn't missed.
     const { count } = await tx.user.updateMany({
       where: {

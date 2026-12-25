@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { memoryAdapter } from "better-auth/adapters/memory";
 
 const state = vi.hoisted(() => ({
-  database: { user: [] as Record<string, unknown>[], session: [], account: [], verification: [] },
+  database: { user: [] as Record<string, unknown>[], session: [] as Record<string, unknown>[], account: [], verification: [] },
 }));
 vi.mock("better-auth/adapters/prisma", () => ({ prismaAdapter: () => memoryAdapter(state.database) }));
 vi.mock("@/lib/prisma", () => ({ default: {} }));
@@ -49,4 +49,26 @@ it("refuses a session while the account is suspended, and never lets anyone set 
   }));
   expect(update.status).toBe(400);
   expect(user.suspended_at).toBeNull();
+});
+
+it("drops a session created while the suspension was being saved", async () => {
+  const email = "racing@example.com";
+  const password = "test-password-123";
+  await post("sign-up/email", { name: "Racing", email, password });
+  const user = state.database.user.find((row) => row.email === email)!;
+  state.database.session.length = 0;
+  const push = vi.spyOn(state.database.session, "push").mockImplementation(function (this: unknown[], ...rows) {
+    user.suspended_at = new Date();
+    return Array.prototype.push.apply(this, rows);
+  });
+  try {
+    const response = await post("sign-in/email", { email, password });
+    expect(push).toHaveBeenCalled();
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe("ACCOUNT_SUSPENDED");
+    expect(response.headers.get("set-cookie") ?? "").not.toContain("session_token");
+    expect(state.database.session).toHaveLength(0);
+  } finally {
+    push.mockRestore();
+  }
 });
