@@ -31,7 +31,7 @@ never stored.
 | making | the preview project | Shows progress in Agent's words and offers to email when the clip is ready |
 | ready | the preview project | Names the best clip and its score, spotlights it, shows the plans (`plan-card.tsx`) to unlock the rest |
 | paid | back from checkout | The project unlocks the rest in place. Agent says so |
-| choose | anywhere | Creator: agent or form as home. Pro: done, plus an offer to try Agent |
+| choose | anywhere | All set, plus an offer to open Chat (Creator) or try Agent there (Pro) |
 | done | | Says goodbye. The first visit to each page then gets a one-line hint (`pebble-hints.tsx`) |
 
 The step is kept in the browser (`pebble-flow.ts`, localStorage) so it survives reloads and the trip to

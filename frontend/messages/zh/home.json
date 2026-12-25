@@ -560,11 +560,6 @@
       "body": "直播已结束,但录像还没准备好。长时间的直播可能需要几个小时。处理完成后再试。没有使用任何分钟。"
     }
   },
-  "askAgentInstead": "还是问问智能体",
-  "creatorTag": "Creator",
-  "agentLapsed": "你的 Agent 对话都已保存。",
-  "agentTrialEnded": "你的免费 Agent 消息已用完。",
-  "agentBackWithCreator": "升级 Creator 继续使用",
   "livePanel": {
     "title": "{channel} 正在直播",
     "elapsed": "已直播 {time}",
@@ -602,5 +597,6 @@
     "pendingBody": "Stripe 还没有确认。请一分钟后刷新此页面。",
     "dismiss": "关闭",
     "readyLive": "直播链接已放回输入框。选择要剪辑的时长,然后点击生成。"
-  }
+  },
+  "agentMoved": "在找你的智能体？它现在在“聊天”里"
 }

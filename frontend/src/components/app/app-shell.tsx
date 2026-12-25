@@ -10,6 +10,9 @@ import {
   Bot, CalendarDays, ChartColumn, CornerDownLeft, Film, ListChecks, ListOrdered, Play, Plus, Search, Settings, Share2, Shield, Sparkles, Target, Users,
 } from "lucide-react";
 import { useSession } from "@/lib/auth-client";
+import { PebbleIcon } from "@/components/agent/agent-mark";
+import { useAgentStatus } from "@/hooks/use-agent-status";
+import { chatVisible } from "@/lib/agent";
 import { useBillingSummary } from "@/hooks/use-billing-summary";
 import { useSocialAccess } from "@/hooks/use-social-access";
 import { timeAgo, type GenerationSummary } from "@/lib/generations";
@@ -29,22 +32,29 @@ import { pebbleDockActive } from "@/components/onboarding/pebble-dock";
 import { useOnboardingStatus } from "@/hooks/use-onboarding-status";
 
 const FeatureTourHost = dynamic(() => import("@/components/feature-tour").then((m) => m.FeatureTourHost), { ssr: false });
+const ChatMoved = dynamic(() => import("@/components/agent/chat-moved").then((m) => m.ChatMoved), { ssr: false });
 const PebbleGuide = dynamic(() => import("@/components/onboarding/pebble-guide").then((m) => m.PebbleGuide), { ssr: false });
 
 // Agent's onboarding covers what the welcome tour shows.
-const PEBBLE_SKIPS_TOURS = ["welcome"] as const;
+const PEBBLE_SKIPS_TOURS = ["welcome"];
+// Nobody needs to meet an agent they already chat with.
+const CHATTERS_SKIP_TOURS = ["creator-agent"];
+// The pages a feature tour can start on.
+const TOUR_PAGES = ["/", "/agent"];
 import { WorkspaceSwitcher } from "@/components/workspace/workspace-switcher";
 import { AccountMenu } from "@/components/app/account-menu";
 import type { Workflow } from "@/lib/workflows";
 
 // `mobile: false` keeps an item out of the five-slot mobile tab bar.
-// `social: true` items only show when social publishing is enabled for the user.
-type NavItem = { href: string; labelKey: "create" | "library" | "calendar" | "social" | "analytics" | "agents" | "settings"; icon: typeof Film; match: (path: string) => boolean; mobile?: boolean; social?: boolean };
+// `social: true` items only show when social publishing is enabled for the user, `chat: true` when they can use the agent.
+type NavItem = { href: string; labelKey: "create" | "library" | "calendar" | "chat" | "social" | "analytics" | "agents" | "settings"; icon: React.ComponentType<{ className?: string }>; match: (path: string) => boolean; mobile?: boolean; social?: boolean; chat?: boolean };
 
 const NAV: NavItem[] = [
-  { href: "/", labelKey: "create", icon: Sparkles, match: (p) => p === "/" || p.startsWith("/agent") },
+  { href: "/", labelKey: "create", icon: Sparkles, match: (p) => p === "/" },
   { href: "/list", labelKey: "library", icon: Film, match: (p) => p.startsWith("/list") || p.startsWith("/tasks") },
   { href: "/calendar", labelKey: "calendar", icon: CalendarDays, match: (p) => p.startsWith("/calendar"), social: true },
+  // On phones Chat is in the header, on every page.
+  { href: "/agent", labelKey: "chat", icon: PebbleIcon, match: (p) => p.startsWith("/agent"), chat: true, mobile: false },
   // Accounts are set up once; the calendar takes its slot in the five-slot mobile tab bar.
   { href: "/settings/social", labelKey: "social", icon: Share2, match: (p) => p.startsWith("/settings/social"), social: true, mobile: false },
   { href: "/analytics", labelKey: "analytics", icon: ChartColumn, match: (p) => p.startsWith("/analytics"), social: true },
@@ -52,7 +62,7 @@ const NAV: NavItem[] = [
   { href: "/settings", labelKey: "settings", icon: Settings, match: (p) => p === "/settings" },
 ];
 
-/** What the create screen tells the tour host; other pages need nothing. */
+/** What a page tours start on (the create screen, Chat) tells the tour host; other pages need nothing. */
 export type ShellTour = {
   /** The user is doing something: don't start a tour, and leave one that's showing. */
   busy: boolean;
@@ -63,7 +73,7 @@ export type ShellTour = {
 };
 
 /** Signed-in application chrome: sidebar on desktop, tab bar on mobile, ⌘K palette and feature tours everywhere. */
-export function AppShell({ children, tour }: { children: React.ReactNode; /** Set by the create screen, the only page a tour starts on. */ tour?: ShellTour }) {
+export function AppShell({ children, tour }: { children: React.ReactNode; /** Set by the create screen and Chat, the pages a tour starts on. */ tour?: ShellTour }) {
   const t = useTranslations("shell");
   const { data: session } = useSession();
   const pathname = usePathname();
@@ -106,9 +116,24 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
   const admin = Boolean((user as { is_admin?: boolean } | undefined)?.is_admin);
   const socialAccess = useSocialAccess(Boolean(user));
   const labeled = NAV.map((item) => ({ ...item, label: t(`nav.${item.labelKey}`) }));
-  const nav = labeled.filter((item) => !item.social || socialAccess === true);
+  const agentStatus = useAgentStatus(Boolean(user));
+  const chat = chatVisible(agentStatus);
+  const nav = labeled.filter((item) => (!item.social || socialAccess === true) && (!item.chat || chat));
   const mobileNav = nav.filter((item) => item.mobile !== false);
   const items = admin ? [...nav, { href: "/admin", label: t("nav.admin"), icon: Shield, match: (p: string) => p.startsWith("/admin") }] : nav;
+
+  // People who had the agent as their home screen are shown where it went, before any tour gets a turn.
+  const onCreateScreen = tour !== undefined && pathname === "/";
+  const [moveNotice, setMoveNotice] = useState<"waiting" | "open" | "done">("waiting");
+  const openMoveNotice = useCallback(() => setMoveNotice("open"), []);
+  const endMoveNotice = useCallback(() => setMoveNotice("done"), []);
+  const showMoveNotice = Boolean(user) && onCreateScreen && chat && !pebbleGuiding && moveNotice !== "done"
+    && (moveNotice === "open" || agentStatus?.chat_move === "new");
+  const toursWait = agentStatus === undefined || showMoveNotice || moveNotice !== "waiting";
+  const skipTours = useMemo(
+    () => [...(guided ? PEBBLE_SKIPS_TOURS : []), ...(agentStatus?.has_chats ? CHATTERS_SKIP_TOURS : [])],
+    [guided, agentStatus?.has_chats],
+  );
 
   return (
     <div data-app-shell={user ? "" : undefined} className={cn(user && "flex min-h-dvh bg-canvas")}>
@@ -166,6 +191,12 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
           </Link>
           <div className="flex items-center gap-1">
             <WorkspaceSwitcher compact className="size-9 border-0 bg-transparent" />
+            {chat && (
+              <Link href="/agent" data-tour="nav-chat" aria-label={t("nav.chat")} aria-current={pathname.startsWith("/agent") ? "page" : undefined}
+                className={cn("rounded-lg p-2 hover:bg-accent", pathname.startsWith("/agent") ? "text-foreground" : "text-muted-foreground")}>
+                <PebbleIcon className="size-5" />
+              </Link>
+            )}
             <Announcements key={user.id} userId={user.id} compact />
             <ThemeToggle tooltipSide="bottom" className="rounded-lg p-2 hover:bg-accent [&_svg]:size-5" />
             <button type="button" onClick={() => setPaletteOpen(true)} aria-label={t("search.generations")} className="rounded-lg p-2 text-muted-foreground hover:bg-accent">
@@ -189,17 +220,18 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
         })}
       </nav> : null}
 
-      {user ? <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} /> : null}
+      {user ? <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} chat={chat} /> : null}
       {guided && !onboarding?.completed ? (
         <PebbleGuide pathname={pathname} navigate={navigate} immersive={immersive} />
       ) : null}
+      {showMoveNotice ? <ChatMoved busy={Boolean(tour?.busy)} onOpen={openMoveNotice} onDone={endMoveNotice} /> : null}
       {Boolean(user) && !immersive && !pebbleGuiding ? (
         <FeatureTourHost
           enabled
-          skip={guided ? PEBBLE_SKIPS_TOURS : undefined}
+          skip={skipTours}
           pathname={pathname}
           navigate={navigate}
-          canStart={tour !== undefined && pathname === "/"}
+          canStart={tour !== undefined && TOUR_PAGES.includes(pathname) && !toursWait}
           busy={tour?.busy}
           onWorkflow={tour?.onWorkflow}
           onEnd={tour?.onEnd}
@@ -235,7 +267,7 @@ function SidebarLink({ href, label, active, compact, shortcut, className, tour, 
   return <Tooltip><TooltipTrigger asChild>{link}</TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>;
 }
 
-type PaletteEntry = { id: string; label: string; hint?: string; href: string; icon: typeof Film; generation?: GenerationSummary };
+type PaletteEntry = { id: string; label: string; hint?: string; href: string; icon: React.ComponentType<{ className?: string }>; generation?: GenerationSummary };
 
 // "New series" and friends open the create screen with that workflow picked.
 const WORKFLOW_SHORTCUTS = [
@@ -247,7 +279,7 @@ const WORKFLOW_SHORTCUTS = [
 
 const NO_GENERATIONS: GenerationSummary[] = [];
 
-function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function CommandPalette({ open, onOpenChange, chat }: { open: boolean; onOpenChange: (open: boolean) => void; chat: boolean }) {
   const t = useTranslations("shell");
   const tHome = useTranslations("home");
   const locale = useLocale();
@@ -276,6 +308,7 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
         id: `new-${shortcut.id}`, label: tHome(`palette.${shortcut.id}`), href: `/?workflow=${shortcut.id}`, icon: shortcut.icon,
       })),
       { id: "library", label: t("palette.library"), href: "/list", icon: Film },
+      ...(chat ? [{ id: "chat", label: t("nav.chat"), hint: t("palette.chatHint"), href: "/agent", icon: PebbleIcon }] : []),
       ...(socialAccess === true ? [{ id: "calendar", label: t("nav.calendar"), hint: t("palette.calendarHint"), href: "/calendar", icon: CalendarDays },
       { id: "social", label: t("palette.social"), hint: t("palette.socialHint"), href: "/settings/social", icon: Share2 },
       { id: "analytics", label: t("nav.analytics"), hint: t("palette.analyticsHint"), href: "/analytics", icon: ChartColumn }] : []),
@@ -291,7 +324,7 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
         href: `/tasks/${generation.id}`, icon: Film, generation,
       }));
     return [...actions, ...matches];
-  }, [generations, query, socialAccess, workflowsInfo, t, tHome, locale]);
+  }, [generations, query, chat, socialAccess, workflowsInfo, t, tHome, locale]);
 
   const go = useCallback((entry: PaletteEntry | undefined) => {
     if (!entry) return;

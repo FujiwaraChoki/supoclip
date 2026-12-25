@@ -4,8 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, ChevronDown, Clapperboard, LayoutPanelTop, Loader2, X } from "lucide-react";
-import { toast } from "sonner";
+import { ArrowRight, ChevronDown, Clapperboard, Loader2, X } from "lucide-react";
 
 import { AgentMark } from "@/components/agent/agent-mark";
 import { Spotlight, bringIntoView } from "@/components/feature-tour";
@@ -14,7 +13,7 @@ import { PlanCard } from "@/components/onboarding/plan-card";
 import { usePebbleFlow, type PebbleStage } from "@/components/onboarding/pebble-flow";
 import { useAgentStatus } from "@/hooks/use-agent-status";
 import { useBillingSummary } from "@/hooks/use-billing-summary";
-import { agentKeys, saveHomeMode, trialLeft, type AgentStatus, type HomeMode } from "@/lib/agent";
+import { trialLeft } from "@/lib/agent";
 import { trackEvent } from "@/lib/analytics";
 import { trackTillyGoal } from "@/lib/datafast";
 import { getPublicBillingPlans } from "@/lib/billing-plans";
@@ -117,26 +116,6 @@ function VideoCard({ look }: { look: LinkLook }) {
         <p className="line-clamp-2 text-[13px] font-medium leading-snug">{look.title ?? t("untitled")}</p>
         {look.estimated_clips ? <p className="mt-0.5 text-[11.5px] text-muted-foreground">{t("estimate", { count: look.estimated_clips })}</p> : null}
       </div>
-    </div>
-  );
-}
-
-function HomeChoice({ onPick }: { onPick: (mode: HomeMode) => void }) {
-  const t = useTranslations("onboarding.dock.choose");
-  return (
-    <div className="grid grid-cols-2 gap-2">
-      {(["agent", "manual"] as const).map((mode) => (
-        <button
-          key={mode}
-          type="button"
-          onClick={() => onPick(mode)}
-          className="flex flex-col items-start gap-2 rounded-2xl border bg-card p-3 text-left transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {mode === "agent" ? <AgentMark size="sm" /> : <span className="flex size-7 items-center justify-center rounded-full bg-muted"><LayoutPanelTop className="size-3.5" /></span>}
-          <span className="text-[13px] font-semibold">{t(`${mode}.title`)}</span>
-          <span className="text-[11.5px] leading-snug text-muted-foreground">{t(`${mode}.body`)}</span>
-        </button>
-      ))}
     </div>
   );
 }
@@ -319,18 +298,12 @@ export function PebbleDock({ status, userId, pathname, navigate }: { status: Onb
         if (!(await say(t("paid.thanks"), token))) return;
         push({ kind: "node", render: () => <MakingCardLive taskId={flow.taskId} /> });
       } else if (stage === "choose") {
-        const full = agentStatus?.available && agentStatus.access === "full";
-        if (full) {
-          if (!(await say(t("choose.ask"), token))) return;
-          push({ kind: "node", render: () => <HomeChoice onPick={(mode) => void pickHome(mode)} /> });
-        } else {
-          if (!(await say(t("choose.allSet"), token))) return;
-          const trial = agentStatus?.access === "trial" ? trialLeft(agentStatus) : null;
-          setChips([
-            ...(trial ? [{ id: "trial", label: t("choose.tryAgent", { count: trial }) }] : []),
-            { id: "finish", label: t("choose.finish"), primary: true },
-          ]);
-        }
+        if (!(await say(t("choose.allSet"), token))) return;
+        const trial = agentStatus?.access === "trial" ? trialLeft(agentStatus) : null;
+        setChips([
+          ...(agentStatus?.available ? [{ id: "chat", label: trial ? t("choose.tryAgent", { count: trial }) : t("choose.openChat") }] : []),
+          { id: "finish", label: t("choose.finish"), primary: true },
+        ]);
       } else if (stage === "done") {
         if (!(await say(t("done.bye"), token))) return;
         script.setMood("happy");
@@ -394,24 +367,13 @@ export function PebbleDock({ status, userId, pathname, navigate }: { status: Onb
     }
   }, [onTaskPage, stage]);
 
-  const pickHome = async (mode: HomeMode) => {
-    push({ kind: "user", text: t(`choose.${mode}.title`) });
-    try {
-      await saveHomeMode(mode);
-      queryClient.setQueryData<AgentStatus | null>(agentKeys.status, (current) => (current ? { ...current, home_mode: mode } : current));
-    } catch {
-      toast.error(t("choose.saveFailed"));
-    }
-    finish(false);
-  };
-
   const onChip = (id: string) => {
     setChips([]);
     if (id === "home") navigate("/");
     else if (id === "show" && taskPath) navigate(taskPath);
     else if (id === "later") update({ minimized: true });
     else if (id === "again") { setLook(null); setStage("link", { taskId: undefined, link: null }); navigate("/"); }
-    else if (id === "trial") { finish(false); navigate("/?mode=agent"); }
+    else if (id === "chat") { finish(false); navigate("/agent"); }
     else if (id === "finish") finish(false);
   };
 

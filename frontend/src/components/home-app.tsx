@@ -33,7 +33,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PaymentFailedBanner } from "@/components/payment-failed-banner";
 import { SubscriptionCancelBanner } from "@/components/subscription-cancel-banner";
-import type { LockedAgent } from "@/components/home-router";
 import { emitPebble } from "@/lib/pebble-events";
 import { UpgradeDialog, UpgradeNudge, getUpgradeState, memberLimitReason, upgradeReasonForError, useBillingPlanText, type UpgradeReason } from "@/components/billing/upgrade-prompt";
 import { getPublicBillingPlans, type PublicBillingPlan } from "@/lib/billing-plans";
@@ -176,13 +175,9 @@ function greetingText(t: ReturnType<typeof useTranslations<"home">>, name?: stri
   return first ? t("greeting.named", { greeting: part, name: first }) : part;
 }
 
-/**
- * `agentLink`: where "Ask the agent instead" goes, when the agent is offered to this person.
- * `agentLocked`: the agent needs Creator here, so the link opens the upgrade dialog instead.
- */
-export default function HomeApp({ agentLink, agentLocked, preview }: {
-  agentLink?: string;
-  agentLocked?: LockedAgent;
+export default function HomeApp({ agentMoved = false, preview }: {
+  /** They knew the agent as this page and haven't opened Chat yet: say where it is. */
+  agentMoved?: boolean;
   /** Agent's onboarding: this account's first clip from its own video is free (onboarding/preview.py). */
   preview?: { active: boolean };
 } = {}) {
@@ -422,8 +417,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     const outcome = checkoutOutcome(searchParams);
     const pending = readPendingGeneration();
     clearPendingGeneration();
-    // Where the agent is home, "/" would swap this form, and the link in it, for the agent.
-    router.replace(agentLink === "/" ? "/?mode=manual" : "/", { scroll: false });
+    router.replace("/", { scroll: false });
     if (!pending) return;
     if (pending.url) setUrl(pending.url);
     setResumed({ pending, outcome });
@@ -1839,25 +1833,11 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               {t("liveHint")}
             </p>
           )}
-          {agentLink && (
+          {agentMoved && (
             <p className="mt-3 text-center text-xs text-muted-foreground">
-              <Link href={agentLink} className="inline-flex items-center gap-1 underline-offset-2 hover:text-foreground hover:underline">
-                <PebbleIcon className="size-3.5" />{t("askAgentInstead")}
+              <Link href="/agent" className="inline-flex items-center gap-1.5 underline-offset-2 hover:text-foreground hover:underline">
+                <PebbleIcon className="size-3.5" />{t("agentMoved")}
               </Link>
-            </p>
-          )}
-          {agentLocked && (
-            <p className="mt-3 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center text-xs text-muted-foreground">
-              {agentLocked.lapsed && <span>{t(agentLocked.reason === "trial_used" ? "agentTrialEnded" : "agentLapsed")}</span>}
-              <button
-                type="button"
-                onClick={() => openUpgrade({ kind: "agent", trialUsed: agentLocked.reason === "trial_used" })}
-                className="group inline-flex items-center gap-1.5 underline-offset-2 hover:text-foreground"
-              >
-                <PebbleIcon className="size-3.5" />
-                <span className="group-hover:underline">{t(agentLocked.lapsed ? "agentBackWithCreator" : "askAgentInstead")}</span>
-                <span className="rounded-full border border-brand/25 bg-brand/5 px-1.5 py-px text-[10px] font-medium leading-4 text-brand">{t("creatorTag")}</span>
-              </button>
             </p>
           )}
 
