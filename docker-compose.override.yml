@@ -1,0 +1,17 @@
+services:
+  worker:
+    volumes:
+      - ./cookies.txt:/app/cookies.txt
+      - ./my_patches/yt-dlp:/app/.venv/bin/yt-dlp:ro
+      - ./my_patches/youtube_utils.py:/app/src/youtube_utils.py:ro
+      - ./my_patches/video_service.py:/app/src/services/video_service.py:ro
+      - ./my_patches/prompts.py:/app/src/workflows/prompts.py:ro
+      - /tmp/supoclip_tmp:/tmp
+
+  pot-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    container_name: supoclip-pot-provider
+    restart: unless-stopped
+    network_mode: "service:worker"
+    depends_on:
+      - worker
