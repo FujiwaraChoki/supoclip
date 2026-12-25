@@ -339,9 +339,28 @@ def test_grant_boundaries_and_paid_priority():
     assert not active_grant(row, row.grant_end)
     assert not active_grant(row, row.grant_start, team=True)
     row.pending_plan = "scale"
-    assert not active_grant(row, row.grant_start)
+    for status in ("inactive", "incomplete", "canceled", "incomplete_expired"):
+        row.subscription_status = status
+        assert active_grant(row, row.grant_start)
     row.pending_plan = None
     row.subscription_status = "past_due"
     assert not active_grant(row, row.grant_start)
     row.plan, row.subscription_status = "scale", "active"
     assert not active_grant(row, row.grant_start)
+
+
+@pytest.mark.asyncio
+async def test_long_grant_does_not_default_checkout_to_annual(monkeypatch):
+    from datetime import timedelta
+
+    row = _billing_row("free", "incomplete")
+    row.pending_plan = "scale"
+    row.grant_plan = "pro"
+    row.grant_start = datetime.now(timezone.utc) - timedelta(days=1)
+    row.grant_end = row.grant_start + timedelta(days=60)
+    service = BillingService(_FakeSession([row, _usage_row(0)]))
+    monkeypatch.setattr(service.config, "monetization_enabled", True)
+    summary = await service.get_usage_summary("user-1")
+    assert summary["plan"] == "pro"
+    assert summary["billing_interval"] == "month"
+    assert summary["period_end"] < row.grant_end

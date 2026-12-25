@@ -243,6 +243,12 @@ export async function syncSubscriptionUpdate(subscription: Stripe.Subscription) 
     return;
   }
 
+  // Terminal checkout attempts have no collectible upgrade. Clear any pending
+  // invoice without asking Stripe to resolve an expired invoice.
+  if (user.plan === "free" && (subscription.status === "incomplete_expired" || subscription.status === "canceled")) {
+    await upsertSubscriptionState(subscription, { planOverride: "free", onlyIfPlan: "free" });
+    return;
+  }
   const targetPlan = pricePlanOnSubscription(subscription);
   const currentPlan = asPaidPlan(user.plan) ?? "free";
   const isUpgrade = Boolean(targetPlan && planRank(targetPlan) > planRank(currentPlan));

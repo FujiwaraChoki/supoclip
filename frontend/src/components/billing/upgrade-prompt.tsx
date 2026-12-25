@@ -337,15 +337,16 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
   const canManageTeamBilling = teamRole === null || teamRole === "owner";
   // An admin set this member's limit: nothing here can be bought, so there is nothing to offer.
   const memberLimited = reason.kind === "member_limit";
+  const subscribed = state?.isPaid && billing?.subscription_provider !== "grant";
   const compact = Boolean(state?.needsPayment) || memberLimited;
   const allPlans = getPublicBillingPlans();
   // Free users choose between every plan; subscribers see their plan next to the step up.
   const options: PublicBillingPlan[] = isTeamWorkspace
     ? []
-    : state?.isPaid
+    : subscribed
       ? (state.nextPlan ? [state.nextPlan] : [])
       : allPlans;
-  const currentPlan = state?.isPaid ? allPlans.find((plan) => plan.id === billing?.plan) : undefined;
+  const currentPlan = subscribed ? allPlans.find((plan) => plan.id === billing?.plan) : undefined;
   const preferred = preferredPlan(reason, options);
   const [selected, setSelected] = useState<BillingPlanId | undefined>(preferred);
   const [billingInterval, setBillingInterval] = useState<BillingInterval>("month");
@@ -434,7 +435,7 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
             </>
           )}
 
-          {!state?.isPaid && !state?.needsPayment && !isTeamWorkspace && (
+          {!subscribed && !state?.needsPayment && !isTeamWorkspace && (
             <div className="mt-3 rounded-lg border bg-muted/30 px-4 py-3">
               <div className="flex items-center gap-3">
                 <Server className="size-4 shrink-0 text-muted-foreground" />
@@ -451,7 +452,7 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
             </div>
           )}
 
-          {target && !state?.isPaid && !state?.needsPayment && <CreatorCodeField className="mt-4 self-start" />}
+          {target && !subscribed && !state?.needsPayment && <CreatorCodeField className="mt-4 self-start" />}
 
           <div className="mt-6 flex flex-col gap-2">
             {isTeamWorkspace && !state?.needsPayment && !memberLimited && canManageTeamBilling && (
@@ -475,7 +476,7 @@ export function UpgradeDialog({ open, onOpenChange, reason, billing, source, ret
           </div>
           {target && !state?.managedByAppStore && !state?.needsPayment && (
             <p className="mt-3 text-center text-[11px] text-muted-foreground">
-              {state?.isPaid ? text.t("prorated") : text.t("cancelAnytime")}
+              {subscribed ? text.t("prorated") : text.t("cancelAnytime")}
             </p>
           )}
         </div>

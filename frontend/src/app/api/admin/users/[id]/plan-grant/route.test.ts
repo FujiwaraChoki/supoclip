@@ -2,13 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 
-const { session, user, team, hosted } = vi.hoisted(() => ({
+const { session, user, team, hosted, audit } = vi.hoisted(() => ({
   session: vi.fn(),
+  audit: vi.fn(),
   user: { findUnique: vi.fn(), updateMany: vi.fn() },
   team: { updateMany: vi.fn() },
   hosted: { monetizationEnabled: true },
 }));
-vi.mock("@/server/prisma", () => ({ getPrismaClient: () => ({ user, team }) }));
+vi.mock("@/server/prisma", () => ({ getPrismaClient: () => ({
+  user, team, $transaction: (fn: (client: unknown) => unknown) => fn({ user, team, planGrantEvent: { create: audit } }),
+}) }));
 vi.mock("@/server/session", () => ({ getServerSession: session }));
 vi.mock("@/lib/monetization", () => hosted);
 
@@ -60,14 +63,20 @@ describe("temporary access", () => {
     expect((await post(grant)).status).toBe(200);
     expect(user.updateMany).toHaveBeenCalledWith({
       where: {
-        id: "owner", plan: "free", pending_plan: null, pending_plan_invoice_id: null,
-        subscription_status: { in: ["inactive", "canceled", "incomplete_expired"] },
-        OR: [{ grant_end: null }, { grant_end: { lte: start } }],
+        id: "owner", plan: "free",
+        AND: [
+          { OR: [
+            { subscription_status: { in: ["canceled", "incomplete_expired"] } },
+            { subscription_status: "inactive", pending_plan: null, pending_plan_invoice_id: null },
+          ] },
+          { OR: [{ grant_end: null }, { grant_end: { lte: start } }] },
+        ],
       },
       data: { grant_plan: "pro", grant_start: start, grant_end: end, grant_by: "admin" },
     });
     user.updateMany.mockResolvedValueOnce({ count: 0 });
     expect((await post(grant)).status).toBe(409);
+    expect(audit).toHaveBeenCalledTimes(1);
   });
 
   it("schedules a grant only for the selected owner's team", async () => {
@@ -81,10 +90,16 @@ describe("temporary access", () => {
   });
 
   it("revokes only the grant displayed by the admin", async () => {
+    user.findUnique.mockResolvedValueOnce({ is_admin: true })
+      .mockResolvedValueOnce({ grant_plan: "pro", grant_start: start, grant_end: end });
     expect((await post({ action: "revoke", teamId: null, expectedEnd: end.toISOString() })).status).toBe(200);
     expect(user.updateMany).toHaveBeenCalledWith({
-      where: { id: "owner", grant_end: end },
+      where: { id: "owner", grant_end: end, grant_start: start, grant_plan: "pro" },
       data: { grant_plan: null, grant_start: null, grant_end: null, grant_by: null },
     });
+    expect(audit).toHaveBeenCalledWith({ data: {
+      actor_id: "admin", owner_id: "owner", team_id: null, action: "revoke",
+      plan: "pro", starts_at: start, ends_at: end,
+    } });
   });
 });

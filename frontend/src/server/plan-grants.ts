@@ -10,7 +10,7 @@ export const grantFields = {
   grant_plan: true,
 } as const;
 
-export const grantableStatuses = ["inactive", "canceled", "incomplete_expired"];
+export const terminalStatuses = ["canceled", "incomplete_expired"];
 
 export type GrantRow = {
   plan: string;
@@ -23,8 +23,8 @@ export type GrantRow = {
 };
 
 export function canGrant(row: GrantRow) {
-  return row.plan === "free" && grantableStatuses.includes(row.subscription_status)
-    && !row.pending_plan && !row.pending_plan_invoice_id;
+  return row.plan === "free" && (terminalStatuses.includes(row.subscription_status)
+    || (row.subscription_status === "inactive" && !row.pending_plan && !row.pending_plan_invoice_id));
 }
 
 // Keep in sync with active_grant in the API. Never write a grant into a subscription.
@@ -46,23 +46,31 @@ export function teamAccess<T extends GrantRow & { seat_limit: number }>(team: T,
   return team;
 }
 
+function parseInstant(value: unknown) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
 export function parseGrant(value: unknown, now: Date) {
   if (!value || typeof value !== "object") return null;
   const input = value as Record<string, unknown>;
   const teamId = input.teamId;
   if (teamId !== null && (typeof teamId !== "string" || !teamId.trim() || teamId.length > 36)) return null;
   if (input.action === "revoke") {
-    if (typeof input.expectedEnd !== "string") return null;
-    const end = new Date(input.expectedEnd);
-    if (!Number.isFinite(end.getTime()) || end <= now) return null;
+    const end = parseInstant(input.expectedEnd);
+    if (!end || end <= now) return null;
     return { action: "revoke" as const, teamId, end };
   }
   const { plan, start, days } = input;
   if (input.action !== "grant" || (plan !== "pro" && plan !== "scale" && plan !== "team")) return null;
   if ((plan === "team") !== Boolean(teamId)) return null;
   if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 365) return null;
-  if (start !== null && typeof start !== "string") return null;
-  const from = start === null ? now : new Date(start);
-  if (!Number.isFinite(from.getTime()) || from < now || from.getUTCFullYear() > 9998) return null;
+  const requested = start === null ? now : parseInstant(start);
+  // The datetime-local control has minute precision. Start immediately if the
+  // admin selected the current minute, preserving the full duration.
+  if (!requested || requested.getTime() < Math.floor(now.getTime() / 60000) * 60000 ||
+      requested.getUTCFullYear() > 9998) return null;
+  const from = requested < now ? now : requested;
   return { action: "grant" as const, teamId, plan, from, end: new Date(from.getTime() + days * 86_400_000) };
 }

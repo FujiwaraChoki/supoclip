@@ -316,6 +316,8 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription, anal
     {
       plan: "free",
       subscription_status: "canceled",
+      pending_plan: null,
+      pending_plan_invoice_id: null,
       subscription_provider: null,
       stripe_subscription_id: null,
       billing_period_start: null,

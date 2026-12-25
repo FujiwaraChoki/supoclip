@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { CalendarClock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatBillingPlanName } from "@/lib/billing-plans";
+
+const subscribe = () => () => {};
 
 type Target = {
   id: string;
@@ -28,7 +30,10 @@ export function PlanGrant({ personal, teams }: { personal: Target; teams: Target
   const grant = target.grant;
   const teamId = target === personal ? null : target.id;
   const select = "mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm";
-  const date = (value: string) => new Date(value).toLocaleString();
+  const mounted = useSyncExternalStore(subscribe, () => true, () => false);
+  const date = (value: string) => mounted
+    ? new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" })
+    : new Date(value).toUTCString();
 
   async function save() {
     if (busy || (grant && !window.confirm(t("confirm", { name: target.name })))) return;
@@ -77,7 +82,7 @@ export function PlanGrant({ personal, teams }: { personal: Target; teams: Target
         </div>
         {grant ? (
           <>
-            <p suppressHydrationWarning>{date(grant.start)} – {date(grant.end)}</p>
+            <p>{date(grant.start)} – {date(grant.end)}</p>
             <Button type="submit" variant="outline" size="sm">{t("revoke")}</Button>
           </>
         ) : target.available ? (

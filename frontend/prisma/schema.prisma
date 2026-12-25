@@ -772,3 +772,17 @@ model UserFeatureTour {
   @@index([tour_id], map: "ix_user_feature_tours_tour")
   @@map("user_feature_tours")
 }
+
+model PlanGrantEvent {
+  id         BigInt   @id @default(autoincrement())
+  actor_id   String   @db.VarChar(36)
+  owner_id   String   @db.VarChar(36)
+  team_id    String?  @db.VarChar(36)
+  action     String   @db.VarChar(10)
+  plan       String   @db.VarChar(20)
+  starts_at  DateTime @db.Timestamptz
+  ends_at    DateTime @db.Timestamptz
+  created_at DateTime @default(now()) @db.Timestamptz
+
+  @@map("plan_grant_events")
+}

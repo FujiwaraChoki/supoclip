@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { teamAccess } from "./plan-grants";
+import { canGrant, parseGrant, teamAccess } from "./plan-grants";
 import { getTeamBillingConfig } from "@/lib/billing-plans";
 
 it("uses the included Team seats only while temporary access is active", () => {
@@ -18,4 +18,17 @@ it("uses the included Team seats only while temporary access is active", () => {
   expect(teamAccess(paid, new Date(1000))).toBe(paid);
   const pending = { ...team, pending_plan: "team" };
   expect(teamAccess(pending, new Date(1000))).toBe(pending);
+  expect(canGrant({ ...pending, subscription_status: "incomplete_expired" })).toBe(true);
+  expect(canGrant({ ...pending, subscription_status: "canceled" })).toBe(true);
+  expect(canGrant({ ...pending, subscription_status: "incomplete" })).toBe(false);
+});
+
+it("accepts the current minute with a timezone and gives the full duration", () => {
+  const now = new Date("2030-03-01T10:00:32Z");
+  const grant = { action: "grant", teamId: null, plan: "pro", days: 14 };
+  expect(parseGrant({ ...grant, start: "2030-03-01T11:00:00+01:00" }, now)).toMatchObject({
+    from: now, end: new Date("2030-03-15T10:00:32Z"),
+  });
+  expect(parseGrant({ ...grant, start: "2030-03-01T09:59:59Z" }, now)).toBeNull();
+  expect(parseGrant({ ...grant, start: "2030-03-02T10:00:00" }, now)).toBeNull();
 });

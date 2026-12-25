@@ -66,7 +66,8 @@ function Gate({ title, message, children }: { title: string; message: string; ch
 
 function grantTarget(row: GrantRow & { id: string; name: string }) {
   const now = new Date();
-  const available = canGrant(row);
+  const available = canGrant(row) || (row.plan === "free" && row.grant_plan !== "team" &&
+    !!row.grant_end && row.grant_end > now && ["inactive", "incomplete"].includes(row.subscription_status));
   return {
     id: row.id, name: row.name, available,
     grant: row.grant_plan && row.grant_start && row.grant_end && row.grant_end > now ? {

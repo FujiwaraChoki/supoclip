@@ -49,12 +49,18 @@ def grants_paid_access(
 
 
 def active_grant(row: Any, now: datetime, *, team: bool = False) -> bool:
-    """A grant never replaces a subscription or an unresolved payment."""
+    """A paid subscription takes precedence over temporary access."""
     return (
         row.plan == "free"
-        and row.subscription_status in {"inactive", "canceled", "incomplete_expired"}
-        and not getattr(row, "pending_plan", None)
-        and not getattr(row, "pending_plan_invoice_id", None)
+        # A failed first checkout cannot take an existing evaluation away.
+        # Keep denying new grants during pending payments at the admin boundary.
+        and (
+            row.subscription_status in {"canceled", "incomplete_expired"}
+            or (not team and row.subscription_status in {"inactive", "incomplete"})
+            or (row.subscription_status == "inactive"
+                and not getattr(row, "pending_plan", None)
+                and not getattr(row, "pending_plan_invoice_id", None))
+        )
         and getattr(row, "grant_plan", None) in ({"team"} if team else {"pro", "scale"})
         and row.grant_start is not None and row.grant_end is not None
         and row.grant_start <= now < row.grant_end
@@ -567,7 +573,8 @@ class BillingService:
         billing_end = row.get("billing_period_end")
         billing_interval = (
             "year"
-            if billing_start
+            if provider != "grant"
+            and billing_start
             and billing_end
             and (billing_end - billing_start).days > MAX_MONTHLY_PERIOD_DAYS
             else "month"
