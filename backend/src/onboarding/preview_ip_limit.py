@@ -9,6 +9,7 @@ If Redis is unavailable, or the address is unknown, previews are allowed.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_LIMIT = 3
 WINDOW_SECONDS = 24 * 3600
+REDIS_SECONDS = 2.0
 # Set by the web server from the address nginx saw (server/backend-api.ts).
 CLIENT_IP_HEADER = "x-supoclip-client-ip"
 
@@ -86,9 +88,14 @@ async def _run(network: Optional[str], user_id: str, *, take: bool) -> int:
     config = get_config()
     client = redis.Redis(host=config.redis_host, port=config.redis_port, password=config.redis_password)
     try:
-        return int(
-            await client.eval(_RESERVE, 1, _key(network), int(time.time()), user_id, limit, WINDOW_SECONDS, int(take))
-        )
+        # A deadline for all of it: a Redis that accepts connections and never answers must not hold
+        # the request (and the account's lock) open.
+        async with asyncio.timeout(REDIS_SECONDS):
+            return int(
+                await client.eval(
+                    _RESERVE, 1, _key(network), int(time.time()), user_id, limit, WINDOW_SECONDS, int(take)
+                )
+            )
     except Exception:
         logger.warning("Preview network limit unavailable", exc_info=True)
         return 1

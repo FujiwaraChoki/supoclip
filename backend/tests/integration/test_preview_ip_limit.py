@@ -82,6 +82,21 @@ async def test_the_limit_can_be_off_and_an_outage_refuses_nobody(places, monkeyp
     assert await limiter.take_place(NETWORK, "someone")
 
 
+async def test_a_redis_that_never_answers_does_not_hold_the_request(app, monkeypatch):
+    async def silent(reader, writer):
+        await reader.read()
+        writer.close()
+
+    server = await asyncio.start_server(silent, "127.0.0.1", 0)
+    try:
+        monkeypatch.setattr(get_config(), "redis_host", "127.0.0.1")
+        monkeypatch.setattr(get_config(), "redis_port", server.sockets[0].getsockname()[1])
+        monkeypatch.setattr(limiter, "REDIS_SECONDS", 0.2)
+        assert await asyncio.wait_for(limiter.take_place(NETWORK, "someone"), 5)
+    finally:
+        server.close()
+
+
 @pytest.mark.parametrize("headers, network", [
     ({"x-supoclip-signature": "s", "x-supoclip-client-ip": "1.1.1.1", "x-real-ip": "8.8.8.8"}, "1.1.1.1"),
     # Not signed by the web server: its header can be made up.
