@@ -5,12 +5,12 @@ import logging
 import shutil
 import subprocess
 
+from lens_logs import JsonFormatter
 import numpy as np
 import pytest
 
 from src.clip_source_map import clip_source_map_path, save_clip_vertical_layout
 from src.media import clip_checks
-from src.observability import JsonLogFormatter
 
 ASS = """[Script Info]
 ScriptType: v4.00+
@@ -173,7 +173,7 @@ def test_result_is_saved_with_the_framing_and_logged_without_text(monkeypatch, t
     assert saved["flags"] == ["caption_glyphs"] and saved["compromised_share"] == 0.25
     [record] = [r for r in caplog.records if r.message == "Clip checked"]
     assert record.clip_check_flags == ["caption_glyphs"] and record.clip_check_flag_count == 1
-    shipped = json.loads(JsonLogFormatter().format(record))
+    shipped = json.loads(JsonFormatter().format(record))
     assert shipped["clip_check_flags"] == ["caption_glyphs"]
     assert {k for k in shipped if k.startswith("clip_check_")} == {k for k in vars(record) if k.startswith("clip_check_")}
     assert "secret" not in str(record.__dict__) and "secret" not in json.dumps(saved)

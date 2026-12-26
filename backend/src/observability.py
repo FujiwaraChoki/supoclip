@@ -1,17 +1,14 @@
-import json
+import functools
 import logging
 from logging.handlers import RotatingFileHandler
 import os
-from contextvars import ContextVar
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+
+import lens_logs
 
 
 TRACE_HEADER = "x-trace-id"
-_trace_id_ctx: ContextVar[str] = ContextVar("trace_id", default="-")
-_user_id_ctx: ContextVar[str | None] = ContextVar("user_id", default=None)
 
 # "backend" or "worker"; set per container so logs and error reports say which
 # process they came from.
@@ -20,50 +17,9 @@ SERVICE_NAME = os.getenv("SUPOCLIP_SERVICE", "backend")
 _posthog_client: Any = None
 
 
-def get_trace_id() -> str:
-    return _trace_id_ctx.get()
-
-
-def set_trace_id(trace_id: str) -> None:
-    _trace_id_ctx.set(trace_id)
-
-
-def clear_trace_id() -> None:
-    _trace_id_ctx.set("-")
-
-
-def generate_trace_id() -> str:
-    return uuid4().hex
-
-
-def get_user_id() -> str | None:
-    return _user_id_ctx.get()
-
-
-def set_user_id(user_id: str | None) -> None:
-    _user_id_ctx.set(user_id)
-
-
-def bind_request_user(request: Any, user_id: str) -> None:
-    """Attach the authenticated user to the request's logs and error reports.
-
-    The request middleware runs outside the endpoint's context, so the id is
-    also kept on ``request.state`` for it to pick up.
-    """
-    set_user_id(user_id)
-    request.state.user_id = user_id
-
-
-class TraceIdFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.trace_id = get_trace_id()
-        record.user_id = get_user_id()
-        return True
-
-
 class PostHogExceptionHandler(logging.Handler):
     """Sends logged exceptions (``logger.exception`` / ``exc_info=True``) to
-    PostHog error tracking, tagged with the trace id that Axiom logs share."""
+    PostHog error tracking, tagged with the trace id that the logs share."""
 
     def __init__(self, client: Any) -> None:
         super().__init__(level=logging.ERROR)
@@ -71,18 +27,20 @@ class PostHogExceptionHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         # The PostHog client logs its own failures; never feed those back in.
-        if not record.exc_info or record.name.startswith("posthog"):
+        # uvicorn repeats exceptions that the request middleware already logged.
+        if not record.exc_info or record.name.startswith(("posthog", "uvicorn")):
             return
         exception = record.exc_info[1]
         if exception is None:
             return
+        context = lens_logs.context()
         try:
             self.client.capture_exception(
                 exception,
-                distinct_id=getattr(record, "user_id", None),
+                distinct_id=context.get("user_id"),
                 properties={
                     "service": SERVICE_NAME,
-                    "trace_id": getattr(record, "trace_id", "-"),
+                    "trace_id": context.get("trace_id", "-"),
                     "logger": record.name,
                     "log_message": record.getMessage(),
                 },
@@ -113,114 +71,27 @@ def get_posthog_client() -> Any:
     return _posthog_client
 
 
-class JsonLogFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        payload: dict[str, Any] = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "level": record.levelname,
-            "logger": record.name,
-            "message": record.getMessage(),
-            "service": SERVICE_NAME,
-            "trace_id": getattr(record, "trace_id", "-"),
-        }
-        user_id = getattr(record, "user_id", None)
-        if user_id:
-            payload["user_id"] = user_id
-
-        if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
-
-        # YouTube download attempts. These names are stable so Axiom can sum
-        # bytes per provider. Proxy URLs are never attached to the record.
-        for key in (
-            "framing_output_format",
-            "framing_revision",
-            "framing_gaming_mode",
-            "framing_tiny_seconds",
-            "framing_tiny_by_reason",
-            "clip_check_revision",
-            "clip_check_flags",
-            "clip_check_flag_count",
-            "clip_check_ran",
-            "clip_check_errors",
-            "clip_check_compromised_share",
-            "clip_check_ms",
-            "youtube_provider",
-            "youtube_video_id",
-            "youtube_download_kind",
-            "youtube_outcome",
-            "youtube_bytes",
-            "youtube_error_type",
-            "youtube_fallback",
-            "task_id",
-            # Task-creation source submissions. Values are sanitized; the raw
-            # query string, fragment, and credentials are never attached.
-            "source_user_id",
-            "source_client",
-            "source_type",
-            "source_domain",
-            "source_url",
-            "source_outcome",
-            "source_status",
-            "source_reason",
-            # Twitch/Kick stream downloads. Host only; no signed URL or proxy secret.
-            "stream_stage",
-            "stream_provider",
-            "stream_source",
-            "stream_kind",
-            "stream_host",
-            "stream_http_status",
-            "stream_exc_type",
-            "stream_bytes",
-            "stream_elapsed_ms",
-            "stream_attempt",
-            "stream_fallback",
-        ):
-            value = getattr(record, key, None)
-            if value not in (None, ""):
-                payload[key] = value
-
-        return json.dumps(payload, ensure_ascii=True)
+def _file_handler(name: str, megabytes: int, level: int = logging.NOTSET) -> logging.Handler:
+    handler = RotatingFileHandler(Path("logs", name), maxBytes=megabytes * 1024 * 1024, backupCount=10)
+    handler.setLevel(level)
+    handler.setFormatter(lens_logs.JsonFormatter(service=SERVICE_NAME))
+    return handler
 
 
+@functools.cache
 def configure_logging() -> None:
-    logs_dir = Path("logs")
-    logs_dir.mkdir(parents=True, exist_ok=True)
+    """Every logger prints to stdout and to ``logs/``, and with LENS_TOKEN goes to Lens."""
+    lens_logs.configure(service=SERVICE_NAME, level=os.getenv("LOG_LEVEL", "info"))
 
-    log_level_name = os.getenv("LOG_LEVEL", "INFO").upper()
-    log_level = getattr(logging, log_level_name, logging.INFO)
-
+    Path("logs").mkdir(exist_ok=True)
     root_logger = logging.getLogger()
-    root_logger.handlers.clear()
-    root_logger.setLevel(log_level)
-
-    formatter = JsonLogFormatter()
-    trace_filter = TraceIdFilter()
-
-    stream_handler = logging.StreamHandler()
-    stream_handler.setLevel(log_level)
-    stream_handler.setFormatter(formatter)
-    stream_handler.addFilter(trace_filter)
-
-    app_file_handler = RotatingFileHandler(logs_dir / "backend.log", maxBytes=20 * 1024 * 1024, backupCount=10)
-    app_file_handler.setLevel(log_level)
-    app_file_handler.setFormatter(formatter)
-    app_file_handler.addFilter(trace_filter)
-
-    error_file_handler = RotatingFileHandler(logs_dir / "backend-error.log", maxBytes=10 * 1024 * 1024, backupCount=10)
-    error_file_handler.setLevel(logging.ERROR)
-    error_file_handler.setFormatter(formatter)
-    error_file_handler.addFilter(trace_filter)
-
-    root_logger.addHandler(stream_handler)
-    root_logger.addHandler(app_file_handler)
-    root_logger.addHandler(error_file_handler)
+    root_logger.addHandler(_file_handler("backend.log", 20))
+    root_logger.addHandler(_file_handler("backend-error.log", 10, logging.ERROR))
 
     posthog_client = get_posthog_client()
     if posthog_client is not None:
-        posthog_handler = PostHogExceptionHandler(posthog_client)
-        posthog_handler.addFilter(trace_filter)
-        root_logger.addHandler(posthog_handler)
+        root_logger.addHandler(PostHogExceptionHandler(posthog_client))
 
-    for logger_name in ("httpx", "httpcore"):
+    # uvicorn.access repeats the request middleware's lines, with query strings that can hold tokens.
+    for logger_name in ("httpx", "httpcore", "uvicorn.access"):
         logging.getLogger(logger_name).setLevel(logging.WARNING)

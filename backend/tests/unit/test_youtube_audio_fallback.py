@@ -5,11 +5,11 @@ import json
 import logging
 from pathlib import Path
 
+from lens_logs import JsonFormatter
 import pytest
 from yt_dlp.utils import DownloadError
 
 from src.config import Config, set_config_override
-from src.observability import JsonLogFormatter
 from src.youtube_proxy import (
     AudioDownloadForbidden,
     DownloadBudgetExceeded,
@@ -234,7 +234,7 @@ def test_https_audio_403_then_hls_succeeds(fallback_run, caplog):
     assert len(matched) == 1
     assert matched[0].youtube_outcome == "success"
     assert matched[0].youtube_download_kind == "audio_hls"
-    payload = json.loads(JsonLogFormatter().format(matched[0]))
+    payload = json.loads(JsonFormatter().format(matched[0]))
     assert payload["youtube_fallback"] == "hls_audio"
     assert payload["youtube_download_kind"] == "audio_hls"
     assert "super-secret-password" not in payload["message"]
@@ -255,7 +255,7 @@ def test_hls_failure_uses_section_path(fallback_run, caplog):
     assert len(matched) == 1
     assert matched[0].youtube_outcome == "success"
     assert matched[0].youtube_download_kind == "section"
-    payload = json.loads(JsonLogFormatter().format(matched[0]))
+    payload = json.loads(JsonFormatter().format(matched[0]))
     assert payload["youtube_fallback"] == "section"
     assert "googlevideo.com" not in payload["message"]
     _assert_no_secrets(caplog)

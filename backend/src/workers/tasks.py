@@ -6,12 +6,13 @@ import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 import json
+import lens_logs
 from arq import Retry
 from arq.worker import func
 from ..repositories.task_run_guard import TaskRunBusy
 from ..youtube_proxy_trial import run_trial_job
 
-from ..observability import configure_logging, set_trace_id, set_user_id
+from ..observability import configure_logging
 
 configure_logging()
 
@@ -55,8 +56,7 @@ async def process_video_task(
     from ..services.task_service import TaskService
     from ..workers.progress import ProgressTracker
 
-    set_trace_id(f"task-{task_id}")
-    set_user_id(user_id)
+    lens_logs.bind(trace_id=f"task-{task_id}", user_id=user_id)
     logger.info(f"Worker processing task {task_id}")
 
     from ..font_registry import fetch_user_font
@@ -229,7 +229,7 @@ async def publish_social_post(ctx: Dict[str, Any], post_id: str) -> Dict[str, An
     """Upload one queued social post to its platform."""
     from ..database import AsyncSessionLocal
 
-    set_trace_id(f"social-{post_id}")
+    lens_logs.bind(trace_id=f"social-{post_id}")
     logger.info("Worker publishing social post %s", post_id)
     async with AsyncSessionLocal() as db:
         service = await _social_service(db)

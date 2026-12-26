@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **This repository is public.** Everything written to it or about it is world-readable and cached forever: PR titles and bodies, commit messages, branch names, code comments, tests and fixtures, `CHANGELOG.md` entries, issues, and review comments. None of it may contain:
 
-- Monitoring issue IDs or URLs (PostHog, Axiom, Sentry, or any other tool), or links into any internal dashboard.
+- Monitoring issue IDs or URLs (PostHog, Lens, Sentry, or any other tool), or links into any internal dashboard.
 - Task, job, user, account, Stripe, customer, subscription, invoice, or charge IDs (including `cus_`, `sub_`, `in_`, `ch_`, `pi_`, `re_` ids and UUIDs that belong to real records).
 - Emails, names, usernames, IP addresses, hostnames, or server names (render workers, cloud machines, and the like).
 - Internal URLs or filesystem paths that reveal private data.
@@ -612,19 +612,22 @@ Edit `backend/src/ai.py`: `simplified_system_prompt` controls selection criteria
 
 Errors and analytics go to self-hosted PostHog (`https://ph.supoclip.com`, project "SupoClip", id `1`;
 history before 2026-11-24 is in EU cloud project `314504`); logs go to
-Axiom (dataset `supoclip-prod`). Everything is off unless tokens are set. Details in
+Lens (`https://lens.yves.computer`, dataset `supoclip-prod`). Everything is off unless tokens are set. Details in
 `docs/observability.md`.
 
 - **Backend/worker:** `src/observability.py` sends every log record with a traceback to
-  PostHog (`POSTHOG_PROJECT_TOKEN`) and stamps logs with `service`, `trace_id`, `user_id`.
-  The auth helpers bind the user (`bind_request_user`).
+  PostHog (`POSTHOG_PROJECT_TOKEN`) and sets up the `lens-logs` SDK. Log with the standard `logging`
+  module; every key in `extra` is shipped. Request middleware and jobs bind `trace_id` and `user_id`
+  with `lens_logs.bind`, the auth helpers with `lens_logs.add_context`.
 - **Web:** `posthog-js` in `instrumentation-client.ts` (analytics, replay, exceptions) via the
-  `/ingest` rewrite; `instrumentation.ts` reports server errors. `lib/trace-fetch.ts` tags
+  `/ingest` rewrite; `instrumentation.ts` reports server errors and sends server `console.*` calls to Lens. `lib/trace-fetch.ts` tags
   every `/api/*` call with `x-trace-id`, which the proxies forward to the backend.
-- **Correlation:** an exception's `trace_id` property matches `trace_id` in Axiom logs
+- **Correlation:** an exception's `trace_id` property matches `trace_id` in the logs
   (worker jobs: `task-<id>`); the PostHog distinct id is the Better Auth user id everywhere.
-- **Logs:** the `vector` service (`observability/vector.yaml`, compose profile `axiom`)
-  ships `supoclip-*` container logs and the host nginx's SupoClip logs.
+- **Logs:** our services send their own (`LENS_TOKEN`, `LENS_DATASET`, `LENS_URL`). The `vector` service
+  (`observability/vector.yaml`, compose profile `lens`) ships only PostgreSQL, Redis, bgutil and the host nginx.
+  Query with `lens query "['supoclip-prod'] | where level == 'error'"` or the MCP server at
+  `https://lens.yves.computer/mcp`.
 
 ## iOS App
 

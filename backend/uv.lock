@@ -2204,6 +2204,14 @@ wheels = [
 ]
 
 [[package]]
+name = "lens-logs"
+version = "0.1.0"
+source = { url = "https://github.com/yvescomputer/lens/releases/download/v0.1.0/lens_logs-0.1.0-py3-none-any.whl" }
+wheels = [
+    { url = "https://github.com/yvescomputer/lens/releases/download/v0.1.0/lens_logs-0.1.0-py3-none-any.whl", hash = "sha256:30b54354a6abf3699dbd8728c8c8515c2f8a8125acf7f49f3820724a8cdaac0e" },
+]
+
+[[package]]
 name = "llvmlite"
 version = "0.47.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4346,6 +4354,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "fastapi" },
     { name = "greenlet" },
+    { name = "lens-logs" },
     { name = "numpy" },
     { name = "openai-whisper" },
     { name = "opencv-python" },
@@ -4394,6 +4403,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=50.0.0" },
     { name = "fastapi", specifier = ">=0.121.0" },
     { name = "greenlet", specifier = ">=2.0.0" },
+    { name = "lens-logs", url = "https://github.com/yvescomputer/lens/releases/download/v0.1.0/lens_logs-0.1.0-py3-none-any.whl" },
     { name = "numpy", specifier = ">=1.24.0" },
     { name = "openai-whisper", specifier = ">=20250625" },
     { name = "opencv-python", specifier = ">=4.8.0" },

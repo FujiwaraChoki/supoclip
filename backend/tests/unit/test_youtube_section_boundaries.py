@@ -4,8 +4,9 @@ import logging
 import unittest
 from pathlib import Path
 
+from lens_logs import JsonFormatter
+
 from src import youtube_source as source
-from src.observability import JsonLogFormatter
 
 
 class SectionBoundaryTests(unittest.TestCase):
@@ -40,6 +41,6 @@ class SectionBoundaryTests(unittest.TestCase):
         record.youtube_error_type = 'YouTubeDownloadError'
         record.task_id = 'task'
         record.youtube_download_kind = 'section_materialization'
-        payload = json.loads(JsonLogFormatter().format(record))
+        payload = json.loads(JsonFormatter().format(record))
         self.assertEqual(payload['youtube_error_type'], 'YouTubeDownloadError')
         self.assertEqual(payload['task_id'], 'task')

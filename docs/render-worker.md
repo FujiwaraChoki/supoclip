@@ -107,7 +107,8 @@ directory and no shared mounts.
 
 ```sh
 install -m 600 deploy/render-worker/.env.example /etc/supoclip/render-compose.env
-# Fill in the values, and put service credentials in the file WORKER_ENV_FILE names.
+# Fill in the values, and put service credentials in the file WORKER_ENV_FILE names
+# (with LENS_TOKEN and LENS_DATASET, to send the worker's logs to Lens).
 docker compose --env-file /etc/supoclip/render-compose.env \
   -f deploy/render-worker/compose.yml up -d --no-build
 docker compose --env-file /etc/supoclip/render-compose.env \

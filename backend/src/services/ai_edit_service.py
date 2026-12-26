@@ -18,6 +18,7 @@ import time
 import uuid
 from typing import Annotated, Any, Literal, Optional, Union
 
+import lens_logs
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..config import get_config
@@ -1341,13 +1342,12 @@ async def edit_fx_plan_job(ctx: dict, job_id: str) -> None:
         from ..database import AsyncSessionLocal
         from ..edit_fx.beats import words_with_timing
         from ..edit_fx.beats_llm import plan_beats
-        from ..observability import set_user_id
         from ..runtime_settings import load_runtime_settings_cache
 
         # Admin-set model keys live in the database.
         async with AsyncSessionLocal() as db:
             await load_runtime_settings_cache(db)
-        set_user_id(request.get("user_id"))
+        lens_logs.bind(user_id=request.get("user_id"))
         words, timing = words_with_timing(request.get("words") or [])
         beats = await plan_beats(words, float(request.get("clip_seconds") or 0), timing=timing, redis=redis)
         await publish({"status": "done", "beats": beats.model_dump(mode="json")})

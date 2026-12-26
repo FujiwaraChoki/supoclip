@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 import os
 import re
 import time
@@ -952,13 +953,20 @@ def main() -> None:
         mcp.run(transport="stdio")
         return
 
+    import lens_logs
     import uvicorn
+    from lens_logs.asgi import LensMiddleware
+
+    # Not with stdio, where stdout is the protocol. FastMCP's own handler would print every line twice.
+    logging.getLogger().handlers.clear()
+    lens_logs.configure(service="mcp", level=mcp.settings.log_level)
 
     uvicorn.run(
-        build_app(),
+        LensMiddleware(build_app(), skip=["/health"]),
         host=SETTINGS.mcp_host,
         port=SETTINGS.mcp_port,
-        log_level=mcp.settings.log_level.lower(),
+        log_config=None,
+        access_log=False,
     )
 
 

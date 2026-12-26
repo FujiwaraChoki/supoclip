@@ -4,6 +4,9 @@ x-backend-environment: &backend-environment
   PYTHONUNBUFFERED: "1"
   POSTHOG_PROJECT_TOKEN: "${POSTHOG_PROJECT_TOKEN:-}"
   POSTHOG_HOST: "${POSTHOG_HOST:-https://eu.i.posthog.com}"
+  LENS_TOKEN: "${LENS_TOKEN:-}"
+  LENS_DATASET: "${LENS_DATASET:-supoclip-prod}"
+  LENS_URL: "${LENS_URL:-https://lens.yves.computer}"
   DATABASE_URL: "postgresql+asyncpg://supoclip:supoclip_password@postgres:5432/supoclip"
   TEMP_DIR: "/app/uploads"
   MEDIA_STORAGE: "${MEDIA_STORAGE:-local}"
@@ -289,6 +292,9 @@ services:
       - TILLY_API_KEY=${TILLY_API_KEY:-}
       - NEXT_PUBLIC_POSTHOG_KEY=${NEXT_PUBLIC_POSTHOG_KEY:-}
       - NEXT_PUBLIC_POSTHOG_HOST=${NEXT_PUBLIC_POSTHOG_HOST:-https://eu.i.posthog.com}
+      - LENS_TOKEN=${LENS_TOKEN:-}
+      - LENS_DATASET=${LENS_DATASET:-supoclip-prod}
+      - LENS_URL=${LENS_URL:-https://lens.yves.computer}
       - NEXT_PUBLIC_MAX_VIDEO_UPLOAD_BYTES=${MAX_VIDEO_UPLOAD_BYTES:-4000000000}
       - STRIPE_CHECKOUT_URL=${STRIPE_CHECKOUT_URL}
       - STRIPE_CUSTOMER_PORTAL_URL=${STRIPE_CUSTOMER_PORTAL_URL}
@@ -391,6 +397,9 @@ services:
       - SUPOCLIP_MCP_REQUIRE_BEARER_AUTH=${SUPOCLIP_MCP_REQUIRE_BEARER_AUTH:-true}
       - SUPOCLIP_APP_URL=${SUPOCLIP_APP_URL:-https://www.supoclip.com}
       - MCP_OAUTH_SECRET=${MCP_OAUTH_SECRET:-}
+      - LENS_TOKEN=${LENS_TOKEN:-}
+      - LENS_DATASET=${LENS_DATASET:-supoclip-prod}
+      - LENS_URL=${LENS_URL:-https://lens.yves.computer}
     restart: unless-stopped
     depends_on:
       backend:
@@ -450,7 +459,8 @@ services:
         condition: service_healthy
 
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.tasks.WorkerSettings"]
+      # No LENS_TOKEN: the check logs a line every time, which says nothing.
+      test: ["CMD", "env", "LENS_TOKEN=", ".venv/bin/arq", "--check", "src.workers.tasks.WorkerSettings"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -484,7 +494,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.cron_worker.CronWorkerSettings"]
+      test: ["CMD", "env", "LENS_TOKEN=", ".venv/bin/arq", "--check", "src.workers.cron_worker.CronWorkerSettings"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -510,7 +520,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.ai_worker.AIWorkerSettings"]
+      test: ["CMD", "env", "LENS_TOKEN=", ".venv/bin/arq", "--check", "src.workers.ai_worker.AIWorkerSettings"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -528,11 +538,12 @@ services:
       - "4416"
     restart: unless-stopped
 
-  # Ships container logs to Axiom. Opt-in: COMPOSE_PROFILES=axiom + AXIOM_TOKEN.
+  # Ships the logs of PostgreSQL, Redis, bgutil and the host nginx to Lens. The app
+  # services send their own (docs/observability.md). Opt-in: COMPOSE_PROFILES=lens + LENS_TOKEN.
   vector:
     image: timberio/vector:0.60.0-alpine
     container_name: supoclip-vector
-    profiles: ["axiom"]
+    profiles: ["lens"]
     volumes:
       - ./observability/vector.yaml:/etc/vector/vector.yaml:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -540,10 +551,11 @@ services:
       - vector_data:/var/lib/vector
     environment:
       # Vector 0.60+ only expands ${...} in its config with this set; without
-      # it the literal "${AXIOM_TOKEN}" is sent and Axiom answers Unauthorized.
+      # it the literal "${LENS_TOKEN}" is sent and Lens answers 401.
       - VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true
-      - AXIOM_TOKEN=${AXIOM_TOKEN:-}
-      - AXIOM_DATASET=${AXIOM_DATASET:-supoclip-prod}
+      - LENS_TOKEN=${LENS_TOKEN:-}
+      - LENS_DATASET=${LENS_DATASET:-supoclip-prod}
+      - LENS_URL=${LENS_URL:-https://lens.yves.computer}
     restart: unless-stopped
 
   # Redis for caching and job queues (useful for video processing)

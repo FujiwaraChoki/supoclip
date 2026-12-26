@@ -23,6 +23,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-23
 
+- **Fixed:** When something fails on our side, the error now includes the trace ID to send to support, instead of a dash. ([#754](https://github.com/FujiwaraChoki/supoclip/pull/754))
 - **Fixed:** Cancelling your subscription in Settings works again for subscribers whose billing we moved to our new Stripe account. ([#753](https://github.com/FujiwaraChoki/supoclip/pull/753))
 - **Fixed:** Your video link stays in the box when you go to checkout and come back, whether you upgraded or changed your mind. The upgrade button also works again after you press Back. ([#753](https://github.com/FujiwaraChoki/supoclip/pull/753))
 
