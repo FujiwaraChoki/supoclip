@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from src import ai
-from src.config import Config
+from src.config import Config, render_cpu_count
 
 
 def test_ai_system_prompts_and_schemas_stay_compact_without_losing_rules():
@@ -37,6 +37,7 @@ def test_ai_system_prompts_and_schemas_stay_compact_without_losing_rules():
 
 def test_clip_render_concurrency_auto_scales_up_to_8_on_high_core_workers(monkeypatch):
     monkeypatch.delenv("CLIP_RENDER_CONCURRENCY", raising=False)
+    monkeypatch.delattr("os.sched_getaffinity", raising=False)
     monkeypatch.setattr("os.cpu_count", lambda: 32)
     assert Config().clip_render_concurrency == 8
 
@@ -48,3 +49,25 @@ def test_clip_render_concurrency_auto_scales_up_to_8_on_high_core_workers(monkey
 
     monkeypatch.setenv("CLIP_RENDER_CONCURRENCY", "10")
     assert Config().clip_render_concurrency == 10
+
+
+def test_pinned_worker_uses_its_cpu_set_unless_explicitly_configured(monkeypatch):
+    monkeypatch.delenv("CLIP_RENDER_CONCURRENCY", raising=False)
+    monkeypatch.setattr("os.cpu_count", lambda: 32)
+    monkeypatch.setattr("os.sched_getaffinity", lambda pid: {2, 4, 6, 8}, raising=False)
+    assert render_cpu_count() == 4
+    assert Config().clip_render_concurrency == 2
+
+    monkeypatch.setenv("CLIP_RENDER_CONCURRENCY", "6")
+    assert Config().clip_render_concurrency == 6
+
+
+def test_render_cpu_count_handles_unavailable_affinity(monkeypatch):
+    def unsupported(pid):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr("os.sched_getaffinity", unsupported, raising=False)
+    monkeypatch.setattr("os.cpu_count", lambda: 16)
+    assert render_cpu_count() == 16
+    monkeypatch.setattr("os.cpu_count", lambda: None)
+    assert render_cpu_count() == 4

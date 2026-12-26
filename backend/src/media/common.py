@@ -44,7 +44,7 @@ except ImportError:  # pragma: no cover - optional transcription backend
     _whisper = None
     _WHISPER_AVAILABLE = False
 
-from ..config import get_config
+from ..config import get_config, render_cpu_count
 
 from ..clip_cleanup import DEFAULT_FILTERED_WORDS, clip_cleanup_enabled
 
@@ -196,7 +196,8 @@ def _parse_encode_threads(raw: Optional[str], default: int = 4) -> int:
 
 # Bound per-encode libx264 threads so high-core servers and concurrent clip renders
 # do not oversubscribe CPU cores and thrash cache. Set FFMPEG_ENCODE_THREADS=0 for auto.
-_DEFAULT_ENCODE_THREADS = max(2, min(4, (os.cpu_count() or 4) // max(2, min(6, (os.cpu_count() or 4) // 4))))
+_RENDER_CPUS = render_cpu_count()
+_DEFAULT_ENCODE_THREADS = max(2, min(4, _RENDER_CPUS // max(2, min(6, _RENDER_CPUS // 4))))
 FFMPEG_ENCODE_THREADS = _parse_encode_threads(
     os.getenv("FFMPEG_ENCODE_THREADS"), default=_DEFAULT_ENCODE_THREADS
 )
