@@ -66,7 +66,8 @@ test("a long stream pasted on Pro: a part to clip, or Creator for all of it with
     max_duration_seconds: upgraded ? 10_800 : 7200, fits: upgraded, min_range_seconds: 60,
   } }));
   await panel.getByTestId("too-long-upgrade").click();
-  await page.waitForURL(/\/$|\/\?/);
+  // The checkout redirect itself; `/` already matched before it, and the page drops the query once it hydrates.
+  await page.waitForURL(/resume=generation/, { waitUntil: "commit" });
   expect(checkout).toMatchObject({ plan: "scale", interval: "month", return_to: "/?resume=generation" });
 
   const banner = page.getByTestId("resume-banner");
@@ -135,7 +136,7 @@ test("a live channel pasted on Pro: Creator offered with its price, then unlocke
   await snap(page, "5-live-pro-offer");
 
   await upsell.getByRole("button", { name: "Upgrade to Creator to clip DemoChannel live" }).click();
-  await page.waitForURL(/\/$|\/\?/);
+  await page.waitForURL(/resume=generation/, { waitUntil: "commit" });
   expect(checkout).toMatchObject({ plan: "scale", interval: "month", return_to: "/?resume=generation" });
   await expect(page.getByRole("textbox").first()).toHaveValue(CHANNEL);
   upgraded = true;
