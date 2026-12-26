@@ -67,7 +67,8 @@
         "disabled": "Klip gratis sedang tidak tersedia. Pilih paket dan aku klip video ini sepenuhnya.",
         "team": "Klip gratis untuk akun pribadi. Pilih paket dan aku klip video ini sepenuhnya.",
         "not_needed": "Paketmu sudah mencakup ini. Ketuk panah dan aku mulai.",
-        "unavailable": "Klip gratis sedang tidak tersedia. Pilih paket dan aku klip video ini sepenuhnya."
+        "unavailable": "Klip gratis sedang tidak tersedia. Pilih paket dan aku klip video ini sepenuhnya.",
+        "throwaway_email": "Klip gratis tidak bisa dipakai dengan email sementara. Masukkan email aslimu di Pengaturan, atau pilih paket dan aku klip video ini sepenuhnya."
       }
     },
     "making": {
