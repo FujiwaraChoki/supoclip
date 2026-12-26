@@ -124,6 +124,8 @@
   "scheduleToAccounts": "为 {count} 个账号定时发布",
   "submittedHint": "已提交的账号不会再次发送。",
   "submissionUnknown": "无法确认此请求。重试前请先检查该片段的发布列表。",
+  "alreadyPosted": "这个片段刚刚已发到 {account}，所以我们没有重复发布。",
+  "postAgain": "再发一次",
   "titleTooLong": "标题请勿超过 {limit} 个字符。",
   "chooseVisibility": "选择可见性",
   "refreshPrivacy": "刷新选项",
