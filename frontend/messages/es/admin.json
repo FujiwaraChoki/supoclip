@@ -411,5 +411,17 @@
     "unavailable": "Solo para espacios gratuitos sin pagos pendientes.",
     "error": "Revisa la hora de inicio, la duración y el plan actual e inténtalo de nuevo.",
     "confirm": "¿Revocar el acceso temporal de {name}?"
+  },
+  "suspend": {
+    "action": "Suspender",
+    "lift": "Levantar suspensión",
+    "badge": "Suspendida",
+    "title": "¿Suspender a {email}?",
+    "body": "Se cierra su sesión en todas partes y no podrá iniciar sesión ni usar claves API. Las publicaciones programadas se cancelan. No se borra nada de lo que creó y puedes levantar la suspensión más tarde.",
+    "reason": "Nota interna (opcional, no se envía)",
+    "notify": "Avisarle por correo de la suspensión",
+    "confirm": "Suspender cuenta",
+    "failed": "No se pudo cambiar la suspensión",
+    "emailFailed": "Cuenta suspendida, pero no se pudo enviar el correo."
   }
 }

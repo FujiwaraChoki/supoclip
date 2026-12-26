@@ -462,6 +462,7 @@ async def claim_due_jobs(limit: int = 10, lease_seconds: int = 60) -> list[dict]
                         SELECT id FROM agent_jobs
                         WHERE status IN ('pending', 'running') AND next_check_at <= NOW()
                           AND (claimed_until IS NULL OR claimed_until < NOW())
+                          AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = agent_jobs.user_id AND u.suspended_at IS NOT NULL)
                         ORDER BY next_check_at
                         LIMIT :limit
                         FOR UPDATE SKIP LOCKED

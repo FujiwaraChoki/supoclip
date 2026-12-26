@@ -362,6 +362,7 @@ async def _claim_due(db: AsyncSession) -> list:
                 SELECT id FROM live_sessions
                 WHERE status = 'active' AND next_check_at <= NOW()
                   AND (claimed_until IS NULL OR claimed_until < NOW())
+                  AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = live_sessions.user_id AND u.suspended_at IS NOT NULL)
                 ORDER BY next_check_at LIMIT {SESSIONS_PER_RUN}
                 FOR UPDATE SKIP LOCKED
             )

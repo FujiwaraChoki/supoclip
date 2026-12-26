@@ -44,6 +44,12 @@ export function SignIn() {
       return;
     }
 
+    if (response.error?.code === "ACCOUNT_SUSPENDED") {
+      setMessage(t("signIn.suspended"));
+      setLoading(false);
+      return;
+    }
+
     if (response.error) {
       setMessage(response.error.message || t(response.error.status >= 500 ? "signIn.serverError" : "signIn.failed"));
       setLoading(false);
