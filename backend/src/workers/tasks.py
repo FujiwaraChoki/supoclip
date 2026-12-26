@@ -341,6 +341,15 @@ async def refresh_social_metrics(ctx: Dict[str, Any]) -> Dict[str, Any]:
     return {"refreshed": refreshed, "purged_oauth_states": purged}
 
 
+async def forget_old_preview_inboxes(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Cron: the privacy policy keeps used-preview hashes for at most a year (onboarding/preview_inbox.py)."""
+    from ..database import AsyncSessionLocal
+    from ..onboarding.preview_inbox import forget_old_inboxes
+
+    async with AsyncSessionLocal() as db:
+        return {"forgotten": await forget_old_inboxes(db)}
+
+
 async def enforce_youtube_data_retention(ctx: Dict[str, Any]) -> Dict[str, Any]:
     """Cron: refresh stored YouTube API data or delete it (docs/youtube-data-retention.md)."""
     from ..database import AsyncSessionLocal

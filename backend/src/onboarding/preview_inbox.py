@@ -5,8 +5,8 @@
 preview starts, the API puts a keyed hash of the inbox on the account; saving its clip copies the
 hash to ``preview_inboxes``. The worker only copies it, so it needs no secret.
 
-No address is stored there and nothing points back at an account. Rows are dropped after a year,
-which the privacy policy promises.
+No address is stored there and nothing points back at an account. The privacy policy promises rows
+are gone within a year: they stop counting after ``KEEP`` and a daily cron deletes them.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_config
 
-KEEP = "INTERVAL '1 year'"
+KEEP = "INTERVAL '360 days'"
 GMAIL = frozenset({"gmail.com", "googlemail.com"})
 
 
@@ -71,16 +71,17 @@ async def inbox_refusal(db: AsyncSession, user_id: str, email: Optional[str]) ->
     return "used" if row.used else "running" if row.running else None
 
 
-async def note_inbox(db: AsyncSession, user_id: str) -> None:
+async def account_inbox(db: AsyncSession, user_id: str) -> Optional[str]:
+    return inbox_hash((await db.execute(text("SELECT email FROM users WHERE id = :id"), {"id": user_id})).scalar())
+
+
+async def note_inbox(db: AsyncSession, user_id: str, inbox: Optional[str]) -> None:
     """Put the inbox's hash on the account as its preview starts. The caller commits."""
-    email = (await db.execute(text("SELECT email FROM users WHERE id = :id"), {"id": user_id})).scalar()
-    await db.execute(
-        text("UPDATE users SET preview_inbox = :inbox WHERE id = :id"), {"inbox": inbox_hash(email), "id": user_id}
-    )
+    await db.execute(text("UPDATE users SET preview_inbox = :inbox WHERE id = :id"), {"inbox": inbox, "id": user_id})
 
 
 async def remember_inbox(db: AsyncSession, user_id: str) -> None:
-    """Record that the account's inbox had its preview, and forget those from over a year ago."""
+    """Record that the account's inbox had its preview."""
     await db.execute(
         text(
             """
@@ -91,4 +92,9 @@ async def remember_inbox(db: AsyncSession, user_id: str) -> None:
         ),
         {"id": user_id},
     )
-    await db.execute(text(f"DELETE FROM preview_inboxes WHERE used_at <= NOW() - {KEEP}"))
+
+
+async def forget_old_inboxes(db: AsyncSession) -> int:
+    result = await db.execute(text(f"DELETE FROM preview_inboxes WHERE used_at <= NOW() - {KEEP}"))
+    await db.commit()
+    return result.rowcount

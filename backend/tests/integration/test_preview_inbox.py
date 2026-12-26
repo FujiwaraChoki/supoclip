@@ -1,12 +1,16 @@
 """One free preview per inbox, across accounts and after deletion (src/onboarding/preview_inbox.py)."""
 
+import asyncio
+
 import pytest
 from sqlalchemy import text
 
 from src.config import get_config
 from src.onboarding.preview import mark_preview_used
 from src.onboarding.preview_inbox import canonical_inbox, inbox_hash
+from src.workers import tasks as worker_tasks
 from tests.fixtures.factories import create_user
+from tests.integration.test_duplicate_source_task import headers_for
 from tests.integration.test_preview_onboarding import _preview, hosted  # noqa: F401
 
 
@@ -60,12 +64,23 @@ async def test_deleting_the_account_does_not_bring_back_a_preview(client, app, a
     assert len(stored) == 1 and set(stored[0]) == {"inbox_hash", "used_at"}
     assert "ann" not in stored[0]["inbox_hash"]
 
-    # After a year it is over, and the next preview made by anyone clears the row.
+    # After a year it is over, and the daily cron deletes the row.
     await db_session.execute(text("UPDATE preview_inboxes SET used_at = NOW() - INTERVAL '366 days'"))
     await db_session.commit()
     assert await _reason(client, auth_headers) == "eligible"
     await _had_a_preview(db_session, "someone@example.com")
+    assert await worker_tasks.forget_old_preview_inboxes({}) == {"forgotten": 1}
     assert (await db_session.execute(text("SELECT COUNT(*) FROM preview_inboxes"))).scalar() == 1
+
+
+async def test_two_accounts_of_one_inbox_starting_together_get_one_preview(client, app, auth_headers, db_session, hosted, monkeypatch):  # noqa: F811
+    await create_user(db_session, user_id="user-1", email="ann.smith@gmail.com", email_verified=True)
+    other = await create_user(db_session, email="annsmith@gmail.com", email_verified=True)
+    await db_session.commit()
+    results = await asyncio.gather(_preview(client, auth_headers), _preview(client, headers_for(other["id"])))
+    assert sorted(r.status_code for r in results) == [200, 403]
+    refused = next(r for r in results if r.status_code == 403)
+    assert refused.json()["detail"]["reason"] == "running"
 
 
 async def test_a_preview_in_the_making_counts_for_the_inbox(client, app, auth_headers, db_session, hosted):  # noqa: F811

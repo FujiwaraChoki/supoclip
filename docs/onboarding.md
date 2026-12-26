@@ -69,8 +69,8 @@ day, never the address. Without Redis or a public address, previews are allowed.
 
 **Per inbox** (`onboarding/preview_inbox.py`): `preview_inboxes` keeps a keyed hash (`BACKEND_AUTH_SECRET`) of
 each inbox that had a preview, so deleting the account doesn't bring back a free one. Gmail dots and `+tags` count
-as the same inbox. It holds no address and no user id, and rows go after a year, as the privacy policy says (change
-both together). The API computes the hash when a preview starts (`users.preview_inbox`); the worker copies it when
+as the same inbox. It holds no address and no user id, and rows stop counting after 360 days and a daily cron
+(`forget_old_preview_inboxes`) deletes them, since the privacy policy says up to one year (change both together). The API computes the hash when a preview starts (`users.preview_inbox`); the worker copies it when
 the clip is saved. Changing the secret forgets everyone; without one, nothing is remembered.
 
 **Unlocking:** `POST /tasks/{id}/unlock` needs a paid plan. It charges the video's minutes like a new
