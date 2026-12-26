@@ -130,7 +130,8 @@
     },
     "retention": {
       "title": "Penyimpanan data",
-      "p1": "Kami menyimpan informasi akunmu, termasuk informasi kampanye dan rujukan yang disimpan saat pendaftaran, selama akunmu aktif. Tugas, video yang diunggah, dan clip yang dihasilkan disimpan sampai kamu menghapusnya atau menghapus akunmu. File pemrosesan sementara dihapus otomatis setelah pemrosesan. Kami dapat menyimpan catatan terbatas sebagaimana diwajibkan untuk tujuan hukum, keamanan, atau akuntansi."
+      "p1": "Kami menyimpan informasi akunmu, termasuk informasi kampanye dan rujukan yang disimpan saat pendaftaran, selama akunmu aktif. Tugas, video yang diunggah, dan clip yang dihasilkan disimpan sampai kamu menghapusnya atau menghapus akunmu. File pemrosesan sementara dihapus otomatis setelah pemrosesan. Kami dapat menyimpan catatan terbatas sebagaimana diwajibkan untuk tujuan hukum, keamanan, atau akuntansi.",
+      "p2": "Jika kamu membuat pratinjau gratis, kami menyimpan versi berkode satu arah (hash berkunci) dari alamat emailmu hingga satu tahun, meskipun kamu menghapus akunmu. Kami hanya memakainya untuk memberi setiap orang satu pratinjau gratis dan mencegah penyalahgunaan. Kode ini tidak memuat alamatmu, dan setelah kamu menghapus akunmu, tidak ada yang menghubungkannya dengan akun itu atau videomu."
     },
     "rights": {
       "title": "Hak & pilihanmu",

@@ -130,7 +130,8 @@
     },
     "retention": {
       "title": "Speicherdauer",
-      "p1": "Wir speichern deine Kontodaten, einschließlich bei der Registrierung gespeicherter Kampagnen- und Empfehlungsdaten, solange dein Konto aktiv ist. Deine Aufgaben, hochgeladenen Videos und erzeugten Clips bleiben, bis du sie oder dein Konto löschst. Temporäre Verarbeitungsdateien werden nach der Verarbeitung automatisch gelöscht. Begrenzte Nachweise können wir aufbewahren, wenn das aus rechtlichen, Sicherheits- oder Buchhaltungsgründen nötig ist."
+      "p1": "Wir speichern deine Kontodaten, einschließlich bei der Registrierung gespeicherter Kampagnen- und Empfehlungsdaten, solange dein Konto aktiv ist. Deine Aufgaben, hochgeladenen Videos und erzeugten Clips bleiben, bis du sie oder dein Konto löschst. Temporäre Verarbeitungsdateien werden nach der Verarbeitung automatisch gelöscht. Begrenzte Nachweise können wir aufbewahren, wenn das aus rechtlichen, Sicherheits- oder Buchhaltungsgründen nötig ist.",
+      "p2": "Wenn du eine kostenlose Vorschau erstellst, speichern wir eine nicht umkehrbare, codierte Version (einen Hash mit Schlüssel) deiner E-Mail-Adresse bis zu einem Jahr lang, auch wenn du dein Konto löschst. Wir nutzen sie nur, damit jede Person eine kostenlose Vorschau bekommt, und um Missbrauch zu verhindern. Sie enthält deine Adresse nicht, und nach dem Löschen deines Kontos verbindet sie nichts mehr mit diesem Konto oder deinen Videos."
     },
     "rights": {
       "title": "Deine Rechte und Wahlmöglichkeiten",

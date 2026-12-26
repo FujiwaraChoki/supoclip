@@ -14,7 +14,7 @@ import {
   COMPANY_REGISTRATION_NUMBER,
 } from "@/lib/site";
 
-const LAST_UPDATED = "2026-12-05";
+const LAST_UPDATED = "2026-12-26";
 const CONTACT_EMAIL = "privacy@supoclip.com";
 
 function formatLegalDate(locale: string) {
@@ -222,6 +222,7 @@ export default async function PrivacyPolicyPage() {
 
           <Section title={t("privacy.retention.title")}>
             <p>{t("privacy.retention.p1")}</p>
+            <p>{t("privacy.retention.p2")}</p>
           </Section>
 
           <Section title={t("privacy.rights.title")}>

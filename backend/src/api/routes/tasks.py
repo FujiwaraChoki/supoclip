@@ -106,6 +106,7 @@ from ...clip_cleanup import (
 )
 from ...video_utils import VALID_OUTPUT_FORMATS
 from ...admin_auth import require_admin_user, user_is_admin
+from ...onboarding.preview_inbox import note_inbox
 from ...onboarding.preview_ip_limit import client_network, take_place
 from ...onboarding.preview import PREVIEW_REFUSALS, is_locked_preview, is_preview, preview_eligibility, preview_state
 from ...source_submission import SourceAttempt
@@ -1594,6 +1595,7 @@ async def _create_task(
                             "message": PREVIEW_REFUSALS.get(preview_access["reason"], "A free preview isn't available."),
                         },
                     )
+                await note_inbox(db, user_id)
             elif team_id:
                 await billing_service.assert_can_create_task(
                     user_id, duration_seconds, team_id=team_id

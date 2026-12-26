@@ -10,6 +10,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **New:** Admins can suspend an account that abuses SupoClip and lift the suspension later. Suspended people are signed out, told by email and pointed to support; nothing they made is deleted. ([#758](https://github.com/FujiwaraChoki/supoclip/pull/758))
 - **Improved:** Free previews no longer work with temporary email addresses. Change your email in Settings to get yours; private relay addresses from Apple, DuckDuckGo, Firefox and similar services still work. ([#759](https://github.com/FujiwaraChoki/supoclip/pull/759))
 - **Improved:** Up to three accounts per network can make a free preview each day. Trying a failed preview again does not count twice. ([#760](https://github.com/FujiwaraChoki/supoclip/pull/760))
+- **Improved:** The free preview is now one per inbox. Deleting your account and signing up again, or adding dots or a +tag to the same address, no longer gives another. To do this we keep a scrambled code of the address, not the address itself, for up to a year; the privacy policy explains it. ([#PRNUM](https://github.com/FujiwaraChoki/supoclip/pull/PRNUM))
 
 ## 2026-12-25
 

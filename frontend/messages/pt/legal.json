@@ -130,7 +130,8 @@
     },
     "retention": {
       "title": "Retenção de dados",
-      "p1": "Mantemos as informações da sua conta, inclusive campanha e indicação salvas no cadastro, enquanto a conta estiver ativa. Suas tarefas, vídeos enviados e clipes gerados ficam guardados até você excluí-los ou excluir a conta. Arquivos temporários de processamento são apagados automaticamente depois do processamento. Podemos manter registros limitados quando necessário por motivos legais, de segurança ou contábeis."
+      "p1": "Mantemos as informações da sua conta, inclusive campanha e indicação salvas no cadastro, enquanto a conta estiver ativa. Suas tarefas, vídeos enviados e clipes gerados ficam guardados até você excluí-los ou excluir a conta. Arquivos temporários de processamento são apagados automaticamente depois do processamento. Podemos manter registros limitados quando necessário por motivos legais, de segurança ou contábeis.",
+      "p2": "Se você fizer uma prévia grátis, guardamos uma versão codificada e irreversível (um hash com chave) do seu e-mail por até um ano, mesmo que você exclua sua conta. Usamos isso só para dar uma prévia grátis por pessoa e evitar abusos. Ela não contém seu endereço e, depois que você exclui sua conta, nada a liga a essa conta ou aos seus vídeos."
     },
     "rights": {
       "title": "Seus direitos e escolhas",
