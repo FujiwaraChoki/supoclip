@@ -9,6 +9,15 @@ Workers on any number of machines consume the same queue (`supoclip_tasks`).
 Any of them may receive a generation, an editor preparation, an export, a
 combine or a social publish.
 
+## CPU allocation
+
+On Linux, the automatic clip and FFmpeg thread budgets use the CPUs available
+to the worker through affinity. For example, a four-CPU cpuset on a 32-CPU
+host selects two concurrent clips instead of eight. Set the affinity before
+starting the worker. A CPU time quota alone does not change the affinity mask.
+Use `CLIP_RENDER_CONCURRENCY`, `FFMPEG_ENCODE_THREADS` and
+`FFMPEG_FILTER_THREADS` to configure explicit limits.
+
 ## Requirements
 
 - **`MEDIA_STORAGE=s3` on the API and on every worker.** With local storage,

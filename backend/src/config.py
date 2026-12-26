@@ -11,6 +11,16 @@ LOCAL_OLLAMA_BASE_URL = "http://localhost:11434/v1"
 DOCKER_OLLAMA_BASE_URL = "http://host.docker.internal:11434/v1"
 
 
+def render_cpu_count() -> int:
+    """Logical CPUs available to this worker, including taskset and cpuset limits."""
+    host = os.cpu_count()
+    try:
+        allowed = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError, NotImplementedError):
+        return host or 4
+    return min(host, allowed) if host and allowed else host or allowed or 4
+
+
 class Config:
     def __init__(self):
         self.openai_api_key = self._get_runtime_setting("OPENAI_API_KEY")
@@ -266,12 +276,11 @@ class Config:
         )
         # How many clips of one task render concurrently on a worker. Auto-scales
         # with available CPU cores (2–8) unless CLIP_RENDER_CONCURRENCY is explicitly set.
-        cpu_count = os.cpu_count() or 4
         configured_clip_concurrency = self._get_int_env("CLIP_RENDER_CONCURRENCY", 0)
         if configured_clip_concurrency > 0:
             self.clip_render_concurrency = min(12, max(1, configured_clip_concurrency))
         else:
-            self.clip_render_concurrency = min(8, max(2, cpu_count // 4))
+            self.clip_render_concurrency = min(8, max(2, render_cpu_count() // 4))
         self.ffmpeg_video_encoder = (
             os.getenv("FFMPEG_VIDEO_ENCODER", "libx264").strip().lower() or "libx264"
         )
