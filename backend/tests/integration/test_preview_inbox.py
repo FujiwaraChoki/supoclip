@@ -19,6 +19,8 @@ async def clean(db_session):
     yield
     await db_session.rollback()
     await db_session.execute(text("DELETE FROM preview_inboxes"))
+    # Their queued previews go with them; one left behind would hold its inbox for the next test.
+    await db_session.execute(text("DELETE FROM users WHERE preview_inbox IS NOT NULL"))
     await db_session.commit()
 
 
@@ -77,7 +79,7 @@ async def test_two_accounts_of_one_inbox_starting_together_get_one_preview(clien
     await create_user(db_session, user_id="user-1", email="ann.smith@gmail.com", email_verified=True)
     other = await create_user(db_session, email="annsmith@gmail.com", email_verified=True)
     await db_session.commit()
-    results = await asyncio.gather(_preview(client, auth_headers), _preview(client, headers_for(other["id"])))
+    results = await asyncio.gather(*(_preview(client, h) for h in (auth_headers, headers_for(other["id"]))))
     assert sorted(r.status_code for r in results) == [200, 403]
     refused = next(r for r in results if r.status_code == 403)
     assert refused.json()["detail"]["reason"] == "running"
