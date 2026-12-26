@@ -130,7 +130,8 @@
     },
     "retention": {
       "title": "Data Retention",
-      "p1": "We retain your account information, including any campaign and referral information saved at sign-up, for as long as your account is active. Your tasks, uploaded videos, and generated clips are retained until you delete them or delete your account. Temporary processing files are deleted automatically after processing. We may retain limited records as required for legal, security, or accounting purposes."
+      "p1": "We retain your account information, including any campaign and referral information saved at sign-up, for as long as your account is active. Your tasks, uploaded videos, and generated clips are retained until you delete them or delete your account. Temporary processing files are deleted automatically after processing. We may retain limited records as required for legal, security, or accounting purposes.",
+      "p2": "If you make a free preview, we keep a one-way coded version (a keyed hash) of your email address for up to one year, even if you delete your account. We use it only to give each person one free preview and prevent abuse. It doesn't contain your address, and once you delete your account nothing connects it to that account or your videos."
     },
     "rights": {
       "title": "Your Rights & Choices",

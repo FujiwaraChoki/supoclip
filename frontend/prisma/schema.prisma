@@ -102,6 +102,7 @@ model User {
   onboarding_answers      Json?     @db.JsonB
   onboarding_completed_at DateTime? @db.Timestamptz
   preview_used_at         DateTime? @db.Timestamptz
+  preview_inbox           String?   @db.VarChar(64)
   product_updates_unsubscribed_at DateTime? @db.Timestamptz
 
   // Monetization and billing
@@ -790,4 +791,13 @@ model PlanGrantEvent {
   created_at DateTime @default(now()) @db.Timestamptz
 
   @@map("plan_grant_events")
+}
+
+// Inboxes that had their free preview: a keyed hash, kept a year (backend/src/onboarding/preview_inbox.py).
+model PreviewInbox {
+  inbox_hash String   @id @db.VarChar(64)
+  used_at    DateTime @default(now()) @db.Timestamptz
+
+  @@index([used_at])
+  @@map("preview_inboxes")
 }

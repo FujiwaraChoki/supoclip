@@ -130,7 +130,8 @@
     },
     "retention": {
       "title": "Conservación de datos",
-      "p1": "Conservamos la información de tu cuenta, incluida la de campañas y referidos guardada al registrarte, mientras la cuenta esté activa. Tus tareas, videos subidos y clips generados se conservan hasta que los elimines o elimines tu cuenta. Los archivos temporales de procesamiento se borran automáticamente después del procesamiento. Podemos conservar registros limitados cuando haga falta por motivos legales, de seguridad o contables."
+      "p1": "Conservamos la información de tu cuenta, incluida la de campañas y referidos guardada al registrarte, mientras la cuenta esté activa. Tus tareas, videos subidos y clips generados se conservan hasta que los elimines o elimines tu cuenta. Los archivos temporales de procesamiento se borran automáticamente después del procesamiento. Podemos conservar registros limitados cuando haga falta por motivos legales, de seguridad o contables.",
+      "p2": "Si haces una vista previa gratis, guardamos una versión codificada e irreversible (un hash con clave) de tu correo electrónico durante un máximo de un año, aunque elimines tu cuenta. Solo la usamos para dar una vista previa gratis por persona y evitar abusos. No contiene tu dirección y, cuando eliminas tu cuenta, nada la relaciona con esa cuenta ni con tus videos."
     },
     "rights": {
       "title": "Tus derechos y opciones",

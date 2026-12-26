@@ -47,7 +47,8 @@ asks the home question itself after a Creator checkout.
 `backend/src/onboarding/preview.py`. `POST /tasks/` with `"preview": true` makes one. It is allowed
 when the flag is on, the install is monetized, the account has no paid plan, isn't in a team, has
 confirmed its email, isn't on a throwaway mail service (`onboarding/throwaway_email.py`: a public domain
-list plus the domain's mail servers; privacy relays are fine and a failed lookup refuses nobody), hasn't finished a preview (`users.preview_used_at`), has none running, fewer than
+list plus the domain's mail servers; privacy relays are fine and a failed lookup refuses nobody), hasn't finished a preview (`users.preview_used_at`), has none running, uses an inbox no other
+account had or is getting a preview on (below), fewer than
 `PREVIEW_IP_DAILY_LIMIT` (default 3, 0 = off) other accounts on the same network made one in the last 24 hours, and the
 previews started across everyone in the last 24 hours are under `PREVIEW_DAILY_LIMIT` (default 300). The
 video (a link or an upload) must be at most `PREVIEW_MAX_MINUTES` long (default 90). A preview is plain
@@ -65,6 +66,12 @@ re-rendering answer 402 `PREVIEW_LOCKED` (`_refuse_locked_preview` in `api/route
 The web server forwards the browser's address (`x-supoclip-client-ip`), trusted only on signed requests;
 direct API callers are counted by nginx's `X-Real-IP`. IPv6 counts per /64. Redis keeps a keyed hash for a
 day, never the address. Without Redis or a public address, previews are allowed.
+
+**Per inbox** (`onboarding/preview_inbox.py`): `preview_inboxes` keeps a keyed hash (`BACKEND_AUTH_SECRET`) of
+each inbox that had a preview, so deleting the account doesn't bring back a free one. Gmail dots and `+tags` count
+as the same inbox. It holds no address and no user id, and rows stop counting after 360 days and a daily cron
+(`forget_old_preview_inboxes`) deletes them, since the privacy policy says up to one year (change both together). The API computes the hash when a preview starts (`users.preview_inbox`); the worker copies it when
+the clip is saved. Changing the secret forgets everyone; without one, nothing is remembered.
 
 **Unlocking:** `POST /tasks/{id}/unlock` needs a paid plan. It charges the video's minutes like a new
 project and runs the same job again. The checkpointed transcript and candidates are reused, so the

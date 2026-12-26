@@ -8,7 +8,8 @@ the video's minutes and renders the rest in place, reusing the transcript and an
 Who may start one (``preview_eligibility``): the ``pebble_onboarding`` flag is on, the install
 is monetized, the account has no paid plan, isn't in a team workspace, has confirmed its email (one
 that isn't a throwaway inbox, ``throwaway_email.py``),
-hasn't finished a preview, has none running, fewer than ``PREVIEW_IP_DAILY_LIMIT`` other accounts
+hasn't finished a preview, has none running (on any account with the same inbox, deleted ones
+included, ``preview_inbox.py``), fewer than ``PREVIEW_IP_DAILY_LIMIT`` other accounts
 on the same network made one today (``preview_ip_limit.py``), and today's previews across everyone are
 under ``PREVIEW_DAILY_LIMIT`` (a cost brake). The video must be at most ``PREVIEW_MAX_MINUTES`` long.
 A preview is used up when its clip is saved; one that fails before that doesn't use it up.
@@ -29,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import feature_flags
 from ..config import get_config
 from ..services.billing_service import BillingService, grants_paid_access
+from .preview_inbox import inbox_refusal, remember_inbox
 from .preview_ip_limit import has_place
 from .throwaway_email import is_throwaway_email
 from .variant import FLAG
@@ -144,6 +146,9 @@ async def preview_eligibility(
     ).fetchone()
     if running is not None:
         return {**result, "reason": "running"}
+    elsewhere = await inbox_refusal(db, user_id, row.email)
+    if elsewhere:
+        return {**result, "reason": elsewhere}
     if await is_throwaway_email(row.email):
         return {**result, "reason": "throwaway_email"}
     if not await has_place(network, user_id):
@@ -165,6 +170,7 @@ async def mark_preview_used(db: AsyncSession, user_id: str) -> None:
         text("UPDATE users SET preview_used_at = COALESCE(preview_used_at, NOW()) WHERE id = :id"),
         {"id": user_id},
     )
+    await remember_inbox(db, user_id)
 
 
 def pick_preview(segments: list[dict[str, Any]]) -> int:

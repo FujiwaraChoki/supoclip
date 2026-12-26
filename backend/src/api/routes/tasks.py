@@ -106,6 +106,7 @@ from ...clip_cleanup import (
 )
 from ...video_utils import VALID_OUTPUT_FORMATS
 from ...admin_auth import require_admin_user, user_is_admin
+from ...onboarding.preview_inbox import account_inbox, note_inbox
 from ...onboarding.preview_ip_limit import client_network, take_place
 from ...onboarding.preview import PREVIEW_REFUSALS, is_locked_preview, is_preview, preview_eligibility, preview_state
 from ...source_submission import SourceAttempt
@@ -1567,7 +1568,11 @@ async def _create_task(
         except WorkflowRequestError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.to_detail()) from None
 
+        # Accounts sharing an inbox wait for each other, or two starting at once would both get a preview.
+        inbox = await account_inbox(db, user_id) if preview else None
         async with generation_allowance_guard(
+            db, f"preview-inbox:{inbox}", enabled=inbox is not None
+        ), generation_allowance_guard(
             db, user_id, enabled=runtime_config.monetization_enabled, team_id=team_id
         ):
             if idempotency:
@@ -1594,6 +1599,7 @@ async def _create_task(
                             "message": PREVIEW_REFUSALS.get(preview_access["reason"], "A free preview isn't available."),
                         },
                     )
+                await note_inbox(db, user_id, inbox)
             elif team_id:
                 await billing_service.assert_can_create_task(
                     user_id, duration_seconds, team_id=team_id
