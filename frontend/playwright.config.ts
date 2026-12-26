@@ -50,7 +50,9 @@ export default defineConfig({
       },
     },
     {
-      command: `pnpm exec next dev --hostname 127.0.0.1 --port ${frontendPort}`,
+      // Turbopack, as in `pnpm dev`. Webpack rebuilds every open route when a new one is visited, and two
+      // tests opening pages at once then froze the server for over a minute.
+      command: `pnpm exec next dev --turbopack --hostname 127.0.0.1 --port ${frontendPort}`,
       url: frontendBaseUrl,
       reuseExistingServer: !process.env.CI,
       env: {
