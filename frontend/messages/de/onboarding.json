@@ -68,7 +68,8 @@
         "team": "Gratis-Clips gibt es für persönliche Konten. Wähl einen Plan und ich clippe dieses Video komplett.",
         "not_needed": "Dein Plan deckt das schon ab. Tipp auf den Pfeil und ich lege los.",
         "unavailable": "Gratis-Clips gibt es gerade nicht. Wähl einen Plan und ich clippe dieses Video komplett.",
-        "throwaway_email": "Gratis-Clips gehen nicht mit Wegwerf-Adressen. Trag in den Einstellungen deine echte E-Mail ein, oder wähl einen Plan und ich clippe dieses Video komplett."
+        "throwaway_email": "Gratis-Clips gehen nicht mit Wegwerf-Adressen. Trag in den Einstellungen deine echte E-Mail ein, oder wähl einen Plan und ich clippe dieses Video komplett.",
+        "network_limit": "In deinem Netzwerk sind die Gratis-Clips für heute aufgebraucht. Versuch es morgen wieder, oder wähl einen Plan und ich fange sofort an."
       }
     },
     "making": {

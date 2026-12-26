@@ -547,7 +547,7 @@ platform) is guided by Agent: a scripted intro on home, then a docked guide on t
 (`frontend/src/components/onboarding/`). It was an A/B test against the old onboarding until 2026-11-25. Their first clip is free: `POST /tasks/` with `"preview": true`
 renders only the best clip and lists the rest as locked moments in `tasks.preview` (never charged; edits answer 402
 `PREVIEW_LOCKED`); `POST /tasks/{id}/unlock` charges the minutes and renders the rest in place. Checkout takes
-`return_to` back to the project. Limits: `PREVIEW_MAX_MINUTES`, `PREVIEW_DAILY_LIMIT`. Full design: `docs/onboarding.md`.
+`return_to` back to the project. Limits: `PREVIEW_MAX_MINUTES`, `PREVIEW_DAILY_LIMIT`, `PREVIEW_IP_DAILY_LIMIT` (accounts per network per day). Full design: `docs/onboarding.md`.
 
 ### Workflows (series, topic clips, recap, trailer)
 

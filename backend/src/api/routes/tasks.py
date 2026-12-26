@@ -106,6 +106,7 @@ from ...clip_cleanup import (
 )
 from ...video_utils import VALID_OUTPUT_FORMATS
 from ...admin_auth import require_admin_user, user_is_admin
+from ...onboarding.preview_ip_limit import client_network, take_place
 from ...onboarding.preview import PREVIEW_REFUSALS, is_locked_preview, is_preview, preview_eligibility, preview_state
 from ...source_submission import SourceAttempt
 from ...workflows.contracts import workflow_spec_from_task
@@ -1315,7 +1316,9 @@ async def _create_task(
     preview = data.get("preview") is True
     preview_access: Dict[str, Any] | None = None
     if preview:
-        preview_access = await preview_eligibility(db, user_id, team_id, client_platform(request))
+        preview_access = await preview_eligibility(
+            db, user_id, team_id, client_platform(request), network=client_network(request)
+        )
         if not preview_access["eligible"]:
             raise HTTPException(
                 status_code=403,
@@ -1576,7 +1579,12 @@ async def _create_task(
             if preview:
                 # Free: no minutes are checked or charged. Checked again under the account's lock: two
                 # requests at once would otherwise both pass the check above and make two free previews.
-                preview_access = await preview_eligibility(db, user_id, team_id, client_platform(request))
+                preview_access = await preview_eligibility(
+            db, user_id, team_id, client_platform(request), network=client_network(request)
+        )
+                if preview_access["eligible"] and not await take_place(client_network(request), user_id):
+                    # Another account on this network took the last place since the check.
+                    preview_access = {**preview_access, "eligible": False, "reason": "network_limit"}
                 if not preview_access["eligible"]:
                     raise HTTPException(
                         status_code=403,
