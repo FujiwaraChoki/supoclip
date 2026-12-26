@@ -20,6 +20,7 @@ from pathlib import Path
 import uuid
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from .editor_document import editor_dir
 
@@ -35,6 +36,8 @@ STALE_PREPARE_SECONDS = 300
 # Redis after this long was lost, not slow.
 LOST_JOB_GRACE_SECONDS = 60
 ACTIVE = ("queued", "rendering")
+# The partial unique index that allows one queued or rendering save of an export.
+ACTIVE_APPLY_INDEX = "editor_jobs_one_active_apply_idx"
 INTERRUPTED_PREPARE = "Preparing this clip was interrupted. Retry."
 INTERRUPTED_RENDER = "The export stopped before it finished. Your draft is safe; retry the export."
 LOST_RENDER = "The rendering worker did not pick up this export. Your draft is safe; retry the export."
@@ -79,6 +82,27 @@ def present_job(row) -> dict:
     if row["error"]:
         job["error"] = row["error"]
     return {**job, **(_json(row["result"]) or {})}
+
+
+class ApplyRaceLost(Exception):
+    """Another save of the export was inserted first and has already finished; check the export again."""
+
+
+def _violates(exc: IntegrityError, constraint: str) -> bool:
+    """True only for a unique violation on ``constraint``."""
+    cause = getattr(exc.orig, "__cause__", None)
+    sqlstate = getattr(cause, "sqlstate", None) or getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+    name = getattr(cause, "constraint_name", None)
+    if name is None:
+        name = constraint if constraint in str(exc.orig) else None
+    return sqlstate == "23505" and name == constraint
+
+
+_ACTIVE_APPLY = """
+    SELECT id, status, progress, error, result FROM editor_jobs
+    WHERE session_id = :key AND kind = 'apply' AND status IN ('queued', 'rendering')
+      AND request->>'source_job_id' = :source
+"""
 
 
 class EditorStore:
@@ -375,6 +399,53 @@ class EditorStore:
             await db.commit()
         return True
 
+    async def create_apply_job(
+        self, key: str, job_id: str, source_job_id: str, *, limit: int = MAX_ACTIVE_JOBS
+    ) -> tuple[dict, bool] | None:
+        """Queue the job that saves export ``source_job_id`` to the clip, at most one at a time.
+
+        Returns the job and whether it was created here; a retry while one is queued or rendering
+        gets that one. None when the session is no longer ready or already has ``limit`` jobs.
+        """
+        async with self._session() as db:
+            await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 113471))"), {"key": key})
+            status = (await db.execute(text("""
+                SELECT asset->>'status' FROM editor_sessions WHERE id = :key
+            """), {"key": key})).scalar()
+            if status != "ready":
+                await db.rollback()
+                return None
+            existing = (await db.execute(text(_ACTIVE_APPLY), {"key": key, "source": source_job_id})).mappings().first()
+            if existing:
+                await db.rollback()
+                return present_job(existing), False
+            active = (await db.execute(text("""
+                SELECT COUNT(*) FROM editor_jobs WHERE session_id = :key AND status IN ('queued', 'rendering')
+            """), {"key": key})).scalar()
+            if active >= limit:
+                await db.rollback()
+                return None
+            try:
+                async with db.begin_nested():
+                    row = (await db.execute(text("""
+                        INSERT INTO editor_jobs (id, session_id, kind, status, request)
+                        VALUES (:id, :key, 'apply', 'queued', CAST(:request AS JSONB))
+                        RETURNING id, status, progress, error, result
+                    """), {"id": job_id, "key": key, "request": json.dumps({"source_job_id": source_job_id})})
+                    ).mappings().first()
+            except IntegrityError as exc:
+                # A save that got past the lock (an older replica, a direct write) won the index.
+                # The savepoint is rolled back; hand back that save like the reuse above.
+                if not _violates(exc, ACTIVE_APPLY_INDEX):
+                    raise
+                winner = (await db.execute(text(_ACTIVE_APPLY), {"key": key, "source": source_job_id})).mappings().first()
+                await db.rollback()
+                if winner:
+                    return present_job(winner), False
+                raise ApplyRaceLost(source_job_id) from exc
+            await db.commit()
+        return present_job(row), True
+
     async def job(self, key: str, job_id: str) -> dict | None:
         async with self._session() as db:
             row = (await db.execute(text("""
@@ -397,7 +468,7 @@ class EditorStore:
         """Look up a job across sessions belonging to ``(task_id, clip_id)`` (survives filename migration)."""
         async with self._session() as db:
             row = (await db.execute(text("""
-                SELECT j.id, j.session_id, j.kind, j.status, j.progress, j.error, j.result, j.request
+                SELECT j.id, j.session_id, s.filename, j.kind, j.status, j.progress, j.error, j.result, j.request
                 FROM editor_jobs j
                 JOIN editor_sessions s ON s.id = j.session_id
                 WHERE j.id = :id AND s.task_id = :task_id AND s.clip_id = :clip_id
@@ -407,6 +478,7 @@ class EditorStore:
         return {
             **present_job(row),
             "session_id": row["session_id"],
+            "session_filename": row["filename"],
             "kind": row["kind"],
             "request": _json(row["request"]) or {},
         }
