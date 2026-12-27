@@ -14,7 +14,8 @@ export interface CreatorApplication {
 
 export interface CreatorProgramState {
   application: CreatorApplication | null;
-  /** When a declined applicant may apply again; null otherwise. */
+  can_apply: boolean;
+  /** Server time for display when a declined applicant must wait. */
   can_apply_at: string | null;
 }
 
@@ -29,8 +30,7 @@ export function useCreatorProgram(userId: string | undefined, loadError: string)
     queryFn: async (): Promise<CreatorProgramState> => {
       const response = await fetch("/api/affiliates", { cache: "no-store" });
       if (!response.ok) throw new Error(loadError);
-      const data = await response.json();
-      return { application: data.application ?? null, can_apply_at: data.can_apply_at ?? null };
+      return response.json();
     },
     enabled: Boolean(userId),
   });
