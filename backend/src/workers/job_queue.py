@@ -8,6 +8,7 @@ from arq import create_pool
 from arq.connections import RedisSettings, ArqRedis
 from arq.constants import job_key_prefix, result_key_prefix
 from ..config import get_config
+from . import canary
 from .redis_settings import arq_redis_settings, use_socket_options
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,8 @@ class JobQueue:
         """
         pool = await cls.get_pool()
         queue_name = kwargs.pop("_queue_name", DEFAULT_QUEUE_NAME)
+        if queue_name == DEFAULT_QUEUE_NAME:
+            queue_name = await canary.queue_for(pool, function_name, args, queue_name)
         job = await pool.enqueue_job(
             function_name, *args, _queue_name=queue_name, **kwargs
         )

@@ -160,6 +160,24 @@ each machine's worker log to see what it processed.
 `GET /health/worker` reports that at least one video worker is alive; it does
 not say which.
 
+## Trying a release on some accounts first
+
+A canary worker renders for a few accounts on another release while everybody else keeps the current one.
+
+1. Start one more video worker on that release with `VIDEO_QUEUE_NAME=supoclip_canary` and its own scratch directory.
+2. Set `CANARY_QUEUE=supoclip_canary` on the API, on the scheduler and on every worker, the canary included.
+3. The `canary_worker` feature flag in `/admin` picks the accounts: admins by default, everybody with the web switch.
+
+Generations and clip edits that render again (`process_video_task`, `fx_clip_job`) of those accounts go to the canary's
+queue. The studio, exports and publishing stay on the normal workers. When the canary worker is not running, or the
+flag cannot be read, a job goes to the normal queue, so stopping the canary worker (`SIGTERM`) is enough to go back: it
+finishes what it renders and hands the jobs that wait back to the normal queue. After a crash they stay on its queue
+until it runs again.
+
+The canary shares the database, the bucket and the analysis cache with the other workers. A release that selects
+clips differently has to change its cache version (`TRANSCRIPT_ANALYSIS_CACHE_VERSION`), and what it stores must
+stay readable for the current release. The autoscaler does not add machines for jobs on the canary's queue.
+
 ## Dynamic edits renderer (deno)
 
 Build the backend image from the repository root with `docker build -f backend/Dockerfile .`.

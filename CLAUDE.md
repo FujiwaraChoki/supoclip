@@ -451,6 +451,8 @@ switch a feature per platform without a deploy, in the `/admin` "Feature Flags" 
   self-host) in the billing summary. Pricing lists it with `NEXT_PUBLIC_LIVE_CLIPPING=on` (the Docker build default).
 - **`whole_video_parts`:** seeded off on web and iOS (admins bypass). Gates `source.parts = "all"` and the paste check's
   `parts_offer`; plan gate is the same as live clipping (`can_clip_live`). Off stops running sessions (`disabled`).
+- **`canary_worker`:** seeded off (admins bypass), and without effect until `CANARY_QUEUE` is set. Accounts it is on for render on the
+  canary worker, a video worker on another release (`workers/canary.py`, `docs/render-worker.md`); without a live one, on the normal workers.
 - Adding a flag: seed it in a migration (and `init.sql`), add its default to `DEFAULT_FLAGS`, check it with
   `feature_flags.is_enabled(db, key, platform=client_platform(request), user_id=...)`.
 

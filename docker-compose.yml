@@ -1,5 +1,7 @@
 # Settings shared by the API and every worker. Keep service-specific values on each service.
 x-backend-environment: &backend-environment
+  # Queue of a canary video worker (docs/render-worker.md); empty: every job goes to the normal queue.
+  CANARY_QUEUE: "${CANARY_QUEUE:-}"
   PYTHONPATH: "/app"
   PYTHONUNBUFFERED: "1"
   POSTHOG_PROJECT_TOKEN: "${POSTHOG_PROJECT_TOKEN:-}"
@@ -440,6 +442,8 @@ services:
       QUEUE_DELAY_ALERT_SECONDS: "${QUEUE_DELAY_ALERT_SECONDS:-600}"
       QUEUE_DELAY_ALERT_INTERVAL_SECONDS: "${QUEUE_DELAY_ALERT_INTERVAL_SECONDS:-900}"
       EMBED_CRON_WORKER: "${EMBED_CRON_WORKER:-1}"
+      # The queue this video worker reads; set it only on a canary worker.
+      VIDEO_QUEUE_NAME: "${VIDEO_QUEUE_NAME:-}"
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
