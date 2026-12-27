@@ -8,6 +8,37 @@ vi.mock("@/lib/auth-client", () => ({
 describe("CreatorProgramPage", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("shows the form when the browser clock is behind the server", async () => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      application: null,
+      can_apply: true,
+      can_apply_at: new Date(Date.now() + 5000).toISOString(),
+    })));
+
+    render(<CreatorProgramPage />);
+
+    expect(await screen.findByLabelText("Your code")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Apply as a registered business" })).toBeInTheDocument();
+  });
+
+  it("keeps the reapplication wait when the browser clock is ahead", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      application: { status: "declined" },
+      can_apply: false,
+      can_apply_at: new Date(Date.now() - 5000).toISOString(),
+    })));
+
+    render(<CreatorProgramPage />);
+
+    expect(await screen.findByText(/You can apply again on/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Your code")).not.toBeInTheDocument();
+  });
+
   const earnings = {
     terms: { percent: 30, months: 12, hold_days: 30, minimum_payout: 2500 },
     totals: [{ currency: "usd", pending: 840, available: 780, in_transit: 0, paid: 1200 }],

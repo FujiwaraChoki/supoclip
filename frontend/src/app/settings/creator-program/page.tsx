@@ -113,6 +113,7 @@ export default function CreatorProgramPage() {
   const userId = session?.user?.id;
   const program = useCreatorProgram(userId, t("creator.loadFailed"));
   const application = program.data?.application ?? null;
+  const canApply = program.data?.can_apply === true;
   const canApplyAt = program.data?.can_apply_at ?? null;
   const isLoading = program.isPending;
   const [submitError, setError] = useState<string | null>(null);
@@ -178,6 +179,7 @@ export default function CreatorProgramPage() {
     onSuccess: (submitted) => {
       queryClient.setQueryData<CreatorProgramState>(creatorProgramKeys.detail(userId ?? ""), {
         application: submitted,
+        can_apply: false,
         can_apply_at: null,
       });
     },
@@ -210,7 +212,6 @@ export default function CreatorProgramPage() {
     );
   }
 
-  const canApply = canApplyAt !== null && new Date(canApplyAt).getTime() <= Date.now();
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const canSubmit = slugState.state === "available" && platform && profileUrl.trim() && audienceSize && country && (!business || registration) && acceptTerms && !isSubmitting;
   const setSavedCountry = (saved: string) =>

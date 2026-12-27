@@ -43,7 +43,29 @@ describe("/api/affiliates", () => {
     const data = await (await GET()).json();
 
     expect(data.application).toBeNull();
+    expect(data.can_apply).toBe(true);
     expect(data.can_apply_at).not.toBeNull();
+  });
+
+  it("uses the same 30-day wait for displaying and submitting a new application", async () => {
+    const reviewed = new Date("2030-03-01T12:00:00Z");
+    const eligible = new Date("2030-03-31T12:00:00Z");
+    affiliate.findUnique.mockImplementation(async ({ where }) =>
+      where.user_id ? { status: "declined", reviewed_at: reviewed } : null,
+    );
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(eligible.getTime() - 1);
+      expect(await (await GET()).json()).toMatchObject({ can_apply: false, can_apply_at: eligible.toISOString() });
+      expect((await apply(application)).status).toBe(409);
+
+      vi.setSystemTime(eligible);
+      expect(await (await GET()).json()).toMatchObject({ can_apply: true });
+      expect((await apply(application)).status).toBe(201);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("submits an application and notifies admins", async () => {
@@ -88,6 +110,7 @@ describe("/api/affiliates", () => {
   it("blocks a second application while one is pending", async () => {
     affiliate.findUnique.mockResolvedValue({ status: "pending", reviewed_at: null });
 
+    expect(await (await GET()).json()).toMatchObject({ can_apply: false, can_apply_at: null });
     expect((await apply(application)).status).toBe(409);
   });
 

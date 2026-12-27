@@ -169,6 +169,15 @@ export function applyAvailableAt(existing: ExistingApplication, now = new Date()
   return new Date(Math.max(now.getTime(), reviewedAt.getTime() + REAPPLY_AFTER_DAYS * 24 * 60 * 60 * 1000));
 }
 
+/** Use one server timestamp for both the form and the submission check. */
+export function applicationEligibility(existing: ExistingApplication, now = new Date()) {
+  const availableAt = applyAvailableAt(existing, now);
+  return {
+    can_apply: availableAt !== null && availableAt <= now,
+    can_apply_at: availableAt?.toISOString() ?? null,
+  };
+}
+
 export type CreatorOffer = {
   /** Null for a house code, which no creator owns. */
   affiliateUserId: string | null;
