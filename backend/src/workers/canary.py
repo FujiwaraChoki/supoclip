@@ -30,6 +30,12 @@ def video_queue(default: str) -> str:
     return (os.getenv("VIDEO_QUEUE_NAME") or "").strip() or default
 
 
+def video_queues(default: str) -> list[str]:
+    """Every queue a video job may wait on."""
+    queue = canary_queue()
+    return [default, queue] if queue and queue != default else [default]
+
+
 def job_owner(function_name: str, args: Sequence[Any]) -> Optional[str]:
     """Whose clips a job renders. None for a job that always goes to the normal queue."""
     if function_name == "process_video_task" and len(args) > 3:
