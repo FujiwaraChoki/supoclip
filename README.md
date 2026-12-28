@@ -98,6 +98,18 @@ docker compose up -d --build --wait
 
 Open [SupoClip](http://localhost:3107), create an account and upload a short video with speech. Check `docker compose ps` if startup fails. Existing configurations without `FRONTEND_PORT` keep port 3001. See [custom ports](docs/setup.md#5-open-the-application) and [troubleshooting](docs/troubleshooting.md).
 
+## Update a self-hosted installation
+
+Let active jobs finish, then run this from the same Git clone you used to start SupoClip.
+
+```bash
+./update.sh
+```
+
+The app goes offline while the updater backs up PostgreSQL, rebuilds, applies database changes and waits for healthy services. It keeps your `.env` and Docker volumes. Preview incoming commits with `./update.sh --check`.
+
+**Missing the script?** See [updating an older clone and recovering from a failed update](docs/setup.md#update-supoclip).
+
 ## Documentation
 
 Everything beyond this page lives in [`docs/`](docs/README.md):

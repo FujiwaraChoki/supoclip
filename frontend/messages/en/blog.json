@@ -453,10 +453,8 @@
     },
     "upgrade": {
       "heading": "Upgrades and backups",
-      "intro": "<code>init.sql</code> creates the schema only when the Postgres volume is first initialized. After that, nothing updates the schema automatically. If a new version adds files under <code>frontend/prisma/migrations</code> or <code>backend/migrations</code>, apply them yourself before you restart the app. New code running against the old schema fails on missing columns and tables. Back up first, and stop the app services so they don't pick up new code early. The development frontend hot-reloads mounted source.",
-      "apply": "Read each listed file, then apply it in a single transaction. Apply Prisma migrations in timestamp order and backend migrations in number order:",
-      "prisma": "A database created by <code>init.sql</code> has no Prisma migration history. Don't run <code>prisma migrate deploy</code> against it: Prisma would replay every migration from the first one and fail on tables that already exist. If you want Prisma to manage migrations from now on, first baseline it with",
-      "prismaAfter": ", but only for migrations whose changes are already in your schema. Prisma permanently skips any migration you mark as applied, even if its changes are missing.",
+      "intro": "Let active jobs finish, then run this from your SupoClip folder. The app goes offline while the updater backs up PostgreSQL, pulls the latest code, rebuilds and applies database changes. It keeps your <code>.env</code> and waits for services to become healthy.",
+      "details": "Preview incoming commits with <code>./update.sh --check</code>. Database backups are in <code>.supoclip-backups/</code>. If your clone predates the script or an update fails, follow the <guide>update and recovery guide</guide>.",
       "volumes": "Back up the <code>clips</code> and <code>uploads</code> volumes too if you need to keep rendered videos. Never run <code>docker compose down -v</code> on an instance you care about: it deletes every volume, including the database.",
       "customize": "Want to customize the output? Drop <code>.ttf</code> fonts into <code>backend/fonts/</code> and <code>.mp4</code> transitions into <code>backend/transitions/</code>. They appear in the app automatically. For automation, create an API key in Settings and use the <api>REST API</api> or the bundled MCP server."
     }

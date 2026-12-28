@@ -8,6 +8,8 @@ on:
       - '.env.example'
       - 'docker-compose.yml'
       - 'start.sh'
+      - 'update.sh'
+      - 'scripts/selfhost-schema-repair.sql'
       - 'init.sql'
       - '**/Dockerfile*'
       - '**/.dockerignore'
@@ -50,7 +52,7 @@ jobs:
         run: |
           docker compose build frontend backend mcp
           docker compose up -d --no-build --wait --wait-timeout 300
-      - name: Sign up, upload, render and probe the downloaded clip
+      - name: Sign up, update, upload, render and probe the downloaded clip
         run: bash scripts/selfhost-smoke/run.sh
       - name: Show service health on failure
         if: failure()

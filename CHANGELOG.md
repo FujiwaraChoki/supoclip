@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-28
 
+- **New:** Self-hosters can run `./update.sh` to back up PostgreSQL, update SupoClip and check that services are healthy. Run `./update.sh --check` to preview changes. ([Update guide](https://github.com/FujiwaraChoki/supoclip/blob/main/docs/setup.md#update-supoclip))
 - **Improved:** Self-hosted installs now use the production frontend by default. The startup script waits for services to be healthy before showing the app link. ([#770](https://github.com/FujiwaraChoki/supoclip/pull/770))
 - **Fixed:** Sign-in works on self-hosted ARM64 installations using the production frontend image. ([#549](https://github.com/FujiwaraChoki/supoclip/pull/549))
 - **New:** Plan podcast Shorts, organize work for five clients, automate weekly submissions and measure editing time per approved clip. ([#766](https://github.com/FujiwaraChoki/supoclip/pull/766))

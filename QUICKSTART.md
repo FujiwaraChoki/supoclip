@@ -14,6 +14,10 @@ The initial build typically takes 5–10 minutes, depending on hardware and conn
 
 The [API docs](http://localhost:8000/docs) run on the backend. Existing installs without `FRONTEND_PORT` keep host port 3001.
 
+## Update SupoClip
+
+Let active jobs finish and run `./update.sh` from the same clone. Use `./update.sh --check` to preview changes. The [update guide](docs/setup.md#update-supoclip) covers older clones, downtime, database backups and recovery.
+
 ## Troubleshooting
 
 Use `docker compose ps` to check service health and `docker compose logs -f` to follow startup. See [troubleshooting](docs/troubleshooting.md) for database recovery and provider problems. Back up the database before upgrades. Never use `prisma db push` against the shared database because it can remove backend tables.
