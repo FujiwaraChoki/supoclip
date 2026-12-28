@@ -7,7 +7,7 @@ import type { Namespace } from "./config";
  *
  * Server-only catalogs (`blog`, `seo`, `legal`, `affiliate`, `changelog`, `metadata`) and
  * heavy route-scoped catalogs (`marketing`, `editor`, `admin`, `agent`, `auth`, `calendar`,
- * `analytics`, `examples`, `share`) are omitted here and provided only by routes that use
+ * `analytics`, `examples`, `downloads`, `share`) are omitted here and provided only by routes that use
  * them via `<IntlScope>`, cutting ~232 KB of raw JSON from every app route's initial HTML.
  */
 export const CORE_CLIENT_NAMESPACES = [

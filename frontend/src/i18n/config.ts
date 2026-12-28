@@ -32,6 +32,7 @@ export const NAMESPACES = [
   "admin",
   "affiliate",
   "examples",
+  "downloads",
   "status",
   "share",
   "legal",

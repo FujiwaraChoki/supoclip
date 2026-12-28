@@ -9,6 +9,7 @@ SupoClip can be used as a hosted web application, as a native iOS app, or self-h
 - [SupoClip](https://www.supoclip.com/): Product overview, features, pricing, and hosted application access.
 - [GitHub repository](https://github.com/FujiwaraChoki/supoclip): Source code, setup instructions, architecture, license, and contribution history.
 - [SupoClip for iOS](https://apps.apple.com/us/app/supoclip/id6784760040): Native iPhone app on the App Store, backed by the hosted service.
+- [SupoClip for desktop](https://www.supoclip.com/downloads): Alpha app for Mac, Windows, and Linux that works with the hosted service or a self-hosted server.
 
 ## Product pages
 
