@@ -1,9 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { createTranslator } from "next-intl";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import downloads from "../../../messages/en/downloads.json";
-import { desktopDownloadUrl } from "@/lib/desktop-app";
+import { desktopDownloadUrl, FALLBACK_VERSION } from "@/lib/desktop-app";
 import DownloadsPage from "./page";
 
 const request = vi.hoisted(() => ({ userAgent: "" }));
@@ -16,16 +16,20 @@ vi.mock("next-intl/server", () => ({
 vi.mock("@/components/marketing/site-footer", () => ({ SiteFooter: () => <footer /> }));
 vi.mock("@/lib/analytics", () => ({ trackEvent: track }));
 
-beforeEach(() => track.mockReset());
+beforeEach(() => {
+  track.mockReset();
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+});
+afterEach(() => vi.unstubAllGlobals());
 
 it("offers the visitor's own system first and every other one below", async () => {
   request.userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
   render(await DownloadsPage());
   const own = screen.getAllByRole("link", { name: "Download for Windows" });
   expect(own).toHaveLength(2);
-  expect(own[0]).toHaveAttribute("href", desktopDownloadUrl("windows"));
-  expect(screen.getByRole("link", { name: "Download for Mac" })).toHaveAttribute("href", desktopDownloadUrl("mac"));
-  expect(screen.getByRole("link", { name: "Download for Linux" })).toHaveAttribute("href", desktopDownloadUrl("linux"));
+  expect(own[0]).toHaveAttribute("href", desktopDownloadUrl("windows", FALLBACK_VERSION));
+  expect(screen.getByRole("link", { name: "Download for Mac" })).toHaveAttribute("href", desktopDownloadUrl("mac", FALLBACK_VERSION));
+  expect(screen.getByRole("link", { name: "Download for Linux" })).toHaveAttribute("href", desktopDownloadUrl("linux", FALLBACK_VERSION));
 
   own[0].addEventListener("click", (event) => event.preventDefault());
   own[0].click();

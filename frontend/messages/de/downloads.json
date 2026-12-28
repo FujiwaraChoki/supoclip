@@ -32,11 +32,11 @@
   },
   "firstStart": {
     "title": "Beim ersten Öffnen",
-    "body": "Die Alpha ist noch nicht bei Apple oder Microsoft registriert. Dein Computer warnt dich deshalb einmal.",
+    "body": "Windows kennt die Alpha noch nicht und warnt dich einmal.",
     "mac": {
       "1": "Öffne die Datei und zieh SupoClip in den Ordner „Programme“.",
-      "2": "Öffne SupoClip. Wenn macOS meldet, dass die App nicht überprüft werden kann, schließ die Meldung.",
-      "3": "Geh zu Systemeinstellungen → Datenschutz & Sicherheit, scroll nach unten und wähle „Dennoch öffnen“."
+      "2": "Öffne SupoClip und bestätige mit „Öffnen“.",
+      "3": "Klick auf „Sign in“. Der Rest passiert im Browser."
     },
     "windows": {
       "1": "Öffne die Datei.",
@@ -52,7 +52,7 @@
   "alpha": {
     "title": "Gut zu wissen",
     "web": "Clip Studio, Veröffentlichen und der Kalender öffnen sich im Browser.",
-    "updates": "Die App aktualisiert sich noch nicht selbst. Neue Versionen erscheinen auf dieser Seite.",
+    "updates": "Die App aktualisiert sich noch nicht selbst. Wenn sich etwas ändert, gibt es hier am nächsten Tag eine neue Version.",
     "server": "Sie funktioniert mit deinem Konto hier oder mit deinem eigenen SupoClip-Server. Du meldest dich über den Browser an.",
     "source": "Den Quellcode der App findest du <link>auf GitHub</link>."
   }

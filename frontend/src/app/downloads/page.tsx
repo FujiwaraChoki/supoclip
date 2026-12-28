@@ -10,7 +10,7 @@ import { DownloadLink } from "@/components/marketing/download-link";
 import { SiteFooter } from "@/components/marketing/site-footer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DESKTOP_APP_VERSION, DESKTOP_SOURCE_URL, DESKTOP_SYSTEMS, desktopDownloadUrl, desktopSystem } from "@/lib/desktop-app";
+import { DESKTOP_SOURCE_URL, DESKTOP_SYSTEMS, desktopDownloadUrl, desktopSystem, latestDesktopVersion } from "@/lib/desktop-app";
 import { APP_STORE_URL, getSiteUrl } from "@/lib/site";
 
 const STEPS = ["1", "2", "3"] as const;
@@ -34,6 +34,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function DownloadsPage() {
   const t = await getTranslations("downloads");
+  const version = await latestDesktopVersion();
   const userAgent = (await headers()).get("user-agent");
   const yours = desktopSystem(userAgent);
   const onIphone = /iphone/i.test(userAgent ?? "");
@@ -43,8 +44,8 @@ export default async function DownloadsPage() {
     name: "SupoClip",
     applicationCategory: "MultimediaApplication",
     operatingSystem: "macOS 14, Windows 10, Linux",
-    softwareVersion: DESKTOP_APP_VERSION,
-    downloadUrl: DESKTOP_SYSTEMS.map(desktopDownloadUrl),
+    softwareVersion: version,
+    downloadUrl: DESKTOP_SYSTEMS.map((system) => desktopDownloadUrl(system, version)),
     description: t("meta.description"),
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
   };
@@ -64,13 +65,13 @@ export default async function DownloadsPage() {
 
       <main className="px-5 sm:px-8">
         <section className="mx-auto max-w-5xl pb-16 pt-14 text-center md:pb-24 md:pt-20">
-          <Badge variant="secondary">{t("badge", { version: DESKTOP_APP_VERSION })}</Badge>
+          <Badge variant="secondary">{t("badge", { version })}</Badge>
           <h1 className="mx-auto mt-5 max-w-3xl font-display text-4xl font-bold leading-[1.05] tracking-[-0.03em] text-balance sm:text-6xl [&:lang(zh)]:tracking-normal">{t("title")}</h1>
           <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">{t("body")}</p>
           <div className="mt-8 flex flex-col items-center gap-3">
             {yours ? (
               <>
-                <DownloadLink system={yours} main><Download className="size-4" />{t("downloadFor", { system: t(`systems.${yours}.name`) })}</DownloadLink>
+                <DownloadLink system={yours} version={version} main><Download className="size-4" />{t("downloadFor", { system: t(`systems.${yours}.name`) })}</DownloadLink>
                 <p className="text-sm text-muted-foreground">{t(`systems.${yours}.needs`)}</p>
               </>
             ) : onIphone ? (
@@ -91,7 +92,7 @@ export default async function DownloadsPage() {
                   <h3 className="font-semibold">{t(`systems.${system}.name`)}</h3>
                   <p className="mt-0.5 text-sm text-muted-foreground">{t(`systems.${system}.needs`)}</p>
                 </div>
-                <DownloadLink system={system}><Download className="size-4" /><span aria-hidden>{t("download")}</span><span className="sr-only">{t("downloadFor", { system: t(`systems.${system}.name`) })}</span></DownloadLink>
+                <DownloadLink system={system} version={version}><Download className="size-4" /><span aria-hidden>{t("download")}</span><span className="sr-only">{t("downloadFor", { system: t(`systems.${system}.name`) })}</span></DownloadLink>
               </li>
             ))}
             <li className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-5">

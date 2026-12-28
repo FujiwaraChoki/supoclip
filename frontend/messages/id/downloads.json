@@ -32,11 +32,11 @@
   },
   "firstStart": {
     "title": "Saat pertama kali dibuka",
-    "body": "Versi alfa ini belum terdaftar di Apple atau Microsoft, jadi komputer akan memberi peringatan satu kali.",
+    "body": "Windows belum mengenal versi alfa ini dan akan memberi peringatan satu kali.",
     "mac": {
       "1": "Buka berkas, lalu seret SupoClip ke folder Aplikasi.",
-      "2": "Buka SupoClip. Saat macOS menyatakan tidak dapat memeriksa aplikasi, tutup pesannya.",
-      "3": "Buka Pengaturan Sistem → Privasi & Keamanan, gulir ke bawah, lalu pilih “Tetap Buka”."
+      "2": "Buka SupoClip dan konfirmasi dengan “Buka”.",
+      "3": "Klik “Sign in”. Selebihnya berlangsung di browser."
     },
     "windows": {
       "1": "Buka berkas.",
@@ -52,7 +52,7 @@
   "alpha": {
     "title": "Yang perlu diketahui tentang versi alfa",
     "web": "Clip Studio, publikasi, dan kalender terbuka di browser.",
-    "updates": "Aplikasi belum memperbarui diri sendiri. Versi baru muncul di halaman ini.",
+    "updates": "Aplikasi belum memperbarui diri sendiri. Jika ada perubahan, versi baru muncul di sini keesokan harinya.",
     "server": "Aplikasi ini berfungsi dengan akun Anda di sini atau dengan server SupoClip Anda sendiri. Anda masuk lewat browser.",
     "source": "Kode sumber aplikasi ada <link>di GitHub</link>."
   }

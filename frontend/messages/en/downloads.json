@@ -32,11 +32,11 @@
   },
   "firstStart": {
     "title": "Opening it the first time",
-    "body": "The alpha is not registered with Apple or Microsoft yet, so your computer warns you once.",
+    "body": "Windows doesn't know the alpha yet and warns you once.",
     "mac": {
       "1": "Open the file and drag SupoClip into Applications.",
-      "2": "Open SupoClip. When macOS says it can't check the app, close the message.",
-      "3": "Go to System Settings → Privacy & Security, scroll down, and choose Open Anyway."
+      "2": "Open SupoClip and confirm with Open.",
+      "3": "Press Sign in. The rest happens in your browser."
     },
     "windows": {
       "1": "Open the file.",
@@ -52,7 +52,7 @@
   "alpha": {
     "title": "What to know about the alpha",
     "web": "Clip Studio, publishing, and the calendar open in your browser.",
-    "updates": "The app does not update itself yet. New versions appear on this page.",
+    "updates": "The app does not update itself yet. When something changes, a new version appears here the next day.",
     "server": "It works with your account here or with your own SupoClip server. You sign in through your browser.",
     "source": "The app's source code is <link>on GitHub</link>."
   }

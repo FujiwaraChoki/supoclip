@@ -1,6 +1,8 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
-import { desktopDownloadUrl, desktopSystem } from "./desktop-app";
+import { desktopDownloadUrl, desktopSystem, FALLBACK_VERSION, latestDesktopVersion } from "./desktop-app";
+
+afterEach(() => vi.unstubAllGlobals());
 
 it("recognises the systems the app runs on, and nothing else", () => {
   expect(desktopSystem("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/143.0 Safari/537.36")).toBe("mac");
@@ -16,5 +18,22 @@ it("recognises the systems the app runs on, and nothing else", () => {
 });
 
 it("leads to one file of the published release", () => {
-  expect(desktopDownloadUrl("mac")).toMatch(/^https:\/\/github\.com\/FujiwaraChoki\/supoclip\/releases\/download\/desktop-v\d+\.\d+\.\d+\/SupoClip-mac\.dmg$/);
+  expect(desktopDownloadUrl("mac", "0.1.4")).toBe("https://github.com/FujiwaraChoki/supoclip/releases/download/desktop-v0.1.4/SupoClip-mac.dmg");
+});
+
+it("offers the newest release that has a file for every system", async () => {
+  const all = ["SupoClip-mac.dmg", "SupoClip-windows.exe", "SupoClip-linux.tar.gz"].map((name) => ({ name }));
+  const answer = (body: unknown, status = 200) => vi.stubGlobal("fetch", vi.fn(async () => Response.json(body, { status })));
+  answer([
+    { tag_name: "desktop-v0.1.9", assets: all },
+    { tag_name: "desktop-v0.1.10", assets: all },
+    { tag_name: "desktop-v0.1.11", assets: all.slice(1) },
+    { tag_name: "desktop-v0.1.12", assets: all, draft: true },
+    { tag_name: "v2030.1.1", assets: all },
+  ]);
+  expect(await latestDesktopVersion()).toBe("0.1.10");
+  answer({ message: "API rate limit exceeded" }, 403);
+  expect(await latestDesktopVersion()).toBe(FALLBACK_VERSION);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+  expect(await latestDesktopVersion()).toBe(FALLBACK_VERSION);
 });

@@ -64,8 +64,6 @@ The packages it makes are not signed.
    `NOTARY_PROFILE` is the name given to `xcrun notarytool store-credentials` once. Without it Apple does not check the app, and
    macOS warns whoever opens it.
 4. Try the files, then publish the draft. Keep it a pre-release.
-5. Set `DESKTOP_APP_VERSION` in `frontend/src/lib/desktop-app.ts`: the buttons on [/downloads](https://www.supoclip.com/downloads) lead
-   to that release. Not before it is published, or they lead nowhere.
 
 ## The pictures on the sign-in screen
 

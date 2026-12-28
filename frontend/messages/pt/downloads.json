@@ -32,11 +32,11 @@
   },
   "firstStart": {
     "title": "Ao abrir pela primeira vez",
-    "body": "A versão alfa ainda não está registrada na Apple nem na Microsoft, por isso o computador avisa uma vez.",
+    "body": "O Windows ainda não conhece a versão alfa e avisa uma vez.",
     "mac": {
       "1": "Abra o arquivo e arraste o SupoClip para Aplicativos.",
-      "2": "Abra o SupoClip. Quando o macOS disser que não consegue verificar o app, feche a mensagem.",
-      "3": "Vá em Ajustes do Sistema → Privacidade e Segurança, role para baixo e escolha “Abrir Mesmo Assim”."
+      "2": "Abra o SupoClip e confirme com “Abrir”.",
+      "3": "Clique em “Sign in”. O resto acontece no navegador."
     },
     "windows": {
       "1": "Abra o arquivo.",
@@ -52,7 +52,7 @@
   "alpha": {
     "title": "O que saber sobre a versão alfa",
     "web": "O Clip Studio, a publicação e o calendário abrem no navegador.",
-    "updates": "O app ainda não se atualiza sozinho. As novas versões aparecem nesta página.",
+    "updates": "O app ainda não se atualiza sozinho. Quando algo muda, uma nova versão aparece aqui no dia seguinte.",
     "server": "Ele funciona com a sua conta daqui ou com o seu próprio servidor SupoClip. Você entra pelo navegador.",
     "source": "O código-fonte do app está <link>no GitHub</link>."
   }
