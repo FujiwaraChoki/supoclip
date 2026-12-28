@@ -28,9 +28,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Our own Mac tests what the owner of the repository opens. It takes nothing from anybody else, whose code runs on GitHub's.
+        # Our own Mac tests main and what the owner of the repository opens. It takes nothing from anybody else, whose code runs on GitHub's.
         os:
-          - ${{ github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository && 'supoclip-mac' || 'macos-26-intel' }}
+          - ${{ (github.event_name == 'push' || github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository) && 'supoclip-mac' || 'macos-26-intel' }}
           - windows-latest
           - ubuntu-24.04
     runs-on: ${{ matrix.os }}
