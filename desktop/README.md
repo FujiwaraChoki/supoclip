@@ -50,6 +50,15 @@ hayai build
 
 It is not signed or notarised.
 
+## Release
+
+1. Set the new `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge.
+2. Push the tag `desktop-v<version>` on that commit. The `Desktop release` workflow builds for Mac, Windows and Linux into a draft release.
+3. Try the files, then publish the draft. Keep it a pre-release.
+
+`./package-mac.sh` makes the Mac file by hand, for both kinds of Mac. Set `SIGN_IDENTITY` and `NOTARY_PROFILE` (explained in the
+script) to have it signed and notarised; the workflow does neither yet.
+
 `SUPOCLIP_API_URL` and `SUPOCLIP_APP_URL` choose the server during development. `cargo test -- --ignored` also
 checks the keychain of whoever runs it.
 
