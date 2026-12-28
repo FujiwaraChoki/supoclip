@@ -185,6 +185,14 @@
     "loadFailed": "Failed to load API keys",
     "createFailed": "Failed to create API key",
     "revokeFailed": "Failed to revoke API key",
+    "desktop": {
+      "title": "Desktop app",
+      "intro": "Computers signed in to the SupoClip app.",
+      "computer": "Computer",
+      "meta": "Signed in {created} · Last used {used}",
+      "signOut": "Sign out",
+      "signOutFailed": "Couldn't sign this computer out"
+    },
     "mcp": {
       "copy": "Copy {label}",
       "tabs": {

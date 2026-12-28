@@ -21,7 +21,7 @@ How to write instead:
 
 ## Project Overview
 
-SupoClip is an open-source alternative to OpusClip — an AI-powered video clipping tool that transforms long-form content into viral short clips. Licensed under the SupoClip Noncommercial Source License (v1.1: noncommercial use plus monetized use by individual creators; companies, agencies, client work and paid hosting need written permission). Keep the copies in `backend/` and `mcp/` in sync with the root `LICENSE` for packaging.
+SupoClip is an open-source alternative to OpusClip — an AI-powered video clipping tool that transforms long-form content into viral short clips. Licensed under the SupoClip Noncommercial Source License (v1.1: noncommercial use plus monetized use by individual creators; companies, agencies, client work and paid hosting need written permission). Keep the copies in `backend/`, `mcp/` and `desktop/` in sync with the root `LICENSE` for packaging.
 
 ## Development Commands
 
@@ -71,6 +71,7 @@ cd backend && .venv/bin/pytest                  # unit + integration (needs Post
 cd backend && .venv/bin/pytest --no-cov tests/unit/test_workflow_options.py   # one file (coverage gate is in addopts)
 cd frontend && pnpm run test                    # vitest; pnpm run lint && pnpm exec tsc --noEmit
 cd mcp && uv run --with pytest pytest tests -q
+cd desktop && cargo test && cargo clippy --all-targets
 ```
 
 ## Architecture
@@ -651,6 +652,20 @@ first: sticky `{session}` per job, IPv4, optional bgutil PO tokens, audio first,
 then only the padded clip ranges at or below 1080p. Cached audio and sections
 are reused by later edits. `APIFY_EXPENSIVE_FALLBACKS` defaults to off so
 high-cap fallback actors are not called. Runbook: `docs/youtube-download.md`.
+
+## Desktop app
+
+`desktop/` is a native client in Rust on [hayai](https://github.com/yvescomputer/hayai) (pinned by commit in `Cargo.toml`). It is
+a thin client over the REST API, like `mcp/`. Details in `desktop/README.md`.
+
+- **Sign-in** is an OAuth client of its own on every server, hosted included, and never an API key (`api/routes/desktop_oauth.py`:
+  `/oauth/desktop`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`; public client `supoclip-desktop`, PKCE, loopback redirect
+  only). `services/desktop_session_service.py` keeps hashes in `desktop_sessions`: a 1-hour access token (`sda_`, accepted wherever an
+  API key is) and a refresh token (`sdr_`) that rotates; an old one coming back ends the session. It shares the consent page with
+  the MCP server's OAuth. Settings → Agents & API lists the computers; a password reset or email change signs them out.
+- **Finding a server:** the app looks at `localhost:8000`, and `GET /api/desktop` on the web app names its API.
+- **Layers:** `api.rs`, `auth.rs`, `upload.rs` block and run in `hayai::background`; `store.rs` holds the state; `ui/` draws it.
+- **Tests** run the real window against a server inside the test (`tests/common/mod.rs`) and save pictures to `target/pictures`.
 
 ## MCP Server
 

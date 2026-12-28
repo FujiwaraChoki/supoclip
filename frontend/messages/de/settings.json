@@ -185,6 +185,14 @@
     "loadFailed": "API-Schlüssel konnten nicht geladen werden",
     "createFailed": "API-Schlüssel konnte nicht erstellt werden",
     "revokeFailed": "API-Schlüssel konnte nicht widerrufen werden",
+    "desktop": {
+      "title": "Desktop-App",
+      "intro": "Computer, die in der SupoClip-App angemeldet sind.",
+      "computer": "Computer",
+      "meta": "Angemeldet {created} · Zuletzt genutzt {used}",
+      "signOut": "Abmelden",
+      "signOutFailed": "Dieser Computer konnte nicht abgemeldet werden"
+    },
     "mcp": {
       "copy": "{label} kopieren",
       "tabs": {

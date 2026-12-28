@@ -172,3 +172,14 @@ it("shows a key limit hit at decision time", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("You already have 25 active API keys");
   expect(mocks.assign).not.toHaveBeenCalled();
 });
+
+it("signs the desktop app in without speaking of an API key", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(200, {
+    ...REQUEST, kind: "desktop", client_name: "SupoClip Desktop", redirect_host: "127.0.0.1",
+  })));
+  render(<OAuthConsentPage />);
+  expect(await screen.findByText("Allow SupoClip Desktop to use your SupoClip account?")).toBeInTheDocument();
+  expect(screen.getByText(/This signs in the app on this computer/)).toBeInTheDocument();
+  expect(screen.queryByText(/API key/)).not.toBeInTheDocument();
+  expect(screen.queryByText("127.0.0.1")).not.toBeInTheDocument();
+});

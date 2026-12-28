@@ -185,6 +185,14 @@
     "loadFailed": "无法加载 API 密钥",
     "createFailed": "无法创建 API 密钥",
     "revokeFailed": "无法撤销 API 密钥",
+    "desktop": {
+      "title": "桌面应用",
+      "intro": "已登录 SupoClip 应用的电脑。",
+      "computer": "电脑",
+      "meta": "登录于 {created} · 上次使用 {used}",
+      "signOut": "退出登录",
+      "signOutFailed": "无法退出此电脑的登录"
+    },
     "mcp": {
       "copy": "复制{label}",
       "tabs": {

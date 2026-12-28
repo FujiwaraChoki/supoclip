@@ -185,6 +185,14 @@
     "loadFailed": "No se pudieron cargar las claves de API",
     "createFailed": "No se pudo crear la clave de API",
     "revokeFailed": "No se pudo revocar la clave de API",
+    "desktop": {
+      "title": "App de escritorio",
+      "intro": "Ordenadores con sesión iniciada en la app de SupoClip.",
+      "computer": "Ordenador",
+      "meta": "Sesión iniciada {created} · Último uso {used}",
+      "signOut": "Cerrar sesión",
+      "signOutFailed": "No se pudo cerrar la sesión de este ordenador"
+    },
     "mcp": {
       "copy": "Copiar {label}",
       "tabs": {

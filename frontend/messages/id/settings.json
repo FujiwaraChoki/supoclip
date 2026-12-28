@@ -185,6 +185,14 @@
     "loadFailed": "Gagal memuat kunci API",
     "createFailed": "Gagal membuat kunci API",
     "revokeFailed": "Gagal mencabut kunci API",
+    "desktop": {
+      "title": "Aplikasi desktop",
+      "intro": "Komputer yang masuk ke aplikasi SupoClip.",
+      "computer": "Komputer",
+      "meta": "Masuk {created} · Terakhir dipakai {used}",
+      "signOut": "Keluarkan",
+      "signOutFailed": "Gagal mengeluarkan komputer ini"
+    },
     "mcp": {
       "copy": "Salin {label}",
       "tabs": {

@@ -29,7 +29,7 @@ EventName = Literal[
     "onboarding_assigned",
 ]
 
-Client = Literal["web", "ios", "api_key", "mcp"]
+Client = Literal["web", "ios", "desktop", "api_key", "mcp"]
 SourceKind = Literal["youtube", "twitch", "kick", "upload", "video_url", "unknown"]
 
 UPLOAD_URL_PREFIX = "upload://"
@@ -63,17 +63,20 @@ def capture_event(
 
 
 def request_client(request: Any) -> Client:
-    """Which client made the request: ``api_key``, ``mcp``, ``ios`` or ``web``.
+    """Which client made the request: ``api_key``, ``mcp``, ``desktop``, ``ios`` or ``web``.
 
     API keys win: the MCP server identifies itself by its user agent.
     """
     try:
-        from .auth_headers import extract_api_key
+        from .auth_headers import DESKTOP_ACCESS_PREFIX, extract_api_key
         from .feature_flags import client_platform
         from .source_submission import client_label
 
         user_agent = (request.headers.get("user-agent") or "").strip()
-        if extract_api_key(request):
+        token = extract_api_key(request)
+        if token and token.startswith(DESKTOP_ACCESS_PREFIX):
+            return "desktop"
+        if token:
             return "mcp" if user_agent.lower().startswith(MCP_USER_AGENT_PREFIX) else "api_key"
         if client_platform(request) == "ios" or client_label(user_agent) != "web":
             return "ios"
