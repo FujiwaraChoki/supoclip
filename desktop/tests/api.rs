@@ -44,8 +44,9 @@ fn refusals_say_what_to_do() {
 
 #[test]
 fn a_file_goes_to_a_server_without_storage() {
+    // Quotes in a name must not end it early in the form. Windows has no such names.
     let f = Fake::new(|a, _| if a.path == "/upload" { data(json!({ "video_path": "upload://x.mp4" })) } else { data(json!({ "storage": "local" })) });
-    let (at, told) = (video("one \"two\".mp4", 300_000), Mutex::new(0.0f32));
+    let (at, told) = (video(if cfg!(windows) { "one two.mp4" } else { "one \"two\".mp4" }, 300_000), Mutex::new(0.0f32));
     assert_eq!(upload(&f.api(), &at, &AtomicBool::new(false), &|p| *told.lock().unwrap() = p), Ok("upload://x.mp4".into()));
     let a = &f.asked("POST", "/upload")[0];
     assert_eq!(a.header("transfer-encoding"), None);

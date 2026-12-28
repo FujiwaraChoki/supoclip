@@ -157,8 +157,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
+          cache-on-failure: true
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
 
   e2e:
     # Playwright 1.59 does not support ubuntu-latest's Ubuntu 26.04 image.

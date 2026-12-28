@@ -99,7 +99,7 @@ fn open(w: &World, inside: bool, dark: bool) -> Test {
     });
     app.settle();
     let mut t = Test { app, s: kept.get().unwrap(), f };
-    t.wait("the first answers", |t| !inside || t.app.find("412 of 1500 minutes used").is_some());
+    t.wait("the first answers", |t| !inside || t.app.find("412 of 1500 minutes used").is_some() && t.s.projects.with(|p| !p.is_empty()));
     t
 }
 impl Test {
@@ -186,15 +186,15 @@ fn a_link_becomes_a_project() {
 #[test]
 fn instructions_are_only_offered_where_they_are_taken() {
     let mut t = open(&World::new(), true, false);
-    t.app.get("Anything specific?");
+    t.wait_for("Anything specific?");
     drop(t);
     let w = World::new();
     w.set(|v| v["plain"] = json!(true));
     t = open(&w, true, false);
     t.wait("the kinds", |t| !t.f.asked("GET", "/tasks/workflows").is_empty());
-    assert!(t.app.find("Anything specific?").is_none());
     t.app.type_text("https://youtu.be/abcdefghijk");
     t.wait_for("Uses 42 of your 1088 minutes left");
+    assert!(t.app.find("Anything specific?").is_none());
     t.press("Get clips");
     t.wait("the project", |t| !t.f.asked("POST", "/tasks/").is_empty());
     assert_eq!(t.f.asked("POST", "/tasks/")[0].json()["workflow"], "highlights");
@@ -345,6 +345,8 @@ fn pictures_from_the_cache_are_shown() {
         t.app.settle();
         t.s.place.set(Place::Library);
         t.wait_for("6 clips");
+        // The first time they come from the server, which may take a while.
+        t.app.wait_background();
         t.shot("library-cached");
         seen.push(t.app.picture());
     }
