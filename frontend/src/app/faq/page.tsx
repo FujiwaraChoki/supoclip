@@ -10,6 +10,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { getLandingFaqs } from "@/lib/landing-faq";
 import { getSupportedLanguageLabels, LANGUAGE_SUPPORT_SOURCE } from "@/lib/supported-languages";
 import { getSiteUrl } from "@/lib/site";
+import { pageAlternates } from "@/lib/seo";
 
 const LANGUAGE_QUESTIONS = ["detection", "translation", "mixed", "accuracy", "interface"] as const;
 const PROCESSING_QUESTIONS = ["fonts", "cleanup", "providers"] as const;
@@ -19,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: t("metaTitle"),
     description: t("intro"),
-    alternates: { canonical: `${getSiteUrl()}/faq` },
+    alternates: pageAlternates("/faq"),
     openGraph: { title: t("metaTitle"), description: t("intro"), url: `${getSiteUrl()}/faq` },
   };
 }

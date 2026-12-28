@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { Locale } from "@/i18n/config";
+import { pageAlternates } from "@/lib/seo";
 import { getSiteUrl } from "@/lib/site";
 import { creatorGuides } from "@/lib/creator-guides";
 import {
@@ -152,7 +153,7 @@ export const blogPosts: BlogPost[] = [
     eyebrow: "OpusClip alternatives",
     category: "Comparison",
     publishedAt: "2026-11-24",
-    updatedAt: "2026-11-24",
+    updatedAt: "2026-12-28",
     readingTime: "11 min read",
     author: "SupoClip",
     keywords: ["free OpusClip alternatives", "best free OpusClip alternative", "OpusClip alternative free", "free AI clip maker", "free AI video clipper no watermark", "open source OpusClip alternative"],
@@ -286,9 +287,7 @@ export function getBlogPostMetadata(post: BlogPost): Metadata {
     title: { absolute: `${post.title} | SupoClip` },
     description: post.description,
     keywords: post.keywords,
-    alternates: {
-      canonical: url,
-    },
+    alternates: pageAlternates(`/blog/${post.slug}`),
     openGraph: {
       title: post.title,
       description: post.description,

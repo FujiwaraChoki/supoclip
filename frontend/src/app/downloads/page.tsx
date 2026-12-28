@@ -11,6 +11,7 @@ import { SiteFooter } from "@/components/marketing/site-footer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DESKTOP_SOURCE_URL, DESKTOP_SYSTEMS, desktopDownloadUrl, desktopSystem, latestDesktopVersion } from "@/lib/desktop-app";
+import { pageAlternates } from "@/lib/seo";
 import { APP_STORE_URL, getSiteUrl } from "@/lib/site";
 
 const STEPS = ["1", "2", "3"] as const;
@@ -26,7 +27,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { absolute: title },
     description,
-    alternates: { canonical: url },
+    alternates: pageAlternates("/downloads"),
     openGraph: { title, description, url, siteName: "SupoClip", type: "website", images },
     twitter: { card: "summary_large_image", title, description, images },
   };

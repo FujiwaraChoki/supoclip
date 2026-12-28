@@ -1,0 +1,14 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.FujiwaraChoki/supoclip",
+  "title": "SupoClip",
+  "description": "Turn long videos into captioned vertical clips for Shorts, Reels and TikTok.",
+  "repository": {
+    "url": "https://github.com/FujiwaraChoki/supoclip",
+    "source": "github",
+    "subfolder": "mcp"
+  },
+  "version": "0.1.0",
+  "websiteUrl": "https://www.supoclip.com",
+  "remotes": [{ "type": "streamable-http", "url": "https://mcp.supoclip.com/mcp" }]
+}

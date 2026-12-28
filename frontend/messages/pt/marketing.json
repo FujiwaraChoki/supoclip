@@ -247,9 +247,9 @@
     },
     "blog_open_source_video_clippers": {
       "eyebrow": "Open-source comparison",
-      "title": "Compare SupoClip, Clips AI, and Auto-Editor",
-      "label": "Open-source video clippers",
-      "description": "Choose an app, Python library, or command-line tool for the editing job you need."
+      "title": "Open-source OpusClip alternatives",
+      "label": "Open-source alternatives",
+      "description": "SupoClip, AutoClip, OpenShorts and others: setup, offline use and licenses."
     },
     "faq": {
       "label": "Perguntas frequentes"
