@@ -9,8 +9,11 @@ if [ -z "$last" ]; then
     echo "$in_file"
     exit
 fi
+# Files from elsewhere in the repository that are built into the app, such as the caption fonts.
+embedded=$(find src -name '*.rs' -exec perl -ne 'print ":/$1\n" while /include_(?:bytes|str)!\("(?:\.\.\/)+((?:backend|frontend)\/[^"]+)"/g' {} +)
 # Texts and tests do not end up in the app.
-if [ "${1:-}" != force ] && git diff --quiet "$last" HEAD -- . ':!*.md' ':!tests' ':!next-version.sh' ':!set-version.sh'; then
+# shellcheck disable=SC2086
+if [ "${1:-}" != force ] && git diff --quiet "$last" HEAD -- . $embedded ':!*.md' ':!tests' ':!next-version.sh' ':!set-version.sh'; then
     exit
 fi
 # One more than the last, unless Cargo.toml is already ahead: that is how 0.2.0 starts.

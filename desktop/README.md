@@ -52,10 +52,10 @@ The packages it makes are not signed.
 
 ## Releases
 
-They make themselves. The `Desktop release` workflow runs every night and does nothing unless the app changed since the last release;
-texts and tests don't count. Otherwise it builds for Mac, Windows and Linux, signs the Mac app, has Apple notarise it and publishes all
-three files as `desktop-v<version>`. [/downloads](https://www.supoclip.com/downloads) offers the newest release within 15 minutes.
-If one system fails, nothing is published and the next run tries again.
+They make themselves. The `Desktop release` workflow runs every night and does nothing unless the app, or a font built into it,
+changed since the last release; texts and tests don't count. Otherwise it builds for Mac, Windows and Linux, signs the Mac app, has
+Apple notarise it and publishes all three files as `desktop-v<version>`. [/downloads](https://www.supoclip.com/downloads) offers the
+newest release within 15 minutes. If one system fails, nothing is published and the next run tries again.
 
 - **Version:** the last number goes up by itself (`next-version.sh`). For 0.2.0, write that into `Cargo.toml` and `Cargo.lock` with
   `./set-version.sh 0.2.0`.
