@@ -45,6 +45,9 @@ If you are new to the project, start here:
   - Core user workflows
   - Admin features
   - Hosted versus self-host differences
+- [Desktop app](../desktop/README.md)
+  - Signing in to the hosted service or your own server
+  - Building it on Mac, Windows and Linux
 - [Architecture](./architecture.md)
   - Frontend, backend, worker, Redis, PostgreSQL
   - Queue and SSE progress flow
@@ -74,6 +77,8 @@ The current repository snapshot includes:
 
 - `frontend/`: the main Next.js application
 - `backend/`: the FastAPI API and ARQ worker code
+- `desktop/`: the native desktop app (alpha), a client of the REST API
+- `mcp/`: the MCP server, a client of the REST API
 - Root-level infrastructure files such as `docker-compose.yml`, `init.sql`, `.env.example`, and `start.sh`
 
 ## Recommended Reading Paths

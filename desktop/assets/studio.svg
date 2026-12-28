@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
   <!-- The long video on the sign-in screen, and by cropping it the clips. Drawn for SupoClip; nobody in particular. -->
-  <!-- `studio.jpg` is this file, drawn by a browser at its own size: see desktop/README.md. -->
+  <!-- The JPEGs next to it are made from this file: see desktop/README.md. -->
   <defs>
     <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b3836"/><stop offset=".75" stop-color="#262321"/><stop offset="1" stop-color="#171513"/></linearGradient>
     <radialGradient id="glow"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>

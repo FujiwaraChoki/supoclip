@@ -588,6 +588,34 @@ Source file: `backend/src/api/routes/fx.py`. Same auth as fonts.
 - `GET /fx/assets/{sha256}.{ext}`
   - One asset, `Cache-Control: public, max-age=31536000, immutable`. Only hashes in the manifest are served
 
+## Desktop App Sign-In Routes
+
+The [desktop app](../desktop/README.md) is a built-in public OAuth client, `supoclip-desktop`, on every server. It uses the authorization
+code flow with PKCE (`S256`) and returns to a port on the same computer. No other client can use these routes; use an
+[API key](#authenticating-with-api-keys) or the [MCP server](../mcp/README.md) for your own tools.
+
+- `GET /oauth/desktop`
+  - Says whether this is a SupoClip server the app can sign in to: `name`, `self_host`, `app_url`
+- `GET /oauth/authorize`
+  - Checks the request and sends the browser to the consent page, `/oauth/consent`
+- `POST /oauth/token`
+  - Swaps a code (`authorization_code`) or a refresh token (`refresh_token`) for new tokens
+  - The access token (`sda_...`) lasts an hour and is accepted wherever an API key is
+  - The refresh token (`sdr_...`) lasts 90 days from its last use and is replaced every time. Using an old one again ends the session
+- `POST /oauth/revoke`
+  - Signs the computer out. The answer is the same for an unknown token
+- `GET /oauth/sessions`, `DELETE /oauth/sessions/{id}`
+  - The signed-in computers, and signing one out. Web session only, not with a token or an API key
+
+Frontend routes:
+
+- `GET /api/desktop`
+  - Names this installation's API, so that people can enter the address of the web app
+- `GET /api/desktop/sessions`, `DELETE /api/desktop/sessions/{id}`
+  - Proxies for the list under **Agents & API**
+
+Only SHA-256 hashes of the tokens are stored. An account can have 20 computers; signing in on another one signs out the oldest.
+
 ## Admin Routes
 
 Source file:
@@ -707,6 +735,10 @@ Frontend server routes:
 - determine the current user
 - attach auth headers or internal credentials
 - proxy requests to the FastAPI backend
+
+### Desktop app to backend
+
+The desktop app calls the backend directly with its access token. See [Desktop App Sign-In Routes](#desktop-app-sign-in-routes).
 
 ### Admin access
 

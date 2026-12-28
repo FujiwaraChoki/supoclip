@@ -291,6 +291,30 @@ The UI opens, but parts of it fail to load or authenticated actions do not work.
 - Verify users/session tables exist in PostgreSQL
 - Verify app URL and auth URL match your active hostname
 
+## Desktop App Cannot Connect
+
+### "No SupoClip answers there"
+
+- Enter the address you open SupoClip with in the browser
+- Update the server. `GET /oauth/desktop` on the API has to answer with `"name": "SupoClip"`
+
+### "Your SupoClip was found, but not its API"
+
+The web app named an API address that the computer cannot reach, often `localhost`. Set `NEXT_PUBLIC_API_URL` to an address that works from
+that computer, and rebuild the frontend.
+
+### "This address needs https://"
+
+Plain `http` is only accepted for the same computer and private networks. Put the server behind HTTPS.
+
+### "Use SupoClip on this computer" is missing
+
+The app looks at `http://localhost:8000`. With another port, choose **Use your own server** and enter the address of the web app.
+
+### The app asks to sign in again
+
+The computer was signed out under **Agents & API**, the password or email was changed, or the app was not opened for 90 days.
+
 ## Fonts Are Missing or Upload Fails
 
 ### Symptom

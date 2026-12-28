@@ -41,7 +41,7 @@ SupoClip is an open-source, AI-powered video clipping tool. Give it a long video
 |---|---|
 | **Hosted web app** | [www.supoclip.com](https://www.supoclip.com) — no infrastructure to run |
 | **iOS app** | [SupoClip on the App Store](https://apps.apple.com/us/app/supoclip/id6784760040) — the same hosted pipeline, from your iPhone |
-| **Desktop app** | [`desktop/`](desktop/) — native app for Mac, Windows and Linux (alpha), for the hosted service or your own server (build it from source for now) |
+| **Desktop app (alpha)** | [`desktop/`](desktop/) — a native app for Mac, Windows and Linux that works with the hosted service or your own server. [Build it from source](desktop/README.md#build) for now |
 | **Self-host** | Docker Compose setup below, or the step-by-step [self-hosting tutorial](https://www.supoclip.com/blog/self-host-supoclip-docker) — free for noncommercial use and for individual creators on their own hardware |
 | **MCP server** | [`mcp/`](mcp/) — use SupoClip from Claude, Cursor, and other MCP clients |
 | **REST API** | API keys from `/settings/api-keys` authenticate the backend directly — see the [API reference](docs/api-reference.md) |
@@ -71,6 +71,18 @@ SupoClip gives you the same core pipeline without the leash:
 - **Direct publishing** — connect your own YouTube, TikTok and Instagram accounts, then post or schedule clips from the task page
 - **Performance loop** — views, likes, comments and shares flow back from each platform and steer future clip selection toward what works for your audience
 - **Real-time progress** — live pipeline updates streamed to the browser while your video processes
+
+## Desktop App (alpha)
+
+<p align="center">
+  <img src="docs/images/desktop/sign-in.jpg" alt="Sign-in screen of the SupoClip desktop app, next to a long video that becomes three short clips" width="100%" />
+</p>
+
+Paste a link or drop in a video, follow the progress, then play your clips, save them or drag them into another app. It is a native app written in Rust, not a website in a window.
+
+Sign in through your browser, with no API key to copy. If SupoClip already runs on your computer, the app finds it and offers it on the sign-in screen. The clip studio, publishing and the calendar still open on the web.
+
+There are no ready-made downloads yet. See [`desktop/README.md`](desktop/README.md) to build it.
 
 ## Quick Start
 
@@ -119,6 +131,7 @@ Everything beyond this page lives in [`docs/`](docs/README.md):
 |---|---|
 | [Setup](docs/setup.md) | Docker-first install, local development, first-run checklist |
 | [Configuration](docs/configuration.md) | Every environment variable, operating modes, provider options |
+| [Desktop app](desktop/README.md) | Signing in, connecting your own server, building it |
 | [App Guide](docs/app-guide.md) | Screens, workflows, admin features, hosted vs self-host |
 | [Architecture](docs/architecture.md) | How the frontend, API, worker, queue, and pipeline fit together |
 | [API Reference](docs/api-reference.md) | Backend endpoints, API keys, admin and billing routes |

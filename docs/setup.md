@@ -122,6 +122,16 @@ For production, preserve the port your reverse proxy uses (for example,
 those URLs/origins to match the port you chose. Changing `NEXT_PUBLIC_*`
 values for a production image requires rebuilding the frontend.
 
+### 6. Connect the desktop app (optional)
+
+The [desktop app](../desktop/README.md) is an alpha that you build from source.
+
+- **On the same computer:** choose **Use SupoClip on this computer**. The app finds the API on port 8000.
+- **On another computer:** choose **Use your own server** and enter the address you open SupoClip with. `NEXT_PUBLIC_API_URL` has to be
+  an address that computer can reach, not `localhost`. Outside your own network it needs HTTPS.
+
+There is nothing to switch on. Sign-in works once `BACKEND_AUTH_SECRET` is set as in `.env.example`.
+
 ## Update SupoClip
 
 For a self-hosted Git clone with the bundled PostgreSQL and Redis services, run

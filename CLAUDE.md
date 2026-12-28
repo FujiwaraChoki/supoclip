@@ -664,6 +664,8 @@ a thin client over the REST API, like `mcp/`. Details in `desktop/README.md`.
   API key is) and a refresh token (`sdr_`) that rotates; an old one coming back ends the session. It shares the consent page with
   the MCP server's OAuth. Settings → Agents & API lists the computers; a password reset or email change signs them out.
 - **Finding a server:** the app looks at `localhost:8000`, and `GET /api/desktop` on the web app names its API.
+- **Look:** greys only (`ui/paint.rs`), and nothing in the row of the Mac's window buttons. The sign-in screen (`ui/signin.rs`) shows a drawn
+  video and clips cut from it (`assets/studio.svg`); no real people or customer footage there.
 - **Layers:** `api.rs`, `auth.rs`, `upload.rs` block and run in `hayai::background`; `store.rs` holds the state; `ui/` draws it.
 - **Tests** run the real window against a server inside the test (`tests/common/mod.rs`) and save pictures to `target/pictures`.
 

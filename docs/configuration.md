@@ -354,7 +354,7 @@ These determine whether the app behaves like an open self-hosted product or a mo
 | Variable | Default | Purpose |
 |---|---|---|
 | `SELF_HOST` | `true` | When `true`, monetization is disabled |
-| `BACKEND_AUTH_SECRET` | unset in practice | Shared secret for trusted frontend-to-backend requests in hosted mode |
+| `BACKEND_AUTH_SECRET` | unset in practice | Shared secret for trusted frontend-to-backend requests in hosted mode. Also needed to sign in to the [desktop app](../desktop/README.md), self-hosted too |
 | `AUTH_SIGNATURE_TTL_SECONDS` | `300` | Lifetime of backend request signatures |
 | `PRO_PLAN_MINUTE_LIMIT` | `600` | Hosted-mode Pro allowance, in minutes of source video per month (`0` = unlimited) |
 | `SCALE_PLAN_MINUTE_LIMIT` | `1500` | Hosted-mode Creator (`scale`) allowance, in minutes of source video per month |
