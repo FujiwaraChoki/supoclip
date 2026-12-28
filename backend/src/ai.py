@@ -29,6 +29,7 @@ from .config import Config, get_config
 from .clip_duration import clip_duration
 from .runtime_settings import apply_settings_to_process_env
 from .spoken_passages import Passage, SpeechMap, build_speech_map
+from .word_spacing import split_words
 from .workflows.language import SENTENCE_END_RE, title_script_mismatch
 from .workflows.prompts import TITLE_LANGUAGE_RULE, instructions_block
 
@@ -118,7 +119,7 @@ def short_source_speech_bounds(
     if source_duration is None or not 0 < source_duration <= maximum:
         return None
     lines = [line for line in _parse_transcript_lines(transcript) if line["text"]]
-    if sum(len(line["text"].split()) for line in lines) < 3:
+    if sum(len(split_words(line["text"])) for line in lines) < 3:
         return None
     start = min(line["start_seconds"] for line in lines)
     end = max(line["end_seconds"] for line in lines)
@@ -1226,11 +1227,39 @@ def sentence_case_title(title: str, source_text: Optional[str] = None) -> str:
     return " ".join(out)
 
 
+# Words a title cannot end on, and words a second thought starts with. English only: elsewhere a title is cut at a word.
+_TITLE_LINKS = frozenset("because so and but or then when while after before until if although though which who whose that than as".split())
+_TITLE_LOOSE_ENDS = _TITLE_LINKS | frozenset(
+    "a an the his her its their my your our this these those to of for from with without in on at by into about is are was were be "
+    "he she they we i it not no just very really".split()
+)
+
+
+def _shortened_title(title: str) -> str:
+    """The longest start of a title that fits the overlay and does not break off in the middle of a thought."""
+    fitting: List[str] = []
+    for word in title.split()[:HOOK_TITLE_MAX_WORDS]:
+        if len(" ".join([*fitting, word])) > HOOK_TITLE_MAX_CHARS:
+            break
+        fitting.append(word)
+    if not fitting:  # writing without spaces
+        return title[:HOOK_TITLE_MAX_CHARS]
+    bare = [word.strip(".,;:!?-–—").lower() for word in fitting]
+    # "She sold the car because she needed the (money)": the first thought is whole, the second is not.
+    link = next((i for i in range(len(bare) - 1, 2, -1) if bare[i] in _TITLE_LINKS or fitting[i - 1][-1] in ",;:"), None)
+    if link is not None:
+        fitting, bare = fitting[:link], bare[:link]
+    while len(fitting) > 3 and bare[-1] in _TITLE_LOOSE_ENDS:
+        fitting.pop()
+        bare.pop()
+    return " ".join(fitting).rstrip(".,;:-–— ")
+
+
 def sanitize_hook_title(raw: Optional[str], source_text: Optional[str] = None) -> Optional[str]:
     """Normalize an AI-provided hook title for on-screen rendering.
 
     Strips wrapping quotes/markdown, collapses whitespace, drops hashtags, and
-    trims to a word-boundary length cap. Returns None when nothing usable is
+    shortens it to the length cap where a thought ends. Returns None when nothing usable is
     left so callers can simply skip the overlay. With ``source_text`` (the
     clip's transcript) it also restores a number's dropped sign and brings a
     Title Case headline to sentence case.
@@ -1249,15 +1278,8 @@ def sanitize_hook_title(raw: Optional[str], source_text: Optional[str] = None) -
         title = sentence_case_title(restore_number_signs(title, source_text), source_text)
 
     words = title.split()
-    if len(words) > HOOK_TITLE_MAX_WORDS:
-        words = words[:HOOK_TITLE_MAX_WORDS]
-        title = " ".join(words)
-    if len(title) > HOOK_TITLE_MAX_CHARS:
-        clipped = title[: HOOK_TITLE_MAX_CHARS + 1]
-        cut = clipped.rfind(" ")
-        title = (clipped[:cut] if cut > 20 else title[:HOOK_TITLE_MAX_CHARS]).rstrip(
-            ".,;:-–— "
-        )
+    if len(words) > HOOK_TITLE_MAX_WORDS or len(title) > HOOK_TITLE_MAX_CHARS:
+        title = _shortened_title(title)
     return title or None
 
 
@@ -1295,14 +1317,22 @@ _hook_title_agent: Optional[Agent] = None
 _hook_title_agent_signature: Optional[tuple[str | None, ...]] = None
 
 
+def _title_reviewer() -> Any:
+    """The module with the title review for the job at hand: a clip with Fleece's graphics gets a stronger title, not only a true one."""
+    from . import fleece_titles, hook_titles
+    from .edit_fx.env import story_enabled
+
+    return fleece_titles if story_enabled() else hook_titles
+
+
 def get_hook_title_agent() -> Agent:
     """Get or create the agent that reads each hook title against its own clip."""
-    from . import hook_titles
-
     global _hook_title_agent, _hook_title_agent_signature
+    reviewer = _title_reviewer()
     runtime_config = get_config()
     model_name = runtime_config.llm
     signature = (
+        reviewer.__name__,
         model_name,
         runtime_config.openai_api_key,
         runtime_config.openrouter_api_key,
@@ -1317,11 +1347,11 @@ def get_hook_title_agent() -> Agent:
         config_error = _get_missing_llm_key_error(model_name, runtime_config)
         if config_error:
             raise RuntimeError(config_error)
-        review = hook_titles.TitleReview
+        review = reviewer.TitleReview
         _hook_title_agent = Agent(
             model=_build_transcript_model(runtime_config, model_name),
             output_type=NativeOutput(review, strict=True) if _uses_native_output(model_name) else review,
-            system_prompt=hook_titles.build_title_review_system_prompt(),
+            system_prompt=reviewer.build_title_review_system_prompt(),
             output_retries=2,
         )
         _hook_title_agent_signature = signature
@@ -1338,11 +1368,12 @@ async def review_hook_titles(
 
     A title written while spans were being picked can state what its clip does not say. Code
     first withholds a title that nothing in a sparsely spoken clip backs; one review call then
-    keeps, rewrites or withholds the rest (``hook_titles``). When the call fails the titles
+    keeps, rewrites or withholds the rest (``hook_titles``, ``fleece_titles``). When the call fails the titles
     stand as they are. Only ``hook_title`` changes; a clip is never dropped here.
     """
     from . import hook_titles
 
+    reviewer = _title_reviewer()
     clips: Dict[int, Any] = {}
     for index, segment in enumerate(segments):
         if not segment.hook_title:
@@ -1372,10 +1403,10 @@ async def review_hook_titles(
     try:
         result = await _run_transcript_analysis(
             get_hook_title_agent(),
-            hook_titles.build_title_review_prompt(list(clips.values()), instructions),
+            reviewer.build_title_review_prompt(list(clips.values()), instructions),
             timeout_seconds=hook_titles.REVIEW_TIMEOUT_SECONDS,
         )
-        titles = hook_titles.apply_title_review(list(clips.values()), result.output, sanitize_hook_title)
+        titles = reviewer.apply_title_review(list(clips.values()), result.output, sanitize_hook_title)
     except Exception as error:
         # Do not log the error text: provider bodies may contain transcript data.
         logger.warning("Hook title review failed (%s); keeping the titles", type(error).__name__)
@@ -2105,7 +2136,7 @@ def _validate_segments(
         is_compact = isinstance(raw_segment, CompactTranscriptSegment)
         segment = raw_segment.to_transcript_segment("") if is_compact else raw_segment
         # Validate text content when explicitly supplied by legacy TranscriptSegment
-        if not is_compact and (not segment.text.strip() or len(segment.text.split()) < 3):
+        if not is_compact and (not segment.text.strip() or len(split_words(segment.text)) < 3):
             logger.warning(
                 f"Skipping segment with insufficient content: '{segment.text[:50]}...'"
             )
@@ -2179,7 +2210,7 @@ def _validate_segments(
                 )
                 continue
             if is_compact:
-                if not grounded_text.strip() or len(grounded_text.split()) < 3:
+                if not grounded_text.strip() or len(split_words(grounded_text)) < 3:
                     logger.warning(
                         "Skipping compact segment with insufficient hydrated content: %s-%s",
                         segment.start_time,

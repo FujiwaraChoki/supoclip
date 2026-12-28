@@ -24,6 +24,7 @@ SAMPLE_RATE = 16000
 FRAME, HOP, FFT = 400, 160, 512
 BANDS, LOWEST_HZ, HIGHEST_HZ = 64, 125.0, 7500.0
 PATCH, PATCH_HOP = 96, 48                   # frames: 0.96 s every 0.48 s
+SPEECH = 0
 MUSIC = 132                                 # "Music" in the model's list of classes
 AUDIENCE = (13, 14, 15, 16, 17, 18, 61, 62)     # kinds of laughter, cheering, applause
 
@@ -69,16 +70,17 @@ def _patches(sound: np.ndarray) -> np.ndarray:
     return np.stack([mels[at:at + PATCH] for at in range(0, len(mels) - PATCH + 1, PATCH_HOP)])
 
 
-def sound_scores(sound: np.ndarray) -> np.ndarray:
-    """How much each half second of 16 kHz mono ``sound`` is music and how much an audience, 0 to 1: (patches, 2)."""
+def sound_scores(sound: np.ndarray, *more: int) -> np.ndarray:
+    """How much each half second of 16 kHz mono ``sound`` is music and how much an audience, 0 to 1: (patches, 2), and a
+    column for each of the classes in ``more``."""
     patches = _patches(np.asarray(sound, dtype=np.float32))
-    scores = np.zeros((len(patches), 2), np.float32)
+    scores = np.zeros((len(patches), 2 + len(more)), np.float32)
     with _lock:         # the network keeps its input between the two calls
         net = _net()
         for index, patch in enumerate(patches):
             net.setInput(patch[None])
             heard = net.forward()[0]
-            scores[index] = heard[MUSIC], heard[list(AUDIENCE)].max()
+            scores[index] = heard[MUSIC], heard[list(AUDIENCE)].max(), *heard[list(more)]
     return scores
 
 

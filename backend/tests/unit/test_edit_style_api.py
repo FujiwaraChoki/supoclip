@@ -47,13 +47,16 @@ def billing(monkeypatch):
 
 @pytest.fixture
 def flag(monkeypatch):
-    """The dynamic_edits flag for the caller: ``flag.value`` (default off); calls in ``flag.mock``."""
-    state = SimpleNamespace(value=False)
+    """The dynamic_edits flag for the caller: ``flag.value`` (default off); calls in ``flag.mock``. ``flag.graphics``
+    is the fleece flag."""
+    state = SimpleNamespace(value=False, graphics=False)
 
     async def enabled(db, key, *, platform, user_id=None):
-        return state.value
+        return state.graphics if key == "fleece" else state.value
 
     state.mock = AsyncMock(side_effect=enabled)
+    state.installed = True
+    monkeypatch.setattr("src.media.fleece.available", lambda stored=None: state.installed)
     monkeypatch.setattr(tasks, "feature_enabled", state.mock)
     return state
 
@@ -210,8 +213,51 @@ async def test_edit_styles_reports_the_flag_and_the_choices(user, flag, monkeypa
         "grades": ["none", "punchy", "warm", "teal_orange", "noir", "vhs", "dream"],
         "templates": list(LISTED_FX_CAPTION_TEMPLATES),
         "reactions_available": False,
+        "graphics_available": False,
     }
     assert flag.mock.await_args.kwargs == {"platform": "ios", "user_id": "user-1"}
+
+
+async def test_edit_styles_offer_graphics_only_with_both_flags(user, flag):
+    for value, graphics, offered in ((True, True, True), (True, False, False), (False, True, False)):
+        flag.value, flag.graphics = value, graphics
+        answer = (await _request("GET", "/tasks/edit-styles")).json()
+        assert answer["graphics_available"] is offered
+        assert answer["defaults"].get("graphics") == (True if offered else None)
+        assert ({"key": "graphics", "type": "bool", "default": True} in answer["settings"]) is offered
+    # An image without the engine offers nothing it cannot draw, not even to admins.
+    flag.value, flag.graphics, flag.installed = True, True, False
+    assert (await _request("GET", "/tasks/edit-styles")).json()["graphics_available"] is False
+
+
+async def test_create_with_graphics_needs_its_own_flag(user, billing, flag):
+    flag.value = True
+    body = {"edit_style": {"intensity": "bold", "graphics": True}}
+    refused = await _create(body)
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "GRAPHICS_NOT_AVAILABLE")
+    assert billing.calls == []
+    flag.graphics = True
+    await _create(body)
+    assert len(billing.calls) == 1
+
+
+async def test_settings_gate_graphics_only_when_they_are_switched_on(settings_route, flag):
+    flag.value = True
+    bold, graphics = {"intensity": "bold"}, {"intensity": "bold", "graphics": True}
+    refused, service, _ = await settings_route({"edit_style": bold}, {"edit_style": graphics})
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "GRAPHICS_NOT_AVAILABLE")
+    service.update_task_settings.assert_not_awaited()
+    for record, body in ((graphics, {"font_size": 40}), (graphics, {"edit_style": {**graphics, "music": False}}), (graphics, {"edit_style": bold})):
+        response, _, _ = await settings_route({"edit_style": record}, body)
+        assert response.status_code == 200, response.text
+
+
+async def test_settings_from_a_client_without_graphics_keep_them(settings_route, flag):
+    flag.value = True
+    stored = {"edit_style": {"intensity": "bold", "graphics": True}}
+    for sent, kept in (({"intensity": "max"}, True), ({"intensity": "max", "graphics": False}, False)):
+        _, service, _ = await settings_route(stored, {"edit_style": sent})
+        assert _update_call(service)[1]["edit_style"].get("graphics", False) is kept
 
 
 async def test_edit_styles_needs_authentication(monkeypatch):

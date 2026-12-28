@@ -11,7 +11,7 @@ import hashlib
 import json
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 EDIT_FX_VERSION = "fx-v2"     # bump when resolver output changes for the same inputs
 BEATS_VERSION = "beats-v3"    # bump when the beat prompt, schema or validation changes (the cache key; EditBeats.version
@@ -100,6 +100,7 @@ class EditStyle(_Strict):
     loop_ending: bool = False
     wait_for_it: bool = True
     reactions: bool = False          # GIF/meme inserts: opt-in, needs REACTIONS_PROVIDER + key
+    graphics: bool = False           # animated graphics, titles and captions drawn by Fleece; needs the `fleece` flag
 
     @property
     def active(self) -> bool:
@@ -109,9 +110,16 @@ class EditStyle(_Strict):
         """Canonical: sorted, only non-default keys, `intensity` always present when active. {} when off."""
         if not self.active:
             return {}
-        defaults = EditStyle().model_dump()
-        dumped = self.model_dump()
-        return {k: dumped[k] for k in sorted(dumped) if k == "intensity" or dumped[k] != defaults[k]}
+        fields = type(self).model_fields
+        return {k: getattr(self, k) for k in sorted(fields) if k == "intensity" or getattr(self, k) != fields[k].default}
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_graphics(self, handler):
+        # Plans and drafts without graphics stay byte-identical to what older releases wrote and read.
+        data = handler(self)
+        if not data.get("graphics"):
+            data.pop("graphics", None)
+        return data
 
     def fingerprint(self) -> str:
         blob = json.dumps(self.to_json(), sort_keys=True, separators=(",", ":"))

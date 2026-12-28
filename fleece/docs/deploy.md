@@ -1,0 +1,139 @@
+# Running Fleece on a server
+
+What a machine or container needs, and how to add Fleece to SupoClip's worker image. The numbers were measured on 22 December 2026 with Fleece 0.1.0.
+
+## What it needs
+
+| | |
+|---|---|
+| Runtime | Node 22.18 or newer. Deno 2.9.8 runs the same files too, see [below](#node-or-deno). |
+| FFmpeg | 6.1 or newer with `ffprobe`, libx264, freetype and zimg. The packages of Debian 13 (7.1) and Ubuntu 24.04 (6.1) have all of it. |
+| Browser | `chrome-headless-shell`. Normal Chrome does not work. |
+| Fonts | Noto Color Emoji, Noto Sans CJK, Noto Sans Arabic and Noto Sans Devanagari. The Latin fonts come with Fleece. |
+| Disk | Temporary files in `TMPDIR`: about 2 MB per second of 1080 x 1920 video with captions. 64 MB of `/dev/shm`, Docker's default, is enough. |
+| Network | None, except for `plan` and `review` with a hosted model. |
+
+`fleece doctor` checks this and makes a small video. Run it once in every new image.
+
+## In SupoClip's worker image
+
+`backend/Dockerfile` has it: the stage `fleece-on` builds Fleece and fetches Chrome with a checksum, and the image gets it only when it is asked for.
+
+```bash
+docker build -f backend/Dockerfile --build-arg FLEECE=on -t supoclip-worker .     # or FLEECE=on in the environment of `docker compose build`
+docker run --rm --network none supoclip-worker fleece doctor
+```
+
+Everything lies in `/opt/fleece` and `/opt/chrome-headless-shell`, with a Node of its own that is not on the `PATH`. `/usr/local/bin/fleece` is `docker/fleece.sh`: it sets `FLEECE_CHROME` and `FLEECE_NO_SANDBOX` and starts the command line. Only linux/amd64 is supported, which is what the pinned Chrome is for.
+
+| Addition | Size, uncompressed |
+|---|---|
+| chrome-headless-shell | 295 MB |
+| Node | 125 MB |
+| Fleece with its packages | 59 MB, of which onnxruntime-node (finding faces) 46 MB |
+| libnss3 | 6 MB |
+
+- **Pin the Chrome version.** Another version can draw text a pixel differently. `render` reports the version it used.
+- **Other images need more libraries.** This one already has most of Chrome's through FFmpeg and Tesseract. `tests/Dockerfile.test` has the whole list for a bare Debian or Ubuntu.
+- **Fallback fonts are bold, not black.** Debian's `fonts-noto-core` and `fonts-noto-cjk` stop at Bold, so Arabic, Hindi and Chinese captions look a little lighter than on a desktop with every weight. The heavier cuts are in `fonts-noto-extra` (334 MB) and `fonts-noto-cjk-extra` (215 MB).
+- **Without faces:** install with `--no-optional` and drop the line that thins out onnxruntime-node. Clips then need `focus`, or a `faces` file from somewhere else; without either, the crop stays in the middle.
+- **With npm instead of pnpm**, set `ONNXRUNTIME_NODE_INSTALL=skip`. Otherwise the install script of onnxruntime-node downloads CUDA libraries that Fleece never uses.
+
+**Finished child processes need a collector.** Every Chrome leaves four of them to process 1. Python and uvicorn do not collect them, so a worker would gather them until it cannot start new processes. `docker/fleece.sh` therefore runs Fleece under `tini -s`, which collects them itself. A program that imports the SDK instead of calling `fleece` needs an init process in its container: `init: true` in Compose, `--init` with Docker.
+
+### Node or Deno
+
+Deno 2.9.8, which is in the image already, runs `/opt/fleece` unchanged: the same picture bit for bit, the same speed and memory, stopping and finding faces included. It would save the 125 MB:
+
+```bash
+deno run -A /opt/fleece/src/cli/main.js render video.html
+deno run -A --node-modules-dir=manual render.mjs        # a script of yours that imports /opt/fleece
+```
+
+Use Node all the same. Fleece's tests run on Node, and SupoClip updates Deno for the sake of yt-dlp, which should not change the runtime of the renderer.
+
+## Calling it
+
+From Python, start one process per video and read the JSON:
+
+```bash
+fleece render project.json -o out.mp4 --media-root /data/job-1 --concurrency 2 --threads 4 --timeout 300 --json
+```
+
+A project that a user or a model had a hand in needs `--media-root`. For anything the command line does not offer, such as progress or one warm Chrome for several videos, write a small script:
+
+```js
+import { createFleece, FleeceError } from "/opt/fleece/src/index.js";
+
+const [project, out, folder] = process.argv.slice(2);
+const stop = new AbortController();
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => stop.abort(new Error(`Stopped by ${signal}.`)));
+
+const fleece = await createFleece({ concurrency: 2, threads: 4, mediaRoots: [folder] });
+try {
+  console.log(JSON.stringify(await fleece.render(project, out, { signal: stop.signal, timeoutMs: 300_000 })));
+} catch (error) {
+  console.error(JSON.stringify(error instanceof FleeceError ? error.problems : [{ code: "failed", message: String(error) }]));
+  process.exitCode = 1;
+} finally {
+  await fleece.close();
+}
+```
+
+**`mediaRoots`** lists the folders a project may read from: footage, pictures, music, transcripts and templates. Links are followed before the check. Give every job a folder of its own and name only that one, never `/tmp` or the folder that holds all jobs. It does not cover the project file and the output path, which your program chooses.
+
+**Longer videos.** `maxDuration` (`--max-duration`) is 900 seconds unless set. Memory and temporary files grow with it.
+
+**Stopping.** Abort the signal, or send SIGTERM to a program that handles it as above, and give it a few seconds. Fleece then stops Chrome and FFmpeg and removes its temporary files. After SIGKILL, `fleece-*` folders stay in `TMPDIR` and a `*.part` file may stay next to the output, so point `TMPDIR` at a folder that belongs to the job.
+
+**Time limits.** `timeoutMs` (10 minutes unless set) applies to drawing, to each FFmpeg run of the soundtrack and to encoding separately. Drawing counts from the first Chrome a job gets, so waiting for other jobs is not included. The limit of the calling job has to be more than twice as long. A Chrome that does not answer a command within 30 seconds is replaced once.
+
+## Memory and threads
+
+28 seconds of 1080 x 1920 at 30 fps with a caption all the time and one scene, in a container with 4 processors on a machine with 32 threads. `threads` counts for each stage of FFmpeg.
+
+| Footage | `concurrency` | `threads` | CPU | Time | Most memory |
+|---|---|---|---|---|---|
+| 1080p | 1 | 2 | 50 s | 22 s | 0.8 GB |
+| 1080p | 2 | 2 | 54 s | 17 s | 0.8 GB |
+| 1080p | **2** | **4** | 56 s | 16 s | 0.9 GB |
+| 1080p | 4 | 4 | 58 s | 15 s | 1.0 GB |
+| 1080p | 4 | FFmpeg's choice | 72 s | 19 s | 1.9 GB |
+| 4K | 2 | 4 | 66 s | 19 s | 1.1 GB |
+| 4K | 2 | FFmpeg's choice | 76 s | 22 s | 1.9 GB |
+
+- **`threads`** is 4 unless set, or as many processors as Node sees when those are fewer. The rows without it show what FFmpeg does when it may choose: it counts the processors of the machine and not those the container may use, which was slower and took twice the memory.
+- **Set a memory limit on the container.** Fleece limits what a project may bring, but footage goes through FFmpeg's decoders, and a limit is what stops the one file nobody thought of.
+- Plan 1.5 GB and 4 processors per render, with `concurrency: 2, threads: 4`. The footage was a test pattern, so real footage will differ; measure before raising the number of renders per machine.
+- `concurrency` is the number of Chrome processes over all jobs of one engine. Separate processes do not know of each other.
+
+## Chrome's sandbox
+
+Chrome never gets page scripts or a network, and templates are checked before they reach it. The sandbox is the layer below that: it limits what a bug in Chrome could do, for example with a crafted picture. What worked in containers:
+
+| Container | `FLEECE_NO_SANDBOX` unset | `=1` |
+|---|---|---|
+| root, Docker's defaults (SupoClip's worker today) | Chrome refuses to start | works |
+| ordinary user, Docker's defaults | Chrome refuses to start | not tried |
+| ordinary user and a seccomp profile that allows user namespaces, also with `--cap-drop ALL` and `no-new-privileges` | **works, with the sandbox** | not needed |
+
+- **In today's worker**, `FLEECE_NO_SANDBOX=1` is set by `docker/fleece.sh`. A bug in Chrome would then reach what the worker can reach, as a bug in FFmpeg already does with the same uploads.
+- **Better** is a separate container for rendering, with an ordinary user, no secrets in its environment and no network. Its seccomp profile is [Docker's default](https://github.com/moby/profiles/blob/main/seccomp/default.json) with `clone`, `clone3`, `unshare`, `setns` and `chroot` allowed. Hosts that restrict user namespaces with AppArmor, as Ubuntu does since 23.10, may need a rule for it as well; that is not tested.
+
+Fleece passes only paths, locale and font settings on to Chrome, not the rest of its environment. A read-only root file system works if `TMPDIR` and `HOME` can be written to.
+
+## Variables
+
+| Variable | Meaning |
+|---|---|
+| `FLEECE_CHROME` | The `chrome-headless-shell` program. Without it, the newest one in `~/.cache/puppeteer`, `~/.cache/ms-playwright` or `PATH`. If it is set and wrong, that is an error. |
+| `FLEECE_NO_SANDBOX` | `1` starts Chrome without its sandbox. Any other value does nothing. |
+| `TMPDIR` | Where temporary files go. |
+| `XDG_CACHE_HOME` | Its folder `fleece` keeps the built-in sounds between renders, a few MB. Default `~/.cache`; `cacheDir` in code goes first. |
+| `OPENROUTER_API_KEY` | Only for `fleece plan` and `fleece review`, with a model named `maker/model`. |
+| `ANTHROPIC_API_KEY` | The same, with a Claude model. |
+| `FLEECE_MODEL_KEY` | The same, with `--model-url`. SupoClip uses this one, with OpenAI. |
+
+## Testing it
+
+`tests/Dockerfile.test` runs `doctor`, the unit tests and the render tests under the limits of the worker, on Debian 13 or Ubuntu 24.04. The commands are at its top.

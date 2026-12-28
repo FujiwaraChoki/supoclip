@@ -497,6 +497,16 @@ def test_rebased_broll_drops_fade_out_when_shorter_than_min_seconds():
     assert rebased[0]["fadeOut"] is False
 
 
+def test_a_studio_render_leaves_the_animated_graphics_behind():
+    doc = EditDocument.model_validate({
+        "segments": [{"id": "s1", "start": 0.0, "end": 4.0}],
+        "fx": {"style": {"intensity": "bold", "graphics": True}},
+    })
+    assert doc.fx.style.graphics
+    sidecar = editor_service.combined_fx_sidecar(doc, [], SimpleNamespace(level="full"))
+    assert not sidecar["style"].get("graphics") and not sidecar["plan"]["style"].get("graphics")
+
+
 def test_combined_fx_sidecar_preserves_style_only_fx():
     doc = EditDocument.model_validate(
         {

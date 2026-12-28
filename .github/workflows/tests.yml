@@ -128,6 +128,27 @@ jobs:
       - name: Run frontend unit tests
         run: cd frontend && pnpm run test:coverage
 
+  # Fleece, the engine behind animated graphics. Its render tests need chrome-headless-shell: image-security.yml runs
+  # `fleece doctor`, which draws and encodes a video, in the image itself.
+  fleece:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: fleece/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: fleece/pnpm-lock.yaml
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install Fleece dependencies
+        run: cd fleece && pnpm install --frozen-lockfile
+      - name: Type-check and test Fleece
+        run: cd fleece && pnpm run check
+
   mcp:
     runs-on: ubuntu-latest
     steps:

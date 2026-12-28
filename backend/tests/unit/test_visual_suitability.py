@@ -208,3 +208,14 @@ def test_section_download_ranges_are_mapped_to_the_local_timeline(monkeypatch, t
 
 def test_sampling_constants_stay_cheap():
     assert visual_suitability.STATIC_SAMPLE_WIDTH * visual_suitability.STATIC_SAMPLE_HEIGHT <= 1024
+
+
+def test_a_video_of_keyframes_does_not_fill_the_memory(tmp_path):
+    import subprocess
+
+    from src.media import visual_suitability
+
+    path = tmp_path / "every-frame.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=320x180:r=30:d=12", "-c:v", "libx264", "-g", "1", str(path)], check=True)
+    times, pictures, grey = visual_suitability._get_keyframe_visual_strip(path)
+    assert 10 <= len(times) == len(pictures) == len(grey) <= 14

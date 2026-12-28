@@ -239,6 +239,9 @@ def _overlaps(a0: float, a1: float, b0: float, b1: float) -> bool:
     return a0 < b1 - EPS and b0 < a1 - EPS
 
 
+OFTEN_CENSORED = 3          # swears in one clip, from which on the censoring steps back
+
+
 def _interval_gap(a0: float, a1: float, b0: float, b1: float) -> float:
     """Distance between two intervals (0 when they touch or overlap). Instants are zero-length intervals."""
     return max(0.0, max(a0, b0) - min(a1, b1))
@@ -1264,6 +1267,8 @@ class _Planner:
         if not self.style.active or self.style.censor == "off" or self.timing != "word":
             return
         cover = {"bleep": "none", "bleep_bar": "bar", "bleep_pixelate": "pixelate"}[self.style.censor]
+        if self.style.graphics and cover == "bar" and sum(b.kind == "swear" for b in self.beats) >= OFTEN_CENSORED:
+            cover = "none"          # one black bar is a joke, a mouth that is barred all the time is a hidden face
         for b in self.beats:
             if b.kind != "swear":
                 continue
@@ -1309,8 +1314,8 @@ class _Planner:
         """Rule 6 (spec §3.6): hard cuts by default. Bold: at most one per 40 s, on passage breaks only, a 3-frame
         flash; max: at most one per 20 s, a flash or a 6-frame light leak. Never inside a word or B-roll. A flash
         carries a short whoosh-hit starting 2 frames before the cut."""
-        if self.tier in ("style", "subtle") or not self.style.transitions:
-            return
+        if self.tier in ("style", "subtle") or not self.style.transitions or self.style.graphics:
+            return          # beside drawn graphics a white frame looks like a mistake
         cap = transition_cap(self.tier, self.dur)
         breaks = [float(p) for p in self.inp.passage_breaks]
 

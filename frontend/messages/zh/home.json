@@ -435,6 +435,10 @@
       "motion": "动态",
       "retention": "留住观众"
     },
+    "fleece": {
+      "name": "Fleece",
+      "hint": "剪出故事，对准重点画面，并让标题、字幕和图形跟着话语出现"
+    },
     "options": {
       "sfx": {
         "label": "音效",

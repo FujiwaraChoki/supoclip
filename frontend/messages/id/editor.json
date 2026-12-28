@@ -352,7 +352,8 @@
     "leaveTitle": "Klipmu belum memuat editan ini",
     "leaveDescription": "Editanmu tersimpan sebagai draf, tetapi klip di pustakamu masih versi sebelumnya. Simpan klip untuk memperbaruinya, atau keluar dan lanjutkan drafnya nanti.",
     "leaveWithDraft": "Keluar, simpan draf",
-    "saveClipAndLeave": "Simpan klip dan keluar"
+    "saveClipAndLeave": "Simpan klip dan keluar",
+    "animatedGraphics": "Grafik animasi belum tersedia di studio. Jika klip ini disimpan di sini, yang dipakai adalah teks dan judul dari studio."
   },
   "shortcuts": {
     "cuts": "Potongan sebelumnya / berikutnya",

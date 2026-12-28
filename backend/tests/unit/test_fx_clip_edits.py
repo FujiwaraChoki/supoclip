@@ -359,6 +359,8 @@ def _fake_render(edits, monkeypatch) -> _Render:
         report = kwargs["layout_report"]
         report.update(fx_level="full", applied_warp=[], fx_plan=kwargs["fx"].plan, broll_applied=True,
                       face_track=kwargs["fx"].face_track)
+        if kwargs["fx"].fleece_plan:
+            report.update(fx_level="fleece", fleece_plan=kwargs["fx"].fleece_plan)
         return True
 
     monkeypatch.setattr(clip_service_module, "create_optimized_clip", create_optimized_clip)
@@ -475,3 +477,50 @@ async def test_legacy_caption_edit_keeps_the_two_pass_path(edits, monkeypatch):
     assert passes == [("clean", False, False), ("overlay",)]
     assert load_clip_edit_fx(Path(edits.updates[0]["file_path"])) is None
     assert "fx_meta" not in edits.updates[0]
+
+
+# ----------------------------------------------------------------------------- animated graphics
+
+
+def _graphics_clip(edits, name: str, start: float, order: int, music: dict) -> dict:
+    """A clip with a stored graphics plan (in source time) and music, so every edit renders it from the source."""
+    path = edits.tmp / f"{name}.mp4"
+    path.write_bytes(b"clip")
+    save_clip_source_ranges(path, [(start, start + 3.3)])
+    plan = _plan(3.3, [], music=music)
+    plan = plan.model_copy(update={"style": plan.style.model_copy(update={"graphics": True}), "template": "default"})
+    stored = {"version": 1, "headline": "Title", "words": [[name, start, start + 0.2]], "highlight": [], "replace": {},
+              "scenes": [{"id": "s", "template": "stat@1", "start": "@w0", "end": "@w0 +2s", "props": {}}]}
+    save_clip_edit_fx(path, style={"intensity": "bold", "graphics": True}, beats=None, plan=plan.model_dump(mode="json"),
+                      face_track=None, fx_level="fleece", applied_warp=[], fleece_plan=stored)
+    edits.add(name, path, order=order)
+    return stored
+
+
+@pytest.mark.parametrize("edit", ["trim", "split", "merge", "captions"])
+async def test_every_edit_carries_the_graphics_without_a_model_call(edits, monkeypatch, edit):
+    music = {"mood": "hype", "bed": "hype"}
+    stored = _graphics_clip(edits, "a", 20.0, 1, music)
+    _graphics_clip(edits, "b", 20.5, 2, music)
+    render = _fake_render(edits, monkeypatch)
+    monkeypatch.setattr(clip_service_module, "ffprobe_duration", lambda _p: 3.3)
+    if edit == "trim":
+        await edits.service.trim_clip("task-1", "a", 1.0, 0.5)
+    elif edit == "split":
+        await edits.service.split_clip("task-1", "a", 1.5)
+    elif edit == "merge":
+        await edits.service.merge_clips("task-1", ["a", "b"])
+    else:
+        await edits.service.update_clip_captions("task-1", "a", "we made one hundred", "bottom", [])
+    assert len(render.calls) == (2 if edit == "split" else 1)
+    for call in render.calls:
+        plan = call["fx"].fleece_plan
+        if edit == "merge":
+            assert [word[0] for word in plan["words"]] == ["a", "b"] and [s["id"] for s in plan["scenes"]] == ["p0s", "p1s"]
+        else:
+            assert plan == stored
+        saved = load_clip_edit_fx(Path(call["output_path"]) if Path(call["output_path"]).exists() else Path(edits.updates[0]["file_path"]))
+        assert saved["fleece_plan"] == plan
+    if edit == "captions":
+        spoken = render.calls[0]["fx"].spoken
+        assert spoken[0]["src_start"] == pytest.approx(20.0) and spoken[0]["start"] == pytest.approx(0.0)

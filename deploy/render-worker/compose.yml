@@ -32,7 +32,7 @@ services:
       # Dynamic edits: drop-in SFX and music are read from the bind mount below. The other settings
       # (FX_RUNTIME, FX_DENO_BIN, FX_WARP, FX_RENDER_TIMEOUT_SECONDS, FX_LOUDNORM, FX_CHAIN_MODE,
       # EDIT_PLAN_LLM, EDIT_PLAN_TIMEOUT_SECONDS, EDIT_PLAN_DAILY_LIMIT, REACTIONS_PROVIDER,
-      # GIPHY_API_KEY) belong in WORKER_ENV_FILE with the API's values: entries here would override it.
+      # GIPHY_API_KEY, FLEECE_*) belong in WORKER_ENV_FILE with the API's values: entries here would override it.
       FX_LIBRARY_DIR: /app/fx_library
     volumes:
       # Downloads, caches and renders in progress. Safe to lose: anything

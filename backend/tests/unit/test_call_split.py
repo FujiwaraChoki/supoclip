@@ -16,6 +16,7 @@ from src.media.call_split import (
     find_seam,
     fit_tiles_to_panes,
     pane_crop,
+    seam_height,
     split_regions_from_call,
 )
 
@@ -133,6 +134,26 @@ def test_a_still_picture_beside_a_speaker_is_not_a_call():
 def test_a_face_across_the_seam_means_one_camera():
     straddling = [(t, [(900.0, 300.0, 200.0, 220.0)]) for t, _ in faces()]
     assert analyze_call_split(call_frames(), straddling, W, H) is None
+
+
+@pytest.mark.usefixtures("fleece_clip")
+def test_furniture_that_lines_up_beside_a_speaker_is_not_a_seam():
+    frames = one_camera_frames().astype(np.float32)
+    frames[:, 120:, PW // 2:] *= 0.3            # a dark chair whose edge is straight, below a bare wall
+    frames[:, ::7, PW // 2 + 30:] += 12 * np.sin(np.arange(len(frames)))[:, None, None]     # and the room is never still
+    frames = np.clip(frames, 0, 255).astype(np.uint8)
+    seam = find_seam(frames)
+    assert seam is not None                    # the edge alone looks like one
+    assert seam_height(frames, seam) < 0.6 < 0.9 < seam_height(call_frames(), find_seam(call_frames()))
+    assert analyze_call_split(frames, faces(right=False), W, H) is None
+
+
+@pytest.mark.usefixtures("fleece_clip")
+def test_one_person_who_walks_from_side_to_side_is_not_a_call():
+    both = faces()
+    walks = [(t, [there[i // 4 % 2]]) for i, (t, there) in enumerate(both)]
+    assert analyze_call_split(call_frames(), both, W, H) is not None
+    assert analyze_call_split(call_frames(), walks, W, H) is None
 
 
 def test_two_faces_in_a_pane_are_a_gallery_not_a_call():

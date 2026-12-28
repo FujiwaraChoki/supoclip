@@ -109,7 +109,12 @@
     "legacyBadge": "保留 1080p",
     "keepHd": "保留 1080p",
     "removeHd": "移除 1080p",
-    "hdUpdateFailed": "无法更新 1080p"
+    "hdUpdateFailed": "无法更新 1080p",
+    "descriptionFleece": "拥有 Fleece 的账户，最近的在前。他们下次访问时会看到导览。",
+    "withFleece": "拥有 Fleece（{count}）",
+    "giveFleece": "开通 Fleece",
+    "removeFleece": "移除 Fleece",
+    "fleeceUpdateFailed": "无法更新 Fleece"
   },
   "explorer": {
     "title": "用户任务",

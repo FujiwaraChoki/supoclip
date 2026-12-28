@@ -1,0 +1,15 @@
+<template-info name="credit" version="1" kind="scene" min="0.05s" max="60s" regions="top"
+  use="Who made a photo, in small letters in the corner while it is shown. The engine adds it to pictures that have a credit."
+  avoid="Anything else."></template-info>
+
+<prop name="text" type="text" max="120" required>"Photo: Jane Doe, CC BY 4.0"</prop>
+
+<example duration="1">{ "props": { "text": "Photo: Jane Doe, CC BY 4.0" } }</example>
+
+<style>
+  .line { width: 100%; font: 500 28px/1.2 var(--font-body); color: #fff; opacity: 0.82; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-shadow: 0 1px 4px rgb(0 0 0 / 0.8) }
+</style>
+
+<scene>
+  <p class="line" dir="auto">{{text}}</p>
+</scene>

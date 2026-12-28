@@ -1,0 +1,10 @@
+/* Sticker look: fat outline, hard shadow. Also used by custom themes that have no look of their own. */
+:host { --halo: drop-shadow(0 0.05em 0.02em rgb(0 0 0 / 0.55)) drop-shadow(0 0 0.18em rgb(0 0 0 / 0.45)) }
+.loud {
+  /* The stroke is centred on the glyph's edge, so half of it is hidden behind the fill. It grows with huge type. */
+  -webkit-text-stroke: clamp(0.11em, calc(var(--stroke) * 2), 0.17em) var(--ink);
+  filter: drop-shadow(0 min(var(--stroke), 0.07em) 0 var(--ink));
+  /* With an outline the plain colors work on any surface. */
+  --accent-text: initial; --accent2-text: initial; --good-text: initial; --bad-text: initial;
+}
+.pill, .card { border: calc(var(--stroke) * 0.75) solid var(--ink); box-shadow: 0 calc(var(--stroke) * 1.3) 0 var(--ink) }

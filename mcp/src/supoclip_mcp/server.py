@@ -104,6 +104,7 @@ EDIT_STYLE_DEFAULTS: dict = {
     "intensity": "off", "sfx": True, "music": True, "music_mood": "auto", "zooms": True, "shake": True,
     "transitions": True, "speed": True, "censor": "bleep_bar", "grade": "auto", "grain": False,
     "progress_bar": False, "loop_ending": False, "wait_for_it": True, "reactions": False,
+    "graphics": False,
 }
 _EDIT_STYLE_CHOICES = {"intensity": INTENSITIES, "music_mood": MUSIC_MOODS, "grade": GRADES, "censor": CENSORS}
 # Invisible characters the backend strips before measuring (ZWJ/ZWNJ are kept).
@@ -264,7 +265,9 @@ def _edit_style_field(intensity: str, edit_style: Optional[dict]) -> dict:
         return {}
     return {
         "edit_style": {
-            key: style[key] for key in sorted(style) if key == "intensity" or style[key] != EDIT_STYLE_DEFAULTS[key]
+            # A "no" to graphics is sent as well: an account that has Fleece gets it on every task that doesn't say.
+            key: style[key] for key in sorted(style)
+            if key == "intensity" or style[key] != EDIT_STYLE_DEFAULTS[key] or (key == "graphics" and key in (edit_style or {}))
         }
     }
 
@@ -672,7 +675,8 @@ async def supoclip_list_edit_styles() -> str:
         str: JSON ``{"enabled": bool, "intensities": [...], "defaults": {...},
         "settings": [{"key", "type", "default", "choices"?}], "music_moods": [...],
         "grades": [...], "templates": [animated caption template ids],
-        "reactions_available": bool}``.
+        "reactions_available": bool, "graphics_available": bool}``. Set
+        ``edit_style.graphics`` only when ``graphics_available`` is true.
     """
     data = await _client().request("GET", "/tasks/edit-styles")
     return _json(data)

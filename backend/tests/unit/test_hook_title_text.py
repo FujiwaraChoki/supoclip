@@ -101,3 +101,14 @@ def test_sanitize_applies_both_only_with_the_transcript():
     assert sanitize_hook_title(raw, source_text=TRANSCRIPT) == "90% of Podcast Guests Become Real Friends"
     assert sanitize_hook_title('"That Tastes Like Dirt, Bro."', source_text=TRANSCRIPT) == "That tastes like dirt, bro"
     assert sanitize_hook_title("", source_text=TRANSCRIPT) is None
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    # Cutting at the tenth word left "... because she missed her".
+    ("She wanted to leave the boat race because she missed her parrot", "She wanted to leave the boat race"),
+    ("Nine sailors, one boat and the longest night of the whole race", "Nine sailors, one boat"),
+    ("Nobody told the captain about the hole under the engine room floor", "Nobody told the captain about the hole under the engine"),
+    ("Why nobody sails here", "Why nobody sails here"),
+])
+def test_a_long_title_ends_where_a_thought_ends(raw, expected):
+    assert sanitize_hook_title(raw) == expected

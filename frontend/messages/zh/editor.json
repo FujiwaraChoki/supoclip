@@ -352,7 +352,8 @@
     "leaveTitle": "你的片段还没有这些修改",
     "leaveDescription": "你的修改已作为草稿保留，但素材库里的片段仍是之前的版本。保存片段即可更新，或先离开，稍后继续编辑草稿。",
     "leaveWithDraft": "离开并保留草稿",
-    "saveClipAndLeave": "保存片段并离开"
+    "saveClipAndLeave": "保存片段并离开",
+    "animatedGraphics": "工作室暂不支持动态图形。如果在这里保存此片段，将改用工作室的字幕和标题。"
   },
   "shortcuts": {
     "cuts": "上一个 / 下一个剪切点",

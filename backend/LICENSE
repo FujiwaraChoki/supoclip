@@ -9,6 +9,8 @@ Version 1.1 (November 19, 2026)
 
 This license applies to SupoClip releases the Licensor expressly makes available under these terms. The **Software** means the covered SupoClip code and accompanying materials, including copies and modified versions, to the extent the Licensor has the right to license them. Separately licensed third-party components are governed by their own terms. This license leaves intact rights already granted under earlier licenses, including AGPL-3.0.
 
+The `fleece/` directory (Fleece, SupoClip's video engine) is not part of the Software. It is licensed only under `fleece/LICENSE`, which permits its use inside SupoClip.
+
 If you received a SupoClip release under Version 1.0 of this license, you may use that release under this Version 1.1 instead.
 
 This license covers the Software only. The hosted SupoClip service at supoclip.com and the SupoClip mobile apps are governed by their own terms of service and subscription terms, not by this license.

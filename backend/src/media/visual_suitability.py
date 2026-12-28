@@ -42,6 +42,8 @@ _GREY_STRIP_INFLIGHT: Dict[Tuple[str, int, int], threading.Event] = {}
 _KEYFRAME_STRIP_CACHE: "OrderedDict[Tuple[str, int, int], Tuple[np.ndarray, np.ndarray, np.ndarray]]" = OrderedDict()
 _KEYFRAME_STRIP_INFLIGHT: Dict[Tuple[str, int, int], threading.Event] = {}
 _KEYFRAME_STRIP_WIDTH = 480
+# Some videos have a keyframe in every frame, or a decoder that skips none: 10 minutes of those are 6 GB.
+_KEYFRAME_STRIP_SPACING = 0.9
 
 
 def _get_keyframe_visual_strip(
@@ -89,7 +91,7 @@ def _get_keyframe_visual_strip(
                 "-i", str(video_path),
                 "-an", "-sn",
                 "-fps_mode", "vfr",
-                "-vf", f"scale={out_w}:{out_h}:flags=fast_bilinear,showinfo",
+                "-vf", f"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{_KEYFRAME_STRIP_SPACING})',scale={out_w}:{out_h}:flags=fast_bilinear,showinfo",
                 "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
             ]
             result = subprocess.run(command, capture_output=True, timeout=max(60, int(total_dur * 2)))
@@ -100,10 +102,8 @@ def _get_keyframe_visual_strip(
                 ]
                 count = min(len(times), len(result.stdout) // frame_bytes)
                 if count >= 3:
-                    bgr = np.frombuffer(
-                        result.stdout[: count * frame_bytes], dtype=np.uint8
-                    ).reshape(count, out_h, out_w, 3).copy()
-                    bgr.flags.writeable = False
+                    # Of immutable bytes, so read-only, and no second copy of them.
+                    bgr = np.frombuffer(result.stdout, dtype=np.uint8, count=count * frame_bytes).reshape(count, out_h, out_w, 3)
                     grey = np.empty((count, STATIC_SAMPLE_HEIGHT, STATIC_SAMPLE_WIDTH), dtype=np.uint8)
                     for i in range(count):
                         g = cv2.cvtColor(bgr[i], cv2.COLOR_BGR2GRAY)
@@ -431,7 +431,9 @@ def _grab_frames_bgr_cv2(
     if not missing:
         return results
 
-    cap = cv2.VideoCapture(str(video_path))
+    from .capture import open_video
+
+    cap = open_video(video_path)
     try:
         if not cap.isOpened():
             return results

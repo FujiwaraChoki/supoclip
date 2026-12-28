@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN IF NOT EXISTS fleece_enabled_at TIMESTAMPTZ;

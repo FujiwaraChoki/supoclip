@@ -4,6 +4,7 @@ from collections import OrderedDict
 from typing import Any
 from typing import Dict
 from typing import List
+from typing import Mapping
 from typing import Optional
 from pathlib import Path
 import assemblyai as aai
@@ -36,6 +37,7 @@ from .ffmpeg import (
     select_audio_stream_index,
 )
 from .word_pieces import spaces_before, starts_new_word, word_span
+from ..word_spacing import written_text
 from ..workflows.language import CLAUSE_MARK_RE, SENTENCE_END_RE
 
 SONIOX_POLLING_INTERVAL_SECONDS = 2.0
@@ -720,6 +722,62 @@ def transcribe_with_whisper(
     return model.transcribe(str(audio_path), word_timestamps=True, language=whisper_language)
 
 
+STRAY_WORD_SECONDS = 1.5
+
+
+# "$2" and ".8", "50" and ",000", "20" and "%": one number in the ear of the viewer.
+_REST_OF_NUMBER = re.compile(r"[.,:]\d|%")
+
+
+# "Matthew.20" and "million,21": the end of one sentence and the number the next begins with. Not "v2.5" or "No.1".
+_TWO_IN_ONE = re.compile(r"^(\s*[^\W\d_]{4,}[.,!?])(\d\S*)$")
+
+
+def _apart(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Two words that Whisper wrote as one, each with its share of the time."""
+    apart: List[Dict[str, Any]] = []
+    for word in words:
+        text = str(word.get("word", word.get("text", "")))
+        glued = _TWO_IN_ONE.match(text)
+        if not glued or word.get("start") is None or word.get("end") is None:
+            apart.append(word)
+            continue
+        first, second = glued.groups()
+        # A number is said longer than it is written.
+        at = word["start"] + (word["end"] - word["start"]) * len(first.strip()) / (len(first.strip()) + 3 * len(second))
+        at = round(at, 3) if isinstance(word["start"], float) else int(at)
+        apart += [{**word, "word": first, "end": at}, {**word, "word": f" {second}", "start": at}]
+    return apart
+
+
+def _whole_words(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Whisper cuts "seven-year-olds" into "seven", "-year", "-olds" and "$2.8" into "$2", ".8". A caption or a cut between them reads as a mistake."""
+    whole: List[Dict[str, Any]] = []
+    for word in _apart(words):
+        text = str(word.get("word", word.get("text", "")))
+        piece = text.strip()
+        before = str(whole[-1]["word"]).rstrip() if whole else ""
+        gap = float(word.get("start") or 0) - float(whole[-1].get("end") or 0) if whole else 9.0
+        close = gap < 0.25
+        # Written without a space it is the same word, also when it is said syllable by syllable.
+        if (close or gap < 1.3 and text[:1] == piece[:1]) and len(piece) > 1 and piece[0] in "-\u2010\u2011\u2013" and piece[1].isalnum() and before[-1:].isalnum():
+            whole[-1] = {**whole[-1], "word": before + "-" + piece[1:], "end": word.get("end")}
+        elif close and len(piece) > 1 and text[0] in "'\u2019" and piece[1].isalpha() and before[-1:].isalpha():
+            whole[-1] = {**whole[-1], "word": before + piece, "end": word.get("end")}      # "qu", "'il"
+        elif close and before[-1:].isdigit() and _REST_OF_NUMBER.match(text):
+            whole[-1] = {**whole[-1], "word": before + piece, "end": word.get("end")}
+        else:
+            whole.append({**word, "word": text})
+    # The first word of a segment lands at the start of the music or the silence before it, seconds before the next.
+    if len(whole) > 1:
+        first, second = whole[0], whole[1]
+        if float(second.get("start") or 0) - float(first.get("end") or 0) > STRAY_WORD_SECONDS:
+            end = float(second["start"])
+            length = min(0.4, max(0.1, float(first.get("end") or 0) - float(first.get("start") or 0)))
+            whole[0] = {**first, "start": end - length, "end": end}
+    return whole
+
+
 def _whisper_result_to_transcript_data(whisper_result: Dict[str, Any]) -> Dict[str, Any]:
     """Convert a Whisper result dict to the standard transcript-cache format.
 
@@ -738,7 +796,7 @@ def _whisper_result_to_transcript_data(whisper_result: Dict[str, Any]) -> Dict[s
                 "confidence": w.get("probability", w.get("confidence", 1.0)),
                 "speaker": None,
             }
-            for w in segment.get("words") or []
+            for w in _whole_words(segment.get("words") or [])
         ]
         utterances_data.append(
             {
@@ -1130,7 +1188,8 @@ def _word_fix_key(video_path: Path) -> str:
 
 def register_word_fixes(video_path: Path, fixes: Dict[tuple, Dict[str, Any]]) -> bool:
     """Record corrections for words of ``video_path``'s transcript: {(start ms, end ms, text) as now loaded:
-    {"start": s, "end": s, "text": str}} with seconds and only the fields that change.
+    {"start": s, "end": s, "text": str}} with seconds and only the fields that change. An empty text: the word is part of
+    the one before it, and goes.
 
     True when anything new was recorded. Every later ``load_cached_transcript_data`` returns the corrected
     words; ``word_fix_generation`` changes so caches built on the words can tell.
@@ -1185,6 +1244,7 @@ def _apply_word_fixes(cache_path: Path, payload: Dict[str, Any]) -> None:
         if not fixes or not isinstance(words, list):
             return
         origins = _WORD_FIX_ORIGINS.setdefault(str(cache_path), {})
+        gone: List[int] = []
         for position, word in enumerate(words):
             try:
                 origin = (int(word["start"]), int(word["end"]), str(word["text"]))
@@ -1192,6 +1252,9 @@ def _apply_word_fixes(cache_path: Path, payload: Dict[str, Any]) -> None:
                 continue
             change = fixes.get(origin)
             if not change:
+                continue
+            if change.get("text") == "":
+                gone.append(position)
                 continue
             fixed = dict(word)
             if "start" in change:
@@ -1203,8 +1266,9 @@ def _apply_word_fixes(cache_path: Path, payload: Dict[str, Any]) -> None:
             # Words stay in order and apart: a corrected word gives way to a neighbour that was not corrected.
             if position > 0:
                 fixed["start"] = max(int(fixed["start"]), int(words[position - 1]["end"]))
-            if position + 1 < len(words):
-                following = words[position + 1]
+            nearest = next((i for i in range(position + 1, len(words)) if not _said_with_another(fixes, words[i])), None)
+            if nearest is not None:
+                following = words[nearest]
                 later = fixes.get((int(following["start"]), int(following["end"]), str(following["text"])), {})
                 limit = int(round(float(later["start"]) * 1000)) if "start" in later else int(following["start"])
                 fixed["end"] = min(int(fixed["end"]), max(limit, int(fixed["start"]) + 1))
@@ -1213,6 +1277,16 @@ def _apply_word_fixes(cache_path: Path, payload: Dict[str, Any]) -> None:
             # The word as it is loaded from now on is the same word: a correction of it lands on this one.
             origins[(int(fixed["start"]), int(fixed["end"]), str(fixed["text"]))] = origin
             words[position] = fixed
+        for position in reversed(gone):
+            del words[position]
+
+
+def _said_with_another(fixes: Mapping[tuple, Mapping[str, Any]], word: Mapping[str, Any]) -> bool:
+    """Whether a correction made this word part of the one before it ("para" "fin": "paraffin")."""
+    try:
+        return fixes.get((int(word["start"]), int(word["end"]), str(word["text"])), {}).get("text") == ""
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 _TRANSCRIPT_CACHE_MAX = 32
@@ -1304,7 +1378,7 @@ def _join_transcript_tokens(tokens: List[str]) -> str:
         (" 's", "'s"),
     ):
         text = text.replace(before, after)
-    return text.strip()
+    return written_text(text.strip()) or ""
 
 
 def _word_field(word: Any, field: str, default: Any = None) -> Any:

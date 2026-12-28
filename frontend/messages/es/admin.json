@@ -109,7 +109,12 @@
     "legacyBadge": "1080p conservado",
     "keepHd": "Conservar 1080p",
     "removeHd": "Quitar 1080p",
-    "hdUpdateFailed": "No se pudo actualizar el 1080p"
+    "hdUpdateFailed": "No se pudo actualizar el 1080p",
+    "descriptionFleece": "Cuentas con Fleece, las más recientes primero. Verán la visita guiada en su próxima visita.",
+    "withFleece": "Con Fleece ({count})",
+    "giveFleece": "Dar Fleece",
+    "removeFleece": "Quitar Fleece",
+    "fleeceUpdateFailed": "No se pudo actualizar Fleece"
   },
   "explorer": {
     "title": "Explorador de tareas",

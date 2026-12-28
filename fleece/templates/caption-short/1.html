@@ -1,0 +1,22 @@
+<template-info name="caption-short" version="1" kind="caption" min="0.05s" max="12s" regions="top center bottom"
+  use="The default for people who talk. One short phrase at a time in small, firm white capitals, close to the middle of the picture, that changes with a hard cut: the eye reads it and stays on the face or the picture."
+  avoid="Streams and gameplay: use caption-game. Loud challenge videos: use caption-pop."></template-info>
+
+<prop name="words" type="list" min="1" max="6" required lands>The words of this moment, in spoken order.
+  <prop name="text" type="text" max="60" required>One word as it should be read.</prop>
+  <prop name="key" type="boolean">An important word. It looks like the others: here the pictures say what matters.</prop>
+  <prop name="emoji" type="emoji">A picture of the word, right behind it.</prop>
+</prop>
+
+<example duration="1.2">{ "props": { "words": [{ "text": "a" }, { "text": "brown" }, { "text": "belt" }] }, "at": { "words.0": 0, "words.1": 0.2, "words.2": 0.5 } }</example>
+
+<style>
+  .line { width: 100%; word-break: keep-all; font: 800 min(66px, 46cqh)/1.1 var(--font-body); letter-spacing: 0.012em; word-spacing: 0.04em; text-transform: uppercase; color: var(--text);
+    -webkit-text-stroke: 0.13em #000; paint-order: stroke fill; stroke-linejoin: round;
+    filter: drop-shadow(0 0.03em 0.05em rgb(0 0 0 / 0.7)) drop-shadow(0 0 0.28em rgb(0 0 0 / 0.35)) }
+  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; margin-left: 0.16em; -webkit-text-stroke: 0 }
+</style>
+
+<scene>
+  <p class="line" dir="auto" fit="2"><span each="words">{{item.text}}<span class="emoji" if="item.emoji"> {{item.emoji}}</span></span></p>
+</scene>

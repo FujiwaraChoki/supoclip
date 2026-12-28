@@ -352,7 +352,8 @@
     "leaveTitle": "Tu clip aún no tiene estos cambios",
     "leaveDescription": "Tus cambios están guardados como borrador, pero el clip de tu biblioteca sigue siendo la versión anterior. Guarda el clip para actualizarlo, o sal y retoma el borrador más tarde.",
     "leaveWithDraft": "Salir y conservar el borrador",
-    "saveClipAndLeave": "Guardar clip y salir"
+    "saveClipAndLeave": "Guardar clip y salir",
+    "animatedGraphics": "Los gráficos animados aún no están en el estudio. Si guardas este clip aquí, tendrá los subtítulos y el título del estudio."
   },
   "shortcuts": {
     "cuts": "Corte anterior / siguiente",

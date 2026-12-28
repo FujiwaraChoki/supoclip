@@ -1,0 +1,42 @@
+<template-info name="caption-type" version="1" kind="caption" min="0.05s" max="12s" regions="top center bottom"
+  use="Set like a title: small words lead up to the one that counts, which is large, and the rest follows under it. Words appear as they are said and nothing moves. For interviews, podcasts, stories and anything that should look expensive."
+  avoid="Shouting and very fast talk: use caption-pop."></template-info>
+
+<prop name="words" type="list" min="1" max="6" required lands>The words of this moment, in spoken order.
+  <prop name="text" type="text" max="60" required>One word as it should be read.</prop>
+  <prop name="key" type="boolean">An important word: it has the accent colour.</prop>
+  <prop name="part" type="choice" choices="plain lead main tail" default="plain">Where it stands: before, on or after the large line. plain when no word is large.</prop>
+  <prop name="cut" type="choice" choices="sans serif" default="sans">The letters of the large word.</prop>
+  <prop name="emoji" type="emoji">A picture of the word, right behind it.</prop>
+</prop>
+
+<example duration="1.8">{ "props": { "words": [{ "text": "there's", "part": "lead" }, { "text": "a", "part": "lead" }, { "text": "90%", "part": "main", "key": true }, { "text": "chance", "part": "tail" }] }, "at": { "words.0": 0, "words.1": 0.3, "words.2": 0.5, "words.3": 0.9 } }</example>
+
+<style>
+  .block { display: inline-grid; word-break: keep-all; justify-items: center; max-width: 100%; font-family: var(--font-body); letter-spacing: -0.03em;
+    filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.55)) drop-shadow(0 0 22px rgb(0 0 0 / 0.5)) }
+  .small { font-size: clamp(28px, 24.2cqh, 68px); line-height: 1.02; font-weight: 600; white-space: nowrap }
+  .small:empty { display: none }
+  .lead { justify-self: start; margin-inline-end: 1.1em; margin-bottom: -0.04em }
+  .tail { justify-self: end; margin-inline-start: 1.1em; margin-top: 0.02em }
+  .plain { font-size: clamp(28px, 30cqh, 84px); line-height: 1.08; font-weight: 700; white-space: normal; text-wrap: balance }
+  .main { max-width: 100%; font-size: min(146px, 52cqh); line-height: 0.98; font-weight: 800; letter-spacing: -0.05em; white-space: nowrap }
+  .serif { font-family: "Instrument Serif", var(--font-body); font-weight: 400; font-size: min(170px, 60cqh); line-height: 0.86; letter-spacing: -0.02em; padding: 0 0.06em 0.06em }
+  .key { color: var(--accent) }
+  .word { display: inline-block; opacity: 0 }
+  .on { opacity: 1; animation: arrive 0.13s cubic-bezier(0.2, 0.7, 0.3, 1) }
+  .main.on { animation: land 0.17s cubic-bezier(0.2, 0.7, 0.3, 1) }
+  @keyframes arrive { from { opacity: 0; filter: blur(7px); translate: 0 0.1em } }
+  @keyframes land { from { opacity: 0; filter: blur(12px); scale: 1.09 } }
+  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; opacity: 1; margin-left: 0.16em; animation: plop 0.24s cubic-bezier(0.2, 1.6, 0.4, 1) }
+  @keyframes plop { from { scale: 0.3; rotate: -18deg } }
+</style>
+
+<scene>
+  <div class="block" dir="auto">
+    <div class="small lead"><span class="word" each="words" if="item.part == 'lead'" on="@item" class-key="item.key">{{item.text}}<span class="emoji" if="item.emoji"> {{item.emoji}}</span></span></div>
+    <div each="words" if="item.part == 'main'" class="word main" class-serif="item.cut == 'serif'" class-key="item.key" on="@item" fit>{{item.text}}<span class="emoji" if="item.emoji"> {{item.emoji}}</span></div>
+    <div class="small tail"><span class="word" each="words" if="item.part == 'tail'" on="@item" class-key="item.key">{{item.text}}<span class="emoji" if="item.emoji"> {{item.emoji}}</span></span></div>
+    <div class="plain" fit="2"><span class="word" each="words" if="item.part == 'plain'" on="@item" class-key="item.key">{{item.text}}<span class="emoji" if="item.emoji"> {{item.emoji}}</span></span></div>
+  </div>
+</scene>

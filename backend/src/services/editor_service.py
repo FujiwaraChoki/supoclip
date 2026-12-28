@@ -334,7 +334,9 @@ def doc_fx_from_sidecar(sidecar: dict | None, duration: float) -> dict | None:
             beat_ids.add(beat.id)
             kept_beats.append(beat)
     return DocFx(
-        style=plan.style,
+        # The studio draws its own captions and has no Fleece graphics yet: what it saves must not claim them, or the
+        # next trim would put graphics back on a clip somebody edited by hand.
+        style=plan.style.model_copy(update={"graphics": False}),
         seed=plan.seed,
         mood=plan.mood,
         sensitivity=plan.sensitivity,
@@ -1138,6 +1140,8 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             emphasis = generated_emphasis(words, task, (fx_sidecar or {}).get("plan"))
             original_format = output_format == "original"
             seeded_fx = doc_fx_from_sidecar(fx_sidecar, duration)
+            if (fx_sidecar or {}).get("fx_level") == "fleece":
+                metadata["animatedGraphics"] = True   # the studio says that saving here replaces them
             face_track = (fx_sidecar or {}).get("face_track")
             if seeded_fx is not None and face_track and metadata.get("hasLayout") and not original_format:
                 # The generated face track is relative to the framed picture, which
@@ -1786,9 +1790,11 @@ def combined_fx_sidecar(document: EditDocument, words: list[dict], outcome) -> d
     from ..editor_document import DocFx, edit_duration, fx_render_outcome, mapped_fx
 
     fx = document.fx or DocFx()
+    # The studio renders without the animated graphics, and a later edit must not bring them back.
+    style = fx.style.model_copy(update={"graphics": False})
     level, applied_warp = fx_render_outcome(outcome)
     plan = FxPlan(
-        style=fx.style,
+        style=style,
         template=document.captions.template,
         seed=fx.seed,
         edit_duration=edit_duration(document),
@@ -1808,7 +1814,7 @@ def combined_fx_sidecar(document: EditDocument, words: list[dict], outcome) -> d
         beats=tuple(fx.beats),
     ) if fx.beats else None
     return {
-        "style": fx.style.to_json(),
+        "style": style.to_json(),
         "beats": None if beats is None else beats.model_dump(mode="json"),
         "plan": plan.model_dump(mode="json"),
         "face_track": None,

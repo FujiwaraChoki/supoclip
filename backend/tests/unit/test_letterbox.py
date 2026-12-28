@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 
+import cv2
 import numpy as np
 import pytest
 
@@ -121,6 +122,18 @@ def test_bars_are_found_in_a_clip_and_not_in_a_plain_one(tmp_path):
 
 
 @needs_ffmpeg
+def test_a_dark_scene_has_the_bars_of_its_recording(tmp_path):
+    recording, dark, plain = (tmp_path / f"{name}.mp4" for name in ("recording", "dark", "plain"))
+    _letterboxed(recording)
+    for path, light in ((dark, "drawbox=x=500:y=300:w=300:h=200:c=white:t=fill"), (plain, "drawbox=x=300:y=0:w=300:h=720:c=white:t=fill")):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s=1280x720:r=30:d=4,{light}", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)], check=True)
+    assert detect_letterbox(dark, 1280, 720) is None, "by itself nobody knows where the picture ends"
+    top, bottom = detect_letterbox(dark, 1280, 720, recording=recording)
+    assert 140 <= top <= 146 and 140 <= bottom <= 146
+    assert detect_letterbox(plain, 1280, 720, recording=recording) is None, "a shot that fills the frame keeps its picture"
+
+
+@needs_ffmpeg
 def test_the_plan_of_a_letterboxed_clip_renders_without_black_bands(tmp_path, monkeypatch):
     """The layout is planned on the picture; applied to the whole frame it leaves no bar in the output."""
     boxed = tmp_path / "boxed.mp4"
@@ -213,6 +226,7 @@ def test_black_that_fades_into_the_scene_is_not_a_bar():
     assert bars_from_frames(frames) == (pytest.approx(40 / 180), 0.0)
 
 
+@pytest.mark.usefixtures("fleece_clip")
 def test_one_edge_is_enough_for_a_pair_of_equal_bars():
     # A film look whose picture is dark at the top (a night sky with a few lights) and lit at the bottom.
     frames = _frames(12, top=23, bottom=23)
@@ -220,11 +234,11 @@ def test_one_edge_is_enough_for_a_pair_of_equal_bars():
     frames[:, 23:60, 40:130] = 60
     top, bottom = bars_from_frames(frames)
     assert top == pytest.approx(23 / 180) and bottom == pytest.approx(23 / 180)
-    # Unequal black strips are measured one by one: only the one with an edge is a bar.
+    # The dark of a hall begins right under the upper bar: that is as tall as the lower one, which ends on an edge.
     frames = _frames(12, top=40, bottom=20)
     frames[:, 40:80] = 6
     frames[:, 40:80, 40:130] = 60
-    assert bars_from_frames(frames) == (0.0, pytest.approx(20 / 180))
+    assert bars_from_frames(frames) == (pytest.approx(20 / 180), pytest.approx(20 / 180))
 
 
 def test_rows_with_a_face_in_them_are_not_removed():
@@ -245,3 +259,126 @@ def test_a_face_found_in_a_measured_bar_keeps_that_bar(tmp_path, monkeypatch):
     monkeypatch.setattr(letterbox, "face_rows", lambda frames: [[(0.05, 0.17)] for _ in frames])
     top, bottom = detect_letterbox(boxed, 1280, 720)
     assert top == 0 and 140 <= bottom <= 146
+
+
+def _broadcast(bar=True, shots=8, picture_still=False):
+    """Grey frames of a news report: other pictures all the time, one bar under them."""
+    rng = np.random.default_rng(5)
+    looks = [cv2.resize(rng.integers(0, 255, (12, 20), np.uint8), (160, 90)) for _ in range(1 if picture_still else shots)]
+    frames = np.stack([looks[i * len(looks) // 32] for i in range(32)])
+    if bar:
+        frames[:, 74:86] = 60
+        frames[:16, 77:82, 20:90] = 240       # its text changes once
+        frames[16:, 77:82, 20:70] = 240
+    return frames
+
+
+def test_a_news_bar_is_found_where_it_begins():
+    share = letterbox.ticker_from_frames(_broadcast())
+    assert share == pytest.approx(16 / 90, abs=0.012)
+
+
+@pytest.mark.parametrize("frames", [_broadcast(bar=False), _broadcast(picture_still=True), _broadcast()[:6]])
+def test_no_news_bar_without_a_picture_that_changes_above_it(frames):
+    assert letterbox.ticker_from_frames(frames) is None
+
+
+def test_the_black_beside_the_last_tile_of_a_call_and_a_hotbar_are_not_news_bars():
+    call, game = _broadcast(), _broadcast(bar=False)
+    call[:, 72:] = 0
+    call[:, 72:, 54:106] = _broadcast(bar=False)[:, :18, 54:106]
+    assert letterbox.ticker_from_frames(call) is None
+    game[:, 74:86, 39:121] = 140
+    assert letterbox.ticker_from_frames(game) is None
+
+
+def test_a_face_seen_in_a_drawing_now_and_then_does_not_keep_the_subtitles():
+    mistaken, clear, close = [(0.2, 0.8)], [(0.2, 0.4)], [(0.3, 0.95)]
+    assert not letterbox.faces_need_rows([mistaken] * 2 + [[]] * 14 + [clear] * 8, 0.16)
+    assert letterbox.faces_need_rows([close] * 8 + [clear] * 8, 0.16)
+    assert not letterbox.faces_need_rows([], 0.16)
+
+
+def test_a_thin_black_edge_is_found_and_a_dark_scene_is_not():
+    rng = np.random.default_rng(3)
+    frames = rng.integers(60, 200, (8, 270, 480), dtype=np.uint8)
+    edged = frames.copy()
+    edged[:, :8] = 0
+    assert letterbox.thin_border(edged) == (8 / 270, 0.0)
+    assert letterbox.thin_border(frames) is None
+    assert letterbox.thin_border(np.concatenate([edged[:, ::-1][:3], frames[:5]])) == (0.0, 8 / 270)      # one camera of two
+    fading = frames.copy()
+    fading[:, :60] = np.clip(np.arange(60) - 8, 0, 50)[None, :, None]     # a night sky above the scene
+    assert letterbox.thin_border(fading) is None
+
+
+def test_a_subtitle_that_stays_for_half_the_clip_is_still_a_subtitle():
+    first, second, long = (0.15, 0.80, 0.84, 0.85), (0.08, 0.85, 0.92, 0.91), (0.01, 0.85, 0.98, 0.90)
+    assert letterbox.subtitles_from_lines([[first]] * 8 + [[second]] * 7 + [[long]] * 16) == pytest.approx(0.212, abs=0.02)
+    # The channel's web address, there from the first frame to the last.
+    assert letterbox.subtitles_from_lines([[second]] * 31) is None
+
+
+def test_a_second_line_that_begins_where_the_first_does_is_part_of_the_subtitle():
+    def lines(first, second):
+        return [(0.04, 0.84, first, 0.88), (0.04, 0.90, second, 0.95)]
+    assert letterbox.subtitles_from_lines([lines(0.94, 0.25)] * 6 + [lines(0.96, 0.5)] * 6 + [[(0.14, 0.9, 0.89, 0.95)]] * 6) == pytest.approx(0.172, abs=0.01)
+    # A table's rows begin at the left and end anywhere.
+    assert letterbox.subtitles_from_lines([[(0.04, 0.72 + i / 10, 0.3 + i / 10, 0.76 + i / 10) for i in range(2)]] * 9 + [[(0.04, 0.9, 0.4, 0.94)]] * 9) is None
+
+
+def test_dark_grey_bars_of_one_letterbox_are_bars_and_an_editor_is_not():
+    frames = _frames(6, top=20, bottom=24)
+    frames[frames == 0] = 11
+    assert bars_from_frames(frames) is None
+    top, bottom = letterbox.flat_bars(frames)
+    assert top == pytest.approx(20 / 180) and bottom == pytest.approx(24 / 180)
+    editor = np.full((6, 180, 320), 20, np.uint8)
+    editor[:, 30:150, 40:140] = 180
+    assert letterbox.flat_bars(editor) is None
+    assert letterbox.flat_bars(_frames(6)) is None
+
+
+def test_no_face_stands_in_the_bars_of_a_letterbox():
+    assert letterbox._letterboxed(_frames(6, top=20, bottom=20), 20 / 180, 20 / 180)
+    stage = _frames(6, top=20, bottom=20)
+    stage[:, 20:60, 80:] = 0                    # somebody in front of black: the picture does not reach across
+    assert not letterbox._letterboxed(stage, 20 / 180, 20 / 180)
+    assert not letterbox._letterboxed(_frames(6, top=20, bottom=40), 20 / 180, 40 / 180)
+
+
+def test_a_headline_that_never_moves_gives_away_the_bar_under_a_still_studio():
+    rng = np.random.default_rng(7)
+    frames = np.repeat(rng.integers(60, 200, (1, 90, 160), np.uint8), 32, axis=0)
+    frames[:, 10:63, 50:100] = rng.integers(0, 255, (32, 53, 50), np.uint8)          # who speaks
+    moving = frames.copy()
+    moving[:, 60:, 50:80] = rng.integers(0, 255, (32, 30, 30), np.uint8)             # and moves their hands at the bottom
+    headline = [[0.04, 0.73, 0.94, 0.8]]
+    frames[:, 63:] = 230
+    assert letterbox.headline_bar(frames, [headline] * 32) == pytest.approx(27 / 90, abs=0.03)
+    assert letterbox.headline_bar(frames, [[[0.04, 0.73, 0.3, 0.8]]] * 32) is None, "a name is no headline"
+    assert letterbox.headline_bar(frames, [headline] * 12 + [[]] * 20) is None, "a title that goes away"
+    assert letterbox.headline_bar(moving, [headline] * 32) is None, "it stands on the picture itself"
+    slide = np.repeat(frames[:1], 32, axis=0)
+    assert letterbox.headline_bar(slide, [headline] * 32) is None, "a slide"
+
+
+def test_clips_that_begin_together_look_at_their_recording_once(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    import time
+
+    recording, looked = tmp_path / "recording.mp4", []
+    recording.write_bytes(b"film")
+
+    def look(*args, **kwargs):
+        looked.append(threading.get_ident())
+        time.sleep(0.05)
+        return np.zeros((0, 4, 4, 3), np.uint8)
+
+    monkeypatch.setattr(letterbox, "ffprobe_duration", lambda path: 60.0)
+    monkeypatch.setattr(letterbox, "_recording_frames", look)
+    grey = np.zeros((3, 90, 160), np.uint8)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(lambda _: letterbox._bars_as_everywhere(grey, recording, 1920, 1080), range(4))) == [None] * 4
+    assert len(looked) == 1

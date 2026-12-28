@@ -435,6 +435,10 @@
       "motion": "Bewegung",
       "retention": "Dranbleiben"
     },
+    "fleece": {
+      "name": "Fleece",
+      "hint": "Schneidet die Geschichte, zeigt, worauf es ankommt, und setzt Titel, Untertitel und Grafiken auf die Worte"
+    },
     "options": {
       "sfx": {
         "label": "Soundeffekte",

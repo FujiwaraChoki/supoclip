@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from "react-dom";
 import { useTranslations } from "next-intl";
 
+import { FleeceShowcase } from "@/components/tours/fleece-showcase";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -232,7 +233,7 @@ function AnnouncementMedia({ media, variantsUrl }: { media: Media; /** Previews 
  * Mounted by the app shell on every signed-in page. A tour only starts on the create screen or the Chat tab; a tour
  * that crosses pages hands itself to the next page's host through session storage.
  */
-export function FeatureTourHost({ enabled, pathname, navigate, canStart = false, busy = false, onWorkflow, onEnd, onSettingsSection, onInspectorTab, skip }: {
+export function FeatureTourHost({ enabled, pathname, navigate, canStart = false, canGreet = false, busy = false, onWorkflow, onEnd, onSettingsSection, onInspectorTab, skip }: {
   enabled: boolean;
   /** Tours this account never gets here (the Pebble onboarding group skips `welcome`). */
   skip?: readonly string[];
@@ -242,6 +243,8 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
   navigate: (path: string) => void;
   /** New tours start here (the create screen, the Chat tab). Elsewhere a host only carries on a tour in progress. */
   canStart?: boolean;
+  /** Tours for what an account was just given (`audience: "granted"`) start here: any page of the app shell. */
+  canGreet?: boolean;
   /** The user is doing something: don't start, and leave if already showing. */
   busy?: boolean;
   /** Show this workflow while a step talks about it. */
@@ -332,7 +335,9 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
   }, []);
 
   useEffect(() => {
-    if (!enabled || !canStart) return;
+    // Elsewhere there is only something to ask while a gift's tour hasn't been shown on this device.
+    const gifts = FEATURE_TOURS.filter((tour) => tour.audience === "granted" && !seenOnDevice().includes(tour.id));
+    if (!enabled || !(canStart || (canGreet && gifts.length > 0))) return;
     let cancelled = false;
     void fetch("/api/feature-tours", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
@@ -350,23 +355,24 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
       })
       .catch(() => { if (!cancelled) setFlags({}); });
     return () => { cancelled = true; };
-  }, [enabled, canStart]);
+  }, [enabled, canStart, canGreet]);
 
   useEffect(() => {
-    if (!account || !flags || !canStart || busy || started.current) return;
+    if (!account || !flags || !(canStart || canGreet) || busy || started.current) return;
     const timer = setTimeout(() => {
       if (started.current) return;
       const preview = requestedTour();
       const recent = Date.now() - Number(readLocal(TOUR_LAST_SHOWN_KEY) ?? 0) < TOUR_COOLDOWN_MS;
-      if (!preview && recent) return;
-      const candidates = preview
-        ? [preview]
-        // A gated feature's tour waits until the feature is on for this account.
-        : dueTours(account.createdAt, [...account.seen, ...seenOnDevice()]).filter((tour) => (!tour.requiresFlag || flags[tour.requiresFlag] === true) && !skip?.includes(tour.id));
+      // A gated feature's tour waits until the feature is on for this account.
+      const due = dueTours(account.createdAt, [...account.seen, ...seenOnDevice()]).filter((tour) => (!tour.requiresFlag || flags[tour.requiresFlag] === true) && !skip?.includes(tour.id));
+      const gifts = canGreet ? due.filter((tour) => tour.audience === "granted") : [];
+      const others = canStart && !recent ? due.filter((tour) => tour.audience !== "granted") : [];
+      const candidates = preview ? [preview] : [...gifts, ...others];
       // A tour with nothing to show waits: its feature may not be open to this account yet.
       for (const tour of candidates) {
         const here = tour.steps.filter((step) => onPage(step, pathname) && reachable(step, openers.current));
-        if (!here.some((step) => !step.intro)) continue;
+        // A gift is introduced wherever the account is; its other steps are on the page it goes to.
+        if (!here.some((step) => !step.intro) && !(tour.audience === "granted" && here.length > 0)) continue;
         // Without its opening there's no feature to introduce yet: save it, don't spend it on the leftovers.
         if (tour.steps.some((step) => step.intro) && !here.some((step) => step.intro)) continue;
         // A tour across pages keeps the steps for other pages: those are looked for when it gets there.
@@ -386,7 +392,7 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
       }
     }, START_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [account, flags, busy, canStart, pathname, skip]);
+  }, [account, flags, busy, canStart, canGreet, pathname, skip]);
 
   useEffect(() => {
     // They started working: keep what they have selected.
@@ -475,7 +481,8 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
   }, [running, step, index, pathname, navigate, pass]);
 
   useEffect(() => {
-    if (target) bringIntoView(target);
+    // The whole page is where it is already.
+    if (target && target.dataset.tour !== "app") bringIntoView(target);
   }, [target]);
   // The card sits beside the part of the target that's on screen, so a tall one can't push it off.
   const anchor = useMemo(() => (target ? { getBoundingClientRect: () => visiblePart(target) } : null), [target]);
@@ -500,6 +507,8 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
   const counted = countedSteps(running.steps);
   const position = counted.indexOf(step) + 1;
   const keys = `${running.tour.id}.${step.message}`;
+
+  if (step.intro && running.tour.showcase === "fleece") return <FleeceShowcase onShowMe={next} onClose={() => end("dismissed")} />;
 
   if (step.intro) {
     return (

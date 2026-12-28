@@ -44,7 +44,7 @@ range (``trim``) and the pieces are joined with ``concat``. It reads no other
 file, so the plan can be stored and replayed by the editor.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import re
@@ -53,6 +53,7 @@ import tempfile
 
 import numpy as np
 
+from ..edit_fx import env as fx_env
 from .motion_crop import precision_crop
 
 from .common import HOOK_TITLE_SECONDS, UPSCALE_SHARPEN_FILTER, logger
@@ -77,14 +78,18 @@ MAX_PANEL_UPSCALE = 2.6
 # Face box height as a share of a single crop's height (head and shoulders).
 SINGLE_FACE_FRAC = 0.25
 # Face box height as a share of a stacked panel's height.
+PANEL_NEIGHBOUR = 1.25       # of the way between two heads: as wide as the panel of one of them gets ...
+PANEL_FACE_MOST = 0.42       # ... unless their face would be taller than this in it
 PANEL_FACE_FRAC = 0.32
 # Where the face-box centre sits, as a share of the crop height from the top.
 # The eyes sit a little above the box centre, near the upper third.
 SINGLE_FACE_Y = 0.36
 TOP_PANEL_FACE_Y = 0.42
 BOTTOM_PANEL_FACE_Y = 0.38
+CAPTIONED_PANEL_FACE_Y = 0.30   # the same under Fleece's captions, which run across the middle of this panel: the chin stays above them
 # Space kept above the face box for hair, caps and headroom, in face heights.
 HEADROOM_FACES = 0.6
+BOTTOM_HEADROOM_FACES = 0.45
 
 # A person is a face cluster present in at least this share of a shot's
 # samples, at least MIN_FACE_H_FRAC of the frame height tall.
@@ -114,6 +119,7 @@ FACE_STATE_MIN_SAMPLES = 6
 # hand over the face): the panels hold. In a still shot they hold however long it lasts: nobody left, the
 # detector lost a profile. In a moving shot a longer absence, or one at either end, means the camera left them.
 PAIR_BRIDGE_SECONDS = 0.7
+PAIR_BACK_SECONDS = 4.0          # ... and a longer absence, where both stand to each other as before it
 PAIR_EDGE_BRIDGE_SECONDS = 0.34
 # A stretch of stacked panels shorter than this is not worth two layout changes: it stays a single crop.
 PAIR_MIN_RUN_SECONDS = 1.0
@@ -749,6 +755,29 @@ def _panel_window(
     return (x, y, float(w), float(h))
 
 
+def _came_back(side: Any, gone_at: float, back_at: float, order: Sequence[int], width: int) -> bool:
+    """Whether both people stand to each other as they did before one of them was lost, and the camera kept both in the
+    picture meanwhile: then nobody had left. A handheld camera moves both, so it is the distance between them that counts."""
+    places = []
+    for near in (lambda known: known < gone_at, lambda known: known >= back_at):
+        there = []
+        for i in order:
+            found = [(abs(known - (gone_at if not places else back_at)), box) for track in side(i) for known, box in track.items() if near(known)]
+            if not found or min(found, key=lambda one: one[0])[0] > 1.0:
+                return False
+            there.append(min(found, key=lambda one: one[0])[1])
+        places.append(there)
+    (a, b), (c, d) = places
+    apart = _centre(b)[0] - _centre(a)[0]
+    for i, other in ((0, apart), (1, -apart)):
+        # Where the one who is found stands, and beside them the place of the one who is not.
+        for track in side(order[i]):
+            if any(gone_at <= known < back_at and not 0 < _centre(box)[0] + other < width for known, box in track.items()):
+                return False
+    return (abs((_centre(b)[0] - _centre(a)[0]) - (_centre(d)[0] - _centre(c)[0])) <= max(b[2], d[2])
+            and all(0.7 <= one[3] / max(1.0, other[3]) <= 1.4 for one, other in ((a, c), (b, d))))
+
+
 def _pair_holds(
     segment: Segment, samples: Sequence[FaceFrame], width: int, height: int, gone: Any = None
 ) -> List[bool]:
@@ -770,7 +799,7 @@ def _pair_holds(
     order = sorted(range(2), key=lambda i: _centre(segment.people[i])[0])
     sizes = {
         i: (_panel_size(segment.people[i], segment.people[order[1 - order.index(i)]], width, height),
-            TOP_PANEL_FACE_Y if i == order[0] else BOTTOM_PANEL_FACE_Y)
+            TOP_PANEL_FACE_Y if i == order[0] else bottom_face_y())
         for i in order
     }
     min_h = height * MIN_FACE_H_FRAC * 0.7
@@ -821,6 +850,8 @@ def _pair_holds(
             end += 1
         inside = index > 0 and end < len(holds)
         limit = bridge if inside else edge_bridge
+        if inside and fx_env.aim_enabled() and _came_back(side, times[index], times[end], order, width):
+            limit = max(limit, int(round(PAIR_BACK_SECONDS / period)))
         if end - index <= limit and not any(doubled[index:end]) and (inside or len(holds) > end - index):
             holds[index:end] = [True] * (end - index)
         index = end
@@ -951,7 +982,7 @@ def _left_the_picture(pair: Segment, stays: int, piece: Segment, width: int, hei
     seen = max(before) if before else min(track)
     order = sorted(range(2), key=lambda i: _centre(pair.people[i])[0])
     size = _panel_size(pair.people[missing], pair.people[stays], width, height)
-    face_y = TOP_PANEL_FACE_Y if missing == order[0] else BOTTOM_PANEL_FACE_Y
+    face_y = TOP_PANEL_FACE_Y if missing == order[0] else bottom_face_y()
     window = _panel_window(pair, missing, seen, size, face_y, width, height)
     changed = sum(1 for t in piece.times if gone(window, seen, t))
     return changed * 3 >= len(piece.times)
@@ -1215,6 +1246,10 @@ def _steady(segments: List[Segment], cuts: Sequence[float]) -> List[Segment]:
         else:
             keep = index - 1 if left else index + 1
         neighbour = segments[keep]
+        if left != right and segment.settled and neighbour.kind == "pair" and length(segment) >= FLASH_SECONDS and fx_env.aim_enabled():
+            # The camera still swings up to the two of them (or away already): their panels would show laps and sleeves.
+            index += 1
+            continue
         neighbour.start, neighbour.end = min(neighbour.start, segment.start), max(neighbour.end, segment.end)
         neighbour.times = sorted(set(neighbour.times) | set(segment.times))
         del segments[index]
@@ -1289,6 +1324,29 @@ def _hold_content(segments: List[Segment]) -> List[Segment]:
                 segment.kind, segment.reason = "fit", reason
         index = stop + 1
     return segments
+
+
+TITLED_SPLIT = 0.5      # seconds: a shot is only cut at a title's edge when both halves last that long
+
+
+def _with_titles_whole(segments: List[Segment], titled: Sequence[Tuple[float, float]]) -> List[Segment]:
+    """Shots that ``media/aim.py`` shows whole because of big words over the speaker: a crop around the face slices them.
+    Where the words come or go in the middle of a shot, the shot is cut there."""
+    split: List[Segment] = []
+    for segment in segments:
+        edges = [segment.start]
+        for edge in sorted(edge for span in titled for edge in span):
+            if segment.kind != "fit" and edge - edges[-1] >= TITLED_SPLIT and segment.end - edge >= TITLED_SPLIT:
+                edges.append(edge)
+        split += [segment] if len(edges) == 1 else [
+            replace(segment, start=start, end=end, protected=list(segment.protected),
+                    times=[t for t in segment.times if start <= t < end])
+            for start, end in zip(edges, [*edges[1:], segment.end])]
+    for segment in split:
+        under = sum(max(0.0, min(segment.end, end) - max(segment.start, start)) for start, end in titled)
+        if segment.kind != "fit" and under > 0.5 * (segment.end - segment.start):
+            segment.kind, segment.reason, segment.protected = "fit", "titled_speaker", []
+    return split
 
 
 def _same_setup(a: Sequence[Box], b: Sequence[Box], width: int) -> bool:
@@ -1395,9 +1453,13 @@ def _follow_keys(segment: Segment, wanted: Sequence[Tuple[float, float]]) -> Lis
     return [(segment.start, first), *inner, (segment.end, last)]
 
 
+def bottom_face_y() -> float:
+    return CAPTIONED_PANEL_FACE_Y if fx_env.aim_enabled() else BOTTOM_PANEL_FACE_Y
+
+
 def _vertical_offset(box: Box, size: int, face_y: float) -> float:
     fy, fh = box[1], box[3]
-    return min(fy + fh / 2 - face_y * size, fy - HEADROOM_FACES * fh)
+    return min(fy + fh / 2 - face_y * size, fy - (BOTTOM_HEADROOM_FACES if face_y == CAPTIONED_PANEL_FACE_Y else HEADROOM_FACES) * fh)
 
 
 def _single_size(box: Box, width: int, height: int) -> Tuple[int, int]:
@@ -1424,6 +1486,9 @@ def _panel_size(box: Box, other: Box, width: int, height: int) -> Tuple[int, int
     else:
         room = _centre(other)[0] - other[2] * 0.6
     reach = min(gap * 2, room)
+    if fx_env.aim_enabled():
+        # Of two who stand shoulder to shoulder, the panel of one shows half of the other: the same man twice.
+        reach = min(reach, max(abs(_centre(box)[0] - _centre(other)[0]) * PANEL_NEIGHBOUR, box[3] / PANEL_FACE_MOST * 9 / 8))
     if reach < panel_h * 9 / 8:
         panel_h = max(PANEL_H / MAX_PANEL_UPSCALE, reach * 8 / 9)
     # Several people sharing the panel (a divided group) all stay inside it.
@@ -1493,7 +1558,7 @@ def _pair_chain(segment: Segment, width: int, height: int, label: str, windows=N
     top_size = _panel_size(segment.people[top], segment.people[bottom], width, height)
     bottom_size = _panel_size(segment.people[bottom], segment.people[top], width, height)
     top_crop, _ = _crop(segment, top, top_size, TOP_PANEL_FACE_Y, width, height, windows)
-    bottom_crop, face_bottom = _crop(segment, bottom, bottom_size, BOTTOM_PANEL_FACE_Y, width, height, windows)
+    bottom_crop, face_bottom = _crop(segment, bottom, bottom_size, bottom_face_y(), width, height, windows)
     chain = (
         f"split=2[{label}t][{label}b];"
         f"[{label}t]{top_crop},{scale}[{label}tp];"
@@ -1515,13 +1580,14 @@ def _readable_crop(segment: Segment, width: int, height: int):
 
 
 def _fit_chain(label: str, blur_sigma: int = 14) -> str:
+    from .common import dimmed_backdrop
     from .reframing import FIT_CHAIN
 
     bg_sigma = max(1, int(round(blur_sigma / 3.0)))
     return (
         f"split=2[{label}g][{label}f];"
         f"[{label}g]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,"
-        f"gblur=sigma={bg_sigma}:steps=2,scale={OUT_W}:{OUT_H}:flags=bilinear,setsar=1[{label}bg];"
+        f"gblur=sigma={bg_sigma}:steps=2{dimmed_backdrop()},scale={OUT_W}:{OUT_H}:flags=bilinear,setsar=1[{label}bg];"
         f"[{label}f]{FIT_CHAIN}[{label}fg];"
         f"[{label}bg][{label}fg]overlay=(W-w)/2:(H-h)/2"
     )
@@ -1914,6 +1980,7 @@ def plan_interview_layout(
     clip_duration: Optional[float] = None,
     keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
     output_offsets: Optional[Sequence[float]] = None,
+    titled: Sequence[Tuple[float, float]] = (),
 ) -> Optional[Dict[str, Any]]:
     """Per-shot single/pair/fit plan, or None when the clip is not an interview.
 
@@ -2047,7 +2114,7 @@ def plan_interview_layout(
         return None
     _pool_setups(segments, width)
     segments = _merge_neighbours(_still_where_the_person_is_lost(_merge_neighbours(segments), width, height))
-    segments = _merge_neighbours(_hold_content(segments))
+    segments = _merge_neighbours(_with_titles_whole(_hold_content(segments), titled))
     geometry = []
     video_filter, lowest = build_interview_filter(segments, width, height, geometry=geometry)
     summary = [_reported(s) for s in segments]

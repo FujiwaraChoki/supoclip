@@ -21,8 +21,7 @@ read). Frames are sampled while somebody speaks, which is when captions show.
 A band needs text at the same height in a good share of them.
 """
 
-from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from collections import Counter, OrderedDict
 import math
 import os
 import re
@@ -37,7 +36,10 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from .caption_paint import PaintBox, clip_boxes, detect_text_in_frame, paint_filter, track_caption_boxes
+from ..context_pool import ContextPool
+from ..edit_fx import env as fx_env
+from .caption_paint import PaintBox, clip_boxes, detect_text_in_frame, on_the_same_card, paint_filter, track_caption_boxes, with_plates
+from .capture import open_video
 from .common import KENBURNS_FOCUS_Y, KENBURNS_ZOOM_DELTA, logger
 
 Band = Tuple[float, float]  # (top, bottom) as fractions of the frame height
@@ -330,9 +332,13 @@ STATIC_SAME_SHARE = 0.6         # words shared by two frames for the text to cou
 STATIC_PAIR_SHARE = 0.7         # of neighbouring frames with unchanged text: a label, not captions
 # Of the moments somebody speaks, the share that must show the source's own captions before ours are left off.
 SUPPRESS_MIN_COVERAGE = 0.6
+HELD_GAP_SECONDS = (2.4, 6.0)   # between two looks that are compared
+HELD_MAX_SHARE = 0.35           # of them with the same words: past it the text is a slide, not captions
+SPOKEN_MATCH = 0.35             # of the frames with text to read, that say what is said: shouts are what a transcript misses first
 SECOND_LOOK_MARGIN = 0.05       # of the frame height, around the band, for the enlarged second read
 READ_TOP = 0.04                 # the OCR reads the frame from here down (above is the player's own chrome)
 MAX_BANDS = 5                   # heights the source may write captions at (top, bottom, beside what it shows)
+FIXED_TOKEN_SHARE = 0.7         # of the readable frames that show a word: it is a sign or a logo beside the captions
 FUZZY_MATCH_RATIO = 0.72        # similarity of a garbled written word to a spoken one
 SUBTITLE_MIN_CENTRE = 0.66      # subtitles sit below this height ...
 SUBTITLE_MAX_OFFSET = 0.12      # ... and their lines are centred to within this much of the frame width
@@ -349,6 +355,8 @@ CameraBox = Tuple[float, float, float, float]
 # Faces under the painted text are looked for too, whatever the layout reported: a webcam it did not recognise.
 FACE_CHECK_SAMPLES = 8
 FACE_CHECK_MIN_SHARE = 0.25     # of the sampled frames in which text covers a face for the paint to be given up
+FACE_FREE_SHARE = 0.4           # of the seconds of text that are off faces for these alone to be painted
+FACE_CORE = (0.12, 0.26, 0.86)  # eyes to mouth: what lies beside it, above it and below it, as shares of a face
 FACE_MAX_COVERED = 0.12         # of a face's box that paint may touch (a chin at the edge of a line)
 
 # Painting replaces picture with a soft patch, so it is kept to where captions live and to a few lines.
@@ -356,6 +364,7 @@ PAINT_BOTTOM_ZONE = 0.66        # a band centred below this height is in the bot
 PAINT_TOP_ZONE = 0.24           # ... above this one, in the top caption zone
 PAINT_MAX_HEIGHT = 0.16         # of the frame height
 PAINT_MAX_BANDS = 3
+STEADY_ROW = 0.025              # of the frame height: subtitles keep to their row this exactly
 # Outside the caption strips only a track that is up for nearly all of the speech is captions.
 CAPTION_TRACK_MIN_COVERAGE = 0.8
 # Captions of one word at a time: this many different spoken words at one height, nearly all of what was read
@@ -391,6 +400,15 @@ class SourceCaptions:
     mixed: bool = False
     # Single spoken words, read in a few frames: captions only if the rows hold text for nearly all of the speech.
     unsure: bool = False
+    # Share of the looks a few seconds apart that read the same words: a slide the speaker talks about holds,
+    # captions have moved on by then.
+    held: float = 0.0
+    # Where every line begins, for subtitles set flush left in the corner of the picture instead of centred.
+    flush: Optional[float] = None
+    # Lines that stand beside whoever speaks, at any height: how tall one of them is. The band then holds them all.
+    roaming: Optional[float] = None
+    # ... and the boxes they were read in.
+    lines: Optional[Tuple[PaintBox, ...]] = None
 
     @property
     def bands(self) -> Tuple["SourceCaptions", ...]:
@@ -421,7 +439,7 @@ class SourceCaptions:
         found = [
             b for b in self.bands
             if (b.in_caption_zone and (b.kind == "speech" or (b.kind == "text" and b.subtitle_like)))
-            or b.captions_the_speech
+            or b.captions_the_speech or b.roaming is not None
         ]
         return tuple(found[:PAINT_MAX_BANDS])
 
@@ -528,6 +546,53 @@ def _band_from_frames(frames: Sequence[Sequence[Dict[str, Any]]]) -> Optional[Tu
     ]
 
 
+def _said_beside_a_sign(
+    hits: Sequence[Sequence[Dict[str, Any]]], spoken: Sequence[Sequence[str]], readable: Sequence[int],
+) -> List[int]:
+    """The frames that write what is being said once the words that never leave the picture are taken away.
+    Empty unless that is most of the frames with anything left to read."""
+    words = {index: [token for line in hits[index] for token in line["tokens"]] for index in readable}
+    counts = Counter(token for tokens in words.values() for token in set(tokens))
+    fixed = {token for token, seen in counts.items() if seen >= FIXED_TOKEN_SHARE * len(readable)}
+    if not fixed or len(readable) < 4:
+        return []
+    left = {index: [token for token in tokens if token not in fixed] for index, tokens in words.items()}
+    left = {index: tokens for index, tokens in left.items() if tokens}
+    said = [index for index, tokens in left.items()
+            if sum(_said(token, spoken[index] if index < len(spoken) else ()) for token in tokens)
+            >= math.ceil(len(tokens) * MATCH_TOKEN_SHARE)]
+    different = {tuple(sorted(left[index])) for index in said}
+    return said if len(different) >= 3 and len(said) >= SPEECH_MATCH_SHARE * len(readable) else []
+
+
+def _steady_row(hits: Sequence[Sequence[Dict[str, Any]]], least: int) -> Optional[List[List[Dict[str, Any]]]]:
+    """The lines of ``hits`` that keep to one row, without the ones that jump about it: a show's subtitles, without the
+    shouts and jokes its editors throw over the picture. None where there is no such row in ``least`` frames."""
+    if not fx_env.aim_enabled():
+        return None
+    centres = [(line["top"] + line["bottom"]) / 2 for frame in hits for line in frame]
+    if not centres:
+        return None
+    row = max(centres, key=lambda at: sum(abs(other - at) <= STEADY_ROW for other in centres))
+    kept = [[line for line in frame if abs((line["top"] + line["bottom"]) / 2 - row) <= STEADY_ROW
+             and line["bottom"] - line["top"] <= PAINT_MAX_HEIGHT / 2] for frame in hits]
+    fewer = sum(map(len, kept)) < len(centres)
+    return kept if fewer and sum(map(bool, kept)) >= least else None
+
+
+SCORE_NUMBERS = 0.4             # of the readable frames have a number in them ...
+SCORE_NAME = 0.6                # ... and so many of those with letters the same name beside it
+
+
+def _keeps_score(read: Sequence[set]) -> bool:
+    """A score or a clock: the same names all the time, and numbers that change beside them."""
+    numbers = sum(any(any(sign.isdigit() for sign in token) for token in tokens) for tokens in read)
+    named = [names for tokens in read if (names := {token for token in tokens if len(token) >= 3 and token.isalpha()})]
+    if not fx_env.aim_enabled() or len(read) < 4 or numbers < SCORE_NUMBERS * len(read) or len(named) < 3:
+        return False
+    return max(sum(name in names for names in named) for name in set().union(*named)) >= SCORE_NAME * len(named)
+
+
 def _judge_band(
     hits: Sequence[Sequence[Dict[str, Any]]], spoken: Sequence[Sequence[str]], min_share: float,
     moments: Optional[Sequence[float]],
@@ -571,14 +636,20 @@ def _judge_band(
     lines = [line for frame in hits for line in frame]
     top = float(np.percentile([line["top"] for line in lines], 5))
     bottom = float(np.percentile([line["bottom"] for line in lines], 95))
+    if bottom - top > PAINT_MAX_HEIGHT and (steady := _steady_row(hits, max(2, math.ceil(sampled * min_share)))) is not None:
+        return _judge_band(steady, spoken, min_share, moments)
     middles = [(line["left"] + line["right"]) / 2 for line in lines]
     subtitle_like = (top + bottom) / 2 >= SUBTITLE_MIN_CENTRE and abs(float(np.median(middles)) - 0.5) <= SUBTITLE_MAX_OFFSET
     match = len(matched) / len(readable) if readable else 0.0
     kind = "text"
     spoken_lines = [index for index in matched if any(line["words"] >= 2 for line in hits[index])]
     mixed = False
+    beside = [] if match >= SPEECH_MATCH_SHARE or not fx_env.aim_enabled() else _said_beside_a_sign(hits, spoken, readable)
     if unsure or len(matched) >= 2 and match >= SPEECH_MATCH_SHARE and (enough or len(spoken_lines) >= MIN_READ_FRAMES):
         kind = "speech"
+    elif enough and beside:
+        # The plate on a desk or a channel's logo stands in the captions' rows.
+        kind, mixed, hit_frames = "speech", True, beside
     elif len(readable) >= 2:
         # A label says the same thing in most of the frames. A subtitle line stays up for seconds, so two
         # neighbouring frames often show the same one: what tells them apart is the clip as a whole.
@@ -589,6 +660,8 @@ def _judge_band(
 
         largest = max(sum(1 for other in sets if unchanged(one, other)) for one in sets)
         if largest >= max(2, math.ceil(STATIC_PAIR_SHARE * len(sets))):
+            kind = "static"
+        elif _keeps_score(sets):
             kind = "static"
     if kind != "speech":
         centre = (top + bottom) / 2
@@ -611,6 +684,15 @@ def _judge_band(
             kind, mixed, hit_frames = "speech", True, list(spoken_lines)
         elif dropped:
             return None
+    held = 0.0
+    if moments:
+        written = [(moments[index], {token for line in hits[index] for token in line["tokens"]}) for index in readable]
+        pairs = [
+            len(one & other) >= STATIC_SAME_SHARE * max(1, max(len(one), len(other)))
+            for i, (at, one) in enumerate(written) for later, other in written[i + 1:]
+            if HELD_GAP_SECONDS[0] <= later - at <= HELD_GAP_SECONDS[1]
+        ]
+        held = sum(pairs) / len(pairs) if len(pairs) >= 3 else 0.0
     # How far the lines reach comes from the ones that were read; an outlined row the OCR could not read is
     # only known to be there, and stands in with a nominal width when nothing else is known.
     measured = [line for line in lines if not line.get("shape")] or lines
@@ -627,9 +709,11 @@ def _judge_band(
         subtitle_like=subtitle_like,
         mixed=mixed,
         unsure=unsure,
+        held=held,
     )
 
 
+FLUSH_LEFT = 0.03               # of the frame width between the left ends of two lines of one caption
 STACKED_LINE_GAP = 0.03         # of the frame height between two lines of one caption
 
 
@@ -691,6 +775,30 @@ def captions_from_frames(
     found.sort(key=lambda b: (b.kind != "speech", -b.coverage))
     first, rest = found[0], tuple(found[1:])
     return SourceCaptions(**{**first.__dict__, "more": rest})
+
+
+# Subtitles written beside whoever speaks, here and there in the picture, as in films of interrogations and calls: no height
+# holds enough of them to be a band, and a whole frame's read misses most. The text detector's boxes are read one by one.
+ROAMING_LEAST = 6                # lines of other words that are being said
+ROAMING_OFTEN = 0.18             # ... a second: the key words of an explainer, a graphic and a menu are fewer
+ROAMING_MATCH = 0.6              # of the words of a line are being said
+ROAMING_LINE = (0.03, 0.1)       # of the frame height
+ROAMING_ALIKE = 0.35             # their lines are of one height, give or take
+ROAMING_ROWS = (0.1, 0.97)       # of the frame height: whoever speaks next has theirs somewhere else
+ROAMING_NEAR = 3.0               # seconds from a line that was read to one that was not
+ROAMING_EVERY = 1.2              # seconds between two looks at a box: lines at one place follow each other in it
+ROAMING_LOOKS = 6
+ROAMING_BOXES = 80               # more are a page, a program, a crowd of signs
+ROAMING_ALONE = 8.0              # seconds without another one: the caption of a graphic says what is said, too
+ROAMING_COLOUR = 40.0            # levels: letters of the same strong colour are subtitles, also of what the transcript missed
+ROAMING_STRONG = 90              # levels between the channels of a strong colour
+SHOUTED_LEAST = 2                # of them, in one strong colour at one place, word for word
+SHOUTED_TOP = 0.7                # of the frame height
+ROAMING_HEARD = 0.9              # seconds before and after that a line may be said
+ROAMING_TEXT_FRAMES = 3          # frames with anything to read, before anybody looks closer
+ROAMING_TRIM = 0.2               # of a line
+ROAMING_BRIGHT = 180             # of 255
+ROAMING_OCR_LINE = 48            # pixels a line is enlarged to
 
 
 # A subtitle that is up for under a second (a single short line in a minute-long clip) is never among the
@@ -789,7 +897,7 @@ def _scan_text_moments(
     try:
         width, height = ffprobe_video_size(video_path)
     except Exception:
-        probe = cv2.VideoCapture(str(video_path))
+        probe = open_video(video_path)
         try:
             width = int(probe.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
             height = int(probe.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
@@ -944,6 +1052,24 @@ _FOLLOWED_LOCK = threading.Lock()
 _FOLLOWED_MAX = 32
 
 
+def _without_marks(boxes: Sequence[PaintBox]) -> List[PaintBox]:
+    """``boxes`` without a logo in the corner: lines around the middle, and the short last line of a caption that is
+    set flush left, which begins under the others at the same time."""
+    lines = [box for box in boxes if abs((box.x0 + box.x1) / 2 - 0.5) <= SUBTITLE_MAX_TRACK_OFFSET]
+
+    def belongs(box: PaintBox) -> bool:
+        return any(
+            abs(box.x0 - line.x0) <= FLUSH_LEFT and min(box.end, line.end) > max(box.start, line.start)
+            and max(box.y0, line.y0) - min(box.y1, line.y1) <= STACKED_LINE_GAP
+            for line in lines
+        )
+
+    return [box for box in boxes if box in lines or belongs(box)]
+
+
+LOOK_AGAIN_WIDER = (0.012, 0.03)      # of the frame height, above and below
+
+
 def _follow_lines(
     video_path: Path, band: SourceCaptions, width: int, height: int, duration: float, slice_kw: Dict[str, Any],
 ) -> List[PaintBox]:
@@ -952,16 +1078,31 @@ def _follow_lines(
     from .screen_text import _ocr_file_sig
 
     columns = (band.left - MASK_COLUMN_SLACK, band.right + MASK_COLUMN_SLACK)
-    if band.subtitle_like:
+    if band.flush is not None:
+        columns = (columns[0], max(columns[1], 0.5))
+    elif band.subtitle_like:
         # The longest line may not be among the frames that were read; subtitles are centred lines.
         columns = (min(columns[0], 0.5 - PAINT_COLUMN_HALF), max(columns[1], 0.5 + PAINT_COLUMN_HALF))
     sig = _ocr_file_sig(video_path)
-    key = (sig, band.band, columns, band.subtitle_like, round(duration, 3), repr(sorted(slice_kw.items())))
+    key = (sig, band.band, columns, band.subtitle_like, band.flush, round(duration, 3), repr(sorted(slice_kw.items())))
     with _FOLLOWED_LOCK:
         if sig is not None and key in _FOLLOWED:
             return list(_FOLLOWED[key])
+    if band.lines is not None:
+        return list(band.lines)
     boxes = track_caption_boxes(video_path, band.band, columns, width, height, duration, **slice_kw)
-    if band.subtitle_like:
+    # The detector loses a line in one strip of the picture that it finds in another, a few rows taller. A line was read then.
+    for wider in LOOK_AGAIN_WIDER if fx_env.aim_enabled() else ():
+        lost = [moment for moment in band.shown if moment < duration and not any(box.start <= moment <= box.end for box in boxes)]
+        if not lost:
+            break
+        again = track_caption_boxes(video_path, (max(0.0, band.band[0] - wider), min(1.0, band.band[1] + wider)), columns, width, height, duration, **slice_kw)
+        boxes = [*boxes, *(box for box in again if any(box.start <= moment <= box.end for moment in lost))]
+    if band.flush is not None:
+        boxes = [box for box in boxes if abs(box.x0 - band.flush) <= FLUSH_LEFT]
+    elif band.subtitle_like and fx_env.aim_enabled():
+        boxes = _without_marks(boxes)
+    elif band.subtitle_like:
         boxes = [box for box in boxes if abs((box.x0 + box.x1) / 2 - 0.5) <= SUBTITLE_MAX_TRACK_OFFSET]
     if sig is not None:
         with _FOLLOWED_LOCK:
@@ -969,6 +1110,181 @@ def _follow_lines(
             while len(_FOLLOWED) > _FOLLOWED_MAX:
                 _FOLLOWED.popitem(last=False)
     return list(boxes)
+
+
+def _stacked(box: PaintBox, on: PaintBox) -> bool:
+    """Whether ``box`` is a line right above or below ``on``, at the same time."""
+    together = min(box.end, on.end) - max(box.start, on.start)
+    apart = max(box.y0 - on.y1, on.y0 - box.y1)
+    return (together >= 0.5 * (box.end - box.start) and apart <= ROAMING_TRIM * on.line
+            and min(box.x1, on.x1) - max(box.x0, on.x0) >= 0.5 * min(box.x1 - box.x0, on.x1 - on.x0))
+
+
+def roaming_captions(boxes: Sequence[PaintBox], read: Callable[[PaintBox, float], Tuple[Sequence[str], Sequence[float]]],
+                     heard: Callable[[float], Sequence[str]], duration: float) -> Optional[SourceCaptions]:
+    """The subtitles among ``boxes``: lines all over the picture that say what is being said. What can be read and is not said,
+    a sign, a banner, the words of a graphic, stays. ``read`` gives the words in a box and the colour of their letters."""
+    every, boxes = boxes, [box for box in boxes if ROAMING_LINE[0] <= box.line <= ROAMING_LINE[1]]
+    if not SHOUTED_LEAST <= len(boxes) <= ROAMING_BOXES:
+        return None
+    spoken: List[PaintBox] = []
+    unread: List[PaintBox] = []
+    signs: List[PaintBox] = []
+    texts, moments = set(), []
+    colours: Dict[PaintBox, Sequence[float]] = {}
+    for box in boxes:
+        count = max(1, min(ROAMING_LOOKS, int((box.end - box.start) / ROAMING_EVERY)))
+        hit = other = False
+        for moment in (box.start + (box.end - box.start) * (i + 0.5) / count for i in range(count)):
+            tokens, colour = read(box, moment)
+            matching = sum(_said(token, heard(moment)) for token in tokens)
+            if matching >= 2 and matching >= ROAMING_MATCH * len(tokens):
+                hit = True
+                colours[box] = colour
+                texts.add(tuple(tokens))
+                moments.append(moment)
+            elif len(tokens) >= 2 and matching < 0.5 * len(tokens):
+                other = True
+            colours.setdefault(box, colour)
+        if hit:
+            spoken.append(box)
+        else:
+            (signs if other else unread).append(box)
+    if len(texts) < max(ROAMING_LEAST, ROAMING_OFTEN * duration):
+        return _shouted(spoken, [*signs, *unread], colours, texts, moments, duration) or _passages(every, read, heard, duration)
+    spoken = [box for box in spoken if any(
+        one is not box and max(box.start - one.end, one.start - box.end) <= ROAMING_ALONE for one in spoken)]
+    tall = float(np.median([box.line for box in spoken]))
+
+    def same_colour(box: PaintBox) -> bool:
+        mine = colours[box]
+        return bool(len(mine)) and max(mine) - min(mine) >= ROAMING_STRONG and any(
+            len(colours[one]) and max(abs(a - b) for a, b in zip(mine, colours[one])) <= ROAMING_COLOUR for one in spoken)
+
+    lines = [box for box in spoken if abs(box.line / tall - 1) <= ROAMING_ALIKE] + [
+        box for box in unread if abs(box.line / tall - 1) <= ROAMING_ALIKE
+        and any(box.start - ROAMING_NEAR < one.end and box.end + ROAMING_NEAR > one.start for one in spoken)]
+    # The other line of a subtitle, however badly it was read.
+    lines += [box for box in signs if abs(box.line / tall - 1) <= ROAMING_ALIKE
+              and (any(_stacked(box, one) for one in lines) or same_colour(box))]
+    return SourceCaptions(
+        band=ROAMING_ROWS, left=0.0, right=1.0, kind="speech", coverage=min(1.0, len(moments) * ROAMING_EVERY / max(duration, 0.1)),
+        match=1.0, shown=tuple(sorted(moments)), subtitle_like=False, roaming=tall, lines=tuple(sorted(lines, key=lambda box: box.start)))
+
+
+PASSAGE_LEAST = 3                # lines with something of what is being said in them ...
+PASSAGE_SHARE = 0.7              # ... of those that can be read at all in this row
+PASSAGE_TALL = 0.12              # of the frame height: a line, at most
+PASSAGE_ROW = 0.03               # of the frame height
+PASSAGE_NEAR = 4.0               # seconds from one such line to the next
+
+
+def _passages(boxes: Sequence[PaintBox], read: Callable[[PaintBox, float], Tuple[Sequence[str], Sequence[float]]], heard: Callable[[float], Sequence[str]],
+              duration: float) -> Optional[SourceCaptions]:
+    """A creator who writes along what they say in some passages of a clip only, in letters that are read badly: line after line in
+    the same row, centred, of the same height and colour, and what can be read of nearly all of them is said just then."""
+    centred = [box for box in boxes if abs((box.x0 + box.x1) / 2 - 0.5) <= SUBTITLE_MAX_OFFSET / 2 and box.y0 >= SEARCH_TOP
+               and ROAMING_LINE[0] <= box.line <= PASSAGE_TALL]
+    seen = {box: read(box, (box.start + box.end) / 2) for box in centred}
+    colours = {box: colour for box, (_, colour) in seen.items()}
+    best: Optional[Tuple[int, List[PaintBox], List[float]]] = None
+    for first in centred:
+        mine = colours.get(first) or ()
+        row = [box for box in centred if abs(box.y0 - first.y0) <= PASSAGE_ROW and abs(box.line / first.line - 1) <= ROAMING_ALIKE
+               and len(mine) and len(colours.get(box) or ()) and max(abs(a - b) for a, b in zip(mine, colours[box])) <= 1.5 * ROAMING_COLOUR]
+        if len(row) < PASSAGE_LEAST or best and len(row) <= len(best[1]):
+            continue
+        said: Dict[str, float] = {}
+        readable = 0
+        for box in row:
+            moment = (box.start + box.end) / 2
+            tokens = [token for token in seen[box][0] if len(token) >= 3]
+            words = heard(moment)
+            hits = [token for token in tokens if _said(token, words)]
+            readable += bool(tokens)
+            if hits:
+                said.setdefault(max(hits, key=len), moment)
+        times = sorted(said.values())
+        run = longest = 1
+        for one, other in zip(times, times[1:]):
+            run = run + 1 if other - one <= PASSAGE_NEAR else 1
+            longest = max(longest, run)
+        if len(said) >= PASSAGE_LEAST and longest >= PASSAGE_LEAST and len(said) >= PASSAGE_SHARE * readable:
+            best = len(said), row, times
+    if best is None:
+        return None
+    _, row, times = best
+    return SourceCaptions(
+        band=ROAMING_ROWS, left=0.0, right=1.0, kind="speech", coverage=min(1.0, sum(box.end - box.start for box in row) / max(duration, 0.1)), match=1.0,
+        shown=tuple(times), subtitle_like=False, roaming=float(np.median([box.line for box in row])), lines=tuple(sorted(row, key=lambda box: box.start)))
+
+
+def _shouted(spoken: Sequence[PaintBox], others: Sequence[PaintBox], colours: Dict[PaintBox, Sequence[float]], texts: set,
+             moments: Sequence[float], duration: float) -> Optional[SourceCaptions]:
+    """The few lines a creator writes large under a shout, "I GOT ONE!": in the middle of the lower edge, all of one strong colour, and
+    said word for word. Labels and signs are none of that together."""
+    def strong(box: PaintBox) -> bool:
+        colour = colours.get(box) or ()
+        return bool(len(colour)) and max(colour) - min(colour) >= ROAMING_STRONG
+
+    def placed(box: PaintBox) -> bool:
+        return box.y0 >= SHOUTED_TOP and abs((box.x0 + box.x1) / 2 - 0.5) <= SUBTITLE_MAX_OFFSET / 2
+
+    def alike(box: PaintBox, one: PaintBox) -> bool:
+        return max(abs(a - b) for a, b in zip(colours[box], colours[one])) <= ROAMING_COLOUR
+
+    lines = [box for box in spoken if strong(box) and placed(box)]
+    if len(lines) < SHOUTED_LEAST or len(texts) < SHOUTED_LEAST or not all(alike(box, lines[0]) for box in lines):
+        return None
+    lines += [box for box in others if strong(box) and placed(box) and alike(box, lines[0])]
+    return SourceCaptions(
+        band=ROAMING_ROWS, left=0.0, right=1.0, kind="speech", coverage=min(1.0, len(moments) * ROAMING_EVERY / max(duration, 0.1)), match=1.0,
+        shown=tuple(sorted(moments)), subtitle_like=False, roaming=float(np.median([box.line for box in lines])),
+        lines=tuple(sorted(lines, key=lambda box: box.start)))
+
+
+def _box_reader(video_path: Path, source_time: Callable[[float], float]) -> Tuple[Callable[[PaintBox, float], Tuple[List[str], Sequence[float]]], Callable[[], None]]:
+    """Reads the words in a box, and what closes the reader."""
+    from .screen_text import ocr_gray_text
+
+    capture = open_video(video_path)
+
+    def read(box: PaintBox, moment: float) -> Tuple[List[str], Sequence[float]]:
+        capture.set(cv2.CAP_PROP_POS_MSEC, source_time(moment) * 1000)
+        ok, frame = capture.read()
+        if not ok:
+            return [], ()
+        tall, wide = frame.shape[:2]
+        above = ROAMING_TRIM * box.line        # the box has room around it, in which the next line begins
+        cut = frame[int((box.y0 + above) * tall):int((box.y1 - above) * tall) + 1, int(box.x0 * wide):int(box.x1 * wide) + 1]
+        if not cut.size:
+            return [], ()
+        # Whatever the colour of the letters is, its brightest channel is what they stand out in, and their outline hides the picture.
+        bright = cut.max(axis=2)
+        inside = bright >= max(ROAMING_BRIGHT, 0.85 * float(np.percentile(bright, 97)))
+        letters = np.where(inside, 0, 255).astype(np.uint8)
+        scale = ROAMING_OCR_LINE / max(1.0, box.line * tall)
+        grey = cv2.resize(letters, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        grey = cv2.copyMakeBorder(grey, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+        return _tokens(ocr_gray_text(grey) or ""), np.median(cut[inside], axis=0).tolist() if inside.any() else ()
+
+    return read, capture.release
+
+
+def _find_roaming(video_path: Path, duration: float, words: Sequence[Dict[str, Any]], slice_kw: Dict[str, Any],
+                  source_time: Callable[[float], float]) -> Optional[SourceCaptions]:
+    from .ffmpeg import ffprobe_video_size
+
+    def heard(moment: float) -> List[str]:
+        return [token for word in words if float(word["start"]) <= moment + ROAMING_HEARD and float(word["end"]) >= moment - ROAMING_HEARD
+                for token in _tokens(str(word.get("text", "")))]
+
+    boxes = track_caption_boxes(video_path, ROAMING_ROWS, (0.0, 1.0), *ffprobe_video_size(video_path), duration, **slice_kw)
+    read, close = _box_reader(video_path, source_time)
+    try:
+        return roaming_captions(boxes, read, heard, duration)
+    finally:
+        close()
 
 
 def _with_followed_coverage(
@@ -1001,6 +1317,76 @@ def _with_followed_coverage(
         return None
     kept.sort(key=lambda band: (band.kind != "speech", -band.coverage))
     return replace(kept[0], more=tuple(kept[1:]))
+
+
+SHAPE_LOOKS = 48                 # over the clip
+SHAPE_STEP = 0.4                 # seconds between two of them at least
+SHAPE_SHARE = 0.12               # of the looks show a line in the row: subtitles, also when only some shots have them
+SHAPE_LEAST = 3
+SHAPE_LINE = (0.022, 0.1)        # height of a line, of the frame
+SHAPE_OFFSET = 0.15              # subtitles are centred
+SHAPE_CORNER, SHAPE_FLUSH = 0.2, 0.012      # subtitles in a corner begin left of here, and at the same place
+SHAPE_ALIKE = 0.7                # of the lines reach equally far: a name plate, a banner
+
+
+def _row_by_shape(looks: Sequence[Tuple[float, Sequence[Tuple[float, float, float, float]]]]) -> Optional[SourceCaptions]:
+    """The row in which lines of different lengths come and go in the lower middle of the picture: subtitles, in whatever
+    script. The OCR reads Latin letters and takes everything else for picture. ``looks``: (moment, boxes of the lines)."""
+    low = [
+        (index, box) for index, (_, boxes) in enumerate(looks) for box in boxes
+        if SHAPE_LINE[0] <= box[3] - box[1] <= SHAPE_LINE[1] and (box[1] + box[3]) / 2 >= SUBTITLE_MIN_CENTRE
+    ]
+    centred = [line for line in low if line[1][2] - line[1][0] >= 0.08 and abs((line[1][0] + line[1][2]) / 2 - 0.5) <= SHAPE_OFFSET]
+    # Shows from East Asia set them in the lower left corner, where every line begins at the same place.
+    begins = [box[0] for _, box in low if box[0] <= SHAPE_CORNER]
+    edge = max(begins, key=lambda at: sum(abs(other - at) <= SHAPE_FLUSH for other in begins), default=None)
+    flush = [line for line in low if edge is not None and abs(line[1][0] - edge) <= SHAPE_FLUSH]
+    return _shape_row(centred, looks) or _shape_row(flush, looks, edge)
+
+
+def _shape_row(lines: List[Tuple[int, Tuple[float, float, float, float]]], looks: Sequence[Tuple[float, Any]],
+               flush: Optional[float] = None) -> Optional[SourceCaptions]:
+    if not lines:
+        return None
+    centres = [(box[1] + box[3]) / 2 for _, box in lines]
+    row = max(centres, key=lambda at: sum(abs(other - at) <= STEADY_ROW for other in centres))
+    lines = [line for line, at in zip(lines, centres) if abs(at - row) <= STEADY_ROW]
+    seen = sorted({index for index, _ in lines})
+    if len(seen) < max(SHAPE_LEAST, math.ceil(SHAPE_SHARE * len(looks))):
+        return None
+    ends = [(box[0], box[2]) for _, box in lines]
+    alike = max(sum(abs(a - left) + abs(b - right) < 0.03 for a, b in ends) for left, right in ends)
+    if alike > SHAPE_ALIKE * len(ends):
+        return None
+    return SourceCaptions(
+        band=(float(np.percentile([box[1] for _, box in lines], 10)), float(np.percentile([box[3] for _, box in lines], 90))),
+        left=float(min(left for left, _ in ends)), right=float(max(right for _, right in ends)), kind="text", coverage=len(seen) / len(looks), match=0.0, flush=flush,
+        shown=tuple(looks[index][0] for index in seen), absent=tuple(at for index, (at, _) in enumerate(looks) if index not in seen))
+
+
+def _captions_by_shape(video_path: Path, duration: float, words: Sequence[Dict[str, Any]], source_time: Callable[[float], float]) -> Optional[SourceCaptions]:
+    """``_row_by_shape`` of a clip whose words are written in letters the OCR does not know, else None."""
+    from .caption_paint import join_pieces
+    from .screen_text import grab_frames_at
+
+    letters = [char for word in words for char in str(word.get("text") or "") if char.isalpha()]
+    if not fx_env.aim_enabled() or not letters or sum("LATIN" in unicodedata.name(char, "") for char in letters) > 0.5 * len(letters):
+        return None
+    count = int(min(SHAPE_LOOKS, max(1, duration / SHAPE_STEP)))
+    moments = [duration * (i + 0.5) / count for i in range(count)]
+    capture = open_video(video_path)
+    try:
+        frames = grab_frames_at(capture, [source_time(at) for at in moments])
+    finally:
+        capture.release()
+    pictures = [(at, frames.get(max(0.0, float(source_time(at))))) for at in moments]
+
+    def lines(frame: np.ndarray) -> List[Tuple[float, float, float, float]]:
+        return join_pieces(detect_text_in_frame(frame), frame.shape[1] / frame.shape[0])
+
+    with ContextPool(max_workers=4) as pool:
+        return _row_by_shape(list(zip([at for at, frame in pictures if frame is not None],
+                                      pool.map(lines, [frame for _, frame in pictures if frame is not None]))))
 
 
 def analyze_source_captions(
@@ -1081,7 +1467,7 @@ def analyze_source_captions(
             nonlocal capture, capture_tried
             if not capture_tried:
                 capture_tried = True
-                cap = cv2.VideoCapture(str(video_path))
+                cap = open_video(video_path)
                 capture = cap if cap.isOpened() else None
                 if capture is None:
                     cap.release()
@@ -1181,7 +1567,7 @@ def analyze_source_captions(
                 return moment, _frame_lines_from_words_and_frame(ocr_words, img if include_shape else None)
 
             if read is not None and len(unique_moments) > 1 and ocr_workers > 1:
-                with ThreadPoolExecutor(max_workers=min(ocr_workers, len(unique_moments))) as pool:
+                with ContextPool(max_workers=min(ocr_workers, len(unique_moments))) as pool:
                     out_map = dict(pool.map(_one, unique_moments))
             else:
                 out_map = dict(_one(m) for m in unique_moments)
@@ -1306,12 +1692,12 @@ def analyze_source_captions(
         if capture is not None:
             capture.release()
             capture = None
+    slice_kw: Dict[str, Any] = {}
+    if multi_ranges is not None:
+        slice_kw = {"keep_ranges": multi_ranges, **({"output_offsets": output_offsets} if output_offsets is not None else {})}
+    elif clip_duration is not None:
+        slice_kw = {"clip_start": clip_start, "clip_duration": clip_duration}
     if found is not None and use_fast_ocr:
-        slice_kw: Dict[str, Any] = {}
-        if multi_ranges is not None:
-            slice_kw = {"keep_ranges": multi_ranges, **({"output_offsets": output_offsets} if output_offsets is not None else {})}
-        elif clip_duration is not None:
-            slice_kw = {"clip_start": clip_start, "clip_duration": clip_duration}
         try:
             found = _with_followed_coverage(found, video_path, words or (), duration, slice_kw)
         except Exception as exc:  # noqa: BLE001 - the sampled coverage stands
@@ -1319,6 +1705,24 @@ def analyze_source_captions(
     if found is not None and any(band.unsure and band.coverage < CAPTION_TRACK_MIN_COVERAGE for band in found.bands):
         sure = [replace(band, more=()) for band in found.bands if not band.unsure]
         found = replace(sure[0], more=tuple(sure[1:])) if sure else None
+    if (fx_env.aim_enabled() and use_fast_ocr and words and (found is None or not found.captions_the_speech)
+            and sum(bool(lines) for lines in frames.values()) >= ROAMING_TEXT_FRAMES):
+        try:
+            roaming = _find_roaming(video_path, duration, words, slice_kw, _src_t)
+        except Exception as exc:  # noqa: BLE001 - then the picture keeps them
+            logger.warning("Could not look for subtitles beside the speakers (%s)", type(exc).__name__)
+            roaming = None
+        if roaming is not None:
+            rows = [band for band in (found.bands if found else ()) if band.kind != "speech"]
+            found = replace(roaming, more=tuple(replace(band, more=()) for band in rows))
+    if use_fast_ocr and (found is None or not found.paintable):
+        try:
+            shaped = _captions_by_shape(video_path, duration, words or (), _src_t)
+        except Exception as exc:  # noqa: BLE001 - then the picture keeps its text
+            logger.warning("Could not look for subtitles by their shape (%s)", type(exc).__name__)
+            shaped = None
+        if shaped is not None:
+            found = replace(shaped, more=found.bands if found else ())
     for band in (found.bands if found else ()):
         logger.info(
             "Source text at %.2f-%.2f of the frame height: %s, in %.0f%% of speech moments, %.0f%% of it spoken",
@@ -1341,6 +1745,7 @@ def cropped_intervals(
 
     ``layout`` is the vertical plan's report (``kind`` and, for clips mixing crops and fitted shots, its
     ``interview_segments``). A crop cuts a subtitle line at both ends; a fitted or untouched frame keeps it.
+    A fitted shot can still be zoomed to a part of the frame: its row of ``foregrounds`` is narrower then.
     """
     if output_format in ("original", "vertical_fit") or width <= 0 or height <= 0:
         return []
@@ -1349,13 +1754,17 @@ def cropped_intervals(
     if height * 9 / 16 >= width - 2:
         return []  # a portrait source is not cropped sideways
     kind = (layout or {}).get("kind")
+    zoomed = [
+        (float(row["start"]), float(row["end"])) for row in (layout or {}).get("foregrounds") or ()
+        if row.get("kind") == "fit" and row.get("crop") and float(row["crop"][2]) < 0.98 * width
+    ]
     if kind in _WHOLE_FRAME_KINDS:
-        return []
+        return zoomed
     if kind is None:
         return None
     segments = (layout or {}).get("interview_segments")
     if segments:
-        return [(float(s["start"]), float(s["end"])) for s in segments if s.get("kind") != "fit"]
+        return sorted([(float(s["start"]), float(s["end"])) for s in segments if s.get("kind") != "fit"] + zoomed)
     return [(0.0, duration)]
 
 
@@ -1394,6 +1803,47 @@ def cut_intervals(
     return sorted(cut)
 
 
+def without_cut_rows(captions: Optional[SourceCaptions], top: float, bottom: float) -> Optional[SourceCaptions]:
+    """The captions that are left once ``top`` and ``bottom`` of the height (shares) are cut off the picture. A band
+    whose middle is in the cut is gone with it: painting there would only smear the edge of what stays."""
+    if captions is None:
+        return None
+    left = [replace(band, more=()) for band in captions.bands if top <= (band.band[0] + band.band[1]) / 2 <= 1.0 - bottom]
+    return replace(left[0], more=tuple(left[1:])) if left else None
+
+
+STRIP_SHOWN = 0.6
+STRIP_FROM = 0.8                # captions of the speech that all stand below this can go with the rows they stand on
+
+
+def caption_strip(captions: Optional[SourceCaptions]) -> float:
+    """Share of the height at the bottom that holds nothing but the video's own captions, 0.0 without such a strip. Cutting
+    it costs a little of the picture; painting leaves a smear, or half of a line it did not see. Lines in a fancy type
+    are not always read for what is said: there most of the time, in the middle and always others is enough."""
+    if captions is None or captions.roaming is not None or captions.unsure or any(
+            band.kind != "speech" and (band.kind == "static" or band.mixed or not band.subtitle_like or band.coverage < STRIP_SHOWN
+                                       or band.held > HELD_MAX_SHARE) for band in captions.bands):
+        return 0.0
+    top = min(band.band[0] for band in captions.bands)
+    return round(1.0 - top + 0.012, 4) if top >= STRIP_FROM else 0.0
+
+
+SLIDE_HEIGHT = 0.2              # words a speaker reads out that stand on more rows than this at once are a slide
+SLIDE_TOGETHER = 0.5            # of the moments of the rarer of two bands that show both
+
+
+def _reads_out_a_slide(captions: SourceCaptions) -> bool:
+    """Whether the words being said stand all over the picture: the text of a slide, which holds only some of them."""
+    if captions.in_caption_zone:
+        return False
+    top, bottom = captions.band
+    for other in captions.more:
+        together = len(set(other.shown) & set(captions.shown))
+        if other.kind == "speech" and together and together >= SLIDE_TOGETHER * min(len(other.shown), len(captions.shown)):
+            top, bottom = min(top, other.band[0]), max(bottom, other.band[1])
+    return bottom - top > SLIDE_HEIGHT
+
+
 def plan_caption_action(
     captions: Optional[SourceCaptions], cropped: Optional[Sequence[Tuple[float, float]]], duration: float,
     cut: Optional[Sequence[Tuple[float, float]]] = None,
@@ -1413,16 +1863,38 @@ def plan_caption_action(
     def most(spans: Sequence[Tuple[float, float]]) -> bool:
         return sum(end - start for start, end in spans) >= MASK_MIN_CROPPED_SHARE * max(duration, 1e-6)
 
-    if (cut is not None and not most(cut) and not captions.mixed
+    slide = fx_env.aim_enabled() and (captions.held > HELD_MAX_SHARE or _reads_out_a_slide(captions))
+    if (cut is not None and not most(cut) and not captions.mixed and not slide
             and captions.kind == "speech" and captions.coverage >= SUPPRESS_MIN_COVERAGE):
         return "suppress"
     if most(cropped):
         # Captions and subtitles the crop slices are painted out; a label, a document or a game's prompts
         # are part of the picture and stay.
         return "mask" if captions.paintable else "avoid"
-    if captions.kind == "speech" and captions.coverage >= SUPPRESS_MIN_COVERAGE and not captions.mixed:
+    if captions.kind == "speech" and captions.coverage >= SUPPRESS_MIN_COVERAGE and not captions.mixed and not slide:
         return "suppress"
     return "avoid"
+
+
+CARD_TOUCH = 0.02               # of the height between two rows of one card
+
+
+def _one_card(band: SourceCaptions, other: SourceCaptions) -> bool:
+    """Whether the line somebody reads out is the first of a card (a viewer's question) that goes on right below it."""
+    gap = max(other.band[0] - band.band[1], band.band[0] - other.band[1])
+    together = len(set(band.shown) & set(other.shown))
+    return gap <= CARD_TOUCH and together >= 0.8 * max(1, min(len(band.shown), len(other.shown)))
+
+
+def spoken_lines(captions: SourceCaptions) -> Optional[SourceCaptions]:
+    """What of ``captions`` can be painted out and says what is said, or None."""
+    if captions.roaming is None and _reads_out_a_slide(captions):
+        return None
+    cards = [other for other in captions.bands if other.kind != "speech"]
+    found = [replace(band, more=()) for band in captions.paintable
+             if not any(_one_card(band, other) for other in cards) and band.kind != "static" and (band.subtitle_like or band.roaming is not None or band.coverage >= SUPPRESS_MIN_COVERAGE)
+             and band.held <= HELD_MAX_SHARE and band.match >= SPOKEN_MATCH and not band.unsure]
+    return replace(found[0], more=tuple(found[1:])) if found else None
 
 
 def boxes_beside_cameras(boxes: Sequence[PaintBox], cameras: Sequence[CameraBox]) -> Optional[List[PaintBox]]:
@@ -1456,13 +1928,17 @@ def paint_covers_faces(
     clip_start: float = 0.0,
     keep_ranges: Optional[List[Tuple[float, float]]] = None,
     output_offsets: Optional[List[float]] = None,
+    moments: Optional[Sequence[float]] = None,
+    covered_out: Optional[List[float]] = None,
+    letters: bool = False,
 ) -> bool:
     """Whether ``boxes`` would blur somebody's face again and again: captions written across the speaker.
 
     A layout that knows its camera reports it (``boxes_beside_cameras``). This catches the rest: a webcam the
     layout took for part of the picture, a close-up that reaches the caption rows. The face is compared with
     what is painted at that very moment, so a line on the chest below a chin is no reason to leave it cut.
-    ``detect`` returns (x, y, w, h, ...) boxes in a BGR frame's pixels; YuNet by default.
+    ``detect`` returns (x, y, w, h, ...) boxes in a BGR frame's pixels; YuNet by default. ``covered_out`` receives
+    those of the ``moments`` that are looked at at which a face is covered.
     """
     if not boxes:
         return False
@@ -1473,12 +1949,12 @@ def paint_covers_faces(
         if detector is None:
             return False
         detect = detector.detect
-    capture = cv2.VideoCapture(str(video_path))
+    capture = open_video(video_path)
     samples = covered = 0
     try:
         if not capture.isOpened():
             return False
-        for moment in np.linspace(0.0, max(0.0, duration - 0.1), FACE_CHECK_SAMPLES):
+        for moment in np.linspace(0.0, max(0.0, duration - 0.1), FACE_CHECK_SAMPLES) if moments is None else moments:
             active = [box for box in boxes if box.start <= moment <= box.end]
             samples += 1
             if not active:
@@ -1490,6 +1966,9 @@ def paint_covers_faces(
             height, width = frame.shape[:2]
             for face in detect(frame):
                 x, y, w, h = (float(value) for value in face[:4])
+                if letters:
+                    # Only the letters go (``letter_paint``): over a chin or a forehead that is hardly seen, over eyes and mouth it is.
+                    x, y, w, h = x + FACE_CORE[0] * w, y + FACE_CORE[1] * h, (1 - 2 * FACE_CORE[0]) * w, (FACE_CORE[2] - FACE_CORE[1]) * h
                 painted = sum(
                     max(0.0, min(x + w, box.x1 * width) - max(x, box.x0 * width))
                     * max(0.0, min(y + h, box.y1 * height) - max(y, box.y0 * height))
@@ -1497,13 +1976,28 @@ def paint_covers_faces(
                 )
                 if painted > FACE_MAX_COVERED * w * h:
                     covered += 1
+                    if covered_out is not None:
+                        covered_out.append(float(moment))
                     break
     finally:
         capture.release()
     return covered >= max(2, FACE_CHECK_MIN_SHARE * samples)
 
 
-def build_mask_caption_filter(
+def _lines_off_faces(video_path: Path, painted: Sequence[PaintBox], duration: float, face_kw: Dict[str, Any]) -> List[PaintBox]:
+    """The lines of ``painted`` that run over nobody's face, when they are up for long enough to be worth it. One close-up among
+    many shots is no reason to leave every line cut in half under ours."""
+    def middle(box: PaintBox) -> float:
+        return min((box.start + box.end) / 2, max(0.0, duration - 0.1))
+
+    covered: List[float] = []
+    paint_covers_faces(video_path, painted, duration, moments=sorted({middle(box) for box in painted}), covered_out=covered, **face_kw)
+    free = [box for box in painted if not any(box.start <= moment <= box.end for moment in covered)]
+    seconds, whole = (sum(box.end - box.start for box in boxes) for boxes in (free, painted))
+    return free if seconds >= FACE_FREE_SHARE * whole else []
+
+
+def _boxes_to_paint(
     video_path: Path,
     captions: SourceCaptions,
     intervals: Sequence[Tuple[float, float]],
@@ -1513,13 +2007,11 @@ def build_mask_caption_filter(
     clip_duration: Optional[float] = None,
     keep_ranges: Optional[List[Tuple[float, float]]] = None,
     output_offsets: Optional[List[float]] = None,
-) -> Optional[str]:
-    """Build the ``[0:v]...[painted]`` filtergraph that paints out source captions inline.
-
-    Returns ``None`` when painting is blocked (captions run over a camera or a face),
-    ``""`` when there is no line to paint in ``intervals``, or the complete filtergraph
-    reading ``[0:v]`` and outputting ``[painted]``.
-    """
+    letters: bool = False,
+) -> Optional[List[PaintBox]]:
+    """The lines of ``captions`` to paint out in ``intervals``, or None when they run over a camera or a face.
+    ``letters``: for ``letter_paint``, which spares what is between the letters."""
+    from ..edit_fx.env import aim_enabled
     from .ffmpeg import ffprobe_duration, ffprobe_video_size, rendered_ranges_duration
 
     if not captions.paintable:
@@ -1553,16 +2045,68 @@ def build_mask_caption_filter(
         if band.mixed:
             # The rows are shared with a score bar or a title: only the lines that were read as speech.
             found = [box for box in found if any(box.start <= moment <= box.end for moment in band.shown)]
+        if aim_enabled() and found:
+            capture = open_video(video_path)
+            try:
+                carded = on_the_same_card(found, band.shown, lambda moment: _frame_at(capture, _clip_moment_to_source_time(
+                    moment, clip_start=clip_start if multi is None else 0.0, keep_ranges=multi, output_offsets=output_offsets)))
+            finally:
+                capture.release()
+            if len(carded) != len(found):
+                logger.info("Source captions stand on a card: %d of %d boxes have it", len(carded), len(found))
+            found = carded
         boxes.extend(found)
     painted = boxes_beside_cameras(clip_boxes(boxes, intervals), exclude_boxes)
     if painted is None:
         logger.info("Source captions run over the layout's camera; keeping ours clear of them instead")
         return None
     face_kw = {key: value for key, value in slice_kw.items() if key != "clip_duration"}
+    if letters:
+        face_kw["letters"] = True
     if paint_covers_faces(video_path, painted, duration, **face_kw):
-        logger.info("Source captions run across faces; keeping ours clear of them instead")
+        free = _lines_off_faces(video_path, painted, duration, face_kw) if aim_enabled() else []
+        if not free:
+            logger.info("Source captions run across faces; keeping ours clear of them instead")
+            return None
+        logger.info("Source captions run across faces in %d of %d lines; the others are painted out", len(painted) - len(free), len(painted))
+        painted = free
+    if aim_enabled() and painted:
+        capture = open_video(video_path)
+        try:
+            whole = with_plates(painted, lambda moment: _frame_at(capture, _clip_moment_to_source_time(
+                moment, clip_start=clip_start if multi is None else 0.0, keep_ranges=multi, output_offsets=output_offsets)))
+        finally:
+            capture.release()
+        if whole != painted and boxes_beside_cameras(whole, exclude_boxes) == whole and not paint_covers_faces(video_path, whole, duration, **face_kw):
+            logger.info("Source captions stand on a bar: painted out with it")
+            painted = whole
+    return painted
+
+
+def build_mask_caption_filter(
+    video_path: Path,
+    captions: SourceCaptions,
+    intervals: Sequence[Tuple[float, float]],
+    exclude_boxes: Sequence[CameraBox] = (),
+    *,
+    clip_start: float = 0.0,
+    clip_duration: Optional[float] = None,
+    keep_ranges: Optional[List[Tuple[float, float]]] = None,
+    output_offsets: Optional[List[float]] = None,
+) -> Optional[str]:
+    """Build the ``[0:v]...[painted]`` filtergraph that paints out source captions inline.
+
+    Returns ``None`` when painting is blocked (captions run over a camera or a face),
+    ``""`` when there is no line to paint in ``intervals``, or the complete filtergraph
+    reading ``[0:v]`` and outputting ``[painted]``.
+    """
+    painted = _boxes_to_paint(video_path, captions, intervals, exclude_boxes, clip_start=clip_start, clip_duration=clip_duration,
+                              keep_ranges=keep_ranges, output_offsets=output_offsets)
+    if painted is None:
         return None
-    graph = paint_filter(painted, width, height)
+    from .ffmpeg import ffprobe_video_size
+
+    graph = paint_filter(painted, *ffprobe_video_size(video_path)) if painted else None
     return f"[0:v]{graph}[painted]" if graph else ""
 
 
@@ -1599,14 +2143,27 @@ def mask_caption_band(
     cannot be painted without crossing one, nothing is painted and False is returned: the caller keeps its
     captions clear of the band instead of blurring a face.
     """
-    from .ffmpeg import build_intermediate_video_encode_args, run_ffmpeg_command
+    from ..edit_fx.env import aim_enabled
+    from .ffmpeg import build_intermediate_video_encode_args, ffprobe_video_size, run_ffmpeg_command
+
+    masked = video_path.with_name(video_path.stem + ".masked" + video_path.suffix)
+    if aim_enabled():
+        from .letter_paint import paint_letters
+
+        painted = _boxes_to_paint(video_path, captions, intervals, exclude_boxes, letters=True)
+        try:
+            if painted and paint_letters(video_path, painted, *ffprobe_video_size(video_path), masked):
+                masked.replace(video_path)
+                return True
+        except Exception as exc:  # noqa: BLE001 - the soft boxes do it
+            logger.warning("letter_paint_failed error=%s", type(exc).__name__)
+            masked.unlink(missing_ok=True)
 
     graph = build_mask_caption_filter(video_path, captions, intervals, exclude_boxes)
     if graph is None:
         return False
     if not graph:
         return bool(captions.paintable)
-    masked = video_path.with_name(video_path.stem + ".masked" + video_path.suffix)
     result = run_ffmpeg_command([
         "ffmpeg", "-y", "-i", str(video_path), "-filter_complex", graph,
         "-map", "[painted]", "-map", "0:a?", *build_intermediate_video_encode_args(),

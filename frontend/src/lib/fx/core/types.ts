@@ -50,6 +50,11 @@ export interface EditStyle {
   intensity: Intensity; sfx: boolean; music: boolean; music_mood: "auto" | Mood; zooms: boolean; shake: boolean;
   transitions: boolean; speed: boolean; censor: Censor; grade: "auto" | GradeId; grain: boolean;
   progress_bar: boolean; loop_ending: boolean; wait_for_it: boolean; reactions: boolean;
+  /**
+   * Fleece's animated graphics. Absent while off, here and in the backend: an API from before them refuses the key,
+   * and studio drafts carry the whole default style.
+   */
+  graphics?: boolean;
 }
 export const DEFAULT_EDIT_STYLE: EditStyle = {
   intensity: "off", sfx: true, music: true, music_mood: "auto", zooms: true, shake: true, transitions: true,
@@ -63,9 +68,9 @@ export function editStyleToJson(style: EditStyle): Partial<EditStyle> {
   const defaults = DEFAULT_EDIT_STYLE as unknown as Record<string, unknown>;
   const values = style as unknown as Record<string, unknown>;
   // Same order as Python's sorted(dumped): code-point order of the keys, only the declared fields.
-  const keys = Object.keys(DEFAULT_EDIT_STYLE).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const keys = [...Object.keys(DEFAULT_EDIT_STYLE), "graphics"].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const key of keys) {
-    if (key === "intensity" || values[key] !== defaults[key]) out[key] = values[key];
+    if (key === "intensity" || (values[key] !== undefined && values[key] !== (defaults[key] ?? false))) out[key] = values[key];
   }
   return out as Partial<EditStyle>;
 }

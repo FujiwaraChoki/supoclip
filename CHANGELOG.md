@@ -4,6 +4,11 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-29
+
+- **New:** Fleece, SupoClip's own video engine, for chosen accounts. It cuts a moment into a story, frames what matters, and adds titles, captions, pictures and sounds that land on the words. When your account gets it, a short tour shows what it does the next time you open SupoClip, and new clips are made with it. Self-hosted servers can use it too, with an image built for it. ([#787](https://github.com/FujiwaraChoki/supoclip/pull/787))
+- **New:** Admins choose who gets Fleece, one account at a time, in the Users panel of `/admin`. ([#787](https://github.com/FujiwaraChoki/supoclip/pull/787))
+
 ## 2026-12-28
 
 - **Improved:** The app is simpler and easier to read. Workflows now sit inside the box where you paste a link, pages have fewer lines and less text, and SupoClip has its own icons. ([#785](https://github.com/FujiwaraChoki/supoclip/pull/785))

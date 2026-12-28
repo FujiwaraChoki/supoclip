@@ -1,0 +1,60 @@
+/* Shared by every layer. The theme's own look (themes/<name>.css) comes after this, the template's CSS last.
+   Selectors stay at one class (:where adds nothing) so that any class in a template wins. */
+:host {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  color: var(--text);
+  font: 700 54px/1.15 var(--font-body);
+  text-align: center;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; transition: none !important }
+img { display: block; max-width: 100%; object-fit: cover }
+svg { overflow: visible }
+
+.loud {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 150px;
+  line-height: 1.12;
+  text-transform: var(--case);
+  text-wrap: balance;
+  line-break: strict; /* no Japanese line starts with ー or a small kana */
+  paint-order: stroke fill;
+}
+/* Shadows are filters, not text-shadow: a filter falls behind the whole text, also when its letters move one by one. */
+.body { font-family: var(--font-body); filter: var(--halo) }
+.muted { opacity: 0.68 }
+.num { font-variant-numeric: tabular-nums }
+.emoji { font-family: "Noto Color Emoji", var(--font-body); font-weight: 400; line-height: 1.1; letter-spacing: 0; text-transform: none; -webkit-text-stroke: 0 }
+
+/* The -text variants exist only on a surface: the same color, darkened or lightened until it is readable there. */
+.accent { color: var(--accent-text, var(--accent)) }
+.accent2 { color: var(--accent2-text, var(--accent2)) }
+.good { color: var(--good-text, var(--good)) }
+.bad { color: var(--bad-text, var(--bad)) }
+
+.row { display: flex; align-items: center; justify-content: center; gap: 24px }
+.stack { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px }
+
+.pill, .card {
+  --halo: none;
+  --accent-text: var(--accent-on-surface);
+  --accent2-text: var(--accent2-on-surface);
+  --good-text: var(--good-on-surface);
+  --bad-text: var(--bad-on-surface);
+  background: var(--surface);
+  color: var(--on-surface);
+  border-radius: var(--radius);
+  -webkit-text-stroke: 0;
+}
+.pill { padding: 0.3em 0.72em; border-radius: 999px; font-size: 52px }
+.card { padding: 44px 52px }
+/* On a surface, a colour class paints the surface and the text turns readable on it. */
+.accent:where(.pill, .card) { background: var(--accent); color: var(--on-accent) }
+.accent2:where(.pill, .card) { background: var(--accent2); color: var(--on-accent2) }
+.good:where(.pill, .card) { background: var(--good); color: var(--on-good) }
+.bad:where(.pill, .card) { background: var(--bad); color: var(--on-bad) }

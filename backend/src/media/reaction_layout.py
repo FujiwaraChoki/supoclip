@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from .capture import open_video
 from .common import UPSCALE_SHARPEN_FILTER
 from .ffmpeg import clamp_even, round_to_even
 
@@ -106,7 +107,7 @@ def measure_reaction_inset(
     """
     from .source_captions import _clip_moment_to_source_time
 
-    cap = cv2.VideoCapture(str(path))
+    cap = open_video(path)
     frames = []
     try:
         for m in np.linspace(0.0, max(0., duration - .2), 6):

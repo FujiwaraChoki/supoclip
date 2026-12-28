@@ -31,6 +31,8 @@ from typing import List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from .capture import open_video
+
 logger = logging.getLogger(__name__)
 
 READ_WIDTH = 1280            # frames are read at this width: small subtitles need tall letters
@@ -96,7 +98,7 @@ def parse_tsv(tsv: str, width: int, height: int) -> List[ScreenWord]:
 def _ffmpeg_frame_png(video_path: Path, seconds: float, video_filter: str) -> bytes:
     frame = subprocess.run(
         ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, seconds):.3f}", "-i", str(video_path),
-         "-frames:v", "1", "-an", "-sn", "-filter_complex", video_filter, "-f", "image2pipe", "-c:v", "png", "-"],
+         "-frames:v", "1", "-an", "-sn", "-filter_complex", video_filter, "-f", "image2pipe", "-c:v", "png", "-threads", "1", "-"],
         capture_output=True, timeout=30,
     )
     if frame.returncode != 0 or not frame.stdout:
@@ -657,7 +659,7 @@ def read_frame_words(
         try:
             path = Path(video_path)
             if path.is_file():
-                capture = cv2.VideoCapture(str(path))
+                capture = open_video(path)
                 try:
                     if capture.isOpened():
                         capture.set(cv2.CAP_PROP_POS_MSEC, max(0.0, float(seconds)) * 1000.0)
@@ -785,7 +787,7 @@ class FrameReader:
                         else:
                             missing_keys.append(key)
                     if missing_keys:
-                        capture = cv2.VideoCapture(str(path))
+                        capture = open_video(path)
                         try:
                             if capture.isOpened():
                                 missing_times = {key: source_times[key] for key in missing_keys}

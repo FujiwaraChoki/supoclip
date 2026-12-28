@@ -435,6 +435,10 @@
       "motion": "Gerakan",
       "retention": "Bikin terus menonton"
     },
+    "fleece": {
+      "name": "Fleece",
+      "hint": "Memotong ceritanya, membingkai yang penting, lalu memberi judul, takarir, dan grafis tepat di kata-katanya"
+    },
     "options": {
       "sfx": {
         "label": "Efek suara",

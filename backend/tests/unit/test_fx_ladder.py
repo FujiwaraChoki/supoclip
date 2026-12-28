@@ -679,3 +679,161 @@ def test_rows_scale_with_a_720p_output(ladder):
     full = interview_caption_rows(INTERVIEW, text_px=72, width=1080, height=1920, source_size=(1920, 1080))
     small = interview_caption_rows(INTERVIEW, text_px=48, width=720, height=1280, source_size=(1920, 1080))
     assert [(r.start, r.y) for r in full] == [(r.start, r.y) for r in small]
+
+
+# ----------------------------------------------------------------------------- the Fleece layer on top of the ladder
+
+@pytest.fixture
+def layer(ladder, monkeypatch):
+    """Graphics on, with the engine mocked. ``jobs`` holds what it was asked, ``error`` makes it fail."""
+    from src.media import fleece
+
+    state = SimpleNamespace(jobs=[], error=None, available=True)
+
+    def render_layer(job, *, footage, base, output, should_cancel=None):
+        state.jobs.append(job)
+        if not base(Path(output).with_name("base.mp4")):
+            raise fleece.FleeceError("base", "render failed")
+        if state.error:
+            raise state.error
+        Path(output).write_bytes(b"fleece")
+        return fleece.FleeceRender(plan={"version": 1, "words": [], "scenes": []}, scenes=3, dropped=0, pictures=0, reused=False, cost_usd=0.003)
+
+    monkeypatch.setattr(fleece, "render_layer", render_layer)
+    monkeypatch.setattr(fleece, "available", lambda stored=None: state.available)
+    return state
+
+
+def graphics_plan(**extra) -> FxPlan:
+    plan = fx_plan(**{"template": "default", **extra})
+    return plan.model_copy(update={"style": plan.style.model_copy(update={"graphics": True})})
+
+
+ZOOM = ZoomCue(id="b0.zoom", start=1.0, end=2.0, mode="punch", scale=1.1, beat="b0")
+PLACED = ZOOM.model_copy(update={"id": "u1.zoom", "origin": "user"})
+
+
+def test_graphics_go_on_a_base_without_our_own_words(ladder, layer):
+    # The layer cuts between sizes itself, so an automatic zoom goes and one the user placed stays.
+    ladder.state["chain_results"] = [result(face={"version": 1, "space": "picture", "fps": 6, "samples": []})]
+    out = ladder.run(graphics_plan(cues=[PLACED]), template="default", broll=True)
+    assert out["ok"] and out["written"]
+    report = out["report"]
+    assert (report["fx_level"], report["applied_warp"], report["broll_applied"]) == ("fleece", [], True)
+    assert report["fleece_plan"]["version"] == 1 and report["face_track"]["space"] == "picture"
+    (base,) = ladder.calls["render"]
+    request = base["fx_request"]
+    assert (request.caption, request.hook, base["subtitle_ass_path"]) == (None, None, None)
+    assert base["fx_report"]["intermediate"] is True and base["broll_overlays"]
+    assert [cue.kind for cue in request.plan.cues] == ["zoom"]
+    (job,) = layer.jobs
+    assert not job.zooms, "two hands on one camera"
+    assert (job.headline, job.duration, job.size) == ("The craziest day", 8.0, (1080, 1920))
+    event, props = ladder.calls["events"][-1]
+    assert event == "fx_render" and props["fx_level"] == "fleece" and props["graphics"] == 3
+
+
+@pytest.mark.parametrize("error", ["fleece", "bug"])
+def test_a_clip_whose_graphics_fail_is_the_clip_it_would_have_been(ladder, layer, error):
+    from src.media import fleece
+
+    layer.error = fleece.FleeceError("render", "exit 1: chrome") if error == "fleece" else KeyError("x")
+    ladder.state["chain_results"] = [result(), result()]
+    out = ladder.run(graphics_plan(cues=[ZOOM]), template="default")
+    with_graphics = fx_renders(ladder.calls)[-1]
+    assert out["report"]["fx_level"] == "full" and out["written"] and "fleece_plan" not in out["report"]
+    assert [event for event, _ in ladder.calls["events"]] == ["fx_render_failed", "fx_render"]
+    assert ladder.calls["events"][0][1]["level"] == "fleece"
+    for calls in ladder.calls.values():
+        calls.clear()
+    ladder.state["chain_results"] = [result()]
+    ladder.run(fx_plan(template="default", cues=[ZOOM]), template="default")
+    classic = fx_renders(ladder.calls)[-1]
+    assert with_graphics["fx_request"].plan.cues == classic["fx_request"].plan.cues
+    assert with_graphics["fx_request"].hook == classic["fx_request"].hook
+    assert with_graphics["fx_report"]["mode"] == classic["fx_report"]["mode"] and "intermediate" not in with_graphics["fx_report"]
+
+
+@pytest.mark.parametrize("drawn", [True, False])
+def test_a_logo_comes_last_over_the_layers_pictures(ladder, layer, monkeypatch, drawn):
+    from src import video_utils
+    from src.brand_logo import LogoOverlay
+
+    logo, burned = LogoOverlay(b"png", 1, 0, 0.2), []
+    monkeypatch.setattr(video_utils, "_burn_logo", lambda path, mark: burned.append((path.read_bytes(), mark)) or drawn)
+    ladder.state["chain_results"] = [result(level="safe"), result()]
+    out = ladder.run(graphics_plan(), template="default", logo=logo)
+    base, *classic = fx_renders(ladder.calls)
+    assert "logo" not in base and burned == [(b"fleece", logo)]
+    # A logo is never lost: when it cannot be drawn there, the classic render draws it.
+    assert out["report"]["fx_level"] == ("fleece" if drawn else "full")
+    assert [call["logo"] for call in classic] == ([] if drawn else [logo])
+
+
+def test_automatic_zooms_are_left_to_the_layer(ladder, layer):
+    ladder.state["chain_results"] = [result(level="safe")]
+    out = ladder.run(graphics_plan(cues=[ZOOM]), template="default")
+    (base,) = ladder.calls["render"]
+    assert out["report"]["fx_level"] == "fleece" and list(base["fx_request"].plan.cues) == []
+    (job,) = layer.jobs
+    assert job.zooms and job.panels == []
+
+
+def test_a_base_that_cannot_draw_loses_its_zooms_and_keeps_the_graphics(ladder, layer):
+    ladder.state["chain_results"] = [result(False, error="p2: exit 1"), result(level="safe")]
+    out = ladder.run(graphics_plan(cues=[PLACED]), template="default")
+    assert out["report"]["fx_level"] == "fleece"
+    assert [r["fx_report"]["mode"] for r in fx_renders(ladder.calls)] == ["full", "safe"]
+
+
+def test_a_layer_whose_sound_and_picture_disagree_is_not_used(ladder, layer):
+    ladder.state["chain_results"] = [result(), result()]
+    ladder.state["av"] = [True]
+    assert ladder.run(graphics_plan(cues=[ZOOM]), template="default")["report"]["fx_level"] == "full"
+
+
+@pytest.mark.parametrize("reason", ["off", "unavailable", "runtime", "original", "sentence timing", "point labels"])
+def test_graphics_stay_out_where_they_do_not_belong(ladder, layer, monkeypatch, reason):
+    plan, run = graphics_plan(cues=[ZOOM]), {}
+    if reason == "off":
+        plan = fx_plan(template="default", cues=[ZOOM])
+    elif reason == "unavailable":
+        layer.available = False
+    elif reason == "runtime":
+        monkeypatch.setenv("FX_RUNTIME", "off")
+    elif reason == "original":
+        run["fmt"] = "original"
+    elif reason == "sentence timing":
+        plan = plan.model_copy(update={"timing": "line"})
+    else:
+        run["point_labels"] = [{"text": "One", "start": 0.0, "end": 2.0}]
+    ladder.state["chain_results"] = [result(level="safe" if reason == "runtime" else "full")]
+    out = ladder.run(plan, template="default", **run)
+    assert layer.jobs == [] and out["report"]["fx_level"] in ("full", "safe")
+
+
+def test_a_fallback_keeps_the_stored_graphics_for_the_next_render(ladder, layer, monkeypatch):
+    from src.media import fleece
+
+    layer.error = fleece.FleeceError("render", "exit 1")
+    monkeypatch.setattr(video_utils, "FxRenderInput", FxRenderInput, raising=False)
+    original = FxRenderInput.__init__
+    monkeypatch.setattr(FxRenderInput, "__init__", lambda self, *a, **k: original(self, *a, **{**k, "fleece_plan": {"version": 1, "kept": True}}))
+    ladder.state["chain_results"] = [result(), result()]
+    assert ladder.run(graphics_plan(cues=[ZOOM]), template="default")["report"]["fleece_plan"] == {"version": 1, "kept": True}
+
+
+@pytest.mark.parametrize("level, there", [("fleece", True), ("full", False)])
+def test_a_clip_says_whether_it_got_the_graphics(tmp_path, level, there):
+    (tmp_path / "clip.mp4").write_bytes(b"clip")
+    plan = graphics_plan()
+    meta = video_utils.save_fx_render(tmp_path / "clip.mp4", report={"fx_plan": plan, "fx_level": level}, style=plan.style.to_json(), beats=None, template="default")
+    assert meta["graphics"] is there and meta["fx_level"] == "full", "apps already out call anything else simplified"
+    plain = video_utils.save_fx_render(tmp_path / "clip.mp4", report={"fx_plan": fx_plan(), "fx_level": level}, style={}, beats=None, template="default")
+    assert "graphics" not in plain
+
+
+def test_the_720p_cap_reaches_the_layer(ladder, layer):
+    ladder.state["chain_results"] = [result()]
+    ladder.run(graphics_plan(cues=[ZOOM]), template="default", max_short_side=720)
+    assert layer.jobs[0].size == (720, 1280)

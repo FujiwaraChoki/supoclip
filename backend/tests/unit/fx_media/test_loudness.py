@@ -153,6 +153,15 @@ def test_static_gain_is_clamped_at_plus_20_db(tmp_path):
     assert _lufs(out) == pytest.approx(lufs + 20.0, abs=0.3)
 
 
+@pytest.mark.usefixtures("fleece_clip")
+def test_static_gain_is_clamped_at_plus_26_db(tmp_path):
+    voice = _write(tmp_path / "v.wav", _speech(DURATION, 0.025))                 # ≈ -44 LUFS
+    lufs = fx_audio.measure_voice_lufs(voice, VOICE, duration=DURATION)
+    assert fx_audio.static_gain_db(lufs) == 26.0
+    out = _render(_graph(static_gain_db=26.0), voice, None, tmp_path / "out.wav")
+    assert _lufs(out) == pytest.approx(lufs + 26.0, abs=0.3)
+
+
 @pytest.mark.parametrize("peak", [0.6, 0.95])           # ≈ -16.5 and -12.5 LUFS sources (typical speech)
 def test_full_mix_static_render_is_minus_14(tmp_path, peak):
     voice = _write(tmp_path / "v.wav", _speech(DURATION, peak))
@@ -228,3 +237,14 @@ def test_studio_volume_and_mute_have_no_loudness_stage(tmp_path):
     assert _lufs(half) - _lufs(full) == pytest.approx(-6.0, abs=0.5)
     assert _lufs(full) == pytest.approx(_lufs(voice), abs=0.3)                   # no gain applied
     assert np.abs(_samples(muted)).max() == 0.0                                  # no voice, nothing lifted
+
+
+def test_a_voice_that_whispers_and_shouts_is_brought_closer_together(tmp_path):
+    signal = _speech(DURATION, 0.5)
+    signal[: signal.size // 2] *= 0.12
+    uneven = _write(tmp_path / "uneven.wav", signal)
+    lufs, spread = fx_audio.measure_voice(uneven, VOICE, duration=DURATION)
+    assert spread > fx_audio.SPREAD_MOST
+    steady = fx_audio.levelled(VOICE, lufs, spread)
+    assert fx_audio.measure_voice(uneven, steady, duration=DURATION)[1] < spread - 4
+    assert fx_audio.levelled(VOICE, lufs, 5.0) == VOICE and fx_audio.levelled(VOICE, lufs, None) == VOICE

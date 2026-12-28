@@ -862,3 +862,12 @@ def test_auto_zooms_keep_out_of_a_kinetic_stack():
         for zoom in moves:
             for stack in stacks:
                 assert zoom.end <= stack.start + 1e-6 or zoom.start >= stack.end - 1e-6, (intensity, zoom, stack)
+
+
+def test_a_clip_that_is_censored_all_the_time_keeps_its_face_in_sight():
+    w = words_from("damn damn damn and then it ended for real this time okay.")
+    often = [beat(w, "damn", "swear", after=i) for i in range(3)]
+    drawn = EditStyle(intensity="bold", graphics=True)
+    assert {c.cover for c in cues(run(often, words=w, style=drawn), "bleep")} == {"none"}
+    assert {c.cover for c in cues(run(often[:2], words=w, style=drawn), "bleep")} == {"bar"}
+    assert {c.cover for c in cues(run(often, words=w, style=EditStyle(intensity="bold")), "bleep")} == {"bar"}

@@ -22,9 +22,10 @@ def request_with(headers: dict[str, str]) -> Request:
 class FakeDb:
     """Answers the flags query and the is_admin lookup; counts both."""
 
-    def __init__(self, flags=None, admins=(), fail=False):
+    def __init__(self, flags=None, admins=(), fail=False, fleece=()):
         self.flags = flags or []
         self.admins = set(admins)
+        self.fleece = set(fleece)
         self.fail = fail
         self.flag_reads = 0
         self.user_reads = 0
@@ -43,7 +44,8 @@ class FakeDb:
         if "FROM users" in sql:
             self.user_reads += 1
             user_id = params["user_id"]
-            row = {"is_admin": user_id in self.admins, "email": None, "email_verified": False}
+            row = {"is_admin": user_id in self.admins, "email": None, "email_verified": False,
+                   "fleece_enabled_at": "2026-12-29" if user_id in self.fleece else None}
 
             class _Result:
                 def fetchone(self_inner):
@@ -159,6 +161,7 @@ async def test_evaluated_flags_looks_up_the_user_once():
         "canary_worker": True,
         "creator_agent": True,
         "dynamic_edits": True,
+        "fleece": True,
         "instagram_publishing": True,
         "live_clipping": True,
         "other": True,
@@ -190,3 +193,17 @@ async def test_public_workflows_also_wait_for_the_flag(workflows_for_all):
     db = FakeDb([workflows_row(web=False, ios=True)])
     assert await allowed_workflows(db, "u", platform="web") == frozenset()
     assert await allowed_workflows(db, "u", platform="ios") == frozenset({"recap"})
+
+
+@pytest.mark.asyncio
+async def test_fleece_is_on_for_the_accounts_an_admin_gave_it_to():
+    db = FakeDb([{**workflows_row(), "key": "fleece"}, workflows_row()], fleece={"chosen"})
+    for platform in ("web", "ios"):
+        assert await feature_flags.is_enabled(db, "fleece", platform=platform, user_id="chosen") is True
+        assert await feature_flags.is_enabled(db, "fleece", platform=platform, user_id="someone") is False
+    # The gift is Fleece, nothing else behind a flag.
+    assert await feature_flags.is_enabled(db, "workflows", platform="web", user_id="chosen") is False
+    flags = await feature_flags.evaluated_flags(db, platform="web", user_id="chosen")
+    assert flags.pop("fleece") is True and not any(flags.values())
+    assert (await feature_flags.evaluated_flags(db, platform="web", user_id="someone"))["fleece"] is False
+    assert await feature_flags.is_enabled(db, "fleece", platform="web", user_id=None) is False

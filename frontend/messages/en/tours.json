@@ -189,5 +189,50 @@
       "title": "Or keep it clipping",
       "body": "Turn on “Keep clipping every 30 min” and a new batch of clips arrives every half hour until the stream ends. Each batch uses only its new minutes, and you can stop it any time from the project."
     }
+  },
+  "fleece": {
+    "badge": "Your account now has Fleece",
+    "standard": "Standard",
+    "withFleece": "Fleece",
+    "soundOn": "Turn the sound on",
+    "soundOff": "Turn the sound off",
+    "later": "Later",
+    "showMe": "Show me where 👀",
+    "intro": {
+      "title": "The Best Clipping Engine on the Market",
+      "body": "Fleece is our own video engine. It doesn’t just cut and caption your video: it watches it, finds the story and edits it like a person would."
+    },
+    "chapters": {
+      "story": {
+        "title": "Cuts a story, not a section",
+        "body": "It looks at what comes before and after a moment, keeps the lines that matter and leaves the detours out, so the clip makes sense to someone who never saw the video."
+      },
+      "action": {
+        "title": "Follows what’s happening",
+        "body": "It looks at the picture as well as the words. The frame goes to the face, the play or the object the moment is about, even when nobody is talking."
+      },
+      "words": {
+        "title": "Everything lands on the word",
+        "body": "Titles, captions, photos, cuts and sounds arrive exactly when something is said, in one clean look made for the kind of video it is."
+      },
+      "critic": {
+        "title": "Checks its own work",
+        "body": "Before you see a clip, Fleece watches the cut like a stranger scrolling past. A weak one goes back to be cut again, or gets left out."
+      }
+    },
+    "checks": {
+      "hook": "Opens on a hook",
+      "story": "Makes sense on its own",
+      "frame": "Shows what matters",
+      "ending": "Ends on the point"
+    },
+    "switch": {
+      "title": "It’s already on for you",
+      "body": "Every new clip is made with Fleece. This switch turns it off, and the levels below set how lively the edits are. Photos come from free libraries; some show the photographer’s name."
+    },
+    "try": {
+      "title": "Now give it a video",
+      "body": "Paste a link and press the arrow. Podcasts, gaming, sport, cooking: bring what you have. It can take a little longer than before, because Fleece checks its work."
+    }
   }
 }

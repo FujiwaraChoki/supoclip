@@ -1,0 +1,17 @@
+<template-info name="stat" version="1" kind="scene" min="1.2s" max="6s" regions="top center bottom"
+  use="One number or amount is the point of the sentence."
+  avoid="Two numbers are being compared: use versus."></template-info>
+
+<prop name="value" type="text" max="12" required fact lands>The number exactly as spoken, like "$150,000".</prop>
+<prop name="label" type="text" max="24" fact>What the number is.</prop>
+
+<example duration="3">{ "props": { "value": "$150,000", "label": "for one night" }, "at": { "value": 0.6 } }</example>
+
+<style>
+  .big { font-size: 230px }
+</style>
+
+<scene>
+  <div class="loud accent big" in="slam" at="@value" sfx="impact" count fit>{{value}}</div>
+  <div class="pill" if="label" in="rise" at="@value +0.3s">{{label}}</div>
+</scene>

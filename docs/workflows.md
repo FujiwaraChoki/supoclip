@@ -31,8 +31,9 @@ which section to download. The worker checks the picture in that section
 before choosing a cut. It keeps the opening if no stronger section stands out.
 This fallback measures activity and cannot interpret a written request.
 
-The worker checks generated titles against the selected transcript lines.
-One review call covers the batch. Set `HOOK_TITLE_REVIEW=off` to skip that
+The worker checks generated titles against the selected transcript lines and
+writes the final one: something the clip says, picked for what would make a
+stranger stop, not a report about the clip. One review call covers the batch. Set `HOOK_TITLE_REVIEW=off` to skip that
 call. A clip with too little speech to support its title can still go
 without one. The title check does not inspect video frames.
 

@@ -1,0 +1,37 @@
+{
+  "name": "@supoclip/fleece",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fleece, SupoClip's own video engine: plain HTML scenes, word-timed animation, footage, captions and sound in one render.",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Yves Computer Company LLC",
+  "type": "module",
+  "packageManager": "pnpm@10.27.0",
+  "engines": { "node": ">=22.18" },
+  "bin": { "fleece": "./dist/src/cli/main.js" },
+  "exports": {
+    ".": { "types": "./dist/src/index.d.ts", "default": "./dist/src/index.js" }
+  },
+  "files": ["dist", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"],
+  "scripts": {
+    "fleece": "node src/cli/main.ts",
+    "build": "node scripts/build.ts",
+    "prepack": "node scripts/build.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'tests/unit/**/*.test.ts'",
+    "test:render": "node --test --test-concurrency=1 'tests/render/**/*.test.ts'",
+    "check": "pnpm typecheck && pnpm test"
+  },
+  "dependencies": {
+    "css-tree": "3.2.1",
+    "parse5": "8.1.1"
+  },
+  "optionalDependencies": {
+    "onnxruntime-node": "1.31.1"
+  },
+  "devDependencies": {
+    "@types/css-tree": "^2.3.11",
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
+  }
+}

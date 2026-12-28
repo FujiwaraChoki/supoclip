@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from src.media import exact_cuts, reframing
-from src.media.exact_cuts import exact_scene_cuts, hard_cuts_near, on_exact_cuts, subject_jumps
+from src.media.exact_cuts import cuts_of_short_shots, exact_scene_cuts, hard_cuts_near, on_exact_cuts, subject_jumps
 from src.media.scene_context import SceneEvidence
 
 needs_ffmpeg = pytest.mark.skipif(
@@ -81,6 +81,30 @@ def test_a_subject_that_jumps_is_a_cut_only_where_a_hard_cut_is_found():
     assert subject_jumps(flicker, [], 1920) == []
 
 
+def test_of_two_equal_faces_the_one_that_is_largest_at_the_moment_did_not_jump():
+    """Two portraits of the same size in the picture of a game: which of them is the largest is up to the encoder."""
+    def analysed(heights, gone=()):
+        faces = [(i / 3, [(x - h / 2, 900.0, h, h) for x, h in ((450.0, left), (1490.0, 74.0)) if (i, x) not in gone]) for i, left in enumerate(heights)]
+        track = []
+        for t, boxes in faces:
+            x, _, w, h = max(boxes, key=lambda box: box[2] * box[3])
+            track.append((t, x + w / 2, w * h / (1920 * 1080)))
+        return track, faces
+
+    for heights in ([73.0] * 6, [73.0, 73.0, 75.0, 73.0, 73.0, 73.0], [73.0, 75.0, 73.0, 75.0, 75.0, 73.0], [75.0] * 6):
+        track, faces = analysed(heights)
+        assert subject_jumps(track, [], 1920, faces) == [], heights
+    # One of them goes, or was not found: the other one was there before.
+    track, faces = analysed([75.0] * 6, gone={(3, 450.0), (4, 450.0), (5, 450.0)})
+    assert subject_jumps(track, [], 1920) == [1.0] and subject_jumps(track, [], 1920, faces) == []
+    # Alone in the picture, somebody who is suddenly elsewhere, or closer, still gives the cut away.
+    track, faces, _ = _samples(cut_at=2.0)
+    assert subject_jumps(track, [], 1920, faces) == [2.0]
+    faces = [(t, [(340.0, 300.0, 120.0, 150.0) if t < 2.0 - 1e-6 else (300.0, 250.0, 200.0, 250.0)]) for t, _ in faces]
+    track = [(t, box[0] + box[2] / 2, box[2] * box[3] / (1920 * 1080)) for t, (box,) in faces]
+    assert subject_jumps(track, [], 1920, faces) == [2.0]
+
+
 def test_a_window_stays_inside_the_kept_range_of_its_cut():
     # Two kept ranges, 0-10 s and 10-20 s of the clip, from 100 s and 300 s of the source.
     spans = [(0.0, 10.0, 100.0), (10.0, 20.0, 300.0)]
@@ -148,3 +172,73 @@ def test_a_clip_without_a_hard_cut_keeps_its_sampled_cuts(tmp_path):
     assert exact_scene_cuts(clip, 3.0, [1.0], track, faces, context, width=1920) == ([1.0], track, faces, context)
     # A missing file, or a search that fails, leaves everything as it was.
     assert exact_scene_cuts(tmp_path / "gone.mp4", 3.0, [1.0], track, faces, context, width=1920)[0] == [1.0]
+
+
+def test_a_reaction_of_half_a_second_ends_with_a_cut_of_its_own():
+    hard = [(1.52, 71.0), (1.95, 72.0), (2.4, 13.0), (9.0, 80.0)]
+    assert cuts_of_short_shots([1.52], hard) == [1.95]          # not the slight change after it, nor a cut far from any other
+    assert cuts_of_short_shots([1.52, 1.93], hard) == []
+
+
+def _film(shots, noise=1.5, bars=True):
+    """Dark pictures of 64x36 between black bars, one arrangement per shot: ``(frames, seed)``."""
+    out, rng = [], np.random.default_rng(5)
+    for frames, seed in shots:
+        scene = np.kron(np.random.default_rng(seed).uniform(0, 30, (6, 8)), np.ones((6, 8)))
+        for _ in range(frames):
+            picture = scene + rng.normal(0, noise, scene.shape)
+            if bars:
+                picture[:6] = picture[-6:] = 0
+            out.append(np.clip(picture, 0, 255))
+    frames = np.stack(out).astype(np.uint8).reshape(len(out), -1)
+    return [i / FPS for i in range(len(out))], frames
+
+
+def test_every_frame_shows_cuts_in_dark_and_quick_editing():
+    times, frames = _film([(15, 1), (12, 2), (15, 3), (20, 4)])
+    cuts = [c / FPS - 0.5 / FPS for c in (15, 27, 42)]
+    assert exact_cuts.clear_cuts(times, frames, cuts) == cuts
+    assert exact_cuts.clear_cuts(times, frames, [20.5 / FPS]) == [], "nothing changes there"
+
+
+def test_a_flash_and_judder_are_no_cuts():
+    times, frames = _film([(40, 1)])
+    flash = frames.copy()
+    flash[20:22] = 230
+    assert exact_cuts.clear_cuts(times, flash, [19.5 / FPS, 21.5 / FPS]) == []
+    restless, _ = _film([(1, seed) for seed in range(40)])[1], None
+    assert exact_cuts.clear_cuts(times, restless, [19.5 / FPS]) == [], "every frame is another picture"
+
+
+def test_missed_cuts_are_added_only_with_the_new_framing(monkeypatch, tmp_path):
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"x")
+    track, faces, context = _samples()
+    monkeypatch.setattr(exact_cuts, "every_frame", lambda path, **slice_kwargs: ([(2.0, 30.0)], [1.0, 2.0, 2.1]))
+    monkeypatch.setattr(exact_cuts, "hard_cuts_near", lambda *a, **k: [(2.0, 30.0)])
+    for on, expected in ((True, [1.0, 2.0]), (False, [2.0])):
+        monkeypatch.setattr(exact_cuts.fx_env, "aim_enabled", lambda on=on: on)
+        assert exact_scene_cuts(video, 4.0, [2.0], track, faces, context)[0] == expected
+
+
+def test_a_flicker_two_frames_before_the_cut_does_not_take_its_strength(monkeypatch):
+    levels = [40] * 10 + [60] * 2 + [140] * 10
+    times, frames = [i / 25 for i in range(len(levels))], np.stack([np.full((36, 64), level, np.uint8) for level in levels])
+    monkeypatch.setenv("AIM_FRAMING", "on")
+    (flicker, weak), (cut, strong) = exact_cuts._with_strength(times, frames, [9.5 / 25, 11.5 / 25])
+    assert (weak, strong) == (20.0, 80.0)
+    moved, *_ = on_exact_cuts([11 / 25], [(flicker, weak), (cut, strong)], [], [], [])
+    assert moved == [cut]
+
+
+def test_a_cut_into_turmoil_is_a_cut():
+    import numpy as np
+    from src.media import exact_cuts
+    rng = np.random.default_rng(3)
+    cook, pans = rng.integers(0, 255, 64 * 36), [rng.integers(0, 255, 64 * 36) for _ in range(8)]
+    frames = [np.clip(cook + rng.integers(-4, 5, 64 * 36), 0, 255) for _ in range(20)]
+    frames += [np.clip(pans[0] + rng.integers(-4, 5, 64 * 36), 0, 255) for _ in range(3)] + pans[1:]        # ... which is tossed
+    times = [i / 25 for i in range(len(frames))]
+    assert exact_cuts.cuts_alone(times, np.array(frames, np.uint8)) == [(19 / 25 + 20 / 25) / 2]
+    flash = [*frames[:20], pans[0], *frames[:12]]
+    assert exact_cuts.cuts_alone([i / 25 for i in range(len(flash))], np.array(flash, np.uint8)) == [], "a flash is none"

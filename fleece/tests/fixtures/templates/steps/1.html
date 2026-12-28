@@ -1,0 +1,22 @@
+<template-info name="steps" version="1" min="2s" max="12s" regions="center bottom" use="A process with two to four steps." avoid="The order does not matter."></template-info>
+<prop name="title" type="text" max="24">What the steps lead to.</prop>
+<prop name="items" type="list" min="2" max="4" required lands>Steps, in spoken order.
+  <prop name="label" type="text" max="18" required>Up to three words.</prop>
+  <prop name="emoji" type="emoji">One that shows the step.</prop>
+</prop>
+<example duration="4">{ "props": { "title": "How it works", "items": [{ "label": "Think", "emoji": "🧠" }, { "label": "Send" }] }, "at": { "items.0": 0.5, "items.1": 1.8 } }</example>
+<style>
+  .step { opacity: 0.5 }
+  .step.on, .last { opacity: 1 }
+  @keyframes swing-in { from { rotate: -20deg } to { rotate: 0deg } }
+</style>
+<scene>
+  <h2 class="loud" if="title" in="rise" split="words" stagger="0.1s">{{title}}</h2>
+  <div class="stack">
+    <div class="step card row" each="items" in="swing-in" at="@item" on="@item" off="@next" sfx="tick" sfx-volume="0.5" class-last="n == 2">
+      <span class="num">{{n}}</span>
+      <span class="emoji" if="item.emoji">{{item.emoji}}</span>
+      <span>{{item.label}}</span>
+    </div>
+  </div>
+</scene>

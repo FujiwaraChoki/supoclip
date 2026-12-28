@@ -187,7 +187,7 @@ These settings affect clip generation speed, throughput, and defaults.
 | `QUEUED_TASK_TIMEOUT_SECONDS` | `180` | Marks stale queued tasks as failed instead of leaving them stuck forever |
 | `CLIP_EDGE_REVIEW` | `true` | After clips are picked, one small model call per clip (`CLIP_EDGE_LLM`) checks where it opens and closes and may move an edge by a few sentences; code validates every move. `false` keeps the rule-based sentence edges only |
 | `CLIP_EDGE_LLM` | `RERANK_LLM`, or `LLM` when reranking has no override | Override the model that reviews where clips open and close |
-| `HOOK_TITLE_REVIEW` | `on` | One model call per batch checks titles against the speech in each highlight. It can keep, rewrite or remove a title. If the call fails or the setting is `off`, local checks still withhold titles that give away the only punchline or lack support in clips with little speech. |
+| `HOOK_TITLE_REVIEW` | `on` | One model call per batch reads each highlight's speech and names its title: true to what is said, and the clip's strongest moment instead of a report about it. It can keep, replace or remove the title from the analysis. If the call fails or the setting is `off`, local checks still withhold titles that give away the only punchline or lack support in clips with little speech. |
 | `CLIP_EDGE_LISTEN` | `auto` | The bundled Whisper listens to the four seconds on either side of each cut and corrects word times and a misplaced full stop the transcript has wrong there, so a clip does not end on the first word of the next sentence or lose the start of its first word (`media/edge_listen.py`). Every correction must be confirmed by the audio itself. `auto`: only when the model file is already on the machine (the backend image bakes it in); `on`: load it, downloading if needed; `off`. About 2.5 s of CPU per cut with the default model, and about 1 GB of memory in each process that renders (the model stays loaded). Corrections are held in the process that found them and found again by any other that needs them; nothing is written to the shared transcript |
 | `CLIP_EDGE_LISTEN_MODEL` | `small` | Whisper model for that check (`base` is three times faster and less accurate). Build the image with `--build-arg EDGE_LISTEN_MODEL=<name>` to bake a different one, or empty to leave it out. With `auto`, a model named here that is not the one in the image means the check stays off |
 | `VIDEO_JOB_USER_CONCURRENCY` | `1` | Long video renders one account may run at once. Extra videos from that account wait without taking a worker slot. `1` is the default because a render can occupy a slot for hours; hosted deployments set `3` |
@@ -281,6 +281,18 @@ decides who can turn effects on; switch it per platform in `/admin`.
 | `FX_LIBRARY_DIR` | `/app/fx_library` | Drop-in sounds (`sfx/`) and music beds (`music/`); the same on every render machine |
 | `FX_LOUDNORM` | `static` | `static` measures the voice and applies one gain; `dynamic` is the old one-pass loudnorm |
 | `FX_CHAIN_MODE` | `pipe` | `file` makes the drawing stage write a file instead of a pipe |
+| `FLEECE_RUNTIME` | `on` | `off` stops [Fleece](dynamic-edits.md#fleece) everywhere. It needs an image built with `FLEECE=on` and `OPENAI_API_KEY`. Who gets it is chosen in `/admin` |
+| `FLEECE_DEFAULT` | `off` | `on` uses Fleece for every clip with edits, whoever makes it |
+| `FLEECE_PLAN_MODEL`, `FLEECE_PLAN_EFFORT`, `FLEECE_PLAN_TIMEOUT_SECONDS` | `gpt-6-luna`, `medium`, `240` | The OpenAI model that picks the graphics |
+| `STORY_CUT`, `STORY_MODEL`, `STORY_EFFORT` | `auto`, `gpt-6-luna`, `medium` | Lets a vision model [cut clips with animated graphics into a story](dynamic-edits.md#story-cuts), also from videos in which nobody speaks |
+| `STORY_CRITIC_MODEL` | empty | The OpenRouter model (`maker/model`, needs `OPENROUTER_API_KEY`) that [watches a cut as a small film with its sound](dynamic-edits.md#story-cuts) before it is rendered, about 0.4 cents a look. Empty: the story model judges it by its words and pictures |
+| `FINAL_LOOK` | `on` | With story cuts, the story model [looks at each finished clip](dynamic-edits.md#story-cuts). Poor ones are left out when better ones are there. `off` delivers every clip |
+| `AIM_FRAMING`, `AIM_MODEL`, `AIM_EFFORT` | `auto`, `gpt-6-luna`, `medium` | Lets a vision model [frame shots without a close face](automatic-framing.md#framing-by-what-a-shot-shows) in vertical clips. For this and `STORY_CUT`: `auto` is clips made with Fleece, `on` every clip, `off` none |
+| `FLEECE_RENDER_TIMEOUT_SECONDS`, `FLEECE_CONCURRENCY`, `FLEECE_THREADS` | `420`, `2`, `4` | Limits for drawing one clip |
+| `FLEECE_PICTURES` | all | Photos in clips with animated graphics: a list of `pexels` (uses `PEXELS_API_KEY`), `wikimedia`, `openverse`, or `off`. [What to set up](dynamic-edits.md#fleece) |
+| `PICTURES_USER_AGENT` | empty | Name and contact for Wikimedia, `Name/1.0 (contact)`; needed to search there |
+| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | empty | Openverse registration; without it about ten searches a day |
+| `FLEECE_MAX_RENDERS` | `2` | Clips a worker process draws graphics on at the same time (about 1.5 GB each) |
 | `REACTIONS_PROVIDER` | `off` | `giphy` enables optional GIF reactions. Check GIPHY's terms for burned-in media first |
 | `GIPHY_API_KEY` | empty | Needed with `REACTIONS_PROVIDER=giphy` |
 

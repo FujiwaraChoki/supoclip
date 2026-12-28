@@ -189,5 +189,50 @@
       "title": "Oder lass es weiterschneiden",
       "body": "Schalte „Alle 30 Min. weiter schneiden“ ein, dann kommen jede halbe Stunde neue Clips, bis der Stream endet. Jede Runde verbraucht nur ihre neuen Minuten, und du kannst es im Projekt jederzeit stoppen."
     }
+  },
+  "fleece": {
+    "badge": "Dein Konto hat jetzt Fleece",
+    "standard": "Standard",
+    "withFleece": "Fleece",
+    "soundOn": "Ton einschalten",
+    "soundOff": "Ton ausschalten",
+    "later": "Später",
+    "showMe": "Zeig mir, wo 👀",
+    "intro": {
+      "title": "Die beste Clipping-Engine auf dem Markt",
+      "body": "Fleece ist unsere eigene Video-Engine. Sie schneidet und untertitelt dein Video nicht nur: Sie schaut es an, findet die Geschichte und schneidet sie wie ein Mensch."
+    },
+    "chapters": {
+      "story": {
+        "title": "Schneidet eine Geschichte, keinen Abschnitt",
+        "body": "Fleece sieht sich an, was vor und nach einem Moment passiert, behält die wichtigen Sätze und lässt Umwege weg. So versteht den Clip auch, wer das Video nie gesehen hat."
+      },
+      "action": {
+        "title": "Folgt dem Geschehen",
+        "body": "Fleece achtet auf das Bild und nicht nur auf die Worte. Der Ausschnitt zeigt das Gesicht, den Spielzug oder den Gegenstand, um den es geht, auch wenn niemand spricht."
+      },
+      "words": {
+        "title": "Alles sitzt auf dem Wort",
+        "body": "Titel, Untertitel, Fotos, Schnitte und Töne kommen genau dann, wenn etwas gesagt wird, in einem klaren Look, der zur Art des Videos passt."
+      },
+      "critic": {
+        "title": "Prüft die eigene Arbeit",
+        "body": "Bevor du einen Clip siehst, schaut Fleece den Schnitt an wie jemand, der gerade scrollt. Ein schwacher wird neu geschnitten oder weggelassen."
+      }
+    },
+    "checks": {
+      "hook": "Beginnt mit einem Hook",
+      "story": "Ist für sich verständlich",
+      "frame": "Zeigt, worauf es ankommt",
+      "ending": "Endet auf dem Punkt"
+    },
+    "switch": {
+      "title": "Für dich schon eingeschaltet",
+      "body": "Jeder neue Clip wird mit Fleece gemacht. Mit diesem Schalter stellst du es aus, die Stufen darunter bestimmen, wie lebhaft geschnitten wird. Fotos stammen aus freien Bibliotheken, manche zeigen den Namen der Fotografin oder des Fotografen."
+    },
+    "try": {
+      "title": "Jetzt gib ihm ein Video",
+      "body": "Füge einen Link ein und drück auf den Pfeil. Podcasts, Gaming, Sport, Kochen: Nimm, was du hast. Es kann etwas länger dauern als bisher, weil Fleece seine Arbeit prüft."
+    }
   }
 }

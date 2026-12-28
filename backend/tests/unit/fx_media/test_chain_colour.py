@@ -130,3 +130,38 @@ def _raw_yuv(path: Path) -> tuple[float, float, float]:
     ).stdout
     planes = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3, h, w)[:, :, h // 4: h // 2, w // 4: 3 * w // 4]
     return tuple(float(planes[:, i].mean()) for i in range(3))
+
+
+@requires_media
+@pytest.mark.parametrize("matrix,color_range", [("bt709", "tv"), ("smpte170m", "tv"), ("bt709", "pc"), ("bt470bg", "pc")])
+def test_one_process_gives_what_the_two_gave(tmp_path, chain_deps, monkeypatch, matrix, color_range):
+    """A plain render skips the RGB pipe: the same pictures at the same times, whatever the source's colours are."""
+    source = tmp_path / "src.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={W}x{H}:r=25:d=1.2", "-f", "lavfi", "-i", "sine=d=1.2",
+         "-vf", f"boxblur=4,scale=out_color_matrix={'bt709' if matrix == 'bt709' else 'bt601'}:out_range={color_range},format=yuv420p", "-c:v", "libx264", "-crf", "4",
+         "-colorspace", matrix, "-color_range", color_range, str(source)],
+        check=True, capture_output=True,
+    )
+    begun, popen = [], fx_chain.subprocess.Popen
+    monkeypatch.setattr(fx_chain.subprocess, "Popen", lambda command, *a, **k: (begun.append(command), popen(command, *a, **k))[1])
+    asked = fx_chain.FxRequest(plan=plan(duration=1.0), words=[], caption=None)
+    options = dict(w=W, h=H, mode="safe", encode_args=["-c:v", "libx264", "-qp", "0"])
+    assert run_chain(source, tmp_path / "one.mp4", asked, **options).ok
+    assert sum("-filter_complex" in command and "[fxv_out]" in " ".join(command) for command in begun) == 1
+    assert not any("pipe:0" in command for command in begun)
+    head, label = head_for(W, H)
+    two = tmp_path / "two.mp4"
+    first = fx_chain.build_p1_command(input_path=source, head=head, head_label=label, out_w=W, out_h=H, broll_overlays=[], broll_inputs=[], tail="",
+                                      color=fx_chain.probe_color(source), reaction_args=[], reaction_graph="", reaction_label=None,
+                                      matte_input=None, matte_filter=None, in_frames=30)
+    second = fx_chain.build_p3_command(video_input=["-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x{H}", "-r", "30", "-i", "pipe:0"], input_path=source,
+                                       bus_path=None, subs=None, audio_graph=None, encode_args=options["encode_args"], out_frames=30, output_path=two)
+    subprocess.run(second, input=subprocess.run(first, check=True, capture_output=True).stdout, check=True, capture_output=True)
+    pictures = [np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-an", "-pix_fmt", "yuv444p", "-f", "rawvideo", "-"], check=True,
+                                             capture_output=True).stdout, np.uint8).astype(int) for path in (tmp_path / "one.mp4", two)]
+    assert pictures[0].size == pictures[1].size == 30 * W * H * 3
+    apart = abs(pictures[0] - pictures[1])
+    # RGB in 8 bits is itself a step or two off.
+    assert apart.mean() < 1.0 and np.percentile(apart, 99) <= 5, (apart.mean(), np.percentile(apart, 99))
+    assert _tags(tmp_path / "one.mp4") == ("bt709", "bt709", "bt709", "tv")

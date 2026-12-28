@@ -25,12 +25,15 @@ jobs:
             options: --target runner
           - service: backend
             context: .
-            options: --build-arg BACKEND_CPU_ONLY=true
+            options: --build-arg BACKEND_CPU_ONLY=true --build-arg FLEECE=on
           - service: mcp
             context: ./mcp
             options: ""
     steps:
       - uses: actions/checkout@v4
+      - name: Make room for the image and the scanner's copy of it
+        if: matrix.service == 'backend'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Build the deployable image with refreshed base layers
         run: >-
           docker build --pull ${{ matrix.options }}
@@ -42,6 +45,9 @@ jobs:
           docker run --rm --network none
           supoclip-security:backend
           .venv/bin/python -m src.media.fx_selftest
+      - name: Draw a test video with Fleece offline (animated graphics)
+        if: matrix.service == 'backend'
+        run: docker run --rm --network none supoclip-security:backend fleece doctor
       - name: Reject fixable critical vulnerabilities in the final image
         run: >-
           docker run --rm

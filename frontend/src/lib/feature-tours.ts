@@ -40,15 +40,17 @@ export type TourStep = {
 };
 
 /** Feature flags a tour can wait for (`GET /api/feature-flags`). */
-export type TourFlag = "dynamic_edits" | "live_clipping";
+export type TourFlag = "dynamic_edits" | "live_clipping" | "fleece";
 
 export type FeatureTour = {
   id: string;
   /**
    * `existing` (default): a new feature, for accounts older than `releasedAt`; someone newer
    * never knew it any other way. `new`: onboarding, for accounts created on or after `releasedAt`.
+   * `granted`: something an admin gives to chosen accounts (`requiresFlag` says who). Its account's age doesn't
+   * matter, and it opens on the first visit after that, on any page, without waiting for the day between two tours.
    */
-  audience?: "existing" | "new";
+  audience?: "existing" | "new" | "granted";
   /**
    * When the tour reached users. For a feature, the day it opens to them (a gated one included);
    * for onboarding, the day it shipped, so accounts from before it don't get a welcome.
@@ -61,6 +63,8 @@ export type FeatureTour = {
     /** While choosing: candidate renders to compare in a preview (`?tour=<id>`), a JSON list of `{ slug, name }` beside `<slug>.webm|mp4|webp`. Remove once one is picked. */
     variants?: string;
   };
+  /** The opening is a dialog of its own instead of a title and two lines (`components/tours/`). */
+  showcase?: "fleece";
   /** Other tours this one already explains, so nobody gets them again. */
   covers?: readonly string[];
   /** Only for accounts with this feature flag on; the host checks `/api/feature-flags` once. */
@@ -207,6 +211,20 @@ export const FEATURE_TOURS: readonly FeatureTour[] = [
     ],
   },
   {
+    // "The Best Clipping Engine on the Market": for the accounts an admin gives Fleece to. It opens on any page
+    // (the shell is its target there), then goes to the create screen to show where it is switched on.
+    id: "fleece",
+    audience: "granted",
+    releasedAt: "2026-12-29T00:00:00Z",
+    requiresFlag: "fleece",
+    showcase: "fleece",
+    steps: [
+      { target: "app", message: "intro", intro: true },
+      { path: "/", target: "edit-graphics", message: "switch", side: "right", settingsSection: "edits" },
+      { path: "/", target: "composer-source", message: "try", side: "bottom" },
+    ],
+  },
+  {
     // Saved looks for a show, and its logo on every clip.
     // Placeholder: set to the day this reaches users.
     id: "clip-presets",
@@ -230,6 +248,7 @@ export function isFeatureTourId(value: unknown): value is string {
 
 /** Whether a tour is meant for an account created at `created` (ms). */
 function forAccount(tour: FeatureTour, created: number): boolean {
+  if (tour.audience === "granted") return true;
   const released = Date.parse(tour.releasedAt);
   return tour.audience === "new" ? created >= released : created < released;
 }

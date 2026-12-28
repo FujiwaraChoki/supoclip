@@ -1,4 +1,46 @@
 # Build from the repository root so the worker and browser use the same effects source.
+# Fleece draws the animated graphics of dynamic edits (docs/dynamic-edits.md, "Animated graphics"). It adds about
+# 480 MB, so it is only built with --build-arg FLEECE=on; without it clips render exactly as they do today.
+# Everything it needs ends up under /out, laid out like the final image.
+ARG FLEECE=off
+
+FROM python:3.11.17-slim-trixie AS fleece-off
+RUN mkdir -p /out
+
+FROM node:22-trixie-slim AS fleece-on
+# chrome-headless-shell from Chrome for Testing. Another version can draw text a pixel differently, so it is pinned.
+ARG FLEECE_CHROME_VERSION=159.0.8154.112
+ARG FLEECE_CHROME_SHA256=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802
+RUN [ "$(dpkg --print-architecture)" = amd64 ] || { echo "FLEECE=on needs linux/amd64" >&2; exit 1; }
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install -g pnpm@10.27.0 \
+    && curl -fsSL -o /tmp/chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/${FLEECE_CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip" \
+    && echo "${FLEECE_CHROME_SHA256}  /tmp/chrome.zip" | sha256sum -c - \
+    && unzip -q /tmp/chrome.zip -d /tmp/chrome && rm /tmp/chrome.zip \
+    && mkdir -p /out/opt/fleece/bin /out/usr/local/bin \
+    && mv /tmp/chrome/chrome-headless-shell-linux64 /out/opt/chrome-headless-shell
+WORKDIR /fleece
+COPY fleece/package.json fleece/pnpm-lock.yaml fleece/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY fleece/ ./
+# onnxruntime-node brings its library for five systems; one is needed here.
+RUN node scripts/build.ts --out /tmp/fleece \
+    && rm -rf node_modules && pnpm install --prod --frozen-lockfile \
+    && (cd node_modules/onnxruntime-node/bin/napi-v6 && rm -rf darwin win32 linux/arm64) \
+    && cp -a /tmp/fleece/. /out/opt/fleece/ && mv node_modules /out/opt/fleece/ \
+    && cp /usr/local/bin/node /out/opt/fleece/bin/node \
+    && install -m 755 docker/fleece.sh /out/opt/fleece/bin/fleece \
+    && ln -s /opt/fleece/bin/fleece /out/usr/local/bin/fleece
+# DeepFilterNet (MIT/Apache-2.0) makes speech easier to follow over an engine or a street (src/media/clearer.py).
+ARG DEEP_FILTER_VERSION=0.5.6
+ARG DEEP_FILTER_SHA256=70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da
+RUN curl -fsSL -o /out/usr/local/bin/deep-filter "https://github.com/Rikorose/DeepFilterNet/releases/download/v${DEEP_FILTER_VERSION}/deep-filter-${DEEP_FILTER_VERSION}-x86_64-unknown-linux-musl" \
+    && echo "${DEEP_FILTER_SHA256}  /out/usr/local/bin/deep-filter" | sha256sum -c - \
+    && chmod 755 /out/usr/local/bin/deep-filter
+
+FROM fleece-${FLEECE} AS fleece
+
 # Use Python 3.11 slim image
 FROM python:3.11.17-slim-trixie
 
@@ -62,6 +104,14 @@ RUN cd src/fx_runtime && deno install --frozen
 COPY frontend/src/lib/fx/core/ /frontend/src/lib/fx/core/
 COPY backend/src/ ./src/
 COPY backend/LICENSE ./
+
+# Fleece, when it was built (see the top). libnss3 is the one library of Chrome's this image does not have yet,
+# and tini collects the processes Chrome leaves behind.
+COPY --from=fleece /out/ /
+RUN if [ -x /usr/local/bin/fleece ]; then \
+      apt-get update && apt-get install -y --no-install-recommends libnss3 tini && rm -rf /var/lib/apt/lists/* \
+      && fleece --version; \
+    fi
 
 # Copy fonts and transitions directories
 COPY backend/fonts/ ./fonts/

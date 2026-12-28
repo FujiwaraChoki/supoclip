@@ -71,7 +71,7 @@ def read_screen(video_path: Path, seconds: float) -> List[str]:
          "-vf", f"crop=iw:ih*{1 - SCREEN_BAND_TOP:.2f}:0:ih*{SCREEN_BAND_TOP:.2f},"
                 f"scale={SCREEN_FRAME_WIDTH}:-2:flags=lanczos,format=gray,"
                 f"lut='if(gte(val,{SCREEN_TEXT_LEVEL}),0,255)'",
-         "-f", "image2pipe", "-c:v", "png", "-"],
+         "-f", "image2pipe", "-c:v", "png", "-threads", "1", "-"],
         capture_output=True, timeout=30,
     )
     if frame.returncode != 0 or not frame.stdout:

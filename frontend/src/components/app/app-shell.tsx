@@ -151,7 +151,7 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
   );
 
   return (
-    <div data-app-shell={user ? "" : undefined} className={cn(user && "flex min-h-dvh bg-canvas")}>
+    <div data-app-shell={user ? "" : undefined} data-tour="app" className={cn(user && "flex min-h-dvh bg-canvas")}>
       {user ? <aside
         className={cn(
           "sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-sidebar-border bg-sidebar",
@@ -247,6 +247,7 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
           pathname={pathname}
           navigate={navigate}
           canStart={tour !== undefined && TOUR_PAGES.includes(pathname) && !toursWait}
+          canGreet={!showMoveNotice}
           busy={tour?.busy}
           onWorkflow={tour?.onWorkflow}
           onEnd={tour?.onEnd}

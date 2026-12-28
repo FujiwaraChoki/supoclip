@@ -55,6 +55,11 @@ def test_a_short_that_captions_its_own_speech_gets_no_second_layer(clip):
     assert clip[2]["words"] and clip[2]["words"][0]["text"] == "Hello."     # read against the clip's own words
 
 
+def test_a_verse_in_a_panel_of_its_own_does_not_replace_the_captions(clip):
+    report = {"kind": "crop", "foregrounds": [{"start": 0.0, "end": 30.0, "kind": "slide", "foreground_height": 1920}]}
+    assert _resolve(clip, "vertical", (1080, 1920), report) == (None, "none")
+
+
 def test_captions_the_user_edited_are_never_left_off(clip):
     band, action = _resolve(clip, "vertical", (1080, 1920), {"kind": "crop"}, keep_ours=True)
     assert action == "avoid" and band is not None
@@ -152,3 +157,17 @@ def test_the_layouts_camera_is_handed_to_the_mask_and_a_refusal_avoids_the_band(
     clip[2]["mask_ok"] = True
     _resolve(clip, "vertical", (1920, 1080), {"kind": "crop"})
     assert clip[2]["mask_kwargs"] == {}
+
+
+def test_captions_that_come_and_go_are_painted_out_of_every_shot_where_shots_are_aimed(clip, monkeypatch):
+    # A creator writes a fifth of the lines in yellow. Ours say them too, and an aimed shot shows half of each.
+    sometimes = SourceCaptions(band=(0.84, 0.95), left=0.38, right=0.61, kind="speech", coverage=0.2, match=1.0)
+    clip[2]["found"] = sometimes
+    report = {"kind": "compositor", "interview_segments": [
+        {"start": 0.0, "end": 20.0, "kind": "fit"}, {"start": 20.0, "end": 30.0, "kind": "single"}]}
+    assert _resolve(clip, "vertical", (1920, 1080), report)[1] == "avoid"
+    monkeypatch.setenv("AIM_FRAMING", "on")
+    assert _resolve(clip, "vertical", (1920, 1080), report) == (None, "mask")
+    assert clip[2]["masked"][-1][1:] == (sometimes, [(0.0, 30.0)])
+    clip[2]["found"] = LABEL
+    assert _resolve(clip, "vertical", (1920, 1080), report)[1] == "avoid"

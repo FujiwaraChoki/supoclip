@@ -365,8 +365,17 @@ def _layout_band(raw) -> list[float] | None:
 # --- dynamic edits (FX path only; §3.3) ------------------------------------------------------------------------------
 # A legacy clip's sidecar never gets these keys: they are written only by the FX render path and removed only by an
 # explicit switch back to off + a legacy template.
-FX_SIDECAR_KEYS = ("edit_style", "edit_beats", "edit_fx", "face_track", "fx_level", "edit_fx_warp")
-FX_LEVELS = ("full", "safe", "none")
+FX_SIDECAR_KEYS = ("edit_style", "edit_beats", "edit_fx", "face_track", "fx_level", "edit_fx_warp", "fleece_plan")
+# Best first. "fleece" is the full picture with Fleece's captions and graphics on top (media/fleece.py).
+FX_LEVELS = ("fleece", "full", "safe", "none")
+
+
+def client_fx_level(level: str) -> str:
+    """The level in ``generated_clips.fx_meta``. Apps that are already out call everything but "full" simplified, so
+    graphics are told by the key ``graphics`` beside it."""
+    return "full" if level == "fleece" else level
+
+
 FACE_TRACK_MAX_FPS = 6.0
 FACE_TRACK_DECIMALS = 3
 
@@ -374,6 +383,7 @@ FACE_TRACK_DECIMALS = 3
 class EditFxSidecar(TypedDict):
     style: dict; beats: dict | None; plan: dict | None; face_track: dict | None; fx_level: str | None
     applied_warp: list[dict]          # [] when the key is missing (identity)
+    fleece_plan: dict | None          # the clip's graphics in source time (media/fleece.py)
 
 
 def _compact_face_track(track: dict | None) -> dict | None:
@@ -406,7 +416,8 @@ def _compact_face_track(track: dict | None) -> dict | None:
 
 
 def save_clip_edit_fx(clip_path: Path, *, style: dict, beats: dict | None, plan: dict,
-                      face_track: dict | None, fx_level: str, applied_warp: list[dict]) -> None:
+                      face_track: dict | None, fx_level: str, applied_warp: list[dict],
+                      fleece_plan: dict | None = None) -> None:
     """Record how an FX clip was made (style, beats, the plan as rendered, face track, level, applied warp).
 
     Other keys of the sidecar (source ranges, caption settings, B-roll, vertical layout) are kept. A missing
@@ -429,6 +440,10 @@ def save_clip_edit_fx(clip_path: Path, *, style: dict, beats: dict | None, plan:
         payload["face_track"] = compact_track
     else:
         payload.pop("face_track", None)
+    if fleece_plan:
+        payload["fleece_plan"] = fleece_plan
+    else:
+        payload.pop("fleece_plan", None)
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
@@ -544,4 +559,5 @@ def load_clip_edit_fx(clip_path: Path) -> EditFxSidecar | None:
         face_track=_lenient_model(clip_path, "face_track", FaceTrack, payload.get("face_track")),
         fx_level=fx_level,
         applied_warp=applied_warp,
+        fleece_plan=payload.get("fleece_plan") if isinstance(payload.get("fleece_plan"), dict) else None,
     )

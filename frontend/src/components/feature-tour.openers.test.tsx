@@ -192,3 +192,66 @@ describe("FeatureTourHost: flags and hidden targets", () => {
     await waitFor(() => expect(screen.queryByText(STEP_TITLE)).not.toBeInTheDocument(), { timeout: 2500 });
   });
 });
+
+describe("FeatureTourHost: a feature an admin gave this account", () => {
+  const gift = () => tour({
+    id: "fleece", audience: "granted", requiresFlag: "fleece", showcase: "fleece",
+    steps: [
+      { target: "app", message: "intro", intro: true },
+      { path: "/", target: "edit-graphics", message: "switch", settingsSection: "edits" },
+    ],
+  });
+  /** The Library: a page no other tour starts on. */
+  function Library({ navigate = stay, greet = true, start = false }: { navigate?: (path: string) => void; greet?: boolean; start?: boolean }) {
+    return <div data-tour="app"><FeatureTourHost enabled pathname="/list" navigate={navigate} canStart={start} canGreet={greet} /></div>;
+  }
+  const TITLE = "The Best Clipping Engine on the Market";
+
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    flags = { fleece: true };
+    tours.list = [gift()];
+  });
+
+  it("opens on the first page they visit, even right after another tour, and only once", async () => {
+    window.localStorage.setItem("supoclip.featureTour.lastShown", String(Date.now()));
+    const { unmount } = render(<Library />);
+    expect(await screen.findByText(TITLE, undefined, { timeout: 2500 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    unmount();
+    render(<Library />);
+    await wait();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+  });
+
+  it("goes to the create screen to show where it is", async () => {
+    const navigate = vi.fn();
+    render(<Library navigate={navigate} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Show me where/ }, { timeout: 2500 }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/"));
+  });
+
+  it("stays away from everybody else, and from pages that aren't the app", async () => {
+    flags = { fleece: false };
+    const { unmount } = render(<Library />);
+    await wait();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    unmount();
+    flags = { fleece: true };
+    render(<Library greet={false} start />);
+    await wait();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+  });
+
+  it("lets them look at what it does, one thing at a time", async () => {
+    render(<Library />);
+    await screen.findByText(TITLE, undefined, { timeout: 2500 });
+    expect(screen.getByRole("button", { name: /Cuts a story/ })).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: /Checks its own work/ }));
+    expect(screen.getByRole("button", { name: /Checks its own work/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Ends on the point")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Turn the sound on" }));
+    expect(screen.getByRole("button", { name: "Turn the sound off" })).toHaveAttribute("aria-pressed", "true");
+  });
+});

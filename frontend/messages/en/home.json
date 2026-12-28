@@ -435,6 +435,10 @@
       "motion": "Motion",
       "retention": "Keep them watching"
     },
+    "fleece": {
+      "name": "Fleece",
+      "hint": "Cuts the story, frames what matters, and adds titles, captions and graphics on the words"
+    },
     "options": {
       "sfx": {
         "label": "Sound effects",

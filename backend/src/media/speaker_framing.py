@@ -142,14 +142,17 @@ def build_clip_speaker_turns(
 
     ``output_offsets`` are the clip's explicit range starts (workflow clips);
     without them the renderer's default crossfades apply.
-    Returns ([], []) when the transcript has no usable speaker labels.
+    Returns ([], []) when the transcript has no usable speaker labels; with ``AIM_FRAMING`` the words without labels,
+    for the model that looks at the picture needs to know what is said.
     """
     transcript_data = load_cached_transcript_data(video_path)
     if not transcript_data:
         return [], []
     words = get_words_for_keep_ranges(transcript_data, list(keep_ranges), output_offsets)
     if not words or not any(word.get("speaker") for word in words):
-        return [], []
+        from ..edit_fx.env import aim_enabled
+
+        return [], words if words and aim_enabled() else []
     return build_speaker_turns(words), words
 
 

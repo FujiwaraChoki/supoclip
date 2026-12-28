@@ -1,0 +1,18 @@
+{
+  "name": "neon",
+  "look": "neon",
+  "fonts": { "display": "Archivo Black", "body": "Montserrat" },
+  "colors": {
+    "accent": "#C8FF2E",
+    "accent2": "#FF3D7F",
+    "text": "#F6FFF0",
+    "ink": "#06090B",
+    "surface": "#0C1214",
+    "good": "#2EFFA5",
+    "bad": "#FF4B3A"
+  },
+  "radius": 14,
+  "stroke": 4,
+  "uppercase": true,
+  "motion": 0.9
+}

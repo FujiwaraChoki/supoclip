@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { DriveIcon, LoadingIcon, RefreshIcon, WarningIcon } from "@/components/icons";
+import { DriveIcon, InfoIcon, LoadingIcon, RefreshIcon, WarningIcon } from "@/components/icons";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -67,6 +67,17 @@ export function SourceIncompleteAlert({
           {t("recovery.rebuild")}
         </Button>
       </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The clip has animated graphics: the studio draws its own captions and title, and saving uses those. */
+export function AnimatedGraphicsNotice() {
+  const t = useTranslations("editor");
+  return (
+    <Alert className="border-0 bg-muted py-2" data-testid="animated-graphics-notice">
+      <InfoIcon />
+      <AlertDescription>{t("workspace.animatedGraphics")}</AlertDescription>
     </Alert>
   );
 }

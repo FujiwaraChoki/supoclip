@@ -424,3 +424,11 @@ def test_each_cue_kind_draws_in_its_window(tmp_path, chain_deps):
     assert not missing, f"cue kinds that drew nothing: {missing}"
     for n in quiet:                                                    # idle frames are passed through untouched
         assert float(np.abs(drawn[n] - plain[n]).mean()) < 0.5, n
+
+
+@requires_media
+def test_safe_mode_takes_a_source_a_few_frames_short_of_the_plan(tmp_path, chain_deps):
+    source = make_source(tmp_path / "src.mp4", dur=1.9)
+    assert run_chain(source, tmp_path / "near.mp4", request(plan(duration=2.0)), mode="safe").ok
+    half = run_chain(source, tmp_path / "far.mp4", request(plan(duration=3.0)), mode="safe")
+    assert not half.ok and half.error.startswith("output:")

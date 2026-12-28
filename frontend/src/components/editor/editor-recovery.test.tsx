@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { draft } from "@/lib/editor/document.test-fixture";
 import { draftCacheKey, serializeDraft } from "@/lib/editor/draft-cache";
-import { BrowserBackupsDialog, RebuildDialog, SourceIncompleteAlert } from "./editor-recovery";
+import { AnimatedGraphicsNotice, BrowserBackupsDialog, RebuildDialog, SourceIncompleteAlert } from "./editor-recovery";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -17,6 +17,11 @@ it("explains a truncated editing copy and offers a rebuild", () => {
   expect(screen.getByTestId("source-incomplete")).toHaveTextContent("only 9 sec long instead of 36 sec");
   fireEvent.click(screen.getByRole("button", { name: /rebuild editing copy/i }));
   expect(onRebuild).toHaveBeenCalled();
+});
+
+it("says that a save here replaces animated graphics", () => {
+  render(<AnimatedGraphicsNotice />);
+  expect(screen.getByTestId("animated-graphics-notice")).toHaveTextContent("captions and title instead");
 });
 
 it("says what happens to the current edits before rebuilding", async () => {

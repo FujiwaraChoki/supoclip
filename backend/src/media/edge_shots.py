@@ -16,6 +16,7 @@ from typing import Optional, Tuple
 import numpy as np
 
 from .common import logger
+from .dissolves import melted_edge
 from .ffmpeg import build_intermediate_video_encode_args, run_ffmpeg_command
 
 # A shot that lasts no longer than this at the very edge of a clip is a sliver of a neighbouring shot.
@@ -37,6 +38,8 @@ BLACK_FRAME_MEAN = 16.0
 # brightness. A longer fade is held over as far as EDGE_SHOT_SECONDS reaches (a dim frame, never a black one).
 EDGE_FADE_SECONDS = 0.6
 FADE_HALF, FADE_DONE = 0.5, 0.9
+# A dissolve from or into the neighbouring scene is held over whole, up to this long.
+EDGE_MELT_SECONDS = 0.8
 
 
 def _probe(path: Path) -> Optional[Tuple[int, float]]:
@@ -119,7 +122,7 @@ def has_stray_edge_shots_in_ranges(
     tail = len(tail_frames) - tail_cut if tail_cut is not None else 0
     head = head if head is not None and 0 < head <= limit else dark_edge(head_long, limit, fade_limit)
     tail = tail if 0 < tail <= limit else dark_edge(tail_long[::-1], limit, fade_limit)
-    return bool(head or tail)
+    return bool(head or tail or melted_edge(head_long, fps, EDGE_MELT_SECONDS) or melted_edge(tail_long[::-1], fps, EDGE_MELT_SECONDS))
 
 
 def single_cut(frames: np.ndarray) -> Optional[int]:
@@ -223,6 +226,8 @@ def _stray_edge_frames_with_fps(path: Path) -> Tuple[int, int, int, float]:
     # Black frames, or a fade from or to black, at the very edge: the same sliver without a hard cut.
     head = head if head is not None and 0 < head <= limit else dark_edge(head_long, limit, fade_limit)
     tail = tail if 0 < tail <= limit else dark_edge(tail_long[::-1], limit, fade_limit)
+    head = head or melted_edge(head_long, fps, EDGE_MELT_SECONDS)
+    tail = tail or melted_edge(tail_long[::-1], fps, EDGE_MELT_SECONDS)
     return head, tail, total, fps
 
 

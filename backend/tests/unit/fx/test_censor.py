@@ -18,6 +18,8 @@ from src.edit_fx.censor import censor_text, censored_words
     ("💩shit", "💩s***"),
     ("ÉCOLE", "É****"),
     ("你好", "你*"),
+    ("भड़वे!", "भ**!"),        # the dot and the vowel sign go with their letters
+    ("किताब", "कि**"),
     ("", ""),
     ("  ", "  "),
 ])

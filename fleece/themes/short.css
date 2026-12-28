@@ -1,0 +1,7 @@
+/* What people type in the apps themselves: black on white strips, one per line. It cannot be mistaken for the captions. */
+:host { --halo: drop-shadow(0 0.03em 0.06em rgb(0 0 0 / 0.5)) drop-shadow(0 0 0.2em rgb(0 0 0 / 0.35)); font-weight: 600 }
+.loud { font-weight: 800; letter-spacing: -0.02em; filter: var(--halo) }
+.pill, .card { box-shadow: 0 10px 34px rgb(0 0 0 / 0.28) }
+.loud:has(> .strip) { max-width: 880px; font: 750 min(60px, 27cqh)/1.44 var(--font-display); letter-spacing: -0.025em; word-spacing: 0; text-transform: none; color: #0B0B10; filter: none }
+.loud > .strip { padding: 0.14em 0.38em 0.17em; background: #FFFFFF; border-radius: 0.26em; box-decoration-break: clone; -webkit-box-decoration-break: clone }
+.loud > .strip .key { color: inherit; animation: none }

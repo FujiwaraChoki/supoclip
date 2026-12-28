@@ -45,7 +45,7 @@ import { useSession } from "@/lib/auth-client";
 import { Switch } from "@/components/ui/switch";
 import { useEditStylesInfo } from "@/components/edit-intensity";
 import { DEFAULT_EDIT_STYLE, editStyleToJson, INTENSITIES, isFxTemplate, type EditStyle, type Intensity } from "@/lib/fx/core/types";
-import { offeredFxTemplates, readEditStyle } from "@/lib/fx/edit-style-request";
+import { offeredFxTemplates, readEditStyle, withExplicitGraphics } from "@/lib/fx/edit-style-request";
 import { ApiRequestError, formatSupportMessage, parseApiError } from "@/lib/api-error";
 import { useCopyText } from "@/lib/copy-text";
 import { billingSummaryKey, useBillingSummary } from "@/hooks/use-billing-summary";
@@ -133,7 +133,7 @@ interface Clip extends WorkflowClipFields {
   has_unapplied_edits?: boolean;
 }
 
-type ClipFxMeta = { fx_level?: string | null; timing?: string | null; intensity?: string | null; template?: string | null };
+type ClipFxMeta = { fx_level?: string | null; timing?: string | null; intensity?: string | null; template?: string | null; graphics?: boolean };
 
 /** A clip edit running on the video worker (202 from settings, captions, trim, split or merge). */
 type ClipJob = {
@@ -175,7 +175,8 @@ function clipFxNotes(meta: ClipFxMeta | null | undefined): ("approxTiming" | "si
   if (!meta) return [];
   return [
     ...(meta.timing && meta.timing !== "word" ? ["approxTiming" as const] : []),
-    ...(meta.fx_level && meta.fx_level !== "full" ? ["simplified" as const] : []),
+    // `graphics: false`: animated graphics were asked for and this clip came out without them.
+    ...((meta.fx_level && meta.fx_level !== "full" && meta.fx_level !== "fleece") || meta.graphics === false ? ["simplified" as const] : []),
   ];
 }
 
@@ -674,8 +675,10 @@ export default function TaskPage() {
       .filter(Boolean);
 
     // Sent only when it changed: an omitted style keeps the stored one, `{}` turns edits off.
-    const nextStyle = editStyleToJson(projectEditStyle);
-    const styleChanged = JSON.stringify(nextStyle) !== JSON.stringify(editStyleToJson(storedEditStyle));
+    const styleJson = editStyleToJson(projectEditStyle);
+    const styleChanged = JSON.stringify(styleJson) !== JSON.stringify(editStyleToJson(storedEditStyle));
+    // An omitted `graphics` keeps the stored one, so switching Fleece off is said out loud.
+    const nextStyle = storedEditStyle.graphics ? withExplicitGraphics(styleJson, projectEditStyle.graphics === true) : styleJson;
 
     await submitProjectSettings(JSON.stringify({
       ...fontOptions,
@@ -1546,12 +1549,12 @@ export default function TaskPage() {
                   </Select>
                   {projectEditStyle.intensity !== "off" && (
                     <div className="divide-y divide-border/70">
-                      {SHEET_FX_TOGGLES.map((key) => (
+                      {([...SHEET_FX_TOGGLES, ...(editStylesInfo?.graphics_available || projectEditStyle.graphics ? ["graphics" as const] : [])]).map((key) => (
                         <div key={key} className="flex items-center justify-between gap-3 py-2">
-                          <label htmlFor={`project-fx-${key}`} className="text-sm text-foreground/80">{tHome(`edits.options.${key}.label`)}</label>
+                          <label htmlFor={`project-fx-${key}`} className="text-sm text-foreground/80">{key === "graphics" ? tHome("edits.fleece.name") : tHome(`edits.options.${key}.label`)}</label>
                           <Switch
                             id={`project-fx-${key}`}
-                            checked={projectEditStyle[key]}
+                            checked={projectEditStyle[key] === true}
                             onCheckedChange={(checked) => setProjectEditStyle((style) => ({ ...style, [key]: checked }))}
                           />
                         </div>

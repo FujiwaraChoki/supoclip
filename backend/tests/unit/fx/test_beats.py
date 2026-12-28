@@ -502,3 +502,15 @@ def test_validate_never_exceeds_the_contract_beat_limit():
                             emoji_keys=EMOJI_KEYS)
     assert len(out.beats) <= 200
     EditBeats.model_validate(out.model_dump())
+
+
+def test_a_female_dog_is_no_swear_word_among_breeders():
+    from src.edit_fx.beats import union_swears
+
+    def swears(text):
+        words = [{"text": t, "start": i * 0.4, "end": i * 0.4 + 0.3} for i, t in enumerate(text.split())]
+        return len(union_swears(_beats(), words).beats)
+
+    assert swears("I run mainly dogs and people ask me do you not like bitches ? I much prefer dogs") == 0
+    assert swears("I run mainly dogs and people ask me do you fucking like bitches ? I much prefer dogs") == 1
+    assert swears("shut up bitch and walk the dog") == 1

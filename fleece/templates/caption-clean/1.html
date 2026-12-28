@@ -1,0 +1,29 @@
+<template-info name="caption-clean" version="1" kind="caption" min="0.05s" max="12s" regions="top center bottom"
+  use="Whole phrases in calm two-line type; words light up as they are said and nothing jumps. For interviews, podcasts, teaching and serious subjects."
+  avoid="Fast, loud clips where every word should hit: use caption-pop or caption-box."></template-info>
+
+<prop name="words" type="list" min="1" max="12" required lands>The words of this moment, in spoken order.
+  <prop name="text" type="text" max="60" required>One word as it should be read.</prop>
+  <prop name="key" type="boolean">An important word: it lights up in the accent colour.</prop>
+  <prop name="emoji" type="emoji">A picture of the word, right behind it.</prop>
+</prop>
+
+<example duration="2.6">{ "props": { "words": [{ "text": "nobody" }, { "text": "tells" }, { "text": "you" }, { "text": "how" }, { "text": "quiet", "key": true }, { "text": "it" }, { "text": "really" }, { "text": "gets" }] }, "at": { "words.0": 0, "words.1": 0.3, "words.2": 0.55, "words.3": 0.8, "words.4": 1.1, "words.5": 1.5, "words.6": 1.7, "words.7": 2.1 } }</example>
+
+<style>
+  .line {
+    width: 100%; font: 700 min(68px, 42cqh)/1.26 var(--font-body); letter-spacing: -0.015em; text-wrap: balance; word-break: keep-all;
+    -webkit-text-stroke: 0.1em var(--ink); paint-order: stroke fill;
+    filter: drop-shadow(0 0.04em 0.12em var(--ink));
+  }
+  .word { opacity: 0.74 }
+  .on { opacity: 1; animation: light 0.14s ease-out }
+  .key.on { color: var(--accent) }
+  @keyframes light { from { opacity: 0.74 } }
+  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; opacity: 1; margin-left: 0.16em; animation: plop 0.24s cubic-bezier(0.2, 1.6, 0.4, 1) }
+  @keyframes plop { from { scale: 0.3; rotate: -18deg } }
+</style>
+
+<scene>
+  <p class="line" dir="auto" fit="2"><span class="word" each="words" on="@item" class-key="item.key">{{item.text}}<span class="emoji" if="item.emoji"> {{item.emoji}}</span></span></p>
+</scene>

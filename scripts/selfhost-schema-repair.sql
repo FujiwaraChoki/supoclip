@@ -392,6 +392,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_by VARCHAR(36);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS suspension_reason VARCHAR(500);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS suspension_notified_at TIMESTAMPTZ;
 
+-- Accounts an admin gave Fleece, the engine for graphics and story cuts. NULL is the standard renderer.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS fleece_enabled_at TIMESTAMPTZ;
+
 -- Inboxes that have had their free preview, kept for a year even if the account is deleted.
 -- A keyed hash only: no address and no link to an account (onboarding/preview_inbox.py).
 CREATE TABLE IF NOT EXISTS preview_inboxes (

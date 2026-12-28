@@ -1413,6 +1413,8 @@ def build_clip_keep_ranges(
         0.25, float(settings.get("pause_threshold_ms", DEFAULT_PAUSE_THRESHOLD_MS)) / 1000.0
     )
     cut_long_pauses = bool(settings.get("cut_long_pauses"))
+    # The silence kept on each side of a cut (edit_fx.pacing keeps less of it).
+    edge = float(settings.get("pause_edge_seconds") or PAUSE_EDGE_PADDING_SECONDS)
 
     filler_indices: set[int] = set()
     phrase_tokens = _build_cleanup_phrases(
@@ -1476,7 +1478,7 @@ def build_clip_keep_ranges(
         if spoken_words[0]["start"] - clip_start >= pause_threshold_seconds:
             gaps.append((clip_start, spoken_words[0]["start"], 0.0, PAUSE_LEAD_IN_SECONDS))
         gaps.extend(
-            (current["end"], nxt["start"], PAUSE_EDGE_PADDING_SECONDS, PAUSE_EDGE_PADDING_SECONDS)
+            (current["end"], nxt["start"], edge, edge)
             for current, nxt in zip(spoken_words, spoken_words[1:])
             if nxt["start"] - current["end"] >= pause_threshold_seconds
         )
@@ -1491,6 +1493,7 @@ def build_clip_keep_ranges(
             video_path,
             [gaps[index][:2] for index in checked],
             [(word["start"], word["end"]) for word in spoken_words],
+            **({"sustained": True} if settings.get("pause_edge_seconds") else {}),
         ) if checked else []
         protected: List[List[Tuple[float, float]]] = [[] for _ in gaps]
         # A filler that is being removed is loud, so it reads as action and would protect the silence around
@@ -1502,6 +1505,16 @@ def build_clip_keep_ranges(
                 window for window in _subtract_intervals(action, fillers)
                 if window[1] - window[0] >= FILLER_ACTION_MARGIN_SECONDS
             ]
+        if settings.get("pause_edge_seconds"):
+            # Between two sentences, and more of it would stay than a beat.
+            from . import idle
+
+            long = [index for index, (gap, action) in enumerate(zip(gaps, protected))
+                    if gap[2] and gap[3] and sum(b - a for a, b in action) >= idle.LEAST - idle.BEFORE - idle.AFTER and gap[1] - gap[0] >= idle.LEAST]
+            for index, nothing in zip(long, idle.waits(Path(video_path), [gaps[index][:2] for index in long], spoken_words) if long else ()):
+                if nothing:
+                    gaps[index] = (*gaps[index][:2], idle.BEFORE, idle.AFTER)
+                    protected[index] = []
         for (gap_start, gap_end, keep_first, keep_last), action in zip(gaps, protected):
             cursor, at_start = gap_start, True
             # Keep detected action, compressing only the quiet windows between it.
@@ -1509,12 +1522,12 @@ def build_clip_keep_ranges(
                 if action_start - cursor >= pause_threshold_seconds:
                     compress_pause(
                         cursor, action_start,
-                        keep_first if at_start else PAUSE_EDGE_PADDING_SECONDS, PAUSE_EDGE_PADDING_SECONDS,
+                        keep_first if at_start else edge, edge,
                     )
                 if action_end > cursor:
                     cursor, at_start = action_end, False
             if gap_end - cursor >= pause_threshold_seconds:
-                compress_pause(cursor, gap_end, keep_first if at_start else PAUSE_EDGE_PADDING_SECONDS, keep_last)
+                compress_pause(cursor, gap_end, keep_first if at_start else edge, keep_last)
 
     merged_removals = _merge_intervals(removal_intervals)
     if not merged_removals:

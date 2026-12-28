@@ -141,12 +141,14 @@ def compose_mixed_shots(
                 layout = {"kind": "speaker", "mode": mapped[1], "video_filter": mapped[0],
                           "foregrounds": speaker_report["foregrounds"]}
                 local = False
-            elif shot.get("reason") != "confident_subject":
-                # The scene plan found one subject there: a face on a poster or a passer-by behind
-                # them is not a second person, and the tracked crop stays.
+            elif shot.get("reason") != "confident_subject" and not shot.get("aimed"):
+                # The scene plan (or ``media.aim``, which looks at the shot) found one subject there: a face
+                # on a poster, in the audience or passing by behind them is not a second person, and the
+                # tracked crop stays.
                 layout = _pair_layout(width, height, samples, end - start)
-        elif auto_game and shot["kind"] == "cover" and shot.get("reason") in {
+        elif auto_game and shot["kind"] == "cover" and not (shot.get("aimed") and not shot.get("game")) and shot.get("reason") in {
                 "no_face", "no_reliable_close_subject", "peripheral_presenter", "distributed_action"}:
+            # ``media.aim`` has looked at the shot and saw no game: a face in the crowd of a match is no streamer's camera.
             try:
                 layout = (
                     gaming_layout.gaming_shot(path, width, height, start, end, **slice_kwargs)

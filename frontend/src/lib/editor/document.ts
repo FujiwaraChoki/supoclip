@@ -259,6 +259,8 @@ export interface EditorState {
   appliedRevision?: number | null;
   /** The prepared layout bakes a Ken Burns zoom (no baseline pushes are added on top). */
   layoutHasZoompan?: boolean;
+  /** The clip carries animated graphics, which the studio doesn't show and a save from here replaces. */
+  animatedGraphics?: boolean;
 }
 export const DEFAULT_EFFECTS: Effects = {
   brightness: 100,

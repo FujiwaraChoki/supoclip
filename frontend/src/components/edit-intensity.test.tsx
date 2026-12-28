@@ -31,6 +31,24 @@ describe("EditIntensity", () => {
     expect(screen.getByText(/Turn edits on/)).toBeInTheDocument();
   });
 
+  it("offers animated graphics only where they're available, and turns the edits on with them", () => {
+    const { unmount } = render(<Harness initial={{ ...DEFAULT_EDIT_STYLE, intensity: "bold", graphics: true }} />);
+    expect(screen.queryByRole("switch", { name: "Fleece" })).not.toBeInTheDocument();
+    unmount();
+    const onChange = vi.fn();
+    render(<Harness info={{ ...INFO, graphics_available: true }} onChange={onChange} />);
+    const graphics = screen.getByRole("switch", { name: "Fleece" });
+    expect(graphics).not.toBeChecked();
+    fireEvent.click(graphics);
+    expect(onChange).toHaveBeenLastCalledWith({ ...DEFAULT_EDIT_STYLE, intensity: "bold", graphics: true });
+    expect(graphics).toBeChecked();
+    // Turning the edits off turns them off too; the choice comes back with the edits.
+    fireEvent.click(screen.getByRole("radio", { name: /Off/ }));
+    expect(graphics).not.toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: /Max/ }));
+    expect(graphics).toBeChecked();
+  });
+
   it("shows what edits use once they're on, and changes one thing at a time", () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);

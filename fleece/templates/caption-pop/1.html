@@ -1,0 +1,24 @@
+<template-info name="caption-pop" version="1" kind="caption" min="0.05s" max="12s" regions="top center bottom"
+  use="The default. One to three heavy words at a time, white with a black edge, that hit together on the beat of the voice; only the word that counts has a colour. For energy: stories, challenges, gaming, reactions, sales."
+  avoid="Calm interviews and long explanations: use caption-type or caption-clean."></template-info>
+
+<prop name="words" type="list" min="1" max="8" required lands>The words of this moment, in spoken order.
+  <prop name="text" type="text" max="60" required>One word as it should be read.</prop>
+  <prop name="key" type="boolean">An important word: in its own colour.</prop>
+  <prop name="emoji" type="emoji">A picture of the word, right behind it.</prop>
+</prop>
+
+<example duration="1.2">{ "props": { "words": [{ "text": "nobody" }, { "text": "knows" }, { "text": "why", "key": true }] }, "at": { "words.0": 0, "words.1": 0.3, "words.2": 0.55 } }</example>
+
+<style>
+  .line { width: 95%; word-break: keep-all; font-size: min(86px, 60cqh); line-height: 1.06; letter-spacing: -0.02em; filter: drop-shadow(0 4px 2px rgb(0 0 0 / 0.55)) drop-shadow(0 0 16px rgb(0 0 0 / 0.35)) }
+  .word { display: inline-block }
+  .key { color: var(--accent) }
+  @keyframes hit { from { scale: 0.86 } 55% { scale: 1.035 } }
+  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; opacity: 1; margin-left: 0.16em; animation: plop 0.24s cubic-bezier(0.2, 1.6, 0.4, 1) }
+  @keyframes plop { from { scale: 0.3; rotate: -18deg } }
+</style>
+
+<scene>
+  <p class="loud line" dir="auto" in="hit" dur="0.13s" fit="2"><span class="word" each="words" class-key="item.key">{{item.text}}<span class="emoji" if="item.emoji"> {{item.emoji}}</span></span></p>
+</scene>

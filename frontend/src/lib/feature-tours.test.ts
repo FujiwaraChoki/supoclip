@@ -2,8 +2,11 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { FLEECE_CHAPTERS } from "./fleece-showcase";
 import { dueTours, FEATURE_TOURS, MAX_ONBOARDING_STEPS, MAX_TOUR_STEPS, maxSteps } from "./feature-tours";
 
+/** Tours for what an admin gives an account: due at any age, held back by their flag. */
+const GRANTED = FEATURE_TOURS.filter((tour) => tour.audience === "granted").map((tour) => tour.id);
 const BEFORE = "2026-01-01T00:00:00Z";
 const AFTER = "2030-01-01T00:00:00Z";
 
@@ -49,9 +52,9 @@ describe("feature tours", () => {
     // Welcome comes first; the only other tours such an account is due are for features released after it signed up.
     const due = dueTours(welcome.releasedAt, []);
     expect(due[0]).toBe(welcome);
-    expect(due.slice(1).every((tour) => tour.releasedAt > welcome.releasedAt)).toBe(true);
+    expect(due.slice(1).every((tour) => tour.audience === "granted" || tour.releasedAt > welcome.releasedAt)).toBe(true);
     expect(dueTours(BEFORE, []).map((tour) => tour.id)).not.toContain("welcome");
-    expect(dueTours(AFTER, ["welcome"])).toEqual([]);
+    expect(dueTours(AFTER, ["welcome", ...GRANTED])).toEqual([]);
   });
 
   it("walks through every page and ends back on the create screen", () => {
@@ -60,7 +63,7 @@ describe("feature tours", () => {
     expect(new Set(welcome.steps.map((step) => step.path))).toEqual(new Set(["/", "/list", "/settings/social", "/analytics", "/settings/api-keys", "/settings"]));
     expect(welcome.steps.at(-1)!.path).toBe("/");
     // A feature tour stays on its page.
-    for (const tour of FEATURE_TOURS.filter((entry) => entry.audience !== "new")) expect(tour.steps.every((step) => step.path === undefined)).toBe(true);
+    for (const tour of FEATURE_TOURS.filter((entry) => (entry.audience ?? "existing") === "existing")) expect(tour.steps.every((step) => step.path === undefined)).toBe(true);
   });
 
   it("doesn't repeat what an earlier tour already explained", () => {
@@ -125,10 +128,29 @@ describe("feature tours", () => {
     }
   });
 
+  it("introduces Fleece to whoever gets it, however old the account, and to nobody else", () => {
+    const fleece = FEATURE_TOURS.find((tour) => tour.id === "fleece")!;
+    expect(GRANTED).toEqual(["fleece"]);
+    expect(fleece.requiresFlag).toBe("fleece");
+    for (const created of [BEFORE, AFTER]) expect(dueTours(created, [])).toContain(fleece);
+    expect(dueTours(BEFORE, ["fleece"])).not.toContain(fleece);
+    // It can open anywhere, so everything after the opening says which page it is on.
+    expect(fleece.steps.slice(1).every((step) => step.path === "/")).toBe(true);
+    for (const locale of readdirSync(join(process.cwd(), "messages"))) {
+      const words = JSON.parse(readFileSync(join(process.cwd(), "messages", locale, "tours.json"), "utf8")).fleece;
+      for (const chapter of FLEECE_CHAPTERS) expect(words.chapters[chapter.id].body, `${locale} ${chapter.id}`).toBeTruthy();
+    }
+    for (const chapter of FLEECE_CHAPTERS) for (const { src, poster } of [chapter.standard, chapter.fleece]) for (const file of [src, poster]) {
+      const size = statSync(join(process.cwd(), "public", file)).size;
+      expect(size, file).toBeGreaterThan(0);
+      expect(size, file).toBeLessThan(2 * 1024 * 1024);
+    }
+  });
+
   it("is for accounts older than the feature, once each", () => {
     const features = FEATURE_TOURS.filter((tour) => tour.audience !== "new").map((tour) => tour.id);
     expect(dueTours(BEFORE, []).map((tour) => tour.id)).toEqual(features);
-    expect(dueTours(AFTER, []).map((tour) => tour.id)).toEqual(["welcome"]);
+    expect(dueTours(AFTER, []).map((tour) => tour.id)).toEqual(["welcome", ...GRANTED]);
     expect(dueTours(BEFORE, FEATURE_TOURS.map((tour) => tour.id))).toEqual([]);
     expect(dueTours(null, [])).toEqual([]);
     expect(dueTours("nonsense", [])).toEqual([]);
