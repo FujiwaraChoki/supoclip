@@ -28,7 +28,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, windows-latest, ubuntu-24.04]
+        # Our own Mac tests what the owner of the repository opens. It takes nothing from anybody else, whose code runs on GitHub's.
+        os:
+          - ${{ github.event.pull_request.user.login == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository && 'supoclip-mac' || 'macos-26-intel' }}
+          - windows-latest
+          - ubuntu-24.04
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -39,7 +43,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev fontconfig fonts-dejavu-core libxkbcommon0
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      # Our own Mac keeps its things by itself.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: desktop
           cache-on-failure: true

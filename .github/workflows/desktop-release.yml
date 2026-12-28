@@ -51,8 +51,8 @@ jobs:
     needs: plan
     # A pull request does not get the certificate.
     if: needs.plan.outputs.version != '' && github.event_name != 'pull_request'
-    # Builds for both kinds of Mac. The others are often all taken, and GitHub gives up after 15 minutes.
-    runs-on: macos-26-intel
+    # Our own Mac. GitHub's are often all taken, and it gives up after 15 minutes.
+    runs-on: supoclip-mac
     environment: desktop-release
     timeout-minutes: 60
     defaults:
@@ -72,6 +72,8 @@ jobs:
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: |
           keychain=$RUNNER_TEMP/release.keychain-db
+          echo "NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          trap 'rm "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"' EXIT
           password=$(openssl rand -hex 24)
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 7200 "$keychain"
@@ -82,8 +84,7 @@ jobs:
           security default-keychain -s "$keychain"
           security list-keychains -d user -s "$keychain"
           printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
-          xcrun notarytool store-credentials supoclip --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
-          rm "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials supoclip --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --keychain "$keychain"
       - name: Build, sign and have Apple check it
         env:
           SIGN_IDENTITY: Developer ID Application
@@ -96,6 +97,10 @@ jobs:
           name: SupoClip-mac.dmg
           path: desktop/target/dist/SupoClip-mac.dmg
           if-no-files-found: error
+      # This Mac is still there after the job.
+      - name: Take the certificate away
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
 
   build:
     needs: plan

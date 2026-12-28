@@ -78,6 +78,9 @@ newest release within 15 minutes. If one system fails, nothing is published and 
   Application" certificate with its key (a `.p12` in base64), `MAC_CERTIFICATE_PASSWORD` opens it. `NOTARY_KEY`, `NOTARY_KEY_ID` and
   `NOTARY_ISSUER` are an App Store Connect API key with the role Developer. `UPDATE_KEY` signs the list of files for the updates
   (Ed25519, PEM). Keep a copy: without it, installed apps can never be updated again.
+- **The Mac:** releases are built on a Mac of our own (label `supoclip-mac`), because GitHub's are often all taken. It also tests pull
+  requests that the owner of the repository opens from a branch here. A script on it refuses every other job, and code from outside
+  runs on GitHub's machines after an approval.
 - **By hand:** `./package-mac.sh` makes the Mac file. `SIGN_IDENTITY` and `NOTARY_PROFILE`, explained in the script, have it signed and
   notarised.
 
