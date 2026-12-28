@@ -620,7 +620,7 @@
       },
       "minutes": {
         "question": "月度时长怎么算？会按短片数量收费吗？",
-        "answer": "不会。套餐只按原视频分钟数计费，不限生成条数。Pro 每月含 {proHours} 小时，Creator 含 {creatorHours} 小时（年付套餐同样每月重置）。一条 30 分钟视频，无论切出 3 条还是 15 条，都只算 30 分钟。单条视频最长支持 Pro {proMinutes} 分钟、Creator {creatorMinutes} 分钟。"
+        "answer": "不会。套餐只按原视频分钟数计费，不限生成条数。Pro 每月含 {proHours} 小时，Creator 含 {creatorHours} 小时（年付套餐同样每月重置）。一条 30 分钟视频，无论切出 3 条还是 15 条，都只算 30 分钟。单条视频最长支持 Pro {proMinutes} 分钟、Creator {creatorMinutes} 分钟。如果用超过一小时的录播视频或所选片段生成精彩集锦，且原始生成片段总时长不足处理时长的 10%，系统会自动返还分钟数。开始时需有足够额度覆盖所选时长，最终只计入处理时长的 75%，向上取整到分钟。"
       },
       "publishing": {
         "question": "能直接发布到 YouTube、TikTok 和 Instagram 吗？",

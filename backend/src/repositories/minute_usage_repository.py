@@ -49,6 +49,33 @@ async def record_minute_usage(
     )
 
 
+async def credit_short_highlights(db, task_id: str, generated_seconds: float) -> None:
+    """Apply the credit in the transaction that wins the completion transition.
+
+    Charge 75% of source time, rounded up once (one minute per 80 seconds).
+    The original charge also determines which allowance window gets the credit.
+    """
+    if not math.isfinite(generated_seconds) or generated_seconds <= 0:
+        return
+    await db.execute(
+        text("""
+            UPDATE minute_usage_events e
+            SET credited_minutes = e.minutes - (e.source_duration_seconds::bigint + 79) / 80
+            FROM tasks t
+            WHERE t.id = :task_id AND t.status = 'completed'
+              AND t.workflow = 'highlights'
+              AND t.source_metadata->>'live' IS NULL
+              AND t.source_metadata#>>'{source_range,live}' IS DISTINCT FROM 'true'
+              AND e.task_id = t.id AND e.user_id = t.user_id
+              AND e.team_id IS NOT DISTINCT FROM t.team_id
+              AND e.refunded_at IS NULL AND e.credited_minutes = 0
+              AND e.source_duration_seconds > 3600
+              AND CAST(:generated_seconds AS numeric) * 10 < e.source_duration_seconds
+        """),
+        {"task_id": task_id, "generated_seconds": generated_seconds},
+    )
+
+
 async def refund_failed_minute_usage(db, task_id: str) -> None:
     """Refund only terminal failures without saved output, never task deletion.
 

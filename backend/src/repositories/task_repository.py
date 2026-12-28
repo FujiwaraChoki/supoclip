@@ -4,7 +4,9 @@ Task repository - handles all database operations for tasks.
 
 from ..api.clip_thumbnails import clip_thumbnail_url
 from .edit_transaction import commit_unless_editing
-from .minute_usage_repository import charged_duration, record_minute_usage, refund_failed_minute_usage
+from .minute_usage_repository import (
+    charged_duration, credit_short_highlights, record_minute_usage, refund_failed_minute_usage,
+)
 from .task_idempotency_repository import TaskIdempotencyReplay, claim_key
 from sqlalchemy.exc import DBAPIError
 
@@ -462,9 +464,11 @@ class TaskRepository:
             async with db.begin_nested():
                 result = await db.execute(
                     text("""
-                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url
+                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
+                               e.credited_minutes
                         FROM tasks t
                         LEFT JOIN sources s ON t.source_id = s.id
+                        LEFT JOIN minute_usage_events e ON e.task_id = t.id AND e.refunded_at IS NULL
                         WHERE t.id = :task_id
                     """),
                     {"task_id": task_id},
@@ -513,6 +517,7 @@ class TaskRepository:
             ),
             "source_url": getattr(row, "source_url", None),
             "source_duration_seconds": getattr(row, "source_duration_seconds", None),
+            "credited_minutes": getattr(row, "credited_minutes", None) or 0,
             "share_enabled": getattr(row, "share_enabled", None),
             "workflow": getattr(row, "workflow", None) or "highlights",
             "workflow_options": getattr(row, "workflow_options", None) or {},
@@ -721,6 +726,7 @@ class TaskRepository:
         *,
         error_code: Optional[str] = None,
         expected_activity: Optional[tuple[datetime, Optional[str]]] = None,
+        generated_seconds: Optional[float] = None,
     ) -> bool:
         """Optionally require the last update time and job ID observed before checking Redis."""
         params = {
@@ -762,8 +768,9 @@ class TaskRepository:
             changed = result.rowcount != 0
             if changed and status in {"error", "failed", "cancelled", "canceled"}:
                 await refund_failed_minute_usage(db, task_id)
-            # Publish the terminal state and its refund together. A failed or
-            # stale status update must never refund another attempt's charge.
+            if changed and status == "completed" and generated_seconds is not None:
+                await credit_short_highlights(db, task_id, generated_seconds)
+            # Publish the terminal state and its allowance adjustment together.
             await commit_unless_editing(db)
         except Exception:
             await db.rollback()

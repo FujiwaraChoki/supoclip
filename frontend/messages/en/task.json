@@ -139,6 +139,7 @@
   },
   "clipOf": "Clip {current} of {total}",
   "leavePage": "You can leave this page — your clips will be waiting in your library.",
+  "highlightCredit": "{credit} min returned to your allowance. This project used {used} min.",
   "sourceLength": "{duration} source",
   "percentComplete": "{progress}% complete",
   "transcript": {

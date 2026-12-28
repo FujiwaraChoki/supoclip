@@ -888,6 +888,10 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const chosenLimits = rangeOffer ?? partLimits;
   const chosenRange = rangeOffer ? sourceRange : partLimits ? pickedPart : null;
   const rangeProblem = chosenLimits && chosenRange ? sourceRangeProblem(chosenRange, chosenLimits) : null;
+  const highlightSeconds = billingSummary?.monetization_enabled && activeWorkflow === "highlights"
+    && !liveOffer && !rangeProblem && chosenLimits && !preview?.active
+    ? chosenRange ? chosenRange.end - chosenRange.start : chosenLimits.durationSeconds
+    : 0;
   // The next plan's per-video cap as the server states it; the build-time copy only when it doesn't say.
   const nextPlanMaxSeconds = upgradeState?.nextPlan
     ? billingSummary?.plan_max_duration_seconds?.[upgradeState.nextPlan.id as "pro" | "scale"] ?? upgradeState.nextPlan.youtubeMaxMinutes * 60
@@ -1826,6 +1830,15 @@ export default function HomeApp({ agentMoved = false, preview }: {
               </div>
             </div>
           </form>
+
+          {highlightSeconds > 3600 && (
+            <p className="mt-3 text-center text-sm text-muted-foreground" data-testid="highlight-estimate">
+              {t("highlightEstimate", {
+                minutes: Math.ceil(highlightSeconds / 60),
+                credit: Math.ceil(highlightSeconds / 60) - Math.ceil(highlightSeconds / 80),
+              })}
+            </p>
+          )}
 
           {liveClippingOn && billingSummary?.can_clip_live && !url.trim() && !file && (
             <p data-tour="live-hint" className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">

@@ -620,7 +620,7 @@
       },
       "minutes": {
         "question": "How do monthly hours work? Do you charge per clip?",
-        "answer": "No. Plans count minutes of source video, never the number of clips generated. Pro includes {proHours} hours a month and Creator includes {creatorHours} hours, resetting monthly on annual plans too. A 30-minute video uses 30 minutes whether SupoClip pulls 3 clips or 15. Single videos can be up to {proMinutes} minutes on Pro and {creatorMinutes} minutes on Creator."
+        "answer": "No. Plans count minutes of source video, never the number of clips generated. Pro includes {proHours} hours a month and Creator includes {creatorHours} hours, resetting monthly on annual plans too. A 30-minute video uses 30 minutes whether SupoClip pulls 3 clips or 15. Single videos can be up to {proMinutes} minutes on Pro and {creatorMinutes} minutes on Creator. For Highlights from a recording or selected part longer than an hour, we return minutes automatically if the original clips total less than 10% of the time processed. You need the full allowance to start. The final charge is 75% of the processed time, rounded up to the minute."
       },
       "publishing": {
         "question": "Can SupoClip post directly to YouTube, TikTok, and Instagram?",

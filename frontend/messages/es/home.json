@@ -499,6 +499,7 @@
     "toggle": "Recortar solo una parte de este video",
     "hint": "Solo la parte que elijas cuenta para tus minutos."
   },
+  "highlightEstimate": "Usa {minutes} min. Recuperas {credit} min si los clips generados duran en total menos del 10 % del video procesado.",
   "sourceRange": {
     "start": "Inicio",
     "end": "Fin",

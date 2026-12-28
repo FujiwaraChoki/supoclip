@@ -139,6 +139,7 @@
   },
   "clipOf": "Clip {current} von {total}",
   "leavePage": "Du kannst die Seite verlassen — deine Clips warten in deiner Bibliothek.",
+  "highlightCredit": "{credit} Min. gutgeschrieben. Dieses Projekt hat {used} Min. verbraucht.",
   "sourceLength": "{duration} Quellvideo",
   "percentComplete": "{progress}% fertig",
   "transcript": {

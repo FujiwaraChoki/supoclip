@@ -62,7 +62,7 @@ class TaskCheckpointRepository:
     async def forget_completed_positions(db: AsyncSession, task_id: str) -> None:
         await db.execute(text("""
             UPDATE task_processing_checkpoints
-            SET payload = payload - 'completed_positions', updated_at = CURRENT_TIMESTAMP
+            SET payload = payload - 'completed_positions' - 'generated_seconds', updated_at = CURRENT_TIMESTAMP
             WHERE task_id = :task_id
         """), {"task_id": task_id})
         await commit_unless_editing(db)

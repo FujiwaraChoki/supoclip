@@ -47,7 +47,7 @@ import { DEFAULT_EDIT_STYLE, editStyleToJson, INTENSITIES, isFxTemplate, type Ed
 import { offeredFxTemplates, readEditStyle } from "@/lib/fx/edit-style-request";
 import { ApiRequestError, formatSupportMessage, parseApiError } from "@/lib/api-error";
 import { useCopyText } from "@/lib/copy-text";
-import { useBillingSummary } from "@/hooks/use-billing-summary";
+import { billingSummaryKey, useBillingSummary } from "@/hooks/use-billing-summary";
 import { UpgradeDialog, upgradeReasonForError, type UpgradeReason } from "@/components/billing/upgrade-prompt";
 import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE } from "@/lib/font-options";
 import {
@@ -207,6 +207,7 @@ interface TaskDetails extends WorkflowTaskFields {
   progress_message?: string;
   clips_count: number;
   source_duration_seconds?: number | null;
+  credited_minutes?: number;
   /** Set when only part of the video was clipped; seconds into the original. Clip times are already on the original's timeline. */
   source_start_seconds?: number | null;
   source_end_seconds?: number | null;
@@ -423,6 +424,10 @@ export default function TaskPage() {
   const [fontToDelete, setFontToDelete] = useState<FontOption | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [billingSummary] = useBillingSummary(Boolean(session?.user?.id));
+  const creditedMinutes = task?.credited_minutes ?? 0;
+  useEffect(() => {
+    if (creditedMinutes > 0) void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
+  }, [creditedMinutes, queryClient, task?.id]);
   const [upgradeReason, setUpgradeReason] = useState<UpgradeReason | null>(null);
   // A free preview (onboarding): its best clip is here, the rest are listed until a plan unlocks them.
   const preview = previewOf(task);
@@ -1193,6 +1198,14 @@ export default function TaskPage() {
               )}
               {readOnly && <span>{t("readOnly")}</span>}
             </div>
+            {creditedMinutes > 0 && task.source_duration_seconds && !readOnly ? (
+              <p role="status" className="mt-2 text-sm text-foreground" data-testid="highlight-credit">
+                {t("highlightCredit", {
+                  credit: creditedMinutes,
+                  used: Math.ceil(task.source_duration_seconds / 60) - creditedMinutes,
+                })}
+              </p>
+            ) : null}
             {planNotes.length > 0 && (
               <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
                 {planNotes.map((note) => <li key={note.code}>{note.text}</li>)}

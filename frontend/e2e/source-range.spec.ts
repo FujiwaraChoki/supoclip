@@ -152,3 +152,31 @@ test("a livestream that is still going gets a clear message, not a picker", asyn
   await expect(page.getByTestId("length-error")).toContainText("wait until it ends");
   await expect(page.getByTestId("source-range-panel")).toHaveCount(0);
 });
+
+test("long Highlights estimates follow the selected range and show the final credit", async ({ page }) => {
+  await mockApp(page);
+  await page.route("**/api/tasks/source-check", route => route.fulfill({ json: {
+    source_type: "youtube", duration_seconds: 7200, max_duration_seconds: 7200, fits: true, min_range_seconds: 60,
+  } }));
+  await page.goto("/");
+  await page.getByRole("textbox").first().fill("https://www.youtube.com/watch?v=demoExample");
+  const estimate = page.getByTestId("highlight-estimate");
+  await expect(estimate).toContainText("Uses 120 min. You get 30 min back");
+  await page.getByRole("switch", { name: "Clip only part of this video" }).click();
+  const end = page.getByRole("textbox", { name: "End" });
+  await end.fill("1:00:00");
+  await end.press("Enter");
+  await expect(estimate).toHaveCount(0);
+  await end.fill("1:30:00");
+  await end.press("Enter");
+  await expect(estimate).toContainText("Uses 90 min. You get 22 min back");
+
+  await page.route("**/api/tasks/credit-demo", route => route.fulfill({ json: {
+    id: "credit-demo", user_id: "user", status: "completed", source_title: "Demo recording",
+    source_duration_seconds: 5400, credited_minutes: 22, clips_count: 0,
+    created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z",
+  } }));
+  await page.route("**/api/tasks/credit-demo/clips", route => route.fulfill({ json: { clips: [] } }));
+  await page.goto("/tasks/credit-demo");
+  await expect(page.getByTestId("highlight-credit")).toHaveText("22 min returned to your allowance. This project used 68 min.");
+});
