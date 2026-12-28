@@ -1,14 +1,13 @@
 name: Desktop release
 
-# A tag such as desktop-v0.1.0 builds the desktop app for every system and collects the files in a draft
-# release. Nobody sees a draft: look at it, then publish it. A pull request that changes the packaging only builds.
+# A tag such as desktop-v0.1.0 builds the desktop app for Windows and Linux and puts the files in a draft
+# release. The Mac file is signed, so it is made on the Mac with the certificate (desktop/package-mac.sh). Nobody sees a draft: look at it, then publish it. A pull request that changes the packaging only builds.
 on:
   push:
     tags: ["desktop-v*"]
   pull_request:
     paths:
       - .github/workflows/desktop-release.yml
-      - desktop/package-mac.sh
 
 permissions:
   contents: read
@@ -41,7 +40,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, file: SupoClip-mac.dmg }
           - { os: windows-latest, file: SupoClip-windows.exe }
           # The oldest Ubuntu there is a machine for, so the app also starts on older systems.
           - { os: ubuntu-22.04, file: SupoClip-linux.tar.gz }
@@ -59,9 +57,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev fontconfig libxkbcommon0
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo install --locked $HAYAI
-      - name: Build for Mac
-        if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin && ./package-mac.sh
       - name: Build for Windows
         if: runner.os == 'Windows'
         env:
