@@ -12,6 +12,7 @@ user id, the same id the web app identifies with.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Any, Literal, Mapping, Optional
 
@@ -27,6 +28,9 @@ EventName = Literal[
     "social_post_published",
     # The account got Agent's guided onboarding, once, from the app it first opened (docs/onboarding.md).
     "onboarding_assigned",
+    # The desktop app: a computer signed in, and somebody opened it (api/routes/desktop.py).
+    "desktop_signed_in",
+    "desktop_app_opened",
 ]
 
 Client = Literal["web", "ios", "desktop", "api_key", "mcp"]
@@ -34,6 +38,8 @@ SourceKind = Literal["youtube", "twitch", "kick", "upload", "video_url", "unknow
 
 UPLOAD_URL_PREFIX = "upload://"
 MCP_USER_AGENT_PREFIX = "supoclip-mcp"
+# "supoclip-desktop/0.1.0 (Mac)"; the first builds left the system out.
+_DESKTOP_USER_AGENT = re.compile(r"^supoclip-desktop/(\d{1,5}(?:\.\d{1,5}){0,3})(?: \((Mac|Windows|Linux)\))?$")
 
 
 def capture_event(
@@ -78,11 +84,24 @@ def request_client(request: Any) -> Client:
             return "desktop"
         if token:
             return "mcp" if user_agent.lower().startswith(MCP_USER_AGENT_PREFIX) else "api_key"
-        if client_platform(request) == "ios" or client_label(user_agent) != "web":
+        if client_platform(request) == "ios" or client_label(user_agent).startswith("supoclip-ios/"):
             return "ios"
     except Exception:  # noqa: BLE001
         pass
     return "web"
+
+
+def client_properties(request: Any) -> dict[str, str]:
+    """``client``, and for the desktop app also ``app_version`` and ``device``."""
+    client = request_client(request)
+    properties: dict[str, str] = {"client": client}
+    if client == "desktop":
+        match = _DESKTOP_USER_AGENT.match((request.headers.get("user-agent") or "").strip())
+        if match:
+            properties["app_version"] = match.group(1)
+            if match.group(2):
+                properties["device"] = match.group(2)
+    return properties
 
 
 def source_kind(source_type: Optional[str], url: Optional[str] = None) -> SourceKind:
@@ -133,7 +152,7 @@ def capture_clip_export(
                 "format": format,
                 "workflow": task.get("workflow") or "highlights",
                 "clip_count": clip_count,
-                "client": request_client(request),
+                **client_properties(request),
             },
         )
     except Exception as exc:  # noqa: BLE001

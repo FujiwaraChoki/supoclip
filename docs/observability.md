@@ -8,7 +8,7 @@ is the default for self-hosted installs.
 |---------|---------|------|
 | Backend API, ARQ worker | exceptions, product events (`posthog` Python SDK) | JSON on stdout → Vector → Axiom |
 | Web (Next.js) | analytics, product events, session replay, exceptions | container stdout → Vector → Axiom |
-| Desktop (Electron) | analytics, session replay, exceptions | — |
+| Desktop app | product events, sent by the server it is signed in to | — |
 | iOS | analytics, crashes | — |
 
 Production uses the PostHog project **SupoClip** (self-hosted at
@@ -148,16 +148,31 @@ when PostHog is configured.
 
 | Event | Fired | Properties |
 |-------|-------|------------|
-| `task_created` | `POST /tasks/` persisted the task and queued its job | `task_id`, `workflow`, `source_kind` (`youtube`, `twitch`, `kick`, `upload`, `video_url`), `source_duration_seconds`, `has_instructions`, `plan`, `client` (`web`, `ios`, `api_key`, `mcp`), `processing_mode`, `output_format`, `clip_length` |
+| `task_created` | `POST /tasks/` persisted the task and queued its job | `task_id`, `workflow`, `source_kind` (`youtube`, `twitch`, `kick`, `upload`, `video_url`), `source_duration_seconds`, `has_instructions`, `plan`, `client` (`web`, `ios`, `desktop`, `api_key`, `mcp`), `processing_mode`, `output_format`, `clip_length` |
 | `task_completed` | The worker marked the task completed | `task_id`, `workflow`, `has_instructions`, `source_kind`, `clip_count`, `processing_seconds`, `cache_hit` |
 | `task_failed` | The worker marked the task failed (not cancelled) | `task_id`, `workflow`, `source_kind`, `error_code`, `processing_seconds`, `cache_hit`, `kept_outputs` |
-| `clip_exported` | The task's owner downloads a file: a preset export, the original (`?download=true`), the ZIP, or a studio export | `task_id`, `surface` (`preset`, `original`, `zip`, `editor`), `format`, `workflow`, `clip_count` (ZIP), `client` |
+| `clip_exported` | The task's owner downloads a file: a preset export, the original (`?download=true`), the ZIP, or a studio export | `task_id`, `surface` (`preset`, `original`, `zip`, `editor`, `drag`), `format`, `workflow`, `clip_count` (ZIP, desktop app), `client` |
+| `desktop_signed_in` | A computer signed in to the desktop app | `client` (`desktop`), `device` (`Mac`, `Windows`, `Linux`, `Computer`) |
+| `desktop_app_opened` | The desktop app was started or signed in, or looked at again after half an hour | `client`, `device`, `app_version` |
 | `social_post_published` | A post went live on its platform | `post_id`, `provider`, `scheduled`, `attempts` |
 
 Backend events carry the `platform` super property (`backend` or `worker`) and
 the request's `trace_id` (`task-<id>` in the worker). `client` is `mcp` when an
 API-key request comes from the MCP server (`User-Agent: supoclip-mcp/<version>`),
 `ios` for the iOS app's header or user agent, else `web`.
+
+### Desktop app
+
+The app has no PostHog token. It tells the server it is signed in to when it is opened and when clips leave it
+(`POST /desktop/usage`), and the server sends the events, so a self-hosted server without a token sends nothing. `client`
+is `desktop` for requests with the app's own token; every such event also has `device` and `app_version`, from the user agent
+`supoclip-desktop/<version> (<device>)`. The person properties `desktop_app`, `desktop_device` and `desktop_app_version` say
+who uses it.
+
+- **Active people:** unique users of `desktop_app_opened`.
+- **Did it lead to clips:** `desktop_signed_in` → `task_created` with `client = desktop` → `clip_exported` with `client = desktop`.
+- Playing a clip in the app is not an export. Saving counts once with `clip_count`; dragging out counts when the drag starts
+  (`surface = drag`), because the app can't see whether it was dropped.
 
 ### Suggested funnel
 

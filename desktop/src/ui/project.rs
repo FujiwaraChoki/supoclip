@@ -142,7 +142,10 @@ fn name(c: &Clip) -> String {
 }
 fn drag_out(s: Store, project: &str, c: &Clip) {
     match s.local.with(|l| l.get(&c.id).cloned()) {
-        Some(Local::Here(at)) => request(Request::StartDrag(this_window(), DragData { text: None, files: vec![at] })),
+        Some(Local::Here(at)) => {
+            request(Request::StartDrag(this_window(), DragData { text: None, files: vec![at] }));
+            s.used("dragged", Some(project.into()), 1);
+        }
         _ => {
             s.fetch(project, c, |_| ());
             toast("Getting the clip ready").about("Drag it again in a moment.").seconds(3.0).show();

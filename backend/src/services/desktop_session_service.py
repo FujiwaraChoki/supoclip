@@ -15,6 +15,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..analytics import capture_event
 from ..auth_headers import DESKTOP_ACCESS_PREFIX, hash_api_key
 
 REFRESH_PREFIX = "sdr_"
@@ -81,6 +82,10 @@ class DesktopSessionService:
             {"user_id": user_id, "most": MAX_SESSIONS_PER_USER},
         )
         await self.db.commit()
+        capture_event(
+            "desktop_signed_in", user_id, {"client": "desktop", "device": device},
+            set_properties={"desktop_app": True, "desktop_device": device},
+        )
         return tokens
 
     async def refresh(self, refresh_token: str) -> Dict[str, Any]:

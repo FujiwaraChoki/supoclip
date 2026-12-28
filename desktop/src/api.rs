@@ -12,7 +12,8 @@ use ureq::{Agent, Body, http::Response};
 
 pub const HOSTED_API: &str = "https://api.supoclip.com";
 pub const HOSTED_APP: &str = "https://www.supoclip.com";
-const AGENT: &str = concat!("supoclip-desktop/", env!("CARGO_PKG_VERSION"));
+/// The kind of computer, as the server knows it.
+pub const DEVICE: &str = if cfg!(target_os = "macos") { "Mac" } else if cfg!(windows) { "Windows" } else { "Linux" };
 const SHORT: Duration = Duration::from_secs(60);
 /// Exports are encoded before the first byte comes.
 const LONG: Duration = Duration::from_secs(900);
@@ -280,7 +281,7 @@ impl PartialEq for Api {
 /// Redirects are followed by hand, see `Api::download`.
 pub fn agent() -> Agent {
     Agent::config_builder().http_status_as_error(false).max_redirects(0).max_redirects_will_error(false)
-        .timeout_connect(Some(Duration::from_secs(15))).user_agent(AGENT).build().new_agent()
+        .timeout_connect(Some(Duration::from_secs(15))).user_agent(format!("supoclip-desktop/{} ({DEVICE})", env!("CARGO_PKG_VERSION"))).build().new_agent()
 }
 
 /// Ids come from the server and end up in addresses and file names.
@@ -406,11 +407,17 @@ impl Api {
         read::<Value>(self.ask(|bearer| self.agent.delete(self.url(path)).header("authorization", bearer).config().timeout_global(Some(SHORT)).build().call())?).map(drop)
     }
 
+    /// Tells the server how the app is used: `opened`, or clips of a project that were `saved` or `dragged` out. It knows
+    /// about exports and new projects already.
+    pub fn used(&self, action: &str, project: Option<&str>, clips: usize) -> Result<()> {
+        self.post::<Value>("/desktop/usage", &json!({ "action": action, "task_id": project, "clip_count": clips }), None).map(drop)
+    }
+
     pub fn thumbnail(&self, project: &str, clip: &str, to: &Path) -> Result<()> {
         self.download(&format!("/tasks/{}/clips/{}/thumbnail?w=480", safe_id(project)?, safe_id(clip)?), to, |_| true)
     }
     pub fn clip(&self, project: &str, clip: &str, to: &Path, progress: impl FnMut(Option<f32>) -> bool) -> Result<()> {
-        self.download(&format!("/tasks/{}/clips/{}/file?download=true", safe_id(project)?, safe_id(clip)?), to, progress)
+        self.download(&format!("/tasks/{}/clips/{}/file", safe_id(project)?, safe_id(clip)?), to, progress)
     }
     pub fn export(&self, project: &str, clip: &str, preset: &str, to: &Path) -> Result<()> {
         self.download(&format!("/tasks/{}/clips/{}/export?preset={}", safe_id(project)?, safe_id(clip)?, safe_id(preset)?), to, |_| true)

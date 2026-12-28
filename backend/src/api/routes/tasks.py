@@ -46,7 +46,7 @@ from ...repositories.upload_repository import get_stored_upload
 from ...services.billing_service import BillingService, BillingLimitExceeded, grants_paid_access, reduced_media_limits
 from ...auth_headers import AuthContext, resolve_auth_context, resolve_authenticated_user_id
 from ...repositories.team_repository import TeamRepository
-from ...analytics import capture_clip_export, capture_event, request_client, source_kind
+from ...analytics import capture_clip_export, capture_event, client_properties, source_kind
 from ...feature_flags import DYNAMIC_EDITS, client_platform, is_enabled as feature_enabled
 from ...edit_fx.contracts import EditStyle, GRADES, INTENSITIES, LISTED_FX_CAPTION_TEMPLATES, MOODS, is_fx_template
 from ...edit_fx.jobs import fx_active
@@ -1257,7 +1257,7 @@ async def _create_whole_video(
         "duration_minutes": int(math.ceil(duration / 60.0)),
         "parts": len(planned),
         "plan": summary.get("plan"),
-        "client": request_client(request),
+        **client_properties(request),
     })
     return {**response, "parts": _whole_video_parts_info(session_id, planned, part_seconds, duration)}
 
@@ -1728,7 +1728,7 @@ async def _create_task(
                         "live_platform": live_capture.stream.platform} if live_capture is not None else {}),
                     "has_instructions": bool(workflow_spec.options.instructions),
                     "plan": billing.get("plan") if isinstance(billing, dict) else None,
-                    "client": request_client(request),
+                    **client_properties(request),
                     "processing_mode": processing_mode,
                     "output_format": output_format,
                     "clip_length": clip_length,
