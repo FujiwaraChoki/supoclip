@@ -122,9 +122,9 @@ export const marketingLinks: MarketingLink[] = [
     href: OPUSCLIP_COMPARISON_HREF,
     group: "comparison",
     eyebrow: "Comparison",
-    title: "SupoClip vs OpusClip: a sourced comparison",
+    title: "Compare SupoClip and OpusClip on one interview",
     label: "SupoClip vs OpusClip",
-    description: "Pricing model, deployment, watermarks, and workflow, with every claim linked to a source.",
+    description: "Check source minutes, watermarks and editing effort using two example clips.",
     related: ["/blog/supoclip-vs-opusclip-klap-vizard", SELF_HOSTING_GUIDE_HREF, "/blog/best-free-opusclip-alternative"],
   },
   {

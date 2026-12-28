@@ -1,11 +1,14 @@
 import Link from "next/link";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { ArticleShell, type ArticleFaq } from "@/components/articles/article-shell";
 import type { BlogPost } from "@/lib/blog-posts";
 import { getPublicBillingPlans } from "@/lib/billing-plans";
 import { SELF_HOSTING_GUIDE_HREF } from "@/lib/marketing-links";
-import { GITHUB_URL } from "@/lib/site";
+import { ArticleClipExamples } from "@/components/articles/article-clip-examples";
+import { getArticleClipGallery, getArticleVideoObjects } from "@/lib/article-clips";
+import { resolveGuideLocale } from "@/lib/localized-guides";
+import { GITHUB_URL, getSiteUrl } from "@/lib/site";
 
 const source = (path: string) => `${GITHUB_URL}/blob/main/${path}`;
 
@@ -14,10 +17,13 @@ const OPUS_SOURCES = {
   watermark: "https://help.opus.pro/docs/article/watermark",
 };
 
-const tocIds = ["verdict", "comparison", "pricing", "choose-supoclip", "choose-opusclip", "test", "sources", "faq"] as const;
+const tocIds = ["verdict", "same-interview", "comparison", "pricing", "choose-supoclip", "choose-opusclip", "test", "sources", "faq"] as const;
 
 export async function OpusClipComparisonArticle({ post }: { post: BlogPost }) {
   const t = await getTranslations("blog");
+  const locale = resolveGuideLocale(await getLocale());
+  const exampleSlug = "podcast-to-shorts";
+  const gallery = getArticleClipGallery(exampleSlug, locale);
   const [pro, scale] = getPublicBillingPlans();
   const slug = "supoclip-vs-opusclip";
   const link = (href: string) => function ArticleLink(chunks: React.ReactNode) {
@@ -67,7 +73,8 @@ export async function OpusClipComparisonArticle({ post }: { post: BlogPost }) {
   ];
 
   return (
-    <ArticleShell post={post} breadcrumb={t(`${slug}.breadcrumb`)} toc={toc} faqs={faqs}>
+    <ArticleShell post={post} breadcrumb={t(`${slug}.breadcrumb`)} toc={toc} faqs={faqs}
+      videos={getArticleVideoObjects(exampleSlug, getSiteUrl())}>
       <p>{t(`${slug}.intro`)}</p>
       <p>
         {t.rich(`${slug}.introNote`, { test: (chunks) => <a href="#test">{chunks}</a> })}
@@ -78,6 +85,11 @@ export async function OpusClipComparisonArticle({ post }: { post: BlogPost }) {
         <li>{t.rich(`${slug}.verdict.supoclip`, { strong: (chunks) => <strong>{chunks}</strong> })}</li>
         <li>{t.rich(`${slug}.verdict.opusclip`, { strong: (chunks) => <strong>{chunks}</strong> })}</li>
       </ul>
+
+      <h2 id="same-interview">{t(`${slug}.toc.same-interview`)}</h2>
+      <p>{t(`${slug}.interview.scope`)}</p>
+      <p>{t(`${slug}.interview.method`)}</p>
+      {gallery ? <ArticleClipExamples gallery={gallery} locale={locale} /> : null}
 
       <h2 id="comparison">{t(`${slug}.comparison.heading`)}</h2>
       <div className="overflow-x-auto rounded-lg border">
