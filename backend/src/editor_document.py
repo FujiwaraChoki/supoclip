@@ -565,7 +565,7 @@ def _reaction_ideas(segments, cues: Sequence[FxCue]):
 
 
 def resolve_document_fx(document: EditDocument, style: EditStyle, *, seed: int,
-                        layout_has_zoompan: bool) -> EditDocument:
+                        layout_has_zoompan: bool, has_music: bool = False) -> EditDocument:
     """Re-resolve a draft's auto cues for ``style`` (§5.5): pure, no I/O beyond the built-in manifest.
 
     Resolves in E (AP-H9): words and beats are mapped through the draft's segments, junctions become cuts, budgets
@@ -573,7 +573,7 @@ def resolve_document_fx(document: EditDocument, style: EditStyle, *, seed: int,
     S through ``inverse_mapped_cues`` (split at junctions, repeats once). User cues are kept exactly as stored, and
     ``suppressed`` auto ids never come back. Baseline pushes are added only when the picture has no baked Ken Burns
     zoom (AR-M9). Raises ``NeedsPlan`` for an active intensity without beats; style only (an FX caption template
-    with intensity off) uses heuristic beats on the fly.
+    with intensity off) uses heuristic beats on the fly. ``has_music``: the video plays its own.
     """
     from .edit_fx import assets, baseline, resolver
     from .edit_fx import reactions as fx_reactions
@@ -611,8 +611,10 @@ def resolve_document_fx(document: EditDocument, style: EditStyle, *, seed: int,
             beats_s = list(heuristic_beats(timed, timing=timing).beats)
     beats_e = mapped_beats(segments, beats_s)[:200]
     hook = next((b for b in beats_e if b.kind == "hook"), None)
+    # Moments tagged by hand or by the rules say nothing about the mood of the video, and then no song is picked.
+    judged = current.mood is not None and (not current.beats or any(b.source == "llm" for b in current.beats))
     edit_beats = EditBeats(
-        words_hash="", source="heuristic" if not current.beats else "llm", mood=current.mood or "hype",
+        words_hash="", source="llm" if judged else "heuristic", mood=current.mood or "hype",
         sensitivity=current.sensitivity, timing=timing, hook_end=hook.end if hook else None,
         beats=tuple(beats_e), reactions=_reaction_ideas(segments, current.cues),
     )
@@ -634,6 +636,13 @@ def resolve_document_fx(document: EditDocument, style: EditStyle, *, seed: int,
         ),
         style, template, seed,
     )
+    # The video has its own music, or nobody knew its mood: the draft came without a song and stays without one until
+    # its music is switched on or a mood is picked.
+    came_without = (current.style.active and current.style.music and current.style.music_mood == "auto"
+                    and current.mood is not None and current.music is None)
+    turned_on = current.style.active and not current.style.music
+    if style.music_mood == "auto" and (came_without or has_music and current.music is None and not turned_on):
+        plan = plan.model_copy(update={"music": None})
     # Slow baseline pushes only where the references use them: style-only and subtle (spec §3.5).
     if not layout_has_zoompan and style.intensity in ("off", "subtle") and (style.zooms or not style.active):
         plan = baseline.baseline_pushes(plan, cuts=cuts, broll_windows=broll_windows)

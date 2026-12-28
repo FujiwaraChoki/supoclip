@@ -41,3 +41,15 @@ whose captions are painted.
   (`text_detection_en_ppocrv3_2023may.onnx`)
 - SHA-256: `03f550c6b406fda8bf54bd8327815f6c7e2edd98cea02348c93d879254366587`
 - License: Apache-2.0, Copyright (c) 2016 PaddlePaddle Authors (see `LICENSE-ppocr`)
+
+## sound_classes_yamnet_fp16.onnx
+
+YAMNet sound classes (AudioSet), loaded through `cv2.dnn.readNetFromONNX` in
+`src/media/source_music.py`. It says whether a clip's own sound already has
+music in it, so that no second song is laid over it. Input: log-mel patches,
+96 frames of 10 ms x 64 bands; output: 521 classes.
+
+- Source: https://huggingface.co/audiojs/yamnet (`yamnet.fp16.onnx`), converted
+  from https://github.com/tensorflow/models/tree/master/research/audioset/yamnet
+- SHA-256: `0a1f3b050ebfdfa651e78fb12714c3c1fe750ceebd58529818a1ddddec515688`
+- License: Apache-2.0, Copyright The TensorFlow Authors (see `LICENSE-yamnet`)

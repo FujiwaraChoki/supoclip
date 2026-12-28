@@ -614,7 +614,10 @@ def test_no_timing_only_global_fx():
     plan = resolve(inp, EditStyle(intensity="bold", grain=True, progress_bar=True), "marker_circle", seed)
     assert {c.kind for c in plan.cues} <= {"transition", "sfx"}
     assert all(c.kind == "transition" or c.id.endswith(".tr.sfx") or c.id.startswith("e") for c in plan.cues)
-    # the fixture's mood is hype: the bold level plus its trim, nothing to duck under
+    assert plan.music is None                             # no word to judge the mood by: no song on a guess
+    picked = resolve(inp, EditStyle(intensity="bold", music_mood="hype"), "marker_circle", seed)
+    # a mood picked by hand: the bold level plus its trim, nothing to duck under
+    plan = picked.model_copy(update={"grain": plan.grain, "progress_bar": plan.progress_bar})
     assert plan.music.gain_db == -15 + MOOD_MUSIC_TRIM_DB["hype"] and plan.music.duck_db == 0
     assert plan.grade == "none" and plan.grain == 0.2 and plan.progress_bar and plan.timing == "none"
 
