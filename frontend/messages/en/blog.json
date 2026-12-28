@@ -194,15 +194,20 @@
     "closing": "Explore our <openSource>open-source video clipper guide</openSource> or read the <comparison>SupoClip vs OpusClip comparison</comparison>."
   },
   "supoclip-vs-opusclip": {
-    "title": "SupoClip vs OpusClip: A Sourced Comparison",
-    "description": "SupoClip vs OpusClip compared on deployment, pricing model, watermarks, model choice, and workflow, with a source linked for every claim.",
+    "title": "How to Compare SupoClip and OpusClip on One Interview",
+    "description": "Compare SupoClip and OpusClip pricing, watermarks and workflows. Use one interview to check clip boundaries, captions and editing time.",
     "eyebrow": "OpusClip Comparison",
     "category": "Comparison",
     "readingTime": "7 min read",
-    "summary": "A side-by-side of what each product documents, where the two differ, and which one fits your workflow.",
+    "summary": "Inspect two SupoClip exports and use the same recording to test both tools.",
     "breadcrumb": "SupoClip vs OpusClip",
     "notCovered": "Not covered by the sources below",
+    "interview": {
+      "scope": "These two examples are edited SupoClip exports from one 11-minute, 41-second interview. We have no OpusClip results for this source. The examples show what to check in your own test.",
+      "method": "Open the original recording below and use the full interview in both tools with matching language, framing and length settings. Save the automatic cuts before editing. At 00:22 and 08:04, check whether the opening makes sense on its own. Record the words and cuts you change, hands-on minutes, processing time and number of approved clips for each tool."
+    },
     "toc": {
+      "same-interview": "How to compare the same interview",
       "verdict": "Short answer",
       "comparison": "Side by side",
       "pricing": "Pricing model",
@@ -223,19 +228,19 @@
       },
       "2": {
         "question": "Does hosted SupoClip have a free plan?",
-        "answer": "No. The hosted app requires a Pro or Creator subscription to process videos. For noncommercial use, and for individual creators posting to their own channels, the free route is self-hosting, where there are no plan limits; you pay only for your own infrastructure and any AI providers you configure."
+        "answer": "Your first hosted clip is free without a card. Continued use requires a subscription. Team includes three seats and 60 pooled hours for $69 per month."
       },
       "3": {
         "question": "Which one is faster or makes better clips?",
         "answer": "We haven't published a controlled test of speed or clip quality, so we don't make that claim. Results depend on your videos and settings; the fair-test steps on this page show how to compare them on your own content."
       }
     },
-    "intro": "OpusClip helped define AI clipping: upload a long video, get short vertical clips back. SupoClip does the same job as an open-source project you can use hosted or run yourself. This comparison sticks to what each product documents. SupoClip claims link to our source code. OpusClip claims link to OpusClip's own help center. Where a source doesn't cover something, the table says so rather than guessing.",
+    "intro": "A pricing table can tell you what an hour of footage costs. To find out how much work a finished Short takes, try both tools with the same recording and the same editorial brief.",
     "introNote": "This page doesn't rate clip quality, caption accuracy, or processing speed. To compare those, see <test>how to run your own test</test>.",
     "verdict": {
       "heading": "The short answer",
       "supoclip": "<strong>Choose SupoClip</strong> if you want to self-host, inspect or modify the code, pick your own AI models (including fully local ones), or export without a watermark.",
-      "opusclip": "<strong>Choose OpusClip</strong> if you want a managed product you never have to deploy, and want to start on a free plan."
+      "opusclip": "<strong>Choose OpusClip</strong> if you want a recurring free allowance and can accept watermarks on free exports."
     },
     "comparison": {
       "heading": "Side by side",
@@ -255,7 +260,7 @@
       },
       "pricing": {
         "label": "Pricing model",
-        "supoclip": "Hosted: monthly plans with a fixed number of videos. Self-hosted: no plan limits.",
+        "supoclip": "Hosted plans count source minutes. Self-hosting has no plan cap.",
         "opusclip": "Plans with credits for processing minutes, plus a free plan (<plans>help center</plans>)"
       },
       "watermark": {
@@ -279,7 +284,7 @@
     "pricing": {
       "heading": "Pricing model: credits vs. plans vs. your own infrastructure",
       "p1": "OpusClip's <plans>plans and credits article</plans> describes paid plans that use credits for processing minutes, plus a free plan. Its <watermark>watermark article</watermark> says free-plan exports can carry an OpusClip watermark. Plan prices and credit amounts change, so check OpusClip's current pricing page instead of relying on numbers copied into a blog post.",
-      "p2": "SupoClip offers two routes. The hosted app has <pro>{proName}</pro> at ${proPrice}/month for {proLimit} hours of video in 720p and <scale>{scaleName}</scale> at ${scalePrice}/month for {scaleLimit} hours in 1080p, with yearly billing at two months free. There is no free hosted plan; processing requires a subscription. The self-hosted route is free software with no plan limits. You pay for the server and any AI APIs you configure, and the <guide>self-hosting guide</guide> shows a fully local setup with no per-request AI fees."
+      "p2": "SupoClip offers two routes. The hosted app has <pro>{proName}</pro> at ${proPrice}/month for {proLimit} hours of video in 720p and <scale>{scaleName}</scale> at ${scalePrice}/month for {scaleLimit} hours in 1080p, with yearly billing at two months free. Your first hosted clip is free without a card. Continued use requires a subscription. Team includes three seats and 60 pooled hours for $69 per month. The self-hosted route is free software with no plan limits. You pay for the server and any AI APIs you configure, and the <guide>self-hosting guide</guide> shows a fully local setup with no per-request AI fees."
     },
     "chooseSupoclip": {
       "heading": "When SupoClip is the better fit",

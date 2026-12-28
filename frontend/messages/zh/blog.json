@@ -202,7 +202,12 @@
     "summary": "并排看每个产品写了什么、两者差在哪里，以及哪一个适合你的流程。",
     "breadcrumb": "SupoClip 与 OpusClip",
     "notCovered": "下面的来源没有写到",
+    "interview": {
+      "scope": "以下两个示例是用 SupoClip 从一段 11 分 41 秒的采访中剪辑并导出的。我们没有这段采访的 OpusClip 处理结果。",
+      "method": "打开下方原片，在两个工具中使用完整采访，并设置相同的语言、画幅和目标时长。保存自动剪辑的版本。检查从 00:22 和 08:04 开始的片段能否独立表达完整意思。分别记录字幕和剪辑点的修改、人工编辑时间、处理时间以及通过审核的片段数量。"
+    },
     "toc": {
+      "same-interview": "用同一段采访进行对比",
       "verdict": "简短回答",
       "comparison": "并排对比",
       "pricing": "定价模式",
@@ -223,7 +228,7 @@
       },
       "2": {
         "question": "托管的 SupoClip 有免费方案吗？",
-        "answer": "没有。托管应用处理视频需要 Pro 或 Creator 订阅。免费路径是自托管开源代码，没有方案上限；你只为自己的基础设施和所配置的 AI 提供方付费。"
+        "answer": "首条短视频免费，无需信用卡。继续使用托管服务需要订阅。Team 方案每月 69 美元，包含 3 个席位和 60 小时共享额度。"
       },
       "3": {
         "question": "哪一个更快，或短片更好？",
@@ -255,7 +260,7 @@
       },
       "pricing": {
         "label": "定价模式",
-        "supoclip": "托管：按月方案，视频数量固定。自托管：没有方案上限。",
+        "supoclip": "托管方案按原视频分钟数计费。自托管无方案上限。",
         "opusclip": "用额度计算处理分钟的方案，另有免费方案（<plans>帮助中心</plans>）"
       },
       "watermark": {
@@ -279,7 +284,7 @@
     "pricing": {
       "heading": "定价模式：额度、方案，还是你自己的基础设施",
       "p1": "OpusClip 的<plans>方案与额度文章</plans>描述了用额度计算处理分钟的付费方案，以及一个免费方案。它的<watermark>水印文章</watermark>写明免费方案的导出可能带有 OpusClip 水印。方案价格和额度数量会变，所以请查看 OpusClip 当前的定价页，不要依赖抄进博客的数字。",
-      "p2": "SupoClip 有两条路。托管应用有 <pro>{proName}</pro>，每月 ${proPrice}，每月 {proLimit} 小时 720p 视频；以及 <scale>{scaleName}</scale>，每月 ${scalePrice}，每月 {scaleLimit} 小时 1080p 视频，按年付费可免费两个月。没有免费的托管方案；处理视频需要订阅。自托管这条路是没有方案上限的免费软件。你为服务器和所配置的 AI API 付费，<guide>自托管指南</guide>展示了一种完全本地、没有按次 AI 费用的安装。"
+      "p2": "SupoClip 有两条路。托管应用有 <pro>{proName}</pro>，每月 ${proPrice}，每月 {proLimit} 小时 720p 视频；以及 <scale>{scaleName}</scale>，每月 ${scalePrice}，每月 {scaleLimit} 小时 1080p 视频，按年付费可免费两个月。首条短视频免费，无需信用卡。继续使用托管服务需要订阅。Team 方案每月 69 美元，包含 3 个席位和 60 小时共享额度。自托管这条路是没有方案上限的免费软件。你为服务器和所配置的 AI API 付费，<guide>自托管指南</guide>展示了一种完全本地、没有按次 AI 费用的安装。"
     },
     "chooseSupoclip": {
       "heading": "什么时候 SupoClip 更合适",

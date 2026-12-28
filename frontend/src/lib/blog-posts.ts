@@ -177,13 +177,13 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "supoclip-vs-opusclip",
-    title: "SupoClip vs OpusClip: A Sourced Comparison",
+    title: "How to Compare SupoClip and OpusClip on One Interview",
     description:
       "SupoClip vs OpusClip compared on deployment, pricing model, watermarks, model choice, and workflow, with a source linked for every claim.",
     eyebrow: "OpusClip Comparison",
     category: "Comparison",
     publishedAt: "2026-10-05",
-    updatedAt: "2026-10-05",
+    updatedAt: "2026-12-28",
     readingTime: "7 min read",
     author: "SupoClip",
     keywords: [
@@ -194,7 +194,7 @@ export const blogPosts: BlogPost[] = [
       "OpusClip watermark",
     ],
     summary:
-      "A side-by-side of what each product documents, where the two differ, and which one fits your workflow.",
+      "Inspect two SupoClip exports and use the same recording to test both tools.",
   },
   {
     slug: "self-host-supoclip-docker",
