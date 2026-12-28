@@ -6,7 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-28
 
-- **Improved:** When you generate Highlights from more than an hour of recorded video and the clips total less than 10% of the time processed, only 75% of that time counts toward your allowance, rounded up to the minute. You’ll see the credit on the finished project. ([#771](https://github.com/FujiwaraChoki/supoclip/pull/771))
+- **Improved:** When you generate Highlights from more than an hour of recorded video and the clips total less than 10% of the time processed, only 75% of that time counts toward your allowance, rounded up to the minute. You’ll see the credit on the finished project. ([#772](https://github.com/FujiwaraChoki/supoclip/pull/772))
 - **Improved:** Self-hosted installs now use the production frontend by default. The startup script waits for services to be healthy before showing the app link. ([#770](https://github.com/FujiwaraChoki/supoclip/pull/770))
 - **Fixed:** Sign-in works on self-hosted ARM64 installations using the production frontend image. ([#549](https://github.com/FujiwaraChoki/supoclip/pull/549))
 - **New:** Plan podcast Shorts, organize work for five clients, automate weekly submissions and measure editing time per approved clip. ([#766](https://github.com/FujiwaraChoki/supoclip/pull/766))
