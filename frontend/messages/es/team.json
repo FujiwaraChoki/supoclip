@@ -1,7 +1,6 @@
 {
   "title": "Equipo y espacios de trabajo",
-  "personalIntro": "Crea un espacio de trabajo compartido para juntar horas de video mensuales, ediciones con IA, clips y canales sociales.",
-  "teamIntro": "Administra el uso compartido, los puestos, la facturación y los miembros del equipo.",
+  "personalIntro": "Comparte horas de video, clips y cuentas sociales con tu equipo.",
   "backToSettings": "Volver a Configuración",
   "switchToPersonal": "Cambiar a Personal",
   "signInRequired": {
@@ -20,14 +19,12 @@
   },
   "yourTeams": {
     "title": "Tus equipos",
-    "description": "Cambia a un espacio de equipo para ver el uso compartido y administrar miembros.",
     "open": "Abrir equipo"
   },
   "create": {
     "dialogTitle": "Crear espacio de equipo",
     "dialogDescription": "Desde ${price}/mes con {seats} puestos y {hours} horas compartidas/mes. Cada puesto adicional suma +{extraHours} horas por +${extraPrice}/mes.",
     "cardTitle": "Crear un equipo nuevo",
-    "cardDescription": "Comparte clips, plantillas, cuentas sociales y una cuota mensual conjunta con tu equipo.",
     "planSummary": "Incluye {seats} puestos y {hours} horas de video compartido/mes. Agrega puestos cuando quieras por +${extraPrice}/puesto (+{extraHours} horas cada uno).",
     "nameLabel": "Nombre del equipo",
     "namePlaceholder": "ej. Estudio de Clips",
@@ -131,8 +128,7 @@
     "subscribeToInvite": "Activa el Plan Equipo para invitar a compañeros."
   },
   "general": {
-    "title": "General",
-    "description": "Actualiza cómo aparece este equipo en el selector y en los correos de invitación."
+    "title": "General"
   },
   "danger": {
     "title": "Zona de peligro",

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
-import { Plus } from "lucide-react";
+import { PlusIcon } from "@/components/icons";
 
 import { SiteFooter } from "@/components/marketing/site-footer";
 import { SupportedLanguages } from "@/components/marketing/supported-languages";
@@ -32,7 +32,7 @@ function Questions({ items }: { items: { key: string; question: string; answer: 
         <details id={item.key} key={item.key} className="group scroll-mt-24">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-5 font-medium [&::-webkit-details-marker]:hidden">
             {item.question}
-            <Plus aria-hidden className="size-4 shrink-0 transition-transform group-open:rotate-45" />
+            <PlusIcon aria-hidden className="size-4 shrink-0 transition-transform group-open:rotate-45" />
           </summary>
           <p className="max-w-3xl pb-6 text-sm leading-7 text-muted-foreground">{item.answer}</p>
         </details>

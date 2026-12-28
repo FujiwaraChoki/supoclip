@@ -1,7 +1,6 @@
 {
   "title": "Team & workspaces",
-  "personalIntro": "Create a shared team workspace to pool monthly video hours, AI edits, clips, and social channels.",
-  "teamIntro": "Manage pooled usage, seats, billing, and team members.",
+  "personalIntro": "Share video hours, clips and social accounts with your team.",
   "backToSettings": "Back to Settings",
   "switchToPersonal": "Switch to Personal",
   "signInRequired": {
@@ -20,14 +19,12 @@
   },
   "yourTeams": {
     "title": "Your teams",
-    "description": "Switch into a team workspace to view pooled usage and manage members.",
     "open": "Open team"
   },
   "create": {
     "dialogTitle": "Create a team workspace",
     "dialogDescription": "Starts at ${price}/mo for {seats} seats and {hours} pooled hours/mo. Each extra seat adds +{extraHours} hours for +${extraPrice}/mo.",
     "cardTitle": "Create a new team",
-    "cardDescription": "Share clips, templates, social accounts, and a pooled monthly video allowance with your crew.",
     "planSummary": "Includes {seats} seats and {hours} hours of pooled source video/mo. Add seats anytime for +${extraPrice}/seat (+{extraHours} hours each).",
     "nameLabel": "Team name",
     "namePlaceholder": "e.g. Studio Clips Crew",
@@ -131,8 +128,7 @@
     "subscribeToInvite": "Start the Team subscription to invite teammates."
   },
   "general": {
-    "title": "General",
-    "description": "Update how this team appears in the workspace switcher and invite emails."
+    "title": "General"
   },
   "danger": {
     "title": "Danger zone",

@@ -17,7 +17,7 @@ export type WorkspaceUsagePayload = {
  * What one person can still generate in a workspace this month.
  *
  * In a team the pool and an admin-set member limit both apply; whichever runs
- * out first decides `left`, the ring and the low-allowance warning.
+ * out first decides `left`, the bar and the low-allowance warning.
  */
 export function workspaceAllowance(summary: BillingSummary) {
   const isTeam = summary.workspace_type === "team";
@@ -44,7 +44,7 @@ export function workspaceAllowance(summary: BillingSummary) {
     /** An admin set this member's limit to 0. */
     paused: memberLimit === 0,
     left,
-    /** 0..1 of the allowance that drives the ring. */
+    /** 0..1 of the allowance that drives the bar. */
     fraction,
     /** At or within 20% of whichever limit binds first. */
     low: left !== null && (left <= 0 || (bindingLimit !== null && bindingLimit > 0 && left <= Math.ceil(bindingLimit * 0.2))),

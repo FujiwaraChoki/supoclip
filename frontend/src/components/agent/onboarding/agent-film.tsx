@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import { useTranslations } from "next-intl";
 import { AnimatePresence, motion, useInView } from "motion/react";
-import { ArrowUp, Check, Paperclip } from "lucide-react";
+import { ArrowUpIcon, AttachIcon, CheckIcon } from "@/components/icons";
 
 import { AgentMark, type AgentMood } from "@/components/agent/agent-mark";
 import { SocialProviderIcon } from "@/components/social-provider-icon";
@@ -136,7 +136,7 @@ export function AgentFilm({ active }: { active: boolean }) {
                     <span className="relative flex size-5 items-center justify-center">
                       {workDone ? (
                         <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} className="flex size-5 items-center justify-center rounded-full bg-foreground text-background">
-                          <Check className="size-3" strokeWidth={3} />
+                          <CheckIcon className="size-3" />
                         </motion.span>
                       ) : (
                         <>
@@ -183,7 +183,7 @@ export function AgentFilm({ active }: { active: boolean }) {
                           transition={{ type: "spring", stiffness: 420, damping: 22 }}
                           className="flex items-center gap-1 rounded-full bg-muted px-2 text-[11px] font-medium"
                         >
-                          <Check className="size-3 text-emerald-600" strokeWidth={3} />{t(`agentChips.${index}`)}
+                          <CheckIcon className="size-3 text-emerald-600" />{t(`agentChips.${index}`)}
                         </motion.span>
                       );
                     })}
@@ -213,7 +213,7 @@ export function AgentFilm({ active }: { active: boolean }) {
                 <motion.div key="calendar" {...scene} className={cn("absolute left-[72px] top-[124px] w-[504px] rounded-2xl border bg-background p-3.5", SOFT)}>
                   <div className="mb-2.5 flex items-center justify-between">
                     <span className="text-[12.5px] font-semibold">{t("thisWeek")}</span>
-                    <span className="flex items-center gap-1 text-[11px] text-muted-foreground"><Check className="size-3 text-emerald-600" strokeWidth={3} />{t("scheduled")}</span>
+                    <span className="flex items-center gap-1 text-[11px] text-muted-foreground"><CheckIcon className="size-3 text-emerald-600" />{t("scheduled")}</span>
                   </div>
                   <div className="grid grid-cols-7 gap-1.5">
                     {Array.from({ length: 7 }, (_, day) => {
@@ -270,14 +270,14 @@ export function AgentFilm({ active }: { active: boolean }) {
 
             {/* Composer */}
             <div className={cn("absolute inset-x-10 bottom-[18px] flex h-[52px] items-center gap-2.5 rounded-[20px] border bg-background px-4 transition-shadow duration-300", SOFT, typing && "border-foreground/25 shadow-[0_0_0_4px_color-mix(in_oklch,var(--brand)_12%,transparent),0_10px_28px_-14px_rgb(0_0_0/0.25)]")}>
-              <Paperclip className="size-4 text-muted-foreground" />
+              <AttachIcon className="size-4 text-muted-foreground" />
               <span className={cn("min-w-0 flex-1 truncate text-[13.5px]", !typing && "text-muted-foreground")}>
                 {typing ? (
                   <>{typed(ask, time, T.typeStart, T.typeEnd)}<span className="ml-px inline-block h-4 w-px translate-y-[3px] animate-pulse bg-foreground" /></>
                 ) : t("placeholder")}
               </span>
               <span className={cn("flex size-8 items-center justify-center rounded-full transition-colors", time >= T.typeEnd - 0.3 && time < T.user ? "bg-foreground text-background" : "bg-muted text-muted-foreground")}>
-                <ArrowUp className="size-4" />
+                <ArrowUpIcon className="size-4" />
               </span>
             </div>
 

@@ -148,13 +148,13 @@ describe("settings plan section", () => {
     vi.stubGlobal("fetch", request);
     render(<SettingsPage />);
     const retry = await screen.findByRole("button", { name: "Try again" });
-    expect(screen.queryByLabelText(/Completion emails/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Email me when a generation finishes/)).not.toBeInTheDocument();
     available = true;
     fireEvent.click(retry);
     await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled());
     expect(retry).toBeInTheDocument();
     finishRetry();
-    const toggle = await screen.findByRole("switch", { name: /Completion emails/ });
+    const toggle = await screen.findByRole("switch", { name: /Email me when a generation finishes/ });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     fireEvent.click(await screen.findByRole("button", { name: "Save Preferences" }));
@@ -225,8 +225,8 @@ describe("settings plan section", () => {
     mockFetches(billing({}));
     render(<SettingsPage />);
 
-    expect(await screen.findByLabelText(/Completion emails/)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Publish emails/)).not.toBeInTheDocument();
+    expect(await screen.findByLabelText(/Email me when a generation finishes/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Email me when a clip is published/)).not.toBeInTheDocument();
   });
 
   it("toggles and saves publish email notifications when social publishing is enabled", async () => {
@@ -245,7 +245,7 @@ describe("settings plan section", () => {
 
     render(<SettingsPage />);
 
-    const publishSwitch = await screen.findByRole("switch", { name: /Publish emails/ });
+    const publishSwitch = await screen.findByRole("switch", { name: /Email me when a clip is published/ });
     expect(publishSwitch).not.toBeChecked();
 
     fireEvent.click(publishSwitch);

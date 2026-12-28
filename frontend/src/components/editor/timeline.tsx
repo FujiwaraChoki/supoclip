@@ -1,26 +1,9 @@
 "use client";
 import {
-  ArrowLeft,
-  ArrowRight,
-  AudioLines,
-  Captions,
-  Clapperboard,
-  CaptionsOff,
-  Copy,
-  Crop,
-  Film,
-  Music,
-  Flag,
-  Scissors,
-  Sparkles,
-  Trash2,
-  Type,
-  Volume2,
-  VolumeX,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+  ArrowLeftIcon, ArrowRightIcon, AudioIcon, CaptionsIcon, CaptionsOffIcon, ClapperIcon, ClipIcon, CloseIcon,
+  CopyIcon, CropIcon, FlagIcon, LibraryIcon, MusicIcon, MuteIcon, SparklesIcon, TextIcon, TrashIcon, VolumeIcon,
+  ZoomInIcon, ZoomOutIcon,
+} from "@/components/icons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
@@ -671,7 +654,7 @@ export const Timeline = memo(function Timeline({
         {range ? (
           <>
             <ToolButton label={t("timeline.clearRange")} shortcut="Esc" size="icon-sm" onClick={toggleMark}>
-              <X />
+              <CloseIcon />
             </ToolButton>
             {range.end - range.start < 0.00001 ? (
               <span className="px-2 text-xs text-muted-foreground">{t("timeline.rangeHint")}</span>
@@ -688,7 +671,7 @@ export const Timeline = memo(function Timeline({
                     disabled={range.end - range.start >= total}
                     onClick={() => applyRange("remove")}
                   >
-                    <Scissors />{t("timeline.removeRange")}
+                    <ClipIcon />{t("timeline.removeRange")}
                   </ToolButton>
                   <ToolButton
                     label={t("timeline.keepRange")}
@@ -697,7 +680,7 @@ export const Timeline = memo(function Timeline({
                     disabled={range.end - range.start >= total}
                     onClick={() => applyRange("keep")}
                   >
-                    <Crop />{t("timeline.keepRange")}
+                    <CropIcon />{t("timeline.keepRange")}
                   </ToolButton>
                 </div>
               </>
@@ -712,7 +695,7 @@ export const Timeline = memo(function Timeline({
               disabled={!canSplitSegment(doc, index, currentTime)}
               onClick={split}
             >
-              <Scissors />
+              <ClipIcon />
             </ToolButton>
             <ToolButton
               label={t("timeline.remove")}
@@ -730,7 +713,7 @@ export const Timeline = memo(function Timeline({
                 }
               }}
             >
-              <Trash2 />
+              <TrashIcon />
             </ToolButton>
             <ToolButton
               label={t("timeline.duplicate")}
@@ -743,10 +726,10 @@ export const Timeline = memo(function Timeline({
                 }))
               }
             >
-              <Copy />
+              <CopyIcon />
             </ToolButton>
             <ToolButton label={t("timeline.moveEarlier")} size="icon-sm" disabled={index === 0} onClick={() => move(-1)}>
-              <ArrowLeft />
+              <ArrowLeftIcon />
             </ToolButton>
             <ToolButton
               label={t("timeline.moveLater")}
@@ -754,7 +737,7 @@ export const Timeline = memo(function Timeline({
               disabled={index >= doc.segments.length - 1}
               onClick={() => move(1)}
             >
-              <ArrowRight />
+              <ArrowRightIcon />
             </ToolButton>
             <Separator orientation="vertical" className="mx-1.5 !h-4" />
             {(["in", "out"] as const).map((edge) => (
@@ -801,7 +784,7 @@ export const Timeline = memo(function Timeline({
             </ToolButton>
             <ToolButton label={t("timeline.mark")} hint={t("timeline.markHint")} shortcut="M" size="sm"
               className="h-7 rounded-md px-2 text-xs" onClick={toggleMark}>
-              <Flag />{t("timeline.mark")}
+              <FlagIcon />{t("timeline.mark")}
             </ToolButton>
           </>
         )}
@@ -825,7 +808,7 @@ export const Timeline = memo(function Timeline({
             </span>
           )}
           <ToolButton label={t("timeline.zoomOut")} size="icon-sm" disabled={zoom <= 1} onClick={() => setZoom((z) => Math.max(1, z / 1.5))}>
-            <ZoomOut />
+            <ZoomOutIcon />
           </ToolButton>
           <Slider
             aria-label={t("timeline.zoom")}
@@ -837,18 +820,18 @@ export const Timeline = memo(function Timeline({
             onValueChange={([value]) => setZoom(value)}
           />
           <ToolButton label={t("timeline.zoomIn")} size="icon-sm" disabled={zoom >= 12} onClick={() => setZoom((z) => Math.min(12, z * 1.5))}>
-            <ZoomIn />
+            <ZoomInIcon />
           </ToolButton>
         </div>
       </div>
       <div className="flex min-h-0 flex-1 overflow-y-auto pr-3 pb-2">
         <div className="w-11 shrink-0 space-y-1">
           <div className="h-7" />
-          {header(<Film className="size-4" />, t("timeline.tracks.video"), TRACK.video)}
-          {header(<Clapperboard className="size-4" />, t("timeline.tracks.broll"), TRACK.broll)}
+          {header(<LibraryIcon className="size-4" />, t("timeline.tracks.video"), TRACK.video)}
+          {header(<ClapperIcon className="size-4" />, t("timeline.tracks.broll"), TRACK.broll)}
           {showFx &&
             header(
-              <Sparkles className="size-4" />,
+              <SparklesIcon className="size-4" />,
               t("fxTimeline.fxLane"),
               TRACK.fx,
               canAddSound ? (
@@ -860,11 +843,11 @@ export const Timeline = memo(function Timeline({
                   className="rounded-md p-1 hover:bg-accent hover:text-foreground"
                   onClick={() => setSoundPicker(true)}
                 >
-                  <Sparkles className="size-4" />
+                  <SparklesIcon className="size-4" />
                 </button>
               ) : undefined,
             )}
-          {hook && header(<Type className="size-4" />, t("captions.hookTitle"), TRACK.hook)}
+          {hook && header(<TextIcon className="size-4" />, t("captions.hookTitle"), TRACK.hook)}
           {header(
             null,
             t("timeline.tracks.captions"),
@@ -877,11 +860,11 @@ export const Timeline = memo(function Timeline({
               className="rounded-md p-1 hover:bg-accent hover:text-foreground"
               onClick={() => update((d) => ({ ...d, captions: { ...d.captions, enabled: !d.captions.enabled } }))}
             >
-              {doc.captions.enabled ? <Captions className="size-4" /> : <CaptionsOff className="size-4" />}
+              {doc.captions.enabled ? <CaptionsIcon className="size-4" /> : <CaptionsOffIcon className="size-4" />}
             </button>,
           )}
           {header(
-            <AudioLines className="size-4" />,
+            <AudioIcon className="size-4" />,
             t("timeline.tracks.audio"),
             TRACK.audio,
             asset.hasAudio ? (
@@ -893,11 +876,11 @@ export const Timeline = memo(function Timeline({
                 className="rounded-md p-1 hover:bg-accent hover:text-foreground"
                 onClick={() => update((d) => ({ ...d, muted: !d.muted }))}
               >
-                {doc.muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+                {doc.muted ? <MuteIcon className="size-4" /> : <VolumeIcon className="size-4" />}
               </button>
             ) : undefined,
           )}
-          {doc.fx?.music && header(<Music className="size-4" />, t("fxTimeline.musicLane"), TRACK.music)}
+          {doc.fx?.music && header(<MusicIcon className="size-4" />, t("fxTimeline.musicLane"), TRACK.music)}
         </div>
         <div ref={scroller} className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
           <div ref={lanes} className="relative space-y-1" style={{ width: `${zoom * 100}%` }}>

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { ArrowUpRight, Copy, Check, Trash2, AlertCircle, Plus, KeyRound } from "lucide-react";
+import { AlertIcon, CheckIcon, CopyIcon, ExternalIcon, PlusIcon, TrashIcon } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +17,7 @@ import { authClient, useSession } from "@/lib/auth-client";
 import { useCopyText } from "@/lib/copy-text";
 import { GITHUB_URL } from "@/lib/site";
 import { KeyClientSetup } from "@/components/mcp-setup";
+import { PAGE_NARROW, PageHeader, PageSection } from "@/components/app/page";
 import { AssistantConnect } from "@/components/assistant-connect";
 import { DesktopSessions } from "@/components/settings/desktop-sessions";
 import { apiKeyKeys, useApiKeys, type ApiKey } from "@/lib/queries/settings-api-keys";
@@ -166,29 +167,28 @@ export default function ApiKeysPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-8 md:py-10">
-      <div className="mb-8">
-        <h1 className="font-display text-3xl font-bold tracking-tight">{t("apiKeys.title")}</h1>
-        <p className="mt-2 text-muted-foreground">
-          {t.rich("apiKeys.intro", {
-            brand: (chunks) => <span className="font-medium text-foreground">{chunks}</span>,
-          })}
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {DOCS.map((doc) => (
-            <Button key={doc.href} asChild size="sm" variant="outline">
-              <a href={doc.href} target="_blank" rel="noreferrer">
-                {t(`apiKeys.${doc.labelKey}`)}
-                <ArrowUpRight className="size-3.5 opacity-60" aria-hidden />
-              </a>
-            </Button>
-          ))}
-        </div>
-      </div>
+    <main className={PAGE_NARROW}>
+      <PageHeader
+        className="mb-10"
+        title={t("apiKeys.title")}
+        description={t("apiKeys.intro")}
+        actions={
+          <div className="-mr-3 flex flex-wrap gap-1 max-sm:-ml-3">
+            {DOCS.map((doc) => (
+              <Button key={doc.href} asChild size="sm" variant="ghost" className="text-muted-foreground">
+                <a href={doc.href} target="_blank" rel="noreferrer">
+                  {t(`apiKeys.${doc.labelKey}`)}
+                  <ExternalIcon className="size-3.5 opacity-60" aria-hidden />
+                </a>
+              </Button>
+            ))}
+          </div>
+        }
+      />
 
       {error && (
         <Alert variant="destructive" className="mb-6">
-          <AlertCircle className="h-4 w-4" />
+          <AlertIcon className="h-4 w-4" />
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
@@ -213,32 +213,23 @@ export default function ApiKeysPage() {
         </Alert>
       )}
 
+      <div className="space-y-14">
       <AssistantConnect />
 
-      <section className="overflow-hidden rounded-xl border bg-card" aria-labelledby="api-keys-title">
-        <div className="flex flex-wrap items-start justify-between gap-3 p-5">
-          <div className="min-w-0">
-            <h2 id="api-keys-title" className="text-sm font-semibold">{t("apiKeys.keysTitle")}</h2>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t("apiKeys.keysIntro")}</p>
-          </div>
+      <PageSection titleId="api-keys-title" title={t("apiKeys.keysTitle")} description={t("apiKeys.keysIntro")} action={
           <Button size="sm" onClick={() => setCreateOpen(true)} disabled={!emailVerified}>
-            <Plus className="size-4" />
+            <PlusIcon className="size-4" />
             {t("apiKeys.createKey")}
           </Button>
-        </div>
-
-        <div className="border-t">
+      }>
           {isFetching ? (
-            <div className="p-5"><Skeleton className="h-12 w-full" /></div>
+            <div><Skeleton className="h-12 w-full" /></div>
           ) : keys.length === 0 ? (
-            <p className="px-5 py-8 text-center text-sm text-muted-foreground">{t("apiKeys.empty")}</p>
+            <p className="text-sm text-muted-foreground">{t("apiKeys.empty")}</p>
           ) : (
-            <ul className="divide-y">
+            <ul>
               {keys.map((key) => (
-                <li key={key.id} className="flex items-center gap-3 px-5 py-3.5">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
-                    <KeyRound className="size-3.5" aria-hidden />
-                  </span>
+                <li key={key.id} className="flex items-center gap-3 py-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-medium">{key.name}</span>
@@ -256,7 +247,7 @@ export default function ApiKeysPage() {
                       className="shrink-0 text-muted-foreground hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50 dark:hover:text-red-400"
                       onClick={() => handleRevoke(key.id)}
                     >
-                      <Trash2 className="size-3.5" />
+                      <TrashIcon className="size-3.5" />
                       <span className="sr-only sm:not-sr-only">{t("apiKeys.revoke")}</span>
                     </Button>
                   )}
@@ -264,10 +255,10 @@ export default function ApiKeysPage() {
               ))}
             </ul>
           )}
-        </div>
-      </section>
+      </PageSection>
 
       <DesktopSessions userId={session.user.id} />
+      </div>
 
       <Dialog open={createOpen} onOpenChange={handleCreateOpenChange}>
         <DialogContent className="sm:max-w-lg">
@@ -278,14 +269,14 @@ export default function ApiKeysPage() {
                 <DialogDescription>{t("apiKeys.reveal")}</DialogDescription>
               </DialogHeader>
               <div className="flex min-w-0 items-center gap-2">
-                <code ref={newKeyRef} tabIndex={-1} className="min-w-0 flex-1 select-text break-all rounded-md border bg-muted px-3 py-2 font-mono text-sm">
+                <code ref={newKeyRef} tabIndex={-1} className="min-w-0 flex-1 select-text break-all rounded-lg bg-muted px-3 py-2 font-mono text-sm">
                   {newKey}
                 </code>
                 <Button size="icon" variant="outline" onClick={handleCopy} aria-label={t("apiKeys.copy")}>
-                  {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+                  {copied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
                 </Button>
               </div>
-              <div className="min-w-0 space-y-2 border-t pt-4">
+              <div className="min-w-0 space-y-2 pt-2">
                 <p className="text-sm font-medium">{t("apiKeys.useIn")}</p>
                 <KeyClientSetup apiKey={newKey} />
               </div>

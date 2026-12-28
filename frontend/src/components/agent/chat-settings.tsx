@@ -2,10 +2,10 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { X } from "lucide-react";
+import { CloseIcon } from "@/components/icons";
 import { toast } from "sonner";
 
-import { PebbleIcon } from "@/components/agent/agent-mark";
+import { PageSection } from "@/components/app/page";
 import { useAgentStatus } from "@/hooks/use-agent-status";
 
 type Memory = { id: string; note: string };
@@ -17,9 +17,7 @@ async function fetchMemories(): Promise<Memory[]> {
 }
 
 /** Settings → Chat: what the agent remembers between chats. Only for people who can use it. */
-export function ChatSettings({ Section }: {
-  Section: (props: { id?: string; icon: React.ReactNode; title: string; description: string; children: React.ReactNode }) => React.ReactNode;
-}) {
+export function ChatSettings() {
   const t = useTranslations("agent.settings");
   const queryClient = useQueryClient();
   const available = useAgentStatus()?.available === true;
@@ -37,21 +35,21 @@ export function ChatSettings({ Section }: {
   };
 
   return (
-    <Section id="chat" icon={<PebbleIcon className="size-4" />} title={t("title")} description={t("description")}>
+    <PageSection id="chat" title={t("title")} description={t("description")}>
       {memories && memories.length > 0 ? (
         <ul className="space-y-1.5">
           {memories.map((memory) => (
-            <li key={memory.id} className="group flex items-start gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm">
+            <li key={memory.id} className="group flex items-start gap-2 rounded-lg bg-card shadow-surface px-3 py-2 text-sm">
               <span className="min-w-0 flex-1">{memory.note}</span>
               <button type="button" onClick={() => void forget(memory.id)} aria-label={t("forget")} className="text-muted-foreground opacity-60 transition-opacity hover:text-foreground group-hover:opacity-100">
-                <X className="size-3.5" />
+                <CloseIcon className="size-3.5" />
               </button>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="text-xs italic text-muted-foreground">{t("memoryEmpty")}</p>
+        <p className="text-sm text-muted-foreground">{t("memoryEmpty")}</p>
       )}
-    </Section>
+    </PageSection>
   );
 }

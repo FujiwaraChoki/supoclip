@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { Loader2, Play, RefreshCw, ScanFace, Sparkles, Trash2, X } from "lucide-react";
+import { CloseIcon, FaceIcon, LoadingIcon, PlayIcon, RefreshIcon, SparklesIcon, TrashIcon } from "@/components/icons";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -446,7 +446,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title}>
       <h4 className="text-xs font-medium text-muted-foreground">{title}</h4>
-      <div className="divide-y">{children}</div>
+      <div>{children}</div>
     </section>
   );
 }
@@ -631,7 +631,7 @@ function CueEditor({ doc, cue, update, seek, onClose }: {
   }
 
   return (
-    <div className="space-y-3 rounded-xl border bg-muted/30 p-3" role="group" aria-label={t("fx.cue.title")}>
+    <div className="space-y-3 rounded-xl bg-muted p-3" role="group" aria-label={t("fx.cue.title")}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm font-semibold">{t(`fx.kinds.${cue.kind}`)}</p>
@@ -641,14 +641,14 @@ function CueEditor({ doc, cue, update, seek, onClose }: {
         </div>
         <div className="flex shrink-0 items-center">
           <Button size="icon-sm" variant="ghost" className="size-7" aria-label={t("fx.cue.jump")} title={t("fx.cue.jump")} onClick={() => seek(cue.start)}>
-            <Play className="size-3.5" />
+            <PlayIcon className="size-3.5" />
           </Button>
           <Button size="icon-sm" variant="ghost" className="size-7 hover:text-destructive" aria-label={t("fx.cue.delete")} title={t("fx.cue.delete")}
             onClick={() => { update((d) => deleteCue(d, cue.id)); onClose(); }}>
-            <Trash2 className="size-3.5" />
+            <TrashIcon className="size-3.5" />
           </Button>
           <Button size="icon-sm" variant="ghost" className="size-7" aria-label={t("fx.cue.close")} title={t("fx.cue.close")} onClick={onClose}>
-            <X className="size-3.5" />
+            <CloseIcon className="size-3.5" />
           </Button>
         </div>
       </div>
@@ -702,7 +702,7 @@ function FaceAnalysis({ doc, asset, editor, onReady }: {
       ) : (
         <div className="space-y-2">
           <Button size="sm" variant="outline" className="w-full" disabled={state === "running"} onClick={() => void run()}>
-            {state === "running" ? <Loader2 className="animate-spin" /> : <ScanFace />}
+            {state === "running" ? <LoadingIcon className="animate-spin" /> : <FaceIcon />}
             {state === "running" ? t("fx.face.running") : t("fx.face.action")}
           </Button>
           {state === "failed" && <p className="text-xs text-destructive" role="alert">{t("fx.face.failed")}</p>}
@@ -780,32 +780,32 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
           </ToggleGroup>
         </Field>
         <p className="flex min-h-4 items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite">
-          {busy === "resolve" ? <><Loader2 className="size-3 animate-spin" />{t("fx.applying")}</> : t(`fx.intensityHint.${style.intensity}`)}
+          {busy === "resolve" ? <><LoadingIcon className="size-3 animate-spin" />{t("fx.applying")}</> : t(`fx.intensityHint.${style.intensity}`)}
         </p>
 
         {editor.needsPlan && busy !== "plan" && (
           <Alert>
-            <Sparkles />
+            <SparklesIcon />
             <AlertTitle>{t("fx.needsPlan.title")}</AlertTitle>
             <AlertDescription>
               <p>{t("fx.needsPlan.body")}</p>
               <Button size="sm" className="mt-2 w-full" onClick={() => void editor.plan()}>
-                <Sparkles />
+                <SparklesIcon />
                 {t("fx.needsPlan.action")}
               </Button>
             </AlertDescription>
           </Alert>
         )}
         {busy === "plan" && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm" role="status">
-            <span className="flex items-center gap-2"><Loader2 className="size-4 animate-spin" />{t("fx.planning")}</span>
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-muted p-3 text-sm" role="status">
+            <span className="flex items-center gap-2"><LoadingIcon className="size-4 animate-spin" />{t("fx.planning")}</span>
             <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={editor.cancel}>{t("fx.cancel")}</Button>
           </div>
         )}
         {editor.error && (
-          <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive" role="alert">
+          <div className="flex items-start justify-between gap-2 rounded-lg bg-destructive/5 p-3 text-xs text-destructive" role="alert">
             <span>{editor.error}</span>
-            <Button size="icon-sm" variant="ghost" className="size-6 shrink-0" aria-label={t("fx.dismiss")} onClick={editor.dismiss}><X className="size-3" /></Button>
+            <Button size="icon-sm" variant="ghost" className="size-6 shrink-0" aria-label={t("fx.dismiss")} onClick={editor.dismiss}><CloseIcon className="size-3" /></Button>
           </div>
         )}
       </Section>
@@ -868,12 +868,12 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
           description={t("fx.beats.description")}
           action={
             <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy !== null} onClick={() => void editor.plan(storedStyle(doc))}>
-              <RefreshCw />
+              <RefreshIcon />
               {t("fx.replan")}
             </Button>
           }
         >
-          <ol className="max-h-64 space-y-0.5 overflow-y-auto rounded-lg border p-1" aria-label={t("fx.beats.title")}>
+          <ol className="max-h-64 space-y-0.5 overflow-y-auto rounded-lg bg-muted p-1" aria-label={t("fx.beats.title")}>
             {beats.map((beat) => {
               const id = storedId(beat.id);
               const stored = fx?.beats.find((b) => b.id === id);
@@ -895,7 +895,7 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
                   <Button size="icon-sm" variant="ghost" className="size-7 text-muted-foreground hover:text-destructive"
                     aria-label={t("fx.beats.delete", { time })} disabled={busy !== null}
                     onClick={() => editBeat((all) => all.filter((b) => b.id !== id))}>
-                    <Trash2 className="size-3.5" />
+                    <TrashIcon className="size-3.5" />
                   </Button>
                 </li>
               );
@@ -907,7 +907,7 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
       <FaceAnalysis doc={doc} asset={asset} editor={editor} onReady={onAnalysisReady} />
 
       {fx && (fx.cues.length > 0 || fx.beats.length > 0 || fx.music || fx.grade !== "none" || fx.grain > 0 || fx.style.intensity !== "off") && (
-        <div className="space-y-1.5 border-t pt-4">
+        <div className="space-y-1.5 pt-2">
           <Button size="sm" variant="ghost" className="w-full text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy !== null}
             onClick={() => {
               editor.clearPlan();
@@ -915,7 +915,7 @@ export function FxPanel({ doc, asset, update, seek, editor, info, cueId, selectC
               selectCue?.(null);
               toast.info(t("fx.remove.done"));
             }}>
-            <Trash2 />
+            <TrashIcon />
             {t("fx.remove.action")}
           </Button>
           <p className="text-center text-xs text-muted-foreground">{t("fx.remove.hint")}</p>
@@ -955,9 +955,9 @@ export function FxLookControls({ doc, update, editor, grades, showError }: {
         />
       </Field>
       {showError && editor.error && (
-        <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2.5 text-xs text-destructive" role="alert">
+        <div className="flex items-start justify-between gap-2 rounded-lg bg-destructive/5 p-2.5 text-xs text-destructive" role="alert">
           <span>{editor.error}</span>
-          <Button size="icon-sm" variant="ghost" className="size-6 shrink-0" aria-label={t("fx.dismiss")} onClick={editor.dismiss}><X className="size-3" /></Button>
+          <Button size="icon-sm" variant="ghost" className="size-6 shrink-0" aria-label={t("fx.dismiss")} onClick={editor.dismiss}><CloseIcon className="size-3" /></Button>
         </div>
       )}
       <Range

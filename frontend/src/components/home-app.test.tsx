@@ -205,13 +205,18 @@ function pasteIntoUrl(text: string) {
 
 const settingsChip = () => screen.getByRole("button", { name: /^Settings:/ });
 
+const settingsMenu = () => screen.queryByRole("dialog", { name: "Settings" });
+/** A line of the open settings menu, named by its label and current choice. */
+const settingsRow = (name: RegExp) => within(settingsMenu()!).queryAllByRole("button", { name }).find((row) => row.id.startsWith("composer-settings-row-")) ?? null;
+
 function openSettings() {
-  if (!screen.queryByRole("tablist", { name: "Settings" })) fireEvent.click(settingsChip());
+  if (!settingsMenu()) fireEvent.click(settingsChip());
 }
 
 function openSection(name: RegExp) {
   openSettings();
-  fireEvent.click(screen.getByRole("tab", { name }));
+  const row = settingsRow(name)!;
+  if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
 }
 
 function pick(name: RegExp) {
@@ -230,8 +235,9 @@ it("states the upload limit and rejects a file over it before upload", async () 
   render(<HomeApp />, { wrapper: TooltipProvider });
 
   expect(await screen.findByText(/Uploads up to 2 GB/)).toBeInTheDocument();
+  openSettings();
   fireEvent.click(screen.getByRole("button", { name: "Upload limits and details" }));
-  const details = within(await screen.findByRole("dialog"));
+  const details = within(await screen.findByRole("dialog", { name: "Upload limits and details" }));
   expect(details.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
   expect(details.getByText(/above 1080p or 60 fps are scaled down automatically/)).toBeInTheDocument();
 
@@ -287,7 +293,7 @@ describe("when the server does not offer workflows", () => {
       expect(screen.getByText("Drop in a long video. Get back captioned, ready-to-post clips.")).toBeInTheDocument();
       expect(document.querySelector('[data-tour="workflow-picker"]')).toBeNull();
       openSettings();
-      expect(screen.queryByRole("tab", { name: /Advanced/ })).not.toBeInTheDocument();
+      expect(settingsRow(/Advanced/)).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Upload limits and details" }));
       expect(screen.queryByRole("button", { name: "Take the tour" })).not.toBeInTheDocument();
       fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -355,7 +361,7 @@ describe("when only some workflows are open to everyone", () => {
     expect(screen.getByRole("radio", { name: /Recap/ })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
     openSettings();
-    expect(screen.queryByRole("tab", { name: /Advanced/ })).not.toBeInTheDocument();
+    expect(settingsRow(/Advanced/)).not.toBeInTheDocument();
 
     // Words after a link stay put: plain highlights can't take instructions.
     pasteIntoUrl(`${LINK} only the funny bits`);
@@ -371,7 +377,7 @@ describe("when only some workflows are open to everyone", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Trailer/ }));
     expect(await screen.findByRole("button", { name: "Instructions" })).toBeInTheDocument();
     openSettings();
-    expect(screen.getByRole("tab", { name: /Advanced/ })).toBeInTheDocument();
+    expect(settingsRow(/Advanced/)).toBeInTheDocument();
   });
 });
 
@@ -379,6 +385,7 @@ describe("when workflows are enabled", () => {
   it("links to the workflows tour", async () => {
     await renderHome();
     expect(document.querySelector('[data-tour="workflow-picker"]')).not.toBeNull();
+    openSettings();
     fireEvent.click(screen.getByRole("button", { name: "Upload limits and details" }));
     expect(await screen.findByRole("button", { name: "Take the tour" })).toBeInTheDocument();
   });
@@ -408,7 +415,6 @@ describe("when workflows are enabled", () => {
   it("sends a series with its part count and part length, without saving the length as the default", async () => {
     await renderHome();
     pick(/Series/);
-    expect(screen.getByText("Drop in a long video. Get back a numbered series that keeps people watching.")).toBeInTheDocument();
     expect(storage.get("supoclip.workflow")).toBe("series");
 
     openSection(/Part length/);
@@ -448,11 +454,15 @@ describe("when workflows are enabled", () => {
     openSection(/Advanced/);
     const cold = await screen.findByRole("switch", { name: "Cold open" });
     fireEvent.click(cold);
-    expect(screen.getByRole("tab", { name: /Advanced/ })).toHaveTextContent("1");
+    fireEvent.click(settingsRow(/Advanced/)!);
+    expect(settingsRow(/Advanced/)).toHaveTextContent("1");
+    openSection(/Advanced/);
     fireEvent.click(screen.getByRole("button", { name: "Reset to defaults" }));
-    expect(screen.getByRole("tab", { name: /Advanced/ })).not.toHaveTextContent("1");
-    expect(cold).not.toBeChecked();
-    fireEvent.click(cold);
+    expect(screen.getByRole("switch", { name: "Cold open" })).not.toBeChecked();
+    fireEvent.click(settingsRow(/Advanced/)!);
+    expect(settingsRow(/Advanced/)).not.toHaveTextContent("1");
+    openSection(/Advanced/);
+    fireEvent.click(screen.getByRole("switch", { name: "Cold open" }));
     fireEvent.change(urlInput(), { target: { value: LINK } });
     const body = await submit("Generate series");
     expect(body.workflow_options).toEqual({ advanced: { cold_open: true } });
@@ -696,7 +706,9 @@ describe("when workflows are enabled", () => {
     await renderHome();
     await waitFor(() => expect(screen.getByRole("radio", { name: /Trailer/ })).toHaveAttribute("aria-checked", "true"));
     expect(navigation.replace).toHaveBeenCalledWith("/", { scroll: false });
-    expect(settingsChip()).toHaveTextContent("Auto (about 30s)");
+    expect(settingsChip()).toHaveTextContent("Auto length");
+    openSettings();
+    expect(settingsMenu()).toHaveTextContent("Auto (about 30s)");
   });
 
   it("remembers the last workflow", async () => {
@@ -1000,7 +1012,7 @@ describe("dynamic edits", () => {
     await renderHome();
     await waitFor(() => expect(templateRequests.length).toBeGreaterThan(0));
     openSettings();
-    expect(screen.queryByRole("tab", { name: /Edits/ })).not.toBeInTheDocument();
+    expect(settingsRow(/Edits/)).not.toBeInTheDocument();
     openSection(/Captions/);
     expect(within(screen.getByRole("radiogroup", { name: "Caption style" })).queryByRole("radio", { name: "Slam" })).not.toBeInTheDocument();
     expect(templateRequests.every((url) => !url.includes("include"))).toBe(true);
@@ -1079,15 +1091,15 @@ describe("dynamic edits", () => {
 
   it("opens the settings menu on the section a tour step talks about, and closes it after", async () => {
     await renderWithEdits();
-    expect(screen.queryByRole("tablist", { name: "Settings" })).not.toBeInTheDocument();
+    expect(settingsMenu()).not.toBeInTheDocument();
     act(() => tour.props?.onSettingsSection?.("edits"));
-    await waitFor(() => expect(screen.getByRole("tab", { name: /Edits/ })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(settingsRow(/Edits/)).toHaveAttribute("aria-expanded", "true"));
     expect(document.querySelector('[data-tour="edit-intensity"]')).not.toBeNull();
     // Idempotent: asking again for another section keeps the menu open and switches.
     act(() => tour.props?.onSettingsSection?.("captions"));
     await waitFor(() => expect(document.querySelector('[data-tour="caption-styles"]')).not.toBeNull());
     act(() => tour.props?.onEnd?.());
-    await waitFor(() => expect(screen.queryByRole("tablist", { name: "Settings" })).not.toBeInTheDocument());
+    await waitFor(() => expect(settingsMenu()).not.toBeInTheDocument());
   });
 });
 

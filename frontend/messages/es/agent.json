@@ -230,7 +230,7 @@
   },
   "settings": {
     "title": "Chat",
-    "description": "Lo que tu agente recuerda entre chats. Pídele que recuerde u olvide algo, o borra una nota aquí.",
+    "description": "Lo que tu agente recuerda entre chats.",
     "memoryEmpty": "Nada todavía.",
     "forget": "Olvidar",
     "forgetFailed": "No se pudo borrar esa nota."

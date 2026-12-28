@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { AlertCircle, Check, Plug } from "lucide-react";
+import { AlertIcon, CheckIcon, PlugIcon } from "@/components/icons";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -185,7 +185,7 @@ function Consent() {
   return (
     <div>
       <span className="flex size-11 items-center justify-center rounded-xl border bg-muted">
-        <Plug className="size-5" aria-hidden />
+        <PlugIcon large className="size-5" aria-hidden />
       </span>
       <h1 className="mt-5 font-display text-2xl font-bold tracking-tight sm:text-3xl">{t("title", { name })}</h1>
       <p className="mt-2 text-sm text-muted-foreground">{t("signedInAs", { email: session?.user?.email ?? "" })}</p>
@@ -195,7 +195,7 @@ function Consent() {
         <ul className="mt-3 space-y-2">
           {capabilities.map((item) => (
             <li key={item} className="flex items-start gap-2 text-sm">
-              <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <CheckIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
               {t(`can.${item}`)}
             </li>
           ))}
@@ -219,7 +219,7 @@ function Consent() {
 
       {!request.email_verified && (
         <Alert className="mt-6">
-          <AlertCircle className="size-4" />
+          <AlertIcon className="size-4" />
           <AlertDescription>
             <p>{t("verify.body", { email: session?.user?.email ?? "" })}</p>
             {request.expires_at ? (
@@ -255,7 +255,7 @@ function Consent() {
       )}
       {request.email_verified && request.at_key_limit && (
         <Alert className="mt-6">
-          <AlertCircle className="size-4" />
+          <AlertIcon className="size-4" />
           <AlertDescription>
             <p>
               {t.rich("keyLimit", {
@@ -268,7 +268,7 @@ function Consent() {
       )}
       {error && (
         <Alert variant="destructive" className="mt-6" role="alert">
-          <AlertCircle className="size-4" />
+          <AlertIcon className="size-4" />
           <AlertDescription>{t(`errors.${error}.body`, { max: request.max_keys })}</AlertDescription>
         </Alert>
       )}

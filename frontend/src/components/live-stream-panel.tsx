@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowRight, Loader2, Sparkles } from "lucide-react";
+import { ArrowRightIcon, LoadingIcon, SparklesIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -146,12 +146,12 @@ function LiveUpsell({ channel, upgrade, pastBroadcastsUrl, busy }: {
       <p className="text-muted-foreground">{t("upsellBody", { plan: upgrade.planName })}</p>
       <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
         <Button type="button" size="sm" onClick={() => void start()} disabled={busy || opening} className="h-auto min-h-8 whitespace-normal bg-brand py-1.5 text-brand-foreground hover:bg-brand/90" data-testid="live-upgrade">
-          {opening ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+          {opening ? <LoadingIcon className="size-3.5 animate-spin" /> : <SparklesIcon className="size-3.5" />}
           {t("upgradeLive", { plan: upgrade.planName, channel })}
         </Button>
         {pastBroadcastsUrl && (
           <a href={pastBroadcastsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-            {t("pastBroadcasts")} <ArrowRight className="size-3.5" />
+            {t("pastBroadcasts")} <ArrowRightIcon className="size-3.5" />
           </a>
         )}
       </div>

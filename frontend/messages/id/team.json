@@ -1,7 +1,6 @@
 {
   "title": "Tim & ruang kerja",
-  "personalIntro": "Buat ruang kerja tim bersama untuk menggabungkan kuota jam video bulanan, edit AI, klip, dan saluran sosial.",
-  "teamIntro": "Kelola pemakaian bersama, kursi, penagihan, dan anggota tim.",
+  "personalIntro": "Bagikan jam video, clip, dan akun sosial dengan timmu.",
   "backToSettings": "Kembali ke Pengaturan",
   "switchToPersonal": "Beralih ke Pribadi",
   "signInRequired": {
@@ -20,14 +19,12 @@
   },
   "yourTeams": {
     "title": "Tim Anda",
-    "description": "Beralih ke ruang kerja tim untuk melihat pemakaian bersama dan mengelola anggota.",
     "open": "Buka tim"
   },
   "create": {
     "dialogTitle": "Buat ruang kerja tim",
     "dialogDescription": "Mulai dari ${price}/bln untuk {seats} kursi dan {hours} jam bersama/bln. Tiap kursi tambahan menambah +{extraHours} jam seharga +${extraPrice}/bln.",
     "cardTitle": "Buat tim baru",
-    "cardDescription": "Bagikan klip, template, akun sosial, dan kuota video bulanan bersama kru Anda.",
     "planSummary": "Termasuk {seats} kursi dan {hours} jam video bersama/bln. Tambah kursi kapan saja +${extraPrice}/kursi (+{extraHours} jam tiap kursi).",
     "nameLabel": "Nama tim",
     "namePlaceholder": "mis. Kru Klip Studio",
@@ -131,8 +128,7 @@
     "subscribeToInvite": "Mulai Paket Tim untuk mengundang rekan tim."
   },
   "general": {
-    "title": "Umum",
-    "description": "Perbarui nama tim yang muncul di pengalih ruang kerja dan email undangan."
+    "title": "Umum"
   },
   "danger": {
     "title": "Zona bahaya",

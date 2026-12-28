@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import { ArrowRight, Banknote, Gift, Landmark, Link2, Percent, Search, Send } from "lucide-react";
+import {
+  ArrowRightIcon, BankIcon, BanknoteIcon, GiftIcon, LinkIcon, PercentIcon, PublishIcon, SearchIcon,
+} from "@/components/icons";
 
 import { SiteFooter } from "@/components/marketing/site-footer";
 import { Badge } from "@/components/ui/badge";
@@ -65,10 +67,10 @@ export default async function AffiliatePage() {
     creator: firstYearCommission(Number(creatorPlan?.priceMonthly ?? "24.99")),
   };
   const steps = [
-    { icon: Send, title: t("steps.apply.title"), detail: t("steps.apply.detail") },
-    { icon: Search, title: t("steps.review.title"), detail: t("steps.review.detail") },
-    { icon: Link2, title: t("steps.share.title"), detail: t("steps.share.detail", TERMS) },
-    { icon: Landmark, title: t("steps.paid.title"), detail: t("steps.paid.detail", TERMS) },
+    { icon: PublishIcon, title: t("steps.apply.title"), detail: t("steps.apply.detail") },
+    { icon: SearchIcon, title: t("steps.review.title"), detail: t("steps.review.detail") },
+    { icon: LinkIcon, title: t("steps.share.title"), detail: t("steps.share.detail", TERMS) },
+    { icon: BankIcon, title: t("steps.paid.title"), detail: t("steps.paid.detail", TERMS) },
   ];
   const rules = ["sponsored", "ads", "ownCode", "incentive", "end"].map((id) => t(`rules.${id}`));
   const faqs = [
@@ -138,7 +140,7 @@ export default async function AffiliatePage() {
             {t("hero.body", TERMS)}
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
-            <Link href={APPLY_HREF}><Button size="lg">{t("hero.apply")} <ArrowRight className="h-4 w-4" /></Button></Link>
+            <Link href={APPLY_HREF}><Button size="lg">{t("hero.apply")} <ArrowRightIcon className="h-4 w-4" /></Button></Link>
             <span className="text-sm text-muted-foreground">{t("hero.noMinimum")}</span>
           </div>
           <video
@@ -163,14 +165,14 @@ export default async function AffiliatePage() {
           <h2 id="offer-heading" className="text-3xl font-bold tracking-tight">{t("offer.heading")}</h2>
           <div className="mt-8 grid gap-4 md:grid-cols-3">
             <div className="rounded-2xl border p-6">
-              <Banknote className="h-5 w-5" />
+              <BanknoteIcon className="h-5 w-5" />
               <h3 className="mt-4 text-lg font-semibold">{t("offer.earnTitle", TERMS)}</h3>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 {t("offer.earnDetail", { ...TERMS, ...earnExample })}
               </p>
             </div>
             <div className="rounded-2xl border p-6">
-              <Gift className="h-5 w-5" />
+              <GiftIcon className="h-5 w-5" />
               <h3 className="mt-4 text-lg font-semibold">{t("offer.youTitle")}</h3>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 {pro
@@ -179,7 +181,7 @@ export default async function AffiliatePage() {
               </p>
             </div>
             <div className="rounded-2xl border p-6">
-              <Percent className="h-5 w-5" />
+              <PercentIcon className="h-5 w-5" />
               <h3 className="mt-4 text-lg font-semibold">{t("offer.audienceTitle")}</h3>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 {t("offer.audienceDetail")}
@@ -229,7 +231,7 @@ export default async function AffiliatePage() {
             {t("cta.body")}
           </p>
           <div className="mt-6">
-            <Link href={APPLY_HREF}><Button variant="secondary">{t("hero.apply")} <ArrowRight className="h-4 w-4" /></Button></Link>
+            <Link href={APPLY_HREF}><Button variant="secondary">{t("hero.apply")} <ArrowRightIcon className="h-4 w-4" /></Button></Link>
           </div>
         </section>
       </div>

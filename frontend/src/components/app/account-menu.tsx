@@ -5,7 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
-import { ArrowRight, CreditCard, Gauge, LogOut, Moon, Plus, Settings2, Sun, User as UserIcon, Users } from "lucide-react";
+import {
+  ArrowRightIcon, CardIcon, LogOutIcon, MoonIcon, PlusIcon, SettingsIcon, SunIcon, TeamIcon, UsageIcon, UserIcon,
+} from "@/components/icons";
 import { toast } from "sonner";
 import { signOut } from "@/lib/auth-client";
 import { resetAnalytics } from "@/lib/posthog";
@@ -38,7 +40,7 @@ const HOVER = "transition-colors duration-200 ease-out hover:bg-foreground/[0.05
 
 /**
  * The sidebar footer: who is signed in, how much of this month's allowance is
- * left (ring + subtitle), What's new, and a menu with usage per workspace,
+ * left (a bar and the minutes), What's new, and a menu with usage per workspace,
  * team actions, theme and sign out.
  */
 export function AccountMenu({ user, billing, compact }: {
@@ -62,12 +64,11 @@ export function AccountMenu({ user, billing, compact }: {
     ? user.email
     : allowance.paused
     ? t("account.seatPaused")
-    : allowance.left === null
-    ? isTeam ? billing?.team_name || planName : planName
-    : isTeam
-    ? t("account.minutesLeft", { count: format.number(allowance.left) })
-    : t("account.planMinutesLeft", { plan: planName, count: format.number(allowance.left) });
-  const ringed = allowance && (allowance.poolLimit !== null || allowance.memberLimit !== null);
+    : t("account.planLabel", { plan: planName });
+  // What is left of the limit that runs out first. Nothing to draw on an unlimited plan or a paused seat.
+  const left = allowance && !allowance.paused && allowance.left !== null
+    ? { label: t("account.minutesLeft", { count: format.number(allowance.left) }), fraction: 1 - allowance.fraction, low: allowance.low }
+    : null;
 
   const handleSignOut = async () => {
     setSigningOut(true);
@@ -75,14 +76,8 @@ export function AccountMenu({ user, billing, compact }: {
     catch { toast.error(t("user.signOutError")); setSigningOut(false); }
   };
 
-  const avatar = (
-    <span className={cn("flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-amber-400 font-semibold text-white", ringed ? "size-7 text-[11px]" : "size-8 text-xs")}>
-      {initials(user.name, user.email)}
-    </span>
-  );
-
   return (
-    <div className={cn("group/account flex items-center gap-0.5 rounded-lg has-[[data-state=open]]:bg-foreground/[0.055]", HOVER, compact && "flex-col")}>
+    <div className={cn("relative", compact && "flex flex-col items-center gap-0.5")}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -90,35 +85,41 @@ export function AccountMenu({ user, billing, compact }: {
             data-tour={metered ? "usage" : undefined}
             aria-label={compact ? t("account.menu") : undefined}
             className={cn(
-              "flex min-w-0 items-center gap-2.5 rounded-lg p-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              compact ? "justify-center" : "flex-1",
+              "block rounded-lg p-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-foreground/[0.055]",
+              HOVER,
+              !compact && "w-full",
             )}
           >
-            {ringed ? <UsageRing fraction={allowance.fraction}>{avatar}</UsageRing> : avatar}
-            {!compact && (
-              <span className="min-w-0 flex-1 leading-tight">
-                <span className="block truncate text-sm font-medium">{user.name || t("user.creator")}</span>
-                <span className={cn("block truncate text-xs", allowance?.low || allowance?.paused ? "font-medium text-brand" : "text-muted-foreground")}>{subtitle}</span>
+            <span className={cn("flex items-center gap-2.5", !compact && "pr-9")}>
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-[11px] font-semibold shadow-control">
+                {initials(user.name, user.email)}
+              </span>
+              {!compact && (
+                <span className="min-w-0 flex-1 leading-tight">
+                  <span className="block truncate text-[13px] font-semibold">{user.name || t("user.creator")}</span>
+                  <span className={cn("mt-0.5 block truncate text-xs", allowance?.paused ? "font-medium text-brand" : "text-muted-foreground")}>{subtitle}</span>
+                </span>
+              )}
+            </span>
+            {left && (
+              <span className={cn("flex items-center gap-2.5", compact ? "mt-1.5" : "mt-2.5")}>
+                <span aria-hidden className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-foreground/10">
+                  <span className="block h-full rounded-full bg-brand transition-[width] duration-500 ease-out" style={{ width: `${left.fraction * 100}%` }} />
+                </span>
+                {!compact && <span className={cn("shrink-0 text-xs tabular-nums", left.low ? "font-medium text-brand" : "text-muted-foreground")}>{left.label}</span>}
               </span>
             )}
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side={compact ? "right" : "top"} align="start" sideOffset={6} className="w-64 rounded-xl p-1">
-          <div className="flex items-center gap-2.5 px-2 pb-2.5 pt-2">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-amber-400 text-[13px] font-semibold text-white">
-              {initials(user.name, user.email)}
-            </span>
-            <div className="min-w-0 leading-tight">
-              <p className="text-sm font-semibold">{user.name || t("user.creator")}</p>
-              {user.email && <p className="mt-0.5 break-all text-xs text-muted-foreground">{user.email}</p>}
-            </div>
-          </div>
+          {/* The button below already shows who this is. */}
+          {user.email && <p className="break-all px-2 py-2 text-xs text-muted-foreground">{user.email}</p>}
           {billing && metered && allowance && (
             <>
               <DropdownMenuSeparator className="mt-0" />
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger className="gap-2">
-                  <Gauge />
+                  <UsageIcon />
                   <span className="flex-1">{t("account.usage")}</span>
                   {allowance.left !== null && (
                     <span className={cn("text-xs tabular-nums", allowance.low ? "font-medium text-brand" : "text-muted-foreground")}>
@@ -135,20 +136,20 @@ export function AccountMenu({ user, billing, compact }: {
           <DropdownMenuSeparator />
           {isTeam && (
             <DropdownMenuItem asChild>
-              <Link href="/settings/team"><Settings2 />{t("workspace.teamSettings")}</Link>
+              <Link href="/settings/team"><SettingsIcon />{t("workspace.teamSettings")}</Link>
             </DropdownMenuItem>
           )}
           {teamsAvailable && (
             <DropdownMenuItem onSelect={() => setCreateOpen(true)}>
-              <Plus />{t("workspace.createTeam")}
+              <PlusIcon />{t("workspace.createTeam")}
             </DropdownMenuItem>
           )}
           <div className="flex items-center gap-2 px-2 py-1 text-sm">
-            {resolvedTheme === "dark" ? <Moon className="size-4 text-muted-foreground" /> : <Sun className="size-4 text-muted-foreground" />}
+            {resolvedTheme === "dark" ? <MoonIcon className="size-4 text-muted-foreground" /> : <SunIcon className="size-4 text-muted-foreground" />}
             <span className="flex-1">{t("account.theme")}</span>
-            <div role="group" aria-label={t("account.theme")} className="flex gap-px rounded-md bg-muted p-0.5">
+            <div role="group" aria-label={t("account.theme")} className="flex gap-px">
               {(["light", "dark"] as const).map((option) => {
-                const Icon = option === "light" ? Sun : Moon;
+                const Icon = option === "light" ? SunIcon : MoonIcon;
                 const active = (resolvedTheme ?? "light") === option;
                 return (
                   <DropdownMenuItem
@@ -159,7 +160,7 @@ export function AccountMenu({ user, billing, compact }: {
                     onSelect={(event) => { event.preventDefault(); setTheme(option); }}
                     className={cn(
                       "size-6 justify-center rounded-[6px] p-0 transition-colors duration-150",
-                      active ? "bg-background text-foreground shadow-xs focus:bg-background [&_svg:not([class*='text-'])]:text-foreground" : "focus:bg-background/60",
+                      active ? "bg-foreground/[0.06] text-foreground focus:bg-foreground/10 [&_svg:not([class*='text-'])]:text-foreground" : "focus:bg-foreground/[0.03]",
                     )}
                   >
                     <Icon className="size-3.5" />
@@ -170,7 +171,7 @@ export function AccountMenu({ user, billing, compact }: {
           </div>
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={signingOut} onSelect={() => void handleSignOut()}>
-            <LogOut />{signingOut ? t("user.signingOut") : t("user.signOut")}
+            <LogOutIcon />{signingOut ? t("user.signingOut") : t("user.signOut")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -180,34 +181,14 @@ export function AccountMenu({ user, billing, compact }: {
         userId={user.id}
         compact
         className={cn(
-          "size-9 shrink-0 rounded-md p-0 data-[state=open]:bg-foreground/[0.055] data-[state=open]:text-foreground",
+          "size-8 shrink-0 rounded-md p-0 data-[state=open]:bg-foreground/[0.055] data-[state=open]:text-foreground",
           HOVER,
-          !compact && "mr-1",
+          !compact && "absolute right-2 top-2",
         )}
       />
 
       <CreateTeamDialog open={createOpen} onOpenChange={setCreateOpen} />
     </div>
-  );
-}
-
-function UsageRing({ fraction, children }: { fraction: number; children: React.ReactNode }) {
-  const radius = 16.5;
-  const circumference = 2 * Math.PI * radius;
-  return (
-    <span className="relative flex size-9 shrink-0 items-center justify-center">
-      <svg viewBox="0 0 36 36" aria-hidden className="absolute inset-0 size-9 -rotate-90">
-        <circle cx="18" cy="18" r={radius} fill="none" strokeWidth="2" className="stroke-sidebar-border" />
-        {fraction > 0 && (
-          <circle
-            cx="18" cy="18" r={radius} fill="none" strokeWidth="2" strokeLinecap="round"
-            strokeDasharray={circumference} strokeDashoffset={circumference * (1 - fraction)}
-            className="stroke-brand transition-[stroke-dashoffset] duration-500 ease-out"
-          />
-        )}
-      </svg>
-      {children}
-    </span>
   );
 }
 
@@ -235,7 +216,7 @@ function WorkspaceUsageList({ current }: { current: BillingSummary }) {
   return (
     <>
       <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">{t("account.usageThisMonth")}</div>
-      <div className="divide-y">
+      <div className="space-y-1">
         {items.map((item) => (
           <WorkspaceUsageBlock key={item.teamId ?? "personal"} item={item} current={item.teamId === currentTeamId} />
         ))}
@@ -244,7 +225,7 @@ function WorkspaceUsageList({ current }: { current: BillingSummary }) {
       <DropdownMenuSeparator />
       <DropdownMenuItem asChild>
         <Link href={currentTeamId ? "/settings/team" : "/settings#plan"}>
-          <CreditCard /><span className="flex-1">{t("account.billing")}</span><ArrowRight className="size-3.5" />
+          <CardIcon /><span className="flex-1">{t("account.billing")}</span><ArrowRightIcon className="size-3.5" />
         </Link>
       </DropdownMenuItem>
     </>
@@ -275,7 +256,7 @@ function WorkspaceUsageBlock({ item, current }: { item: WorkspaceUsage; current:
   return (
     <div className="grid gap-1.5 px-2 py-2 text-xs">
       <div className="flex items-center gap-2">
-        {item.teamId ? <Users className="size-3.5 shrink-0 text-muted-foreground" /> : <UserIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+        {item.teamId ? <TeamIcon className="size-3.5 shrink-0 text-muted-foreground" /> : <UserIcon className="size-3.5 shrink-0 text-muted-foreground" />}
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{item.teamId ? item.name || planName : t("workspace.personal")}</span>
         {current && <span className="text-[11px] text-muted-foreground">{t("account.current")}</span>}
       </div>
@@ -301,7 +282,7 @@ function WorkspaceUsageBlock({ item, current }: { item: WorkspaceUsage; current:
       )}
       {nudge && (nudge.href ? (
         <DropdownMenuItem asChild className="-mx-1 px-1 py-1 text-xs font-medium">
-          <Link href={nudge.href}>{nudge.label}<ArrowRight className="ml-auto size-3 text-foreground" /></Link>
+          <Link href={nudge.href}>{nudge.label}<ArrowRightIcon className="ml-auto size-3 text-foreground" /></Link>
         </DropdownMenuItem>
       ) : (
         <p className="font-medium text-brand">{nudge.label}</p>

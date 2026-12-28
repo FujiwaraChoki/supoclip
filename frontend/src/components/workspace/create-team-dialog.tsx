@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
-import { Loader2 } from "lucide-react";
+import { LoadingIcon } from "@/components/icons";
 import { toast } from "sonner";
 import { useWorkspace, WorkspaceRequestError } from "@/hooks/use-workspace";
 import { getTeamBillingConfig } from "@/lib/billing-plans";
@@ -83,7 +83,7 @@ export function CreateTeamDialog({ open, onOpenChange }: { open: boolean; onOpen
               {tTeam("actions.cancel")}
             </Button>
             <Button type="submit" disabled={submitting || teamName.trim().length < 2}>
-              {submitting && <Loader2 className="size-4 animate-spin" />}
+              {submitting && <LoadingIcon className="size-4 animate-spin" />}
               {submitting ? tTeam("create.creating") : tTeam("create.submit")}
             </Button>
           </DialogFooter>

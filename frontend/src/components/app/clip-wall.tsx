@@ -4,9 +4,9 @@ import Link from "next/link";
 import { memo, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
-  Check, ChevronLeft, ChevronRight, Download, Flame, Loader2, MessageSquare,
-  Play, Scissors, Share2, Star, Trash2, TrendingUp,
-} from "lucide-react";
+  CheckIcon, ChevronLeftIcon, ChevronRightIcon, ClipIcon, DownloadIcon, FlameIcon, LoadingIcon, MessageIcon,
+  PlayIcon, ShareIcon, StarIcon, TrashIcon, TrendingIcon,
+} from "@/components/icons";
 import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
 import DynamicVideoPlayer from "@/components/dynamic-video-player";
 import { TranscriptPreview } from "@/components/transcript-preview";
@@ -107,7 +107,7 @@ export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, edita
   const title = clipTitle(clip, t);
   const why = clip.workflow_meta?.why;
   return (
-    <article className="group @container animate-rise">
+    <article className="group @container flex h-full animate-rise flex-col">
       <button
         type="button"
         onClick={onOpen}
@@ -117,30 +117,30 @@ export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, edita
         <ClipCover
           src={getClipUrl(clip.video_url, clip.filename)}
           poster={clip.thumbnail_url ? getClipUrl(clip.thumbnail_url) : null}
-          className="aspect-[9/16] rounded-xl ring-1 ring-black/5 transition-shadow duration-200 group-hover:shadow-xl"
+          className="aspect-[9/16] rounded-xl ring-1 ring-black/10 transition-shadow dark:ring-white/10 duration-200 group-hover:shadow-xl"
         >
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25" />
           {isPart(clip) ? (
-            <span className="absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur">
+            <span className="absolute left-2 top-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur">
               {partTotal ? t("partOf", { n: clip.part_number, total: partTotal }) : t("partLabel", { n: clip.part_number })}
             </span>
           ) : best && (
-            <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-foreground shadow">
-              <Flame className="size-3" />{t("topPick")}
+            <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-brand px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-foreground shadow">
+              <FlameIcon className="size-3" />{t("topPick")}
             </span>
           )}
           {showsScore(clip) && (
             <span className="absolute right-2 top-2 rounded-full bg-black/55 text-white backdrop-blur">
-              <ScoreRing score={clip.virality_score} size={36} />
+              <ScoreRing score={clip.virality_score} size={36} className="app:h-auto! app:w-auto! app:px-2 app:py-0.5 app:[&>span]:static app:[&>span]:text-xs app:[&_svg]:hidden" />
             </span>
           )}
           <span className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
-            <span className="flex size-12 items-center justify-center rounded-full bg-white/90 text-black shadow-lg"><Play className="ml-0.5 size-5 fill-current" /></span>
+            <span className="flex size-12 items-center justify-center rounded-full bg-white/90 text-black shadow-lg"><PlayIcon className="ml-0.5 size-5" /></span>
           </span>
           <span className="absolute bottom-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white">{formatClipDuration(clip.duration)}</span>
         </ClipCover>
       </button>
-      <div className="mt-2.5 px-0.5">
+      <div className="mt-2.5 flex flex-1 flex-col px-px">
         {why ? (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -152,18 +152,18 @@ export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, edita
           <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{title}</h3>
         )}
         <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{clip.start_time} – {clip.end_time}</p>
-        <div className="mt-2 flex items-center gap-1">
-          <Button size="sm" variant="outline" className="h-7 flex-1 px-2 text-xs" onClick={onDownload} disabled={busy} aria-label={t("downloadNamed", { title })}>
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}<span className="hidden @min-[190px]:inline">{t("download")}</span>
+        <div className="mt-auto flex items-center gap-2 pt-2.5">
+          <Button size="sm" variant="outline" className="h-7 flex-1 px-2 text-xs app:flex-none" onClick={onDownload} disabled={busy} aria-label={t("downloadNamed", { title })}>
+            {busy ? <LoadingIcon className="size-3.5 animate-spin" /> : <DownloadIcon className="size-3.5" />}<span className="hidden @min-[190px]:inline">{t("download")}</span>
           </Button>
           {editable && (
             <Button size="sm" variant="outline" className="h-7 px-2 text-xs" asChild>
-              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-3.5" />{t("edit")}</Link>
+              <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><ClipIcon className="size-3.5" />{t("edit")}</Link>
             </Button>
           )}
           {onDelete && (
-            <Button size="icon-sm" variant="ghost" className="size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={onDelete} aria-label={t("deleteClip")}>
-              <Trash2 className="size-3.5" />
+            <Button size="icon-sm" variant="ghost" className="ml-auto size-7 text-muted-foreground transition-opacity hover:bg-destructive/10 hover:text-destructive md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100" onClick={onDelete} aria-label={t("deleteClip")}>
+              <TrashIcon className="size-3.5" />
             </Button>
           )}
         </div>
@@ -173,10 +173,10 @@ export const ClipTile = memo(function ClipTile({ clip, taskId, busy, best, edita
 });
 
 const BREAKDOWN = [
-  { key: "hook_score", labelKey: "hook", icon: MessageSquare },
-  { key: "engagement_score", labelKey: "engagement", icon: TrendingUp },
-  { key: "value_score", labelKey: "value", icon: Star },
-  { key: "shareability_score", labelKey: "shareability", icon: Share2 },
+  { key: "hook_score", labelKey: "hook", icon: MessageIcon },
+  { key: "engagement_score", labelKey: "engagement", icon: TrendingIcon },
+  { key: "value_score", labelKey: "value", icon: StarIcon },
+  { key: "shareability_score", labelKey: "shareability", icon: ShareIcon },
 ] as const;
 
 export function ClipFocus({ clip, taskId, index, total, busy, editable, onNavigate, onClose, onDownload, onDelete, hookTypeLabel, actions, children }: {
@@ -231,11 +231,11 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
               />
             </div>
             <div className="flex min-h-0 flex-col overflow-y-auto">
-              <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 border-b app:border-b-0 px-5 py-3 pr-12 text-xs text-muted-foreground">
                 <span className="tabular-nums">{t("position", { current: index + 1, total })}</span>
                 <div className="flex items-center gap-1">
-                  <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(-1)} aria-label={t("previous")}><ChevronLeft className="size-4" /></Button>
-                  <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(1)} aria-label={t("next")}><ChevronRight className="size-4" /></Button>
+                  <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(-1)} aria-label={t("previous")}><ChevronLeftIcon className="size-4" /></Button>
+                  <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(1)} aria-label={t("next")}><ChevronRightIcon className="size-4" /></Button>
                 </div>
               </div>
               <div className="space-y-5 p-5">
@@ -270,7 +270,7 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                 )}
 
                 {showsScore(clip) && (
-                  <section className="rounded-xl border p-4">
+                  <section className="rounded-xl border p-4 app:border-0 app:p-0">
                     <div className="flex items-center gap-4">
                       <ScoreRing score={clip.virality_score} size={56} className="text-foreground [&>span]:text-base" />
                       <div>
@@ -301,20 +301,20 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                 {clip.text && <TranscriptPreview text={clip.text} clipTitle={clipTitle(clip, t)} />}
                 {children}
               </div>
-              <div className="mt-auto border-t bg-muted/30 px-5 py-3">
+              <div className="mt-auto border-t bg-muted/30 px-5 py-3 app:border-t-0 app:bg-transparent app:pb-5">
                 <div className="flex flex-wrap items-center gap-2">
                   <Button size="sm" onClick={onDownload} disabled={busy}>
-                    {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
+                    {busy ? <LoadingIcon className="size-4 animate-spin" /> : <DownloadIcon className="size-4" />}{t("download")}
                   </Button>
                   {editable && (
                     <Button size="sm" variant="outline" asChild>
-                      <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
+                      <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><ClipIcon className="size-4" />{t("openInEditor")}</Link>
                     </Button>
                   )}
                   {actions}
                   {onDelete && (
                     <Button size="sm" variant="ghost" className="ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}>
-                      <Trash2 className="size-4" />{t("delete")}
+                      <TrashIcon className="size-4" />{t("delete")}
                     </Button>
                   )}
                 </div>
@@ -468,8 +468,8 @@ export const ProcessingPanel = memo(function ProcessingPanel({ status, progress,
         {clip && !SINGLE_OUTPUT.has(workflow) && <p className="text-sm tabular-nums text-muted-foreground">{workflow === "series" ? t("partOf", { n: clip.current, total: clip.total }) : t("clipOf", clip)}</p>}
       </div>
       {recovery && (
-        <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2.5 text-sm" role="status" aria-label={t("recovery.heading")}>
-          <Loader2 aria-hidden className="mt-0.5 size-4 shrink-0 animate-spin text-amber-700 dark:text-amber-400" />
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/25 app:border-transparent bg-amber-500/5 px-3 py-2.5 text-sm" role="status" aria-label={t("recovery.heading")}>
+          <LoadingIcon aria-hidden className="mt-0.5 size-4 shrink-0 animate-spin text-amber-700 dark:text-amber-400" />
           <p>{t(`recovery.messages.${delayMessage}`)}</p>
         </div>
       )}
@@ -479,7 +479,7 @@ export const ProcessingPanel = memo(function ProcessingPanel({ status, progress,
       <ol className="mt-2.5 grid text-xs" style={{ gridTemplateColumns: STEPS.map((s, i) => `${s.until - (i ? STEPS[i - 1].until : 0)}fr`).join(" ") }}>
         {STEPS.map((s, i) => (
           <li key={s.id} className={cn("flex items-center gap-1 truncate pr-2", i < step ? "text-foreground/60" : i === step ? "font-medium text-foreground" : "text-foreground/35")}>
-            {i < step && <Check className="size-3 shrink-0" />}
+            {i < step && <CheckIcon className="size-3 shrink-0" />}
             <span className="truncate">{stepLabel(t, workflow, s.id)}</span>
           </li>
         ))}
@@ -510,7 +510,7 @@ export function ProcessingSlots({ status, progress, message, total, className, c
       {children}
       {Array.from({ length: empty }, (_, i) => (
         <div key={`slot-${i}`} aria-hidden className="animate-rise" style={{ animationDelay: `${i * 60}ms` }}>
-          <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-stone-100/70 ring-1 ring-black/[0.04] dark:bg-stone-900/60 dark:ring-white/5">
+          <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-stone-100/70 ring-1 ring-black/[0.04] dark:bg-stone-900/60 dark:ring-white/5 app:ring-0">
             {i === 0 && (
               <span className="absolute inset-[-30%] opacity-40 blur-2xl transition-[background] duration-1000"
                 style={{ background: `radial-gradient(circle at 50% 60%, oklch(0.87 0.05 ${hue}), transparent 60%)` }} />
@@ -528,7 +528,7 @@ export function ProcessingSlots({ status, progress, message, total, className, c
 
 export function EmptyState({ icon, title, body, tone, children }: { icon: React.ReactNode; title: string; body: string; tone?: "error"; children?: React.ReactNode }) {
   return (
-    <div className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-16 text-center">
+    <div className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-16 text-center app:border-0">
       <span className={cn("flex size-14 items-center justify-center rounded-2xl", tone === "error" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>{icon}</span>
       <h2 className="mt-4 text-lg font-semibold">{title}</h2>
       <p className="mt-1 max-w-md text-sm text-muted-foreground">{body}</p>

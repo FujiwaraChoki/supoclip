@@ -1,8 +1,11 @@
-import { Captions, CircleCheck, Crop, Download, Film, ListChecks, Scissors, ShieldAlert, TriangleAlert, CircleX } from "lucide-react";
+import {
+  CaptionsIcon, ChecklistIcon, ClipIcon, CropIcon, DownloadIcon, ErrorIcon, LibraryIcon, ShieldAlertIcon,
+  SuccessIcon, WarningIcon,
+} from "@/components/icons";
 
 import { getGta6Copy, type Gta6RuleStatus, type GuideLocale } from "@/lib/localized-guides";
 
-const STEP_ICONS = [Film, ListChecks, Crop, Scissors, Captions, Download] as const;
+const STEP_ICONS = [LibraryIcon, ChecklistIcon, CropIcon, ClipIcon, CaptionsIcon, DownloadIcon] as const;
 
 /** The six-step workflow: what you decide versus what SupoClip automates. */
 export function WorkflowDiagram({ locale = "en" }: { locale?: GuideLocale }) {
@@ -13,7 +16,7 @@ export function WorkflowDiagram({ locale = "en" }: { locale?: GuideLocale }) {
       <figcaption id="workflow-diagram-title" className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{copy.caption}</figcaption>
       <div role="list" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {copy.steps.map(({ title, you, app }, index) => {
-          const Icon = STEP_ICONS[index] ?? Film;
+          const Icon = STEP_ICONS[index] ?? LibraryIcon;
           return (
             <div role="listitem" key={title} className="relative rounded-xl border bg-background p-4">
               <div className="flex items-center gap-3">
@@ -113,10 +116,10 @@ export function ClipAnatomy({ locale = "en" }: { locale?: GuideLocale }) {
   );
 }
 
-const RULE_ICONS: Record<Gta6RuleStatus, typeof CircleCheck> = {
-  ok: CircleCheck,
-  warn: TriangleAlert,
-  no: CircleX,
+const RULE_ICONS: Record<Gta6RuleStatus, typeof SuccessIcon> = {
+  ok: SuccessIcon,
+  warn: WarningIcon,
+  no: ErrorIcon,
 };
 
 const RULE_TONE: Record<Gta6RuleStatus, string> = {
@@ -130,7 +133,7 @@ export function RulesBoard({ locale = "en" }: { locale?: GuideLocale }) {
 
   return (
     <figure className="not-prose space-y-3" aria-labelledby="rules-board-title">
-      <figcaption id="rules-board-title" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground"><ShieldAlert className="size-4" aria-hidden="true" />{copy.caption}</figcaption>
+      <figcaption id="rules-board-title" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground"><ShieldAlertIcon className="size-4" aria-hidden="true" />{copy.caption}</figcaption>
       <div className="grid gap-3 md:grid-cols-3">
         {copy.groups.map(({ status, label, items }) => {
           const Icon = RULE_ICONS[status];

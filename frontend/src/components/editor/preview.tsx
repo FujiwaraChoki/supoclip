@@ -1,15 +1,7 @@
 "use client";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import {
-  Pause,
-  Play,
-  SkipBack,
-  SkipForward,
-  Repeat,
-  Scan,
-  VolumeX,
-} from "lucide-react";
+import { FitIcon, MuteIcon, PauseIcon, PlayIcon, RepeatIcon, SkipBackIcon, SkipForwardIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -704,7 +696,7 @@ export const Preview = memo(function Preview({
                 aria-label={t("preview.safeArea")}
                 className="h-7 rounded-full px-2.5 text-xs text-muted-foreground data-[state=on]:text-foreground"
               >
-                <Scan />
+                <FitIcon />
                 <span className="hidden sm:inline">{t("preview.safeArea")}</span>
               </Toggle>
             </TooltipTrigger>
@@ -913,7 +905,7 @@ export const Preview = memo(function Preview({
                 pressed={loop}
                 onPressedChange={setLoop}
               >
-                <Repeat />
+                <RepeatIcon />
               </Toggle>
             </TooltipTrigger>
             <TooltipContent>{t("preview.loopTip")}</TooltipContent>
@@ -944,7 +936,7 @@ export const Preview = memo(function Preview({
             shortcut="←"
             onClick={() => navigate(-1 / Math.max(1, asset.fps))}
           >
-            <SkipBack />
+            <SkipBackIcon />
           </ToolButton>
           <Button
             size="icon-lg"
@@ -953,18 +945,18 @@ export const Preview = memo(function Preview({
             onClick={() => void play()}
           >
             {playing ? (
-              <Pause className="fill-current" />
+              <PauseIcon />
             ) : (
-              <Play className="ml-0.5 fill-current" />
+              <PlayIcon className="ml-0.5" />
             )}
           </Button>
           <ToolButton label={t("preview.nextFrame")} shortcut="→" onClick={() => navigate(1 / Math.max(1, asset.fps))}>
-            <SkipForward />
+            <SkipForwardIcon />
           </ToolButton>
         </div>
         <div className="flex items-center justify-end gap-2 text-xs tabular-nums">
           {doc.muted && (
-            <VolumeX
+            <MuteIcon
               aria-label={t("preview.muted")}
               className="size-3.5 text-muted-foreground"
             />

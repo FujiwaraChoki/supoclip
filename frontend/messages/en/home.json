@@ -29,6 +29,8 @@
   "removeFile": "Remove file",
   "youtubeUrl": "YouTube, Twitch, or Kick URL",
   "urlPlaceholder": "Paste a YouTube, Twitch, or Kick VOD/clip link",
+  "pasteLink": "Paste a link",
+  "orUpload": "or upload a file",
   "uploadFile": "Upload a video file",
   "upload": "Upload",
   "defaultTemplate": "Default",
@@ -84,8 +86,6 @@
     "on": "On",
     "off": "Off"
   },
-  "cleanupTitle": "Clip cleanup",
-  "cleanupBody": "Tighten dead air and cut filler sounds while rendering.",
   "cleanupMore": "More options",
   "shortenPauses": "Shorten long pauses",
   "shortenPausesHint": "Trim silences longer than this down to a short breath",
@@ -175,13 +175,6 @@
       "label": "Trailer",
       "hint": "One short preview that makes people watch the full video"
     }
-  },
-  "subtitleByWorkflow": {
-    "highlights": "Drop in a long video. Get back captioned, ready-to-post clips.",
-    "series": "Drop in a long video. Get back a numbered series that keeps people watching.",
-    "topic": "Drop in a long video. Get back every strong moment about your topic.",
-    "recap": "Drop in a long video. Get back one short video with the main points.",
-    "trailer": "Drop in a long video. Get back a short preview that makes people want the whole thing."
   },
   "generateByWorkflow": {
     "highlights": "Generate clips",
@@ -283,7 +276,6 @@
   },
   "advanced": {
     "chip": "Advanced",
-    "title": "Advanced",
     "body": "The defaults work for most videos. Only change what you have a reason to.",
     "auto": "Auto",
     "reset": "Reset to defaults",
@@ -361,7 +353,6 @@
   "edits": {
     "section": "Edits",
     "title": "Edit intensity",
-    "body": "The AI tags the moments that matter. You pick how hard each one hits.",
     "intensity": {
       "off": {
         "label": "Off",

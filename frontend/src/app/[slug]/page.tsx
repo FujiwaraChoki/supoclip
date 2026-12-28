@@ -3,7 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
-import { ArrowRight, CalendarDays, Check, ExternalLink } from "lucide-react";
+import { ArrowRightIcon, CalendarIcon, CheckIcon, ExternalIcon } from "@/components/icons";
 
 import { RelatedGuides } from "@/components/marketing/related-guides";
 import { ClipExamples } from "@/components/marketing/clip-examples";
@@ -151,7 +151,7 @@ export default async function SeoLandingPage({ params }: SeoLandingPageProps) {
             <div className="mt-7 flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
               <span>{t("chrome.team")}</span>
               <span className="flex items-center gap-1.5">
-                <CalendarDays className="h-4 w-4" />
+                <CalendarIcon className="h-4 w-4" />
                 {t.rich("chrome.updated", {
                   when: updatedLabel,
                   date: (chunks) => <time dateTime={page.updatedAt}>{chunks}</time>,
@@ -159,7 +159,7 @@ export default async function SeoLandingPage({ params }: SeoLandingPageProps) {
               </span>
             </div>
             <div className="mt-9 flex flex-wrap gap-3">
-              <Link href="/sign-up"><Button size="lg">{t("chrome.trySupoclip")} <ArrowRight className="h-4 w-4" /></Button></Link>
+              <Link href="/sign-up"><Button size="lg">{t("chrome.trySupoclip")} <ArrowRightIcon className="h-4 w-4" /></Button></Link>
               <Link href="#real-clips"><Button variant="outline" size="lg">{t("proof.previewButton")}</Button></Link>
             </div>
           </div>
@@ -208,7 +208,7 @@ export default async function SeoLandingPage({ params }: SeoLandingPageProps) {
                   <ul className="mt-6 grid gap-3 sm:grid-cols-2">
                     {section.bullets.map((_, bulletIndex) => (
                       <li key={bulletIndex} className="flex items-start gap-2 rounded-lg border p-4 text-sm">
-                        <Check className="mt-0.5 h-4 w-4 shrink-0" /> {t(`${slug}.sections.${index}.bullet${bulletIndex + 1}`)}
+                        <CheckIcon className="mt-0.5 h-4 w-4 shrink-0" /> {t(`${slug}.sections.${index}.bullet${bulletIndex + 1}`)}
                       </li>
                     ))}
                   </ul>
@@ -217,7 +217,7 @@ export default async function SeoLandingPage({ params }: SeoLandingPageProps) {
                   <p className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm">
                     {section.links.map((link, linkIndex) => (
                       <Link key={link.href} href={link.href} className="inline-flex items-center gap-1.5 font-medium underline underline-offset-4">
-                        {t(`${slug}.sections.${index}.link${linkIndex + 1}`)} <ArrowRight className="h-3.5 w-3.5" />
+                        {t(`${slug}.sections.${index}.link${linkIndex + 1}`)} <ArrowRightIcon className="h-3.5 w-3.5" />
                       </Link>
                     ))}
                   </p>
@@ -250,7 +250,7 @@ export default async function SeoLandingPage({ params }: SeoLandingPageProps) {
               {t.rich("chrome.sourcesBody", {
                 source: (chunks) => (
                   <a href={GITHUB_URL} className="font-medium text-foreground underline underline-offset-4">
-                    {chunks} <ExternalLink className="inline h-3.5 w-3.5" />
+                    {chunks} <ExternalIcon className="inline h-3.5 w-3.5" />
                   </a>
                 ),
               })}

@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { ArrowRight, Check, Clock, ExternalLink, Github, Info, Minus, Plus } from "lucide-react";
+import {
+  ArrowRightIcon, CheckIcon, ClockIcon, ExternalIcon, GithubIcon, InfoIcon, MinusIcon, PlusIcon,
+} from "@/components/icons";
 
 import { BillingIntervalToggle, ComingSoonTag, useBillingPlanText } from "@/components/billing/upgrade-prompt";
 import { useActiveSale } from "@/components/marketing/sale";
@@ -107,7 +109,7 @@ function PlanLimitsBlock({ limits, note, className }: { limits: PlanLimits; note
                     aria-label={note}
                     className="ml-1 inline-flex rounded-full p-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Info className="size-3.5" />
+                    <InfoIcon className="size-3.5" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent
@@ -131,7 +133,7 @@ function PlanLimitsBlock({ limits, note, className }: { limits: PlanLimits; note
 function Feature({ children }: { children: React.ReactNode }) {
   return (
     <li className="flex items-start gap-3 text-sm">
-      <Check className="mt-0.5 size-4 shrink-0 opacity-60" />
+      <CheckIcon className="mt-0.5 size-4 shrink-0 opacity-60" />
       <span>{children}</span>
     </li>
   );
@@ -162,9 +164,9 @@ export function PricingSection({ authEnabled }: { authEnabled: boolean }) {
   const hostedCta = (href: string, label: string, variant: "default" | "outline") => (
     <Button asChild size="lg" variant={variant} className={cn("h-12 w-full rounded-full text-sm", variant === "default" && CTA)}>
       {authEnabled ? (
-        <Link href={href}>{label}<ArrowRight className="size-4" /></Link>
+        <Link href={href}>{label}<ArrowRightIcon className="size-4" /></Link>
       ) : (
-        <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">{t("combined.hero.ctaHosted")}<ExternalLink className="size-4" /></a>
+        <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">{t("combined.hero.ctaHosted")}<ExternalIcon className="size-4" /></a>
       )}
     </Button>
   );
@@ -204,7 +206,7 @@ export function PricingSection({ authEnabled }: { authEnabled: boolean }) {
                 {plan.features.map((feature) => <Feature key={feature}>{feature}</Feature>)}
                 {plan.soon && (
                   <li className="flex items-start gap-3 text-sm text-muted-foreground">
-                    <Clock className="mt-0.5 size-4 shrink-0" />
+                    <ClockIcon className="mt-0.5 size-4 shrink-0" />
                     <span>{plan.soon} <ComingSoonTag /></span>
                   </li>
                 )}
@@ -233,9 +235,9 @@ export function PricingSection({ authEnabled }: { authEnabled: boolean }) {
             <div className="mt-6 flex items-center justify-between text-sm">
               <span className="font-medium">{t("pricing.team.seatsLabel", { count: teamPricing.seats })}</span>
               <div className="flex items-center gap-2">
-                <button type="button" aria-label={t("pricing.team.decreaseSeats")} disabled={teamPricing.seats <= teamConfig.includedSeats} onClick={() => setTeamSeats((value) => Math.max(teamConfig.includedSeats, value - 1))} className="flex size-9 items-center justify-center rounded-md border transition-colors hover:bg-muted disabled:opacity-40"><Minus className="size-4" /></button>
+                <button type="button" aria-label={t("pricing.team.decreaseSeats")} disabled={teamPricing.seats <= teamConfig.includedSeats} onClick={() => setTeamSeats((value) => Math.max(teamConfig.includedSeats, value - 1))} className="flex size-9 items-center justify-center rounded-md border transition-colors hover:bg-muted disabled:opacity-40"><MinusIcon className="size-4" /></button>
                 <span className="w-6 text-center font-semibold tabular-nums">{teamPricing.seats}</span>
-                <button type="button" aria-label={t("pricing.team.increaseSeats")} disabled={teamPricing.seats >= MAX_TEAM_SEATS} onClick={() => setTeamSeats((value) => Math.min(MAX_TEAM_SEATS, value + 1))} className="flex size-9 items-center justify-center rounded-md border transition-colors hover:bg-muted disabled:opacity-40"><Plus className="size-4" /></button>
+                <button type="button" aria-label={t("pricing.team.increaseSeats")} disabled={teamPricing.seats >= MAX_TEAM_SEATS} onClick={() => setTeamSeats((value) => Math.min(MAX_TEAM_SEATS, value + 1))} className="flex size-9 items-center justify-center rounded-md border transition-colors hover:bg-muted disabled:opacity-40"><PlusIcon className="size-4" /></button>
               </div>
             </div>
             <PlanLimitsBlock className="mt-4" limits={{ monthly: planText.formatRuntime(teamPricing.totalHours * 3600), perVideo: planText.formatRuntime(teamConfig.youtubeMaxMinutes * 60) }} />
@@ -261,7 +263,7 @@ export function PricingSection({ authEnabled }: { authEnabled: boolean }) {
             </p>
           </div>
           <Button asChild variant="outline" size="lg" className="h-12 shrink-0 rounded-full px-6 text-sm">
-            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer"><Github className="size-4" />{t("pricing.selfHost.cta")}</a>
+            <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer"><GithubIcon className="size-4" />{t("pricing.selfHost.cta")}</a>
           </Button>
         </div>
         <p className="mx-auto mt-8 max-w-[60ch] text-center text-sm leading-relaxed text-muted-foreground">{t("pricing.clipsNote")}</p>

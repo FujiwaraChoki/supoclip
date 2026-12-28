@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { AlertCircle, Wrench } from "lucide-react";
+import { AlertIcon, WrenchIcon } from "@/components/icons";
 
 type ServiceStatus = {
   status: "operational" | "degraded" | "outage" | "maintenance";
@@ -13,17 +13,17 @@ type ServiceStatus = {
 
 const presentation = {
   degraded: {
-    icon: AlertCircle,
+    icon: AlertIcon,
     card: "border-amber-200 bg-amber-50/80 text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100",
     iconColor: "text-amber-700 dark:text-amber-400",
   },
   outage: {
-    icon: AlertCircle,
+    icon: AlertIcon,
     card: "border-red-200 bg-red-50/80 text-red-950 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-100",
     iconColor: "text-red-700 dark:text-red-400",
   },
   maintenance: {
-    icon: Wrench,
+    icon: WrenchIcon,
     card: "border-blue-200 bg-blue-50/80 text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-100",
     iconColor: "text-blue-700 dark:text-blue-400",
   },
@@ -88,7 +88,7 @@ export function VideoDownloadStatus() {
   const style = presentation[component.status];
   const Icon = style.icon;
   return (
-    <section role="status" aria-label={t("youtube.aria")} className={`mt-6 rounded-xl border px-4 py-3.5 sm:px-5 ${style.card}`}>
+    <section role="status" aria-label={t("youtube.aria")} className={`mt-6 rounded-xl px-4 py-3.5 sm:px-5 ${style.card}`}>
       <div className="flex items-start gap-3">
         <Icon aria-hidden="true" className={`mt-0.5 size-5 shrink-0 ${style.iconColor}`} />
         <div className="min-w-0 flex-1">

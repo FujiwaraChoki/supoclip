@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
+import { PAGE, PageHeader, tabClass } from "@/components/app/page";
 import { Kbd } from "@/components/ui/kbd";
 import { GenerationCard } from "@/components/app/generation-card";
 import { type GenerationSummary } from "@/lib/generations";
@@ -36,17 +37,8 @@ import { useSession } from "@/lib/auth-client";
 import { formatSupportMessage, parseApiError } from "@/lib/api-error";
 import { cn } from "@/lib/utils";
 import {
-  PlayCircle,
-  Plus,
-  Search,
-  AlertCircle,
-  CheckCircle,
-  Loader2,
-  PauseCircle,
-  RotateCcw,
-  Trash2,
-  X,
-} from "lucide-react";
+  AlertIcon, CloseIcon, LoadingIcon, PausedIcon, PlayIcon, RestartIcon, SearchIcon, SuccessIcon, TrashIcon,
+} from "@/components/icons";
 import Link from "next/link";
 
 type Task = GenerationSummary;
@@ -384,6 +376,9 @@ export default function ListPage() {
     { id: "active", label: t("filters.active"), count: activeCount },
     { id: "attention", label: t("filters.attention"), count: attentionCount },
   ];
+  // A filter that shows nothing, or everything, does nothing; it stays only while it is the one picked.
+  const usefulFilters = filters.filter((item) => item.id === "all" || item.id === filter || (item.count > 0 && item.count < tasks.length));
+  const shownFilters = usefulFilters.length > 1 ? usefulFilters : [];
 
   const selectionDisabled = activeBatchAction !== null;
   const renderGenerationGrid = (items: Task[]) => (
@@ -392,7 +387,6 @@ export default function ListPage() {
         <GenerationCard
           key={task.id}
           generation={task}
-          showStatus
           selected={selectedSet.has(task.id)}
           onToggleId={handleToggleTask}
           selectionDisabled={selectionDisabled}
@@ -402,54 +396,46 @@ export default function ListPage() {
   );
 
   return (
-    <main className={cn("mx-auto w-full max-w-7xl px-4 py-8 sm:px-8 md:py-10", selectedCount > 0 && "pb-32")}>
-      <div data-tour="library-header" className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight">{t("title")}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t("summary", { count: totalCount })}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 md:w-72 md:flex-none">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+    <main className={cn(PAGE, selectedCount > 0 && "pb-32")}>
+      <PageHeader
+        tour="library-header"
+        title={t("title")}
+        description={t("summary", { count: totalCount })}
+        actions={
+          <div className="relative w-full sm:w-60">
+            <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               ref={searchRef}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={t("searchPlaceholder")}
               aria-label={t("searchLabel")}
-              className="h-9 rounded-lg bg-background pl-9 pr-8"
+              className="h-9 pl-8 pr-8 sm:h-8 md:text-[13px]"
             />
-            <Kbd className="absolute right-2 top-1/2 -translate-y-1/2">/</Kbd>
+            <Kbd className="absolute right-2 top-1/2 -translate-y-1/2 bg-transparent">/</Kbd>
           </div>
-          <Button asChild size="sm" className="h-9 rounded-lg">
-            <Link href="/"><Plus className="size-4" /><span className="hidden sm:inline">{t("new")}</span></Link>
-          </Button>
-        </div>
-      </div>
+        }
+      />
 
       {!isLoading && !error && tasks.length > 0 && (
-        <div className="scrollbar-none -mx-4 mt-6 flex items-center gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-          <div className="flex shrink-0 items-center gap-1.5" role="tablist" aria-label={t("filterLabel")}>
-            {filters.map((item) => (
+        <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
+          {shownFilters.length > 0 && <div className="scrollbar-none -m-1 flex items-center gap-0.5 overflow-x-auto p-1" role="tablist" aria-label={t("filterLabel")}>
+            {shownFilters.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 role="tab"
                 aria-selected={filter === item.id}
                 onClick={() => setFilter(item.id)}
-                className={cn(
-                  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
-                  filter === item.id ? "border-foreground bg-foreground text-background" : "bg-background text-muted-foreground hover:text-foreground",
-                )}
+                className={tabClass(filter === item.id)}
               >
                 {item.label}
-                <span className={cn("tabular-nums", filter === item.id ? "opacity-70" : "opacity-60")}>{item.count}</span>
+                {/* The page header already counts everything. */}
+                {item.id !== "all" && <span className={cn("tabular-nums", filter === item.id ? "opacity-85" : "text-muted-foreground")}>{item.count}</span>}
               </button>
             ))}
-          </div>
-          <div className="ml-auto inline-flex shrink-0 rounded-lg border bg-background p-0.5" role="tablist" aria-label={t("sortLabel")}>
+          </div>}
+          <div className={cn("inline-flex shrink-0 gap-0.5", shownFilters.length > 0 ? "lg:ml-auto" : "mr-auto")} role="tablist" aria-label={t("sortLabel")}>
             {(["newest", "video"] as const).map((value) => (
               <button
                 key={value}
@@ -457,25 +443,24 @@ export default function ListPage() {
                 role="tab"
                 aria-selected={sort === value}
                 onClick={() => setSort(value)}
-                className={cn(
-                  "h-7 rounded-md px-3 text-xs font-medium transition-colors",
-                  sort === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
-                )}
+                className={tabClass(sort === value)}
               >
                 {t(`sort.${value}`)}
               </button>
             ))}
           </div>
-          <div className="hidden items-center gap-2 pl-4 sm:flex">
+          {/* While something is selected, the bar below has this control. */}
+          <div className={cn("hidden items-center gap-2 sm:flex", selectedCount > 0 && "invisible")}>
             <Checkbox
               id="select-all"
+              className="border-muted-foreground/70"
               checked={allVisibleSelected ? true : someSelected ? "indeterminate" : false}
               onCheckedChange={handleToggleAllVisible}
               disabled={activeBatchAction !== null}
               aria-label={t("selectAllGenerations")}
             />
-            <label htmlFor="select-all" className="text-xs text-muted-foreground">
-              {selectedCount > 0 ? t("selectedOf", { selected: selectedCount, total: tasks.length }) : t("selectAll")}
+            <label htmlFor="select-all" className="cursor-pointer text-[13px] font-medium text-muted-foreground hover:text-foreground">
+              {t("selectAll")}
             </label>
           </div>
         </div>
@@ -483,7 +468,7 @@ export default function ListPage() {
 
       {batchNotice && (
         <Alert className={cn("mt-6", batchNotice.tone === "success" ? "border-emerald-200 bg-emerald-50/50 dark:border-emerald-900/60 dark:bg-emerald-950/40" : "border-red-200 bg-red-50/50 dark:border-red-900/60 dark:bg-red-950/40")}>
-          {batchNotice.tone === "success" ? <CheckCircle className="h-4 w-4 text-emerald-600" /> : <AlertCircle className="h-4 w-4 text-red-600" />}
+          {batchNotice.tone === "success" ? <SuccessIcon className="h-4 w-4 text-emerald-600" /> : <AlertIcon className="h-4 w-4 text-red-600" />}
           <AlertDescription className="text-sm">{batchNotice.message}</AlertDescription>
         </Alert>
       )}
@@ -495,18 +480,18 @@ export default function ListPage() {
           </div>
         ) : error ? (
           <Alert>
-            <AlertCircle className="h-4 w-4" />
+            <AlertIcon className="h-4 w-4" />
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : tasks.length === 0 ? (
-          <div className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-20 text-center">
-            <span className="flex size-14 items-center justify-center rounded-2xl bg-muted"><PlayCircle className="size-7 text-muted-foreground" /></span>
+          <div className="flex flex-col items-center px-6 py-20 text-center">
+            <span className="flex size-14 items-center justify-center rounded-2xl bg-muted"><PlayIcon className="size-7 text-muted-foreground" /></span>
             <h2 className="mt-4 text-lg font-semibold">{t("emptyTitle")}</h2>
             <p className="mt-1 max-w-sm text-sm text-muted-foreground">{t("emptyBody")}</p>
             <Button asChild className="mt-6"><Link href="/">{t("create")}</Link></Button>
           </div>
         ) : visibleTasks.length === 0 ? (
-          <p className="rounded-2xl border border-dashed px-6 py-16 text-center text-sm text-muted-foreground">
+          <p className="px-6 py-16 text-center text-sm text-muted-foreground">
             {query ? t("noQuery", { query: search.trim() }) : t("noFilter")}
           </p>
         ) : displayedVideoGroups ? (
@@ -540,7 +525,7 @@ export default function ListPage() {
               onClick={() => void generations.fetchNextPage()}
               disabled={generations.isFetchingNextPage}
             >
-              {generations.isFetchingNextPage && <Loader2 className="size-4 animate-spin" />}
+              {generations.isFetchingNextPage && <LoadingIcon className="size-4 animate-spin" />}
               {generations.isFetchingNextPage ? t("loadingMore") : t("loadMore")}
             </Button>
           )}
@@ -550,15 +535,16 @@ export default function ListPage() {
       {/* ── Floating batch command bar ────────────────────────── */}
       {selectedCount > 0 && (
         <div
+          data-batch-actions
           className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-4 pb-4 pointer-events-none md:bottom-0 md:pb-6 md:pl-64"
           style={{ animation: "command-bar-in 0.25s cubic-bezier(0.16, 1, 0.3, 1) both" }}
         >
           <div
-            className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-stone-800 bg-stone-950 px-2 py-2 shadow-2xl dark:border-stone-700 dark:bg-stone-800"
+            className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-neutral-950 px-2 py-2 shadow-2xl dark:bg-neutral-800"
             style={{ animation: "command-bar-pulse 3s ease-in-out infinite" }}
           >
             {/* Select all checkbox */}
-            <div className="flex items-center gap-2.5 pl-2 pr-3">
+            <div className="flex items-center gap-2.5 pl-1 pr-1 sm:pl-2 sm:pr-3">
               <Checkbox
                 checked={allVisibleSelected ? true : someSelected ? "indeterminate" : false}
                 onCheckedChange={handleToggleAllVisible}
@@ -568,7 +554,7 @@ export default function ListPage() {
               />
               <span className="text-sm font-medium text-white tabular-nums">
                 {selectedCount}
-                <span className="text-stone-400 ml-0.5">
+                <span className="ml-0.5 text-stone-300 max-[360px]:sr-only">
                   {" "}{t("selected")}
                 </span>
               </span>
@@ -578,7 +564,7 @@ export default function ListPage() {
 
             {/* Action buttons */}
             <div className="flex items-center gap-0.5 px-1">
-              <Tooltip>
+              {(cancelableCount > 0 || activeBatchAction === "cancel") && <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
@@ -588,11 +574,11 @@ export default function ListPage() {
                     className="text-stone-300 hover:text-white hover:bg-stone-800 disabled:text-stone-600 disabled:hover:bg-transparent dark:hover:bg-stone-700 dark:disabled:text-stone-500"
                   >
                     {activeBatchAction === "cancel" ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <LoadingIcon className="w-4 h-4 animate-spin" />
                     ) : (
-                      <PauseCircle className="w-4 h-4" />
+                      <PausedIcon className="w-4 h-4" />
                     )}
-                    <span className="hidden sm:inline">{t("cancel.action")}</span>
+                    <span className="sr-only lg:not-sr-only">{t("cancel.action")}</span>
                     {cancelableCount > 0 && (
                       <span className="text-xs text-stone-500 dark:text-stone-400">{cancelableCount}</span>
                     )}
@@ -601,9 +587,9 @@ export default function ListPage() {
                 <TooltipContent side="top" sideOffset={8}>
                   {t("cancel.tooltip", { count: cancelableCount })}
                 </TooltipContent>
-              </Tooltip>
+              </Tooltip>}
 
-              <Tooltip>
+              {(retryableCount > 0 || activeBatchAction === "retry") && <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
@@ -613,11 +599,11 @@ export default function ListPage() {
                     className="text-stone-300 hover:text-white hover:bg-stone-800 disabled:text-stone-600 disabled:hover:bg-transparent dark:hover:bg-stone-700 dark:disabled:text-stone-500"
                   >
                     {activeBatchAction === "retry" ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <LoadingIcon className="w-4 h-4 animate-spin" />
                     ) : (
-                      <RotateCcw className="w-4 h-4" />
+                      <RestartIcon className="w-4 h-4" />
                     )}
-                    <span className="hidden sm:inline">{t("retry.action")}</span>
+                    <span className="sr-only lg:not-sr-only">{t("retry.action")}</span>
                     {retryableCount > 0 && (
                       <span className="text-xs text-stone-500 dark:text-stone-400">{retryableCount}</span>
                     )}
@@ -626,9 +612,7 @@ export default function ListPage() {
                 <TooltipContent side="top" sideOffset={8}>
                   {t("retry.tooltip", { count: retryableCount })}
                 </TooltipContent>
-              </Tooltip>
-
-              <Separator orientation="vertical" className="h-6 bg-stone-700 dark:bg-stone-600" />
+              </Tooltip>}
 
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -640,11 +624,11 @@ export default function ListPage() {
                     className="text-red-400 hover:text-red-300 hover:bg-red-950/50 disabled:text-stone-600 disabled:hover:bg-transparent dark:hover:bg-red-950/60 dark:disabled:text-stone-500"
                   >
                     {activeBatchAction === "delete" ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <LoadingIcon className="w-4 h-4 animate-spin" />
                     ) : (
-                      <Trash2 className="w-4 h-4" />
+                      <TrashIcon className="w-4 h-4" />
                     )}
-                    <span className="hidden sm:inline">{t("delete.action")}</span>
+                    <span className="sr-only lg:not-sr-only">{t("delete.action")}</span>
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={8}>
@@ -669,7 +653,7 @@ export default function ListPage() {
                   className="text-stone-400 hover:text-white hover:bg-stone-800 rounded-xl dark:hover:bg-stone-700"
                   aria-label={t("clearSelection")}
                 >
-                  <X className="w-4 h-4" />
+                  <CloseIcon className="w-4 h-4" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top" sideOffset={8}>
@@ -698,7 +682,7 @@ export default function ListPage() {
             >
               {activeBatchAction === "delete" ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <LoadingIcon className="w-4 h-4 animate-spin" />
                   {t("delete.pending")}
                 </>
               ) : (

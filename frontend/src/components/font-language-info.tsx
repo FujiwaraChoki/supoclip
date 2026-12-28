@@ -1,6 +1,6 @@
 "use client";
 
-import { Info } from "lucide-react";
+import { InfoIcon } from "@/components/icons";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo, type Ref } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -60,7 +60,7 @@ export function FontLanguageInfo({
             }
           }}
         >
-          <Info className="h-4 w-4" />
+          <InfoIcon className="h-4 w-4" />
         </button>
       </PopoverTrigger>
       <PopoverContent side="right" align="start" className="z-[60] max-h-72 overflow-y-auto text-sm" aria-label={t("fonts.supportFor", { name })}>

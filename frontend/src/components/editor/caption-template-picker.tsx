@@ -63,8 +63,8 @@ export const CaptionTemplatePicker = memo(function CaptionTemplatePicker({ value
                 disabled={disabled}
                 onClick={() => !checked && onChange(id)}
                 className={cn(
-                  "min-w-0 rounded-lg border p-1 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
-                  checked && "border-primary ring-1 ring-primary",
+                  "min-w-0 rounded-xl p-1.5 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
+                  checked && "bg-accent hover:bg-accent",
                 )}
               >
                 <span aria-hidden className="flex h-8 items-center justify-center rounded-md bg-stone-900 text-[11px] font-bold text-white">

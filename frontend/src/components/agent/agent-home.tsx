@@ -5,7 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowRight, BarChart3, CalendarDays, Flame, ListOrdered, Loader2, MessageSquareText, PenLine, Sparkles } from "lucide-react";
+import {
+  AnalyticsIcon, ArrowRightIcon, CalendarIcon, EditIcon, FlameIcon, LoadingIcon, MessageIcon, SeriesIcon,
+  SparklesIcon,
+} from "@/components/icons";
 import { motion } from "motion/react";
 import { toast } from "sonner";
 
@@ -35,7 +38,7 @@ type Suggestion = {
   prompt: string;
   /** Put in the composer to finish (a link to paste) instead of sending at once. */
   seed?: boolean;
-  icon?: typeof Sparkles;
+  icon?: typeof SparklesIcon;
   cover?: string | null;
 };
 
@@ -60,7 +63,7 @@ function useSuggestions(socialAccess: boolean | null, scheduledCount: number | n
     const processing = generations?.find((g) => g.status === "processing" || g.status === "queued");
     if (processing) {
       const title = shorten(processing.source_title);
-      list.push({ id: "processing", title: t("processing.title"), hint: title, prompt: t("processing.prompt", { title: processing.source_title }), cover: coverClipUrl(processing), icon: Loader2 });
+      list.push({ id: "processing", title: t("processing.title"), hint: title, prompt: t("processing.prompt", { title: processing.source_title }), cover: coverClipUrl(processing), icon: LoadingIcon });
     }
     if (latest && socialAccess) {
       list.push({
@@ -69,40 +72,41 @@ function useSuggestions(socialAccess: boolean | null, scheduledCount: number | n
       });
     }
     if (latest) {
-      list.push({ id: "series", title: t("series.title"), hint: t("series.hint"), prompt: t("series.prompt", { title: latest.source_title }), icon: ListOrdered });
+      list.push({ id: "series", title: t("series.title"), hint: t("series.hint"), prompt: t("series.prompt", { title: latest.source_title }), icon: SeriesIcon });
     }
-    if (socialAccess && scheduledCount) {
-      list.push({ id: "week", title: t("week.title"), hint: t("week.hint", { count: scheduledCount }), prompt: t("week.prompt"), icon: CalendarDays });
-    } else if (socialAccess && latest) {
-      list.push({ id: "stats", title: t("stats.title"), hint: t("stats.hint"), prompt: t("stats.prompt"), icon: BarChart3 });
+    // What's scheduled is already listed under "Coming up", so stats go first.
+    if (socialAccess && latest) {
+      list.push({ id: "stats", title: t("stats.title"), hint: t("stats.hint"), prompt: t("stats.prompt"), icon: AnalyticsIcon });
+    } else if (socialAccess && scheduledCount) {
+      list.push({ id: "week", title: t("week.title"), hint: t("week.hint", { count: scheduledCount }), prompt: t("week.prompt"), icon: CalendarIcon });
     }
-    list.push({ id: "clip", title: t("clip.title"), hint: t("clip.hint"), prompt: t("clip.prompt"), seed: true, icon: Sparkles });
+    list.push({ id: "clip", title: t("clip.title"), hint: t("clip.hint"), prompt: t("clip.prompt"), seed: true, icon: SparklesIcon });
     if (!latest) {
-      list.push({ id: "viral", title: t("viral.title"), hint: t("viral.hint"), prompt: t("viral.prompt"), icon: Flame });
-      list.push({ id: "rhythm", title: t("rhythm.title"), hint: t("rhythm.hint"), prompt: t("rhythm.prompt"), icon: CalendarDays });
+      list.push({ id: "viral", title: t("viral.title"), hint: t("viral.hint"), prompt: t("viral.prompt"), icon: FlameIcon });
+      list.push({ id: "rhythm", title: t("rhythm.title"), hint: t("rhythm.hint"), prompt: t("rhythm.prompt"), icon: CalendarIcon });
     }
     return list.slice(0, 3);
   }, [generations, socialAccess, scheduledCount, t, locale]);
 }
 
 function SuggestionCard({ suggestion, onPick, disabled }: { suggestion: Suggestion; onPick: () => void; disabled: boolean }) {
-  const Icon = suggestion.icon ?? Sparkles;
+  const Icon = suggestion.icon ?? SparklesIcon;
   return (
     <button
       type="button"
       onClick={onPick}
       disabled={disabled}
-      className="group flex min-w-[15rem] snap-start items-center gap-3 rounded-2xl border bg-background/70 p-3 text-left backdrop-blur transition-all hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-background hover:shadow-sm disabled:opacity-50 sm:min-w-0"
+      className="group flex min-w-[15rem] snap-start items-center gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-muted active:bg-accent disabled:opacity-50 sm:min-w-0"
     >
       {suggestion.cover ? (
         <ClipCover src={suggestion.cover} className="h-11 w-8 shrink-0 rounded-lg" />
       ) : (
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground/80 transition-colors group-hover:bg-foreground group-hover:text-background">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-control text-foreground/80 shadow-control transition-colors group-hover:bg-foreground group-hover:text-background">
           <Icon className={cn("size-4", suggestion.id === "processing" && "animate-spin")} />
         </span>
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13.5px] font-medium">{suggestion.title}</span>
+        <span className="block truncate text-sm font-semibold">{suggestion.title}</span>
         <span className="block truncate text-xs text-muted-foreground">{suggestion.hint}</span>
       </span>
     </button>
@@ -158,14 +162,12 @@ export function AgentHome() {
   };
 
   return (
-    <main className="relative mx-auto w-full max-w-5xl px-4 pb-24 pt-10 sm:px-8 md:pt-[13vh]">
-      {/* A faint warm light behind the composer; the accent stays a whisper. */}
-      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 -z-0 mx-auto h-[28rem] max-w-3xl bg-[radial-gradient(60%_55%_at_50%_35%,color-mix(in_oklch,var(--brand)_9%,transparent),transparent_70%)]" />
-      <div className="relative mx-auto max-w-2xl">
+    <main className="relative mx-auto w-full max-w-4xl px-4 pb-24 pt-8 sm:px-8 md:pt-[clamp(3rem,10vh,7rem)]">
+      <div className="relative">
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }} className="text-center">
           <AgentMark size="lg" follow mood={starting ? "thinking" : listening ? "listening" : "idle"} className="mx-auto" />
-          <h1 className="mt-5 font-display text-3xl font-bold tracking-tight sm:text-[2.5rem] sm:leading-tight">{greeting}</h1>
-          <p className="mt-2 text-muted-foreground">{t("subtitle")}</p>
+          <h1 className="mt-5 break-words font-display text-[32px] font-[620] leading-[1.12] tracking-[-0.045em] sm:text-[44px]">{greeting}</h1>
+          <p className="mt-2.5 text-balance text-[15px] text-muted-foreground sm:text-[17px]">{t("subtitle")}</p>
         </motion.div>
 
         <motion.div data-tour="agent-composer" onFocusCapture={() => setListening(true)} onBlurCapture={() => setListening(false)} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, delay: 0.05, ease: [0.16, 1, 0.3, 1] }} className="mt-8">
@@ -178,7 +180,7 @@ export function AgentHome() {
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
-          className="-mx-4 mt-4 flex snap-x gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 sm:pb-0"
+          className="-mx-4 mt-3 flex snap-x scroll-px-4 gap-2.5 overflow-x-auto px-4 py-1 sm:mt-4 sm:pt-0 sm:-mx-3 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 sm:pb-0"
         >
           {suggestions.map((suggestion) => (
             <SuggestionCard key={suggestion.id} suggestion={suggestion} disabled={starting} onPick={() => pick(suggestion)} />
@@ -187,19 +189,19 @@ export function AgentHome() {
         {gate.dialog}
       </div>
 
-      <div className={cn("relative mx-auto mt-16 grid max-w-4xl grid-cols-1 gap-8 md:mt-24", socialAccess === true && "md:grid-cols-2")}>
+      <div className={cn("relative mt-12 grid grid-cols-1 gap-8 md:mt-20", socialAccess === true && "md:grid-cols-2 md:gap-14")}>
         <section aria-labelledby="agent-chats">
-          <h2 id="agent-chats" className="mb-3 font-display text-base font-bold tracking-tight">{t("home.recentChats")}</h2>
+          <h2 id="agent-chats" className="mb-3 font-display text-lg font-semibold tracking-tight">{t("home.recentChats")}</h2>
           {conversations === undefined ? (
             <div className="space-y-2">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-11 rounded-xl" />)}</div>
           ) : conversations.length === 0 ? (
-            <p className="rounded-2xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">{t("home.noChats")}</p>
+            <p className="py-2 text-sm text-muted-foreground">{t("home.noChats")}</p>
           ) : (
-            <ul className="overflow-hidden rounded-2xl border bg-background">
+            <ul className="-mx-3">
               {conversations.slice(0, 6).map((conversation) => (
-                <li key={conversation.id} className="border-b last:border-b-0">
-                  <Link href={`/agent/${conversation.id}`} className="group flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-accent">
-                    <MessageSquareText className="size-4 shrink-0 text-muted-foreground" />
+                <li key={conversation.id}>
+                  <Link href={`/agent/${conversation.id}`} className="group flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-muted focus-visible:-outline-offset-2">
+                    <MessageIcon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate text-sm">{conversation.title || t("home.untitled")}</span>
                     {conversation.status === "awaiting_approval" && <span className="size-1.5 rounded-full bg-brand" aria-label={t("home.needsYou")} />}
                     <span className="shrink-0 text-xs text-muted-foreground">{conversation.updated_at ? timeAgo(conversation.updated_at, locale) : ""}</span>
@@ -213,9 +215,9 @@ export function AgentHome() {
         {socialAccess === true && (
           <section aria-labelledby="agent-upcoming">
             <div className="mb-3 flex items-end justify-between">
-              <h2 id="agent-upcoming" className="font-display text-base font-bold tracking-tight">{t("home.comingUp")}</h2>
+              <h2 id="agent-upcoming" className="font-display text-lg font-semibold tracking-tight">{t("home.comingUp")}</h2>
               <Link href="/calendar" data-tour="agent-calendar-link" className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                {t("home.calendar")}<ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
+                {t("home.calendar")}<ArrowRightIcon className="size-3 transition-transform group-hover:translate-x-0.5" />
               </Link>
             </div>
             {scheduled === undefined ? (
@@ -225,12 +227,12 @@ export function AgentHome() {
                 type="button"
                 disabled={starting || gate.locked}
                 onClick={() => void start(t("suggest.fill.prompt"), [])}
-                className="flex w-full items-center gap-3 rounded-2xl border border-dashed px-4 py-5 text-left text-sm text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+                className="flex -mx-3 w-[calc(100%+1.5rem)] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                <PenLine className="size-4 shrink-0" />{t("home.nothingScheduled")}
+                <EditIcon className="size-4 shrink-0" />{t("home.nothingScheduled")}
               </button>
             ) : (
-              <div className="divide-y overflow-hidden rounded-2xl border bg-background">
+              <div className="-mx-3">
                 {upcoming.map((post) => <PostRow key={post.id} post={post as unknown as CardPost} />)}
               </div>
             )}

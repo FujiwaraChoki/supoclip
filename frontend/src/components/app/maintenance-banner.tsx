@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
-import { Wrench } from "lucide-react";
+import { WrenchIcon } from "@/components/icons";
 import { intlLocale } from "@/i18n/config";
 import { useInvalidateOnWindowEvent } from "@/lib/queries/window-events";
 import {
@@ -53,7 +53,7 @@ export function MaintenanceBanner() {
       className="border-b border-blue-200 bg-blue-50/80 px-4 py-3 text-blue-950 sm:px-6 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-100"
     >
       <div className="mx-auto flex max-w-5xl items-start gap-3">
-        <Wrench aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-blue-700 dark:text-blue-400" />
+        <WrenchIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-blue-700 dark:text-blue-400" />
         <div className="min-w-0 flex-1 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <p className="font-semibold">

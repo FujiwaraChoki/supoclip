@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { motion } from "motion/react";
-import { ArrowRight, CalendarClock, Captions, Check, Play, Target, Upload, Volume2, VolumeX } from "lucide-react";
+import {
+  ArrowRightIcon, CalendarIcon, CaptionsIcon, CheckIcon, MuteIcon, PlayIcon, TargetIcon, UploadIcon, VolumeIcon,
+} from "@/components/icons";
 
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { VIDEO_SOURCE_LABELS, VideoSourceIcon } from "@/components/video-source-icon";
@@ -60,7 +62,7 @@ export function SourceStickers({ className }: { className?: string }) {
           style={{ zIndex: SOURCE_STICKERS.length - i, animationDelay: sticker.delay }}
         >
           {sticker.source === "upload" ? (
-            <Upload className="size-5 sm:size-7" aria-label={VIDEO_SOURCE_LABELS.upload} />
+            <UploadIcon className="size-5 sm:size-7" aria-label={VIDEO_SOURCE_LABELS.upload} />
           ) : sticker.source === "youtube" ? (
             // Too small for the official icon (YouTube brand guidelines), so the name instead.
             <VideoSourceIcon source="youtube" className="text-[9px] sm:text-[11px]" />
@@ -204,12 +206,12 @@ export function HeroStage() {
         <div className="flex shrink-0 flex-col items-center lg:px-2">
           <div className="relative w-[220px] rounded-[2.1rem] bg-foreground p-[7px] shadow-2xl sm:w-[236px]">
             <span key={`score-${active}`} className="animate-rise absolute -left-6 top-16 z-10 flex items-center gap-1.5 rounded-full border bg-background py-1 pl-1.5 pr-2.5 text-xs font-medium shadow-lg sm:-left-14">
-              <span className="flex size-6 items-center justify-center rounded-full bg-brand-soft text-brand"><Target className="size-3.5" /></span>
+              <span className="flex size-6 items-center justify-center rounded-full bg-brand-soft text-brand"><TargetIcon className="size-3.5" /></span>
               <span className="tabular-nums">{SCORES[active]}</span>
               <span className="text-muted-foreground">/100</span>
             </span>
             <span className="absolute -right-6 top-[44%] z-10 flex items-center gap-1.5 rounded-full border bg-background py-1 pl-1.5 pr-2.5 text-xs font-medium shadow-lg sm:-right-16">
-              <span className="flex size-6 items-center justify-center rounded-full bg-muted"><Captions className="size-3.5" /></span>
+              <span className="flex size-6 items-center justify-center rounded-full bg-muted"><CaptionsIcon className="size-3.5" /></span>
               {t("captions")}
             </span>
             <div className="relative overflow-hidden rounded-[1.65rem] bg-black" style={{ aspectRatio: "9/16" }}>
@@ -249,7 +251,7 @@ export function HeroStage() {
                     playing ? "opacity-0" : "opacity-100",
                   )}
                 >
-                  <Play className="ml-0.5 size-5 text-black" />
+                  <PlayIcon className="ml-0.5 size-5 text-black" />
                 </span>
               </button>
               <button
@@ -258,7 +260,7 @@ export function HeroStage() {
                 aria-label={muted ? t("unmute") : t("mute")}
                 className="absolute right-2.5 top-2.5 flex size-8 items-center justify-center rounded-full bg-black/45 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/65"
               >
-                {muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+                {muted ? <MuteIcon className="size-3.5" /> : <VolumeIcon className="size-3.5" />}
               </button>
               <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-3 pb-3 pt-10">
                 <div className="h-[3px] overflow-hidden rounded-full bg-white/25">
@@ -283,7 +285,7 @@ export function HeroStage() {
             </div>
             <Link href="/demo" className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
               {t("howMade")}
-              <ArrowRight className="size-3" />
+              <ArrowRightIcon className="size-3" />
             </Link>
           </div>
         </div>
@@ -297,7 +299,7 @@ export function HeroStage() {
               <SocialProviderIcon provider="youtube" labelled />
               <span className="flex-1">{t("youtubeShorts")}</span>
               <span className="flex size-4 items-center justify-center rounded-full bg-foreground text-background">
-                <Check className="size-2.5" strokeWidth={3} />
+                <CheckIcon className="size-2.5" />
               </span>
             </div>
             <div className="mt-3 space-y-1.5">
@@ -316,7 +318,7 @@ export function HeroStage() {
                   <span className="min-w-0 flex-1">
                     <span className="line-clamp-2 text-[13px] leading-snug">{item.hook}</span>
                     <span className="mt-1 flex items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground">
-                      <CalendarClock className="size-3" />
+                      <CalendarIcon className="size-3" />
                       {slotFormat.format(SCHEDULE_SLOTS[i % SCHEDULE_SLOTS.length])}
                     </span>
                   </span>

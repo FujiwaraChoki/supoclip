@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslations } from "next-intl";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, FileText, FileVideo, Loader2, Paperclip, Square, X } from "lucide-react";
+import { ArrowUpIcon, AttachIcon, CloseIcon, FileIcon, LoadingIcon, StopIcon, VideoIcon } from "@/components/icons";
 import { toast } from "sonner";
 
 import { AgentMark } from "@/components/agent/agent-mark";
@@ -233,7 +233,7 @@ export function AgentComposer({
       {pageDrop && <DropOverlay visible={dragging} />}
       <div
         className={cn(
-          "relative rounded-[1.35rem] border bg-background shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-12px_rgb(0_0_0/0.12)] transition-shadow focus-within:border-foreground/25 focus-within:shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_32px_-12px_rgb(0_0_0/0.18)]",
+          "app-composer",
           disabled && "opacity-60",
         )}
         onDragOver={(event) => { if (!pageDrop && hasFiles(event)) event.preventDefault(); }}
@@ -242,7 +242,7 @@ export function AgentComposer({
         {(pending.length > 0 || linkSource) && (
           <div className="flex flex-wrap items-end gap-2 px-3 pt-3">
             {linkSource && (
-              <span className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg bg-muted px-2 text-xs">
+              <span className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg bg-background px-2 text-xs">
                 <VideoSourceIcon source={linkSource} href={null} className="size-3.5" />
                 <span className="truncate">{t("composer.videoLink")}</span>
               </span>
@@ -259,19 +259,19 @@ export function AgentComposer({
                   className="group relative"
                 >
                   {item.kind === "image" ? (
-                    <span className="relative block size-16 overflow-hidden rounded-xl border bg-muted">
+                    <span className="relative block size-16 overflow-hidden rounded-xl bg-foreground/[0.06]">
                       {(item.attachment?.kind === "image" ? item.attachment.preview : item.localPreview) && (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={item.attachment?.kind === "image" ? item.attachment.preview : item.localPreview} alt="" className="size-full object-cover" />
                       )}
                       {item.status === "working" && (
-                        <span className="absolute inset-0 flex items-center justify-center bg-background/60"><Loader2 className="size-4 animate-spin" /></span>
+                        <span className="absolute inset-0 flex items-center justify-center bg-background/60"><LoadingIcon className="size-4 animate-spin" /></span>
                       )}
                     </span>
                   ) : (
-                    <span className="flex h-12 max-w-56 items-center gap-2 rounded-xl border bg-muted/50 pl-2 pr-3">
+                    <span className="flex h-12 max-w-56 items-center gap-2 rounded-xl bg-foreground/[0.06] pl-2 pr-3">
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-background">
-                        {item.status === "working" ? <Loader2 className="size-3.5 animate-spin" /> : item.kind === "video" ? <FileVideo className="size-3.5" /> : <FileText className="size-3.5" />}
+                        {item.status === "working" ? <LoadingIcon className="size-3.5 animate-spin" /> : item.kind === "video" ? <VideoIcon className="size-3.5" /> : <FileIcon className="size-3.5" />}
                       </span>
                       <span className="min-w-0 text-left">
                         <span className="block truncate text-xs font-medium">{item.name}</span>
@@ -285,9 +285,9 @@ export function AgentComposer({
                     type="button"
                     aria-label={t("composer.remove")}
                     onClick={() => remove(item.id)}
-                    className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-xs transition-colors hover:text-foreground"
+                    className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-background text-muted-foreground shadow-sm transition-colors hover:text-foreground"
                   >
-                    <X className="size-3" />
+                    <CloseIcon className="size-3" />
                   </button>
                 </motion.span>
               ))}
@@ -317,7 +317,7 @@ export function AgentComposer({
           placeholder={placeholder ?? t("composer.placeholder")}
           aria-label={t("composer.label")}
           className={cn(
-            "block w-full resize-none bg-transparent px-4 text-[0.9375rem] outline-none placeholder:text-muted-foreground/80",
+            "block w-full resize-none bg-transparent px-4 text-base outline-none placeholder:text-muted-foreground",
             size === "large" ? "min-h-[3.75rem] pt-4" : "min-h-[2.75rem] pt-3",
           )}
         />
@@ -328,9 +328,9 @@ export function AgentComposer({
               type="button"
               onClick={() => fileRef.current?.click()}
               disabled={disabled}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
             >
-              <Paperclip className="size-3.5" />{t("composer.attach")}
+              <AttachIcon className="size-4" />{t("composer.attach")}
             </button>
           </div>
           {running ? (
@@ -338,9 +338,9 @@ export function AgentComposer({
               type="button"
               onClick={onStop}
               aria-label={t("composer.stop")}
-              className="flex size-8 items-center justify-center rounded-full bg-foreground text-background transition-transform hover:scale-105"
+              className="flex size-9 items-center justify-center rounded-xl bg-foreground text-background transition-transform hover:scale-105"
             >
-              <Square className="size-3 fill-current" />
+              <StopIcon className="size-3" />
             </button>
           ) : (
             <button
@@ -348,9 +348,9 @@ export function AgentComposer({
               onClick={() => void send()}
               disabled={!canSend}
               aria-label={t("composer.send")}
-              className="flex size-8 items-center justify-center rounded-full bg-foreground text-background transition-all hover:scale-105 disabled:scale-100 disabled:bg-muted disabled:text-muted-foreground"
+              className="flex size-9 items-center justify-center rounded-xl bg-foreground text-background transition-all hover:scale-105 disabled:scale-100 disabled:bg-foreground/[0.07] disabled:text-muted-foreground"
             >
-              {sending || working ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+              {sending || working ? <LoadingIcon className="size-4 animate-spin" /> : <ArrowUpIcon className="size-4" />}
             </button>
           )}
         </div>

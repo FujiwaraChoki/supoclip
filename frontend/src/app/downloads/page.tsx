@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import Image from "next/image";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import { Download } from "lucide-react";
+import { DownloadIcon } from "@/components/icons";
 
 import { DesktopAppPicture } from "@/components/marketing/desktop-app-picture";
 import { DownloadLink } from "@/components/marketing/download-link";
@@ -72,7 +72,7 @@ export default async function DownloadsPage() {
           <div className="mt-8 flex flex-col items-center gap-3">
             {yours ? (
               <>
-                <DownloadLink system={yours} version={version} main><Download className="size-4" />{t("downloadFor", { system: t(`systems.${yours}.name`) })}</DownloadLink>
+                <DownloadLink system={yours} version={version} main><DownloadIcon className="size-4" />{t("downloadFor", { system: t(`systems.${yours}.name`) })}</DownloadLink>
                 <p className="text-sm text-muted-foreground">{t(`systems.${yours}.needs`)}</p>
               </>
             ) : onIphone ? (
@@ -93,7 +93,7 @@ export default async function DownloadsPage() {
                   <h3 className="font-semibold">{t(`systems.${system}.name`)}</h3>
                   <p className="mt-0.5 text-sm text-muted-foreground">{t(`systems.${system}.needs`)}</p>
                 </div>
-                <DownloadLink system={system} version={version}><Download className="size-4" /><span aria-hidden>{t("download")}</span><span className="sr-only">{t("downloadFor", { system: t(`systems.${system}.name`) })}</span></DownloadLink>
+                <DownloadLink system={system} version={version}><DownloadIcon className="size-4" /><span aria-hidden>{t("download")}</span><span className="sr-only">{t("downloadFor", { system: t(`systems.${system}.name`) })}</span></DownloadLink>
               </li>
             ))}
             <li className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-5">

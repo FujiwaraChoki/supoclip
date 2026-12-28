@@ -4,14 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import {
-  Check,
-  ChevronsUpDown,
-  Loader2,
-  Plus,
-  Settings2,
-  User as UserIcon,
-  Users,
-} from "lucide-react";
+  CheckIcon, ChevronUpDownIcon, LoadingIcon, PlusIcon, SettingsIcon, TeamIcon, UserIcon,
+} from "@/components/icons";
 import { toast } from "sonner";
 import { useWorkspace } from "@/hooks/use-workspace";
 import {
@@ -64,7 +58,7 @@ export function WorkspaceSwitcher({
             disabled={switching}
             aria-label={t("workspace.switchAria")}
             className={cn(
-              "flex items-center gap-2 rounded-lg border border-sidebar-border bg-background text-left text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+              "flex items-center gap-2 rounded-md text-left text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
               compact ? "size-9 justify-center px-0" : "h-10 w-full px-2.5",
               className,
             )}
@@ -77,7 +71,7 @@ export function WorkspaceSwitcher({
                   : "bg-muted text-muted-foreground",
               )}
             >
-              {activeTeam ? <Users className="size-3.5" /> : <UserIcon className="size-3.5" />}
+              {activeTeam ? <TeamIcon className="size-3.5" /> : <UserIcon className="size-3.5" />}
             </span>
             {!compact && (
               <>
@@ -90,9 +84,9 @@ export function WorkspaceSwitcher({
                   </span>
                 </span>
                 {switching ? (
-                  <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+                  <LoadingIcon className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
                 ) : (
-                  <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+                  <ChevronUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
                 )}
               </>
             )}
@@ -105,7 +99,7 @@ export function WorkspaceSwitcher({
           <DropdownMenuItem onSelect={() => void handleSelect(null)} className="gap-2">
             <UserIcon className="size-4 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate">{t("workspace.personal")}</span>
-            {!activeTeamId && <Check className="size-4 shrink-0 text-foreground" />}
+            {!activeTeamId && <CheckIcon className="size-4 shrink-0 text-foreground" />}
           </DropdownMenuItem>
           {teams.length > 0 && <DropdownMenuSeparator />}
           {teams.map((team) => (
@@ -114,7 +108,7 @@ export function WorkspaceSwitcher({
               onSelect={() => void handleSelect(team.id)}
               className="gap-2"
             >
-              <Users className="size-4 shrink-0 text-muted-foreground" />
+              <TeamIcon className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{team.name}</span>
                 <span className="block text-[11px] text-muted-foreground">
@@ -124,21 +118,21 @@ export function WorkspaceSwitcher({
                   })}
                 </span>
               </span>
-              {activeTeamId === team.id && <Check className="size-4 shrink-0 text-foreground" />}
+              {activeTeamId === team.id && <CheckIcon className="size-4 shrink-0 text-foreground" />}
             </DropdownMenuItem>
           ))}
           {(activeTeam || teamsAvailable) && <DropdownMenuSeparator />}
           {activeTeam && (
             <DropdownMenuItem asChild className="gap-2">
               <Link href="/settings/team">
-                <Settings2 className="size-4 text-muted-foreground" />
+                <SettingsIcon className="size-4 text-muted-foreground" />
                 <span>{t("workspace.teamSettings")}</span>
               </Link>
             </DropdownMenuItem>
           )}
           {teamsAvailable && (
             <DropdownMenuItem onSelect={() => setCreateOpen(true)} className="gap-2">
-              <Plus className="size-4 text-muted-foreground" />
+              <PlusIcon className="size-4 text-muted-foreground" />
               <span>{t("workspace.createTeam")}</span>
             </DropdownMenuItem>
           )}

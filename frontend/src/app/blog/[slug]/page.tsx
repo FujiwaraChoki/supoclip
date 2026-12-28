@@ -18,18 +18,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import {
-  ArrowRight,
-  Captions,
-  Clock,
-  ExternalLink,
-  Github,
-  ListChecks,
-  Play,
-  ScanFace,
-  ShieldCheck,
-  Sparkles,
-  Wand2,
-} from "lucide-react";
+  ArrowRightIcon, CaptionsIcon, ChecklistIcon, ClockIcon, ExternalIcon, FaceIcon, GithubIcon, MagicIcon, PlayIcon,
+  ShieldIcon, SparklesIcon,
+} from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -45,10 +36,10 @@ interface BlogPostPageProps {
   }>;
 }
 
-const comparisonIcons = [ShieldCheck, Sparkles, ScanFace, Github];
-const faqIcons = [Sparkles, ShieldCheck, Captions];
-const audienceIcons = [Play, ShieldCheck, Github];
-const statIcons = [ShieldCheck, Wand2, Github];
+const comparisonIcons = [ShieldIcon, SparklesIcon, FaceIcon, GithubIcon];
+const faqIcons = [SparklesIcon, ShieldIcon, CaptionsIcon];
+const audienceIcons = [PlayIcon, ShieldIcon, GithubIcon];
+const statIcons = [ShieldIcon, MagicIcon, GithubIcon];
 
 const articleBodyClassName =
   "space-y-6 text-base leading-8 text-foreground [&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4 [&_h2]:mt-12 [&_h2]:text-2xl [&_h2]:font-bold [&_h2]:tracking-tight [&_h2]:text-foreground [&_h2]:first:mt-0 [&_li]:mt-2 [&_ol]:ml-5 [&_ol]:list-decimal [&_p]:text-muted-foreground";
@@ -192,7 +183,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
             <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
               <Button variant="ghost" size="sm" className="hidden sm:inline-flex">
                 {t("index.hostedApp")}
-                <ExternalLink className="h-3.5 w-3.5" />
+                <ExternalIcon className="h-3.5 w-3.5" />
               </Button>
             </a>
             <Link href="/sign-up">
@@ -208,12 +199,12 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
             <div>
               <div className="mb-5 flex flex-wrap gap-2">
                 <Badge variant="secondary" className="gap-2">
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <SparklesIcon className="h-3.5 w-3.5" />
                   {post.eyebrow}
                 </Badge>
                 <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
                   <Badge variant="outline" className="gap-2">
-                    <Play className="h-3.5 w-3.5" />
+                    <PlayIcon className="h-3.5 w-3.5" />
                     {t("index.tryHosted")}
                   </Badge>
                 </a>
@@ -236,7 +227,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
                   })}
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <Clock className="h-3.5 w-3.5" />
+                  <ClockIcon className="h-3.5 w-3.5" />
                   {post.readingTime}
                 </span>
               </div>
@@ -256,7 +247,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
               </ul>
               <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer" className="mt-5 inline-flex text-sm font-semibold">
                 {t(`${key}.openHosted`)}
-                <ExternalLink className="ml-2 h-4 w-4" />
+                <ExternalIcon className="ml-2 h-4 w-4" />
               </a>
             </aside>
           </div>
@@ -343,7 +334,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
               <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
                 <div>
                   <p className="flex items-center gap-2 text-sm font-medium text-background/70">
-                    <ListChecks className="h-4 w-4" />
+                    <ChecklistIcon className="h-4 w-4" />
                     {t(`${key}.cta.kicker`)}
                   </p>
                   <h2
@@ -360,12 +351,12 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
                   <Link href="/sign-up">
                     <Button variant="secondary">
                       {t(`${key}.cta.openApp`)}
-                      <ArrowRight className="h-4 w-4" />
+                      <ArrowRightIcon className="h-4 w-4" />
                     </Button>
                   </Link>
                   <a href="https://github.com/FujiwaraChoki/supoclip" target="_blank" rel="noopener noreferrer">
                     <Button variant="outline" className="border-background/30 bg-transparent text-background hover:bg-background hover:text-foreground">
-                      <Github className="h-4 w-4" />
+                      <GithubIcon className="h-4 w-4" />
                       GitHub
                     </Button>
                   </a>
@@ -436,7 +427,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
                 </div>
               </div>
               <div className="rounded-lg border bg-muted/35 p-5">
-                <ShieldCheck className="h-5 w-5 text-green-600" />
+                <ShieldIcon className="h-5 w-5 text-green-600" />
                 <p className="mt-3 text-sm font-semibold">{t(`${key}.aside.title`)}</p>
                 <p className="mt-2 text-sm leading-6 text-muted-foreground">{t(`${key}.aside.body`)}</p>
               </div>

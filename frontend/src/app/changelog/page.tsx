@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
-import { ArrowUpRight, ExternalLink } from "lucide-react";
+import { ExternalIcon } from "@/components/icons";
 
 import { SiteFooter } from "@/components/marketing/site-footer";
 import { Badge } from "@/components/ui/badge";
@@ -71,7 +71,7 @@ export default async function ChangelogPage() {
             <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
               <Button variant="ghost" size="sm" className="hidden sm:inline-flex">
                 {t("hostedApp")}
-                <ExternalLink className="h-3.5 w-3.5" />
+                <ExternalIcon className="h-3.5 w-3.5" />
               </Button>
             </a>
             <Link href="/sign-up">
@@ -98,7 +98,7 @@ export default async function ChangelogPage() {
               <span className="mt-0.5 block text-sm text-muted-foreground">{t("discordDescription")}</span>
             </span>
             <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#5865f2] text-white transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5">
-              <ArrowUpRight aria-hidden="true" className="size-4" />
+              <ExternalIcon aria-hidden="true" className="size-4" />
             </span>
           </a>
         </div>

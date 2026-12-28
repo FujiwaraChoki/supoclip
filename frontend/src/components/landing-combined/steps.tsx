@@ -1,5 +1,5 @@
 import { useTranslations } from "next-intl";
-import { Link2 } from "lucide-react";
+import { LinkIcon } from "@/components/icons";
 
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { YouTubeSmallIcon } from "@/components/youtube-icon";
@@ -22,7 +22,7 @@ export function Steps() {
     paste: (
       <div className="w-full space-y-4">
         <div className="flex h-12 items-center gap-2.5 rounded-full border bg-background px-4 text-sm shadow-sm">
-          <Link2 className="size-4 shrink-0 text-muted-foreground" />
+          <LinkIcon className="size-4 shrink-0 text-muted-foreground" />
           <span lang="en" className="truncate">youtube.com/watch?v=OpANpfEjNw8</span>
         </div>
         <div className="flex justify-center gap-1.5 sm:gap-2.5">

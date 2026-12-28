@@ -7,8 +7,6 @@
     "repository": "Repositori asli"
   },
   "title": "Pengaturan",
-  "intro": "Bawaan untuk generasi baru, notifikasi, dan paketmu.",
-  "languageDescription": "Bahasa yang dipakai di seluruh SupoClip.",
   "signInRequired": {
     "title": "Perlu masuk",
     "body": "Kamu perlu masuk untuk mengakses pengaturan",
@@ -16,7 +14,7 @@
   },
   "captions": {
     "title": "Bawaan caption",
-    "description": "Diterapkan ke setiap generasi baru. Kamu tetap bisa mengubahnya per video.",
+    "description": "Tampilan awal untuk setiap video baru.",
     "font": "Font",
     "selectFont": "Pilih font",
     "size": "Ukuran",
@@ -31,16 +29,11 @@
   },
   "notifications": {
     "title": "Notifikasi",
-    "description": "Cara kami memberi tahu tentang clip-mu.",
-    "emails": "Email selesai",
-    "emailsHint": "Dapatkan email begitu sebuah generasi selesai.",
-    "publishEmails": "Email publikasi",
-    "publishEmailsHint": "Dapatkan email begitu sebuah clip dipublikasikan ke akun yang terhubung."
+    "emails": "Email saya saat generasi selesai",
+    "publishEmails": "Email saya saat clip dipublikasikan"
   },
   "plan": {
     "title": "Paket & tagihan",
-    "paidDescription": "Kelola langganan dan invoice-mu.",
-    "freeDescription": "Pilih paket yang sesuai seberapa sering kamu membuat clip.",
     "usageUnlimited": "{count} periode ini",
     "noneYet": "Belum ada menit video. Pilih paket di bawah untuk mulai buat clip.",
     "clippedThisPeriod": "{count} video di-clip periode ini",
@@ -121,13 +114,13 @@
   },
   "links": {
     "agentsTitle": "Agen & API",
-    "agentsDescription": "Kunci API untuk agen AI (MCP) dan REST API",
+    "agentsDescription": "Untuk agen AI dan kodemu sendiri",
     "socialTitle": "Akun sosial",
-    "socialDescription": "Hubungkan YouTube, TikTok, dan Instagram untuk memublikasikan clip dan melacak performa",
+    "socialDescription": "Publikasikan ke YouTube, TikTok, dan Instagram",
     "creatorTitle": "Program kreator",
-    "creatorDescription": "Buat video tentang SupoClip, dapatkan Pro gratis dan kode untuk audiensmu",
+    "creatorDescription": "Pro gratis untuk membuat video tentang SupoClip",
     "teamTitle": "Tim & ruang kerja",
-    "teamDescription": "Gabungkan jam video bulanan, kelola kursi, dan undang editor ke ruang kerja bersama"
+    "teamDescription": "Bagikan jam video dengan editormu"
   },
   "save": {
     "saved": "Preferensi berhasil disimpan!",
@@ -148,14 +141,14 @@
   },
   "apiKeys": {
     "title": "Agen & API",
-    "intro": "Biarkan Claude, Cursor, dan agen AI lain membuat clip untukmu lewat <brand>server MCP SupoClip</brand>, atau panggil REST API dari kodemu sendiri. Perlakukan kunci seperti kata sandi; kunci memberi akses penuh ke akunmu.",
+    "intro": "Biarkan agen AI membuat clip untukmu, atau pakai REST API.",
     "docsMcp": "Dokumentasi MCP",
     "docsRest": "Dokumentasi REST API",
     "keysTitle": "Kunci API",
-    "keysIntro": "Untuk skrip, CI, dan klien MCP yang tidak bisa masuk lewat browser.",
+    "keysIntro": "Untuk skrip dan aplikasi yang tidak bisa masuk lewat browser.",
     "createKey": "Buat kunci",
     "createTitle": "Buat kunci API",
-    "createDescription": "Beri nama sesuai tempat kamu memakainya, agar nanti tahu mana yang harus dicabut.",
+    "createDescription": "Beri nama sesuai tempat kamu memakainya. Rahasiakan: kunci ini memberi akses penuh ke akunmu.",
     "nameLabel": "Nama",
     "createdTitle": "Kunci API barumu",
     "useIn": "Pakai di klien MCP",
@@ -206,22 +199,22 @@
     },
     "assistants": {
       "title": "Hubungkan Claude, ChatGPT, atau Grok",
-      "intro": "Tidak perlu menyalin kunci API: tambahkan SupoClip sebagai konektor kustom di asisten, lalu masuk ke SupoClip dan izinkan akses. Asisten mendapat kuncinya sendiri, yang tercantum di Kunci API.",
+      "intro": "Tidak perlu kunci API. Cukup masuk saat diminta.",
       "urlLabel": "URL server",
       "pick": "Pilih asisten",
       "open": "Buka {name}",
       "guide": "Panduan {name}",
       "newTab": "(terbuka di tab baru)",
-      "revoke": "Setiap koneksi muncul di Kunci API dengan nama aplikasinya (misalnya “Claude connector”). Cabut untuk memutuskan koneksi. Membuat clip lewat asisten memakai menit video paketmu.",
+      "revoke": "Clip memakai menit video paketmu. Untuk memutuskan, cabut kunci asisten di bawah.",
       "claude": {
         "steps": {
           "1": "Di Claude, buka <b>Customize › Connectors</b>, pilih <b>Add</b>, lalu <b>Add custom connector</b>.",
           "2": "Beri nama SupoClip, tempel URL server, lalu klik <b>Continue</b>.",
-          "3": "Biarkan pengaturan masuk yang ditandai Claude <b>Detected</b>. Jika ditanya bagaimana Claude mengidentifikasi diri, pilih <b>Register automatically</b>. Klik <b>Add</b>.",
+          "3": "Biarkan pengaturan yang ditandai <b>Detected</b>, pilih <b>Register automatically</b> jika ditanya, lalu klik <b>Add</b>.",
           "4": "Klik <b>Connect</b>, masuk ke SupoClip, lalu pilih <b>Allow</b>."
         },
-        "availability": "Anthropic mendukung konektor kustom di Free (satu konektor), Pro, Max, Ultra, Team, dan Enterprise. Di Team dan Enterprise, Owner menambahkannya di Organization settings › Connectors, lalu setiap anggota mengklik Connect.",
-        "code": "Claude Code: jalankan perintah ini di terminal dan masuk saat browser terbuka.",
+        "availability": "Free mendapat satu konektor. Di Team dan Enterprise, Owner menambahkannya dulu di Organization settings › Connectors.",
+        "code": "Atau di Claude Code, jalankan:",
         "codeLabel": "Perintah Claude Code"
       },
       "chatgpt": {
@@ -229,23 +222,23 @@
           "1": "Di ChatGPT versi web, buka <b>Plugins</b>, pilih <b>+</b>, lalu <b>Add custom MCP server</b>.",
           "2": "Beri nama SupoClip dan tempel URL server di <b>Connection</b>.",
           "3": "Atur autentikasi ke <b>OAuth</b>, terima peringatan risiko, lalu pilih <b>Create as a plugin</b>.",
-          "4": "Instal plugin, masuk ke SupoClip, lalu pilih <b>Allow</b>. ChatGPT meminta konfirmasi untuk setiap tindakan yang membuat atau mengubah clip."
+          "4": "Instal plugin, masuk ke SupoClip, lalu pilih <b>Allow</b>."
         },
-        "availability": "OpenAI menyediakan server MCP kustom di ChatGPT web untuk Business, Enterprise, dan Edu; di Business, admin dan owner yang menambahkannya. Akun Pro hanya mendapat alat baca: ChatGPT bisa menampilkan clip-mu, tetapi tidak membuat yang baru. OpenAI tidak mendokumentasikannya untuk paket lain."
+        "availability": "Untuk Business (ditambahkan admin), Enterprise, dan Edu. Akun Pro hanya bisa membaca, jadi tidak bisa membuat clip."
       },
       "grok": {
         "steps": {
           "1": "Di grok.com, buka <b>Connectors</b>, pilih <b>New Connector</b>, lalu <b>Custom</b>.",
           "2": "Tempel URL server.",
-          "3": "Selesaikan proses masuk: masuk ke SupoClip, lalu pilih <b>Allow</b>."
+          "3": "Masuk ke SupoClip, lalu pilih <b>Allow</b>."
         },
-        "availability": "Menurut xAI, konektor tersedia untuk semua pengguna Grok; di Business dan Enterprise, admin menambahkan konektor di konsol xAI terlebih dahulu. xAI tidak mendokumentasikan metode masuk yang didukung konektor kustom, jadi alur ini belum terkonfirmasi untuk Grok. Jika gagal, hubungkan asisten lain atau gunakan kunci API di bawah."
+        "availability": "Proses masuk belum terkonfirmasi untuk Grok. Jika gagal, pakai kunci API di bawah. Di Business dan Enterprise, admin menambahkan konektor dulu."
       }
     }
   },
   "creator": {
     "title": "Program kreator",
-    "intro": "Bikin video tentang SupoClip? Dapatkan kodemu sendiri: penontonmu dapat <em>diskon 20% untuk 3 bulan pertama</em>, kamu dapat SupoClip Pro gratis, dan kreator dan perusahaan yang memenuhi syarat dapat <em>{percent}% dari yang dibayar penontonnya selama {months} bulan</em>.",
+    "intro": "Dapatkan kodemu sendiri: penontonmu dapat <em>diskon 20% untuk 3 bulan pertama</em>, kamu dapat SupoClip Pro gratis, dan kreator dan perusahaan yang memenuhi syarat dapat <em>{percent}% dari yang dibayar penontonnya selama {months} bulan</em>.",
     "howItWorks": "Cara kerjanya",
     "signIn": "Buat akun gratis atau masuk untuk mendaftar program kreator.",
     "createAccount": "Buat akun",
@@ -366,10 +359,8 @@
     "registration": "Negara pendaftaran"
   },
   "deleteAccount": {
-    "title": "Zona bahaya",
-    "description": "Tindakan yang tidak bisa dibatalkan untuk akunmu.",
     "label": "Hapus akun",
-    "hint": "Hapus permanen akun, generasi, clip, dan kunci API-mu.",
+    "hint": "Tidak bisa dibatalkan.",
     "action": "Hapus akun",
     "deleting": "Menghapus...",
     "dialogTitle": "Hapus akunmu?",
@@ -414,7 +405,6 @@
   },
   "emailChange": {
     "title": "Akun",
-    "description": "Alamat email yang kamu gunakan untuk masuk.",
     "label": "Alamat email",
     "verified": "Terverifikasi",
     "unverified": "Belum diverifikasi",

@@ -21,7 +21,7 @@ export function CaptionSizeControl({ value, onChange, disabled = false }: {
     <div className="grid grid-cols-4 gap-1.5">
       {FONT_SIZE_OPTIONS.map((option) => <button key={option.label} type="button"
         aria-pressed={value === option.value} onClick={() => onChange(option.value)}
-        className={cn("rounded-md border px-2 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", value === option.value ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background text-muted-foreground hover:bg-accent")}>
+        className={cn("rounded-lg px-2 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", value === option.value ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent")}>
         {labelFor(option.value)}
       </button>)}
     </div>

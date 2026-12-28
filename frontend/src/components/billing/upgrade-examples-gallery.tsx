@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useReducedMotion } from "motion/react";
-import { ArrowUpRight } from "lucide-react";
+import { ExternalIcon } from "@/components/icons";
 
 import {
   buildGalleryColumns,
@@ -211,7 +211,7 @@ export function UpgradeExamplesGallery({ className }: { className?: string }) {
         className="absolute bottom-3 right-5 z-10 inline-flex items-center gap-1 rounded-full border border-border/80 bg-background/90 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-background"
       >
         {t("gallery.viewAll")}
-        <ArrowUpRight className="size-3 text-muted-foreground" aria-hidden />
+        <ExternalIcon className="size-3 text-muted-foreground" aria-hidden />
       </Link>
     </div>
   );

@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { AudioLines, Captions, Film, Play, ScanSearch, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
+import {
+  AudioIcon, CaptionsIcon, LibraryIcon, MuteIcon, PlayIcon, ScanSearchIcon, SettingsIcon, VolumeIcon,
+} from "@/components/icons";
 
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
 import {
@@ -18,10 +20,10 @@ import { cn } from "@/lib/utils";
 import { Reveal, SectionHeading } from "./reveal";
 
 const POINTS = [
-  { key: "captions", icon: Captions },
-  { key: "motion", icon: ScanSearch },
-  { key: "sound", icon: AudioLines },
-  { key: "studio", icon: SlidersHorizontal },
+  { key: "captions", icon: CaptionsIcon },
+  { key: "motion", icon: ScanSearchIcon },
+  { key: "sound", icon: AudioIcon },
+  { key: "studio", icon: SettingsIcon },
 ] as const;
 
 type PlayerId = "interview" | "broll";
@@ -203,7 +205,7 @@ export function PhonePlayer<K extends string>({
               playing ? "opacity-0" : "opacity-100",
             )}
           >
-            <Play className="ml-0.5 size-5 text-black" />
+            <PlayIcon className="ml-0.5 size-5 text-black" />
           </span>
         </button>
 
@@ -225,11 +227,11 @@ export function PhonePlayer<K extends string>({
         >
           {muted ? (
             <>
-              <VolumeX className="size-3.5" />
+              <MuteIcon className="size-3.5" />
               {t("tapForSound")}
             </>
           ) : (
-            <Volume2 className="size-3.5" />
+            <VolumeIcon className="size-3.5" />
           )}
         </button>
 
@@ -359,7 +361,7 @@ export function DynamicEditsSection() {
 
               <div className="flex w-full flex-col items-center lg:w-[360px]">
                 <h3 className="flex h-[42px] items-center gap-2 rounded-full border bg-background px-4 text-sm font-medium shadow-sm">
-                  <Film className="size-4 text-muted-foreground" />
+                  <LibraryIcon className="size-4 text-muted-foreground" />
                   {t("broll.title")}
                 </h3>
                 <PhonePlayer

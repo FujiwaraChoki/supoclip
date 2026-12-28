@@ -19,7 +19,6 @@
   "personalOff": "La selección personalizada de clips se activa después de {min} clips medidos. {count} medidos hasta ahora.",
   "topClips": "Mejores clips",
   "untitled": "Clip sin título",
-  "hookMeta": "gancho {hook} · ",
   "viewCount": "{count, plural, one {{formatted} vista} other {{formatted} vistas}}",
   "openPost": "Abrir publicación",
   "updated": "Actualizado {ago}",
@@ -33,7 +32,6 @@
   "engagement": "Interacción",
   "predicted": "Puntaje previsto",
   "byLength": "Por duración del clip",
-  "avgViewsPosts": "vistas prom. · {count, plural, one {# publicación} other {# publicaciones}}",
   "duration": {
     "under_20s": "Menos de 20 s",
     "20_to_35s": "20–35 s",

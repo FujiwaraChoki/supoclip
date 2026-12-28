@@ -11,6 +11,11 @@
     "newGeneration": "新建生成",
     "calendar": "日历"
   },
+  "groups": {
+    "publish": "发布",
+    "platform": "平台",
+    "recent": "最近"
+  },
   "search": {
     "generations": "搜索生成记录",
     "label": "搜索",
@@ -86,7 +91,6 @@
   "account": {
     "menu": "账户菜单",
     "minutesLeft": "剩余 {count} 分钟",
-    "planMinutesLeft": "{plan} · 剩余 {count} 分钟",
     "seatPaused": "席位已暂停",
     "usage": "用量",
     "usageThisMonth": "本月用量",

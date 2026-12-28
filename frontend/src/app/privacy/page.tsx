@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
-import { ExternalLink } from "lucide-react";
+import { ExternalIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { intlLocale } from "@/i18n/config";
 import { HOSTED_APP_URL, getSiteUrl } from "@/lib/blog-posts";
@@ -82,7 +82,7 @@ export default async function PrivacyPolicyPage() {
           <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
             <Button variant="ghost" size="sm" className="hidden sm:inline-flex">
               {t("hostedApp")}
-              <ExternalLink className="h-3.5 w-3.5" />
+              <ExternalIcon className="h-3.5 w-3.5" />
             </Button>
           </a>
         </div>

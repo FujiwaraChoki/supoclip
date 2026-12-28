@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Download } from "lucide-react";
+import { DownloadIcon } from "@/components/icons";
 
 import { DesktopAppPicture } from "@/components/marketing/desktop-app-picture";
 import { Badge } from "@/components/ui/badge";
@@ -19,7 +19,7 @@ export function DesktopSection() {
           <h2 className="mt-4 font-display text-3xl font-bold leading-[1.08] tracking-tight text-balance sm:text-4xl [&:lang(zh)]:tracking-normal">{t("title")}</h2>
           <p className="mt-3 text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">{t("body")}</p>
           <Button asChild size="lg" variant="outline" className="mt-6 h-12 rounded-full bg-background px-6">
-            <Link href="/downloads"><Download className="size-4" />{t("cta")}</Link>
+            <Link href="/downloads"><DownloadIcon className="size-4" />{t("cta")}</Link>
           </Button>
           <p className="mt-3 text-sm text-muted-foreground">{t("systems")}</p>
         </div>

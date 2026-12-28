@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
-import { Crown } from "lucide-react";
+import { CrownIcon } from "@/components/icons";
 
 import { UpgradeDialog } from "@/components/billing/upgrade-prompt";
 import { useAgentStatus } from "@/hooks/use-agent-status";
@@ -84,7 +84,7 @@ export function TrialNote({ status, onUpgrade, className }: { status: AgentStatu
       )}
       <span aria-hidden>·</span>
       <button type="button" onClick={() => onUpgrade(trialUsed)} className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
-        <Crown className="size-3 text-brand" />
+        <CrownIcon className="size-3 text-brand" />
         {t(trial ? "unlimited" : "cta")}
       </button>
     </p>

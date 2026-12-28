@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { ExternalLink, Play } from "lucide-react";
+import { ExternalIcon, PlayIcon } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
 import { EXAMPLE_GROUPS, formatClipLength, type ExampleClip, type ExampleGroup, type ExampleSource } from "@/lib/examples";
@@ -81,7 +81,7 @@ export function ExampleCard({ source, clip }: { source: ExampleSource; clip: Exa
                 playback === "preview" && "opacity-0",
               )}
             >
-              <Play aria-hidden className="ml-0.5 size-6 fill-current" />
+              <PlayIcon aria-hidden className="ml-0.5 size-6" />
             </span>
             <span className="absolute bottom-3 right-3 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-xs tabular-nums text-white">
               {formatClipLength(clip.durationSeconds)}
@@ -119,7 +119,7 @@ export function ExampleCard({ source, clip }: { source: ExampleSource; clip: Exa
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
         >
-          {t("card.watchOriginal")} <ExternalLink aria-hidden className="size-3" />
+          {t("card.watchOriginal")} <ExternalIcon aria-hidden className="size-3" />
           <span className="sr-only">{t("card.originalLabel", { title: source.title })}</span>
         </a>
       </p>

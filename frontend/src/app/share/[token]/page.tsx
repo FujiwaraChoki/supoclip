@@ -6,7 +6,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, Link2Off, Sparkles } from "lucide-react";
+import { ArrowRightIcon, SparklesIcon, UnlinkIcon } from "@/components/icons";
 
 import { ClipFocus, ClipTile, type WallClip } from "@/components/app/clip-wall";
 import { HeroClipView } from "@/components/app/hero-clip-view";
@@ -100,7 +100,7 @@ export default function SharedGenerationPage() {
           <Image src="/logo.png" alt="" width={22} height={22} className="size-[22px] dark:invert" priority />{t("brand")}
         </Link>
         <Button asChild size="sm" className="rounded-full">
-          <Link href="/"><Sparkles className="size-4" />{t("makeYourOwn")}</Link>
+          <Link href="/"><SparklesIcon className="size-4" />{t("makeYourOwn")}</Link>
         </Button>
       </div>
     </header>
@@ -125,7 +125,7 @@ export default function SharedGenerationPage() {
       <main className="flex min-h-dvh flex-col bg-canvas">
         {header}
         <div className="flex flex-1 flex-col items-center justify-center px-4 text-center">
-          <span className="flex size-14 items-center justify-center rounded-2xl bg-muted text-muted-foreground"><Link2Off className="size-7" /></span>
+          <span className="flex size-14 items-center justify-center rounded-2xl bg-muted text-muted-foreground"><UnlinkIcon className="size-7" /></span>
           <h1 className="mt-4 font-display text-2xl font-bold tracking-tight">{t("unavailableTitle")}</h1>
           <p role="alert" className="mt-2 max-w-md text-sm text-muted-foreground">{error || t("unavailable")}</p>
           <Button asChild className="mt-6"><Link href="/">{t("createOwn")}</Link></Button>
@@ -221,7 +221,7 @@ export default function SharedGenerationPage() {
               <p className="mt-2 max-w-lg text-sm text-white/65">{t("ctaBody")}</p>
             </div>
             <Button asChild size="lg" className="shrink-0 rounded-full bg-white text-stone-950 hover:bg-white/90">
-              <Link href="/">{t("try")}<ArrowRight className="size-4" /></Link>
+              <Link href="/">{t("try")}<ArrowRightIcon className="size-4" /></Link>
             </Button>
           </div>
         </section>

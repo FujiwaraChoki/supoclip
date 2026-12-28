@@ -5,27 +5,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import {
-  AlertCircle,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Copy,
-  CreditCard,
-  Crown,
-  ExternalLink,
-  Loader2,
-  Mail,
-  Minus,
-  Plus,
-  RefreshCw,
-  Shield,
-  SlidersHorizontal,
-  Sparkles,
-  Trash2,
-  UserMinus,
-  UserPlus,
-  Users,
-} from "lucide-react";
+  AlertIcon, ArrowLeftIcon, ArrowRightIcon, CardIcon, CheckIcon, CopyIcon, CrownIcon, ExternalIcon, LoadingIcon,
+  MailIcon, MinusIcon, PlusIcon, RefreshIcon, SettingsIcon, ShieldIcon, SparklesIcon, TeamIcon, TrashIcon,
+  UserAddIcon, UserRemoveIcon,
+} from "@/components/icons";
 import { toast } from "sonner";
 import { useSession } from "@/lib/auth-client";
 import { monetizationEnabled } from "@/lib/monetization";
@@ -49,6 +32,7 @@ import {
 import { BillingIntervalToggle } from "@/components/billing/upgrade-prompt";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { PAGE_NARROW, PAGE_TITLE } from "@/components/app/page";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -751,7 +735,7 @@ export default function TeamSettingsPage() {
 
   if (isPending || (session?.user && (workspaceLoading || (activeTeamId && loadingDetail && !detail)))) {
     return (
-      <div role="status" aria-label={common("loading")} className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 sm:px-8 md:py-10">
+      <div role="status" aria-label={common("loading")} className={cn(PAGE_NARROW, "space-y-6")}>
         <Skeleton className="h-9 w-48" />
         {[0, 1, 2].map((key) => (
           <Skeleton key={key} className="h-44 w-full rounded-2xl" />
@@ -763,7 +747,7 @@ export default function TeamSettingsPage() {
   if (!session?.user) {
     return (
       <div className="mx-auto max-w-md px-4 py-24 text-center">
-        <h1 className="font-display text-3xl font-bold tracking-tight">{t("signInRequired.title")}</h1>
+        <h1 className={PAGE_TITLE}>{t("signInRequired.title")}</h1>
         <p className="mb-8 mt-3 text-muted-foreground">{t("signInRequired.body")}</p>
         <Button asChild size="lg">
           <Link href="/sign-in?next=/settings/team">{t("signInRequired.action")}</Link>
@@ -776,30 +760,29 @@ export default function TeamSettingsPage() {
   if (!activeTeamId) {
     const preview = calculateTeamPricing(teamConfig.includedSeats, billingInterval, teamConfig);
     return (
-      <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-8 sm:px-8 md:pt-10">
+      <main className={PAGE_NARROW}>
         <Link
           href="/settings"
           className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
         >
-          <ArrowLeft className="size-3.5" />
+          <ArrowLeftIcon className="size-3.5" />
           {t("backToSettings")}
         </Link>
-        <h1 className="font-display text-3xl font-bold tracking-tight">{t("title")}</h1>
+        <h1 className={PAGE_TITLE}>{t("title")}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{t("personalIntro")}</p>
 
         <div className="mt-8 space-y-6">
           {teams.length > 0 && (
-            <section className="rounded-2xl border bg-background">
-              <div className="flex items-start gap-3 border-b px-5 py-4">
-                <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-                  <Users className="size-4" />
+            <section className="rounded-2xl bg-card shadow-surface">
+              <div className="flex items-start gap-3 px-5 pt-5">
+                <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06]">
+                  <TeamIcon className="size-4" />
                 </span>
                 <div>
                   <h2 className="text-sm font-semibold">{t("yourTeams.title")}</h2>
-                  <p className="text-xs text-muted-foreground">{t("yourTeams.description")}</p>
                 </div>
               </div>
-              <div className="divide-y p-2">
+              <div className="p-2">
                 {teams.map((team) => (
                   <div
                     key={team.id}
@@ -827,7 +810,7 @@ export default function TeamSettingsPage() {
                       onClick={() => void openWorkspace(team.id, "/settings/team")}
                     >
                       {t("yourTeams.open")}
-                      <ArrowRight className="size-3.5" />
+                      <ArrowRightIcon className="size-3.5" />
                     </Button>
                   </div>
                 ))}
@@ -836,22 +819,21 @@ export default function TeamSettingsPage() {
           )}
 
           {!teamsAvailable ? (
-            <p className="rounded-2xl border bg-background px-5 py-4 text-sm text-muted-foreground">
+            <p className="rounded-2xl bg-card shadow-surface px-5 py-4 text-sm text-muted-foreground">
               {t("create.unavailable")}
             </p>
           ) : (
-          <section className="rounded-2xl border bg-background">
-            <div className="flex items-start gap-3 border-b px-5 py-4">
+          <section className="rounded-2xl bg-card shadow-surface">
+            <div className="flex items-start gap-3 px-5 pt-5">
               <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand/15 text-brand">
-                <Plus className="size-4" />
+                <PlusIcon className="size-4" />
               </span>
               <div>
                 <h2 className="text-sm font-semibold">{t("create.cardTitle")}</h2>
-                <p className="text-xs text-muted-foreground">{t("create.cardDescription")}</p>
               </div>
             </div>
             <div className="space-y-5 p-5">
-              <div className="rounded-xl border bg-muted/40 p-4">
+              <div className="rounded-xl bg-foreground/[0.04] p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <p className="text-sm font-semibold">{common("plans.team")}</p>
                   <p className="text-sm font-semibold tabular-nums">
@@ -885,7 +867,7 @@ export default function TeamSettingsPage() {
                   />
                 </div>
                 <Button type="submit" disabled={creatingTeam || newTeamName.trim().length < 2}>
-                  {creatingTeam && <Loader2 className="size-4 animate-spin" />}
+                  {creatingTeam && <LoadingIcon className="size-4 animate-spin" />}
                   {creatingTeam ? t("create.creating") : t("create.submit")}
                 </Button>
               </form>
@@ -899,9 +881,9 @@ export default function TeamSettingsPage() {
 
   if (detailError || !detail) {
     return (
-      <main className="mx-auto w-full max-w-3xl px-4 py-12 sm:px-8">
+      <main className={PAGE_NARROW}>
         <Alert className="border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
-          <AlertCircle className="size-4 text-red-500" />
+          <AlertIcon className="size-4 text-red-500" />
           <AlertDescription className="text-sm text-red-700 dark:text-red-300">
             {detailError || t("errors.loadFailed")}
           </AlertDescription>
@@ -914,7 +896,7 @@ export default function TeamSettingsPage() {
           disabled={loadingDetail}
           onClick={retryDetail}
         >
-          {loadingDetail && <Loader2 className="size-3.5 animate-spin" />}
+          {loadingDetail && <LoadingIcon className="size-3.5 animate-spin" />}
           {t("invite.retry")}
         </Button>
       </main>
@@ -962,18 +944,18 @@ export default function TeamSettingsPage() {
   );
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 pb-20 pt-8 sm:px-8 md:pt-10">
+    <main className={PAGE_NARROW}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link
             href="/settings"
             className="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
           >
-            <ArrowLeft className="size-3.5" />
+            <ArrowLeftIcon className="size-3.5" />
             {t("backToSettings")}
           </Link>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-display text-3xl font-bold tracking-tight">{detail.team.name}</h1>
+            <h1 className={PAGE_TITLE}>{detail.team.name}</h1>
             <Badge variant="secondary">{t(`roles.${detail.currentUserRole}`)}</Badge>
             {monetizationEnabled && (
               <Badge variant={hasTeamAccess ? "default" : "outline"} className="capitalize">
@@ -981,7 +963,6 @@ export default function TeamSettingsPage() {
               </Badge>
             )}
           </div>
-          <p className="mt-1 text-sm text-muted-foreground">{t("teamIntro")}</p>
         </div>
 
         <Button
@@ -998,7 +979,7 @@ export default function TeamSettingsPage() {
       <div className="mt-8 space-y-6">
         {paymentNeedsUpdate && (
           <Alert className="border-amber-300 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/40">
-            <AlertCircle className="size-4 text-amber-600" />
+            <AlertIcon className="size-4 text-amber-600" />
             <AlertDescription className="flex flex-wrap items-center justify-between gap-3 text-sm text-amber-900 dark:text-amber-200">
               <span>{t("billing.paymentFailed")}</span>
               {detail.permissions.canManageBilling && detail.team.hasStripeCustomer && (
@@ -1018,7 +999,7 @@ export default function TeamSettingsPage() {
 
         {detail.team.cancelAt && (
           <Alert>
-            <AlertCircle className="size-4" />
+            <AlertIcon className="size-4" />
             <AlertDescription className="text-sm">
               {t("billing.cancelScheduled", {
                 date: formatShortDate(detail.team.cancelAt) ?? detail.team.cancelAt,
@@ -1029,7 +1010,7 @@ export default function TeamSettingsPage() {
 
         {/* Overview metrics */}
         <section className="grid gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border bg-background p-4">
+          <div className="rounded-2xl bg-card shadow-surface p-4">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>{t("overview.pooledVideo")}</span>
               <span className="tabular-nums font-medium text-foreground">
@@ -1039,7 +1020,7 @@ export default function TeamSettingsPage() {
               </span>
             </div>
             {limitMinutes !== null && (
-              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-foreground/10">
                 <div className="h-full rounded-full bg-brand" style={{ width: `${minutesPct}%` }} />
               </div>
             )}
@@ -1063,7 +1044,7 @@ export default function TeamSettingsPage() {
               )}
           </div>
 
-          <div className="rounded-2xl border bg-background p-4">
+          <div className="rounded-2xl bg-card shadow-surface p-4">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>{t("overview.aiEdits")}</span>
               <span className="tabular-nums font-medium text-foreground">
@@ -1073,7 +1054,7 @@ export default function TeamSettingsPage() {
               </span>
             </div>
             {limitAiEdits !== null && (
-              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-foreground/10">
                 <div className="h-full rounded-full bg-brand" style={{ width: `${aiPct}%` }} />
               </div>
             )}
@@ -1088,7 +1069,7 @@ export default function TeamSettingsPage() {
             )}
           </div>
 
-          <div className="rounded-2xl border bg-background p-4">
+          <div className="rounded-2xl bg-card shadow-surface p-4">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>{t("overview.seats")}</span>
               <span className="tabular-nums font-medium text-foreground">
@@ -1098,7 +1079,7 @@ export default function TeamSettingsPage() {
                 })}
               </span>
             </div>
-            <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-muted">
+            <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-foreground/10">
               <div
                 className={cn(
                   "h-full rounded-full",
@@ -1117,14 +1098,14 @@ export default function TeamSettingsPage() {
         </section>
 
         {detail.team.subscriptionProvider === "grant" && detail.team.billingPeriodEnd && (
-          <p className="rounded-xl border p-4 text-sm">
+          <p className="rounded-xl bg-foreground/[0.04] p-4 text-sm">
             {common("grantExpiry", { date: new Date(detail.team.billingPeriodEnd).toLocaleString() })}
           </p>
         )}
-        <section id="seats" className="scroll-mt-6 rounded-2xl border bg-background">
-          <div className="flex items-start gap-3 border-b px-5 py-4">
-            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-              <CreditCard className="size-4" />
+        <section id="seats" className="scroll-mt-6 rounded-2xl bg-card shadow-surface">
+          <div className="flex items-start gap-3 px-5 pt-5">
+            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06]">
+              <CardIcon className="size-4" />
             </span>
             <div className="min-w-0 flex-1">
               <h2 className="text-sm font-semibold">{t("billing.title")}</h2>
@@ -1143,7 +1124,7 @@ export default function TeamSettingsPage() {
               />
             )}
 
-            <div className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-4 rounded-xl bg-foreground/[0.04] p-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-sm font-semibold">{t("seats.stepperTitle")}</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
@@ -1172,7 +1153,7 @@ export default function TeamSettingsPage() {
                   onClick={() => setDesiredSeats((value) => Math.max(minAllowedSeats, value - 1))}
                   aria-label={t("seats.decrease")}
                 >
-                  <Minus className="size-4" />
+                  <MinusIcon className="size-4" />
                 </Button>
                 <span className="w-12 text-center font-display text-xl font-bold tabular-nums">
                   {clampedDesiredSeats}
@@ -1189,7 +1170,7 @@ export default function TeamSettingsPage() {
                   onClick={() => setDesiredSeats((value) => Math.min(MAX_TEAM_SEATS, value + 1))}
                   aria-label={t("seats.increase")}
                 >
-                  <Plus className="size-4" />
+                  <PlusIcon className="size-4" />
                 </Button>
               </div>
             </div>
@@ -1201,7 +1182,7 @@ export default function TeamSettingsPage() {
             )}
 
             {/* Live pricing + capacity breakdown */}
-            <div className="space-y-2 rounded-xl border p-4 text-sm">
+            <div className="space-y-2 rounded-xl bg-foreground/[0.04] p-4 text-sm">
               <div className="flex items-center justify-between gap-2 text-muted-foreground">
                 <span>
                   {t("billing.baseLine", {
@@ -1231,7 +1212,7 @@ export default function TeamSettingsPage() {
                   </span>
                 </div>
               )}
-              <div className="flex items-baseline justify-between gap-2 border-t pt-2.5 font-semibold">
+              <div className="flex items-baseline justify-between gap-2 pt-1 font-semibold">
                 <span>
                   {t("billing.totalLine", {
                     seats: pricing.seats,
@@ -1259,9 +1240,9 @@ export default function TeamSettingsPage() {
                 {monetizationEnabled && !isSubscribed ? (
                   <Button type="button" onClick={() => void handleCheckout()} disabled={billingBusy}>
                     {billingBusy ? (
-                      <Loader2 className="size-4 animate-spin" />
+                      <LoadingIcon className="size-4 animate-spin" />
                     ) : (
-                      <Sparkles className="size-4" />
+                      <SparklesIcon className="size-4" />
                     )}
                     {billingBusy ? t("billing.openingCheckout") : t("billing.startPlan")}
                   </Button>
@@ -1272,7 +1253,7 @@ export default function TeamSettingsPage() {
                       onClick={() => void handleUpdateSeats()}
                       disabled={billingBusy || !seatsChanged}
                     >
-                      {billingBusy && <Loader2 className="size-4 animate-spin" />}
+                      {billingBusy && <LoadingIcon className="size-4 animate-spin" />}
                       {t("seats.saveButton", { count: clampedDesiredSeats })}
                     </Button>
                     {monetizationEnabled && detail.team.hasStripeCustomer && (
@@ -1283,7 +1264,7 @@ export default function TeamSettingsPage() {
                         disabled={billingBusy}
                       >
                         {t("billing.managePortal")}
-                        <ExternalLink className="size-3.5" />
+                        <ExternalIcon className="size-3.5" />
                       </Button>
                     )}
                   </>
@@ -1293,7 +1274,7 @@ export default function TeamSettingsPage() {
                 )}
               </div>
             ) : (
-              <p className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              <p className="rounded-lg bg-foreground/[0.04] px-3 py-2 text-xs text-muted-foreground">
                 {t("billing.ownerOnlyNotice")}
               </p>
             )}
@@ -1301,10 +1282,10 @@ export default function TeamSettingsPage() {
         </section>
 
         {/* Members & Pending Invitations */}
-        <section className="rounded-2xl border bg-background">
-          <div className="flex items-start gap-3 border-b px-5 py-4">
-            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-              <Users className="size-4" />
+        <section className="rounded-2xl bg-card shadow-surface">
+          <div className="flex items-start gap-3 px-5 pt-5">
+            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06]">
+              <TeamIcon className="size-4" />
             </span>
             <div className="min-w-0 flex-1">
               <h2 className="text-sm font-semibold">{t("members.title")}</h2>
@@ -1322,14 +1303,14 @@ export default function TeamSettingsPage() {
               <div className="space-y-3">
                 {needsPlanToInvite && (
                   <Alert>
-                    <AlertCircle className="size-4" />
+                    <AlertIcon className="size-4" />
                     <AlertDescription className="text-xs">{t("members.subscribeToInvite")}</AlertDescription>
                   </Alert>
                 )}
 
                 {atSeatCap && !needsPlanToInvite && (
                   <Alert className="border-amber-300 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/40">
-                    <AlertCircle className="size-4 text-amber-600" />
+                    <AlertIcon className="size-4 text-amber-600" />
                     <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
                       <span>
                         {t("seats.capReachedBanner", {
@@ -1384,16 +1365,16 @@ export default function TeamSettingsPage() {
                   )}
                   <Button type="submit" disabled={inviting || atSeatCap || needsPlanToInvite || !inviteEmail.trim()}>
                     {inviting ? (
-                      <Loader2 className="size-4 animate-spin" />
+                      <LoadingIcon className="size-4 animate-spin" />
                     ) : (
-                      <UserPlus className="size-4" />
+                      <UserAddIcon className="size-4" />
                     )}
                     {inviting ? t("members.inviting") : t("members.inviteButton")}
                   </Button>
                 </form>
 
                 {lastInviteLink && (
-                  <div className="rounded-xl border bg-muted/40 p-3.5 text-xs">
+                  <div className="rounded-xl bg-foreground/[0.04] p-3.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-medium text-foreground">
                         {lastInviteLink.emailSent
@@ -1407,7 +1388,7 @@ export default function TeamSettingsPage() {
                         className="h-7 px-2.5 text-xs"
                         onClick={() => void copyInviteUrl(lastInviteLink.url)}
                       >
-                        {copiedLink ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                        {copiedLink ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
                         {copiedLink ? t("actions.copied") : t("members.copyInviteLink")}
                       </Button>
                     </div>
@@ -1424,7 +1405,7 @@ export default function TeamSettingsPage() {
               <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 {t("members.activeHeading", { count: detail.members.length })}
               </h3>
-              <div className="divide-y rounded-xl border">
+              <div className="rounded-xl">
                 {detail.members.map((member) => {
                   const isSelf = member.userId === session.user.id;
                   const canEditRole =
@@ -1479,10 +1460,10 @@ export default function TeamSettingsPage() {
                               {hasMinuteCap ? (
                                 <span
                                   className={cn(
-                                    "inline-flex items-center rounded-md border px-1.5 py-0.5 font-medium",
+                                    "inline-flex items-center rounded-md px-1.5 py-0.5 font-medium",
                                     minuteCapHit
-                                      ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
-                                      : "border-border bg-muted/50 text-foreground",
+                                      ? "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                                      : "bg-foreground/[0.06] text-foreground",
                                   )}
                                 >
                                   {member.monthlyMinuteLimit === 0
@@ -1501,10 +1482,10 @@ export default function TeamSettingsPage() {
                               {hasAiCap ? (
                                 <span
                                   className={cn(
-                                    "inline-flex items-center rounded-md border px-1.5 py-0.5 font-medium",
+                                    "inline-flex items-center rounded-md px-1.5 py-0.5 font-medium",
                                     aiCapHit
-                                      ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
-                                      : "border-border bg-muted/50 text-foreground",
+                                      ? "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                                      : "bg-foreground/[0.06] text-foreground",
                                   )}
                                 >
                                   {member.monthlyAiEditLimit === 0
@@ -1534,7 +1515,7 @@ export default function TeamSettingsPage() {
                             onClick={() => openLimitsDialog(member)}
                             className="h-8 gap-1.5 px-2.5 text-xs"
                           >
-                            <SlidersHorizontal className="size-3.5" />
+                            <SettingsIcon className="size-3.5" />
                             <span>{t("members.limitsButton")}</span>
                             {hasCustomLimits && (
                               <span
@@ -1566,8 +1547,8 @@ export default function TeamSettingsPage() {
                           </Select>
                         ) : (
                           <Badge variant={member.role === "owner" ? "default" : "secondary"} className="gap-1">
-                            {member.role === "owner" && <Crown className="size-3" />}
-                            {member.role === "admin" && <Shield className="size-3" />}
+                            {member.role === "owner" && <CrownIcon className="size-3" />}
+                            {member.role === "admin" && <ShieldIcon className="size-3" />}
                             {t(`roles.${member.role}`)}
                           </Badge>
                         )}
@@ -1582,9 +1563,9 @@ export default function TeamSettingsPage() {
                             className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
                           >
                             {busy ? (
-                              <Loader2 className="size-3.5 animate-spin" />
+                              <LoadingIcon className="size-3.5 animate-spin" />
                             ) : (
-                              <UserMinus className="size-3.5" />
+                              <UserRemoveIcon className="size-3.5" />
                             )}
                             <span>{isSelf ? t("members.leave") : t("members.remove")}</span>
                           </Button>
@@ -1603,11 +1584,11 @@ export default function TeamSettingsPage() {
                   {t("members.pendingHeading", { count: detail.invitations.length })}
                 </h3>
                 {detail.invitations.length === 0 ? (
-                  <p className="rounded-xl border border-dashed px-4 py-4 text-center text-xs text-muted-foreground">
+                  <p className="px-4 py-4 text-center text-xs text-muted-foreground">
                     {t("members.noPending")}
                   </p>
                 ) : (
-                  <div className="divide-y rounded-xl border">
+                  <div className="rounded-xl">
                     {detail.invitations.map((invite) => {
                       const busy = busyInviteId === invite.id;
                       return (
@@ -1617,7 +1598,7 @@ export default function TeamSettingsPage() {
                         >
                           <div className="flex min-w-0 items-center gap-3">
                             <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                              <Mail className="size-3.5" />
+                              <MailIcon className="size-3.5" />
                             </span>
                             <div className="min-w-0">
                               <p className="truncate text-sm font-medium">{invite.email}</p>
@@ -1640,9 +1621,9 @@ export default function TeamSettingsPage() {
                               className="h-8 px-2.5 text-xs"
                             >
                               {busy ? (
-                                <Loader2 className="size-3.5 animate-spin" />
+                                <LoadingIcon className="size-3.5 animate-spin" />
                               ) : (
-                                <RefreshCw className="size-3.5" />
+                                <RefreshIcon className="size-3.5" />
                               )}
                               {t("members.resend")}
                             </Button>
@@ -1669,10 +1650,9 @@ export default function TeamSettingsPage() {
 
         {/* Team details (rename) */}
         {detail.permissions.canManageMembers && (
-          <section className="rounded-2xl border bg-background">
-            <div className="border-b px-5 py-4">
+          <section className="rounded-2xl bg-card shadow-surface">
+            <div className="px-5 pt-5">
               <h2 className="text-sm font-semibold">{t("general.title")}</h2>
-              <p className="text-xs text-muted-foreground">{t("general.description")}</p>
             </div>
             <form
               onSubmit={handleRenameTeam}
@@ -1697,7 +1677,7 @@ export default function TeamSettingsPage() {
                   teamNameDraft.trim() === detail.team.name
                 }
               >
-                {savingName && <Loader2 className="size-4 animate-spin" />}
+                {savingName && <LoadingIcon className="size-4 animate-spin" />}
                 {savingName ? common("saving") : common("save")}
               </Button>
             </form>
@@ -1706,14 +1686,14 @@ export default function TeamSettingsPage() {
 
         {/* Danger Zone (owner only) */}
         {detail.permissions.canDeleteTeam && (
-          <section className="rounded-2xl border border-destructive/30 bg-background">
-            <div className="border-b border-destructive/20 px-5 py-4">
+          <section className="rounded-2xl bg-card shadow-surface">
+            <div className="px-5 pt-5">
               <h2 className="text-sm font-semibold text-destructive">{t("danger.title")}</h2>
               <p className="text-xs text-muted-foreground">{t("danger.description")}</p>
             </div>
             <div className="space-y-5 p-5">
               {eligibleTransferTargets.length > 0 && (
-                <div className="flex flex-col gap-3 border-b pb-5 sm:flex-row sm:items-end">
+                <div className="flex flex-col gap-3 pb-5 sm:flex-row sm:items-end">
                   <div className="flex-1 space-y-1.5">
                     <Label htmlFor="transfer-owner-select">{t("danger.transferLabel")}</Label>
                     <Select
@@ -1739,7 +1719,7 @@ export default function TeamSettingsPage() {
                     disabled={!transferTargetId || transferring}
                     onClick={() => void handleTransferOwnership()}
                   >
-                    {transferring && <Loader2 className="size-4 animate-spin" />}
+                    {transferring && <LoadingIcon className="size-4 animate-spin" />}
                     {t("danger.transferAction")}
                   </Button>
                 </div>
@@ -1758,7 +1738,7 @@ export default function TeamSettingsPage() {
                     setDeleteDialogOpen(true);
                   }}
                 >
-                  <Trash2 className="size-4" />
+                  <TrashIcon className="size-4" />
                   {t("danger.deleteAction")}
                 </Button>
               </div>
@@ -1787,7 +1767,7 @@ export default function TeamSettingsPage() {
           </DialogHeader>
           {limitsTarget && (
             <form onSubmit={handleSaveLimits} className="space-y-5">
-              <div className="rounded-xl border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground tabular-nums">
+              <div className="rounded-xl bg-foreground/[0.04] px-3.5 py-2.5 text-xs text-muted-foreground tabular-nums">
                 {t("members.limitsCurrentUsage", {
                   minutes: limitsTarget.usageMinutes ?? 0,
                   aiEdits: limitsTarget.usageAiEdits ?? 0,
@@ -1837,10 +1817,10 @@ export default function TeamSettingsPage() {
                         disabled={savingLimits}
                         onClick={() => setMinuteLimitDraft(preset.value)}
                         className={cn(
-                          "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
+                          "rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
                           active
-                            ? "border-foreground bg-foreground text-background"
-                            : "border-border bg-background text-muted-foreground hover:text-foreground",
+                            ? "bg-foreground text-background"
+                            : "bg-foreground/[0.05] text-muted-foreground hover:text-foreground",
                         )}
                       >
                         {preset.label}
@@ -1884,10 +1864,10 @@ export default function TeamSettingsPage() {
                         disabled={savingLimits}
                         onClick={() => setAiLimitDraft(preset.value)}
                         className={cn(
-                          "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
+                          "rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
                           active
-                            ? "border-foreground bg-foreground text-background"
-                            : "border-border bg-background text-muted-foreground hover:text-foreground",
+                            ? "bg-foreground text-background"
+                            : "bg-foreground/[0.05] text-muted-foreground hover:text-foreground",
                         )}
                       >
                         {preset.label}
@@ -1912,7 +1892,7 @@ export default function TeamSettingsPage() {
                   {t("actions.cancel")}
                 </Button>
                 <Button type="submit" disabled={savingLimits}>
-                  {savingLimits && <Loader2 className="size-4 animate-spin" />}
+                  {savingLimits && <LoadingIcon className="size-4 animate-spin" />}
                   {savingLimits ? t("members.savingLimits") : t("members.saveLimits")}
                 </Button>
               </DialogFooter>
@@ -1956,7 +1936,7 @@ export default function TeamSettingsPage() {
               disabled={deletingTeam || deleteConfirmText.trim() !== detail.team.name}
               onClick={() => void handleDeleteTeam()}
             >
-              {deletingTeam && <Loader2 className="size-4 animate-spin" />}
+              {deletingTeam && <LoadingIcon className="size-4 animate-spin" />}
               {deletingTeam ? t("danger.deleting") : t("danger.deleteAction")}
             </Button>
           </DialogFooter>

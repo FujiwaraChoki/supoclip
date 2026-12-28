@@ -5,7 +5,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
-import { Check, ScanFace } from "lucide-react";
+import { CheckIcon, FaceIcon } from "@/components/icons";
 
 import type { FxCanvas, FxContext2D } from "@/lib/fx/core/host";
 import { isFxTemplate } from "@/lib/fx/core/types";
@@ -183,8 +183,8 @@ export function CaptionStyleTiles({ options, value, onChange, disabled, classNam
           >
             <span
               className={cn(
-                "relative block overflow-hidden rounded-xl ring-1 ring-border transition-[box-shadow,transform] duration-200 group-hover:ring-foreground/40 group-focus-visible:ring-2 group-focus-visible:ring-ring motion-safe:group-active:scale-[0.98]",
-                checked && "ring-2 ring-foreground group-hover:ring-foreground",
+                "relative block overflow-hidden rounded-xl ring-0 transition-[box-shadow,transform] duration-200 group-hover:ring-1 group-hover:ring-foreground/30 group-focus-visible:ring-2 group-focus-visible:ring-ring motion-safe:group-active:scale-[0.98]",
+                checked && "ring-2 ring-foreground group-hover:ring-2 group-hover:ring-foreground",
               )}
             >
               {option.classic
@@ -192,12 +192,12 @@ export function CaptionStyleTiles({ options, value, onChange, disabled, classNam
                 : isFxTemplate(option.id) && <CaptionStyleCanvas template={option.id} line={t("animatedCaptions.demoLine")} sticker={t("animatedCaptions.demoSticker")} />}
               {checked && (
                 <span className="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded-full bg-foreground text-background shadow">
-                  <Check className="size-3" />
+                  <CheckIcon className="size-3" />
                 </span>
               )}
               {isFxTemplate(option.id) && FX_NEEDS_FACE.has(option.id) && (
                 <span className="absolute bottom-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur" title={t("animatedCaptions.needsFace")}>
-                  <ScanFace className="size-3" aria-hidden />
+                  <FaceIcon className="size-3" aria-hidden />
                   <span className="sr-only">{t("animatedCaptions.needsFace")}</span>
                 </span>
               )}

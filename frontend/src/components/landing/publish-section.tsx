@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { BarChart3, CalendarClock, Check, Clock, Sparkles } from "lucide-react";
+import { AnalyticsIcon, CalendarIcon, CheckIcon, ClockIcon, SparklesIcon } from "@/components/icons";
 
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { DEMO_CLIPS } from "@/lib/demo";
@@ -91,7 +91,7 @@ export function WeekCalendar() {
                             )}
                             aria-label={published ? t("published") : t("scheduled")}
                           >
-                            {published ? <Check className="size-3" strokeWidth={3} /> : <span className="size-1.5 rounded-full bg-brand" />}
+                            {published ? <CheckIcon className="size-3" /> : <span className="size-1.5 rounded-full bg-brand" />}
                           </span>
                         )}
                       </div>
@@ -118,9 +118,9 @@ export function PublishSection() {
     { provider: "instagram", live: false },
   ] as const;
   const points = [
-    { key: "schedule", icon: CalendarClock },
-    { key: "drafts", icon: Sparkles },
-    { key: "learn", icon: BarChart3 },
+    { key: "schedule", icon: CalendarIcon },
+    { key: "drafts", icon: SparklesIcon },
+    { key: "learn", icon: AnalyticsIcon },
   ] as const;
 
   return (
@@ -154,7 +154,7 @@ export function PublishSection() {
                     </span>
                   ) : (
                     <span className="flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground">
-                      <Clock className="size-3" />
+                      <ClockIcon className="size-3" />
                       {t("platforms.soon")}
                     </span>
                   )}

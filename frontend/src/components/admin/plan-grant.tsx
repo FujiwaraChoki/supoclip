@@ -3,7 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { CalendarClock } from "lucide-react";
+import { CalendarIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatBillingPlanName } from "@/lib/billing-plans";
@@ -59,7 +59,7 @@ export function PlanGrant({ personal, teams }: { personal: Target; teams: Target
 
   return (
     <form className="space-y-3 border-b p-5 text-sm" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <h3 className="flex items-center gap-2 font-semibold"><CalendarClock size={16} />{t("title")}</h3>
+      <h3 className="flex items-center gap-2 font-semibold"><CalendarIcon size={16} />{t("title")}</h3>
       <fieldset className="space-y-3" disabled={busy}>
         <div className="grid gap-3 sm:grid-cols-2">
           <label>{t("workspace")}

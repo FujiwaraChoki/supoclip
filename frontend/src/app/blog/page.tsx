@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
-import { ArrowRight, Clock, ExternalLink, Github, Sparkles } from "lucide-react";
+import { ArrowRightIcon, ClockIcon, ExternalIcon, GithubIcon, SparklesIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { SiteFooter } from "@/components/marketing/site-footer";
@@ -52,7 +52,7 @@ export default async function BlogIndexPage() {
             <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
               <Button variant="ghost" size="sm" className="hidden sm:inline-flex">
                 {t("index.hostedApp")}
-                <ExternalLink className="h-3.5 w-3.5" />
+                <ExternalIcon className="h-3.5 w-3.5" />
               </Button>
             </a>
             <Link href="/sign-up">
@@ -66,12 +66,12 @@ export default async function BlogIndexPage() {
         <div className="mx-auto max-w-6xl px-6 py-16 md:py-20">
           <div className="mb-5 flex flex-wrap gap-2">
             <Badge variant="secondary" className="gap-2">
-              <Sparkles className="h-3.5 w-3.5" />
+              <SparklesIcon className="h-3.5 w-3.5" />
               {t("index.creatorGuides")}
             </Badge>
             <a href={HOSTED_APP_URL} target="_blank" rel="noopener noreferrer">
               <Badge variant="outline" className="gap-2">
-                <ExternalLink className="h-3.5 w-3.5" />
+                <ExternalIcon className="h-3.5 w-3.5" />
                 {t("index.tryHosted")}
               </Badge>
             </a>
@@ -99,7 +99,7 @@ export default async function BlogIndexPage() {
             <div className="mb-5 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
               <Badge variant="outline">{featuredPost.category}</Badge>
               <span className="flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5" />
+                <ClockIcon className="h-3.5 w-3.5" />
                 {featuredPost.readingTime}
               </span>
             </div>
@@ -115,10 +115,10 @@ export default async function BlogIndexPage() {
             <div className="mt-8 flex flex-wrap gap-3">
               <span className="inline-flex items-center gap-2 text-sm font-semibold">
                 {t("index.readArticle")}
-                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                <ArrowRightIcon className="h-4 w-4 transition-transform group-hover:translate-x-1" />
               </span>
               {!featuredPost.languages ? <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-                <Github className="h-4 w-4" />
+                <GithubIcon className="h-4 w-4" />
                 {t("index.openSource")}
               </span> : null}
             </div>
@@ -128,7 +128,7 @@ export default async function BlogIndexPage() {
 
         </Link>
 
-        {posts.length > 1 && <section className="mt-12" aria-labelledby="more-articles"><h2 id="more-articles" className="text-2xl font-bold">{t("index.moreGuides")}</h2><div className="mt-6 grid gap-4 sm:grid-cols-2">{posts.slice(1).map(post => <Link key={post.slug} href={`/blog/${post.slug}`} lang={contentLangAttr(post.languages, locale)} className="rounded-xl border p-6 hover:border-foreground/30"><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{post.category}</p><h3 className="mt-3 text-xl font-bold">{post.title}</h3><p className="mt-3 text-sm leading-7 text-muted-foreground">{post.summary}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-semibold">{t("index.readArticle")}<ArrowRight className="h-4 w-4" /></span></Link>)}</div></section>}
+        {posts.length > 1 && <section className="mt-12" aria-labelledby="more-articles"><h2 id="more-articles" className="text-2xl font-bold">{t("index.moreGuides")}</h2><div className="mt-6 grid gap-4 sm:grid-cols-2">{posts.slice(1).map(post => <Link key={post.slug} href={`/blog/${post.slug}`} lang={contentLangAttr(post.languages, locale)} className="rounded-xl border p-6 hover:border-foreground/30"><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{post.category}</p><h3 className="mt-3 text-xl font-bold">{post.title}</h3><p className="mt-3 text-sm leading-7 text-muted-foreground">{post.summary}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-semibold">{t("index.readArticle")}<ArrowRightIcon className="h-4 w-4" /></span></Link>)}</div></section>}
         <section className="mt-14" aria-labelledby="product-guides-heading">
           <h2 id="product-guides-heading" className="text-2xl font-bold tracking-tight">
             {t("index.productGuides")}

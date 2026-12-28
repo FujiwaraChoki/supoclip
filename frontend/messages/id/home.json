@@ -29,6 +29,8 @@
   "removeFile": "Hapus file",
   "youtubeUrl": "URL YouTube, Twitch, atau Kick",
   "urlPlaceholder": "Tempel tautan VOD/clip YouTube, Twitch, atau Kick",
+  "pasteLink": "Tempel tautan",
+  "orUpload": "atau unggah file",
   "uploadFile": "Unggah file video",
   "upload": "Unggah",
   "defaultTemplate": "Bawaan",
@@ -84,8 +86,6 @@
     "on": "Aktif",
     "off": "Nonaktif"
   },
-  "cleanupTitle": "Pembersihan clip",
-  "cleanupBody": "Rapatkan jeda kosong dan potong suara pengisi saat render.",
   "cleanupMore": "Opsi lainnya",
   "shortenPauses": "Perpendek jeda panjang",
   "shortenPausesHint": "Potong keheningan yang lebih lama dari ini jadi napas pendek",
@@ -175,13 +175,6 @@
       "label": "Trailer",
       "hint": "Satu cuplikan singkat yang bikin orang ingin menonton video lengkapnya"
     }
-  },
-  "subtitleByWorkflow": {
-    "highlights": "Masukkan video panjang. Dapatkan clip ber-caption, siap diposting.",
-    "series": "Masukkan video panjang. Dapatkan seri bernomor yang bikin penonton terus mengikuti.",
-    "topic": "Masukkan video panjang. Dapatkan setiap momen kuat tentang topik kamu.",
-    "recap": "Masukkan video panjang. Dapatkan satu video pendek berisi poin-poin utama.",
-    "trailer": "Masukkan video panjang. Dapatkan cuplikan singkat yang bikin orang ingin menonton semuanya."
   },
   "generateByWorkflow": {
     "highlights": "Buat clip",
@@ -283,7 +276,6 @@
   },
   "advanced": {
     "chip": "Lanjutan",
-    "title": "Lanjutan",
     "body": "Pengaturan bawaan cocok untuk sebagian besar video. Ubah hanya jika ada alasannya.",
     "auto": "Otomatis",
     "reset": "Kembalikan ke bawaan",
@@ -361,7 +353,6 @@
   "edits": {
     "section": "Editan",
     "title": "Intensitas editan",
-    "body": "AI menandai momen yang penting. Kamu yang pilih seberapa keras tiap momen menghantam.",
     "intensity": {
       "off": {
         "label": "Mati",

@@ -5,19 +5,9 @@ import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import {
-  AlertCircle,
-  AlertTriangle,
-  Check,
-  Clock,
-  ExternalLink,
-  Loader2,
-  MoreHorizontal,
-  RefreshCw,
-  RotateCcw,
-  Send,
-  Trash2,
-  XCircle,
-} from "lucide-react";
+  AlertIcon, CheckIcon, ClockIcon, ErrorIcon, ExternalIcon, LoadingIcon, MoreIcon, PublishIcon, RefreshIcon,
+  RestartIcon, TrashIcon, WarningIcon,
+} from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -135,14 +125,14 @@ function PostStatus({ post }: { post: SocialPost }) {
     case "publishing":
       return (
         <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-          <Loader2 className="size-3.5 animate-spin" />
+          <LoadingIcon className="size-3.5 animate-spin" />
           {post.status === "queued" ? t("postStatus.starting") : t("postStatus.uploading")}
         </span>
       );
     case "scheduled":
       return (
         <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-          <Clock className="size-3.5" />
+          <ClockIcon className="size-3.5" />
           {post.scheduled_for ? formatDateTime(post.scheduled_for) : t("postStatus.scheduled")}
         </span>
       );
@@ -240,7 +230,7 @@ export function ClipPostList({ posts, onChanged }: ClipPostListProps) {
         const canRemove = post.status !== "queued" && post.status !== "publishing";
         const hasMenu = canCancel || canRetry || canRefresh || canRemove;
         return (
-          <div key={post.id} className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5 text-sm">
+          <div key={post.id} className="flex items-center gap-3 rounded-lg bg-muted px-3 py-2.5 text-sm">
             <SocialProviderIcon provider={post.provider} href={post.external_url ?? undefined} className="text-muted-foreground" />
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-2">
@@ -259,7 +249,7 @@ export function ClipPostList({ posts, onChanged }: ClipPostListProps) {
             {post.status === "published" && post.external_url && (
               <Button asChild size="icon" variant="ghost" className="size-8 text-muted-foreground">
                 <a href={post.external_url} target="_blank" rel="noreferrer" aria-label={t("openPost")}>
-                  <ExternalLink className="size-4" />
+                  <ExternalIcon className="size-4" />
                 </a>
               </Button>
             )}
@@ -267,29 +257,29 @@ export function ClipPostList({ posts, onChanged }: ClipPostListProps) {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button size="icon" variant="ghost" className="size-8 text-muted-foreground" disabled={busy} aria-label={t("postActions")}>
-                    {busy ? <Loader2 className="size-4 animate-spin" /> : <MoreHorizontal className="size-4" />}
+                    {busy ? <LoadingIcon className="size-4 animate-spin" /> : <MoreIcon className="size-4" />}
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {canRefresh && (
                     <DropdownMenuItem onSelect={() => runPostAction(post, "refresh-metrics")}>
-                      <RefreshCw /> {t("refreshMetrics")}
+                      <RefreshIcon /> {t("refreshMetrics")}
                     </DropdownMenuItem>
                   )}
                   {canRetry && (
                     <DropdownMenuItem onSelect={() => runPostAction(post, "retry")}>
-                      <RotateCcw /> {t("tryAgain")}
+                      <RestartIcon /> {t("tryAgain")}
                     </DropdownMenuItem>
                   )}
                   {canCancel && (
                     <DropdownMenuItem onSelect={() => runPostAction(post, "cancel")}>
-                      <XCircle /> {t("cancelPost")}
+                      <ErrorIcon /> {t("cancelPost")}
                     </DropdownMenuItem>
                   )}
                   {canRemove && (canRefresh || canRetry || canCancel) && <DropdownMenuSeparator />}
                   {canRemove && (
                     <DropdownMenuItem variant="destructive" onSelect={() => runPostAction(post, "delete")}>
-                      <Trash2 /> {t("remove")}
+                      <TrashIcon /> {t("remove")}
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
@@ -550,7 +540,7 @@ export function ClipPublishButton({
   return (
     <>
       <Button size="sm" variant="outline" onClick={openSheet}>
-        <Send className="w-4 h-4" />
+        <PublishIcon className="w-4 h-4" />
         {t("publish")}
       </Button>
 
@@ -566,14 +556,14 @@ export function ClipPublishButton({
           <div className="px-4 pb-4 space-y-5">
             {error && (
               <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" />
+                <AlertIcon className="h-4 w-4" />
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
 
             {clip.has_unapplied_edits && (
               <Alert className="border-amber-500/30 bg-amber-500/5">
-                <AlertTriangle className="h-4 w-4" />
+                <WarningIcon className="h-4 w-4" />
                 <AlertDescription>
                   {t.rich("unappliedEditsWarning", {
                     link: (chunks) => (
@@ -590,11 +580,11 @@ export function ClipPublishButton({
             )}
 
             {pausedConnected && (
-              <p role="status" className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">{t("tiktokPaused")}</p>
+              <p role="status" className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">{t("tiktokPaused")}</p>
             )}
 
             {activeConnections.length === 0 ? (
-              <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+              <div className="rounded-lg bg-muted p-4 text-sm text-muted-foreground">
                 {t.rich("emptyAccounts", {
                   link: (chunks) => (
                     <Link href="/settings/social" className="font-medium text-foreground underline underline-offset-4">
@@ -617,12 +607,12 @@ export function ClipPublishButton({
                       const inputId = `publish-account-${clip.id}-${connection.id}`;
                       return (
                         <div key={connection.id}>
-                          <label htmlFor={inputId} className={`flex items-center gap-3 rounded-xl border p-3 transition-colors ${selected ? "border-foreground/40 bg-muted/50" : "hover:bg-muted/30"} ${unavailable || locked || isSubmitting ? "cursor-default opacity-70" : "cursor-pointer"}`}>
+                          <label htmlFor={inputId} className={`flex items-center gap-3 rounded-xl p-3 transition-colors ${selected ? "bg-accent" : "hover:bg-muted"} ${unavailable || locked || isSubmitting ? "cursor-default opacity-70" : "cursor-pointer"}`}>
                             {connection.provider === "youtube" ? <span className="size-5 shrink-0" aria-hidden /> : <SocialProviderIcon provider={connection.provider} className="size-5 shrink-0" />}
                             <span className="min-w-0 flex-1">
                               <span className="block text-sm font-medium">{PROVIDER_LABELS[connection.provider]}</span>
                               <span className="block truncate text-xs text-muted-foreground">{connectionLabel(connection)}{unavailable ? t("reconnectRequired") : ""}</span>
-                              {result?.status === "accepted" && <span className="mt-1 flex items-center gap-1 text-xs"><Check className="size-3" />{result.scheduled ? t("postStatus.scheduled") : t("postStatus.queued")}</span>}
+                              {result?.status === "accepted" && <span className="mt-1 flex items-center gap-1 text-xs"><CheckIcon className="size-3" />{result.scheduled ? t("postStatus.scheduled") : t("postStatus.queued")}</span>}
                             </span>
                             <Checkbox id={inputId} checked={selected} onCheckedChange={() => toggleAccount(connection.id)} disabled={unavailable || locked || isSubmitting} aria-label={`${PROVIDER_LABELS[connection.provider]} · ${connectionLabel(connection)}`} />
                           </label>
@@ -652,7 +642,7 @@ export function ClipPublishButton({
                   <div className="flex items-center justify-between gap-2">
                     <Label htmlFor={`publish-caption-${clip.id}`}>{t("caption")}</Label>
                     <Button type="button" size="sm" variant="ghost" disabled={isGeneratingCaption || isSubmitting || pendingConnections.length === 0} onClick={() => void generateCaption(pendingConnections[0].id)}>
-                      {isGeneratingCaption ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+                      {isGeneratingCaption ? <LoadingIcon className="size-4 animate-spin" /> : <RefreshIcon className="size-4" />}
                       {isGeneratingCaption ? t("generatingCaption") : t("generateCaption")}
                     </Button>
                   </div>
@@ -706,7 +696,7 @@ export function ClipPublishButton({
                   );
                 })}
 
-                <div className="flex items-center justify-between rounded-lg border p-3">
+                <div className="flex items-center justify-between rounded-lg bg-muted p-3">
                   <div>
                     <p className="text-sm font-medium">{t("scheduleLater")}</p>
                     <p className="text-xs text-muted-foreground">{t("scheduleHint")}</p>
@@ -736,7 +726,7 @@ export function ClipPublishButton({
             </Button>
             {activeConnections.length > 0 && (
               <Button onClick={handleSubmit} disabled={isSubmitting || isGeneratingCaption || pendingConnections.length === 0 || !privacyReady}>
-                {isSubmitting ? <Loader2 className="size-4 animate-spin" /> : schedule ? <Clock className="size-4" /> : <Send className="size-4" />}
+                {isSubmitting ? <LoadingIcon className="size-4 animate-spin" /> : schedule ? <ClockIcon className="size-4" /> : <PublishIcon className="size-4" />}
                 {isSubmitting ? (schedule ? t("scheduling") : t("publishing")) : schedule ? (pendingConnections.length > 1 ? t("scheduleToAccounts", { count: pendingConnections.length }) : t("schedule")) : (pendingConnections.length > 1 ? t("publishToAccounts", { count: pendingConnections.length }) : t("publishNow"))}
               </Button>
             )}

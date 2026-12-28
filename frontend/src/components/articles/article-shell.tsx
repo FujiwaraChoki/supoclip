@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
-import { ArrowRight, Github } from "lucide-react";
+import { ArrowRightIcon, GithubIcon } from "@/components/icons";
 
 import { RelatedGuides } from "@/components/marketing/related-guides";
 import { SiteFooter } from "@/components/marketing/site-footer";
@@ -139,9 +139,9 @@ export async function ArticleShell({
             <h2 className="!pt-0 text-2xl font-bold">{cta?.title ?? t("shell.ctaTitle")}</h2>
             <p className="mt-2 text-muted-foreground">{cta?.body ?? t("shell.ctaBody")}</p>
             <div className="mt-5 flex flex-wrap gap-3">
-              <Link href={cta?.href ?? "/sign-up"} className="inline-flex items-center gap-2 rounded-lg bg-foreground px-5 py-3 text-sm font-semibold !text-background !no-underline">{cta?.label ?? t("shell.startClipping")}<ArrowRight className="h-4 w-4" /></Link>
+              <Link href={cta?.href ?? "/sign-up"} className="inline-flex items-center gap-2 rounded-lg bg-foreground px-5 py-3 text-sm font-semibold !text-background !no-underline">{cta?.label ?? t("shell.startClipping")}<ArrowRightIcon className="h-4 w-4" /></Link>
               {cta ? <Link href="/#pricing" className="inline-flex items-center gap-2 rounded-lg border px-5 py-3 text-sm font-semibold !no-underline">{shellExtras.seeHostedPlans}</Link> : null}
-              <a href={GITHUB_URL} className="inline-flex items-center gap-2 rounded-lg border px-5 py-3 text-sm font-semibold !no-underline"><Github className="h-4 w-4" />{t("shell.getSource")}</a>
+              <a href={GITHUB_URL} className="inline-flex items-center gap-2 rounded-lg border px-5 py-3 text-sm font-semibold !no-underline"><GithubIcon className="h-4 w-4" />{t("shell.getSource")}</a>
             </div>
           </section>
         </div>

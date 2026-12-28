@@ -29,6 +29,8 @@
   "removeFile": "Datei entfernen",
   "youtubeUrl": "YouTube-URL",
   "urlPlaceholder": "Füg einen YouTube-Link ein oder zieh eine Videodatei hierher",
+  "pasteLink": "Link einfügen",
+  "orUpload": "oder Datei hochladen",
   "uploadFile": "Eine Videodatei hochladen",
   "upload": "Hochladen",
   "defaultTemplate": "Standard",
@@ -84,8 +86,6 @@
     "on": "An",
     "off": "Aus"
   },
-  "cleanupTitle": "Clip-Bereinigung",
-  "cleanupBody": "Kürzt Leerlauf und schneidet Fülllaute beim Rendern heraus.",
   "cleanupMore": "Weitere Optionen",
   "shortenPauses": "Lange Pausen kürzen",
   "shortenPausesHint": "Kürzt Stille, die länger ist als das, auf einen kurzen Atemzug",
@@ -175,13 +175,6 @@
       "label": "Trailer",
       "hint": "Eine kurze Vorschau, die Lust auf das ganze Video macht"
     }
-  },
-  "subtitleByWorkflow": {
-    "highlights": "Wirf ein langes Video rein. Hol dir untertitelte Clips, die du direkt posten kannst.",
-    "series": "Wirf ein langes Video rein. Hol dir eine nummerierte Serie, bei der die Leute dranbleiben.",
-    "topic": "Wirf ein langes Video rein. Hol dir jeden starken Moment zu deinem Thema.",
-    "recap": "Wirf ein langes Video rein. Hol dir ein kurzes Video mit den wichtigsten Punkten.",
-    "trailer": "Wirf ein langes Video rein. Hol dir eine kurze Vorschau, die Lust aufs ganze Video macht."
   },
   "generateByWorkflow": {
     "highlights": "Clips erzeugen",
@@ -283,7 +276,6 @@
   },
   "advanced": {
     "chip": "Erweitert",
-    "title": "Erweitert",
     "body": "Die Standardwerte passen für die meisten Videos. Ändere nur, wofür du einen Grund hast.",
     "auto": "Automatisch",
     "reset": "Auf Standard zurücksetzen",
@@ -361,7 +353,6 @@
   "edits": {
     "section": "Schnitt",
     "title": "Schnittintensität",
-    "body": "Die KI markiert die Momente, die zählen. Du bestimmst, wie hart jeder einschlägt.",
     "intensity": {
       "off": {
         "label": "Aus",

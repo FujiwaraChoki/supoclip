@@ -7,11 +7,14 @@ import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { motion } from "motion/react";
-import { ChevronLeft, ChevronRight, ExternalLink, Film, Loader2, RotateCcw, XCircle } from "lucide-react";
+import {
+  ChevronLeftIcon, ChevronRightIcon, ErrorIcon, ExternalIcon, LibraryIcon, LoadingIcon, RestartIcon,
+} from "@/components/icons";
 import { toast } from "sonner";
 
 import { AgentMark } from "@/components/agent/agent-mark";
 import { ClipCover } from "@/components/app/clip-cover";
+import { PAGE, PageHeader, tabClass } from "@/components/app/page";
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -115,7 +118,7 @@ function PostChip({ post, onOpen, timeFormat, draggable }: { post: SocialPost; o
       }}
       onClick={onOpen}
       className={cn(
-        "group flex w-full cursor-pointer items-center gap-1.5 rounded-md border bg-background py-1 pl-1 pr-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring text-[11px] leading-tight shadow-xs transition-all hover:-translate-y-px hover:shadow-sm",
+        "group flex w-full cursor-pointer items-center gap-1.5 rounded-md bg-control shadow-control py-1 pl-1 pr-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring text-[11px] leading-tight transition-colors hover:bg-accent dark:bg-accent",
         post.status === "cancelled" && "opacity-60",
         draggable && "cursor-grab active:cursor-grabbing",
       )}
@@ -135,14 +138,14 @@ function PostCardLarge({ post, onOpen, timeFormat, draggable }: { post: SocialPo
       onDragStart={(event) => { event.dataTransfer.setData("text/post-id", post.id); event.dataTransfer.effectAllowed = "move"; }}
       onClick={onOpen}
       className={cn(
-        "group w-full cursor-pointer overflow-hidden rounded-xl border bg-background text-left shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring transition-all hover:-translate-y-0.5 hover:shadow-md",
+        "group w-full cursor-pointer overflow-hidden rounded-xl bg-background dark:bg-accent text-left outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors hover:bg-accent",
         post.status === "cancelled" && "opacity-60",
         draggable && "cursor-grab active:cursor-grabbing",
       )}
     >
       {post.task_id && post.clip_id ? (
         <ClipCover src={clipFileUrl(post.task_id, post.clip_id)} className="aspect-[4/5] w-full" />
-      ) : <div className="flex aspect-[4/5] w-full items-center justify-center bg-muted"><Film className="size-5 text-muted-foreground" /></div>}
+      ) : <div className="flex aspect-[4/5] w-full items-center justify-center bg-muted"><LibraryIcon large className="size-5 text-muted-foreground" /></div>}
       <div className="space-y-0.5 p-2">
         <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <ChipPlatform provider={post.provider} />
@@ -211,6 +214,8 @@ export function PostingCalendar() {
     }
     return map;
   }, [visible]);
+  // Filters for platforms that have posts here, plus any that is switched on.
+  const shownPlatforms = PLATFORMS.filter((platform) => platforms.has(platform) || posts?.some((post) => post.provider === platform));
   const open = (posts ?? []).find((post) => post.id === openId) ?? null;
   const today = startOfDay(new Date());
 
@@ -283,49 +288,50 @@ export function PostingCalendar() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-8 sm:px-6 md:pt-10">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div data-tour="calendar-grid">
-          <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">{t("title")}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t("summary", counts)}</p>
-        </div>
-        {agent?.available && (
-          <Button onClick={() => void planWithAgent()} disabled={planning} variant="outline" className="rounded-full" data-tour="calendar-agent">
-            {planning ? <Loader2 className="size-4 animate-spin" /> : <PebbleIcon className="size-4" />}{t("planWithAgent")}
+    <main className={PAGE}>
+      <PageHeader
+        title={t("title")}
+        description={t("summary", counts)}
+        // An empty calendar offers this in the middle of the page instead.
+        actions={agent?.available && (isLoading || visible.length > 0) && (
+          <Button onClick={() => void planWithAgent()} disabled={planning} variant="outline" data-tour="calendar-agent">
+            {planning ? <LoadingIcon className="size-4 animate-spin" /> : <PebbleIcon className="size-4" />}{t("planWithAgent")}
           </Button>
         )}
-      </div>
+      />
 
-      <div className="mt-6 flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1">
-          <Button variant="outline" size="icon" className="size-8 rounded-full" onClick={() => move(-1)} aria-label={t("previous")}><ChevronLeft className="size-4" /></Button>
-          <Button variant="outline" size="icon" className="size-8 rounded-full" onClick={() => move(1)} aria-label={t("next")}><ChevronRight className="size-4" /></Button>
+      <div data-tour="calendar-grid" className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
+        <h2 className="min-w-0 font-display text-lg font-semibold capitalize tracking-tight">{title}</h2>
+        <div className="flex items-center">
+          <Button variant="ghost" size="icon" className="size-8 rounded-md text-muted-foreground" onClick={() => move(-1)} aria-label={t("previous")}><ChevronLeftIcon className="size-4" /></Button>
+          <Button variant="ghost" size="sm" className="h-8 rounded-md px-2.5 text-muted-foreground" onClick={() => setAnchor(startOfDay(new Date()))}>{t("today")}</Button>
+          <Button variant="ghost" size="icon" className="size-8 rounded-md text-muted-foreground" onClick={() => move(1)} aria-label={t("next")}><ChevronRightIcon className="size-4" /></Button>
         </div>
-        <Button variant="ghost" size="sm" className="h-8 rounded-full" onClick={() => setAnchor(startOfDay(new Date()))}>{t("today")}</Button>
-        <h2 className="ml-1 min-w-0 font-display text-lg font-bold capitalize tracking-tight">{title}</h2>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1" role="group" aria-label={t("filter")}>
-            {PLATFORMS.map((platform) => {
-              const on = platforms.has(platform);
-              return (
-                <button
-                  key={platform}
-                  type="button"
-                  aria-pressed={on}
-                  title={PROVIDER_LABELS[platform]}
-                  onClick={() => setPlatforms((current) => {
-                    const next = new Set(current);
-                    if (next.has(platform)) next.delete(platform); else next.add(platform);
-                    return next;
-                  })}
-                  className={cn("flex h-8 items-center justify-center rounded-full border transition-colors", platform === "youtube" ? "px-3 text-xs" : "w-8", on ? "border-foreground bg-foreground text-background" : "bg-background text-muted-foreground hover:text-foreground")}
-                >
-                  <SocialProviderIcon provider={platform} href={null} className="size-3.5" />
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex rounded-full border bg-muted/50 p-0.5" role="tablist">
+        <div className="ml-auto flex flex-wrap items-center gap-x-6 gap-y-2">
+          {shownPlatforms.length > 0 && (
+            <div className="flex items-center gap-1" role="group" aria-label={t("filter")}>
+              {shownPlatforms.map((platform) => {
+                const on = platforms.has(platform);
+                return (
+                  <button
+                    key={platform}
+                    type="button"
+                    aria-pressed={on}
+                    title={PROVIDER_LABELS[platform]}
+                    onClick={() => setPlatforms((current) => {
+                      const next = new Set(current);
+                      if (next.has(platform)) next.delete(platform); else next.add(platform);
+                      return next;
+                    })}
+                    className={cn("flex h-8 items-center justify-center rounded-md transition-colors", platform === "youtube" ? "px-3 text-xs" : "w-8", on ? "bg-foreground text-background" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
+                  >
+                    <SocialProviderIcon provider={platform} href={null} className="size-3.5" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex gap-0.5" role="tablist">
             {(["month", "week"] as const).map((option) => (
               <button
                 key={option}
@@ -333,7 +339,7 @@ export function PostingCalendar() {
                 role="tab"
                 aria-selected={view === option}
                 onClick={() => setView(option)}
-                className={cn("h-7 rounded-full px-3 text-xs font-medium transition-colors", view === option ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground")}
+                className={tabClass(view === option)}
               >
                 {t(`views.${option}`)}
               </button>
@@ -348,32 +354,28 @@ export function PostingCalendar() {
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-        className="mt-5 hidden overflow-hidden rounded-2xl border bg-background md:block"
+        className="mt-6 hidden md:block"
       >
-        <div className="grid grid-cols-7 border-b bg-muted/40">
+        <div className="grid grid-cols-7">
           {days.slice(0, 7).map((day) => (
             <div key={day.toISOString()} className="px-3 py-2 text-xs font-medium capitalize text-muted-foreground">{formats.weekday.format(day)}</div>
           ))}
         </div>
-        <div className="grid grid-cols-7">
-          {days.map((day, index) => {
+        <div className="grid grid-cols-7 gap-px overflow-hidden rounded-xl bg-border shadow-surface">
+          {days.map((day) => {
             const key = dayKey(day);
             const items = byDay.get(key) ?? [];
             const outside = view === "month" && day.getMonth() !== anchor.getMonth();
             const isToday = sameDay(day, today);
-            const past = day < today;
             const limit = view === "month" ? 3 : 99;
             return (
               <div
                 key={key}
                 {...dropProps(day)}
                 className={cn(
-                  "group/day relative border-b border-r p-1.5 transition-colors",
+                  "group/day relative min-w-0 bg-card p-1.5 transition-colors",
                   view === "month" ? "min-h-[7.5rem]" : "min-h-[28rem]",
-                  (index + 1) % 7 === 0 && "border-r-0",
-                  index >= days.length - 7 && "border-b-0",
-                  outside && "bg-muted/25",
-                  past && !isToday && "bg-muted/15",
+                  outside && "bg-muted",
                   dragOver === key && "bg-brand-soft/60 ring-2 ring-inset ring-brand/40",
                 )}
               >
@@ -412,7 +414,7 @@ export function PostingCalendar() {
               <h3 className={cn("mb-2 text-xs font-medium capitalize", sameDay(day, today) ? "text-foreground" : "text-muted-foreground")}>{formats.dayLong.format(day)}</h3>
               <div className="space-y-1.5">
                 {(byDay.get(dayKey(day)) ?? []).map((post) => (
-                  <button key={post.id} type="button" onClick={() => setOpenId(post.id)} className={cn("flex w-full items-center gap-3 rounded-xl border bg-background p-2 text-left", post.status === "cancelled" && "opacity-60")}>
+                  <button key={post.id} type="button" onClick={() => setOpenId(post.id)} className={cn("flex w-full items-center gap-3 rounded-xl bg-card shadow-surface p-3 text-left", post.status === "cancelled" && "opacity-60")}>
                     {post.task_id && post.clip_id && <ClipCover src={clipFileUrl(post.task_id, post.clip_id)} className="h-12 w-[1.8rem] shrink-0 rounded-md" />}
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><ChipPlatform provider={post.provider} />{formats.time.format(postTime(post))}</span>
@@ -428,16 +430,16 @@ export function PostingCalendar() {
       </div>
 
       {!isLoading && visible.length === 0 && (
-        <div className="mx-auto mt-8 flex max-w-md flex-col items-center rounded-2xl border border-dashed px-6 py-10 text-center">
+        <div className="mx-auto mt-8 flex max-w-md flex-col items-center px-6 py-10 text-center">
           <AgentMark />
           <p className="mt-3 font-medium">{t("empty.title")}</p>
           <p className="mt-1 text-sm text-muted-foreground">{agent?.available ? t("empty.bodyAgent") : t("empty.body")}</p>
           {agent?.available ? (
-            <Button onClick={() => void planWithAgent()} disabled={planning} className="mt-4 rounded-full">
-              {planning ? <Loader2 className="size-4 animate-spin" /> : <PebbleIcon className="size-4" />}{t("planWithAgent")}
+            <Button onClick={() => void planWithAgent()} disabled={planning} className="mt-4">
+              {planning ? <LoadingIcon className="size-4 animate-spin" /> : <PebbleIcon className="size-4" />}{t("planWithAgent")}
             </Button>
           ) : (
-            <Button asChild variant="outline" className="mt-4 rounded-full"><Link href="/list">{t("empty.library")}</Link></Button>
+            <Button asChild variant="outline" className="mt-4"><Link href="/list">{t("empty.library")}</Link></Button>
           )}
         </div>
       )}
@@ -498,7 +500,7 @@ function PostSheet({ post, onClose, onChanged, formats }: {
   return (
     <Sheet open onOpenChange={(value) => { if (!value) onClose(); }}>
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-md">
-        <SheetHeader className="border-b">
+        <SheetHeader>
           <SheetTitle className="flex items-center gap-2 pr-6">
             <SocialProviderIcon provider={post.provider} href={post.external_url ?? undefined} className="size-4 text-sm font-normal text-muted-foreground" />
             <span className="truncate">{post.title || post.hook_title || t("untitled")}</span>
@@ -515,12 +517,12 @@ function PostSheet({ post, onClose, onChanged, formats }: {
             </div>
           )}
           {post.error_message && post.status === "failed" && (
-            <p className="rounded-xl border border-red-500/20 bg-red-500/5 px-3 py-2 text-sm text-red-700 dark:text-red-300">{post.error_message}</p>
+            <p className="rounded-xl bg-red-500/5 px-3 py-2 text-sm text-red-700 dark:text-red-300">{post.error_message}</p>
           )}
           <div className="space-y-1.5">
             <label htmlFor="post-when" className="text-xs font-medium text-muted-foreground">{editable ? t("sheet.when") : t("sheet.wentOut")}</label>
             {editable ? (
-              <input id="post-when" type="datetime-local" value={when} onChange={(event) => setWhen(event.target.value)} className="h-9 w-full rounded-lg border bg-background px-3 text-sm" />
+              <input id="post-when" type="datetime-local" value={when} onChange={(event) => setWhen(event.target.value)} className="h-9 w-full rounded-lg bg-foreground/[0.05] px-3 text-sm" />
             ) : (
               <p className="text-sm">{formats.dayLong.format(date)}, {formats.time.format(date)}</p>
             )}
@@ -545,27 +547,27 @@ function PostSheet({ post, onClose, onChanged, formats }: {
             </div>
           )}
         </div>
-        <div className="mt-auto flex flex-wrap gap-2 border-t p-4">
+        <div className="mt-auto flex flex-wrap gap-2 p-4">
           {editable && (
-            <Button onClick={() => void save()} disabled={!dirty || busy !== null} className="rounded-full">
-              {busy === "saved" && <Loader2 className="size-4 animate-spin" />}{t("sheet.save")}
+            <Button onClick={() => void save()} disabled={!dirty || busy !== null}>
+              {busy === "saved" && <LoadingIcon className="size-4 animate-spin" />}{t("sheet.save")}
             </Button>
           )}
           {(post.status === "scheduled" || post.status === "queued") && (
-            <Button variant="outline" onClick={() => void act("cancelled", () => post_("cancel"))} disabled={busy !== null} className="rounded-full">
-              <XCircle className="size-4" />{t("sheet.cancel")}
+            <Button variant="outline" onClick={() => void act("cancelled", () => post_("cancel"))} disabled={busy !== null}>
+              <ErrorIcon className="size-4" />{t("sheet.cancel")}
             </Button>
           )}
           {post.status === "failed" && (
-            <Button variant="outline" onClick={() => void act("retried", () => post_("retry"))} disabled={busy !== null} className="rounded-full">
-              <RotateCcw className="size-4" />{t("sheet.retry")}
+            <Button variant="outline" onClick={() => void act("retried", () => post_("retry"))} disabled={busy !== null}>
+              <RestartIcon className="size-4" />{t("sheet.retry")}
             </Button>
           )}
           {post.external_url && (
-            <Button asChild variant="outline" className="rounded-full"><a href={post.external_url} target="_blank" rel="noreferrer"><ExternalLink className="size-4" />{t("sheet.view")}</a></Button>
+            <Button asChild variant="outline"><a href={post.external_url} target="_blank" rel="noreferrer"><ExternalIcon className="size-4" />{t("sheet.view")}</a></Button>
           )}
           {post.task_id && (
-            <Button asChild variant="ghost" className="rounded-full"><Link href={`/tasks/${post.task_id}`}>{t("sheet.project")}</Link></Button>
+            <Button asChild variant="ghost"><Link href={`/tasks/${post.task_id}`}>{t("sheet.project")}</Link></Button>
           )}
         </div>
       </SheetContent>

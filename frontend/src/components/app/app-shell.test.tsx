@@ -19,10 +19,12 @@ vi.mock("@/lib/auth-client", () => ({
   signOut: vi.fn(),
 }));
 
+let generations: Array<Record<string, unknown>>;
 let workflowsEnabled: boolean;
 let agentStatus: Record<string, unknown>;
 
 beforeEach(() => {
+  generations = [];
   workflowsEnabled = true;
   agentStatus = { available: false, reason: "plan", has_chats: false, chat_move: null };
   router.path = "/list";
@@ -39,7 +41,7 @@ beforeEach(() => {
     }
     if (url.includes("/api/agent/status")) return Response.json(agentStatus);
     if (url.includes("billing-summary")) return Response.json({ monetization_enabled: false });
-    if (url.includes("/api/tasks")) return Response.json({ tasks: [] });
+    if (url.includes("/api/tasks")) return Response.json({ tasks: generations });
     if (url.includes("announcements")) return Response.json({ announcements: [] });
     if (url.includes("social")) return Response.json({ enabled: false });
     return Response.json({});
@@ -115,4 +117,23 @@ it("tells people the agent moved on the create screen, and keeps saying it until
   expect(screen.getByText("agent moved")).toBeInTheDocument();
   act(() => notice.props!.onDone());
   expect(screen.queryByText("agent moved")).toBeNull();
+});
+
+it("lists the newest generations in the sidebar and highlights the open one instead of the library", async () => {
+  generations = ["a", "b", "c", "d", "e"].map((id) => ({ id, source_title: `Video ${id}`, status: id === "b" ? "processing" : "completed" }));
+  router.path = "/tasks/a";
+  render(<AppShell><p>Page</p></AppShell>, { wrapper: TooltipProvider });
+  expect(await screen.findByRole("link", { name: "Video a" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "Video d" })).toHaveAttribute("href", "/tasks/d");
+  expect(screen.queryByRole("link", { name: "Video e" })).toBeNull();
+  expect(document.querySelector('aside [data-tour="nav-library"]')).not.toHaveAttribute("aria-current");
+});
+
+it("leaves the recent strip out where the page already shows those covers", async () => {
+  generations = [{ id: "a", source_title: "Video a", status: "completed" }];
+  const { rerender } = render(<AppShell><p>Page</p></AppShell>, { wrapper: TooltipProvider });
+  expect(screen.queryByRole("link", { name: "Video a" })).toBeNull();
+  router.path = "/calendar";
+  rerender(<AppShell><p>Page</p></AppShell>);
+  expect(await screen.findByRole("link", { name: "Video a" })).toBeInTheDocument();
 });

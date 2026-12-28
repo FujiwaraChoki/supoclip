@@ -41,10 +41,9 @@
     }
   },
   "title": "资料库",
-  "summary": "{count, plural, one {# 次生成} other {# 次生成}} · 悬停可预览，选中后可批量管理",
+  "summary": "{count, plural, one {# 次生成} other {# 次生成}}",
   "searchPlaceholder": "按标题搜索",
   "searchLabel": "搜索生成记录",
-  "new": "新建",
   "filterLabel": "筛选生成记录",
   "filters": {
     "all": "全部",
@@ -58,7 +57,6 @@
     "video": "按视频"
   },
   "selectAllGenerations": "选择全部生成记录",
-  "selectedOf": "已选 {selected} / {total}",
   "selectAll": "全选",
   "selected": "已选",
   "signInTitle": "需要登录",

@@ -19,7 +19,6 @@
   "personalOff": "Pemilihan clip yang dipersonalisasi aktif setelah {min} clip terukur. {count} terukur sejauh ini.",
   "topClips": "Clip teratas",
   "untitled": "Clip tanpa judul",
-  "hookMeta": "hook {hook} · ",
   "viewCount": "{count, plural, one {{formatted} penayangan} other {{formatted} penayangan}}",
   "openPost": "Buka postingan",
   "updated": "Diperbarui {ago}",
@@ -33,7 +32,6 @@
   "engagement": "Engagement",
   "predicted": "Skor prediksi",
   "byLength": "Per durasi clip",
-  "avgViewsPosts": "rata-rata penayangan · {count, plural, one {# postingan} other {# postingan}}",
   "duration": {
     "under_20s": "Di bawah 20 dtk",
     "20_to_35s": "20–35 dtk",

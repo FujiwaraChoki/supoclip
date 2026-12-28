@@ -7,17 +7,17 @@ import { usePathname, useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bot, CalendarDays, ChartColumn, CornerDownLeft, Film, ListChecks, ListOrdered, Play, Plus, Search, Settings, Share2, Shield, Sparkles, Target, Users,
-} from "lucide-react";
+  AnalyticsIcon, CalendarIcon, ChatIcon, EnterIcon, type Icon, LibraryIcon, LoadingIcon,
+  PlugIcon, PlusIcon, RecapIcon, SearchIcon, SeriesPartsIcon, SettingsIcon, ShareIcon, ShieldIcon, TeamIcon, TopicIcon, TrailerIcon,
+} from "@/components/icons";
 import { useSession } from "@/lib/auth-client";
-import { PebbleIcon } from "@/components/agent/agent-mark";
 import { useAgentStatus } from "@/hooks/use-agent-status";
 import { chatVisible } from "@/lib/agent";
 import { useBillingSummary } from "@/hooks/use-billing-summary";
 import { useSocialAccess } from "@/hooks/use-social-access";
-import { timeAgo, type GenerationSummary } from "@/lib/generations";
+import { coverThumbnailUrl, timeAgo, type GenerationSummary } from "@/lib/generations";
 import { useGenerations } from "@/lib/queries/generations";
-import { StatusBadge } from "@/components/app/status-badge";
+import { ACTIVE_TASK_STATUSES, StatusBadge } from "@/components/app/status-badge";
 import { Announcements } from "@/components/announcements";
 import { MaintenanceBanner } from "@/components/app/maintenance-banner";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -26,6 +26,7 @@ import { availableWorkflows, useWorkflowsInfo } from "@/components/workflow-pick
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Kbd } from "@/components/ui/kbd";
+import { SELECTED } from "@/components/app/page";
 import { cn } from "@/lib/utils";
 import { usePebbleFlow } from "@/components/onboarding/pebble-flow";
 import { pebbleDockActive } from "@/components/onboarding/pebble-dock";
@@ -47,20 +48,23 @@ import type { Workflow } from "@/lib/workflows";
 
 // `mobile: false` keeps an item out of the five-slot mobile tab bar.
 // `social: true` items only show when social publishing is enabled for the user, `chat: true` when they can use the agent.
-type NavItem = { href: string; labelKey: "create" | "library" | "calendar" | "chat" | "social" | "analytics" | "agents" | "settings"; icon: React.ComponentType<{ className?: string }>; match: (path: string) => boolean; mobile?: boolean; social?: boolean; chat?: boolean };
+type NavItem = { href: string; labelKey: "create" | "library" | "calendar" | "chat" | "social" | "analytics" | "agents" | "settings"; icon: Icon; match: (path: string) => boolean; mobile?: boolean; social?: boolean; chat?: boolean; /** Where it sits in the sidebar. */ group: "main" | "publish" | "platform" };
 
 const NAV: NavItem[] = [
-  { href: "/", labelKey: "create", icon: Sparkles, match: (p) => p === "/" },
-  { href: "/list", labelKey: "library", icon: Film, match: (p) => p.startsWith("/list") || p.startsWith("/tasks") },
-  { href: "/calendar", labelKey: "calendar", icon: CalendarDays, match: (p) => p.startsWith("/calendar"), social: true },
+  { href: "/", labelKey: "create", icon: PlusIcon, match: (p) => p === "/", group: "main" },
+  { href: "/list", labelKey: "library", icon: LibraryIcon, match: (p) => p.startsWith("/list") || p.startsWith("/tasks"), group: "main" },
+  { href: "/calendar", labelKey: "calendar", icon: CalendarIcon, match: (p) => p.startsWith("/calendar"), social: true, group: "publish" },
   // On phones Chat is in the header, on every page.
-  { href: "/agent", labelKey: "chat", icon: PebbleIcon, match: (p) => p.startsWith("/agent"), chat: true, mobile: false },
+  { href: "/agent", labelKey: "chat", icon: ChatIcon, match: (p) => p.startsWith("/agent"), chat: true, mobile: false, group: "main" },
   // Accounts are set up once; the calendar takes its slot in the five-slot mobile tab bar.
-  { href: "/settings/social", labelKey: "social", icon: Share2, match: (p) => p.startsWith("/settings/social"), social: true, mobile: false },
-  { href: "/analytics", labelKey: "analytics", icon: ChartColumn, match: (p) => p.startsWith("/analytics"), social: true },
-  { href: "/settings/api-keys", labelKey: "agents", icon: Bot, match: (p) => p.startsWith("/settings/api-keys"), mobile: false },
-  { href: "/settings", labelKey: "settings", icon: Settings, match: (p) => p === "/settings" },
+  { href: "/settings/social", labelKey: "social", icon: ShareIcon, match: (p) => p.startsWith("/settings/social"), social: true, mobile: false, group: "publish" },
+  { href: "/analytics", labelKey: "analytics", icon: AnalyticsIcon, match: (p) => p.startsWith("/analytics"), social: true, group: "publish" },
+  { href: "/settings/api-keys", labelKey: "agents", icon: PlugIcon, match: (p) => p.startsWith("/settings/api-keys"), mobile: false, group: "platform" },
+  { href: "/settings", labelKey: "settings", icon: SettingsIcon, match: (p) => p === "/settings", group: "platform" },
 ];
+
+const RECENT_COUNT = 4;
+const NO_GENERATIONS: GenerationSummary[] = [];
 
 /** What a page tours start on (the create screen, Chat) tells the tour host; other pages need nothing. */
 export type ShellTour = {
@@ -120,7 +124,18 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
   const chat = chatVisible(agentStatus);
   const nav = labeled.filter((item) => (!item.social || socialAccess === true) && (!item.chat || chat));
   const mobileNav = nav.filter((item) => item.mobile !== false);
-  const items = admin ? [...nav, { href: "/admin", label: t("nav.admin"), icon: Shield, match: (p: string) => p.startsWith("/admin") }] : nav;
+  const items = admin ? [...nav, { href: "/admin", label: t("nav.admin"), icon: ShieldIcon, match: (p: string) => p.startsWith("/admin"), group: "platform" as const }] : nav;
+  // Create and Library already show these covers, and the editor has no sidebar.
+  const listsGenerations = pathname === "/" || pathname === "/list";
+  const recent = useGenerations(immersive || listsGenerations ? undefined : user?.id).data?.slice(0, RECENT_COUNT) ?? NO_GENERATIONS;
+  // A recent generation that's open is the highlighted row, not the library it lives in.
+  const recentOpen = recent.some((generation) => pathname === `/tasks/${generation.id}`);
+  const sidebarLinks = (group: NavItem["group"]) => items.filter((item) => item.group === group && item.href !== "/").map((item) => (
+    <SidebarLink key={item.href} compact={compact} href={item.href} label={item.label} active={item.match(pathname) && !(recentOpen && item.href === "/list")} tour={"labelKey" in item ? `nav-${item.labelKey}` : undefined}>
+      <item.icon className="size-4 shrink-0" />
+    </SidebarLink>
+  ));
+  const publishLinks = sidebarLinks("publish");
 
   // People who had the agent as their home screen are shown where it went, before any tour gets a turn.
   const onCreateScreen = tour !== undefined && pathname === "/";
@@ -141,66 +156,66 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
         className={cn(
           "sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-sidebar-border bg-sidebar",
           !immersive && "md:flex",
-          compact ? "w-16 items-center px-2" : "w-60 px-3",
+          compact ? "w-14 items-center" : "w-60",
         )}
       >
-        <Link href="/" className={cn("flex h-14 items-center gap-2 font-display text-lg font-bold tracking-tight", compact ? "justify-center" : "px-2")}>
-          <Image src="/logo.png" alt="" width={24} height={24} className="size-6 dark:invert" priority />
-          {!compact && "SupoClip"}
-        </Link>
+        <div className={cn("flex shrink-0 items-center gap-1 px-2 pt-3 pb-2", compact && "flex-col")}>
+          <Link href="/" className={cn("flex h-9 min-w-0 items-center gap-2 rounded-md font-display text-xl font-[650] tracking-[-0.045em]", compact ? "justify-center" : "mr-auto px-2")}>
+            <Image src="/logo.png" alt="" width={24} height={24} className="size-6 dark:invert" priority />
+            {!compact && "SupoClip"}
+          </Link>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button type="button" onClick={() => setPaletteOpen(true)} aria-label={t("search.generations")}
+                className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground">
+                <SearchIcon className="size-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{t("search.label")} <Kbd>⌘K</Kbd></TooltipContent>
+          </Tooltip>
+        </div>
 
-        <WorkspaceSwitcher compact={compact} className="mb-3" />
+        <WorkspaceSwitcher compact={compact} className={cn("mb-1 shrink-0", !compact && "mx-2 w-[calc(100%-1rem)] px-2")} />
 
-        <SidebarLink compact={compact} href="/" label={t("nav.newGeneration")} shortcut="N" className="mb-4 bg-foreground text-background hover:bg-foreground/90 hover:text-background">
-          <Plus className="size-4" />
-        </SidebarLink>
-
-        <nav aria-label={t("search.mainNav")} className="flex w-full flex-col gap-0.5">
-          {items.map((item) => {
-            const active = item.match(pathname);
-            return (
-              <SidebarLink key={item.href} compact={compact} href={item.href} label={item.label} active={active} tour={"labelKey" in item ? `nav-${item.labelKey}` : undefined}>
-                <item.icon className="size-4" />
-              </SidebarLink>
-            );
-          })}
+        <nav aria-label={t("search.mainNav")} className="flex min-h-0 w-full flex-1 flex-col gap-5 overflow-y-auto px-2 py-1 [scrollbar-width:none] short-screen:gap-3">
+          <SidebarGroup>
+            <Link href="/" data-tour="nav-create" aria-label={compact ? t("nav.create") : undefined} aria-current={pathname === "/" ? "page" : undefined}
+              className={cn(
+                "mb-2 flex h-9 w-full shrink-0 items-center gap-2 rounded-lg bg-foreground text-sm font-semibold text-background shadow-sm transition-colors hover:bg-foreground/85 active:bg-foreground/75",
+                compact ? "justify-center" : "px-2.5",
+              )}>
+              <PlusIcon className="size-4 shrink-0" />
+              {!compact && <><span className="flex-1">{t("nav.create")}</span><Kbd aria-hidden className="bg-transparent px-0 text-background/60">N</Kbd></>}
+            </Link>
+            {sidebarLinks("main")}
+          </SidebarGroup>
+          {publishLinks.length > 0 && <SidebarGroup label={compact ? undefined : t("groups.publish")}>{publishLinks}</SidebarGroup>}
+          <SidebarGroup label={compact ? undefined : t("groups.platform")}>{sidebarLinks("platform")}</SidebarGroup>
+          {!compact && !listsGenerations && <RecentGenerations generations={recent} pathname={pathname} />}
         </nav>
 
-        <button
-          type="button"
-          onClick={() => setPaletteOpen(true)}
-          className={cn(
-            "mt-4 flex h-9 w-full items-center gap-2 rounded-lg border border-sidebar-border bg-background text-sm text-muted-foreground transition-colors hover:text-foreground",
-            compact ? "justify-center px-0" : "px-2.5",
-          )}
-          aria-label={t("search.generations")}
-        >
-          <Search className="size-4 shrink-0" />
-          {!compact && <><span className="flex-1 text-left">{t("search.label")}</span><Kbd>⌘K</Kbd></>}
-        </button>
-
-        <div className="mt-auto w-full pb-3">
+        <div className="w-full shrink-0 p-2">
           <AccountMenu user={user} billing={billing} compact={compact} />
         </div>
       </aside> : null}
 
       <div className={cn(user && "flex min-w-0 flex-1 flex-col", user && !immersive && "pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0")}>
-        {user && !immersive ? <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-background/80 px-4 backdrop-blur md:hidden">
-          <Link href="/" className="flex items-center gap-2 font-display text-lg font-bold tracking-tight">
+        {user && !immersive ? <header className="sticky top-0 z-30 flex h-14 items-center justify-between bg-background/90 px-4 backdrop-blur max-[360px]:px-2 md:hidden">
+          <Link href="/" className="flex shrink-0 items-center gap-1.5 rounded-lg font-display text-xl font-[650] tracking-[-0.045em] max-[360px]:text-lg">
             <Image src="/logo.png" alt="" width={22} height={22} className="size-[22px] dark:invert" />SupoClip
           </Link>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 max-[360px]:gap-0">
             <WorkspaceSwitcher compact className="size-9 border-0 bg-transparent" />
             {chat && (
               <Link href="/agent" data-tour="nav-chat" aria-label={t("nav.chat")} aria-current={pathname.startsWith("/agent") ? "page" : undefined}
                 className={cn("rounded-lg p-2 hover:bg-accent", pathname.startsWith("/agent") ? "text-foreground" : "text-muted-foreground")}>
-                <PebbleIcon className="size-5" />
+                <ChatIcon large className="size-5" />
               </Link>
             )}
             <Announcements key={user.id} userId={user.id} compact />
             <ThemeToggle tooltipSide="bottom" className="rounded-lg p-2 hover:bg-accent [&_svg]:size-5" />
             <button type="button" onClick={() => setPaletteOpen(true)} aria-label={t("search.generations")} className="rounded-lg p-2 text-muted-foreground hover:bg-accent">
-              <Search className="size-5" />
+              <SearchIcon large className="size-5" />
             </button>
           </div>
         </header> : null}
@@ -208,13 +223,13 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
         {children}
       </div>
 
-      {user && !immersive ? <nav aria-label={t("search.mobileNav")} style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }} className="fixed inset-x-0 bottom-0 z-40 grid border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      {user && !immersive ? <nav aria-label={t("search.mobileNav")} style={{ gridTemplateColumns: `repeat(${mobileNav.length}, minmax(0, 1fr))` }} className="fixed inset-x-0 bottom-0 z-40 grid border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
         {mobileNav.map((item) => {
           const active = item.match(pathname);
           return (
             <Link key={item.href} href={item.href} data-tour={`nav-${item.labelKey}`} aria-current={active ? "page" : undefined}
-              className={cn("flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium", active ? "text-foreground" : "text-muted-foreground")}>
-              <item.icon className={cn("size-5", active && "text-brand")} />{item.label}
+              className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors active:bg-accent focus-visible:-outline-offset-2", active ? "font-semibold text-foreground" : "text-muted-foreground")}>
+              <item.icon large className="size-5" />{item.label}
             </Link>
           );
         })}
@@ -242,8 +257,22 @@ export function AppShell({ children, tour }: { children: React.ReactNode; /** Se
   );
 }
 
-function SidebarLink({ href, label, active, compact, shortcut, className, tour, children }: {
-  href: string; label: string; active?: boolean; compact: boolean; shortcut?: string; className?: string; /** `data-tour` target for the welcome tour. */ tour?: string; children: React.ReactNode;
+const SIDEBAR_ROW = "flex h-8 w-full shrink-0 items-center gap-2 rounded-md text-sm font-medium transition-colors short-screen:h-7";
+const sidebarRowState = (active: boolean | undefined) => active
+  ? cn(SELECTED, "font-semibold")
+  : "text-foreground/75 hover:bg-foreground/[0.04] hover:text-foreground active:bg-foreground/[0.08] [&>svg]:text-muted-foreground";
+
+function SidebarGroup({ label, className, children }: { label?: string; className?: string; children: React.ReactNode }) {
+  return (
+    <div className={cn("flex flex-col gap-px", className)}>
+      {label && <p className="flex h-7 items-center px-3 text-xs font-medium text-muted-foreground">{label}</p>}
+      {children}
+    </div>
+  );
+}
+
+function SidebarLink({ href, label, active, compact, tour, children }: {
+  href: string; label: string; active?: boolean; compact: boolean; /** `data-tour` target for the welcome tour. */ tour?: string; children: React.ReactNode;
 }) {
   const link = (
     <Link
@@ -251,33 +280,63 @@ function SidebarLink({ href, label, active, compact, shortcut, className, tour, 
       href={href}
       aria-current={active ? "page" : undefined}
       aria-label={compact ? label : undefined}
-      className={cn(
-        "flex h-9 w-full items-center gap-2.5 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        compact ? "justify-center" : "px-2.5",
-        active ? "bg-background text-foreground shadow-xs ring-1 ring-sidebar-border" : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
-        className,
-      )}
+      className={cn(SIDEBAR_ROW, compact ? "justify-center" : "px-3", sidebarRowState(active))}
     >
       {children}
-      {!compact && <span className="flex-1">{label}</span>}
-      {!compact && shortcut && <span className="text-[11px] opacity-60">{shortcut}</span>}
+      {!compact && <span className="min-w-0 flex-1 truncate">{label}</span>}
     </Link>
   );
   if (!compact) return link;
   return <Tooltip><TooltipTrigger asChild>{link}</TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>;
 }
 
-type PaletteEntry = { id: string; label: string; hint?: string; href: string; icon: React.ComponentType<{ className?: string }>; generation?: GenerationSummary };
+/** The newest generations as a strip of clip covers, one click away from every page. */
+function RecentGenerations({ generations, pathname }: { generations: GenerationSummary[]; pathname: string }) {
+  const t = useTranslations("shell");
+  if (generations.length === 0) return null;
+  return (
+    <SidebarGroup label={t("groups.recent")} className="short-screen:hidden">
+      <div className="grid grid-cols-4 gap-1 px-3">
+        {generations.map((generation) => (
+          <Tooltip key={generation.id}>
+            <TooltipTrigger asChild>
+              <Link href={`/tasks/${generation.id}`} aria-label={generation.source_title} aria-current={pathname === `/tasks/${generation.id}` ? "page" : undefined}
+                className="relative flex aspect-[9/16] items-center justify-center overflow-hidden rounded-md bg-foreground/[0.07] text-muted-foreground shadow-surface transition-transform duration-200 ease-out hover:-translate-y-0.5 aria-[current=page]:outline-2 aria-[current=page]:outline-offset-1 aria-[current=page]:outline-foreground">
+                <RecentCover generation={generation} />
+              </Link>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{generation.source_title}</TooltipContent>
+          </Tooltip>
+        ))}
+      </div>
+    </SidebarGroup>
+  );
+}
+
+function RecentCover({ generation }: { generation: GenerationSummary }) {
+  const [failed, setFailed] = useState(false);
+  const working = ACTIVE_TASK_STATUSES.includes(generation.status);
+  const cover = coverThumbnailUrl(generation);
+  return (
+    <>
+      {cover && !failed
+        // eslint-disable-next-line @next/next/no-img-element
+        ? <img src={cover} alt="" loading="lazy" onError={() => setFailed(true)} className={cn("absolute inset-0 size-full object-cover", working && "opacity-40")} />
+        : !working && <LibraryIcon aria-hidden className="size-4" />}
+      {working && <LoadingIcon aria-hidden className="relative size-4 animate-spin text-foreground" />}
+    </>
+  );
+}
+
+type PaletteEntry = { id: string; label: string; hint?: string; href: string; icon: Icon; generation?: GenerationSummary };
 
 // "New series" and friends open the create screen with that workflow picked.
 const WORKFLOW_SHORTCUTS = [
-  { id: "series", icon: ListOrdered },
-  { id: "topic", icon: Target },
-  { id: "recap", icon: ListChecks },
-  { id: "trailer", icon: Play },
+  { id: "series", icon: SeriesPartsIcon },
+  { id: "topic", icon: TopicIcon },
+  { id: "recap", icon: RecapIcon },
+  { id: "trailer", icon: TrailerIcon },
 ] as const;
-
-const NO_GENERATIONS: GenerationSummary[] = [];
 
 function CommandPalette({ open, onOpenChange, chat }: { open: boolean; onOpenChange: (open: boolean) => void; chat: boolean }) {
   const t = useTranslations("shell");
@@ -303,25 +362,25 @@ function CommandPalette({ open, onOpenChange, chat }: { open: boolean; onOpenCha
     const q = query.trim().toLowerCase();
     const offered = availableWorkflows(workflowsInfo);
     const actions: PaletteEntry[] = [
-      { id: "new", label: t("nav.newGeneration"), hint: t("palette.newHint"), href: "/", icon: Plus },
+      { id: "new", label: t("nav.newGeneration"), hint: t("palette.newHint"), href: "/", icon: PlusIcon },
       ...WORKFLOW_SHORTCUTS.filter((shortcut) => offered.has(shortcut.id)).map((shortcut) => ({
         id: `new-${shortcut.id}`, label: tHome(`palette.${shortcut.id}`), href: `/?workflow=${shortcut.id}`, icon: shortcut.icon,
       })),
-      { id: "library", label: t("palette.library"), href: "/list", icon: Film },
-      ...(chat ? [{ id: "chat", label: t("nav.chat"), hint: t("palette.chatHint"), href: "/agent", icon: PebbleIcon }] : []),
-      ...(socialAccess === true ? [{ id: "calendar", label: t("nav.calendar"), hint: t("palette.calendarHint"), href: "/calendar", icon: CalendarDays },
-      { id: "social", label: t("palette.social"), hint: t("palette.socialHint"), href: "/settings/social", icon: Share2 },
-      { id: "analytics", label: t("nav.analytics"), hint: t("palette.analyticsHint"), href: "/analytics", icon: ChartColumn }] : []),
-      { id: "keys", label: t("nav.agents"), hint: t("palette.agentsHint"), href: "/settings/api-keys", icon: Bot },
-      { id: "team", label: t("palette.team"), hint: t("palette.teamHint"), href: "/settings/team", icon: Users },
-      { id: "settings", label: t("nav.settings"), href: "/settings", icon: Settings },
+      { id: "library", label: t("palette.library"), href: "/list", icon: LibraryIcon },
+      ...(chat ? [{ id: "chat", label: t("nav.chat"), hint: t("palette.chatHint"), href: "/agent", icon: ChatIcon }] : []),
+      ...(socialAccess === true ? [{ id: "calendar", label: t("nav.calendar"), hint: t("palette.calendarHint"), href: "/calendar", icon: CalendarIcon },
+      { id: "social", label: t("palette.social"), hint: t("palette.socialHint"), href: "/settings/social", icon: ShareIcon },
+      { id: "analytics", label: t("nav.analytics"), hint: t("palette.analyticsHint"), href: "/analytics", icon: AnalyticsIcon }] : []),
+      { id: "keys", label: t("nav.agents"), hint: t("palette.agentsHint"), href: "/settings/api-keys", icon: PlugIcon },
+      { id: "team", label: t("palette.team"), hint: t("palette.teamHint"), href: "/settings/team", icon: TeamIcon },
+      { id: "settings", label: t("nav.settings"), href: "/settings", icon: SettingsIcon },
     ].filter((entry) => !q || entry.label.toLowerCase().includes(q));
     const matches = generations
       .filter((generation) => !q || generation.source_title.toLowerCase().includes(q))
       .slice(0, 8)
       .map((generation) => ({
         id: generation.id, label: generation.source_title, hint: timeAgo(generation.created_at, locale),
-        href: `/tasks/${generation.id}`, icon: Film, generation,
+        href: `/tasks/${generation.id}`, icon: LibraryIcon, generation,
       }));
     return [...actions, ...matches];
   }, [generations, query, chat, socialAccess, workflowsInfo, t, tHome, locale]);
@@ -340,8 +399,8 @@ function CommandPalette({ open, onOpenChange, chat }: { open: boolean; onOpenCha
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="top-[18%] max-w-xl translate-y-0 gap-0 overflow-hidden p-0">
         <DialogTitle className="sr-only">{t("search.dialog")}</DialogTitle>
-        <div className="flex items-center gap-3 border-b px-4">
-          <Search className="size-4 text-muted-foreground" />
+        <div className="flex items-center gap-3 px-5">
+          <SearchIcon className="size-4 text-muted-foreground" />
           <input
             autoFocus
             value={query}
@@ -353,11 +412,11 @@ function CommandPalette({ open, onOpenChange, chat }: { open: boolean; onOpenCha
             }}
             placeholder={t("search.placeholder")}
             aria-label={t("search.inputLabel")}
-            className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            className="h-14 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
           />
           <Kbd>esc</Kbd>
         </div>
-        <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5" role="listbox">
+        <div ref={listRef} className="max-h-80 overflow-y-auto p-2 pt-0" role="listbox">
           {entries.length === 0 && <p className="px-3 py-8 text-center text-sm text-muted-foreground">{t("search.empty", { query })}</p>}
           {entries.map((entry, index) => (
             <button
@@ -368,13 +427,13 @@ function CommandPalette({ open, onOpenChange, chat }: { open: boolean; onOpenCha
               data-index={index}
               onMouseMove={() => setActive(index)}
               onClick={() => go(entry)}
-              className={cn("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm", index === active && "bg-accent")}
+              className={cn("flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm", index === active && SELECTED)}
             >
               <entry.icon className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-              {entry.generation ? <StatusBadge status={entry.generation.status} /> : null}
+              {entry.generation && entry.generation.status !== "completed" ? <StatusBadge status={entry.generation.status} /> : null}
               {entry.hint && <span className="shrink-0 text-xs text-muted-foreground">{entry.hint}</span>}
-              {index === active && <CornerDownLeft className="size-3.5 text-muted-foreground" />}
+              {index === active && <EnterIcon className="size-3.5 text-muted-foreground" />}
             </button>
           ))}
         </div>

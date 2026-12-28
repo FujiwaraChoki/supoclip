@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { AlertCircle, ArrowLeft, Clapperboard, Loader2, RotateCcw, Search } from "lucide-react";
+import { AlertIcon, ArrowLeftIcon, ClapperIcon, LoadingIcon, RestartIcon, SearchIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { buildFontOptionsPayload } from "@/lib/font-options";
 import { fxCreateFields, readEditStyle, type EditStylesInfo } from "@/lib/fx/edit-style-request";
@@ -194,17 +194,17 @@ export function WorkflowFailure({ code, workflow, plan, topic, sourceSeconds, ca
   const primary = readOnly ? null
     : action.kind === "resume" ? (
       <Button onClick={onResume} disabled={busy}>
-        {pendingAction === "retry" ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />}{t(`workflowErrors.${code}.cta`)}
+        {pendingAction === "retry" ? <LoadingIcon className="size-4 animate-spin" /> : <RestartIcon className="size-4" />}{t(`workflowErrors.${code}.cta`)}
       </Button>
     ) : action.kind === "create" ? (
       <Button onClick={() => onCreate(action.workflow)} disabled={busy}>
-        {pendingAction === createActionId(action.workflow) ? <Loader2 className="size-4 animate-spin" /> : <Clapperboard className="size-4" />}{ctaLabel}
+        {pendingAction === createActionId(action.workflow) ? <LoadingIcon className="size-4 animate-spin" /> : <ClapperIcon className="size-4" />}{ctaLabel}
       </Button>
     ) : null;
 
   return (
-    <div className="flex flex-col items-center rounded-2xl border border-dashed px-6 py-14 text-center">
-      <span className="flex size-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive"><AlertCircle className="size-7" /></span>
+    <div className="flex flex-col items-center px-6 py-14 text-center">
+      <span className="flex size-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive"><AlertIcon className="size-7" /></span>
       <h2 className="mt-4 max-w-xl text-lg font-semibold text-balance">{t(`${copy}.title`, { topic: shownTopic })}</h2>
       <p className="mt-1 max-w-md text-sm text-muted-foreground">{t(`${copy}.body`)}</p>
       {mentions.length > 0 && (
@@ -217,8 +217,8 @@ export function WorkflowFailure({ code, workflow, plan, topic, sourceSeconds, ca
           <ul className="flex flex-wrap justify-center gap-2">
             {suggestions.slice(0, 6).map((suggestion) => (
               <li key={suggestion}>
-                <Button size="sm" variant="outline" className="rounded-full" disabled={busy} onClick={() => onCreate("topic", suggestion)}>
-                  {pendingAction === createActionId("topic", suggestion) ? <Loader2 className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}{suggestion}
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => onCreate("topic", suggestion)}>
+                  {pendingAction === createActionId("topic", suggestion) ? <LoadingIcon className="size-3.5 animate-spin" /> : <SearchIcon className="size-3.5" />}{suggestion}
                 </Button>
               </li>
             ))}
@@ -229,7 +229,7 @@ export function WorkflowFailure({ code, workflow, plan, topic, sourceSeconds, ca
       <div className="mt-6 flex flex-wrap justify-center gap-2">
         {primary}
         <Button asChild variant={primary ? "ghost" : "outline"}>
-          <Link href="/"><ArrowLeft className="size-4" />{code === "transcript_untimed" ? t("workflowErrors.transcript_untimed.cta") : t("backHome")}</Link>
+          <Link href="/"><ArrowLeftIcon className="size-4" />{code === "transcript_untimed" ? t("workflowErrors.transcript_untimed.cta") : t("backHome")}</Link>
         </Button>
       </div>
     </div>

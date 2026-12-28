@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { motion } from "motion/react";
-import { ArrowRight, Check, Loader2 } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, LoadingIcon } from "@/components/icons";
 import { toast } from "sonner";
 
 import { BillingIntervalToggle, useBillingPlanText } from "@/components/billing/upgrade-prompt";
@@ -50,7 +50,7 @@ export function PlanCard({ suggested, returnTo, more, previewTaskId, compact = f
   };
 
   return (
-    <div className={cn("rounded-2xl border bg-card shadow-[0_18px_50px_-30px_rgb(28_25_23/0.45)]", compact ? "p-3" : "p-4")}>
+    <div className={cn("rounded-2xl bg-card shadow-[0_18px_50px_-30px_rgb(28_25_23/0.45)]", compact ? "p-3" : "p-4")}>
       <div className="flex items-center justify-between gap-2">
         <BillingIntervalToggle value={interval} onChange={setInterval} plan={chosen} className="text-xs" />
       </div>
@@ -70,18 +70,18 @@ export function PlanCard({ suggested, returnTo, more, previewTaskId, compact = f
               onClick={() => setSelected(plan.id)}
               whileTap={{ scale: 0.99 }}
               className={cn(
-                "relative flex w-full items-start gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors",
-                on ? "border-foreground ring-1 ring-foreground" : "hover:border-foreground/30",
+                "relative flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
+                on ? "bg-foreground/[0.07]" : "hover:bg-foreground/[0.04]",
               )}
             >
               <span className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border", on ? "border-foreground bg-foreground text-background" : "border-muted-foreground/40")}>
-                {on && <Check className="size-2.5" strokeWidth={3} />}
+                {on && <CheckIcon className="size-2.5" />}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-x-2 text-sm font-semibold">
                   {text.planName(plan.id)}
                   {plan.id === suggested && (
-                    <span className="rounded-full border border-brand/25 bg-brand/5 px-1.5 py-px text-[10px] font-medium leading-4 text-brand">{t("suggested")}</span>
+                    <span className="rounded-full bg-brand/10 px-1.5 py-px text-[10px] font-medium leading-4 text-brand">{t("suggested")}</span>
                   )}
                 </span>
                 {lines.map((line) => <span key={line} className="block text-[11.5px] leading-snug text-muted-foreground">{line}</span>)}
@@ -100,9 +100,9 @@ export function PlanCard({ suggested, returnTo, more, previewTaskId, compact = f
         disabled={opening || !chosen}
         className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-full bg-foreground text-sm font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-60"
       >
-        {opening ? <Loader2 className="size-4 animate-spin" /> : null}
+        {opening ? <LoadingIcon className="size-4 animate-spin" /> : null}
         {more ? t("ctaUnlock", { count: more, plan: chosen ? text.planName(chosen.id) : "" }) : t("cta", { plan: chosen ? text.planName(chosen.id) : "" })}
-        {!opening && <ArrowRight className="size-4" />}
+        {!opening && <ArrowRightIcon className="size-4" />}
       </button>
       <p className="mt-2 text-center text-[11px] text-muted-foreground">{text.t("cancelAnytime")}</p>
     </div>

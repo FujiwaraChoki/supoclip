@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MessageSquareText } from "lucide-react";
+import { MessageIcon } from "@/components/icons";
 import { motion } from "motion/react";
 
 import { AgentMark } from "@/components/agent/agent-mark";
@@ -172,11 +172,11 @@ export function ChatMoved({ busy, onOpen, onDone }: {
           {latest.length > 0 && (
             <div className="mt-3">
               <p className="mb-1.5 text-xs text-muted-foreground">{t("recent")}</p>
-              <ul className="overflow-hidden rounded-xl border">
+              <ul className="overflow-hidden rounded-xl bg-card shadow-surface">
                 {latest.map((chat) => (
-                  <li key={chat.id} className="border-b last:border-b-0">
+                  <li key={chat.id}>
                     <Link href={`/agent/${chat.id}`} onClick={() => close("opened")} className="flex items-center gap-2.5 px-3 py-2 text-[13px] transition-colors hover:bg-accent">
-                      <MessageSquareText className="size-3.5 shrink-0 text-muted-foreground" />
+                      <MessageIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate">{chat.title || t("untitled")}</span>
                       {chat.updated_at && <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(chat.updated_at, locale)}</span>}
                     </Link>
@@ -186,8 +186,8 @@ export function ChatMoved({ busy, onOpen, onDone }: {
             </div>
           )}
           <div className="mt-4 flex items-center justify-end gap-1.5">
-            <Button type="button" variant="ghost" size="sm" className="h-8 rounded-full px-3 text-xs" onClick={() => close("got_it")}>{t("gotIt")}</Button>
-            <Button asChild size="sm" className="h-8 rounded-full px-4 text-xs">
+            <Button type="button" variant="ghost" size="sm" className="h-8 rounded-md px-3 text-xs" onClick={() => close("got_it")}>{t("gotIt")}</Button>
+            <Button asChild size="sm" className="h-8 rounded-md px-4 text-xs">
               <Link href="/agent" onClick={() => close("opened")}>{t("open")}</Link>
             </Button>
           </div>

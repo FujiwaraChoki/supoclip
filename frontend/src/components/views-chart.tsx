@@ -132,7 +132,7 @@ export function ViewsChart({ days }: { days: DailyViews[] }) {
 
       {active && activePoint && (
         <div
-          className="pointer-events-none absolute top-0 z-10 min-w-36 rounded-lg border bg-popover px-3 py-2 text-xs shadow-sm"
+          className="pointer-events-none absolute top-0 z-10 min-w-36 rounded-xl bg-popover px-3 py-2 text-xs shadow-float"
           style={{
             left: Math.min(Math.max(activePoint.x - 72, 0), Math.max(0, width - 152)),
           }}

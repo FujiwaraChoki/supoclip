@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowUpRight } from "lucide-react";
+import { ExternalIcon } from "@/components/icons";
 import { useLocale, useTranslations } from "next-intl";
 
 import { catalogKey } from "@/i18n/config";
@@ -71,7 +71,7 @@ export function SiteFooter() {
         </span>
         <span className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#5865f2] px-4 py-2 max-sm:w-full text-sm font-medium text-white transition-colors group-hover:bg-[#4752c4]">
           {t("community.join")}
-          <ArrowUpRight aria-hidden="true" className="size-4" />
+          <ExternalIcon aria-hidden="true" className="size-4" />
         </span>
       </a>
       <div className="mx-auto grid max-w-6xl gap-10 sm:grid-cols-2 lg:grid-cols-[1.2fr_1fr_1fr_1fr]">

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Loader2 } from "lucide-react";
+import { LoadingIcon } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -89,7 +89,7 @@ export function CreatorCodeField({ className }: { className?: string }) {
           className="h-8 font-mono text-sm uppercase"
         />
         <Button type="submit" size="sm" variant="outline" disabled={!value.trim() || isChecking}>
-          {isChecking ? <Loader2 className="size-3.5 animate-spin" /> : t("creatorCode.apply")}
+          {isChecking ? <LoadingIcon className="size-3.5 animate-spin" /> : t("creatorCode.apply")}
         </Button>
       </div>
       {error && <p className="text-xs text-red-600">{error}</p>}

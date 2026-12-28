@@ -5,10 +5,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  AlertCircle, BarChart3, CalendarDays, Captions, Check, ChevronDown, Clock, Eye, Film, FileText, Lightbulb, Loader2,
-  Pencil, PenLine, Search, Send, Scissors, Settings2, Sparkles, Trash2, Undo2, Wand2, X, Brain,
-  ListVideo, CircleSlash, type LucideIcon,
-} from "lucide-react";
+  AlertIcon, AnalyticsIcon, CalendarIcon, CaptionsIcon, CheckIcon, ChevronDownIcon, ClipIcon, ClockIcon, CloseIcon,
+  EditIcon, EyeIcon, FileIcon, type Icon, IdeaIcon, LibraryIcon, LoadingIcon, MagicIcon, NoneIcon, PlaylistIcon,
+  PublishIcon, SearchIcon, SettingsIcon, SparklesIcon, ThinkingIcon, TrashIcon, UndoIcon,
+} from "@/components/icons";
 import { toast } from "sonner";
 
 import { AgentComposer } from "@/components/agent/agent-composer";
@@ -24,13 +24,13 @@ import {
 } from "@/lib/agent";
 import { cn } from "@/lib/utils";
 
-const STEP_ICONS: Record<string, LucideIcon> = {
-  get_overview: Eye, list_projects: ListVideo, get_project: Film, find_clips: Search, get_clip_transcript: FileText,
-  create_project: Sparkles, when_project_finishes: Clock, project_action: CircleSlash, delete_project: Trash2,
-  list_caption_styles: Captions, edit_clip: Wand2, check_background_work: Loader2, trim_clip: Scissors,
-  restyle_project: Captions, get_calendar: CalendarDays, suggest_posting_times: Clock, draft_caption: PenLine,
-  schedule_post: CalendarDays, publish_now: Send, update_post: Pencil, post_action: Undo2, get_performance: BarChart3,
-  update_create_defaults: Settings2, remember: Brain, forget: Brain, show_options: Lightbulb,
+const STEP_ICONS: Record<string, Icon> = {
+  get_overview: EyeIcon, list_projects: PlaylistIcon, get_project: LibraryIcon, find_clips: SearchIcon, get_clip_transcript: FileIcon,
+  create_project: SparklesIcon, when_project_finishes: ClockIcon, project_action: NoneIcon, delete_project: TrashIcon,
+  list_caption_styles: CaptionsIcon, edit_clip: MagicIcon, check_background_work: LoadingIcon, trim_clip: ClipIcon,
+  restyle_project: CaptionsIcon, get_calendar: CalendarIcon, suggest_posting_times: ClockIcon, draft_caption: EditIcon,
+  schedule_post: CalendarIcon, publish_now: PublishIcon, update_post: EditIcon, post_action: UndoIcon, get_performance: AnalyticsIcon,
+  update_create_defaults: SettingsIcon, remember: ThinkingIcon, forget: ThinkingIcon, show_options: IdeaIcon,
 };
 
 // ----------------------------------------------------------------------
@@ -120,15 +120,14 @@ function useStepLabel() {
 function StepRow({ name, status, input, error }: { name: string; status: ToolStatus; input: Record<string, string | number | boolean>; error?: string | null }) {
   const t = useTranslations("agent");
   const label = useStepLabel();
-  const Icon = STEP_ICONS[name] ?? Sparkles;
+  const Icon = STEP_ICONS[name] ?? SparklesIcon;
   return (
     <div className="flex items-center gap-2.5 py-1 text-sm">
       <span className={cn(
-        "flex size-6 shrink-0 items-center justify-center rounded-full border bg-background",
-        status === "running" && "border-foreground/20",
-        status === "error" && "border-red-500/30 text-red-600",
+        "flex size-6 shrink-0 items-center justify-center rounded-full bg-muted",
+        status === "error" && "text-red-600",
       )}>
-        {status === "running" ? <Loader2 className="size-3 animate-spin" /> : status === "error" ? <X className="size-3" /> : status === "declined" || status === "interrupted" ? <CircleSlash className="size-3 text-muted-foreground" /> : status === "awaiting_approval" ? <Clock className="size-3" /> : <Icon className="size-3 text-muted-foreground" />}
+        {status === "running" ? <LoadingIcon className="size-3 animate-spin" /> : status === "error" ? <CloseIcon className="size-3" /> : status === "declined" || status === "interrupted" ? <NoneIcon className="size-3 text-muted-foreground" /> : status === "awaiting_approval" ? <ClockIcon className="size-3" /> : <Icon className="size-3 text-muted-foreground" />}
       </span>
       <span className={cn("min-w-0 truncate", status === "running" ? "text-foreground shimmer-text" : "text-muted-foreground")}>
         {label(name, status, input)}
@@ -220,9 +219,9 @@ function AgentBlock({ parts, jobs, mood, items, onReply, replyDisabled }: {
               <div className="rounded-xl">
                 {quiet.length > 0 && (
                   <button type="button" onClick={() => setShowQuiet((open) => !open)} className="flex items-center gap-2.5 py-1 text-sm text-muted-foreground hover:text-foreground">
-                    <span className="flex size-6 items-center justify-center rounded-full border bg-background"><Check className="size-3" /></span>
+                    <span className="flex size-6 items-center justify-center rounded-full bg-muted"><CheckIcon className="size-3" /></span>
                     {t("steps.lookedAround", { count: quiet.length })}
-                    <ChevronDown className={cn("size-3.5 transition-transform", showQuiet && "rotate-180")} />
+                    <ChevronDownIcon className={cn("size-3.5 transition-transform", showQuiet && "rotate-180")} />
                   </button>
                 )}
                 {showQuiet && quiet.map((tool) => <StepRow key={tool.id} name={tool.name} status={tool.status} input={tool.input} />)}
@@ -252,10 +251,8 @@ function NoticeRow({ item }: { item: Extract<AgentItem, { type: "notice" }> }) {
     ? notice.status === "completed" ? t("notice.projectDone", { title: notice.title ?? "" }) : t("notice.projectEnded", { title: notice.title ?? "" })
     : notice.status === "completed" ? t("notice.editDone", { title: notice.title ?? "" }) : t("notice.editEnded", { title: notice.title ?? "" });
   return (
-    <div className="flex items-center gap-3 text-xs text-muted-foreground">
-      <span className="h-px flex-1 bg-border" />
+    <div className="flex items-center justify-center text-xs text-muted-foreground">
       <span className="flex items-center gap-1.5"><PebbleIcon className="size-3.5" />{text}</span>
-      <span className="h-px flex-1 bg-border" />
     </div>
   );
 }
@@ -275,7 +272,7 @@ function UserBubble({ item }: { item: Extract<AgentItem, { type: "user" }> }) {
                 key={index}
                 src={image.preview ?? undefined}
                 alt={image.name ?? ""}
-                className={cn("rounded-2xl border object-cover", images.length === 1 ? "max-h-64 w-auto max-w-full" : "size-28")}
+                className={cn("rounded-2xl object-cover", images.length === 1 ? "max-h-64 w-auto max-w-full" : "size-28")}
               />
             ))}
           </div>
@@ -283,9 +280,9 @@ function UserBubble({ item }: { item: Extract<AgentItem, { type: "user" }> }) {
         {files.length > 0 && (
           <div className="flex flex-wrap justify-end gap-1.5">
             {files.map((file, index) => (
-              <span key={index} className="inline-flex h-10 max-w-60 items-center gap-2 rounded-xl border bg-background pl-1.5 pr-3 text-xs">
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted">
-                  {file.kind === "video" ? <Film className="size-3.5" /> : <FileText className="size-3.5" />}
+              <span key={index} className="inline-flex h-10 max-w-60 items-center gap-2 rounded-xl bg-muted pl-1.5 pr-3 text-xs">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06]">
+                  {file.kind === "video" ? <LibraryIcon className="size-3.5" /> : <FileIcon className="size-3.5" />}
                 </span>
                 <span className="min-w-0">
                   <span className="block truncate font-medium">{file.name}</span>
@@ -450,7 +447,7 @@ export function AgentChat({ conversationId, freshlyStarted }: { conversationId: 
   if (isError) {
     return (
       <div className="mx-auto max-w-md py-24 text-center">
-        <AlertCircle className="mx-auto size-6 text-muted-foreground" />
+        <AlertIcon className="mx-auto size-6 text-muted-foreground" />
         <p className="mt-3 text-sm text-muted-foreground">{t("errors.load")}</p>
         <button type="button" onClick={() => void refetch()} className="mt-3 text-sm font-medium underline">{t("errors.retry")}</button>
       </div>
@@ -497,8 +494,8 @@ export function AgentChat({ conversationId, freshlyStarted }: { conversationId: 
           </div>
         )}
         {live.error && (
-          <div className="ml-11 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/5 px-3 py-2.5 text-sm text-red-700 dark:text-red-300">
-            <AlertCircle className="mt-0.5 size-4 shrink-0" />{live.error}
+          <div className="ml-11 flex items-start gap-2 rounded-xl bg-red-500/5 px-3 py-2.5 text-sm text-red-700 dark:text-red-300">
+            <AlertIcon className="mt-0.5 size-4 shrink-0" />{live.error}
           </div>
         )}
         <div ref={bottomRef} />

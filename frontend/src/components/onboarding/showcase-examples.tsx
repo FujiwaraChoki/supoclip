@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import { useTranslations } from "next-intl";
 import { motion, useInView } from "motion/react";
-import { Wand2 } from "lucide-react";
+import { MagicIcon } from "@/components/icons";
 
 import { FilmClip } from "@/components/agent/onboarding/film";
 
@@ -38,7 +38,7 @@ function ShowcaseTile({ clip, index }: { clip: (typeof SHOWCASE_CLIPS)[number]; 
       </div>
       <p className="mt-2 line-clamp-2 text-xs font-medium leading-snug">{t(`clips.${clip.id}.hook`)}</p>
       <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
-        {clip.dynamic && <Wand2 className="size-3 text-brand" />}
+        {clip.dynamic && <MagicIcon className="size-3 text-brand" />}
         {t(`styles.${clip.style}`)}{clip.dynamic ? ` · ${t("dynamic")}` : ""}
       </p>
     </motion.div>

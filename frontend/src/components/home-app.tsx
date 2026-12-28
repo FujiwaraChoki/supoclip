@@ -7,9 +7,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
-  Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Scissors, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
-} from "lucide-react";
+  AlertIcon, ArrowRightIcon, ArrowUpIcon, CheckIcon,
+  ChevronDownIcon, ClipIcon, CloseIcon, InfoIcon, LoadingIcon,
+  MessageIcon, PlusIcon, SparklesIcon, TopicIcon, UploadIcon, VideoIcon,
+} from "@/components/icons";
 import { CaptionSizeControl } from "@/components/caption-size-control";
 import { ComposerSettings } from "@/components/composer-settings";
 import { Disclosure } from "@/components/disclosure";
@@ -17,6 +18,7 @@ import { CaptionStyleCanvas, CaptionStyleTiles, type CaptionStyleOption } from "
 import { EditIntensity, useEditStylesInfo } from "@/components/edit-intensity";
 import { OUTPUT_FORMATS, parseCreateSettings, type CreateSettings, type LengthWorkflow, type OutputFormat } from "@/lib/create-settings";
 import { VideoSourceIcon } from "@/components/video-source-icon";
+import { YouTubeSmallIcon } from "@/components/youtube-icon";
 import { availableWorkflows, useWorkflowsInfo, WorkflowPicker } from "@/components/workflow-picker";
 import { changedSettings, invalidSetting, WorkflowAdvancedSettings, type AdvancedValues } from "@/components/workflow-advanced";
 import { FONT_SEARCH_THRESHOLD, formatUploadLimit, getYouTubeThumbnailUrl, maxVideoUploadBytes, readVideoDuration, uploadVideoFile, validateVideoSourceUrl } from "@/lib/video-upload";
@@ -29,7 +31,6 @@ import { LiveStreamPanel, useLiveSubmitLabel, type LiveUpgrade } from "@/compone
 import { defaultLiveChoice, LIVE_REQUIRES_CREATOR, liveOfferFromError, liveSourceFields, type LiveChoice, type LiveOffer } from "@/lib/live-clipping";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PaymentFailedBanner } from "@/components/payment-failed-banner";
 import { SubscriptionCancelBanner } from "@/components/subscription-cancel-banner";
@@ -638,14 +639,14 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const openSettingsSection = useCallback((id: string) => {
     const trigger = document.querySelector<HTMLElement>('[data-tour="composer-settings"]');
     if (!trigger) return;
-    // The popover's tabs mount a frame or two after the trigger opens it: keep looking briefly.
+    // The popover's rows mount a frame or two after the trigger opens it: keep looking briefly.
     const select = (attempts: number) => {
-      const tab = document.getElementById(`composer-settings-tab-${id}`);
-      if (!tab) {
+      const row = document.getElementById(`composer-settings-row-${id}`);
+      if (!row) {
         if (attempts > 0) requestAnimationFrame(() => select(attempts - 1));
         return;
       }
-      if (tab.getAttribute("aria-selected") !== "true") tab.click();
+      if (row.getAttribute("aria-expanded") !== "true") row.click();
     };
     if (trigger.getAttribute("aria-expanded") === "true") {
       select(20);
@@ -776,10 +777,9 @@ export default function HomeApp({ agentMoved = false, preview }: {
     if (intent.workflow === "topic" && !intent.topic) requestAnimationFrame(() => topicInputRef.current?.focus());
   };
 
-  const toggleInstructions = () => {
-    const open = !instructionsOpen;
-    setInstructionsOpen(open);
-    if (open) requestAnimationFrame(() => instructionsRef.current?.focus());
+  const openInstructions = () => {
+    setInstructionsOpen(true);
+    requestAnimationFrame(() => instructionsRef.current?.focus());
   };
 
   const workflowErrorMessage = (info: ApiErrorInfo): string | null => {
@@ -975,16 +975,14 @@ export default function HomeApp({ agentMoved = false, preview }: {
   );
   // Saved edits wait for the server's answer, like a saved workflow: sending them early would drop them.
   const awaitingEditStyles = editStylesInfo === null && (editStyle.intensity !== "off" || isFxTemplate(captionTemplate));
+  // Next to the length, only what differs from the usual.
+  const lengthSummary = selectedLength === "auto" ? t("clipLength.auto") : lengthText(selectedLength);
   const settingsSummary = [
-    lengthText(selectedLength),
-    ...(activeWorkflow === "series" ? [t("parts.picker", { value: partLabel })] : []),
-    addSubtitles ? `${t("captions")}: ${captionSummary}` : captionSummary,
-    t(`framingOptions.${outputFormat}.label`),
-    ...(editsActive ? [t(`edits.intensity.${editStyle.intensity}.label`)] : []),
+    ...(activeWorkflow === "series" && partCount !== "auto" ? [t("parts.picker", { value: partLabel })] : []),
+    ...(addSubtitles && shownTemplate === "default" ? [] : [captionSummary]),
+    ...(outputFormat === "vertical" ? [] : [t(`framingOptions.${outputFormat}.label`)]),
+    ...(editsActive ? [`${t("edits.section")}: ${t(`edits.intensity.${editStyle.intensity}.label`)}`] : []),
   ].join(" · ");
-  // Cleanup is on by default, so it isn't counted as a change here; its own section shows what's on.
-  const changedCount = advancedCount + (includeBroll ? 1 : 0) + (editsActive ? 1 : 0);
-  const settingsChanged = changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
   const settingsToSave = JSON.stringify({
@@ -1307,7 +1305,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
 
   return (
     <AppShell tour={{ busy: hasSource || isLoading || upgradeReason !== null, onWorkflow: previewWorkflow, onEnd: endTour, onSettingsSection: openSettingsSection }}>
-      <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-10 sm:px-8 md:pt-[12vh]">
+      <main className="mx-auto w-full max-w-4xl px-4 pb-20 pt-8 sm:px-8 md:pt-[clamp(3rem,9vh,7rem)]">
         {billingSummary?.cancel_at && billingSummary.subscription_provider === "stripe" && (
           <SubscriptionCancelBanner
             cancelAt={billingSummary.cancel_at}
@@ -1317,13 +1315,16 @@ export default function HomeApp({ agentMoved = false, preview }: {
         )}
         {upgradeState?.needsPayment && <PaymentFailedBanner className="mb-8" teamId={billingTeamId} />}
 
-        <div className="mx-auto max-w-3xl animate-rise">
-          <h1 className="text-center font-display text-3xl font-bold tracking-tight sm:text-[2.6rem] sm:leading-tight">
+        <div className="animate-rise">
+          <h1 className="text-balance break-words text-center font-display text-[32px] font-[620] leading-[1.12] tracking-[-0.045em] sm:text-[44px]">
             {greetingText(t, session.user.name)}
           </h1>
-          <p className="mt-2 text-center text-muted-foreground">
-            {t(`subtitleByWorkflow.${activeWorkflow}`)}
-          </p>
+          {/* The picker explains itself. */}
+          {!workflowsEnabled && (
+            <p className="mt-2.5 text-center text-[15px] text-balance text-muted-foreground sm:text-[17px]">
+              {t("subtitle")}
+            </p>
+          )}
 
           {/* While the first clip is free, Agent offers the plans when it's ready; no upsell here. */}
           {upgradeState && billingSummary && !preview?.active && (billingTeamId
@@ -1331,22 +1332,6 @@ export default function HomeApp({ agentMoved = false, preview }: {
             : <PlanStatusNudge state={upgradeState} onUpgrade={openUpgrade} />)}
 
           <VideoDownloadStatus />
-
-          {workflowsEnabled && (
-            <section className="mt-8 animate-rise" aria-labelledby="what-to-make">
-              <p id="what-to-make" className="mb-2 text-sm font-medium">{t("whatToMake")}</p>
-              <WorkflowPicker value={activeWorkflow} onChange={chooseWorkflow} disabled={controlsDisabled} available={offeredWorkflows} labelId="what-to-make" />
-              {sourceTooShort && sourceSeconds !== null && (
-                <p role="status" className="mt-2 text-xs text-muted-foreground">
-                  {t(`tooShort.${activeWorkflow}`, { duration: formatDuration(sourceSeconds) })}{" "}
-                  <button type="button" onClick={() => chooseWorkflow("highlights")} className="font-medium text-foreground underline-offset-2 hover:underline">
-                    {t("tooShort.useHighlights")}
-                  </button>
-                </p>
-              )}
-              {!sourceTooShort && partsProblem && <p role="status" className="mt-2 text-xs text-muted-foreground">{partsProblem}</p>}
-            </section>
-          )}
 
           <form
             data-tour="composer"
@@ -1360,9 +1345,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
               if (!controlsDisabled) attachFile(event.dataTransfer.files?.[0] ?? null);
             }}
             className={cn(
-              "relative rounded-2xl border bg-background shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_40px_-12px_rgb(0_0_0/0.12)] transition-all focus-within:border-foreground/25 focus-within:shadow-[0_1px_2px_rgb(0_0_0/0.04),0_16px_48px_-12px_rgb(0_0_0/0.18)]",
-              workflowsEnabled ? "mt-4" : "mt-8",
-              isDragging && "border-brand ring-4 ring-brand/15",
+              "app-composer mt-8",
+              isDragging && "ring-2 ring-brand",
             )}
           >
             <input
@@ -1378,20 +1362,36 @@ export default function HomeApp({ agentMoved = false, preview }: {
 
             {isDragging && (
               <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-2xl bg-background/95 text-sm font-medium">
-                <Upload className="size-6 text-brand" />{t("drop")}
+                <UploadIcon className="size-6 text-brand" />{t("drop")}
               </div>
             )}
 
-            <div data-tour="composer-source" className="flex items-start gap-3 p-3 pb-2 sm:p-4 sm:pb-2">
+            {workflowsEnabled && (
+              <>
+                <p id="what-to-make" className="sr-only">{t("whatToMake")}</p>
+                <WorkflowPicker value={activeWorkflow} onChange={chooseWorkflow} disabled={controlsDisabled} available={offeredWorkflows} labelId="what-to-make" />
+                {sourceTooShort && sourceSeconds !== null && (
+                  <p role="status" className="px-5 pt-2 text-xs text-muted-foreground">
+                    {t(`tooShort.${activeWorkflow}`, { duration: formatDuration(sourceSeconds) })}{" "}
+                    <button type="button" onClick={() => chooseWorkflow("highlights")} className="font-medium text-foreground underline-offset-2 hover:underline">
+                      {t("tooShort.useHighlights")}
+                    </button>
+                  </p>
+                )}
+                {!sourceTooShort && partsProblem && <p role="status" className="px-5 pt-2 text-xs text-muted-foreground">{partsProblem}</p>}
+              </>
+            )}
+
+            <div data-tour="composer-source" className="flex items-start gap-3 py-3 pl-[1.125rem] pr-2 sm:py-4 sm:pl-[1.375rem] sm:pr-3">
               {file ? (
-                <div className="flex min-w-0 flex-1 items-center gap-3 rounded-xl bg-muted/60 p-2 pr-3">
-                  <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-foreground text-background"><FileVideo className="size-5" /></span>
+                <div className="flex min-w-0 flex-1 items-center gap-3 rounded-xl bg-background p-2 pr-3">
+                  <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-foreground text-background"><VideoIcon className="size-5" /></span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{file.name}</p>
                     <p className="text-xs text-muted-foreground">{t("readyToUpload", { size: formatBytes(file.size) })}</p>
                   </div>
-                  <button type="button" onClick={() => attachFile(null)} disabled={isLoading} aria-label={t("removeFile")} className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground">
-                    <X className="size-4" />
+                  <button type="button" onClick={() => attachFile(null)} disabled={isLoading} aria-label={t("removeFile")} className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+                    <CloseIcon className="size-4" />
                   </button>
                 </div>
               ) : (
@@ -1399,10 +1399,10 @@ export default function HomeApp({ agentMoved = false, preview }: {
                   {youtubeThumbnailUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={youtubeThumbnailUrl} alt="" className="mt-0.5 hidden h-11 w-[78px] shrink-0 rounded-lg object-cover sm:block" />
-                  ) : (
-                    <span className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">{urlSource ? <VideoSourceIcon source={urlSource} className="size-5 text-[10px]" aria-hidden /> : <Link2 className="size-5" aria-hidden />}</span>
+                  ) : urlSource && (
+                    <span className="flex h-11 shrink-0 items-center text-muted-foreground"><VideoSourceIcon source={urlSource} className="size-5 text-[10px]" aria-hidden /></span>
                   )}
-                  <div className="min-w-0 flex-1">
+                  <div className="grid min-w-0 flex-1 items-center">
                     <label htmlFor="youtube-url" className="sr-only">{t("youtubeUrl")}</label>
                     <input
                       id="youtube-url"
@@ -1410,7 +1410,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                       type="url"
                       autoFocus
                       autoComplete="off"
-                      placeholder={t("urlPlaceholder")}
+                      placeholder={t("pasteLink")}
                       aria-describedby="source-limits"
                       value={url}
                       onPaste={() => {
@@ -1422,17 +1422,21 @@ export default function HomeApp({ agentMoved = false, preview }: {
                       onBlur={(e) => { rescueSource(e.target.value); }}
                       onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void handleSubmit(); }}
                       disabled={controlsDisabled}
-                      className="h-11 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground/80 disabled:cursor-not-allowed"
+                      className="col-start-1 row-start-1 h-11 w-full min-w-0 text-ellipsis bg-transparent text-base outline-none placeholder:text-transparent disabled:cursor-not-allowed"
                     />
+                    {!url && <LinkPlaceholder text={t("pasteLink")} upload={t("orUpload")} />}
                   </div>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => fileInputRef.current?.click()} disabled={controlsDisabled} aria-label={t("uploadFile")} aria-describedby="source-limits" className="my-1.5">
+                    {t("upload")}
+                  </Button>
                 </>
               )}
             </div>
 
             {liveOffer && liveChoice && (
-              <div ref={(node) => { livePanelRef.current = node; }} className="relative flex items-start gap-2 pb-3 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
+              <div ref={(node) => { livePanelRef.current = node; }} className="relative flex items-start gap-2 pb-3 pl-[2.875rem] pr-3 sm:pl-[3.125rem] sm:pr-4">
                 <SourceBranch continues={activeWorkflow === "topic" || (instructionsOffered && instructionsOpen)} />
-                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted"><span aria-hidden className="size-2 rounded-full bg-red-500" /></span>
+                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-background"><span aria-hidden className="size-2 rounded-full bg-red-500" /></span>
                 <LiveStreamPanel
                   offer={liveOffer}
                   choice={liveChoice}
@@ -1446,17 +1450,17 @@ export default function HomeApp({ agentMoved = false, preview }: {
             )}
 
             {partLimits && (
-              <div ref={clipPartRef} className="relative flex items-start gap-2 pb-3 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
+              <div ref={clipPartRef} className="relative flex items-start gap-2 pb-3 pl-[2.875rem] pr-3 sm:pl-[3.125rem] sm:pr-4">
                 <SourceBranch continues={instructionsOffered && instructionsOpen} />
-                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Scissors className="size-4" aria-hidden /></span>
+                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground"><ClipIcon className="size-4" aria-hidden /></span>
                 <ClipPartRow limits={partLimits} part={pickedPart} onPartChange={setPickedPart} disabled={controlsDisabled} />
               </div>
             )}
 
             {activeWorkflow === "topic" && (
-              <div className="relative flex items-start gap-2 pb-2 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
+              <div className="relative flex items-start gap-2 pb-2 pl-[2.875rem] pr-3 sm:pl-[3.125rem] sm:pr-4">
                 <SourceBranch continues={instructionsOffered && instructionsOpen} />
-                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Target className="size-4" aria-hidden /></span>
+                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground"><TopicIcon className="size-4" aria-hidden /></span>
                 <div className="min-w-0 flex-1">
                   <label htmlFor="workflow-topic" className="sr-only">{t("topic.label")}</label>
                   <input
@@ -1472,7 +1476,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                     aria-invalid={showTopicIssue && topicProblem ? true : undefined}
                     aria-describedby={showTopicIssue && topicProblem ? "workflow-topic-issue" : undefined}
                     disabled={controlsDisabled}
-                    className="h-11 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground/80 disabled:cursor-not-allowed"
+                    className="h-11 w-full text-ellipsis bg-transparent text-base outline-none placeholder:text-sm placeholder:text-muted-foreground sm:placeholder:text-base disabled:cursor-not-allowed"
                   />
                   {showTopicIssue && topicProblem && (
                     <p id="workflow-topic-issue" role="alert" className="pb-1 text-xs text-destructive">
@@ -1484,11 +1488,11 @@ export default function HomeApp({ agentMoved = false, preview }: {
             )}
 
             {instructionsOffered && instructionsOpen && (
-              <div className="relative flex items-start gap-2 pb-2 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
+              <div className="relative flex items-start gap-2 pb-2 pl-[2.875rem] pr-3 sm:pl-[3.125rem] sm:pr-4">
                 <SourceBranch />
-                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><MessageSquareText className="size-4" aria-hidden /></span>
+                <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground"><MessageIcon className="size-4" aria-hidden /></span>
                 <div className="min-w-0 flex-1">
-                  <Textarea
+                  <textarea
                     id="workflow-instructions"
                     ref={instructionsRef}
                     rows={1}
@@ -1499,7 +1503,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                     onChange={(e) => setInstructions(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void handleSubmit(); } }}
                     disabled={controlsDisabled}
-                    className="min-h-11 resize-none rounded-none border-0 bg-transparent px-0 py-2.5 text-base shadow-none focus-visible:ring-0 md:text-base dark:bg-transparent"
+                    className="block field-sizing-content max-h-60 min-h-11 w-full resize-none bg-transparent py-2.5 text-base outline-none placeholder:text-sm placeholder:text-muted-foreground sm:placeholder:text-base disabled:cursor-not-allowed"
                   />
                   {instructionsUsed >= INSTRUCTIONS_COUNTER_FROM && (
                     <p className={cn("pb-1 text-right text-xs tabular-nums", instructionsTooLong ? "text-destructive" : "text-muted-foreground")}>
@@ -1519,13 +1523,13 @@ export default function HomeApp({ agentMoved = false, preview }: {
                   aria-label={t("instructions.remove")}
                   className="mt-2.5 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
-                  <X className="size-4" />
+                  <CloseIcon className="size-4" />
                 </button>
               </div>
             )}
 
             {(rescue || suggestion?.workflow) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pb-2 pl-3 pr-3 text-xs text-muted-foreground sm:pl-[4.5rem] sm:pr-4">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pb-2 pl-[1.125rem] pr-3 text-xs text-muted-foreground sm:pl-[1.375rem] sm:pr-4">
                 {rescue?.kind === "moved" && (
                   <span role="status">
                     {t("urlRescue.moved", { text: excerpt(rescue.text) })}{" "}
@@ -1536,13 +1540,13 @@ export default function HomeApp({ agentMoved = false, preview }: {
                   <>
                     <span role="status">{t("urlRescue.notALink")}</span>
                     <Chip onClick={moveToInstructions} disabled={controlsDisabled}>
-                      <MessageSquareText className="size-3.5" />{t("urlRescue.moveToInstructions")}
+                      <MessageIcon className="size-3.5" />{t("urlRescue.moveToInstructions")}
                     </Chip>
                   </>
                 )}
                 {suggestion?.workflow && (
                   <Chip onClick={() => applySuggestion(suggestion)} disabled={controlsDisabled}>
-                    <Sparkles className="size-3.5" />
+                    <SparklesIcon className="size-3.5" />
                     {suggestion.workflow === "series" && suggestion.partCount
                       ? t("suggestWorkflow.seriesCount", { count: suggestion.partCount })
                       : suggestion.workflow === "topic" && suggestion.topic
@@ -1553,52 +1557,57 @@ export default function HomeApp({ agentMoved = false, preview }: {
               </div>
             )}
 
-            <div className="flex items-center gap-1 px-3 pb-3 sm:px-4">
-              {!file && (
-                <Chip onClick={() => fileInputRef.current?.click()} disabled={controlsDisabled} aria-label={t("uploadFile")} aria-describedby="source-limits">
-                  <Paperclip className="size-3.5" /><span className="hidden sm:inline">{t("upload")}</span>
-                </Chip>
-              )}
-
-              {instructionsOffered && (
-                // Icon-only like B-roll, so the desktop composer stays on one row.
-                <Chip
-                  data-tour="instructions"
-                  onClick={toggleInstructions}
-                  disabled={controlsDisabled}
-                  active={instructions.trim().length > 0 || instructionsOpen}
-                  aria-expanded={instructionsOpen}
-                  aria-controls={instructionsOpen ? "workflow-instructions" : undefined}
-                  aria-label={t("instructions.chip")}
-                  title={t("instructions.chip")}
-                  className="px-2"
-                >
-                  <MessageSquareText className="size-3.5" />
-                </Chip>
+            <div className="flex items-center gap-1.5 px-2 pb-2 sm:px-3 sm:pb-3">
+              {/* Once open, the row above has the text and its own way to remove it. */}
+              {instructionsOffered && !instructionsOpen && (
+                <Button type="button" variant="secondary" size="sm" data-tour="instructions" onClick={openInstructions} disabled={controlsDisabled}>
+                  <PlusIcon className="size-3.5" />{t("instructions.chip")}
+                </Button>
               )}
 
               <ComposerSettings
                 label={t("composerSettings.chip")}
-                footer={<button type="button" disabled={controlsDisabled} onClick={resetCreateSettings} className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50">{t("composerSettings.reset")}</button>}
+                footer={
+                  <div className="flex shrink-0 items-center justify-between gap-2">
+                    <button type="button" disabled={controlsDisabled} onClick={resetCreateSettings} className="h-10 rounded-lg px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50">{t("composerSettings.reset")}</button>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <button type="button" aria-label={t("composerSettings.limits")} title={t("composerSettings.limits")} className="flex size-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <InfoIcon className="size-4" />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverContent align="end" collisionPadding={12} aria-label={t("composerSettings.limits")} className="w-[min(92vw,320px)] space-y-2 rounded-2xl text-xs text-muted-foreground">
+                        <p>{t("uploadLimits", { size: formatUploadLimit(uploadLimitBytes) })}</p>
+                        {limitNote && <p>{limitNote}</p>}
+                        {workflowsEnabled && <button type="button" onClick={() => window.location.assign("/?tour=workflows")} className="block font-medium text-foreground underline-offset-2 hover:underline">{t("composerSettings.tour")}</button>}
+                        <p>
+                          {t.rich("completionEmails", {
+                            settings: (chunks) => (
+                              <Link href="/settings" className="font-medium text-foreground underline-offset-2 hover:underline">{chunks}</Link>
+                            ),
+                          })}
+                        </p>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                }
                 sections={[
-                  { id: "length", label: lengthText("picker"), icon: <Timer />, value: lengthText(selectedLength), content: (
+                  { id: "length", label: lengthText("picker"), value: lengthText(selectedLength), content: (
                     <>
-                  <p className="mb-2 text-sm font-medium">{lengthText("title")}</p>
-                  <div role="radiogroup" aria-label={lengthText("title")} className="grid gap-1">
+                  <div role="radiogroup" aria-label={lengthText("title")} aria-describedby="clip-length-hint" className="-mx-3 grid">
                     {CLIP_LENGTHS.map((length) => (
-                      <button type="button" role="radio" aria-checked={selectedLength === length} disabled={controlsDisabled} key={length} onClick={() => (usesWorkflowLength ? setWorkflowLength(length) : chooseClipLength(length))} className={cn("flex items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-muted disabled:opacity-50", selectedLength === length && "bg-muted")}>
+                      <button type="button" role="radio" aria-checked={selectedLength === length} disabled={controlsDisabled} key={length} onClick={() => (usesWorkflowLength ? setWorkflowLength(length) : chooseClipLength(length))} className={cn("flex items-center justify-between rounded-lg px-3 py-2.5 text-sm transition-colors hover:bg-muted disabled:opacity-50", selectedLength === length && "bg-muted font-semibold")}>
                         <span>{lengthText(length)}</span>
-                        {selectedLength === length && <Check className="size-4" />}
+                        {selectedLength === length && <CheckIcon className="size-4" />}
                       </button>
                     ))}
                   </div>
-                  <p className="mt-2 text-xs text-muted-foreground">{lengthText("hint")}</p>
+                  <p id="clip-length-hint" className="sr-only">{lengthText("hint")}</p>
                   {!usesWorkflowLength && clipLengthSaveError && <p role="status" className="mt-2 text-xs text-destructive">{t("clipLength.saveError")}</p>}
                     </>
                   ) },
-                  ...(activeWorkflow === "series" ? [{ id: "parts", label: t("parts.title"), icon: <ListOrdered />, value: partLabel, content: (
+                  ...(activeWorkflow === "series" ? [{ id: "parts", label: t("parts.title"), value: partLabel, content: (
                     <>
-                    <p className="mb-2 text-sm font-medium">{t("parts.title")}</p>
                     <div role="radiogroup" aria-label={t("parts.title")} className="grid grid-cols-4 gap-1">
                       {partOptions.map((option) => {
                         const checked = partCount === option;
@@ -1618,7 +1627,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                               checked && "bg-muted font-medium",
                             )}
                           >
-                            {option === "auto" ? <><span>{t("parts.auto")}</span>{checked && <Check className="size-4" />}</> : option}
+                            {option === "auto" ? <><span>{t("parts.auto")}</span>{checked && <CheckIcon className="size-4" />}</> : option}
                           </button>
                         );
                       })}
@@ -1626,16 +1635,11 @@ export default function HomeApp({ agentMoved = false, preview }: {
                     <p className="mt-2 text-xs text-muted-foreground">{t("parts.autoHint")}</p>
                     </>
                   ) }] : []),
-                  { id: "captions", label: t("captions"), icon: addSubtitles ? <Captions /> : <CaptionsOff />, value: captionSummary, content: (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-4">
-                        <label htmlFor="add-captions" className="text-sm font-medium">{t("captions")}</label>
-                        <Switch id="add-captions" checked={addSubtitles} onCheckedChange={setAddSubtitles} disabled={controlsDisabled} />
-                      </div>
+                  { id: "captions", label: t("captions"), value: captionSummary, action: <Switch id="add-captions" aria-label={t("captions")} checked={addSubtitles} onCheckedChange={setAddSubtitles} disabled={controlsDisabled} />, content: (
                       <div className={cn("space-y-3", !addSubtitles && "pointer-events-none opacity-50")} inert={!addSubtitles}>
                         <CaptionStyleTiles options={captionOptions} value={shownTemplate} onChange={setCaptionTemplate} disabled={controlsDisabled} />
                         {captionDescription && <p className="text-xs text-muted-foreground">{captionDescription}</p>}
-                        <Disclosure label={t("customize")} count={customCount} open={customizeOpen ?? customized} onOpenChange={setCustomizeOpen} className="border-t pt-2">
+                        <Disclosure label={t("customize")} count={customCount} open={customizeOpen ?? customized} onOpenChange={setCustomizeOpen} className="pt-1">
                           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_132px]">
                             <div className="min-w-0 space-y-3">
                         <div className="space-y-2">
@@ -1643,7 +1647,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                             <label className="text-sm">{t("font")}</label>
                             <input ref={fontUploadInputRef} type="file" accept=".ttf,.otf" onChange={handleFontUpload} className="hidden" />
                             <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" disabled={controlsDisabled || isUploadingFont} onClick={() => canUploadCustomFonts ? fontUploadInputRef.current?.click() : openUpgrade({ kind: "custom_fonts" })}>
-                              <Upload className="size-3" />{isUploadingFont ? t("status.uploadingFont") : t("uploadFont")}
+                              <UploadIcon className="size-3" />{isUploadingFont ? t("status.uploadingFont") : t("uploadFont")}
                             </Button>
                           </div>
                           {!canUploadCustomFonts && (
@@ -1670,7 +1674,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                         <div className="space-y-2">
                           <p className="text-sm">{t("color")}</p>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <button type="button" onClick={() => setFontColor(null)} className={cn("h-7 rounded-full border px-2.5 text-xs", fontColor === null ? "border-foreground bg-foreground text-background" : "hover:bg-accent")}>{t("template")}</button>
+                            <button type="button" onClick={() => setFontColor(null)} className={cn("h-7 rounded-md px-2.5 text-xs", fontColor === null ? "bg-foreground text-background" : "bg-muted hover:bg-accent")}>{t("template")}</button>
                             {COLOR_SWATCHES.map((color) => (
                               <button key={color} type="button" onClick={() => setFontColor(color)} title={color} aria-label={t("captionColor", { color })}
                                 className={cn("size-7 rounded-full border-2 transition-transform hover:scale-110", fontColor === color ? "border-foreground" : "border-border")}
@@ -1706,16 +1710,14 @@ export default function HomeApp({ agentMoved = false, preview }: {
                           </div>
                         </Disclosure>
                       </div>
-                    </div>
                   ) },
-                  ...(fxEnabled && editStylesInfo ? [{ id: "edits", label: t("edits.section"), icon: <Zap />, value: t(`edits.intensity.${editStyle.intensity}.label`), count: (editsActive ? 1 : 0) + (brollAvailable && includeBroll ? 1 : 0), content: (
+                  ...(fxEnabled && editStylesInfo ? [{ id: "edits", label: t("edits.section"), value: t(`edits.intensity.${editStyle.intensity}.label`), content: (
                     <EditIntensity value={editStyle} onChange={setEditStyle} info={editStylesInfo} disabled={controlsDisabled}>
                       {brollAvailable && brollRow}
                     </EditIntensity>
                   ) }] : []),
-                  { id: "framing", label: t("framing"), icon: <Crop />, value: t(`framingOptions.${outputFormat}.label`), content: (
+                  { id: "framing", label: t("framing"), value: t(`framingOptions.${outputFormat}.label`), content: (
                     <>
-                  <p className="mb-2 px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("framing")}</p>
                   <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("framing")}>
                     {FRAMING_IDS.map((id) => (
                       <button
@@ -1724,7 +1726,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                         role="radio"
                         aria-checked={outputFormat === id}
                         onClick={() => setOutputFormat(id)}
-                        className={cn("rounded-xl border p-3 text-left transition-colors hover:bg-accent", outputFormat === id && "border-foreground ring-1 ring-foreground")}
+                        className={cn("rounded-xl p-3 text-left transition-colors hover:bg-muted", outputFormat === id && "bg-accent hover:bg-accent")}
                       >
                         <FramingGlyph kind={id} />
                         <span className="mt-2 block text-sm font-medium">{t(`framingOptions.${id}.label`)}</span>
@@ -1734,12 +1736,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
                   </div>
                     </>
                   ) },
-                  { id: "cleanup", label: t("cleanup"), icon: <Wand2 />, count: cleanupCount, content: (
+                  { id: "cleanup", label: t("cleanup"), value: cleanupCount > 0 ? t("composerSettings.on") : t("composerSettings.off"), content: (
                     <div className="space-y-4">
-                  <div>
-                    <p className="text-sm font-medium">{t("cleanupTitle")}</p>
-                    <p className="text-xs text-muted-foreground">{t("cleanupBody")}</p>
-                  </div>
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <label htmlFor="cut-pauses" className="text-sm font-medium">{t("shortenPauses")}</label>
@@ -1754,7 +1752,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                     </div>
                     <Switch id="filler-words" checked={removeFillerWords} onCheckedChange={setRemoveFillerWords} />
                   </div>
-                  <Disclosure label={t("cleanupMore")} count={cleanupTuned} open={cleanupMoreOpen ?? cleanupTuned > 0} onOpenChange={setCleanupMoreOpen} className="border-t pt-2">
+                  <Disclosure label={t("cleanupMore")} count={cleanupTuned} open={cleanupMoreOpen ?? cleanupTuned > 0} onOpenChange={setCleanupMoreOpen} className="pt-1">
                     <div className="space-y-3">
                       <div className="space-y-1.5">
                         <label htmlFor="pause-threshold" className="text-xs font-medium text-muted-foreground">{t("pauseThreshold")}</label>
@@ -1768,8 +1766,8 @@ export default function HomeApp({ agentMoved = false, preview }: {
                   </Disclosure>
                     </div>
                   ) },
-                  ...(brollAvailable && !brollInEdits ? [{ id: "broll", label: t("broll"), icon: <Clapperboard />, value: includeBroll ? t("composerSettings.on") : t("composerSettings.off"), content: brollRow }] : []),
-                  ...(workflowsEnabled && advancedSchema.length > 0 ? [{ id: "advanced", label: t("advanced.chip"), icon: <SlidersHorizontal />, count: advancedCount, content: (
+                  ...(brollAvailable && !brollInEdits ? [{ id: "broll", label: t("broll"), value: includeBroll ? t("composerSettings.on") : t("composerSettings.off"), content: brollRow }] : []),
+                  ...(workflowsEnabled && advancedSchema.length > 0 ? [{ id: "advanced", label: t("advanced.chip"), value: advancedCount > 0 ? String(advancedCount) : undefined, content: (
                     <WorkflowAdvancedSettings
                       schema={advancedSchema}
                       values={advancedValues}
@@ -1779,40 +1777,20 @@ export default function HomeApp({ agentMoved = false, preview }: {
                   ) }] : []),
                 ]}
                 trigger={
-                  <Chip data-tour="composer-settings" disabled={controlsDisabled} active={settingsChanged} className="min-w-0">
-                    <SlidersHorizontal className="size-3.5 shrink-0" />
+                  <Button type="button" variant="secondary" size="sm" data-tour="composer-settings" disabled={controlsDisabled} className="min-w-0 shrink">
                     <span className="sr-only">{t("composerSettings.chip")}: </span>
-                    <span className="truncate">{settingsSummary}</span>
-                    {changedCount > 0 && <span className="shrink-0 rounded-full bg-foreground px-1.5 text-[10px] text-background">{changedCount}</span>}
-                    <ChevronDown className="size-3 shrink-0 opacity-60" />
-                  </Chip>
+                    <span className="truncate">{lengthSummary}</span>
+                    {settingsSummary && <span className="min-w-0 truncate font-normal text-muted-foreground max-sm:sr-only">{settingsSummary}</span>}
+                    <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
+                  </Button>
                 }
               />
 
-              <div className="ml-auto flex shrink-0 items-center gap-2">
+              <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
                 {/* The shortcut hint gives way to the workflow chips; empty, it takes no room. */}
                 <span className="hidden text-xs text-muted-foreground sm:inline-flex sm:items-center sm:gap-1 sm:empty:hidden">
                   {isLoading ? <span role="status">{statusMessage || t("status.working")}</span> : hasSource && !workflowsEnabled ? <><Kbd>⌘</Kbd><Kbd>↵</Kbd></> : null}
                 </span>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <button type="button" aria-label={t("composerSettings.limits")} title={t("composerSettings.limits")} className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <Info className="size-4" />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverContent align="end" collisionPadding={12} className="w-[min(92vw,320px)] space-y-2 rounded-2xl text-xs text-muted-foreground">
-                    <p>{t("uploadLimits", { size: formatUploadLimit(uploadLimitBytes) })}</p>
-                    {limitNote && <p>{limitNote}</p>}
-                    {workflowsEnabled && <button type="button" onClick={() => window.location.assign("/?tour=workflows")} className="block font-medium text-foreground underline-offset-2 hover:underline">{t("composerSettings.tour")}</button>}
-                    <p>
-                      {t.rich("completionEmails", {
-                        settings: (chunks) => (
-                          <Link href="/settings" className="font-medium text-foreground underline-offset-2 hover:underline">{chunks}</Link>
-                        ),
-                      })}
-                    </p>
-                  </PopoverContent>
-                </Popover>
                 <Button
                   type="submit"
                   size="icon"
@@ -1820,9 +1798,9 @@ export default function HomeApp({ agentMoved = false, preview }: {
                   aria-label={liveSubmitLabel ?? t(`generateByWorkflow.${activeWorkflow}`)}
                   title={liveSubmitLabel ?? undefined}
                   disabled={!hasSource || isLoading || lengthLoading || awaitingWorkflows || awaitingEditStyles || topicProblem !== null || instructionsTooLong || advancedProblem !== null}
-                  className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                  className="size-10 rounded-xl bg-brand text-brand-foreground hover:bg-brand/85 active:scale-95 disabled:bg-foreground/[0.07] disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none"
                 >
-                  {isLoading ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+                  {isLoading ? <LoadingIcon className="size-4 animate-spin" /> : <ArrowUpIcon className="size-5" />}
                 </Button>
               </div>
             </div>
@@ -1898,7 +1876,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
 
           {error && (
             <Alert className="mt-4 border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
-              <AlertCircle className="h-4 w-4 text-red-500" />
+              <AlertIcon className="h-4 w-4 text-red-500" />
               <AlertDescription className="text-sm text-red-700 dark:text-red-300">{error}</AlertDescription>
             </Alert>
           )}
@@ -1908,12 +1886,12 @@ export default function HomeApp({ agentMoved = false, preview }: {
           </p>
         </div>
 
-        <section className="mt-16 md:mt-24" aria-labelledby="recent-heading">
+        <section className="mt-12 md:mt-16" aria-labelledby="recent-heading">
           <div className="mb-4 flex items-end justify-between">
-            <h2 id="recent-heading" className="font-display text-lg font-bold tracking-tight">{t("recent")}</h2>
+            <h2 id="recent-heading" className="font-display text-lg font-semibold tracking-tight">{t("recent")}</h2>
             {recent && recent.length > 0 && (
-              <Link href="/list" className="group flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-                {t("viewLibrary")}<ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+              <Link href="/list" className="group flex min-h-7 items-center gap-1 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground max-[360px]:mr-9">
+                {t("viewLibrary")}<ArrowRightIcon className="size-3.5 transition-transform group-hover:translate-x-0.5" />
               </Link>
             )}
           </div>
@@ -1922,7 +1900,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
               {[0, 1, 2, 3].map((key) => <Skeleton key={key} className="aspect-[3/4] rounded-xl" />)}
             </div>
           ) : recent.length === 0 ? (
-            <div className="rounded-2xl border border-dashed p-10 text-center text-sm text-muted-foreground">
+            <div className="py-12 text-center text-sm text-muted-foreground">
               {t("recentEmpty")}
             </div>
           ) : (
@@ -2012,20 +1990,20 @@ function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxS
     plan: plans.planName("scale"),
   } : null;
   return (
-    <section ref={ref} aria-labelledby={headingId} data-testid="source-range-panel" className="mt-4 rounded-2xl border bg-background p-4 shadow-sm sm:p-5">
+    <section ref={ref} aria-labelledby={headingId} data-testid="source-range-panel" className="mt-4 rounded-3xl bg-card shadow-surface p-4 sm:p-5">
       <h2 id={headingId} className="font-display text-base font-bold tracking-tight">{t("title", values)}</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {nextPlan ? t(coversWhole ? "bodyUpgradeWhole" : "bodyUpgrade", values) : t("body", values)}
         {parts && partsValues && !parts.allowed && nextPlan?.id === "scale" && ` ${t("wholeOnCreator", partsValues)}`}
       </p>
       {parts?.allowed && partsValues && (
-        <div data-testid="whole-video-parts" className="mt-4 flex flex-col gap-3 rounded-xl border bg-muted/30 p-3 sm:flex-row sm:items-center">
+        <div data-testid="whole-video-parts" className="mt-4 flex flex-col gap-3 rounded-xl bg-foreground/[0.04] p-3 sm:flex-row sm:items-center">
           <div className="min-w-0 text-sm">
             <p className="font-medium">{t("wholeTitle", partsValues)}</p>
             <p className="mt-0.5 text-muted-foreground">{t("wholeBody", partsValues)}</p>
           </div>
           <Button type="button" variant="outline" onClick={onSubmitWhole} disabled={busy} className="h-auto min-h-9 shrink-0 whitespace-normal py-2 sm:ml-auto">
-            {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+            {busy ? <LoadingIcon className="size-4 animate-spin" /> : null}
             {t("wholeSubmit", partsValues)}
           </Button>
         </div>
@@ -2043,14 +2021,14 @@ function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, nextPlanMaxS
         <Button type="button" variant="ghost" onClick={onCancel} disabled={busy} className="sm:mr-auto">{t("cancel")}</Button>
         {nextPlan && (
           <Button type="button" variant="outline" onClick={() => void upgrade(nextPlan)} disabled={busy || upgrading} className="h-auto min-h-9 whitespace-normal py-2 text-center" data-testid="too-long-upgrade">
-            {upgrading ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+            {upgrading ? <LoadingIcon className="size-4 animate-spin" /> : <SparklesIcon className="size-4" />}
             {coversWhole
               ? t("upgradeWhole", { plan: plans.planName(nextPlan.id), runtime: values.runtime })
               : t("upgradeTo", { plan: plans.planName(nextPlan.id), minutes: nextMinutes })}
           </Button>
         )}
         <Button type="button" onClick={onSubmit} disabled={busy || problem !== null} className="bg-brand text-brand-foreground hover:bg-brand/90">
-          {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+          {busy ? <LoadingIcon className="size-4 animate-spin" /> : null}
           {t("submit")}
         </Button>
       </div>
@@ -2073,7 +2051,7 @@ function LengthProblemAlert({ problem }: { problem: LengthProblem }) {
     : problem.kind;
   return (
     <Alert role="alert" data-testid="length-error" data-kind={key} className="mt-4">
-      <AlertCircle className="h-4 w-4" />
+      <AlertIcon className="h-4 w-4" />
       <AlertDescription className="text-sm">
         <p className="font-medium text-foreground">
           {problem.kind === "tooLongNoRange" ? t("tooLongNoRange.title", { minutes: problem.minutes }) : t(`${key}.title`, { platform })}
@@ -2086,7 +2064,7 @@ function LengthProblemAlert({ problem }: { problem: LengthProblem }) {
             rel="noopener noreferrer"
             className="mt-2 inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
           >
-            {t("liveChannel.open", { platform })} <ArrowRight className="size-3.5" />
+            {t("liveChannel.open", { platform })} <ArrowRightIcon className="size-3.5" />
           </a>
         )}
       </AlertDescription>
@@ -2114,27 +2092,43 @@ function ResumeBanner({ state, pending, coversWhole, onDismiss }: {
       : pending.url ? (coversWhole && pending.durationSeconds ? t("readyLink", values) : t("readyLinkNoRuntime", values)) : t("readyUpload", values)
     : state === "waiting" ? t("waitingBody", values) : t("pendingBody", values);
   return (
-    <div role="status" data-testid="resume-banner" data-state={state} className="mt-4 flex items-start gap-3 rounded-2xl border bg-background p-4 shadow-sm">
+    <div role="status" data-testid="resume-banner" data-state={state} className="mt-4 flex items-start gap-3 rounded-2xl bg-card shadow-surface p-4">
       {state === "waiting"
-        ? <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground" />
-        : <Check className="mt-0.5 size-4 shrink-0 text-brand" />}
+        ? <LoadingIcon className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground" />
+        : <CheckIcon className="mt-0.5 size-4 shrink-0 text-brand" />}
       <div className="min-w-0 flex-1 text-sm">
         <p className="font-medium">{state === "ready" ? t("readyTitle", values) : state === "waiting" ? t("waitingTitle", values) : t("pendingTitle", values)}</p>
         <p className="mt-0.5 text-muted-foreground">{body}</p>
       </div>
       <button type="button" onClick={onDismiss} className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("dismiss")}>
-        <X className="size-4" />
+        <CloseIcon className="size-4" />
       </button>
     </div>
   );
 }
 
-/** Ties a detail row to the source above it, like a branch: down from the source icon, then across to this row's icon. */
+/** The empty link field: the prompt, the sites it takes links from, then the other way in. A native placeholder is text only. */
+function LinkPlaceholder({ text, upload }: { text: string; upload: string }) {
+  return (
+    <span aria-hidden className="pointer-events-none col-start-1 row-start-1 flex min-w-0 items-center gap-1">
+      <span className="mr-1.5 truncate text-base text-muted-foreground">{text}</span>
+      <YouTubeSmallIcon size={14} href={null} />
+      <VideoSourceIcon source="twitch" className="size-4 text-[#9146ff]" aria-hidden />
+      <VideoSourceIcon source="kick" className="size-3.5 text-foreground" aria-hidden />
+      {/* Points at the Upload button at the end of the line; a phone has no room for it. */}
+      <span className="ml-1.5 flex min-w-0 items-center gap-1.5 text-base text-muted-foreground max-sm:hidden">
+        <span className="truncate">{upload}</span><ArrowRightIcon className="size-4 shrink-0" />
+      </span>
+    </span>
+  );
+}
+
+/** Ties a detail row to the source above it, like a branch: down from the start of the link, then across to this row's icon. */
 function SourceBranch({ continues = false }: { continues?: boolean }) {
   return (
-    <span aria-hidden className="pointer-events-none absolute inset-y-0 left-[2.125rem] sm:left-[2.375rem]">
-      {continues && <span className="absolute inset-y-0 left-0 w-px bg-border" />}
-      <span className="absolute -top-3 left-0 h-[2.125rem] w-[1.375rem] rounded-bl-lg border-b border-l border-border" />
+    <span aria-hidden className="pointer-events-none absolute inset-y-0 left-6 sm:left-7">
+      {continues && <span className="absolute inset-y-0 left-0 w-px bg-branch" />}
+      <span className="absolute -top-3 left-0 h-[2.125rem] w-[1.375rem] rounded-bl-lg border-b border-l border-branch" />
     </span>
   );
 }
@@ -2144,8 +2138,8 @@ function Chip({ active, className, children, ...props }: React.ComponentProps<"b
     <button
       type="button"
       className={cn(
-        "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium text-foreground/80 transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 data-[state=open]:bg-accent",
-        active && "border-foreground/30 bg-accent text-foreground",
+        "inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground active:bg-foreground/10 disabled:pointer-events-none disabled:opacity-50 data-[state=open]:bg-foreground/[0.08] data-[state=open]:text-foreground",
+        active && "bg-foreground/[0.08] text-foreground",
         className,
       )}
       {...props}
@@ -2162,7 +2156,7 @@ function CaptionPreview({ thumbnail, fontFamily, fontSize, color }: { thumbnail:
       {thumbnail ? (
         <div className="absolute inset-0 scale-110 bg-cover bg-center blur-[2px]" style={{ backgroundImage: `url(${thumbnail})` }} />
       ) : (
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,oklch(0.55_0.05_50),oklch(0.22_0.01_50))]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,oklch(0.55_0.008_260),oklch(0.22_0.005_260))]" />
       )}
       <div className="absolute inset-x-0 top-0 h-1/3 bg-gradient-to-b from-black/40 to-transparent" />
       <p className="absolute inset-x-2 top-[10%] text-center text-[10px] font-bold leading-tight text-white drop-shadow">{t("previewHook")}</p>
@@ -2355,24 +2349,23 @@ function StartPlanCard({ description, onStart }: { description?: string; onStart
   const t = useTranslations("home");
   return (
     <div className="relative isolate mt-6">
-      {/* The render's colours glow out around the card's edge and drift. */}
       <div
         aria-hidden
-        className="pointer-events-none absolute -inset-0.5 -z-10 rounded-[1.1rem] bg-[linear-gradient(100deg,#ff5200,#ff0552,#7305ff,#0052ff,#00d98c,#7305ff,#ff5200)] bg-[length:300%_100%] opacity-60 blur-xl animate-[start-plan-glow_9s_ease-in-out_infinite_alternate] motion-reduce:animate-none dark:opacity-45"
+        className="pointer-events-none absolute -inset-0.5 -z-10 rounded-[1.1rem] bg-[linear-gradient(100deg,#a1a1aa,#fafafa,#71717a,#d4d4d8,#a1a1aa)] bg-[length:300%_100%] opacity-60 blur-xl animate-[start-plan-glow_9s_ease-in-out_infinite_alternate] motion-reduce:animate-none dark:opacity-45"
       />
-      <section data-testid="start-plan-card" className="relative overflow-hidden rounded-2xl bg-[#08060c] text-white ring-1 ring-white/10">
+      <section data-testid="start-plan-card" className="relative overflow-hidden rounded-2xl bg-neutral-950 text-white">
         {/* The render fades into the card: no edge between picture and text. */}
         <div className="relative h-44 [mask-image:linear-gradient(to_bottom,black_55%,transparent)] sm:absolute sm:inset-y-0 sm:left-0 sm:h-auto sm:w-[19rem] sm:[mask-image:linear-gradient(to_right,black_50%,transparent)]">
-          <StartPlanVideo className="absolute inset-0 size-full object-cover" />
+          <StartPlanVideo className="absolute inset-0 size-full object-cover grayscale" />
         </div>
-        <div aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(115,5,255,0.22),transparent_55%)]" />
+        <div aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(255,255,255,0.12),transparent_55%)]" />
         <div className="relative min-w-0 p-5 pt-1 sm:py-6 sm:pl-[16.5rem] sm:pr-6">
           <h2 className="font-display text-xl font-bold tracking-tight">{t("nudge.startTitle")}</h2>
           {description && <p className="mt-1 text-sm text-white/65">{description}</p>}
           <ul className="mt-4 space-y-1.5">
             {START_PERKS.map((perk) => (
               <li key={perk} className="flex items-start gap-2 text-sm text-white/90">
-                <Check className="mt-0.5 size-3.5 shrink-0 text-brand" strokeWidth={2.5} />
+                <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-white" />
                 {t(`nudge.startPerks.${perk}`)}
               </li>
             ))}
@@ -2380,7 +2373,7 @@ function StartPlanCard({ description, onStart }: { description?: string; onStart
           <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
             <Button type="button" onClick={onStart} className="rounded-full bg-white px-5 text-black hover:bg-white/90">
               {t("nudge.startAction")}
-              <ArrowRight className="size-4" />
+              <ArrowRightIcon className="size-4" />
             </Button>
             <span className="text-xs text-white/50">{t("nudge.startFootnote")}</span>
           </div>

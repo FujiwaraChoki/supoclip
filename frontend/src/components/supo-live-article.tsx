@@ -1,7 +1,10 @@
 import Link from "next/link";
 import Image from "next/image";
 import { getLocale, getTranslations } from "next-intl/server";
-import { ArrowRight, Captions, Check, Code2, Film, Github, ScanFace, Server, Sparkles, Upload } from "lucide-react";
+import {
+  ArrowRightIcon, CaptionsIcon, CheckIcon, CodeIcon, FaceIcon, GithubIcon, LibraryIcon, ServerIcon, SparklesIcon,
+  UploadIcon,
+} from "@/components/icons";
 import { formatArticleDate } from "@/components/articles/article-shell";
 import { RelatedGuides } from "@/components/marketing/related-guides";
 import { SiteFooter } from "@/components/marketing/site-footer";
@@ -10,7 +13,7 @@ import { type BlogPost, getSiteUrl, HOSTED_APP_URL } from "@/lib/blog-posts";
 import { OPUSCLIP_COMPARISON_HREF, SELF_HOSTING_GUIDE_HREF } from "@/lib/marketing-links";
 
 const repository = "https://github.com/FujiwaraChoki/supoclip";
-const workflowIcons = [Upload, Sparkles, ScanFace, Film];
+const workflowIcons = [UploadIcon, SparklesIcon, FaceIcon, LibraryIcon];
 
 export async function SupoLiveArticle({ post }: { post: BlogPost }) {
   const t = await getTranslations("blog");
@@ -71,7 +74,7 @@ export async function SupoLiveArticle({ post }: { post: BlogPost }) {
           <Link href="/">{t("shell.home")}</Link><span aria-hidden="true">/</span><Link href="/blog">{t("shell.blog")}</Link><span aria-hidden="true">/</span><span>{t(`${slug}.breadcrumb`)}</span>
         </nav>
         <header className="mb-10 max-w-3xl space-y-5">
-          <p className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-widest"><Code2 className="h-4 w-4" />{post.eyebrow}</p>
+          <p className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-widest"><CodeIcon className="h-4 w-4" />{post.eyebrow}</p>
           <h1 className="text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-6xl" style={{ fontFamily: "var(--font-syne), var(--font-geist-sans), sans-serif" }}>{post.title}</h1>
           <p className="text-xl leading-8 text-muted-foreground">{post.summary}</p>
           <p className="text-sm text-muted-foreground">
@@ -91,7 +94,7 @@ export async function SupoLiveArticle({ post }: { post: BlogPost }) {
           <h2 id="verdict" className="text-2xl font-bold tracking-tight">{t(`${slug}.verdict.heading`)}</h2>
           <p className="mt-3 max-w-2xl leading-7 text-muted-foreground">{t(`${slug}.verdict.body`)}</p>
           <div className="mt-6 grid gap-3 sm:grid-cols-3">
-            {[Github, Server, Captions].map((Icon, index) => (
+            {[GithubIcon, ServerIcon, CaptionsIcon].map((Icon, index) => (
               <div key={index} className="flex items-center gap-3 rounded-xl border bg-background p-4 text-sm font-medium">
                 <Icon className="h-5 w-5 shrink-0 text-emerald-600" />
                 {t(`${slug}.verdict.points.${index}`)}
@@ -177,7 +180,7 @@ export async function SupoLiveArticle({ post }: { post: BlogPost }) {
             <figcaption className="mb-6 font-semibold">{t(`${slug}.control.figureCaption`)}</figcaption>
             <div className="grid gap-4 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
               <div className="rounded-xl border border-emerald-400/40 bg-emerald-400/10 p-5">
-                <Server className="mb-3 h-6 w-6 text-emerald-300" />
+                <ServerIcon className="mb-3 h-6 w-6 text-emerald-300" />
                 <h3>{t(`${slug}.control.yours.heading`)}</h3>
                 <ul className="mt-3 space-y-2 text-sm text-zinc-300">
                   <li>{t(`${slug}.control.yours.li1`)}</li>
@@ -185,9 +188,9 @@ export async function SupoLiveArticle({ post }: { post: BlogPost }) {
                   <li>{t(`${slug}.control.yours.li3`)}</li>
                 </ul>
               </div>
-              <ArrowRight className="mx-auto h-5 w-5 rotate-90 text-zinc-400 sm:rotate-0" aria-hidden="true" />
+              <ArrowRightIcon className="mx-auto h-5 w-5 rotate-90 text-zinc-400 sm:rotate-0" aria-hidden="true" />
               <div className="rounded-xl border border-zinc-700 p-5">
-                <Sparkles className="mb-3 h-6 w-6 text-zinc-300" />
+                <SparklesIcon className="mb-3 h-6 w-6 text-zinc-300" />
                 <h3>{t(`${slug}.control.connected.heading`)}</h3>
                 <ul className="mt-3 space-y-2 text-sm text-zinc-300">
                   <li>{t(`${slug}.control.connected.li1`)}</li>
@@ -211,12 +214,12 @@ export async function SupoLiveArticle({ post }: { post: BlogPost }) {
             <h3>{t(`${slug}.start.cardTitle`)}</h3>
             <ul className="my-5 space-y-2 text-sm">
               {([0, 1, 2] as const).map((index) => (
-                <li key={index} className="flex items-center gap-2"><Check className="h-4 w-4 text-emerald-600" />{t(`${slug}.start.points.${index}`)}</li>
+                <li key={index} className="flex items-center gap-2"><CheckIcon className="h-4 w-4 text-emerald-600" />{t(`${slug}.start.points.${index}`)}</li>
               ))}
             </ul>
             <div className="flex flex-wrap gap-3">
-              <a href={HOSTED_APP_URL} className="inline-flex items-center gap-2 rounded-lg bg-foreground px-5 py-3 text-sm font-semibold !text-background !no-underline">{t(`${slug}.start.try`)}<ArrowRight className="h-4 w-4" /></a>
-              <a href={repository} className="inline-flex items-center gap-2 rounded-lg border px-5 py-3 text-sm font-semibold !no-underline"><Github className="h-4 w-4" />{t("shell.getSource")}</a>
+              <a href={HOSTED_APP_URL} className="inline-flex items-center gap-2 rounded-lg bg-foreground px-5 py-3 text-sm font-semibold !text-background !no-underline">{t(`${slug}.start.try`)}<ArrowRightIcon className="h-4 w-4" /></a>
+              <a href={repository} className="inline-flex items-center gap-2 rounded-lg border px-5 py-3 text-sm font-semibold !no-underline"><GithubIcon className="h-4 w-4" />{t("shell.getSource")}</a>
             </div>
           </section>
           <h2 id="faq" className="scroll-mt-8">{t("shell.faqHeading")}</h2>

@@ -4,10 +4,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useLocale, useTranslations } from "next-intl";
 import { AnimatePresence, motion, useInView, useMotionValue, type MotionValue } from "motion/react";
 import {
-  ArrowLeft, ArrowUp, Bot, Captions, ChartColumn, CheckCircle2, ChevronDown, Clapperboard, Clock, Download,
-  ExternalLink, Film, Flame, Link2, Loader2, LogOut, MessageSquare, Paintbrush, Paperclip, Pause, Play, Plus, RefreshCw,
-  Scissors, Search, Send, Settings, Settings2, Share2, Sparkles, Star, Trash2, TrendingUp, Wand2, X,
-} from "lucide-react";
+  AnalyticsIcon, ArrowLeftIcon, ArrowUpIcon, AttachIcon, BrushIcon, CaptionsIcon, ChevronDownIcon, ClapperIcon,
+  ClipIcon, ClockIcon, CloseIcon, DownloadIcon, ExternalIcon, FlameIcon, LibraryIcon, LinkIcon, LoadingIcon,
+  LogOutIcon, MagicIcon, MessageIcon, PauseIcon, PlayIcon, PlugIcon, PlusIcon, PublishIcon, RefreshIcon, SearchIcon,
+  SettingsIcon, ShareIcon, SparklesIcon, StarIcon, SuccessIcon, TrashIcon, TrendingIcon,
+} from "@/components/icons";
 import Image from "next/image";
 
 import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
@@ -133,12 +134,12 @@ function useCanvasScale(ref: React.RefObject<HTMLDivElement | null>) {
 function Sidebar({ active }: { active: "create" | "library" }) {
   const t = useTranslations("shell");
   const items = [
-    { key: "create", icon: Sparkles },
-    { key: "library", icon: Film },
-    { key: "social", icon: Share2 },
-    { key: "analytics", icon: ChartColumn },
-    { key: "agents", icon: Bot },
-    { key: "settings", icon: Settings },
+    { key: "create", icon: SparklesIcon },
+    { key: "library", icon: LibraryIcon },
+    { key: "social", icon: ShareIcon },
+    { key: "analytics", icon: AnalyticsIcon },
+    { key: "agents", icon: PlugIcon },
+    { key: "settings", icon: SettingsIcon },
   ] as const;
   return (
     <aside className="flex h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3">
@@ -147,7 +148,7 @@ function Sidebar({ active }: { active: "create" | "library" }) {
         SupoClip
       </div>
       <div className="mb-4 mt-1 flex h-9 w-full items-center gap-2.5 rounded-lg bg-foreground px-2.5 text-sm font-medium text-background">
-        <Plus className="size-4" />
+        <PlusIcon className="size-4" />
         <span className="flex-1">{t("nav.newGeneration")}</span>
         <span className="text-[11px] opacity-60">N</span>
       </div>
@@ -166,7 +167,7 @@ function Sidebar({ active }: { active: "create" | "library" }) {
         ))}
       </nav>
       <div className="mt-4 flex h-9 w-full items-center gap-2 rounded-lg border border-sidebar-border bg-background px-2.5 text-sm text-muted-foreground">
-        <Search className="size-4 shrink-0" />
+        <SearchIcon className="size-4 shrink-0" />
         <span className="flex-1 text-left">{t("search.label")}</span>
         <Kbd>⌘K</Kbd>
       </div>
@@ -177,7 +178,7 @@ function Sidebar({ active }: { active: "create" | "library" }) {
             <p className="truncate text-sm font-medium">{t("user.creator")}</p>
             <p className="truncate text-xs text-muted-foreground">{ACCOUNT_EMAIL}</p>
           </div>
-          <span className="rounded-md p-1.5 text-muted-foreground"><LogOut className="size-4" /></span>
+          <span className="rounded-md p-1.5 text-muted-foreground"><LogOutIcon className="size-4" /></span>
         </div>
       </div>
     </aside>
@@ -217,7 +218,7 @@ function CreateScene({ frame }: { frame: Frame }) {
         >
           <div className="flex items-start gap-3 p-4 pb-2">
             <span className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              {typed.includes("youtu") ? <VideoSourceIcon source="youtube" href={null} className="size-5 text-[10px]" aria-hidden /> : <Link2 className="size-5" aria-hidden />}
+              {typed.includes("youtu") ? <VideoSourceIcon source="youtube" href={null} className="size-5 text-[10px]" aria-hidden /> : <LinkIcon className="size-5" aria-hidden />}
             </span>
             <div data-film="url" className="flex h-11 min-w-0 flex-1 items-center text-base">
               {hasSource ? (
@@ -231,10 +232,10 @@ function CreateScene({ frame }: { frame: Frame }) {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
-            <Chip><Paperclip className="size-3.5" />{t("upload")}</Chip>
-            <Chip><Paintbrush className="size-3.5" />{t("defaultTemplate")}<ChevronDown className="size-3 opacity-60" /></Chip>
-            <Chip><Captions className="size-3.5" />{t("captions")}</Chip>
-            <Chip><Wand2 className="size-3.5" />{t("cleanup")}<ChevronDown className="size-3 opacity-60" /></Chip>
+            <Chip><AttachIcon className="size-3.5" />{t("upload")}</Chip>
+            <Chip><BrushIcon className="size-3.5" />{t("defaultTemplate")}<ChevronDownIcon className="size-3 opacity-60" /></Chip>
+            <Chip><CaptionsIcon className="size-3.5" />{t("captions")}</Chip>
+            <Chip><MagicIcon className="size-3.5" />{t("cleanup")}<ChevronDownIcon className="size-3 opacity-60" /></Chip>
             <div className="ml-auto flex items-center gap-2">
               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                 {frame.submitting ? <span>{t("status.checkingLength")}</span> : hasSource ? <><Kbd>⌘</Kbd><Kbd>↵</Kbd></> : null}
@@ -246,7 +247,7 @@ function CreateScene({ frame }: { frame: Frame }) {
                   hasSource ? "bg-brand text-brand-foreground" : "bg-muted text-muted-foreground",
                 )}
               >
-                {frame.submitting ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+                {frame.submitting ? <LoadingIcon className="size-4 animate-spin" /> : <ArrowUpIcon className="size-4" />}
               </span>
             </div>
           </div>
@@ -267,7 +268,7 @@ function FilmTile({ index, onTarget }: { index: number; onTarget?: boolean }) {
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25" />
           {index === 0 && (
             <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-foreground shadow">
-              <Flame className="size-3" />{t("topPick")}
+              <FlameIcon className="size-3" />{t("topPick")}
             </span>
           )}
           <span className="absolute right-2 top-2 rounded-full bg-black/55 text-white backdrop-blur">
@@ -281,12 +282,12 @@ function FilmTile({ index, onTarget }: { index: number; onTarget?: boolean }) {
         <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{clip.range}</p>
         <div className="mt-2 flex items-center gap-1">
           <span className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md border bg-background px-2 text-xs font-medium shadow-xs">
-            <Download className="size-3.5" />{t("download")}
+            <DownloadIcon className="size-3.5" />{t("download")}
           </span>
           <span className="inline-flex h-7 items-center gap-1.5 rounded-md border bg-background px-2 text-xs font-medium shadow-xs">
-            <Scissors className="size-3.5" />{t("edit")}
+            <ClipIcon className="size-3.5" />{t("edit")}
           </span>
-          <span className="inline-flex size-7 items-center justify-center text-muted-foreground"><Trash2 className="size-3.5" /></span>
+          <span className="inline-flex size-7 items-center justify-center text-muted-foreground"><TrashIcon className="size-3.5" /></span>
         </div>
       </div>
     </motion.article>
@@ -309,29 +310,29 @@ function TaskScene({ frame }: { frame: Frame }) {
   }, 0);
   return (
     <main className="mx-auto w-full max-w-7xl px-8 py-8">
-      <span className="inline-flex items-center gap-1 text-sm text-muted-foreground"><ArrowLeft className="size-3.5" />{t("back")}</span>
+      <span className="inline-flex items-center gap-1 text-sm text-muted-foreground"><ArrowLeftIcon className="size-3.5" />{t("back")}</span>
       <header className="mt-3 flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
           <h1 className={cn("min-w-0 font-display text-3xl font-bold tracking-tight", !frame.complete && "title-sheen")}>{DEMO_SOURCE.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
             {frame.complete && <StatusBadge status={status} />}
             <span className="flex items-center gap-1.5"><VideoSourceIcon source="youtube" className="size-3.5" aria-hidden labelled />YouTube</span>
-            <span className="flex items-center gap-1.5"><Clock className="size-3.5" />{new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(0, "minute")}</span>
+            <span className="flex items-center gap-1.5"><ClockIcon className="size-3.5" />{new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(0, "minute")}</span>
             {frame.complete && <span className="tabular-nums">{t("clipsTotal", { count: 2, duration: formatClipDuration(total) })}</span>}
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><ExternalLink className="size-4" />{t("originalVideo")}</span>
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><ExternalIcon className="size-4" />{t("originalVideo")}</span>
           {frame.complete ? (
             <>
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Settings2 className="size-4" />{t("restyle")}</span>
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Share2 className="size-4" />{t("copyShare")}</span>
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"><Clapperboard className="size-4" />{t("openEditor")}</span>
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><SettingsIcon className="size-4" />{t("restyle")}</span>
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><ShareIcon className="size-4" />{t("copyShare")}</span>
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"><ClapperIcon className="size-4" />{t("openEditor")}</span>
             </>
           ) : (
             <span className="inline-flex h-8 items-center rounded-md border bg-background px-3 text-sm font-medium shadow-xs">{t("cancel")}</span>
           )}
-          <span className="inline-flex size-8 items-center justify-center text-muted-foreground"><Trash2 className="size-4" /></span>
+          <span className="inline-flex size-8 items-center justify-center text-muted-foreground"><TrashIcon className="size-4" /></span>
         </div>
       </header>
 
@@ -349,7 +350,7 @@ function TaskScene({ frame }: { frame: Frame }) {
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span>{t("downloadAs")}</span>
                 <span className="flex h-8 min-w-[112px] items-center justify-between gap-2 rounded-md border bg-background px-3 text-sm text-foreground shadow-xs">
-                  {t("original")}<ChevronDown className="size-4 opacity-50" />
+                  {t("original")}<ChevronDownIcon className="size-4 opacity-50" />
                 </span>
               </div>
             </div>
@@ -379,10 +380,10 @@ function FocusDialog() {
   const clip = DEMO_CLIPS[0];
   const scores = SCORES[0];
   const breakdown = [
-    { key: "hook", icon: MessageSquare },
-    { key: "engagement", icon: TrendingUp },
-    { key: "value", icon: Star },
-    { key: "shareability", icon: Share2 },
+    { key: "hook", icon: MessageIcon },
+    { key: "engagement", icon: TrendingIcon },
+    { key: "value", icon: StarIcon },
+    { key: "shareability", icon: ShareIcon },
   ] as const;
   return (
     <>
@@ -400,7 +401,7 @@ function FocusDialog() {
         <div className="flex min-h-0 flex-col">
           <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
             <span className="tabular-nums">{t("position", { current: 1, total: 2 })}</span>
-            <X className="absolute right-4 top-4 size-4 opacity-70" />
+            <CloseIcon className="absolute right-4 top-4 size-4 opacity-70" />
           </div>
           <div className="space-y-5 p-5">
             <div>
@@ -431,10 +432,10 @@ function FocusDialog() {
             </section>
           </div>
           <div className="mt-auto flex items-center gap-2 border-t bg-muted/30 px-5 py-3">
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"><Download className="size-4" />{t("download")}</span>
-            <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Scissors className="size-4" />{t("openInEditor")}</span>
-            <span data-film="publish" className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><Send className="size-4" />{tSocial("publish")}</span>
-            <span className="ml-auto inline-flex h-8 items-center gap-1.5 px-3 text-sm font-medium text-muted-foreground"><Trash2 className="size-4" />{t("delete")}</span>
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground"><DownloadIcon className="size-4" />{t("download")}</span>
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><ClipIcon className="size-4" />{t("openInEditor")}</span>
+            <span data-film="publish" className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium shadow-xs"><PublishIcon className="size-4" />{tSocial("publish")}</span>
+            <span className="ml-auto inline-flex h-8 items-center gap-1.5 px-3 text-sm font-medium text-muted-foreground"><TrashIcon className="size-4" />{t("delete")}</span>
           </div>
         </div>
       </motion.div>
@@ -461,7 +462,7 @@ function PublishSheet({ frame }: { frame: Frame }) {
         exit={{ x: "100%" }}
         transition={{ duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
       >
-        <X className="absolute right-4 top-4 size-4 opacity-70" />
+        <CloseIcon className="absolute right-4 top-4 size-4 opacity-70" />
         <div className="flex flex-col gap-1.5 p-4">
           <p className="font-semibold text-foreground">{t("publishTitle", { order: 1 })}</p>
           <p className="text-sm text-muted-foreground">{t("publishBody")}</p>
@@ -472,7 +473,7 @@ function PublishSheet({ frame }: { frame: Frame }) {
             <span className="flex h-9 w-full items-center gap-2 rounded-md border border-input px-3 text-sm shadow-xs">
               <SocialProviderIcon provider="youtube" labelled />
               <span className="flex-1">YouTube · {tFilm("channel")}</span>
-              <ChevronDown className="size-4 opacity-50" />
+              <ChevronDownIcon className="size-4 opacity-50" />
             </span>
           </div>
           <div className="space-y-2">
@@ -483,7 +484,7 @@ function PublishSheet({ frame }: { frame: Frame }) {
             <div className="flex items-center justify-between gap-2">
               <Label>{t("caption")}</Label>
               <span className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium">
-                {generating ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+                {generating ? <LoadingIcon className="size-4 animate-spin" /> : <RefreshIcon className="size-4" />}
                 {generating ? t("generatingCaption") : t("generateCaption")}
               </span>
             </div>
@@ -510,7 +511,7 @@ function PublishSheet({ frame }: { frame: Frame }) {
         <div className="mt-auto flex flex-col gap-2 p-4">
           <Button variant="outline" tabIndex={-1}>{t("cancel")}</Button>
           <Button tabIndex={-1} data-film="schedule-submit">
-            {frame.scheduling ? <Loader2 className="size-4 animate-spin" /> : frame.scheduleOn ? <Clock className="size-4" /> : <Send className="size-4" />}
+            {frame.scheduling ? <LoadingIcon className="size-4 animate-spin" /> : frame.scheduleOn ? <ClockIcon className="size-4" /> : <PublishIcon className="size-4" />}
             {frame.scheduling ? t("scheduling") : frame.scheduleOn ? t("schedule") : t("publishNow")}
           </Button>
         </div>
@@ -532,7 +533,7 @@ function Toast() {
       exit={{ opacity: 0, y: 12 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
     >
-      <CheckCircle2 className="mt-px size-4 shrink-0 fill-foreground text-background" />
+      <SuccessIcon className="mt-px size-4 shrink-0 text-foreground" />
       <div>
         <p className="font-medium">{t("toasts.scheduled", { when })}</p>
         <p className="mt-0.5 text-muted-foreground">{t("toasts.scheduledDetail", { platform: "YouTube", account: tFilm("channel") })}</p>
@@ -699,7 +700,7 @@ export function ProductFilm() {
           aria-label={playing ? t("film.pause") : t("film.play")}
           className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full border bg-background transition-colors hover:bg-muted disabled:opacity-40"
         >
-          {playing ? <Pause className="size-4" /> : <Play className="ml-0.5 size-4" />}
+          {playing ? <PauseIcon className="size-4" /> : <PlayIcon className="ml-0.5 size-4" />}
         </button>
         <div className="grid flex-1 gap-4 sm:grid-cols-3">
           {FILM_CHAPTERS.map((c, i) => {

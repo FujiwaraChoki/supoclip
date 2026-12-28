@@ -109,7 +109,7 @@ export function SourceRangePicker({ durationSeconds, maxSeconds, minSeconds, val
 function PresetButton({ children, onClick, disabled }: { children: React.ReactNode; onClick: () => void; disabled?: boolean }) {
   return (
     <button type="button" onClick={onClick} disabled={disabled}
-      className="min-h-9 rounded-full border px-3 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+      className="min-h-9 rounded-full bg-foreground/[0.055] px-3 text-xs font-medium transition-colors hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
       {children}
     </button>
   );

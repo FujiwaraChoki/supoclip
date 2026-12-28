@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { AlertCircle, Check, Copy, Loader2 } from "lucide-react";
+import { AlertIcon, CheckIcon, CopyIcon, LoadingIcon } from "@/components/icons";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { PAGE_NARROW, PAGE_TITLE } from "@/components/app/page";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -62,9 +63,9 @@ function CopyField({ label, value, copyLabel }: { label: string; value: string; 
     <div>
       <p className="mb-1.5 text-xs font-medium text-muted-foreground">{label}</p>
       <div className="flex items-center gap-2">
-        <code ref={valueRef} tabIndex={-1} className="min-w-0 flex-1 select-text truncate rounded-lg border bg-muted/40 px-3 py-2 text-sm">{value}</code>
+        <code ref={valueRef} tabIndex={-1} className="min-w-0 flex-1 select-text truncate rounded-lg bg-foreground/[0.04] px-3 py-2 text-sm">{value}</code>
         <Button size="sm" variant="outline" onClick={copy} aria-label={copyLabel}>
-          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+          {copied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
         </Button>
       </div>
     </div>
@@ -89,7 +90,7 @@ function CountryPrompt({ onSaved }: { onSaved: (country: string) => void }) {
     onSuccess: onSaved,
   });
   return (
-    <section className="space-y-3 rounded-2xl border bg-background p-5">
+    <section className="space-y-3 rounded-2xl bg-card shadow-surface p-5">
       <h2 className="text-sm font-semibold">{t("creator.countryPrompt.title")}</h2>
       <p className="text-sm text-muted-foreground">{t("creator.countryPrompt.body")}</p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -97,7 +98,7 @@ function CountryPrompt({ onSaved }: { onSaved: (country: string) => void }) {
           <CreatorCountrySelect value={country} onChange={setCountry} />
         </div>
         <Button onClick={() => save.mutate()} disabled={!country || save.isPending}>
-          {save.isPending && <Loader2 className="size-4 animate-spin" />}
+          {save.isPending && <LoadingIcon className="size-4 animate-spin" />}
           {t("creator.countryPrompt.save")}
         </Button>
       </div>
@@ -194,7 +195,7 @@ export default function CreatorProgramPage() {
 
   if (isPending || (session?.user && isLoading)) {
     return (
-      <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-8 md:py-10">
+      <main className={PAGE_NARROW}>
         <Skeleton className="h-64 w-full" />
       </main>
     );
@@ -220,9 +221,9 @@ export default function CreatorProgramPage() {
     );
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-8 md:py-10">
+    <main className={PAGE_NARROW}>
       <div className="mb-8">
-        <h1 className="font-display text-3xl font-bold tracking-tight">{t("creator.title")}</h1>
+        <h1 className={PAGE_TITLE}>{t("creator.title")}</h1>
         <p className="mt-2 text-muted-foreground">
           {t.rich("creator.intro", {
             percent: COMMISSION_PERCENT,
@@ -235,13 +236,13 @@ export default function CreatorProgramPage() {
 
       {error && (
         <Alert variant="destructive" className="mb-6">
-          <AlertCircle className="h-4 w-4" />
+          <AlertIcon className="h-4 w-4" />
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
 
       {application?.status === "approved" && application.slug && (
-        <section className="space-y-4 rounded-2xl border bg-background p-5">
+        <section className="space-y-4 rounded-2xl bg-card shadow-surface p-5">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold">{t("creator.approvedTitle")}</h2>
             <Badge variant="outline">{t("creator.approvedBadge")}</Badge>
@@ -264,7 +265,7 @@ export default function CreatorProgramPage() {
           ) : isPayoutCountry(application.business_country ?? application.country) ? (
             <CreatorEarnings />
           ) : (
-            <section className="rounded-2xl border bg-background p-5">
+            <section className="rounded-2xl bg-card shadow-surface p-5">
               <h2 className="text-sm font-semibold">{t("creator.noCommission.title")}</h2>
               <p className="mt-2 text-sm text-muted-foreground">{t("creator.noCommission.body")}</p>
             </section>
@@ -273,7 +274,7 @@ export default function CreatorProgramPage() {
       )}
 
       {application?.status === "pending" && (
-        <section className="rounded-2xl border bg-background p-5">
+        <section className="rounded-2xl bg-card shadow-surface p-5">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold">{t("creator.pendingTitle")}</h2>
             <Badge>{t("creator.pendingBadge")}</Badge>
@@ -288,14 +289,14 @@ export default function CreatorProgramPage() {
       )}
 
       {application?.status === "revoked" && (
-        <section className="rounded-2xl border bg-background p-5">
+        <section className="rounded-2xl bg-card shadow-surface p-5">
           <h2 className="text-sm font-semibold">{t("creator.revokedTitle")}</h2>
           <p className="mt-2 text-sm text-muted-foreground">{t("creator.revokedBody")}</p>
         </section>
       )}
 
       {application?.status === "declined" && !canApply && (
-        <section className="rounded-2xl border bg-background p-5">
+        <section className="rounded-2xl bg-card shadow-surface p-5">
           <h2 className="text-sm font-semibold">{t("creator.declinedTitle")}</h2>
           {application.decline_reason && <p className="mt-2 text-sm text-muted-foreground">{application.decline_reason}</p>}
           {canApplyAt && (
@@ -305,7 +306,7 @@ export default function CreatorProgramPage() {
       )}
 
       {canApply && (
-        <form onSubmit={submit} className="space-y-5 rounded-2xl border bg-background p-5">
+        <form onSubmit={submit} className="space-y-5 rounded-2xl bg-card shadow-surface p-5">
           <div>
             <Label htmlFor="slug">{t("creator.codeLabel")}</Label>
             <Input
@@ -318,7 +319,7 @@ export default function CreatorProgramPage() {
               className="mt-1.5 font-mono"
             />
             <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-              {slugState.state === "checking" && <><Loader2 className="size-3 animate-spin" /> {t("creator.checking")}</>}
+              {slugState.state === "checking" && <><LoadingIcon className="size-3 animate-spin" /> {t("creator.checking")}</>}
               {slugState.state === "available" && (
                 <span className="text-green-700 dark:text-green-400">
                   {t("creator.available", { origin, slug: slug.trim().toLowerCase(), code: slug.trim().toUpperCase() })}

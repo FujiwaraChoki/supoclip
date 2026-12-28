@@ -1,7 +1,6 @@
 {
   "title": "Team & Workspaces",
-  "personalIntro": "Erstelle einen gemeinsamen Team-Workspace für gepoolte Videostunden, KI-Bearbeitungen, Clips und Social-Kanäle.",
-  "teamIntro": "Verwalte geteilte Nutzung, Plätze, Abrechnung und Teammitglieder.",
+  "personalIntro": "Teile Videostunden, Clips und Social-Konten mit deinem Team.",
   "backToSettings": "Zurück zu Einstellungen",
   "switchToPersonal": "Zu Persönlich wechseln",
   "signInRequired": {
@@ -20,14 +19,12 @@
   },
   "yourTeams": {
     "title": "Deine Teams",
-    "description": "Wechsle in einen Team-Workspace, um die gemeinsame Nutzung und Mitglieder zu verwalten.",
     "open": "Team öffnen"
   },
   "create": {
     "dialogTitle": "Team-Workspace erstellen",
     "dialogDescription": "Ab ${price}/Monat für {seats} Plätze und {hours} gemeinsame Stunden/Monat. Jeder weitere Platz fügt +{extraHours} Stunden für +${extraPrice}/Monat hinzu.",
     "cardTitle": "Neues Team erstellen",
-    "cardDescription": "Teile Clips, Vorlagen, Social-Konten und ein gemeinsames monatliches Videokontingent mit deiner Crew.",
     "planSummary": "Enthält {seats} Plätze und {hours} gemeinsame Videostunden/Monat. Jederzeit erweiterbar für +${extraPrice}/Platz (+{extraHours} Stunden je Platz).",
     "nameLabel": "Teamname",
     "namePlaceholder": "z. B. Studio Clips Crew",
@@ -131,8 +128,7 @@
     "subscribeToInvite": "Starte den Team-Tarif, um Teammitglieder einzuladen."
   },
   "general": {
-    "title": "Allgemein",
-    "description": "Aktualisiere den Teamnamen im Workspace-Wechsler und in Einladungs-E-Mails."
+    "title": "Allgemein"
   },
   "danger": {
     "title": "Gefahrenbereich",

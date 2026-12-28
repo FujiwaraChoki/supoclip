@@ -170,10 +170,6 @@ export function EditIntensity({ value, onChange, info, disabled, children }: {
   return (
     <div className="space-y-4">
       <style>{METER_CSS}</style>
-      <div>
-        <p className="text-sm font-medium">{t("edits.title")}</p>
-        <p className="text-xs text-muted-foreground">{t("edits.body")}</p>
-      </div>
       <div role="radiogroup" aria-label={t("edits.title")} data-tour="edit-intensity" className="grid grid-cols-2 gap-2">
         {intensities.map((level, index) => {
           const checked = value.intensity === level;
@@ -189,8 +185,8 @@ export function EditIntensity({ value, onChange, info, disabled, children }: {
               onClick={() => set("intensity", level)}
               onKeyDown={(event) => move(event, index)}
               className={cn(
-                "flex min-w-0 items-center gap-3 rounded-xl border p-3 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                checked && "border-foreground ring-1 ring-foreground",
+                "flex min-w-0 items-center gap-3 rounded-xl p-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                checked && "bg-accent hover:bg-accent",
               )}
             >
               <IntensityGlyph intensity={level} active={checked && level !== "off"} />
@@ -206,11 +202,11 @@ export function EditIntensity({ value, onChange, info, disabled, children }: {
       {children}
 
       {active ? (
-        <Disclosure label={t("edits.fineTune")} count={tuned} open={fineTune} onOpenChange={setFineTune} data-tour="edit-options" className="border-t pt-2">
+        <Disclosure label={t("edits.fineTune")} count={tuned} open={fineTune} onOpenChange={setFineTune} data-tour="edit-options" className="pt-1">
         <div className="space-y-4">
           <section aria-labelledby="edits-sound">
             <p id="edits-sound" className="text-xs font-medium text-muted-foreground">{t("edits.groups.sound")}</p>
-            <div className="divide-y">
+            <div>
               {BOOL_OPTIONS.sound.map(toggle)}
               <div className="py-2.5">
                 <p id="edit-censor-label" className="text-sm font-medium">{t("edits.options.censor.label")}</p>
@@ -226,11 +222,11 @@ export function EditIntensity({ value, onChange, info, disabled, children }: {
           </section>
           <section aria-labelledby="edits-motion">
             <p id="edits-motion" className="text-xs font-medium text-muted-foreground">{t("edits.groups.motion")}</p>
-            <div className="divide-y">{BOOL_OPTIONS.motion.map(toggle)}</div>
+            <div>{BOOL_OPTIONS.motion.map(toggle)}</div>
           </section>
           <section aria-labelledby="edits-retention">
             <p id="edits-retention" className="text-xs font-medium text-muted-foreground">{t("edits.groups.retention")}</p>
-            <div className="divide-y">
+            <div>
               {BOOL_OPTIONS.retention.map(toggle)}
               {info.reactions_available && (
                 <OptionRow

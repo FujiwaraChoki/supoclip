@@ -122,8 +122,8 @@ const SMALL = {
 } as const;
 
 /**
- * The red YouTube icon at a small size, always linking to YouTube. Put it upright on a plain white
- * background with nothing over it, and keep about half its height free on every side.
+ * The red YouTube icon at a small size, linking to YouTube unless `href` is null (inside a field, or next to a
+ * heading that names the platform). Keep it upright with nothing over it.
  */
 export function YouTubeSmallIcon({
   size,
@@ -131,16 +131,15 @@ export function YouTubeSmallIcon({
   className,
 }: {
   size: keyof typeof SMALL;
-  href?: string;
+  href?: string | null;
   className?: string;
 }) {
   const { src, width } = SMALL[size];
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={cn("inline-flex shrink-0 items-center justify-center", className)}>
-      {/* eslint-disable-next-line @next/next/no-img-element -- the official file must be served byte for byte */}
-      <img src={src} alt="YouTube" draggable={false} data-youtube-icon="small" className="block max-w-none select-none" style={{ width, height: size }} />
-    </a>
-  );
+  const layout = cn("inline-flex shrink-0 items-center justify-center", className);
+  // eslint-disable-next-line @next/next/no-img-element -- the official file must be served byte for byte
+  const image = <img src={src} alt="YouTube" draggable={false} data-youtube-icon="small" className="block max-w-none select-none" style={{ width, height: size }} />;
+  if (href === null) return <span className={layout}>{image}</span>;
+  return <a href={href} target="_blank" rel="noopener noreferrer" className={layout}>{image}</a>;
 }
 
 // The icon is sized from `size`, so drop the Tailwind box-size classes the monochrome marks

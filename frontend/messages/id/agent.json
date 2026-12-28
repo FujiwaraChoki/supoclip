@@ -230,7 +230,7 @@
   },
   "settings": {
     "title": "Chat",
-    "description": "Yang diingat agenmu antar-chat. Minta dia mengingat atau melupakan sesuatu, atau hapus catatan di sini.",
+    "description": "Yang diingat agenmu antar-chat.",
     "memoryEmpty": "Belum ada.",
     "forget": "Lupakan",
     "forgetFailed": "Tidak bisa menghapus catatan itu."

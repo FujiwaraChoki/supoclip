@@ -18,6 +18,8 @@ only at YouTube's minimum size, and the name "YouTube" everywhere smaller. `Soci
   implementations, using their separate small-use files. `YouTubeSmallIcon` draws those (14px and 22px red, also
   pinned by the test) at exactly the height each was made for, always as a link to YouTube. Use it on plain white,
   upright and uncovered, with about half its height free on every side. The landing page's source tiles use it.
+  The empty link field on the Create page and the headings on Social accounts draw it bare (`href={null}`): no tile,
+  no link, right next to the other logos. That is a product choice that goes past the guidelines above.
 - **Link back:** the icon (and the written name) is a link. Pass `href` for the video or channel a row is about (`external_url`,
   `connectionProfileUrl`), `null` only inside a parent that is already a link or button.
 - **Names:** "YouTube" for the platform and accounts; "YouTube Shorts" only where the text is about Shorts.

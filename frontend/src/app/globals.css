@@ -3,8 +3,20 @@
 
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant short-screen (@media (max-height: 680px));
+/* Signed-in styling for primitives the public pages share. */
+@custom-variant app (body:has([data-app-shell]) &);
 
+
+/* Signed-in elevation: every object gets the same hairline, and lifts a little more
+   the more it floats. Page layout itself has no lines. */
 @theme inline {
+  --color-control: var(--control, var(--background));
+  --color-branch: var(--branch);
+  --shadow-control: var(--lift-control);
+  --shadow-tip: var(--lift-tip);
+  --shadow-surface: var(--lift-surface);
+  --shadow-float: var(--lift-float);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
@@ -178,6 +190,120 @@
   }
 }
 
+@font-face {
+  font-family: "Supo Sans";
+  src: url("/type/SupoSans-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+/* Scope the signed-in palette to the body so dialogs and menus portalled
+   outside the shell inherit it too. The public home shares the same URL. */
+body:has([data-app-shell]) {
+  --app-font: "Supo Sans", var(--font-geist-sans), system-ui, sans-serif;
+  --radius: 0.5rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 1rem;
+  --branch: #b4b7bd;
+  --lift-control: 0 0 0 1px rgb(17 18 20 / 11%), 0 1px 2px rgb(17 18 20 / 6%);
+  --lift-surface: 0 0 0 1px rgb(17 18 20 / 8%), 0 1px 3px rgb(17 18 20 / 5%);
+  --lift-tip: 0 0 0 1px rgb(17 18 20 / 8%), 0 4px 14px -2px rgb(17 18 20 / 14%);
+  --lift-float: 0 0 0 1px rgb(17 18 20 / 8%), 0 4px 12px rgb(17 18 20 / 8%), 0 20px 48px -12px rgb(17 18 20 / 20%);
+  --canvas: #fff;
+  --background: #fff;
+  --foreground: #111214;
+  --card: #fff;
+  --control: #fff;
+  --card-foreground: var(--foreground);
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
+  --primary: var(--foreground);
+  --primary-foreground: var(--background);
+  --brand: var(--primary);
+  --brand-foreground: var(--primary-foreground);
+  --brand-soft: var(--muted);
+  --muted: #f5f5f6;
+  --muted-foreground: #5c616a;
+  --accent: #ebecee;
+  --accent-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --border: #ececef;
+  --input: #cdd0d6;
+  --ring: #555c68;
+  --sidebar: #f7f7f8;
+  --sidebar-accent: #ebecee;
+  --sidebar-border: var(--border);
+  --sidebar-foreground: var(--foreground);
+
+  /* Existing warning surfaces use Tailwind's amber scale. */
+  --color-amber-50: #f8f9fa;
+  --color-amber-100: #f1f2f4;
+  --color-amber-200: #e0e2e6;
+  --color-amber-300: #cdd0d6;
+  --color-amber-400: #b5b9c1;
+  --color-amber-500: #797f89;
+  --color-amber-600: #60656f;
+  --color-amber-700: #484c54;
+  --color-amber-800: #373a41;
+  --color-amber-900: #282b30;
+  --color-amber-950: #191b1e;
+
+  font-family: var(--app-font);
+
+  & :where(aside, [data-tour="workflow-picker"], [data-tour="composer"], [data-tour="agent-composer"]) {
+    word-spacing: 0.035em;
+  }
+
+  & :is(.font-sans, .font-display) {
+    font-family: var(--app-font);
+  }
+
+  &:lang(zh-Hans) {
+    --app-font: "Supo Sans", var(--font-geist-sans), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  }
+}
+
+.dark body:has([data-app-shell]) {
+  --canvas: #0f1012;
+  --background: #0f1012;
+  --foreground: #f8f9fa;
+  --popover: #1e1f22;
+  --card: #17181b;
+  --control: #212327;
+  --branch: #565a62;
+  --lift-control: 0 0 0 1px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 40%);
+  --lift-surface: 0 0 0 1px rgb(255 255 255 / 8%), 0 1px 3px rgb(0 0 0 / 30%);
+  --lift-tip: 0 0 0 1px rgb(255 255 255 / 10%), 0 4px 14px -2px rgb(0 0 0 / 60%);
+  --lift-float: 0 0 0 1px rgb(255 255 255 / 10%), 0 20px 48px -12px rgb(0 0 0 / 70%);
+  --muted: #1c1d20;
+  --muted-foreground: #b1b5bd;
+  --accent: #2a2c30;
+  --border: #26282c;
+  --input: #484b52;
+  --ring: #c3c7cf;
+  --sidebar: #16171a;
+  --sidebar-accent: #24262a;
+}
+
+@layer base {
+  body:has([data-app-shell]) :where(a[href], button:enabled, [role="tab"]) {
+    cursor: pointer;
+  }
+
+  body:has([data-app-shell]) :where(a[href], button, [role="tab"]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* The Create and Chat composers share one borderless grey surface. */
+@layer components {
+  .app-composer {
+    @apply relative rounded-3xl bg-muted;
+  }
+}
+
 /* App shell polish */
 @keyframes rise-in {
   from { opacity: 0; transform: translateY(6px); }
@@ -185,7 +311,7 @@
 }
 .animate-rise { animation: rise-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) both; }
 
-/* The free-plan card's glow: the render's colours drifting around its edge. */
+/* A slow silver glow around the free-plan card. */
 @keyframes start-plan-glow {
   from { background-position: 0% 50%; }
   to { background-position: 100% 50%; }
@@ -240,6 +366,7 @@
   color: transparent;
   animation: title-sheen 7s ease-in-out infinite;
 }
+[data-app-shell] :is(.aura-blob, .metal-flow) { filter: grayscale(1); }
 .aura-blob { animation: aura-drift 14s ease-in-out infinite; transition: background 1.2s ease; }
 @media (prefers-reduced-motion: reduce) {
   .metal-flow, .aura-blob, .title-sheen { animation: none; }
@@ -411,4 +538,20 @@
 .agent-cloud { border-radius: 55% 45% 52% 48% / 60% 58% 42% 40%; }
 @media (prefers-reduced-motion: reduce) {
   .agent-pebble { animation: none; }
+}
+
+/* Two-tone icons: the second tone is a lighter grey on light backgrounds and a brighter one on dark
+   backgrounds, worked out from the icon's own colour. Without relative colours the .46 in the icon applies. */
+@supports (color: oklch(from currentColor l c h / 1)) {
+  svg[data-icon] g[opacity] {
+    opacity: 1;
+    color: oklch(from currentColor l c h / max(0.32, calc(1.2 * l - 0.4)));
+  }
+}
+
+/* Toasts look like the app's other popups. */
+body:has([data-app-shell]) [data-sonner-toast][data-styled="true"] {
+  border-color: transparent;
+  border-radius: 0.75rem;
+  box-shadow: var(--lift-float);
 }

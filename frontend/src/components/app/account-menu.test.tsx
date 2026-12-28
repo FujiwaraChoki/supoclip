@@ -75,7 +75,8 @@ function renderMenu(billing: BillingSummary | null) {
 it("shows minutes left under the name and keeps What's new beside it", async () => {
   renderMenu(summary({}));
   expect(screen.getByText("Alex Rivera")).toBeInTheDocument();
-  expect(screen.getByText("Pro · 288 min left")).toBeInTheDocument();
+  expect(screen.getByText("Pro plan")).toBeInTheDocument();
+  expect(screen.getByText("288 min left")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: /What's new, 1 unread announcement/ })).toBeInTheDocument();
 });
 

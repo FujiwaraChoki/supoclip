@@ -41,10 +41,9 @@
     }
   },
   "title": "Pustaka",
-  "summary": "{count, plural, one {# generasi} other {# generasi}} · arahkan untuk pratinjau, pilih untuk kelola sekaligus",
+  "summary": "{count, plural, one {# generasi} other {# generasi}}",
   "searchPlaceholder": "Cari menurut judul",
   "searchLabel": "Cari generasi",
-  "new": "Baru",
   "filterLabel": "Filter generasi",
   "filters": {
     "all": "Semua",
@@ -58,7 +57,6 @@
     "video": "Menurut video"
   },
   "selectAllGenerations": "Pilih semua generasi",
-  "selectedOf": "{selected} dari {total} dipilih",
   "selectAll": "Pilih semua",
   "selected": "dipilih",
   "signInTitle": "Perlu masuk",

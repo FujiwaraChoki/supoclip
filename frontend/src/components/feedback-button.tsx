@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { MessageSquare, Loader2 } from "lucide-react";
+import { LoadingIcon, MessageIcon } from "@/components/icons";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { useSession } from "@/lib/auth-client";
@@ -75,9 +75,13 @@ export function FeedbackButton() {
         <Button
           size="icon"
           aria-label={t("feedback.title")}
-          className="fixed bottom-5 right-5 z-50 h-11 w-11 rounded-full shadow-lg max-md:[body:has([data-app-shell])_&]:bottom-[calc(5rem+env(safe-area-inset-bottom))] [body:has([data-editor-studio])_&]:hidden max-md:[body:has([data-agent-chat])_&]:hidden [body:has([data-pebble-dock])_&]:hidden"
+          className="fixed bottom-5 right-5 z-50 size-11 rounded-full shadow-lg
+            max-xl:[body:has([data-app-shell])_&]:right-1.5 max-xl:[body:has([data-app-shell])_&]:size-9
+            max-md:[body:has([data-app-shell])_&]:bottom-[calc(4.5rem+env(safe-area-inset-bottom))]
+            max-lg:[body:has([data-batch-actions])_&]:-translate-y-16
+            [body:has([data-editor-studio])_&]:hidden max-md:[body:has([data-agent-chat])_&]:hidden [body:has([data-pebble-dock])_&]:hidden"
         >
-          <MessageSquare className="h-5 w-5" />
+          <MessageIcon className="h-5 w-5" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -116,7 +120,7 @@ export function FeedbackButton() {
             onClick={handleSubmit}
           >
             {submitting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <LoadingIcon className="h-4 w-4 animate-spin" />
             ) : (
               t("feedback.submit")
             )}

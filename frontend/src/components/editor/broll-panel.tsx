@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Clapperboard, Loader2, ListPlus, Replace, Search, Trash2, Crosshair } from "lucide-react";
+import {
+  AddBRollIcon, ClapperIcon, LoadingIcon, ReplaceIcon, SearchIcon, TargetIcon, TrashIcon,
+} from "@/components/icons";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -162,7 +164,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
   if (available === false && clips.length === 0)
     return (
       <Alert>
-        <Clapperboard />
+        <ClapperIcon />
         <AlertDescription>{t("broll.unavailable")}</AlertDescription>
       </Alert>
     );
@@ -174,7 +176,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
         description={t("broll.description")}
         action={
           <Button size="sm" variant="outline" onClick={() => void suggest()} disabled={!available || suggesting}>
-            {suggesting ? <Loader2 className="animate-spin" /> : <ListPlus />}
+            {suggesting ? <LoadingIcon className="animate-spin" /> : <AddBRollIcon />}
             {t("broll.suggest")}
           </Button>
         }
@@ -191,8 +193,8 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
                     seek(b.start, b.end);
                   }}
                   className={cn(
-                    "flex w-full items-center gap-2.5 rounded-md border p-1.5 text-left text-xs transition-colors hover:bg-accent",
-                    b.id === selected && "border-primary ring-1 ring-primary",
+                    "flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left text-xs transition-colors hover:bg-muted",
+                    b.id === selected && "bg-accent hover:bg-accent",
                   )}
                 >
                   <span
@@ -228,7 +230,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
                 select(null);
               }}
             >
-              <Trash2 />
+              <TrashIcon />
               {t("broll.remove")}
             </Button>
           }
@@ -310,7 +312,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
               disabled={!doc.segments.some(s => s.start < clip.end && clip.start < s.end)}
               onClick={() => seek(clip.start, clip.end)}
             >
-              <Crosshair />
+              <TargetIcon />
               {t("broll.jump")}
             </Button>
             <Button
@@ -326,7 +328,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
               }}
               disabled={!available}
             >
-              <Replace />
+              <ReplaceIcon />
               {t("broll.replace")}
             </Button>
           </div>
@@ -354,7 +356,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
             disabled={!available}
           />
           <Button type="submit" size="sm" disabled={!available || searching || !query.trim()} aria-label={t("broll.searchButton")}>
-            {searching ? <Loader2 className="animate-spin" /> : <Search />}
+            {searching ? <LoadingIcon className="animate-spin" /> : <SearchIcon />}
           </Button>
         </form>
         {results.length > 0 && (

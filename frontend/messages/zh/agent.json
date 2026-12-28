@@ -230,7 +230,7 @@
   },
   "settings": {
     "title": "聊天",
-    "description": "智能体在对话之间记住的内容。可以让它记住或忘掉某件事，也可以在这里删除笔记。",
+    "description": "智能体在对话之间记住的内容。",
     "memoryEmpty": "还没有内容。",
     "forget": "忘掉",
     "forgetFailed": "无法删除这条笔记。"

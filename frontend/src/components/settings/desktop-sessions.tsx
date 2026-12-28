@@ -3,9 +3,10 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { LogOut, Monitor } from "lucide-react";
+import { LogOutIcon, MonitorIcon } from "@/components/icons";
 import { toast } from "sonner";
 
+import { PageSection } from "@/components/app/page";
 import { Button } from "@/components/ui/button";
 
 interface DesktopSession {
@@ -45,17 +46,11 @@ export function DesktopSessions({ userId }: { userId: string }) {
   if (!shown) return null;
 
   return (
-    <section id="desktop" className="mt-6 overflow-hidden rounded-xl border bg-card" aria-labelledby="desktop-title">
-      <div className="p-5">
-        <h2 id="desktop-title" className="text-sm font-semibold">{t("title")}</h2>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t("intro")}</p>
-      </div>
-      <ul className="divide-y border-t">
+    <PageSection id="desktop" titleId="desktop-title" title={t("title")} description={t("intro")}>
+      <ul>
         {sessions.map((session) => (
-          <li key={session.id} className="flex items-center gap-3 px-5 py-3.5">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
-              <Monitor className="size-3.5" aria-hidden />
-            </span>
+          <li key={session.id} className="flex items-center gap-3 py-3">
+            <MonitorIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{session.device === "Computer" ? t("computer") : session.device}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
@@ -72,12 +67,12 @@ export function DesktopSessions({ userId }: { userId: string }) {
               disabled={signOut.isPending}
               onClick={() => signOut.mutate(session.id)}
             >
-              <LogOut className="size-3.5" />
+              <LogOutIcon className="size-3.5" />
               {t("signOut")}
             </Button>
           </li>
         ))}
       </ul>
-    </section>
+    </PageSection>
   );
 }

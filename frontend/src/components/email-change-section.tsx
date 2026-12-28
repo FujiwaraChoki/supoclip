@@ -2,11 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { AlertCircle, AtSign, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertIcon, LoadingIcon, SuccessIcon } from "@/components/icons";
 
 import { track } from "@/lib/datafast";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -231,7 +230,7 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
       <DialogFooter>
         <Button type="button" variant="outline" onClick={cancel} disabled={busy}>{common("cancel")}</Button>
         <Button type="submit" disabled={!codeReady || busy}>
-          {busy && <Loader2 className="size-4 animate-spin" />}
+          {busy && <LoadingIcon className="size-4 animate-spin" />}
           {action === "verify_current" ? t("emailChange.verify") : t("emailChange.confirm")}
         </Button>
       </DialogFooter>
@@ -239,22 +238,14 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
   );
 
   return (
-    <section id="account" className="scroll-mt-6 rounded-2xl border bg-background">
-      <div className="flex items-start gap-3 border-b px-5 py-4">
-        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted"><AtSign className="size-4" /></span>
-        <div>
-          <h2 className="text-sm font-semibold">{t("emailChange.title")}</h2>
-          <p className="text-xs text-muted-foreground">{t("emailChange.description")}</p>
-        </div>
-      </div>
-      <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
-          <p className="text-xs text-muted-foreground">{t("emailChange.label")}</p>
-          <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-            <span className="truncate">{email}</span>
-            <Badge variant={emailVerified ? "secondary" : "outline"}>
-              {emailVerified ? t("emailChange.verified") : t("emailChange.unverified")}
-            </Badge>
+          <p className="text-sm font-medium">{t("emailChange.label")}</p>
+          <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+            <span className="break-all">{email}</span>
+            <span aria-hidden>·</span>
+            <span>{emailVerified ? t("emailChange.verified") : t("emailChange.unverified")}</span>
           </p>
         </div>
         <Button type="button" variant="outline" onClick={() => handleOpenChange(true)}>{t("emailChange.action")}</Button>
@@ -273,14 +264,14 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
 
           {error && (
             <Alert className="border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
-              <AlertCircle className="h-4 w-4 text-red-500" />
+              <AlertIcon className="h-4 w-4 text-red-500" />
               <AlertDescription className="text-sm text-red-700 dark:text-red-300">{error}</AlertDescription>
             </Alert>
           )}
 
           {step === "loading" && (
             <div role="status" className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />{common("loading")}
+              <LoadingIcon className="size-4 animate-spin" />{common("loading")}
             </div>
           )}
 
@@ -296,7 +287,7 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
                 {t.rich("emailChange.intro", { email: current, strong: (chunks) => <span className="font-medium text-foreground">{chunks}</span> })}
               </p>
               {!state.emailVerified && (
-                <p className="rounded-lg border px-3 py-2 text-xs text-muted-foreground">{t("emailChange.unverifiedNote")}</p>
+                <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">{t("emailChange.unverifiedNote")}</p>
               )}
               {state.hasPassword ? (
                 <div className="space-y-2">
@@ -317,7 +308,7 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => handleOpenChange(false)} disabled={busy}>{common("cancel")}</Button>
                 <Button type="submit" disabled={busy || (state.hasPassword && !password)}>
-                  {busy && <Loader2 className="size-4 animate-spin" />}
+                  {busy && <LoadingIcon className="size-4 animate-spin" />}
                   {t("emailChange.sendCurrent")}
                 </Button>
               </DialogFooter>
@@ -335,7 +326,7 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
               }}
             >
               <p className="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-400">
-                <CheckCircle2 className="size-4" />{t("emailChange.currentConfirmed")}
+                <SuccessIcon className="size-4" />{t("emailChange.currentConfirmed")}
               </p>
               <div className="space-y-2">
                 <Label htmlFor="email-change-new">{t("emailChange.newLabel")}</Label>
@@ -354,7 +345,7 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={cancel} disabled={busy}>{common("cancel")}</Button>
                 <Button type="submit" disabled={busy || !newEmail.trim()}>
-                  {busy && <Loader2 className="size-4 animate-spin" />}
+                  {busy && <LoadingIcon className="size-4 animate-spin" />}
                   {t("emailChange.sendNew")}
                 </Button>
               </DialogFooter>
@@ -369,7 +360,7 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={cancel} disabled={busy}>{common("cancel")}</Button>
                 <Button type="button" onClick={() => void run({ action: "finish" })} disabled={busy}>
-                  {busy && <Loader2 className="size-4 animate-spin" />}
+                  {busy && <LoadingIcon className="size-4 animate-spin" />}
                   {t("emailChange.retry")}
                 </Button>
               </DialogFooter>
@@ -379,7 +370,7 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
           {step === "done" && done && (
             <div className="space-y-4">
               <p className="flex items-start gap-2 text-sm">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+                <SuccessIcon className="mt-0.5 size-4 shrink-0 text-emerald-600" />
                 <span>{t.rich("emailChange.done", { email: done.email, strong: (chunks) => <span className="font-medium">{chunks}</span> })}</span>
               </p>
               <p className="text-sm text-muted-foreground">{t("emailChange.doneDetails", { previous: done.previous })}</p>
@@ -390,7 +381,7 @@ export function EmailChangeSection({ email, emailVerified, onChanged }: EmailCha
           )}
         </DialogContent>
       </Dialog>
-    </section>
+    </>
   );
 }
 

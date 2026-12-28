@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, Megaphone, X } from "lucide-react";
+import { AnnounceIcon, ArrowRightIcon, CloseIcon } from "@/components/icons";
 import { useLocale, useTranslations } from "next-intl";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -90,7 +90,7 @@ export function Announcements({ userId, compact = false, landing = false, classN
             className,
           )}
         >
-          <Megaphone className="size-4 shrink-0" aria-hidden />
+          <AnnounceIcon className="size-4 shrink-0" aria-hidden />
           {!compact && <span className="min-w-0 flex-1 text-left">{label}</span>}
           {unread > 0 && (compact
             ? <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-brand" />
@@ -99,13 +99,13 @@ export function Announcements({ userId, compact = false, landing = false, classN
         </button>
       </PopoverTrigger>
       <PopoverContent align={landing ? "start" : "end"} sideOffset={8} collisionPadding={16} className="w-[min(22rem,calc(100vw-2rem))] rounded-2xl p-0" aria-label={t("announcements.popover")}>
-        <div className="flex items-center justify-between border-b px-4 py-3">
+        <div className="flex items-center justify-between px-4 pb-1 pt-4">
           <h2 className="font-display text-base font-semibold">{t("announcements.title")}</h2>
           <button type="button" onClick={() => setOpen(false)} aria-label={t("announcements.close")} className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <X className="size-4" aria-hidden />
+            <CloseIcon className="size-4" aria-hidden />
           </button>
         </div>
-        <div className="max-h-[min(28rem,60dvh)] divide-y overflow-y-auto">
+        <div className="max-h-[min(28rem,60dvh)] overflow-y-auto">
           {announcements.map((item) => (
             <article key={item.id} className="space-y-2 p-4">
               <time dateTime={item.publishedAt} className="text-xs text-muted-foreground">
@@ -114,7 +114,7 @@ export function Announcements({ userId, compact = false, landing = false, classN
               <h3 className="font-semibold leading-snug">{item.title}</h3>
               <p className="text-sm leading-relaxed text-muted-foreground">{item.description}</p>
               <Link href={item.href} onClick={() => setOpen(false)} className="inline-flex items-center gap-1.5 text-sm font-medium text-brand underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                {item.action}<ArrowRight className="size-3.5" aria-hidden />
+                {item.action}<ArrowRightIcon className="size-3.5" aria-hidden />
               </Link>
             </article>
           ))}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Loader2 } from "lucide-react";
+import { LoadingIcon } from "@/components/icons";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -133,7 +133,7 @@ export function LiveSessionPanel({ taskId, session: initial, readOnly }: {
         </p>
         {active && !readOnly && (
           <Button type="button" size="sm" variant="ghost" className="ml-auto h-7 px-2" onClick={() => void stop()} disabled={stopping}>
-            {stopping ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            {stopping ? <LoadingIcon className="size-3.5 animate-spin" /> : null}
             {t(recording ? "recording.stop" : "stop")}
           </Button>
         )}

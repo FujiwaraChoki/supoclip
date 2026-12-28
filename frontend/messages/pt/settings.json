@@ -7,8 +7,6 @@
     "repository": "Repositório original"
   },
   "title": "Configurações",
-  "intro": "Padrões para novas gerações, notificações e seu plano.",
-  "languageDescription": "O idioma usado no SupoClip.",
   "signInRequired": {
     "title": "É preciso entrar",
     "body": "Entre para acessar suas configurações",
@@ -16,7 +14,7 @@
   },
   "captions": {
     "title": "Legendas padrão",
-    "description": "Vale para cada geração nova. Você ainda pode mudar em cada vídeo.",
+    "description": "O estilo inicial de cada vídeo novo.",
     "font": "Fonte",
     "selectFont": "Escolha a fonte",
     "size": "Tamanho",
@@ -31,16 +29,11 @@
   },
   "notifications": {
     "title": "Notificações",
-    "description": "Como avisamos você sobre seus clipes.",
-    "emails": "E-mails ao concluir",
-    "emailsHint": "Receba um e-mail assim que uma geração terminar.",
-    "publishEmails": "E-mails ao publicar",
-    "publishEmailsHint": "Receba um e-mail assim que um clipe for publicado em uma conta conectada."
+    "emails": "Avisar por e-mail quando uma geração terminar",
+    "publishEmails": "Avisar por e-mail quando um clipe for publicado"
   },
   "plan": {
     "title": "Plano e cobrança",
-    "paidDescription": "Gerencie sua assinatura e suas faturas.",
-    "freeDescription": "Escolha o plano de acordo com o quanto você corta.",
     "usageUnlimited": "{count} neste período",
     "noneYet": "Ainda não há minutos de vídeo incluídos. Escolha um plano abaixo para começar.",
     "clippedThisPeriod": "{count} vídeos cortados neste período",
@@ -121,13 +114,13 @@
   },
   "links": {
     "agentsTitle": "Agentes e API",
-    "agentsDescription": "Chaves de API para agentes de IA (MCP) e a API REST",
+    "agentsDescription": "Para agentes de IA e seu próprio código",
     "socialTitle": "Contas sociais",
-    "socialDescription": "Conecte YouTube, TikTok e Instagram para publicar clipes e acompanhar o desempenho",
+    "socialDescription": "Publique no YouTube, TikTok e Instagram",
     "creatorTitle": "Programa de criadores",
-    "creatorDescription": "Faça vídeos sobre o SupoClip, ganhe o Pro de graça e um código para o seu público",
+    "creatorDescription": "Pro de graça por fazer vídeos sobre o SupoClip",
     "teamTitle": "Equipe e espaços de trabalho",
-    "teamDescription": "Compartilhe horas mensais de vídeo, gerencie assentos e convide editores"
+    "teamDescription": "Compartilhe horas de vídeo com seus editores"
   },
   "save": {
     "saved": "Preferências salvas!",
@@ -148,14 +141,14 @@
   },
   "apiKeys": {
     "title": "Agentes e API",
-    "intro": "Deixe Claude, Cursor e outros agentes de IA cortarem vídeos por você com o <brand>servidor MCP do SupoClip</brand>, ou chame a API REST no seu código. Trate as chaves como senhas: elas dão acesso total à sua conta.",
+    "intro": "Deixe agentes de IA criarem clipes para você ou use a API REST.",
     "docsMcp": "Docs do MCP",
     "docsRest": "Docs da API REST",
     "keysTitle": "Chaves de API",
-    "keysIntro": "Para scripts, CI e clientes MCP que não conseguem entrar pelo navegador.",
+    "keysIntro": "Para scripts e apps que não conseguem entrar pelo navegador.",
     "createKey": "Criar chave",
     "createTitle": "Criar uma chave de API",
-    "createDescription": "Dê o nome de onde você vai usá-la, para saber qual revogar depois.",
+    "createDescription": "Dê o nome de onde você vai usá-la. Mantenha em segredo: ela dá acesso total à sua conta.",
     "nameLabel": "Nome",
     "createdTitle": "Sua nova chave de API",
     "useIn": "Use em um cliente MCP",
@@ -206,22 +199,22 @@
     },
     "assistants": {
       "title": "Conecte Claude, ChatGPT ou Grok",
-      "intro": "Nenhuma chave de API para copiar: adicione o SupoClip como conector personalizado no assistente, entre no SupoClip e permita o acesso. O assistente recebe uma chave própria, listada em Chaves de API.",
+      "intro": "Não precisa de chave de API. É só entrar quando for pedido.",
       "urlLabel": "URL do servidor",
       "pick": "Escolha um assistente",
       "open": "Abrir {name}",
       "guide": "Guia do {name}",
       "newTab": "(abre em uma nova aba)",
-      "revoke": "Cada conexão aparece em Chaves de API com o nome do app (por exemplo, “Claude connector”). Revogue-a para desconectar. Criar clipes por um assistente usa os minutos de vídeo do seu plano.",
+      "revoke": "Os clipes usam os minutos de vídeo do seu plano. Para desconectar, revogue abaixo a chave do assistente.",
       "claude": {
         "steps": {
           "1": "No Claude, abra <b>Customize › Connectors</b>, selecione <b>Add</b> e depois <b>Add custom connector</b>.",
           "2": "Dê o nome SupoClip, cole a URL do servidor e clique em <b>Continue</b>.",
-          "3": "Mantenha as configurações de login que o Claude marca como <b>Detected</b>. Se ele perguntar como o Claude se identifica, escolha <b>Register automatically</b>. Clique em <b>Add</b>.",
+          "3": "Mantenha as configurações marcadas como <b>Detected</b>, escolha <b>Register automatically</b> se perguntar e clique em <b>Add</b>.",
           "4": "Clique em <b>Connect</b>, entre no SupoClip e selecione <b>Allow</b>."
         },
-        "availability": "A Anthropic oferece conectores personalizados no Free (um conector), Pro, Max, Ultra, Team e Enterprise. No Team e no Enterprise, um Owner o adiciona em Organization settings › Connectors e depois cada membro clica em Connect.",
-        "code": "Claude Code: execute estes comandos em um terminal e entre quando o navegador abrir.",
+        "availability": "O Free permite um conector. No Team e no Enterprise, um Owner o adiciona antes em Organization settings › Connectors.",
+        "code": "Ou no Claude Code, execute:",
         "codeLabel": "Comandos do Claude Code"
       },
       "chatgpt": {
@@ -229,23 +222,23 @@
           "1": "No ChatGPT na web, abra <b>Plugins</b>, selecione <b>+</b> e depois <b>Add custom MCP server</b>.",
           "2": "Dê o nome SupoClip e cole a URL do servidor em <b>Connection</b>.",
           "3": "Defina a autenticação como <b>OAuth</b>, aceite o aviso de risco e selecione <b>Create as a plugin</b>.",
-          "4": "Instale o plugin, entre no SupoClip e selecione <b>Allow</b>. O ChatGPT pede confirmação para cada ação que cria ou altera clipes."
+          "4": "Instale o plugin, entre no SupoClip e selecione <b>Allow</b>."
         },
-        "availability": "A OpenAI oferece servidores MCP personalizados no ChatGPT web para Business, Enterprise e Edu; no Business, administradores e proprietários os adicionam. Contas Pro têm só ferramentas de leitura: o ChatGPT lista seus clipes, mas não cria novos. A OpenAI não documenta isso para outros planos."
+        "availability": "Para Business (um administrador adiciona), Enterprise e Edu. Contas Pro são só leitura e não criam clipes."
       },
       "grok": {
         "steps": {
           "1": "No grok.com, abra <b>Connectors</b>, selecione <b>New Connector</b> e depois <b>Custom</b>.",
           "2": "Cole a URL do servidor.",
-          "3": "Conclua o login: entre no SupoClip e selecione <b>Allow</b>."
+          "3": "Entre no SupoClip e selecione <b>Allow</b>."
         },
-        "availability": "Segundo a xAI, os conectores estão disponíveis para todos os usuários do Grok; no Business e no Enterprise, um administrador adiciona o conector antes no console da xAI. A xAI não documenta quais métodos de login os conectores personalizados aceitam, então este fluxo não está confirmado para o Grok. Se falhar, conecte outro assistente ou use uma chave de API abaixo."
+        "availability": "O login ainda não está confirmado para o Grok. Se falhar, use uma chave de API abaixo. No Business e no Enterprise, um administrador adiciona o conector antes."
       }
     }
   },
   "creator": {
     "title": "Programa de criadores",
-    "intro": "Faz vídeos sobre o SupoClip? Pegue seu próprio código: seu público ganha <em>20% de desconto nos primeiros 3 meses</em>, você recebe o SupoClip Pro de graça, e criadores e empresas elegíveis ganham <em>{percent}% do que o público paga por {months} meses</em>.",
+    "intro": "Pegue seu próprio código: seu público ganha <em>20% de desconto nos primeiros 3 meses</em>, você recebe o SupoClip Pro de graça, e criadores e empresas elegíveis ganham <em>{percent}% do que o público paga por {months} meses</em>.",
     "howItWorks": "Como funciona",
     "signIn": "Crie uma conta grátis ou entre para se candidatar ao programa de criadores.",
     "createAccount": "Criar conta",
@@ -366,10 +359,8 @@
     "registration": "País de registro"
   },
   "deleteAccount": {
-    "title": "Zona de perigo",
-    "description": "Ações irreversíveis da sua conta.",
     "label": "Excluir conta",
-    "hint": "Exclui para sempre sua conta, gerações, clipes e chaves de API.",
+    "hint": "Não dá para desfazer.",
     "action": "Excluir conta",
     "deleting": "Excluindo...",
     "dialogTitle": "Excluir sua conta?",
@@ -414,7 +405,6 @@
   },
   "emailChange": {
     "title": "Conta",
-    "description": "O e-mail que você usa para entrar.",
     "label": "Endereço de e-mail",
     "verified": "Verificado",
     "unverified": "Não verificado",

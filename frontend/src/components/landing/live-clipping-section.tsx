@@ -3,7 +3,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { AnimatePresence, motion, useInView, useMotionValue, useMotionValueEvent, useTransform, type MotionValue } from "motion/react";
-import { Check, Eye, Pause, Play, Radio, Repeat, Sparkles, Ticket } from "lucide-react";
+import {
+  CheckIcon, EyeIcon, LiveIcon, PauseIcon, PlayIcon, RepeatIcon, SparklesIcon, TicketIcon,
+} from "@/components/icons";
 
 import { VIDEO_SOURCE_LABELS, VideoSourceIcon } from "@/components/video-source-icon";
 import { usePrefersReducedMotion } from "@/hooks/use-prefers-reduced-motion";
@@ -244,7 +246,7 @@ function StreamPlayer({ time, frame, playing }: { time: MotionValue<number>; fra
       </div>
 
       <span className="absolute right-3.5 top-3.5 flex items-center gap-1.5 rounded-md bg-black/55 px-2 py-[3px] text-[11px] font-medium text-white backdrop-blur-sm">
-        <Eye className="size-3.5" />
+        <EyeIcon className="size-3.5" />
         <Rolling value={new Intl.NumberFormat(locale).format(frame.viewers)} />
       </span>
 
@@ -271,7 +273,7 @@ function StreamPlayer({ time, frame, playing }: { time: MotionValue<number>; fra
               found ? "bg-brand text-brand-foreground" : "bg-white/90 text-stone-900 backdrop-blur-sm",
             )}
           >
-            {found ? <Check className="size-3.5" strokeWidth={3} /> : <Equalizer playing={playing} />}
+            {found ? <CheckIcon className="size-3.5" /> : <Equalizer playing={playing} />}
             {found ? t("found") : t("finding")}
           </motion.span>
         ))}
@@ -303,7 +305,7 @@ function Moment({ cycle, time }: { cycle: number; time: MotionValue<number> }) {
         className="absolute left-1/2 top-2 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-foreground px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-background shadow-sm"
         style={{ opacity: fill, scale: tagScale }}
       >
-        <Sparkles className="size-2.5" />
+        <SparklesIcon className="size-2.5" />
         {moment.score}
       </motion.span>
     </div>
@@ -380,7 +382,7 @@ function StreamClip({ m, time, newest }: { m: number; time: MotionValue<number>;
         <img src={moment.poster} alt="" className="size-full object-cover" style={{ objectPosition: moment.position }} />
         <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/20" />
         <span className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur-sm">
-          <Sparkles className="size-2.5" />
+          <SparklesIcon className="size-2.5" />
           {moment.score}
         </span>
         <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1 py-px text-[10px] font-medium tabular-nums text-white">
@@ -467,7 +469,7 @@ export function LiveClipStage() {
         aria-label={playing ? t("pause") : t("play")}
         className="absolute bottom-3 left-3 flex size-9 items-center justify-center rounded-full border bg-background/90 text-foreground shadow-sm backdrop-blur transition-colors hover:bg-muted disabled:opacity-40 sm:bottom-5 sm:left-5"
       >
-        {playing ? <Pause className="size-4" /> : <Play className="ml-0.5 size-4" />}
+        {playing ? <PauseIcon className="size-4" /> : <PlayIcon className="ml-0.5 size-4" />}
       </button>
     </div>
   );
@@ -477,10 +479,10 @@ export function LiveClippingSection() {
   const t = useTranslations("marketing.live");
   const tCommon = useTranslations("common");
   const points = [
-    { key: "newest", icon: Radio },
-    { key: "follow", icon: Repeat },
+    { key: "newest", icon: LiveIcon },
+    { key: "follow", icon: RepeatIcon },
     { key: "platforms", icon: null },
-    { key: "plan", icon: Ticket },
+    { key: "plan", icon: TicketIcon },
   ] as const;
 
   return (
