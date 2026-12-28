@@ -23,6 +23,7 @@ from sqlalchemy import text
 
 from ..config import get_config
 from ..repositories.task_repository import TaskRepository
+from . import canary
 from .job_queue import DEFAULT_QUEUE_NAME, JobQueue
 
 logger = logging.getLogger(__name__)
@@ -287,8 +288,10 @@ async def wake_next_video_jobs(
     for task_id, job_id in (
         await waiting_video_tasks(db, redis, user_id, holders, **_team_kw(team_id))
     )[:free]:
-        if int(await redis.eval(_WAKE_LUA, 1, DEFAULT_QUEUE_NAME, job_id, str(now_ms))):
-            woken.append(task_id)
+        for queue in canary.video_queues(DEFAULT_QUEUE_NAME):
+            if int(await redis.eval(_WAKE_LUA, 1, queue, job_id, str(now_ms))):
+                woken.append(task_id)
+                break
     if woken:
         logger.info("Woke queued video tasks %s after a slot freed", woken)
     return woken
@@ -298,7 +301,8 @@ async def _drop_job(job_id: str) -> None:
     try:
         pool = await JobQueue.get_pool()
         await pool.delete(job_key_prefix + job_id)
-        await pool.zrem(DEFAULT_QUEUE_NAME, job_id)
+        for queue in canary.video_queues(DEFAULT_QUEUE_NAME):
+            await pool.zrem(queue, job_id)
     except Exception:
         logger.exception("Could not drop deferred video job %s", job_id)
 

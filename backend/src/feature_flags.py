@@ -38,6 +38,7 @@ CREATOR_AGENT = "creator_agent"
 PEBBLE_ONBOARDING = "pebble_onboarding"
 LIVE_CLIPPING = "live_clipping"
 WHOLE_VIDEO_PARTS = "whole_video_parts"
+CANARY_WORKER = "canary_worker"
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ DEFAULT_FLAGS: dict[str, FeatureFlag] = {
     PEBBLE_ONBOARDING: FeatureFlag(PEBBLE_ONBOARDING),
     LIVE_CLIPPING: FeatureFlag(LIVE_CLIPPING),
     WHOLE_VIDEO_PARTS: FeatureFlag(WHOLE_VIDEO_PARTS),
+    CANARY_WORKER: FeatureFlag(CANARY_WORKER),
 }
 
 _cache: Optional[tuple[float, dict[str, FeatureFlag]]] = None

@@ -442,12 +442,13 @@ from ..services.clip_export_service import (
     export_clip_preset,
 )
 from ..services.social_service import PUBLISH_JOB_TIMEOUT_SECONDS
-from . import arq_resilience, host_jobs, overflow
+from . import arq_resilience, canary, host_jobs, overflow
 from .job_queue import DEFAULT_QUEUE_NAME
 from .queue_delay import on_video_job_start
 
 # A Redis blip while claiming a job must not end the worker (arq_resilience.py).
 arq_resilience.install()
+canary.install(DEFAULT_QUEUE_NAME)
 
 
 async def on_video_job_begin(ctx) -> None:
@@ -488,7 +489,7 @@ class WorkerSettings:
         # frees up; a dead job's post is failed by the stale-publishing sweep.
         func(publish_social_post, timeout=PUBLISH_JOB_TIMEOUT_SECONDS, keep_result=0),
     ]
-    queue_name = "supoclip_tasks"
+    queue_name = canary.video_queue(DEFAULT_QUEUE_NAME)
     health_check_interval = 30
 
     # Redis settings from environment
