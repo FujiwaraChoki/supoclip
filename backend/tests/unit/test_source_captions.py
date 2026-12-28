@@ -1,6 +1,7 @@
 """Generated captions must avoid captions burned into the source (#291)."""
 
 import re
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -217,6 +218,10 @@ SPEECH = SourceCaptions(band=(0.74, 0.78), left=0.2, right=0.8, kind="speech", c
     ("vertical", (1920, 1080), {"kind": "compositor", "interview_segments": [
         {"start": 0.0, "end": 10.0, "kind": "single"}, {"start": 10.0, "end": 18.0, "kind": "fit"},
         {"start": 18.0, "end": 30.0, "kind": "single"}]}, [(0.0, 10.0), (18.0, 30.0)]),
+    # A fitted shot that is zoomed to a part of the frame cuts the lines that reach past it.
+    ("vertical", (1920, 1080), {"kind": "fit", "foregrounds": [
+        {"start": 0.0, "end": 9.0, "kind": "fit", "crop": [0, 0, 1920, 1080]},
+        {"start": 9.0, "end": 30.0, "kind": "fit", "crop": [0, 0, 806, 1080]}]}, [(9.0, 30.0)]),
 ])
 def test_where_the_layout_crops_the_source(fmt, size, layout, expected):
     assert cropped_intervals(fmt, size[0], size[1], 30.0, layout) == expected
@@ -725,8 +730,28 @@ def test_paint_is_given_up_only_where_text_covers_a_face(tmp_path):
     assert paint_covers_faces(video, boxes, 4.0, detect=face(0.62, 0.92)) is True
     # A close-up whose chin ends just under the top of the line: the text is on the chest.
     assert paint_covers_faces(video, boxes, 4.0, detect=face(0.2, 0.81)) is False
+    # Across the chin: a smudge there is a pity, a few letters that go are not.
+    assert paint_covers_faces(video, boxes, 4.0, detect=face(0.45, 0.88)) is True
+    assert paint_covers_faces(video, boxes, 4.0, detect=face(0.45, 0.88), letters=True) is False
+    assert paint_covers_faces(video, boxes, 4.0, detect=face(0.62, 0.92), letters=True) is True
     # The face is there, the text is not.
     assert paint_covers_faces(video, [_paint(0.0, 0.4, 0.3, 0.7)], 4.0, detect=face(0.62, 0.92)) is False
+
+
+def test_the_lines_beside_a_close_up_are_still_painted(tmp_path, monkeypatch):
+    video = tmp_path / "shots.mp4"
+    _caption_clip(video, [""] * 4)
+    lines = [_paint(start, start + 0.9, 0.3, 0.7) for start in range(4)]
+    covers = paint_covers_faces
+
+    def close_up_until(end):
+        looked = iter([0.45, 1.45, 2.45, 3.45])
+        monkeypatch.setattr(source_captions, "paint_covers_faces", lambda *a, **k: covers(*a, **k, detect=lambda frame: [
+            (0.4 * frame.shape[1], 0.62 * frame.shape[0], 0.2 * frame.shape[1], 0.3 * frame.shape[0], 0.9)] if next(looked) < end else []))
+        return source_captions._lines_off_faces(video, lines, 4.0, {})
+
+    assert close_up_until(2.0) == lines[2:]
+    assert close_up_until(3.0) == [], "a line here and there is not worth it"
 
 
 def test_masking_refuses_when_the_lines_cross_the_camera(tmp_path, monkeypatch):
@@ -774,3 +799,162 @@ def test_a_clip_whose_caption_rows_cannot_be_decoded_is_not_taken_for_one_withou
     monkeypatch.setattr("src.media.ffmpeg.ffprobe_duration", lambda _path: 2.0)
     captions = SourceCaptions(band=(0.8, 0.9), left=0.2, right=0.8, kind="speech", coverage=0.95, match=1.0)
     assert source_captions.build_mask_caption_filter(broken, captions, [(0.0, 2.0)]) is None
+
+
+def test_the_short_last_line_of_a_flush_left_caption_is_painted_too():
+    from src.media.caption_paint import PaintBox
+    from src.media.source_captions import _without_marks
+
+    def line(x0, x1, y0, y1, start=2.0, end=5.0):
+        return PaintBox(start=start, end=end, x0=x0, y0=y0, x1=x1, y1=y1, line=y1 - y0)
+
+    long, last = line(0.07, 0.88, 0.86, 0.90), line(0.075, 0.23, 0.91, 0.95)
+    logo, later = line(0.02, 0.12, 0.88, 0.94), line(0.075, 0.23, 0.91, 0.95, 9.0, 12.0)
+    assert _without_marks([long, last, logo, later]) == [long, last]
+
+
+def test_a_zoomed_fitted_shot_reports_its_columns_unless_it_moves():
+    from src.media.reframing import zoomed_fit_windows
+
+    rows = [{"start": 0, "end": 4, "kind": "fit", "crop": [192, 0, 960, 1080]}, {"start": 4, "end": 6, "kind": "fit", "crop": [0, 0, 1920, 1080]},
+            {"start": 6, "end": 9, "kind": "fit", "crop": ["if(gte(t\\,7)\\,10\\,20)", 0, 960, 1080]}]
+    assert zoomed_fit_windows(rows, 1920) == [(0.0, 4.0, 0.1, 0.6)]
+
+
+@pytest.mark.usefixtures("fleece_clip")
+def test_captions_beside_a_name_plate_are_still_captions():
+    # A desk plate and a channel's logo stand in the captions' rows all through the shot.
+    said = ["you are the judge", "allows two tenths of", "get through the light", "how do you handle", "of the doubt right", "do not charge you"]
+    frames = [[_line("FRANK CAPRIO CHIEF JUDGE CAUGHT PROVIDENCE COURT", left=0.05, right=0.5), _line(text)] for text in said]
+    found = captions_from_frames(frames, [_said(text) for text in said], moments=[float(i) for i in range(6)])
+    assert found is not None and found.kind == "speech" and found.mixed and found.coverage == 1.0
+    # The same plate with other writing beside it is not.
+    other = captions_from_frames(frames, [_said("nothing alike here")] * 6, moments=[float(i) for i in range(6)])
+    assert other is None or other.kind != "speech"
+
+
+def test_captions_in_rows_that_are_cut_off_are_gone():
+    said = ["you are the judge", "allows two tenths of", "get through the light", "how do you handle"]
+    low = [[_line(text, top=0.84, bottom=0.89), _line(text, top=0.10, bottom=0.16)] for text in said]
+    found = captions_from_frames(low, [_said(text) for text in said], moments=[float(i) for i in range(4)])
+    assert len(found.bands) == 2
+    left = source_captions.without_cut_rows(found, 0.0, 0.18)
+    assert [round(band.band[0], 2) for band in left.bands] == [0.10]
+    assert source_captions.without_cut_rows(left, 0.2, 0.0) is None
+    assert source_captions.without_cut_rows(None, 0.2, 0.0) is None
+
+
+@pytest.mark.usefixtures("fleece_clip")
+def test_words_all_over_a_slide_that_are_read_out_are_not_captions_of_the_speech():
+    shown = tuple(float(i) for i in range(8))
+    def band(rows, seen):
+        return SourceCaptions(band=rows, left=0.2, right=0.8, kind="speech", coverage=len(seen) / 10, match=1.0, shown=seen)
+    slide = replace(band((0.40, 0.54), shown), more=(band((0.53, 0.67), shown[2:]),))
+    assert plan_caption_action(slide, [], 10.0, cut=[]) == "avoid"
+    # One track in the middle, and one that moves from height to height, still carry the clip.
+    assert plan_caption_action(band((0.40, 0.54), shown), [], 10.0, cut=[]) == "suppress"
+    jumping = replace(band((0.40, 0.50), shown), more=(band((0.80, 0.90), (8.0, 9.0)),))
+    assert plan_caption_action(jumping, [], 10.0, cut=[]) == "suppress"
+
+
+def test_subtitles_in_a_script_nobody_can_read_are_known_by_their_row():
+    from src.media import source_captions as module
+
+    def look(at, *lines):
+        return at, [(0.5 - wide / 2, y - 0.03, 0.5 + wide / 2, y + 0.03) for wide, y in lines]
+
+    # Lines of different lengths in one row, a shout somewhere else, a logo in the corner all the time.
+    logo = (0.02, 0.05, 0.12, 0.12)
+    looks = [look(i, *([(0.2 + 0.05 * (i % 5), 0.85)] if i % 2 else [(0.3, 0.72)] if i == 4 else [])) for i in range(20)]
+    looks = [(at, [*boxes, logo]) for at, boxes in looks]
+    found = module._row_by_shape(looks)
+    assert found.band == pytest.approx((0.82, 0.88)) and found.coverage == 0.5 and found.paintable
+    # Flush left in the corner, as in Chinese shows: every line begins at the same place. A plate there stays the same.
+    corner = lambda i, right: (float(i), [(0.05, 0.86, right, 0.92), (0.8, 0.8, 0.9, 0.9)])
+    left = module._row_by_shape([corner(i, 0.12 + 0.05 * (i % 6)) for i in range(20)])
+    assert left.flush == 0.05 and left.right == pytest.approx(0.37) and left.paintable
+    assert module._row_by_shape([corner(i, 0.3) for i in range(20)]) is None
+    # A name plate always reaches equally far, and a line or two are no subtitles.
+    assert module._row_by_shape([look(i, (0.4, 0.85)) for i in range(20)]) is None
+    assert module._row_by_shape([look(i, *([(0.4, 0.85)] if i == 3 else [])) for i in range(20)]) is None
+
+
+def test_jumping_captions_do_not_hide_a_steady_row(monkeypatch):
+    from src.media import source_captions as module
+
+    def line(top):
+        return {"top": top, "bottom": top + 0.05, "left": 0.3, "right": 0.7, "words": 3, "tokens": []}
+
+    hits = [[line(0.83)] + ([line(0.70)] if i % 3 == 0 else []) for i in range(12)]
+    assert module._steady_row(hits, 5) is None        # the classic look stays as it was
+    monkeypatch.setenv("AIM_FRAMING", "on")
+    assert all(len(frame) == 1 and frame[0]["top"] == 0.83 for frame in module._steady_row(hits, 5))
+
+
+def _bar(left=60, right=580, top=320, bottom=344):
+    rng = np.random.default_rng(3)
+    frame = np.kron(rng.integers(40, 200, (12, 20, 3), np.uint8), np.ones((30, 32, 1), np.uint8))
+    frame[top:bottom, left:right] = (30, 20, 200)
+    cv2.putText(frame, "Team A win by 5", (250, bottom - 7), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+    return frame
+
+
+def test_the_figures_of_a_table_in_the_rows_of_the_subtitles_stay():
+    from src.media.caption_paint import on_the_same_card
+
+    def picture(t, bar=(30, 30, 30)):
+        frame = np.full((360, 640, 3), 250, np.uint8)
+        if t < 4:
+            cv2.rectangle(frame, (200, 300), (440, 324), bar, -1)
+            cv2.putText(frame, "I'm adding borders", (206, 318), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+        else:
+            cv2.putText(frame, "$23 020  $18 770", (206, 318), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (20, 20, 20), 1)
+        return frame
+
+    box = (204 / 640, 301 / 360, 420 / 640, 323 / 360, 18 / 360)
+    said, table = PaintBox(0.0, 4.0, *box), PaintBox(4.1, 8.0, *box)
+    assert on_the_same_card([said, table], (1.0, 2.0, 3.0), picture) == [said]
+    assert on_the_same_card([said, table], (1.0,), picture) == [said, table], "once is not always"
+    assert on_the_same_card([said, table], (1.0, 2.0, 3.0), lambda t: picture(t, (250, 250, 250))) == [said, table], "words on the picture itself"
+    assert on_the_same_card([said, table], (1.0, 5.0, 6.0), picture) == [said, table], "captions in both looks"
+
+
+def test_words_on_a_flat_bar_are_painted_out_with_the_bar():
+    from src.media.caption_paint import plate_of, with_plates
+
+    words = PaintBox(1.0, 3.0, 245 / 640, 321 / 360, 395 / 640, 343 / 360, 20 / 360)
+    [whole] = with_plates([words], lambda t: _bar())
+    assert whole.x0 * 640 <= 60 and whole.x1 * 640 >= 580 and whole.y0 * 360 <= 320 and whole.y1 * 360 >= 344
+    assert whole.x0 > 0.05 and whole.y0 * 360 > 300 and (whole.start, whole.end) == (1.0, 3.0)
+    over_the_film, plain = _bar(0, 0), np.full((360, 640, 3), 90, np.uint8)
+    assert plate_of(over_the_film, words.rect) is None
+    assert plate_of(plain, words.rect) is None, "a plain wall is no bar"
+    assert with_plates([words], lambda t: None) == [words]
+
+
+def test_a_score_is_no_subtitle(monkeypatch):
+    from src.media.source_captions import _keeps_score
+
+    monkeypatch.setenv("AIM_FRAMING", "on")
+    score = [{"sullivan", "112"}, {"sullivan", "112", "17"}, {"125"}, {"129"}, {"sullivan", "129"}, {"sullivan", "134"}, set()]
+    assert _keeps_score(score)
+    assert not _keeps_score([{"the", "kindness", "groomed"}, {"was", "adopted", "2019"}, {"their", "community"}, {"never", "again"}])
+    assert not _keeps_score([{"we", "won", "3"}, {"and", "then", "4"}, {"they", "came", "20"}, {"back", "home", "7"}]), "lines with numbers in them"
+    assert not _keeps_score([{"sullivan", "112"}] * 3)
+
+
+@pytest.mark.usefixtures("fleece_clip")
+def test_a_line_that_was_read_and_not_found_is_looked_for_again(monkeypatch):
+    asked = []
+
+    def track(_path, band, *_a, **_k):
+        asked.append(band)
+        return [_paint(11.2, 11.9, 0.2, 0.7), _paint(4.0, 5.0, 0.2, 0.7)] if len(asked) == 1 else [_paint(11.2, 13.3, 0.2, 0.7), _paint(6.0, 7.0, 0.2, 0.7)]
+
+    monkeypatch.setattr(source_captions, "track_caption_boxes", track)
+    monkeypatch.setattr(source_captions, "_without_marks", lambda boxes: boxes)
+    band = source_captions.SourceCaptions(band=(0.80, 0.90), left=0.2, right=0.7, kind="speech", coverage=0.2, match=1.0,
+                                          shown=(11.5, 12.3, 13.0), absent=(), subtitle_like=True)
+    boxes = source_captions._follow_lines(Path("nowhere.mp4"), band, 1920, 1080, 24.0, {})
+    assert [(box.start, box.end) for box in boxes] == [(11.2, 11.9), (4.0, 5.0), (11.2, 13.3)]          # and nothing that nobody read
+    assert len(asked) == 2 and asked[1][0] < 0.80 and asked[1][1] > 0.90

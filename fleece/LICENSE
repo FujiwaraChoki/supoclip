@@ -1,0 +1,65 @@
+# Fleece Proprietary License
+
+Version 1.0 (December 22, 2026)
+
+- **Licensor** Yves Computer Company LLC, the owner of SupoClip
+- **Permission requests** support@supoclip.com
+
+Copyright (c) 2026 Yves Computer Company LLC. All rights reserved.
+
+Fleece is proprietary software. It is not open source. Being able to read this code does not give you permission to use it anywhere other than inside SupoClip.
+
+## 1. Definitions
+
+**Fleece** means everything in this directory and its subdirectories, in source or compiled form, in whole or in part: the engine, its command line tool and programming interfaces, the scene and template format, templates, themes, generated sounds, prompts, schemas, tests and documentation, and any modified version or work derived from them. Third-party components listed in `THIRD_PARTY_NOTICES.md` are not part of Fleece.
+
+**SupoClip** means the SupoClip software published by the Licensor and the SupoClip services and apps operated by the Licensor. It includes a copy of the SupoClip software that you run, modified or not, if the SupoClip license in the root of this repository (the **SupoClip License**) or a separate written agreement with the Licensor lets you run it. It does not include another product or service that SupoClip or Fleece has been merged into, or that was built from parts of them.
+
+**You** means the person or organization using Fleece, and everyone acting on their behalf.
+
+## 2. This license applies instead of the SupoClip License
+
+Fleece is licensed only under this license. The SupoClip License, any earlier license of SupoClip, and any general statement about the licensing of this repository do not grant rights to Fleece. Where this license refers to the SupoClip License, it does so only to describe who may run SupoClip.
+
+## 3. What you may do
+
+Subject to these terms, the Licensor grants you a limited, nonexclusive, nontransferable, royalty-free license, which lasts until it ends under Section 6, to:
+
+1. run Fleece as a component of SupoClip, only to provide SupoClip's own features, and only for purposes for which you may run SupoClip;
+2. read Fleece, and change it only for use inside SupoClip or to offer the change to the Licensor, including building it and running its command line tool and tests for that purpose; and
+3. share Fleece only as a part of a copy of SupoClip, or of a SupoClip build or container image that contains Fleece, that the SupoClip License lets you share, with this license and all notices intact and unchanged.
+
+Templates you write yourself for use in SupoClip, without copying from Fleece's own templates, belong to you. This license places no restriction on videos you make with SupoClip. Your rights in them, and the purposes you may make them for, follow the SupoClip License or the terms of the SupoClip service you use.
+
+## 4. Everything else requires written permission first
+
+You may not do any of the following unless the Licensor has given you express permission in writing beforehand:
+
+- use, run, copy, modify or integrate Fleece outside SupoClip, for any purpose, whether commercial, noncommercial, educational, personal or internal;
+- extract Fleece, or any part of it, from SupoClip, or publish or distribute it separately, including as a package, library, container image, plugin or dataset;
+- offer Fleece, or features that depend on it, to others as a product, a hosted or managed service, or a programming interface, other than as SupoClip and as permitted by Section 3;
+- sell, rent, lease, sublicense or assign Fleece or any right to it;
+- copy or adapt its templates, themes or sounds for use in another product, or use Fleece to build a competing video engine or template library; or
+- remove, hide or change this license or any copyright notice.
+
+Permission is valid only if it comes from the Licensor in writing, names who receives it, and describes the permitted use. It covers nothing beyond what it describes. Silence, an open pull request, a payment for something else, or permission to use SupoClip commercially is not permission to use Fleece outside SupoClip.
+
+If this repository is hosted on a public platform, the platform's terms may let other users view it and fork it on that platform. Nothing here grants more than those terms require.
+
+## 5. Ownership and contributions
+
+Fleece is licensed, not sold. The Licensor keeps all right, title and interest in it. No rights are granted by implication, and no trademark rights are granted.
+
+If you submit a change to Fleece to the Licensor, you confirm that you have the right to do so, and you grant the Licensor a perpetual, worldwide, irrevocable, royalty-free, transferable and sublicensable license to use, change and distribute it as part of Fleece or otherwise, under any terms.
+
+## 6. Ending of the license
+
+Your rights end automatically if you break these terms. On ending, you must stop using Fleece and delete every copy you control. Sections 2 and 4 to 8 continue to apply.
+
+## 7. No warranty and limited liability
+
+FLEECE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NONINFRINGEMENT. TO THE FULLEST EXTENT PERMITTED BY LAW, THE LICENSOR IS NOT LIABLE FOR ANY DAMAGES ARISING FROM THIS LICENSE OR FROM FLEECE, WHATEVER THE LEGAL THEORY.
+
+## 8. General
+
+If a part of this license cannot be enforced, the rest stays in effect and that part applies as far as the law allows. Not enforcing a term is not a waiver of it. Rights that the law gives you and that cannot be limited by agreement are not affected. A separate written agreement signed by the Licensor takes precedence over this license.

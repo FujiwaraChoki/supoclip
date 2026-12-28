@@ -14,6 +14,8 @@ from typing import Any, Callable, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from ..edit_fx import env as fx_env
+
 logger = logging.getLogger(__name__)
 
 # Lines of text a face crop may slice through before the shot keeps the full
@@ -67,6 +69,12 @@ FILL_FACE_RATE = 0.5
 # shows one close face in ONE_FACE_RATE of its samples, it is a talking head: the tracked crop follows it.
 TEXT_ONLY_REASONS = frozenset({"text_cut_by_crop", "screen_content_outside_crop"})
 ONE_FACE_RATE = 0.6
+# A picture of which so much is one plain colour was drawn, not filmed; in PLAIN_GROUND_RATE of a still shot's samples, with
+# detail wider than this many crops, it is a chart or a slide of which a crop shows an empty corner.
+PLAIN_GROUND = 0.6
+DARK_GROUND = 60
+PLAIN_GROUND_RATE = 0.6
+PLAIN_GROUND_CROPS = 1.25
 # Share of a still shot's samples without a face that makes it a picture nobody is in.
 STILL_FACELESS_RATE = 0.7
 
@@ -91,6 +99,7 @@ WordReader = Callable[[float], Optional[Sequence[Any]]]
 
 # A crop centre this close to the last one continues the same composition.
 COVER_SAME_X = 0.05
+COVER_ALIKE_X = 0.003
 # One face away from the frame edge and at least this share of the frame (head
 # and shoulders, or closer) is the subject: motion around it is the person's
 # own gestures, or a chat overlay beside them, not action across the frame.
@@ -137,6 +146,8 @@ class SceneEvidence:
     face_bounds: Optional[Tuple[float, float]] = None
     display: Optional[Tuple[float, float, float, float]] = None
     action_width: float = 1.0
+    # Share of the picture that is one plain colour: the paper of a chart or a slide. Film never gets near it.
+    plain_ground: float = 0.0
 
 
 class ContextAnalyzer:
@@ -610,6 +621,7 @@ class ContextAnalyzer:
             protect_left=max(0.0, protect_left), protect_right=min(1.0, protect_right),
             cut_text_lines=cut_lines, text_block_lines=block, focus_center=focus,
             motion_quadrants=quadrants, action_x=action_x, action_width=action_width, display=display,
+            plain_ground=_plain_ground(gray),
             face_bounds=(min(b[0] for b in significant) / w, max(b[0] + b[2] for b in significant) / w)
             if significant else None,
         )
@@ -714,6 +726,22 @@ def _may_hold_text(shot: Sequence[SceneEvidence]) -> bool:
         or _rate(shot, lambda s: s.text_rows >= 4) >= CONTENT_MIN_RATE
         or _rate(shot, lambda s: s.cut_text_lines >= 1) >= CONTENT_MIN_RATE
     )
+
+
+def _drawn(shot: Sequence[SceneEvidence], crop_fraction: float) -> bool:
+    """A chart or a slide on plain ground, wider than the crop. Its few labels are not what makes it content."""
+    return (_rate(shot, lambda s: s.face_count == 0 and s.plain_ground >= PLAIN_GROUND
+                  and s.detail_right - s.detail_left >= PLAIN_GROUND_CROPS * crop_fraction) >= PLAIN_GROUND_RATE
+            and float(np.median([s.camera_motion for s in shot])) < COVER_MIN_CAMERA_MOTION)
+
+
+def _plain_ground(gray: np.ndarray) -> float:
+    """Share of the pixels within a shade or two of the commonest one."""
+    counts = np.bincount(gray[::4, ::4].ravel(), minlength=256)
+    top = int(counts.argmax())
+    share = float(counts[max(0, top - 2):top + 3].sum() / max(1, counts.sum()))
+    # A dark stage or a night sky is filmed all the same. Only a black card is darker than that.
+    return share if top >= DARK_GROUND or share >= 0.85 else 0.0
 
 
 def _letter_words(words: Sequence[Any]) -> List[Any]:
@@ -830,7 +858,13 @@ def content_reason(
     when it cannot read it. Shots without a hint of text are not read at all. ``known`` carries the words of
     content already found in the clip from shot to shot (``content_from_words``).
     """
-    if not shot or not _may_hold_text(shot):
+    if not shot:
+        return None
+    if fx_env.aim_enabled() and _drawn(shot, crop_fraction):
+        if protected is not None:
+            protected.extend((min(s.detail_left for s in shot), max(s.detail_right for s in shot)))
+        return "drawn_picture"
+    if not _may_hold_text(shot):
         return None
     close = _rate(shot, lambda s: s.face_count >= 1 and s.face_area >= CLOSE_FACE_AREA
                   and 0.18 <= s.face_center <= 0.82) >= CLOSE_FACE_RATE
@@ -904,6 +938,8 @@ def content_reason(
 
 
 def _same_layout(a: dict, b: dict) -> bool:
+    if any(entry.get(key) for entry in (a, b) for key in ("window", "path")):
+        return False            # each moves, or is sized, for its own shot
     if a["kind"] != b["kind"] or a["reason"] != b["reason"]:
         return False
     if bool(a.get("protected")) != bool(b.get("protected")):
@@ -918,18 +954,24 @@ def _extend(last: dict, entry: dict) -> None:
                              max(last["protected"][1], entry["protected"][1])]
 
 
-def _merged(plan: List[dict]) -> List[dict]:
+def _placed_apart(entry: dict, last: dict, cuts: Sequence[float]) -> bool:
+    """Two shots that were each looked at (``media.aim``) keep their own crops, however near: a few percent are half a face."""
+    return bool(entry.get("aimed") and last.get("aimed") and entry["kind"] == last["kind"] == "cover"
+                and abs(entry["x"] - last["x"]) > COVER_ALIKE_X and any(abs(cut - entry["start"]) < 0.05 for cut in cuts))
+
+
+def _merged(plan: List[dict], cuts: Sequence[float] = ()) -> List[dict]:
     merged = [dict(plan[0])]
     for entry in plan[1:]:
         last = merged[-1]
-        if _same_layout(entry, last):
+        if _same_layout(entry, last) and not _placed_apart(entry, last, cuts):
             _extend(last, entry)
         else:
             merged.append(dict(entry))
     return merged
 
 
-def stabilize_layout_plan(plan: list[dict]) -> list[dict]:
+def stabilize_layout_plan(plan: list[dict], cuts: Sequence[float] = ()) -> list[dict]:
     """Keep a clip from dropping into a small strip for a moment, or out of one.
 
     A fitted run shorter than LAYOUT_HOLD_SECONDS beside a frame-filling shot fills the frame as well (its own
@@ -958,7 +1000,10 @@ def stabilize_layout_plan(plan: list[dict]) -> list[dict]:
         for index, (a, b) in enumerate(groups):
             length = plan[b - 1]["end"] - plan[a]["start"]
             fitted = plan[a]["kind"] == "fit"
-            if fitted and length < LAYOUT_HOLD_SECONDS:
+            # Big words over a speaker, however briefly: a crop around the face slices them. And what no upright crop
+            # held in two tries is a knee or an empty field in the third.
+            titled = any(entry.get("reason") == "titled_speaker" or entry.get("written") or entry.get("missed") for entry in plan[a:b])
+            if fitted and length < LAYOUT_HOLD_SECONDS and not titled:
                 short = (a, b, True)
                 break
             if not fitted and length < LAYOUT_FLASH_SECONDS and 0 < index < len(groups) - 1:
@@ -970,12 +1015,14 @@ def stabilize_layout_plan(plan: list[dict]) -> list[dict]:
         for entry in plan[a:b]:
             if fitted:
                 entry.pop("protected", None)
+                entry.pop("window", None)
+                entry.pop("stack", None)
                 entry.update(kind="cover", reason="brief_content", x=float(entry.get("fill_x", 0.5)))
             else:
                 neighbour = plan[a - 1]
                 entry.update(kind="fit", reason=neighbour["reason"])
                 entry.pop("x", None)
-        plan = _merged(plan)
+        plan = _merged(plan, cuts)
     return plan
 
 

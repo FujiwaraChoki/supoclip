@@ -1,0 +1,25 @@
+<template-info name="caption-game" version="1" kind="caption" min="0.05s" max="12s" regions="top center bottom"
+  use="Streams and gameplay. One or two heavy, round words at a time in one bright colour with a thick black edge, always on the line where the camera meets the game: readable over any game."
+  avoid="People who only talk: use caption-type or caption-pop."></template-info>
+
+<prop name="words" type="list" min="1" max="4" required lands>The words of this moment, in spoken order.
+  <prop name="text" type="text" max="60" required>One word as it should be read.</prop>
+  <prop name="key" type="boolean">An important word: it is set larger.</prop>
+  <prop name="emoji" type="emoji">A picture of the word, right behind it.</prop>
+</prop>
+
+<example duration="1.2">{ "props": { "words": [{ "text": "what" }, { "text": "was" }] }, "at": { "words.0": 0, "words.1": 0.3 } }</example>
+
+<style>
+  .line { max-width: 100%; font-family: "Rubik", var(--font-body); font-weight: 900; font-size: min(118px, 62cqh); line-height: 1.04; letter-spacing: -0.01em; word-spacing: 0.14em; white-space: nowrap;
+    color: var(--accent); -webkit-text-stroke: 0.2em #000; paint-order: stroke fill; stroke-linejoin: round;
+    filter: drop-shadow(0 0.05em 0 #000) drop-shadow(0 0.06em 0.12em rgb(0 0 0 / 0.5)) }
+  .key { font-size: 1.16em }
+  @keyframes bounce { from { scale: 0.72 } 60% { scale: 1.07 } }
+  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; opacity: 1; margin-left: 0.16em; animation: plop 0.24s cubic-bezier(0.2, 1.6, 0.4, 1) }
+  @keyframes plop { from { scale: 0.3; rotate: -18deg } }
+</style>
+
+<scene>
+  <p class="line" dir="auto" in="bounce" dur="0.13s" fit><span each="words" class-key="item.key">{{item.text}}<span class="emoji" if="item.emoji"> {{item.emoji}}</span></span></p>
+</scene>

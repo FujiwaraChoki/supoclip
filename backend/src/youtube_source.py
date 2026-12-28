@@ -28,7 +28,10 @@ from typing import Callable, Iterable, Optional
 
 from .config import get_config
 from .download_progress import DownloadRecovery, report_download_recovery
-from .segment_edges import EDGE_KEY, EDGE_OFFSET_KEY, LOCAL_WINDOW_CUTS_KEY, LOCAL_WINDOW_KEY, reviewed_edges
+from .segment_edges import (
+    EDGE_KEY, EDGE_OFFSET_KEY, FAR_ROOM, LOCAL_WINDOW_CUTS_KEY, LOCAL_WINDOW_KEY, STORY_FAR_KEY, STORY_SPAN_KEY, far_passages, ordered_pair,
+    reviewed_edges,
+)
 from .youtube_proxy import (
     AudioDownloadForbidden,
     ByteBudget,
@@ -178,7 +181,11 @@ def ranges_from_segments(segments: Iterable[dict]) -> list[tuple[float, float]]:
             edges = reviewed_edges(segment, start, end)
             if edges is not None:
                 start, end = min(start, float(math.floor(edges[0]))), max(end, float(math.ceil(edges[1])))
+            wider = ordered_pair(segment.get(STORY_SPAN_KEY))
+            if wider is not None:
+                start, end = min(start, float(math.floor(wider[0]))), max(end, float(math.ceil(wider[1])))
             collected.append((start, end))
+            collected.extend((max(0.0, float(math.floor(far[0] - FAR_ROOM[0]))), float(math.ceil(far[1] + FAR_ROOM[1]))) for far in far_passages(segment))
         hook_start = parse_clock(segment.get("hook_start_time"))
         hook_end = parse_clock(segment.get("hook_end_time"))
         if hook_start is not None and hook_end is not None and hook_end > hook_start:
@@ -587,6 +594,11 @@ def localize_segment(segment: dict, time_map: TimeMap) -> dict:
             "Reviewed edges of clip %s-%s are not in the downloaded sections; its labels are resolved instead",
             segment.get("start_time"), segment.get("end_time"),
         )
+    if STORY_FAR_KEY in local:
+        # A passage the file does not hold in full is as good as none.
+        held = [(*there, *around) for far in far_passages(segment) if (there := time_map.covered_local_range(*far[:2])) is not None
+                and (around := time_map.contiguous_local_range(*far[:2])) is not None]
+        local[STORY_FAR_KEY] = {**segment[STORY_FAR_KEY], "at": [list(item) for item in held]}
     explicit = False
     for key in ("keep_ranges", "source_ranges"):
         ranges = segment.get(key)

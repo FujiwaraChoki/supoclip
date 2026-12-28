@@ -70,6 +70,7 @@ DRAWER_FONT_STEMS: tuple[str, ...] = ("TikTokSans-Bold", "TikTokSans-Regular", "
                                       "ArchivoBlack-Regular")
 
 PIPE_SIZE = 1 << 20                 # F_SETPIPE_SZ target; one 1080x1920 RGBA frame is ~8 MB, so this only smooths
+FRAMING_THREADS = 4                 # decoder and filters of a render that frames and encodes in one process
 POLL_SECONDS = 0.1
 CANCEL_POLL_SECONDS = 0.5
 EXIT_GRACE_SECONDS = 10.0           # after P3 succeeds, how long P1/P2 get to notice the closed pipe and exit
@@ -79,6 +80,7 @@ P2_STDERR_LINES = 200
 P2_EXIT_STDOUT_CLOSED = 4           # §4.4: "stdout closed early"; success when P3 already exited 0 (AR-m5)
 LOOP_CROSSFADE_SECONDS = 0.4
 STATIC_GAIN_LIMIT_DB = 20.0
+QUIET_GAIN_LIMIT_DB = 26.0          # for Fleece's clips (fx_audio.QUIET_GAIN_LIMIT_DB)
 TARGET_LUFS = -14.0
 AUDIO_BITRATE = "192k"
 AUDIO_RATE = "48000"
@@ -105,6 +107,8 @@ class FxRenderInput:                       # what generation/re-render hands to 
     words: list[dict]                      # S==E words {id,start,end,text,highlight}; uncensored
     reaction_files: dict[str, Path] = field(default_factory=dict)   # cue id → local mp4
     face_track: dict | None = None         # from the sidecar on re-render / caption PATCH (skips analysis, AR-M10)
+    fleece_plan: dict | None = None        # graphics of an earlier render (media/fleece.py), replayed without a model call
+    spoken: list[dict] | None = None       # the transcript's words with source times, when ``words`` are edited captions
 
 
 @dataclass(frozen=True)
@@ -308,6 +312,9 @@ def probe_color(input_path: Path) -> tuple[str, str]:
     return matrix, color_range
 
 
+SHORT_FRAMES = 5            # how many frames less than planned a render without the drawing stage may have
+
+
 def probe_output(path: Path) -> dict[str, Any] | None:
     """Video frame count (packets) and size of a rendered file, or None when ffprobe cannot read it."""
     try:
@@ -434,14 +441,25 @@ def build_p2_command(job_path: Path, read_dirs: Sequence[Path]) -> list[str]:
 
 def build_p3_command(*, video_input: list[str], input_path: Path, bus_path: Path | None, subs: str | None,
                      audio_graph: str | None, encode_args: list[str] | None, out_frames: int,
-                     output_path: Path, cap_scale: str | None = None) -> list[str]:
-    """§6.3 P3: raw RGBA (or the file-mode .mov) → ASS → BT.709 tv yuv420p → x264, tagged; voice ⊕ bus → AAC."""
+                     output_path: Path, cap_scale: str | None = None, framing: str | None = None,
+                     color: tuple[str, str] | None = None) -> list[str]:
+    """§6.3 P3: raw RGBA (or the file-mode .mov) → ASS → BT.709 tv yuv420p → x264, tagged; voice ⊕ bus → AAC.
+
+    ``framing`` does P1's work in the same process, for a render with nothing to draw in between: the graph from
+    ``[0:v]``, the source, to ``[fxp_v]``. The frames stay YUV (``color``: P1's), instead of becoming RGB and YUV
+    again, and 8 MB each do not go through a pipe."""
     inputs = [*video_input, "-i", str(input_path)]
     if bus_path is not None:
         inputs += ["-i", str(bus_path)]
     # setparams tags the frames too: newer encoders take colour properties from the frames before the -color_* options.
     cap = f"{cap_scale}," if cap_scale else ""
-    video = (f"[0:v]{subs + ',' if subs else ''}{cap}setsar=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+    source, matrix = "[0:v]", ""
+    if framing is not None and color is not None:
+        # The pipe gave the frames new times; so does setpts.
+        source = f"{framing};[fxp_v]fps={FPS},setpts=N/({FPS}*TB),"
+        # Does nothing to a BT.709 source. Another one comes out nearer to its true colours with exact rounding than through 8-bit RGB.
+        matrix = f"flags=bicubic+accurate_rnd+full_chroma_int:in_color_matrix={color[0]}:in_range={color[1]}:"
+    video = (f"{source}{subs + ',' if subs else ''}{cap}setsar=1,scale={matrix}out_color_matrix=bt709:out_range=tv,format=yuv420p,"
              f"setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[fxv_out]")
     graph = video if not audio_graph else f"{video};{audio_graph}"
     encode = _at_chain_rate(list(encode_args) if encode_args is not None else build_final_video_encode_args())
@@ -843,7 +861,8 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
                  analysis_head: str | None = None,
                  analysis_head_label: str | None = None,
                  logo: LogoOverlay | None = None) -> FxResult:
-    """Render ``input_path`` through P1 → P2 → P3 (or P1 → P3 for ``mode="safe"``) into ``output_path``.
+    """Render ``input_path`` through P1 → P2 → P3 (or P1 → P3 for ``mode="safe"``, in one process where nothing is
+    drawn or laid over it) into ``output_path``.
 
     head: the complete P1 head ending in [head_label]. Generation: the framing head (no subs). Studio: its full graph
     up to after B-roll with broll_overlays=[] (its B-roll inputs still go in ``broll_inputs``).
@@ -933,12 +952,21 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
                         # The voice as P3 hears it before the warp: after the bleep mutes (§9 "static").
                         with_mutes = getattr(audio, "measurement_fragment", None)
                         measured = with_mutes(voice, _bleep_spans(plan)) if with_mutes else voice
-                        lufs = audio.measure_voice_lufs(input_path, measured, duration=edit_duration)
+                        if fx_env.aim_enabled():
+                            lufs, spread = audio.measure_voice(input_path, measured, duration=edit_duration) or (None, None)
+                            if lufs is not None and (steady := audio.levelled(voice, lufs, spread)) != voice:
+                                voice = steady
+                                measured = with_mutes(voice, _bleep_spans(plan)) if with_mutes else voice
+                                lufs = audio.measure_voice_lufs(input_path, measured, duration=edit_duration)
+                                logger.info("fx_voice_levelled spread=%.1f", spread)
+                        else:
+                            lufs = audio.measure_voice_lufs(input_path, measured, duration=edit_duration)
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("fx_voice_lufs_failed (%s); static gain 0 dB", exc)
                         lufs = None
                     if lufs is not None and math.isfinite(lufs):
-                        static_gain = max(-STATIC_GAIN_LIMIT_DB, min(STATIC_GAIN_LIMIT_DB, TARGET_LUFS - lufs))
+                        limit = QUIET_GAIN_LIMIT_DB if fx_env.aim_enabled() else STATIC_GAIN_LIMIT_DB
+                        static_gain = max(-limit, min(limit, TARGET_LUFS - lufs))
                     if bus_path is not None:
                         try:
                             audio = _audio_module()
@@ -978,9 +1006,14 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
         )
         if not reaction_graph:
             reaction_label = None
+        color = probe_color(input_path)
+        # Captions and a logo are blended in RGB, and stock footage is an input of its own: those keep the two processes.
+        framing = None
+        if not full and subtitle_ass_path is None and logo is None and not broll_overlays and not broll_inputs and not reaction_graph:
+            framing = f"{head};{head_label}{tail or 'null'}[fxp_v]"
         p1_cmd = build_p1_command(
             input_path=input_path, head=head, head_label=head_label, out_w=out_w, out_h=out_h,
-            broll_overlays=broll_overlays, broll_inputs=list(broll_inputs), tail=tail, color=probe_color(input_path),
+            broll_overlays=broll_overlays, broll_inputs=list(broll_inputs), tail=tail, color=color,
             reaction_args=reaction_args, reaction_graph=reaction_graph, reaction_label=reaction_label,
             matte_input=matte_file if full and any(w.person for w in matte_windows) else None,
             matte_filter=request.matte_filter if matte_file is not None and matte_file == request.matte_input else None,
@@ -1038,13 +1071,14 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
             logger.error("fx_chain_setup_failed stage=%s error=%s", name, exc)
             return result(False, f"{name}: could not start: {exc}", face=face_track)
 
-        try:
-            p1 = spawn("p1", p1_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-        except OSError as exc:
-            return setup_failure("p1", exc)
-        _set_pipe_size(p1.proc.stdout)
-
-        upstream = p1.proc.stdout
+        upstream = None
+        if framing is None:
+            try:
+                p1 = spawn("p1", p1_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+            except OSError as exc:
+                return setup_failure("p1", exc)
+            _set_pipe_size(p1.proc.stdout)
+            upstream = p1.proc.stdout
         p2_reader: _P2Stderr | None = None
         mov_path = work / "p2.mov"
         if full and p2_cmd is not None:
@@ -1079,7 +1113,9 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
                     return _failure(result, error, stages, p2_reader, face_track)
                 upstream = None
 
-        video_input = raw_input if upstream is not None else ["-i", str(mov_path)]
+        # By itself ffmpeg takes a thread per processor for the decoder and for every filter: up to half as much processor time again for the same frames.
+        limits = ["-filter_complex_threads", str(FRAMING_THREADS), "-threads", str(FRAMING_THREADS)]
+        video_input = [*limits, "-i", str(input_path)] if framing is not None else raw_input if upstream is not None else ["-i", str(mov_path)]
         cap_scale = short_side_scale_filter(out_w, out_h, max_short_side)
         if cap_scale is not None and max_short_side:
             from .ffmpeg import round_to_even
@@ -1091,6 +1127,7 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
         p3_cmd = build_p3_command(
             video_input=video_input, input_path=input_path, bus_path=bus_path, subs=subs, audio_graph=audio_graph,
             encode_args=encode_args, out_frames=out_frames, output_path=output_path, cap_scale=cap_scale,
+            framing=framing, color=color,
         )
         try:
             p3 = spawn("p3", p3_cmd, stdin=upstream if upstream is not None else subprocess.DEVNULL,
@@ -1125,9 +1162,9 @@ def run_fx_chain(*, input_path: Path, output_path: Path, head: str, head_label: 
         if probe is None:
             return result(False, "output: unreadable", face=face_track)
         frames = probe["frames"]
-        # Full: P2 writes exactly outFrames. Safe: P1 feeds P3 directly, so a source a frame short of the plan
-        # yields one frame less (the audio is still bounded at out_duration: A/V stays within a frame).
-        if frames != out_frames and not (not full and out_frames - 1 <= frames <= out_frames):
+        # Full: P2 writes exactly outFrames. Safe: P1 feeds P3 directly, so a source a few frames short of the plan
+        # yields as many frames less. Players hold the last one, and the sound still runs to out_duration.
+        if frames != out_frames and not (not full and out_frames - SHORT_FRAMES <= frames <= out_frames):
             return result(False, f"output: {frames} frames, expected {out_frames}", face=face_track)
         if (probe["width"], probe["height"]) != (expected_w, expected_h):
             return result(False, f"output: {probe['width']}x{probe['height']}, expected {expected_w}x{expected_h}",

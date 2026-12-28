@@ -154,7 +154,7 @@ make test-e2e   # Playwright browser tests
 
 ## License
 
-Yves Computer Company LLC makes this release available under the [SupoClip Noncommercial Source License](LICENSE), version 1.1. It permits noncommercial self-hosting and forks with attribution. Individual creators may also self-host SupoClip for their own monetized use without asking. Other commercial use, including use by companies and agencies, internal business use, client work, team use, paid hosting, and commercial redistribution, requires prior written permission from Yves Computer Company LLC. Send permission requests to support@supoclip.com. Earlier releases retain the rights they were released under.
+Yves Computer Company LLC makes this release available under the [SupoClip Noncommercial Source License](LICENSE), version 1.1. It permits noncommercial self-hosting and forks with attribution. Individual creators may also self-host SupoClip for their own monetized use without asking. Other commercial use, including use by companies and agencies, internal business use, client work, team use, paid hosting, and commercial redistribution, requires prior written permission from Yves Computer Company LLC. The `fleece/` directory, SupoClip's video engine, has [its own license](fleece/LICENSE) and may only be used inside SupoClip. Send permission requests to support@supoclip.com. Earlier releases retain the rights they were released under.
 
 ### License FAQ
 

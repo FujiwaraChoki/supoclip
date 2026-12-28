@@ -110,6 +110,17 @@ def test_two_shot_stacks_and_close_up_crops_at_each_cut():
     assert "trim=start=14.000:end" not in graph
 
 
+def test_a_close_up_with_a_big_title_over_it_stays_whole():
+    result = plan(INTERVIEW, [5, 9, 14], 18, titled=[(5.0, 9.0)])
+    assert kinds(result) == [(0, 5, "pair"), (5, 9, "fit"), (9, 14, "pair"), (14, 18, "single")]
+    assert result["segments"][1]["reason"] == "titled_speaker"
+
+
+def test_a_shot_is_cut_where_its_title_goes():
+    result = plan(INTERVIEW, [5, 9, 14], 18, titled=[(5.0, 7.0), (14.0, 17.6)])
+    assert kinds(result) == [(0, 5, "pair"), (5, 7, "fit"), (7, 9, "single"), (9, 14, "pair"), (14, 18, "fit")]
+
+
 def test_left_person_is_on_top_and_each_return_to_the_two_shot_matches():
     result = plan(INTERVIEW, [5, 9, 14], 18)
     graph = result["video_filter"]
@@ -864,14 +875,24 @@ def test_a_missed_detection_in_a_moving_two_shot_keeps_the_panels():
     assert [s["kind"] for s in result["segments"]] == ["pair"]
 
 
+@pytest.mark.usefixtures("fleece_clip")
 def test_a_still_two_shot_holds_its_panels_while_one_person_is_undetected():
     # A tripod shot: the guest turns to the host in profile for 1.4 s. Nobody left the picture.
     parts = [(0, 4, [HOST, GUEST]), (4, 5.4, [HOST]), (5.4, 9, [HOST, GUEST])]
     still, _ = settled(parts, 9, moving=False)
     assert [s["kind"] for s in still["segments"]] == ["pair"]
-    # The same gap in a moving shot is the camera leaving them.
-    moving, _ = settled(parts, 9, moving=True)
-    assert [s["kind"] for s in moving["segments"]] == ["pair", "single", "pair"]
+    # In a handheld shot, too: they stand where they stood, and the camera never turned away from them.
+    handheld, _ = settled(parts, 9, moving=True)
+    assert [s["kind"] for s in handheld["segments"]] == ["pair"]
+
+
+def test_somebody_who_comes_back_to_the_same_place_never_left_unless_the_camera_turned_away():
+    def tracks(host_meanwhile, guest_after):
+        return [[{3.0: (400.0, 300.0, 200.0, 260.0), 5.0: (host_meanwhile, 300.0, 200.0, 260.0), 6.0: (450.0, 300.0, 200.0, 260.0)}],
+                [{3.0: (1300.0, 300.0, 200.0, 260.0), 6.0: (guest_after, 300.0, 200.0, 260.0)}]]
+    for expected, meanwhile, after in ((True, 430.0, 1350.0), (False, 1000.0, 1350.0), (False, 430.0, 900.0)):
+        found = tracks(meanwhile, after)
+        assert interview_layout._came_back(lambda i: found[i], 3.5, 5.9, [0, 1], 1920) is expected
 
 
 def test_one_face_in_both_panels_is_never_held():
@@ -1103,6 +1124,21 @@ def test_a_short_shot_between_two_camera_cuts_keeps_its_framing():
     assert [(s.start, s.end, s.kind) for s in steady] == [(0, 4, "pair"), (4, 10, "pair")]
 
 
+def test_a_two_shot_waits_until_the_camera_has_swung_up_to_both(monkeypatch):
+    from src.media.interview_layout import _steady
+
+    def shots():
+        swing = _seg(4, 4.9)
+        swing.settled = True        # split off the two-shot: its people are not in the picture yet
+        return [_seg(0, 4), swing, _seg(4.9, 10, "pair")]
+
+    monkeypatch.setenv("AIM_FRAMING", "on")
+    assert [(s.start, s.end) for s in _steady(shots(), cuts=[4.0])] == [(0, 4), (4, 4.9), (4.9, 10)]
+    assert len(_steady(shots(), cuts=[])) == 2                         # in one continuous shot it is a flash like any other
+    monkeypatch.setenv("AIM_FRAMING", "off")
+    assert [(s.start, s.end) for s in _steady(shots(), cuts=[4.0])] == [(0, 4), (4, 10)]
+
+
 def test_a_change_without_a_cut_that_lasts_is_kept():
     from src.media.interview_layout import _steady
     # Someone walks out of a two-shot and stays out: the single crop holds 3 s, so the change stands.
@@ -1125,3 +1161,15 @@ def test_a_card_too_short_to_read_between_people_fills_the_frame():
     assert [s.kind for s in kept] == ["pair", "fit", "single"]
     # A clip that is one card throughout is content, however short.
     assert [s.kind for s in _hold_content([segment(0, 2, "fit", "graphic")])] == ["fit"]
+
+
+def test_the_panel_of_one_does_not_show_half_of_the_other(monkeypatch):
+    from src.media import interview_layout as layout
+
+    left, right = (484, 338, 184, 259), (1058, 144, 167, 261)
+    monkeypatch.setattr(layout.fx_env, "aim_enabled", lambda: False)
+    was, _ = layout._panel_size(left, right, 1920, 1080)
+    monkeypatch.setattr(layout.fx_env, "aim_enabled", lambda: True)
+    now, tall = layout._panel_size(left, right, 1920, 1080)
+    assert was == 908 and now < 720 and left[3] / tall <= layout.PANEL_FACE_MOST + 0.01
+    assert layout._panel_size(left, (1700, 144, 167, 261), 1920, 1080)[0] == was, "far apart nothing changes"

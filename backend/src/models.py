@@ -111,6 +111,8 @@ class User(Base):
     legacy_hd: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=sql_text("'false'")
     )
+    # Set when an admin gives the account Fleece; NULL is the standard renderer.
+    fleece_enabled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     # Higher tier chosen in the billing portal, granted only after its invoice is paid.
     pending_plan: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     pending_plan_invoice_id: Mapped[Optional[str]] = mapped_column(

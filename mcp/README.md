@@ -303,7 +303,7 @@ swear words are bleeped and the captions show them as `f***`.
 
 `edit_style` fine-tunes them with the API's keys, passed through as given:
 `sfx`, `music`, `zooms`, `shake`, `transitions`, `speed`, `grain`,
-`progress_bar`, `loop_ending`, `wait_for_it`, `reactions` (true/false),
+`progress_bar`, `loop_ending`, `wait_for_it`, `reactions`, `graphics` (true/false),
 `music_mood` (`auto` lets the AI pick, or `hype`, `chill`, `dramatic`,
 `funny`, `inspiring`, `dark`, `aggressive`; 53 built-in beds across them), `censor` (`off`, `bleep`, `bleep_bar`, `bleep_pixelate`) and `grade`
 (`auto`, `none`, `punchy`, `warm`, `teal_orange`, `noir`, `vhs`, `dream`).
@@ -318,6 +318,11 @@ subtitles, Bold: Hormozi-style with the key word in a box, Max: big outlined
 caps). `behind_head` looks best with a face on camera. Older animated ids
 (`slam`, `stat_counter`, …) are no longer listed but still render on tasks
 that already use them.
+
+`graphics` adds animated graphics: numbers, quotes, comparisons and charts that
+appear as they are said, with a title and captions in the same style. It is
+offered when `supoclip_list_edit_styles` says `graphics_available: true`, and is
+then on unless `false` is sent; otherwise it is refused with 403 `GRAPHICS_NOT_AVAILABLE`.
 
 Dynamic edits may be gated per account: call `supoclip_list_edit_styles` first.
 `supoclip_list_caption_templates` lists the animated templates only when it

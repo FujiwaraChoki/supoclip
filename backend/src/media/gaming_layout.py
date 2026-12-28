@@ -12,17 +12,20 @@ keeps the layout it would have used anyway. ``GAMING_LAYOUT=off`` (the default)
 never reaches the analysis.
 """
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import logging
+import math
 import os
 import subprocess
 
 import cv2
 import numpy as np
 
+from ..edit_fx import env as fx_env
 from .framing_report import foreground
 from .common import HOOK_TITLE_SECONDS, UPSCALE_SHARPEN_FILTER
 from .ffmpeg import clamp_even, round_to_even
@@ -52,6 +55,12 @@ PATIENT_LINE_PERSISTENCE = 0.35  # second look for a camera border, see find_fac
 PATIENT_MAX_FACE_WIDTHS = 13     # ... and the widest camera it accepts, in face widths (8 on the first look)
 PATIENT_OUTSIDE_CHANGE = 0.2     # mean change rate around the rectangle: the game has to move
 PATIENT_CALM_RATIO = 0.6         # ... and the inside changes at most this much of that
+QUIET_LINE_STEP = 2.0           # grey levels across a border in the average of a still picture, see find_quiet_facecam
+QUIET_LINE_STANDOUT = 1.8       # ... and this many times the steps around it: texture is not a border
+QUIET_SIDE_COVERAGE = 0.8       # of each side; measured on a dark camera over a dark room: 0.87-0.99
+QUIET_MAX_OUTSIDE_CHANGE = 0.03 # mean change rate right around the camera: the picture stands still there
+QUIET_EDGE_RATIO = 0.35         # or: how much of the change around the camera its own edge may have (measured 0.16)
+QUIET_EDGE_REACH = 0.06         # a camera sits at the edge of the frame; a doorway behind somebody rarely does
 CHANGE_STEP = 0.3              # jump in the change rate across a camera border without a drawn line
 MOVING_CHANGE_RATE = 0.25      # a pixel that changed in a quarter of the sample pairs belongs to moving footage
 
@@ -69,6 +78,10 @@ STILL_ACTIVITY_RATE = 0.05     # a pixel that changed in this share of sample pa
 STILL_ACTIVITY_MIN_AREA = 0.004  # of the frame: less is a clock or a counter, not what the picture is about
 STILL_WINDOW_ASPECT = 0.8      # width of the part the panel shows at full height, of the picture's height
 STILL_SUBJECT_SHARE = 0.75     # of what changes: inside that part it is the picture's subject
+STILL_FLAT_STEP = 0.25         # grey levels between neighbours at most: one flat colour, as a page or a menu has it
+STILL_LIT = 24.0               # darker than this, everything is flat
+STILL_PAGE_FLAT_SHARE = 0.3    # of the lit picture; measured: game scenes and film 0.00-0.15, pages and apps 0.51-0.85
+STILL_TEXT_ZONE = 0.8          # subtitles run below this height; a crop that would cut them ends above them
 STILL_SUBJECT_DETAIL = 0.7      # ... when it also holds this much of its fair share of the picture's lines
 # A camera over a picture that hardly moves must show a small head: a speaker filmed in front of a window
 # or a shelf has a rectangle around the face too, and a face several times larger.
@@ -167,6 +180,7 @@ SEGMENT_MAX_SAMPLE_FPS = 8.0
 CUT_SEARCH_SECONDS = 2.5       # two cameras this close together are separated by a hard cut, found frame by frame
 SEGMENT_MIN_GAIN = 0.1         # of the clip: what several layouts must add over one to be used
 FACECAM_MAX_AREA = 0.16
+FACECAM_MIN_WIDTH = 0.06       # of the frame: the portrait of a game's character beside its health is smaller than any camera
 FACECAM_SIDE_COVERAGE = 0.7
 FACECAM_CLEAN_COVERAGE = 0.92
 CAM_DECORATION_REACH = 0.045   # of the width: how far above or below the camera its own decorations sit
@@ -207,6 +221,7 @@ PICTURE_HOOK_BELOW_FACE = 0.05      # ... and from the chin down to it, when the
 
 # --- Layout --------------------------------------------------------------------
 FACECAM_PANEL_MIN, FACECAM_PANEL_MAX = 520, 680
+BOARD_CAMERA_MAX = 860       # ... beside a board that is shown whole
 GAMEPLAY_ONLY_HEIGHT = 1920    # the gameplay panel when there is no facecam
 HUD_VISIBLE_IN_CROP = 0.9      # a HUD element this much inside the crop needs no cut-out
 HUD_VISIBLE_CENTERED = 0.5     # ... for a bar centred on the screen: its middle is what matters
@@ -271,6 +286,7 @@ class FrameEvidence:
     edges: np.ndarray         # (N, h, w) bool, for per-sample checks
     times: List[float]
     centre_line: Optional[np.ndarray] = None  # (N,) share of the height a straight line down the middle covers
+    average: Optional[np.ndarray] = None  # grey level, averaged over the samples
 
     @property
     def shape(self) -> Tuple[int, int]:
@@ -309,6 +325,13 @@ class GamingProfile:
     active: List[Tuple[float, float]] = field(default_factory=list)
     # A portrait picture between black bars (reason ``portrait_picture``), source pixels: shown whole.
     picture: Optional[Rect] = None
+    # False for a call, a lesson or a program: it has the layout of a stream, but not its loud captions and close-ups.
+    game: bool = True
+    commented: bool = False          # a film, and somebody in this camera who talks about it
+    # Gamma for a game played in the dark: on a phone in daylight its picture is black. And the grey levels (0 to 1) that
+    # become black and white, or gamma alone would turn the dark into fog.
+    lift: float = 1.0
+    ground: Tuple[float, float] = (0.0, 1.0)
 
     def shown_seconds(self, duration: float) -> float:
         total = sum(b - a for a, b in self.active) if self.active else duration
@@ -331,6 +354,8 @@ class GamingProfile:
             "split_ranges": [[round(a, 3), round(b, 3)] for a, b in self.split_ranges],
             "active": [[round(a, 3), round(b, 3)] for a, b in self.active],
             **({"picture": self.picture.as_list()} if self.picture else {}),
+            **({} if self.game else {"game": False}),
+            **({"lift": self.lift, "ground": list(self.ground)} if self.lift > 1 else {}),
         }
 
 
@@ -635,6 +660,7 @@ def measure_frames(frames: np.ndarray, times: Sequence[float]) -> FrameEvidence:
     persist_v = np.zeros((h, w), np.float32)
     persist_h = np.zeros((h, w), np.float32)
     change = np.zeros((h, w), np.float32)
+    average = np.zeros((h, w), np.float32)
     edges = np.zeros((count, h, w), bool)
     centre_line = np.zeros(count, np.float32)
     edge_sq = EDGE_MAGNITUDE * EDGE_MAGNITUDE
@@ -652,10 +678,12 @@ def measure_frames(frames: np.ndarray, times: Sequence[float]) -> FrameEvidence:
         if previous is not None:
             change += np.abs(gray - previous) > CHANGE_DIFF
         previous = gray
+        average += gray
     n = max(1, count)
     return FrameEvidence(
         persist=persist / n, persist_v=persist_v / n, persist_h=persist_h / n,
         change=change / max(1, count - 1), edges=edges, times=list(times), centre_line=centre_line,
+        average=average / n,
     )
 
 
@@ -794,7 +822,62 @@ def _line_candidates(
     return sorted(set(found), key=lambda p: abs(p - nearest_to))[:keep]
 
 
-def find_facecam_rect(evidence: FrameEvidence, face: Box, patient: bool = False) -> Optional[Rect]:
+def quiet_lines(average: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Vertical and horizontal lines in the average of the samples: a step that stands out from the steps beside it.
+
+    Averaging takes the noise away, so a border of a few grey levels is as sure as a drawn one."""
+    lines = []
+    for axis, kernel in ((1, (9, 1)), (0, (1, 9))):
+        step = np.zeros_like(average)
+        if axis == 1:
+            step[:, 1:] = np.abs(np.diff(average, axis=1))
+        else:
+            step[1:] = np.abs(np.diff(average, axis=0))
+        lines.append((step >= QUIET_LINE_STEP) & (step >= QUIET_LINE_STANDOUT * cv2.blur(step, kernel)))
+    return lines[0], lines[1]
+
+
+def find_quiet_facecam(evidence: FrameEvidence, face: Box) -> Optional[Rect]:
+    """The dark camera over a dark game, whether the game stands still (a menu, a dialogue, a page) or moves.
+
+    A dark room behind the streamer beside a dark game leaves no line that is strong in any one sample. In the average
+    of the samples the border is there, because the streamer's room stays where it is.
+    """
+    if evidence.average is None:
+        return None
+    h, w = evidence.shape
+    # A head that leans out of the camera's picture gets a box that reaches below it, so its upper part is looked at.
+    x, y, fw, fh = face
+    head = (x, max(0.0, y - 0.3 * fh), fw, 0.7 * fh)
+    rect = find_facecam_rect(evidence, head, lines=quiet_lines(evidence.average))
+    if rect is None:
+        return None
+    if min(rect.x, w - rect.x2) > QUIET_EDGE_REACH * w and min(rect.y, h - rect.y2) > QUIET_EDGE_REACH * h:
+        return None
+    band = max(4, int(rect.w * 0.08))
+    sides = [
+        evidence.change[max(0, rect.y - band):max(0, rect.y - 2), rect.x:rect.x2],
+        evidence.change[rect.y2 + 2:rect.y2 + band, rect.x:rect.x2],
+        evidence.change[rect.y:rect.y2, max(0, rect.x - band):max(0, rect.x - 2)],
+        evidence.change[rect.y:rect.y2, rect.x2 + 2:rect.x2 + band],
+    ]
+    around = sorted(float(side.mean()) for side in sides if side.size)
+    if len(around) < 2:
+        return None
+    # Nothing moves around it (chat scrolling above the camera is no reason to doubt it, so one side may move), or
+    # everything around it does and the edge of the streamer's room does not.
+    still = around[-2] <= QUIET_MAX_OUTSIDE_CHANGE
+    edge = np.ones((rect.h, rect.w), bool)
+    edge[band:-band, band:-band] = False
+    calm = float(evidence.change[rect.y:rect.y2, rect.x:rect.x2][edge].mean())
+    if not still and not (around[0] >= PATIENT_OUTSIDE_CHANGE and calm <= QUIET_EDGE_RATIO * around[0]):
+        return None
+    return rect
+
+
+def find_facecam_rect(
+    evidence: FrameEvidence, face: Box, patient: bool = False, lines: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+) -> Optional[Rect]:
     """The camera rectangle around a fixed face, in proc pixels.
 
     A camera inset has four straight borders that are there in every sample
@@ -806,6 +889,8 @@ def find_facecam_rect(evidence: FrameEvidence, face: Box, patient: bool = False)
     ``patient`` is the second look when the first finds nothing: borders that show in fewer samples (a dark
     camera edge beside a dark cutscene) and a wider camera around a small head. The caller then asks for more
     proof that the rectangle is a camera.
+
+    ``lines`` replaces the lines the evidence shows, see find_quiet_facecam.
     """
     h, w = evidence.shape
     fx, fy, fw, fh = face
@@ -818,8 +903,9 @@ def find_facecam_rect(evidence: FrameEvidence, face: Box, patient: bool = False)
     step_v[:, 2:-2] = np.abs(calm[:, 4:] - calm[:, :-4]) >= CHANGE_STEP
     step_h[2:-2, :] = np.abs(calm[4:, :] - calm[:-4, :]) >= CHANGE_STEP
     persistence = PATIENT_LINE_PERSISTENCE if patient else LINE_PERSISTENCE
-    vertical = cv2.dilate(((evidence.persist_v >= persistence) | step_v).astype(np.uint8), np.ones((1, 3), np.uint8))
-    horizontal = cv2.dilate(((evidence.persist_h >= persistence) | step_h).astype(np.uint8), np.ones((3, 1), np.uint8))
+    lines_v, lines_h = lines or ((evidence.persist_v >= persistence) | step_v, (evidence.persist_h >= persistence) | step_h)
+    vertical = cv2.dilate(lines_v.astype(np.uint8), np.ones((1, 3), np.uint8))
+    horizontal = cv2.dilate(lines_h.astype(np.uint8), np.ones((3, 1), np.uint8))
 
     y0, y1 = max(0, int(fy)), min(h, int(fy + fh) + 1)
     x0, x1 = max(0, int(fx)), min(w, int(fx + fw) + 1)
@@ -848,10 +934,11 @@ def find_facecam_rect(evidence: FrameEvidence, face: Box, patient: bool = False)
         return float(line.mean()) if line.size else 0.0
 
     best: Optional[Tuple[Tuple[bool, float], Rect]] = None
+    narrowest = max(fw * 1.5, FACECAM_MIN_WIDTH * w if fx_env.aim_enabled() else 0.0)
     for left in lefts:
         for right in rights:
             rw = right - left
-            if not fw * 1.5 <= rw <= widest:
+            if not narrowest <= rw <= widest:
                 continue
             for top in tops:
                 for bottom in bottoms:
@@ -864,7 +951,7 @@ def find_facecam_rect(evidence: FrameEvidence, face: Box, patient: bool = False)
                         side(vertical, left, top, bottom, True), side(vertical, right, top, bottom, True),
                         side(horizontal, top, left, right, False), side(horizontal, bottom, left, right, False),
                     )
-                    if coverage < FACECAM_SIDE_COVERAGE:
+                    if coverage < (QUIET_SIDE_COVERAGE if lines else FACECAM_SIDE_COVERAGE):
                         continue
                     # The largest rectangle with four clean sides: shelves and door frames behind the streamer
                     # close smaller ones, but rarely on all four sides for their whole length.
@@ -1254,6 +1341,35 @@ def still_focus(evidence: FrameEvidence, facecam: Rect) -> Tuple[Rect, bool]:
     return Rect(x0, y0, max(2, x1 - x0), max(2, y1 - y0)), False
 
 
+def still_scene(evidence: FrameEvidence, facecam: Rect) -> bool:
+    """Whether a still picture is a place rather than a page: light falls on it, so hardly any of it is one flat colour."""
+    if evidence.average is None:
+        return False
+    across, down = np.zeros_like(evidence.average), np.zeros_like(evidence.average)
+    across[:, 1:] = np.abs(np.diff(evidence.average, axis=1))
+    down[1:] = np.abs(np.diff(evidence.average, axis=0))
+    lit = evidence.average > STILL_LIT
+    lit[facecam.y:facecam.y2, facecam.x:facecam.x2] = False
+    if lit.mean() < 0.05:
+        return False
+    return float((cv2.blur(np.maximum(across, down), (7, 7))[lit] < STILL_FLAT_STEP).mean()) < STILL_PAGE_FLAT_SHARE
+
+
+def scene_focus(evidence: FrameEvidence, facecam: Rect, aspect: float) -> Rect:
+    """The middle of a still scene in the shape of its panel, off the camera, without half a line of subtitles."""
+    h, w = evidence.shape
+    crop = gameplay_crop(w, h, max(2, int(round(CANVAS_W / aspect))), facecam)
+    zone = int(h * STILL_TEXT_ZONE)
+    # A line of text comes and goes a few times at most, and nothing else changes there.
+    active = evidence.change[zone:, crop.x:crop.x2] >= 0.5 / max(1, len(evidence.edges) - 1)
+    rows = np.flatnonzero(active.mean(axis=1) >= 0.02)
+    if not len(rows):
+        return crop
+    height = max(zone, zone + int(rows[0]) - int(0.02 * h))
+    width = min(crop.w, int(round(height * aspect)))
+    return Rect(crop.x + (crop.w - width) // 2, 0, width, height)
+
+
 def sticker_region(
     evidence: FrameEvidence, face: Box
 ) -> Optional[Tuple[Rect, Tuple[int, int, List[Tuple[int, int, int, int]]]]]:
@@ -1557,6 +1673,12 @@ def classify_gaming(
             break
         if facecam is not None:
             break
+    if facecam is None:
+        for candidate in candidates + seldom:
+            rect = find_quiet_facecam(evidence, candidate.box) if fx_env.aim_enabled() and alive(candidate.box) else None
+            if rect is not None and float((inner(rect) > FACE_PIXEL_CHANGE_RATE).mean()) >= MIN_CAMERA_MOTION:
+                facecam, face_box = rect, candidate.box
+                break
 
     round_camera = False
     if facecam is None:
@@ -1736,6 +1858,10 @@ def classify_gaming(
         profile.is_gaming = True
         profile.reason = "facecam_still"
         focus, profile.focus_fill = still_focus(evidence, facecam)
+        if fx_env.aim_enabled() and not profile.focus_fill and focus.w > 0.75 * w and still_scene(evidence, facecam):
+            # A room, a street: its middle fills the panel, like the game in motion would.
+            panel_h = CANVAS_H - facecam_crop(profile.facecam, profile.face)[1]
+            focus, profile.focus_fill = scene_focus(evidence, facecam, CANVAS_W / panel_h), True
         profile.focus = to_source(focus)
         profile.hud = []
     elif (splits and sum(b - a for a, b in splits) >= SPLIT_MIN_FRACTION * duration
@@ -2065,14 +2191,17 @@ def analyze_gaming_clip(
 # Layout
 # ---------------------------------------------------------------------------
 
-def facecam_crop(facecam: Rect, face: Optional[Box]) -> Tuple[Rect, int]:
-    """The part of the camera shown in the top panel, and the panel height.
+CALL_PANEL_MAX = 1340        # of whoever talks in a call: everybody else fills what is left, with no blurred gap
+
+
+def facecam_crop(facecam: Rect, face: Optional[Box], height: Optional[int] = None) -> Tuple[Rect, int]:
+    """The part of the camera shown in the top panel, and the panel height (``height``, if that is given).
 
     The whole camera at full width when its shape allows; a taller or wider
     camera is cropped around the face so the panel stays about a third of the frame.
     """
     natural = CANVAS_W * facecam.h / facecam.w
-    panel_h = round_to_even(int(min(FACECAM_PANEL_MAX, max(FACECAM_PANEL_MIN, natural))))
+    panel_h = height or round_to_even(int(min(FACECAM_PANEL_MAX, max(FACECAM_PANEL_MIN, natural))))
     aspect = CANVAS_W / panel_h
     cw, ch = facecam.w, facecam.h
     if cw / ch > aspect:
@@ -2285,7 +2414,16 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
     """One camera's layout as filter lines reading ``[<tag>_*]`` copies of the source and ending in ``out``."""
     width, height = profile.width, profile.height
     if profile.facecam is not None:
-        cam, cam_h = facecam_crop(profile.facecam, profile.face)
+        left = None
+        if profile.reason == "call" and profile.focus is not None:
+            everybody = CANVAS_W * profile.focus.h / profile.focus.w
+            left = round_to_even(int(min(CALL_PANEL_MAX, max(FACECAM_PANEL_MIN, CANVAS_H - everybody))))
+        elif profile.reason == "screen_with_camera" and profile.focus is not None and profile.focus_fill:
+            # A chess board is as wide as it is high: the camera gets what is left, and no column of it is cut off.
+            whole = CANVAS_H - CANVAS_W * profile.focus.h / profile.focus.w
+            if whole > facecam_crop(profile.facecam, profile.face)[1]:
+                left = round_to_even(int(min(BOARD_CAMERA_MAX, whole)))
+        cam, cam_h = facecam_crop(profile.facecam, profile.face, left)
         panel_y, panel_h = cam_h, CANVAS_H - cam_h
     else:
         cam, cam_h = None, 0
@@ -2310,6 +2448,8 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
 
     inputs = [f"{tag}_game"] + ([f"{tag}_cam"] if cam else []) + [f"{tag}_h{i}" for i in range(len(cutouts))]
     sharpen = f",{UPSCALE_SHARPEN_FILTER}" if crop.w < CANVAS_W else ""
+    if profile.lift > 1:
+        sharpen += _in_the_dark(profile.lift, *profile.ground)
     if fitted is not None:
         # Wider than the panel: shown whole across the width, over a blurred copy of itself.
         fit_w, fit_h = fitted
@@ -2381,6 +2521,7 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
         lines.append(f"{panel}pad={CANVAS_W}:{CANVAS_H}:0:{panel_y}:black{out}")
     report = {
         "facecam": cam.as_list() if cam else None,
+        **({"call": True} if profile.reason == "call" else {}),
         "facecam_panel": [0, 0, CANVAS_W, cam_h] if cam else None,
         "gameplay": crop.as_list(),
         "gameplay_panel": [0, panel_y, CANVAS_W, panel_h],
@@ -2389,6 +2530,8 @@ def _compose(profile: GamingProfile, tag: str, out: str) -> Dict[str, Any]:
                  **({"from": item["from"]} if item["from"] else {})}
                 for item in cutouts],
         "crosshair": profile.crosshair,
+        **({} if profile.game else {"game": False}),
+        **({"commented": True} if profile.commented else {}),
     }
     return {"inputs": inputs, "lines": lines, "report": report, "occupied": occupied,
             "cam_h": cam_h, "panel_y": panel_y, "panel_h": panel_h}
@@ -2433,6 +2576,10 @@ def still_crop(
     return Rect(x, y, cw, ch), None
 
 
+PICTURE_CUT = 14.0           # mean change (0-255) between two sampled frames of the pack that is a cut
+PANEL_FILL_ASPECT = 1.35     # a wider content box is shown whole, a narrower one fills the panel
+
+
 def _cover_lines(width: int, height: int) -> List[str]:
     # Without the camera (a cutscene, a loading screen) the picture fills the frame: a full-height crop of
     # its middle, where games put what matters. A letterboxed strip would shrink it to a third of the screen.
@@ -2471,6 +2618,7 @@ def _foregrounds(report, width, height, duration):
             row["gameplay_panel"] = part["gameplay_panel"]
             if part.get("facecam_panel"):
                 row["facecam_panel"] = part["facecam_panel"]
+                row["facecam"] = part.get("facecam")
         shots.append(row)
     return shots
 
@@ -2756,12 +2904,390 @@ def gaming_shot(
     if detect_faces is _DEFAULT_DETECT_FACES and _can_skip_face_detection(evidence, duration):
         return None
     profile = classify_gaming(evidence, detect_faces(frames), width, height, duration)
-    if not profile.is_gaming:
+    if not profile.is_gaming or not _camera_confirmed(profile, frames, times):
         return None
     if profile.split_ranges:
         profile.split_panes = _split_panes(frames, profile)
         return build_split_layout(profile, duration)
     return build_gaming_layout(profile, duration)
+
+
+PANEL_WHOLE = 0.8            # a content box larger than this is the whole screen
+DARK_LIT = 42.0              # grey level that a quarter of the picture reaches at least
+DARK_MOST = 1.7
+DARK_GROUND = 0.08           # what counts as black at most
+DARK_WHITE = 0.45            # a lamp or a line of the display: no less than this becomes white
+DARK_COLOUR = 1.5
+
+
+def _camera_confirmed(profile: GamingProfile, frames: Sequence[np.ndarray], times: Sequence[float]) -> bool:
+    """Whether a face over a calm picture is a camera beside a screen, asked of the vision model (``AIM_FRAMING``).
+
+    Somebody small on a wide stage measures the same as a streamer beside a board: one still picture, one little face."""
+    from .fleece import model_key
+
+    if profile.facecam is None or profile.crosshair or profile.hud or not fx_env.aim_enabled() or not model_key():
+        return True
+    try:
+        from .aim import screen
+
+        seen = screen(frames, times, key=model_key(), model=fx_env.aim_model())
+    except Exception as exc:  # noqa: BLE001 - without an answer the shot keeps its plain framing
+        logger.warning("aim_shot_failed error=%s", type(exc).__name__)
+        return False
+    if any(on for _, on in seen.shown):
+        profile.game = seen.game
+        return True
+    logger.info("Game insert dropped: no camera beside a screen, but %s", seen.what)
+    return False
+
+
+def picture_cuts(path: Path, duration: float, slice_kw: Dict[str, Any]) -> List[float]:
+    """The hard cuts of a clip, from its shared frames."""
+    from .exact_cuts import hard_cuts_near
+    from .frame_pack import get_clip_frame_pack
+
+    pack = get_clip_frame_pack(path, **slice_kw)
+    if pack is None or pack.count < 2:
+        return []
+    small = pack.frames[:, ::8, ::8].astype(np.int16)
+    change = np.abs(np.diff(small, axis=0)).mean(axis=(1, 2, 3))
+    cuts = [(i + 1) / pack.fps for i in np.nonzero(change > PICTURE_CUT)[0]]
+    return [cut[0] for cut in hard_cuts_near(path, cuts, duration, **slice_kw)] or cuts if cuts else []
+
+
+def dark_lift(luma: np.ndarray) -> Tuple[float, Tuple[float, float]]:
+    """``(gamma, (black, white))`` that make a game in the dark visible, from its grey frames; gamma 1 for any other."""
+    lit = float(np.percentile(luma, 75))
+    if lit >= DARK_LIT:
+        return 1.0, (0.0, 1.0)
+    black, white = (float(level) / 255 for level in np.percentile(luma, (10, 99.5)))
+    black, white = round(min(black, DARK_GROUND), 3), round(max(white, DARK_WHITE), 3)
+    gamma = math.log(max((lit / 255 - black) / (white - black), 0.004)) / math.log(DARK_LIT / 255)
+    return round(min(DARK_MOST, max(gamma, 1.01)), 2), (black, white)
+
+
+def _in_the_dark(gamma: float, black: float, white: float) -> str:
+    light = f"clip(((val-minval)/(maxval-minval)-{black:g})/{white - black:g},0,1)"
+    colour = f"clip(128+(val-128)*{DARK_COLOUR:g},minval,maxval)"
+    return f",lutyuv=y='minval+(maxval-minval)*pow({light},{1 / gamma:.4f})':u='{colour}':v='{colour}'"
+
+
+def _lighten(profiles: Sequence[GamingProfile], frames: np.ndarray) -> None:
+    """A game in the dark gets lighter below the player's camera, which is lit and does not count."""
+    small = frames[:, ::8, ::8].astype(np.float32).mean(axis=3)
+    for profile in profiles:
+        seen = np.ones(small.shape[1:], bool)
+        if profile.facecam:
+            across, down = small.shape[2] / profile.width, small.shape[1] / profile.height
+            box = profile.facecam
+            seen[int(box.y * down):math.ceil(box.y2 * down), int(box.x * across):math.ceil(box.x2 * across)] = False
+        if seen.any():
+            profile.lift, profile.ground = dark_lift(small[:, seen])
+
+
+def _panel_focus(box: Tuple[float, float, float, float], width: int, height: int) -> Tuple[Rect, bool]:
+    x, y = int(box[0] * width), int(box[1] * height)
+    focus = Rect(x, y, int(box[2] * width) - x, int(box[3] * height) - y)
+    return focus, focus.w <= PANEL_FILL_ASPECT * focus.h
+
+
+CALLERS = 2                  # tiles with a face at the same moment
+CALL_LOOKS = 10
+CALL_SHARE = 0.6             # of the looks
+
+
+def _callers(tiles: Sequence[Tuple[float, float, float, float]], frames: np.ndarray) -> bool:
+    """Whether these are people side by side for most of the clip. One speaker alone, who joined everybody else for the last
+    second, was once shown twice: as a piece of their own face, and whole below it."""
+    if any(min(b[2], d[2]) - max(b[0], d[0]) > 0.02 and min(b[3], d[3]) - max(b[1], d[1]) > 0.02
+           for i, b in enumerate(tiles) for d in tiles[i + 1:]):
+        return False
+    height, width = frames[0].shape[:2]
+    looks = frames[np.linspace(0, len(frames) - 1, min(CALL_LOOKS, len(frames))).round().astype(int)]
+    together = 0
+    for there in detect_faces(looks):
+        shown = {i for x, y, w, h in (face[:4] for face in there) for i, (x0, y0, x1, y1) in enumerate(tiles)
+                 if x0 <= (x + w / 2) / width <= x1 and y0 <= (y + h / 2) / height <= y1 and w / width <= x1 - x0}
+        together += len(shown) >= CALLERS
+    if together < CALL_SHARE * len(looks):
+        logger.info("No call: people side by side in %d of %d looks", together, len(looks))
+        return False
+    return True
+
+
+_NO_GAME: "OrderedDict[str, bool]" = OrderedDict()
+
+
+def _clip_name(path: Path, slice_kw: Mapping[str, Any]) -> str:
+    return f"{path}|{sorted((key, str(value)) for key, value in slice_kw.items())}"
+
+
+def _remember_no_game(path: Path, slice_kw: Mapping[str, Any], none: bool) -> None:
+    _NO_GAME[_clip_name(path, slice_kw)] = none
+    while len(_NO_GAME) > 64:
+        _NO_GAME.popitem(last=False)
+
+
+def not_a_game(path: Path, slice_kw: Mapping[str, Any]) -> bool:
+    """Whether the look at the whole clip (``_seen_screen``) found no video game in it."""
+    return _NO_GAME.get(_clip_name(path, slice_kw), False)
+
+
+OTHER_CAMERA = 0.35          # share of the smaller box both cameras have in common: below it they are two places
+CAMERA_SNAP = (0.03, 0.10)   # how far a side of the camera a model saw moves to the line it meant (across, down)
+CAMERA_MOMENTS = (50, 70)    # percentiles over the moments at which a line counts: always there, there for a third of the clip
+CAMERA_AGAIN = 1.0           # a camera back for less than this many seconds is not shown again
+CAMERA_STEP = 10.0           # grey levels between a camera's edge and the game beside it
+CAMERA_BORDER = 0.45         # share of the border with such a step while the camera is there; less cannot be measured
+CAMERA_CLEAR = 0.8           # ... and where only the measurement speaks
+CAMERA_AWAY = 1.0            # seconds it is gone at least then
+CAMERA_THERE = 0.65          # ... and the part of that share below which it is gone
+CAMERA_SIDE = 0.35           # share of a side's usual strength at which it still is one
+CAMERA_LEAST = 0.35          # ... over at least this share of the height the model gave
+CAMERA_SHAPE = (0.5, 2.8)    # width by height of a camera picture
+CAMERA_LINE = 2.5            # ... and how much stronger than its surroundings that line is
+
+
+def _other_camera(profile: GamingProfile, camera: Rect) -> bool:
+    """Whether the camera a model saw is somewhere else than the measured one: a portrait in the game's own display was
+    taken for the player."""
+    if profile.facecam is None:
+        return True
+    mine = profile.facecam
+    over = max(0, min(camera.x2, mine.x2) - max(camera.x, mine.x)) * max(0, min(camera.y2, mine.y2) - max(camera.y, mine.y))
+    return over < OTHER_CAMERA * min(camera.w * camera.h, mine.w * mine.h)
+
+
+def _on_its_edges(box: Tuple[float, float, float, float], frames: Sequence[np.ndarray]) -> Tuple[float, float, float, float]:
+    """``box`` (0 to 1) with its sides on the lines that stand still through the clip. A model reads a side to a few hundredths,
+    and what is too much shows the game's own display under the player."""
+    if len(frames) < 3:
+        return box
+    grey = np.stack([frame.astype(np.float32).mean(axis=2) for frame in frames[::max(1, len(frames) // 24)]])
+
+    def drawn(found: Tuple[float, float, float, float]) -> float:
+        lined = _border(found, grey)
+        return -1.0 if lined is None else float(np.percentile(lined, max(CAMERA_MOMENTS)))
+
+    return max((_edges(box, grey, moments) for moments in CAMERA_MOMENTS), key=drawn)
+
+
+def _edges(box: Tuple[float, float, float, float], grey: np.ndarray, moments: int) -> Tuple[float, float, float, float]:
+    h, w = grey.shape[1:]
+    x0, y0, x1, y1 = (int(round(box[0] * w)), int(round(box[1] * h)), int(round(box[2] * w)), int(round(box[3] * h)))
+
+    def snapped(at: int, along: np.ndarray, reach: int, size: int) -> int:
+        if at <= 2 or at >= size - 2:
+            return at
+        low, high = max(1, at - reach), min(len(along), at + reach + 1)
+        best = low + int(along[low:high].argmax())
+        return best if along[best] >= CAMERA_LINE * max(float(np.median(along[low:high])), 1.0) else at
+
+    inner_x, inner_y = max(1, (x1 - x0) // 6), max(1, (y1 - y0) // 6)
+    rows = grey[:, y0 + inner_y:max(y0 + inner_y + 1, y1 - inner_y), :]
+    columns = grey[:, :, x0 + inner_x:max(x0 + inner_x + 1, x1 - inner_x)]
+    # The step between neighbours. The camera may be gone for more than half of the clip.
+    across = np.percentile(np.abs(np.diff(rows, axis=2)).mean(axis=1), moments, axis=0)
+    down = np.percentile(np.abs(np.diff(columns, axis=1)).mean(axis=2), moments, axis=0)
+    reach_x, reach_y = max(1, round(CAMERA_SNAP[0] * w)), max(1, round(CAMERA_SNAP[1] * h))
+    x0, x1 = (snapped(at - 1, across, reach_x, w) + 1 for at in (x0, x1))
+    y0, y1 = (snapped(at - 1, down, reach_y, h) + 1 for at in (y0, y1))
+    # Names, health and ammunition below the camera are easily read as part of it. Its sides are lines from its top to its
+    # bottom and no further.
+    top, bottom = max(0, y0 - reach_y // 3), min(h, y1 + reach_y // 3)
+    if 2 < x0 < x1 < w - 2 and bottom - top >= 6:
+        beside = [np.percentile(np.abs(grey[:, top:bottom, at] - grey[:, top:bottom, at - 1]), moments, axis=0) for at in
+                  (x0 - 1, x0, x0 + 1, x1 - 1, x1, x1 + 1)]
+        side = np.minimum(np.maximum.reduce(beside[:3]), np.maximum.reduce(beside[3:]))
+        lined = np.convolve(side, np.ones(3) / 3, "same") >= max(CAMERA_SIDE * float(np.percentile(side, 85)), 3.0)
+        runs, start = [], None
+        for at, on in enumerate([*lined, False]):
+            if on and start is None:
+                start = at
+            elif not on and start is not None:
+                if runs and start - runs[-1][1] <= max(2, round(0.02 * h)):
+                    runs[-1] = (runs[-1][0], at)
+                else:
+                    runs.append((start, at))
+                start = None
+        a, b = max(runs, key=lambda run: run[1] - run[0], default=(0, 0))
+        if b - a >= CAMERA_LEAST * (y1 - y0) and CAMERA_SHAPE[0] <= (x1 - x0) / (b - a) <= CAMERA_SHAPE[1]:
+            near = max(2, round(0.012 * h))
+            y0, y1 = (at if at <= 2 or at >= h - 2 else snapped(at - 1, down, near, h) + 1 for at in (top + a, top + b))
+    return (x0 / w, y0 / h, x1 / w, y1 / h) if x1 - x0 >= 0.03 * w and y1 - y0 >= 0.03 * h else box
+
+
+def _border(box: Tuple[float, float, float, float], grey: np.ndarray) -> Optional[np.ndarray]:
+    """For every moment of ``grey`` the share of the border of ``box`` that is a step in the picture."""
+    h, w = grey.shape[1:]
+    x0, y0, x1, y1 = (int(round(v * size)) for v, size in zip(box, (w, h, w, h)))
+    sides = []
+    for at, low, high, size, turned in ((x0, y0, y1, w, False), (x1, y0, y1, w, False), (y0, x0, x1, h, True), (y1, x0, x1, h, True)):
+        if at <= 2 or at >= size - 2 or high - low < 6:
+            continue            # the edge of the screen says nothing
+        picture = grey.transpose(0, 2, 1) if turned else grey
+        steps = [np.abs(picture[:, low + 1:high - 1, i] - picture[:, low + 1:high - 1, i - 1]) for i in (at - 1, at, at + 1)]
+        sides.append((np.maximum.reduce(steps) >= CAMERA_STEP).mean(axis=1))
+    return np.mean(sides, axis=0) if len(sides) >= 2 else None
+
+
+def _camera_gone(box: Tuple[float, float, float, float], frames: np.ndarray, times: Sequence[float],
+                 shown: Optional[Sequence[Tuple[float, bool]]], duration: float) -> List[Tuple[float, float]]:
+    """The seconds in which the picture at ``box`` has no camera borders: a broadcast takes the player off the screen in the
+    middle of a shot, when a round is won, or has not put it there yet. Without a model's ``shown`` only a border that is
+    clear while the camera is there says so."""
+    lined = _border(box, np.asarray(frames, np.float32).mean(axis=3))
+    if shown is None:
+        if lined is None or (usual := float(np.percentile(lined, 75))) < CAMERA_CLEAR:
+            return []
+        return [(a, b) for a, b in fallback_ranges(lined >= CAMERA_THERE * usual, times, duration) if b - a >= CAMERA_AWAY]
+    seen = [int(np.argmin(np.abs(np.asarray(times) - at))) for at, on in shown if on]
+    if lined is None or not seen or (usual := float(np.median(lined[seen]))) < CAMERA_BORDER:
+        return []               # a camera without borders that can be measured
+    return fallback_ranges(lined >= CAMERA_THERE * usual, times, duration)
+
+
+def _joined(*spans: Sequence[Tuple[float, float]]) -> List[Tuple[float, float]]:
+    out: List[Tuple[float, float]] = []
+    for start, end in sorted(span for group in spans for span in group):
+        if out and start <= out[-1][1] + CAMERA_AGAIN:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+        else:
+            out.append((start, end))
+    return out
+
+
+def _without_absent_cameras(profiles: Sequence[GamingProfile], path: Path, duration: float, slice_kw: Dict[str, Any]) -> None:
+    """Leaves the camera's layout where a measured camera is not on the screen: before a broadcast puts it there, after a
+    round. Its place shows the game or a name then."""
+    asked = [p for p in profiles if p.is_gaming and p.game and p.facecam is not None and not p.virtual_camera
+             and p.picture is None and not p.split_ranges and not p.active]
+    if not asked or not fx_env.aim_enabled():
+        return
+    try:
+        from .frame_pack import get_clip_frame_pack
+
+        pack = get_clip_frame_pack(path, **slice_kw)
+        if pack is None or pack.count < 6:
+            return
+        times = [(i + 0.5) / pack.fps for i in range(pack.count)]
+        for p in asked:
+            cam = p.facecam
+            box = (cam.x / p.width, cam.y / p.height, cam.x2 / p.width, cam.y2 / p.height)
+            present = [pack.frames[i] for i, t in enumerate(times) if not any(a <= t <= b for a, b in p.fallback_ranges)]
+            gone = _camera_gone(_on_its_edges(box, present or list(pack.frames)), pack.frames, times, None, duration)
+            if gone and sum(b - a for a, b in gone) < duration:
+                p.fallback_ranges = _joined(p.fallback_ranges, gone)
+                logger.info("Gaming camera not there: %s", [(round(a, 1), round(b, 1)) for a, b in p.fallback_ranges])
+    except Exception as exc:  # noqa: BLE001 - the layout stands as it is
+        logger.warning("camera_presence_failed error=%s", type(exc).__name__, exc_info=True)
+
+
+def _seen_screen(profiles: Sequence[GamingProfile], path: Path, width: int, height: int, duration: float,
+                 slice_kw: Dict[str, Any]) -> List[GamingProfile]:
+    """The profiles with a vision model's look at the screen (``media.aim``, switch ``AIM_FRAMING``).
+
+    A board, a page or a table off the middle gets the panel; a game with a crosshair or a follow camera keeps its
+    middle. A screen recording with a camera that nothing else recognised (a chess board that fills one half) gets a
+    profile of its own. On any failure everything stays as it was."""
+    from .fleece import model_key
+
+    gaming = [p for p in profiles if p.is_gaming]
+    open_ = [p for p in gaming if not p.crosshair and p.picture is None and not p.split_ranges
+             and (p.reason == "facecam_still" or p.focus is None or not p.focus_fill)]
+    # A shooter without a camera of its own edges: the face may be a character's portrait beside the ammunition.
+    doubted = [p for p in gaming if p.game and p.picture is None and not p.split_ranges and (p.facecam is None or p.virtual_camera)]
+    if (gaming and not open_ and not doubted) or not fx_env.aim_enabled() or not model_key():
+        return gaming
+    try:
+        from .aim import away, listeners, screen, talking, turns
+        from .frame_pack import get_clip_frame_pack
+
+        pack = get_clip_frame_pack(path, **slice_kw)
+        if pack is None or not pack.count:
+            return gaming
+        times = [(i + 0.5) / pack.fps for i in range(pack.count)]
+        gone = [span for p in open_ for span in p.fallback_ranges]
+        kept = [i for i, t in enumerate(times) if not any(a <= t <= b for a, b in gone)] or list(range(pack.count))
+        seen = screen([pack.frames[i] for i in kept], [times[i] for i in kept], key=model_key(), model=fx_env.aim_model())
+        _remember_no_game(path, slice_kw, not seen.game)
+
+        def inside(box: Tuple[float, float, float, float]) -> Rect:
+            inset = 0.006       # the edge of the box is read to a few pixels: rather lose one than show the frame around it
+            x0, y0, x1, y1 = box
+            return Rect(round_to_even(int((x0 + inset) * width)), round_to_even(int((y0 + inset) * height)),
+                        round_to_even(int((x1 - x0 - 2 * inset) * width)), round_to_even(int((y1 - y0 - 2 * inset) * height)))
+
+        called = bool(seen.tiles) and _callers(seen.tiles, pack.frames)
+        said = turns(talking(seen, pack.frames, times), duration) if called else []
+        if said:
+            # A call with several callers: whoever talks large on top, and below whoever they talk to.
+            below = listeners(seen, pack.frames, times, said)
+            logger.info("Call: %s", [(who + 1, round(a, 1), round(b, 1)) for who, a, b in said])
+            found = []
+            for who in dict.fromkeys(tile for tile, _, _ in said):
+                found.append(GamingProfile(
+                    width=width, height=height, is_gaming=True, reason="call", game=False, facecam=inside(seen.tiles[who]), focus=inside(seen.tiles[below[who]]),
+                    active=[(a, b) for tile, a, b in said if tile == who] if len({t for t, _, _ in said}) > 1 else []))
+                logger.info("Gaming analysis: %s", found[-1].summary())
+            return found
+        if gaming and seen.game and seen.camera and all(_other_camera(p, inside(seen.camera)) for p in gaming):
+            box = _on_its_edges(seen.camera, [pack.frames[i] for i in kept])
+            camera = inside(box)
+            if camera.w >= 40 and camera.h >= 40:
+                if len(kept) < pack.count:
+                    # What was left out had not the wrong camera; whether it has the right one is not known yet.
+                    seen = screen(pack.frames, times, key=model_key(), model=fx_env.aim_model())
+                found = GamingProfile(width=width, height=height, is_gaming=True, reason="game_with_camera", facecam=camera,
+                                      crosshair=any(p.crosshair for p in gaming),
+                                      fallback_ranges=_joined(away(seen.shown, picture_cuts(path, duration, slice_kw), duration),
+                                                              _camera_gone(box, pack.frames, times, seen.shown, duration)))
+                _lighten([found], pack.frames)
+                logger.info("Gaming analysis: another camera than measured: %s", found.summary())
+                return [found]
+        if gaming and not open_:
+            return gaming
+        if gaming:
+            if not any(on for _, on in seen.shown) and all(p.reason == "facecam_still" for p in gaming):
+                logger.info("Gaming layout dropped: no camera beside a screen, but %s", seen.what)
+                return []       # a grid of callers, a still room with a picture on the wall
+            if seen.filmed and all(p.facecam is not None for p in gaming):
+                logger.info("Gaming layout dropped: nothing but a filmed scene, %s", seen.what)
+                return []       # a corner of the street that stood still, or a face in the audience
+            for p in open_:
+                p.game = seen.game
+                p.commented = seen.commented and p.facecam is not None and not _other_camera(p, inside(seen.camera))
+            if seen.game:
+                _lighten(open_, pack.frames)
+            for p in open_ if seen.content else ():
+                p.focus, p.focus_fill = _panel_focus(seen.content, p.width, p.height)
+            return gaming
+        if not seen.camera:
+            return gaming
+        camera = inside(seen.camera)
+        whole = not seen.content or min(seen.content[2] - seen.content[0], seen.content[3] - seen.content[1]) > PANEL_WHOLE
+        if seen.game and whole and camera.w >= 40 and camera.h >= 40:
+            # A game too dark or too calm to be measured as one, with the player's camera over it.
+            found = GamingProfile(width=width, height=height, is_gaming=True, reason="game_with_camera", facecam=camera,
+                                  fallback_ranges=away(seen.shown, picture_cuts(path, duration, slice_kw), duration))
+            _lighten([found], pack.frames)
+            logger.info("Gaming analysis: %s", found.summary())
+            return [found]
+        if not seen.content:
+            return gaming
+        focus, fill = _panel_focus(seen.content, width, height)
+        over = max(0, min(camera.x2, focus.x2) - max(camera.x, focus.x)) * max(0, min(camera.y2, focus.y2) - max(camera.y, focus.y))
+        if camera.w < 40 or camera.h < 40 or over > 0.6 * camera.w * camera.h and not fill:
+            return gaming
+        found = GamingProfile(width=width, height=height, is_gaming=True, reason="screen_with_camera", game=False, facecam=camera,
+                              focus=focus, focus_fill=fill,
+                              fallback_ranges=away(seen.shown, picture_cuts(path, duration, slice_kw), duration))
+        logger.info("Gaming analysis: %s", found.summary())
+        return [found]
+    except Exception as exc:  # noqa: BLE001 - the layouts stand as they are
+        logger.warning("aim_panel_failed error=%s", type(exc).__name__, exc_info=True)
+        return gaming
 
 
 def choose_gaming_layout(
@@ -2797,7 +3323,8 @@ def choose_gaming_layout(
         )
         for profile in profiles:
             logger.info("Gaming analysis: %s", profile.summary())
-        profiles = [profile for profile in profiles if profile.is_gaming]
+        profiles = _seen_screen(profiles, path, width, height, duration, slice_kw)
+        _without_absent_cameras(profiles, path, duration, slice_kw)
         if not profiles:
             return None
         if profiles[0].picture is not None:

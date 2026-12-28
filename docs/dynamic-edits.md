@@ -21,7 +21,7 @@ with it do reach every clip, flag or not, so output is not byte-identical to bef
 Contents: [For users](#for-users) · [Caption styles](#animated-caption-styles) · [Hook title](#hook-title) ·
 [Reference edits](#reference-edits) · [Effects](#effects) ·
 [Intensity budgets](#intensity-and-budgets) · [Configuration](#configuration) · [Architecture](#architecture) ·
-[Assets and drop-ins](#assets-and-self-hoster-drop-ins) · [Rollout](#rollout) · [Fallbacks](#fallbacks) ·
+[Fleece](#fleece) · [Assets and drop-ins](#assets-and-self-hoster-drop-ins) · [Rollout](#rollout) · [Fallbacks](#fallbacks) ·
 [Known gaps](#known-gaps) · [Troubleshooting](#troubleshooting)
 
 ## For users
@@ -49,6 +49,8 @@ Open **Settings** in the composer:
     offers them. Camera shake, speed ramps and
     freezes and the "Wait for it" sticker are never placed automatically (no reference edit uses them); their stored
     settings stay valid and hand-made cues of those kinds still render.
+  - **Fleece**, for accounts that have it, is a switch above the intensity cards. It starts on, with intensity Bold, until
+    the user chooses otherwise; the choice is remembered. Turning it on with intensity Off also sets Bold. See [Fleece](#fleece).
   - B-roll, where the server offers it, is a switch under the intensity cards and works at any intensity, Off included.
 - **Captions** tab: one grid of preview tiles, the classic styles first and then the
   [three animated styles](#animated-caption-styles). An animated tile is the real renderer drawing the Bold look
@@ -372,6 +374,18 @@ video worker, the AI worker and every [remote render worker](render-worker.md#dy
 | `FX_LIBRARY_DIR` | `/app/fx_library` | Self-hoster drop-in sounds and music |
 | `FX_LOUDNORM` | `static` | `static` (measured voice gain) or `dynamic` (the old one-pass loudnorm) |
 | `FX_CHAIN_MODE` | `pipe` | `file` makes the drawing stage write a file instead of piping, if pipes prove flaky. The file is an intermediate in the render's scratch directory, about 11 GB per minute of clip at 1080×1920 with grain (measured), per render in flight |
+| `FLEECE_RUNTIME` | `on` | `off` is the kill switch for [animated graphics](#fleece): the switch disappears and every clip renders without them |
+| `FLEECE_PLAN_MODEL` | `gpt-6-luna` | OpenAI model that picks and times the graphics (needs `OPENAI_API_KEY`) |
+| `FLEECE_PLAN_EFFORT` | `medium` | Its reasoning effort |
+| `FLEECE_PLAN_TIMEOUT_SECONDS` | `240` | The whole plan, one repair included |
+| `FLEECE_RENDER_TIMEOUT_SECONDS` | `420` | Drawing and encoding one clip |
+| `FLEECE_CONCURRENCY` | `2` | Chrome processes per clip |
+| `FLEECE_THREADS` | `4` | Threads for each FFmpeg stage |
+| `FLEECE_PICTURES` | all | Where photos come from: a list of `pexels`, `wikimedia`, `openverse`, or `off` |
+| `PICTURES_USER_AGENT` | empty | Who is asking, for Wikimedia: `Name/1.0 (contact)`. Empty: no searches there, only article look-ups |
+| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET` | empty | Free registration with Openverse; without it about ten searches a day |
+| `FLEECE_MAX_RENDERS` | `2` | Layers one worker process draws at the same time, over all its clips. Each takes about 1.5 GB; the others wait |
+| `FLEECE_BIN` | empty | Another way to start the engine; empty finds `fleece` on the path |
 | `REACTIONS_PROVIDER` | `off` | `giphy` enables GIF reactions (hosted stays `off` until legal review) |
 | `GIPHY_API_KEY` | empty | Needed with `REACTIONS_PROVIDER=giphy` |
 
@@ -400,7 +414,8 @@ time after the time warp. Generation is S == E.
      or the hook title needs them (`media/fx_analysis.py`), from one decode at 6 fps.
    - The 720p cap still runs last.
 5. **Storage**: `tasks.edit_style` holds the choice; `generated_clips.fx_meta`
-   (`{fx_level, timing, intensity, template}`) marks FX clips. The clip's `.source_map.json` sidecar holds
+   (`{fx_level, timing, intensity, template}`, and `graphics` where animated graphics were asked for) marks FX clips.
+   A clip with graphics says `full` there, which apps from before them understand; the sidecar says `fleece`. The clip's `.source_map.json` sidecar holds
    `edit_style`, `edit_beats`, `edit_fx` (the plan, S time), `face_track`, `fx_level`, `edit_fx_warp` (the warp
    actually rendered) and `vertical_layout`. Re-renders reuse the plan when nothing changed, re-resolve on a
    style change, and re-anchor beats after a cleanup change without calling the model.
@@ -613,10 +628,320 @@ when the feature branch was finished; repeat them if the code changes.
 - [ ] Rollback drill known: flag off first, then the API, then workers; `FX_RUNTIME=off` is the kill switch
       (clips render at level safe) and `FX_RUNTIME=legacy` the brake (every clip takes the legacy render).
 
+## Fleece
+
+With `edit_style.graphics` (the "Fleece" switch in Edits) a clip is edited the way a short-form editor would: hard cuts between wide and close on the
+words that matter, films and photos of what is being talked about, a swoosh when one comes in, weak sentences and
+pauses cut out, corrected light, small captions in one fixed place, a clean headline, and a comparison, list or chart
+where the words need one (most clips have none). It is made by **Fleece**,
+SupoClip's own video engine in `fleece/` (its own licence: use inside SupoClip only; design in `fleece/docs/design.md`).
+
+**Who does what.** SupoClip still makes the picture: crop, stacked speakers, B-roll, grade, music and bleeps. Fleece
+cuts between sizes of it (unless zooms are off or the user placed one), corrects the light of each shot, draws one
+layer on top (captions, headline, graphics) and brings the sounds of its graphics. The accents, stickers and automatic
+zooms of the plan are left out of that picture, so nothing happens twice; time is never warped.
+
+**Pace.** `edit_fx/pacing.py` cuts pauses from 450 ms (Bold) or 350 ms (Max) at a clip's first render, unless the user
+chose a threshold, turned pause cutting off, or turned zooms off, which hide the jumps. A clip about loss or fear keeps
+pauses of about a second. In such a clip only a sound that is loud and lasts protects a gap (`active_gap_ranges(sustained=True)`).
+
+**Tightening** (`backend/src/media/tighten.py`, `fleece tighten`). Before the first render at Bold or Max a small model
+reads the clip in numbered pieces and names what a viewer would not miss: a slow start, a repeat, a detour. Code cuts only
+what it is sure of, keeps at least 60 % of the clip and never less than 12 seconds, and leaves clips under 14 seconds,
+workflow clips and clips with a user's own cuts alone. It follows the switch that cuts long pauses. If anything fails, every word stays.
+
+**Kinds of footage.** Where somebody talks to the camera, pictures cover up to about 65 % of the clip and the speaker is back
+after 6.5 seconds at the latest. Where the footage itself shows things (cooking, sport, travel, anything that cuts every few
+seconds) it stays the picture, and a clip may have no insert at all. There, a library is only asked for people, places and products
+with a name, and there are no numbered lists. Everywhere else a library picture needs a spoken word that names the thing in it (`names_word`):
+nothing stands for an idea.
+
+Where a voice goes through things that are not in view (the kitchen, while the front of the house stays in the picture), moments of the
+same recording cover most of the clip, and nothing from a library is used. What belongs to the video itself is never shown with a library picture.
+The planner seldom notices this by itself, so `media/tour.py` measures it: a stretch of six seconds or more without a cut and without a face, during
+which somebody talks. Only then up to 140 moments of the recording go to the model with one question: what sort of view is this, and which moments
+belong under which words? Pictures are laid over a view that stands still (a house, a car, a product), never over a match, hands at work or a slide.
+Gaps are filled with the same place four or eight seconds further on. The headline may then stand on the first moment. The log says
+`tour view=… kind=… needed=… pictures=chosen+filled`. A clip with such a view costs about 0.3 cents more, every other clip nothing.
+
+**Streams.** Where a gaming layout has a camera panel, that camera fills the screen for a moment when the streamer
+reacts.
+
+**How a clip is made** (`backend/src/media/fleece.py`, step 0 of the ladder in `video_utils._render_fx_ladder`):
+
+1. Two things run at once: the base render, and `fleece plan`, one call to a small model that picks the moments from
+   the transcript and three pictures. The model answers with word numbers, never times, and code checks that what a
+   graphic shows was said or seen.
+   The same answer says which photos to look for, which words get an emoji and which a sound.
+   Films and photos are then searched, moments of the user's own recording are offered beside them (`media/recording.py`), and
+   `fleece pick`, a second small call, looks at what was found and takes the right one or none.
+2. `fleece analyze` finds shots and faces in the finished base. Text burned into the footage counts as a face.
+3. `fleece render` places everything clear of faces and of the apps' own buttons, draws it and encodes the clip.
+
+Anything that goes wrong (no engine, no key, a timeout, a title that does not fit, a wrong length) ends in one
+`fx_render_failed` event with `level: "fleece"`, and the clip renders exactly as it would without graphics. The task
+page then says that some effects were simplified (`fx_meta.graphics: false`).
+
+**Films and photos** (`backend/src/media/pictures.py`). A clip of somebody talking gets one about every two to four seconds where
+fitting ones are found, for one to two and a half seconds, never over B-roll, a graphic or the punchline. Films come from Pexels only and are
+cut to length without their sound. A stranger never plays the speaker or a person of the story. None in gaming clips, where the game is the picture, and none
+in serious ones, which also go without emojis and sounds.
+
+- *Sources:* Pexels, Wikimedia Commons (through Wikipedia articles) and Flickr (through Openverse). Only licences that
+  allow commercial use and cropping are offered: Pexels, public domain, CC0 and CC BY. A CC BY photo carries its author's name
+  in small letters. A free licence covers the photo, not the rights of a person or a brand in it.
+- *What leaves the server:* two or three search words per photo, such as "graphics card", written by the model. Never the transcript.
+- *People:* only publicly known ones who are named, never the speaker, and nobody in connection with a crime, an
+  illness, a death or an accusation. Photos are cropped and moved, never altered.
+- *Set-up:* `PEXELS_API_KEY` is the one that matters most: without it there are no films and few photos. With it, Openverse is
+  asked only when it has its own registration. Openverse answers about ten searches a day without
+  registration (`OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`; free). Wikimedia lets a client search only when it says who runs it:
+  put a name and a contact in `PICTURES_USER_AGENT`. Without that only its articles are looked up, slowly. A library that
+  refuses is left alone for ten minutes or as long as it asks. No photo found means no photo, never a failed clip.
+- *Later renders* fetch the same photo again from its address in the sidecar. Only the hosts in `_HOSTS` are ever opened.
+
+**Edits.** The sidecar keeps the plan in source time (`fleece_plan`), so trims, splits, merges, caption edits and
+settings re-renders place the same graphics again without a model call. A graphic, photo or emoji goes when a word it needs was cut or
+rewritten. A new headline is planned again.
+
+**Where it does not run:** the original format, clips without exact word times, recaps (their point labels), clips with
+GIF reactions, and `FX_RUNTIME` other than `deno`.
+
+**Caption style.** Highlighter uses the boxed captions, Minimal the plain ones, Podcast the typeset ones (small words
+lead up to a large one; the only style with different sizes), Neon and Decode the neon theme. Everything else gets `caption-short`: one to
+three small white words in capitals just below the middle, with the headline as a small white strip under them; at Max, `caption-pop`:
+heavy coloured words, and emojis. The task's
+colours carry over. Its font does not: graphics use Fleece's own typefaces. A gaming clip (`GAMING_LAYOUT`) gets
+`caption-game` unless one of those three or Neon was picked: one or two whole words, yellow or the task's colour with a thick black edge, on
+the line where the camera meets the game, with the headline in the same letters. Any other serious clip gets the plain captions,
+fewer cuts and no sounds.
+
+**Clip studio.** The studio does not show or export these graphics yet. It says so, and a clip saved from there has the
+studio's captions and title. Later edits of it do not bring the graphics back.
+
+**Cost** (December 2026, clips of 21 to 38 seconds on a busy desktop): 0.13 to 1.1 US cents for the model (the most where many
+pictures are compared), on top of the beat tagging, and 65 processor-seconds per 30 seconds of clip on top of the base render. About 1.5 GB of memory
+while a clip is drawn.
+
+**Installing.** The engine is part of the worker image when it is built with `--build-arg FLEECE=on` (`FLEECE=on` in
+the environment of `docker compose build`; linux/amd64 only, about 480 MB). Every image that renders or serves the API
+needs it: the API offers the switch only when its own image has the engine and an OpenAI key.
+`docker run --rm <image> fleece doctor` checks an image.
+
+**Who gets it.** Admins give Fleece to accounts one by one: "Give Fleece" on a user in `/admin` (`users.fleece_enabled_at`; "With Fleece"
+there lists them). It works on web, iOS and the API. The `fleece` feature flag, on top of `dynamic_edits`, opens it to everybody on a
+platform; it is seeded off with the admin bypass. An account that has it gets it on every new task with edits, whichever client
+makes the task, unless the request says `graphics: false`, and sees the [`fleece` tour](feature-tours.md) on its next visit.
+
+**What it touches.** The choice is stored with the task. While a task or a clip edit runs, `edit_fx/env.start_job(graphics)` says whether
+it is made with Fleece, and everything that is different for it asks `fleece_job()`, `story_enabled()` or `aim_enabled()`: story cuts,
+framing, titles, loudness, cache keys. A clip without Fleece is cut, framed and titled as before, also beside one with it in the same worker.
+Threads that render use `context_pool.ContextPool`, which carries the choice along.
+
+**Rollout.**
+
+1. Build with `FLEECE=on` and deploy: migration, workers (every render machine), API, frontend. Nothing changes for users.
+2. Make clips as an admin and watch `fx_render` with `fx_level = fleece` against `fx_render_failed` with
+   `level = fleece`. Its `graphics_cost_usd`, `fleece_plan_ms`, `fleece_base_ms` and `fleece_render_ms` show cost and time.
+3. Give it to a few accounts in `/admin`, then to more. For everybody: switch the flag on.
+4. To stop: take it away in `/admin` or switch the flag off (nothing new is made with it), or `FLEECE_RUNTIME=off` on the workers (every clip, at once).
+
+Without the flag, a request that turns graphics on gets 403 `GRAPHICS_NOT_AVAILABLE` before any charge. Clips that have
+them keep working.
+
+## Story cuts
+
+`STORY_CUT` (default `auto`: for clips made with Fleece; `on` for every clip, `off` for none; needs `OPENAI_API_KEY`) changes how a clip with animated graphics is cut. It never
+touches clips without them, clips a workflow planned, or edits made in the clip studio.
+
+The analysis finds a moment from the words alone. `media/story.py` then shows a vision model the lines and pictures
+around it, from about a minute before to a minute and a half after. The model names the lines that play, the silences
+worth keeping (a crash, a goal, a finished plate) and the headline, so that a stranger can follow the clip and it stops
+after its point. The cuts fall on quiet instants between words. Every line comes with its number and its second. Some models
+answer with the seconds: the words quoted with the answer show which of the two is meant, and seconds are turned into lines
+(log line `story_seconds_for_lines`). An answer that points nowhere is asked for once more, with the reason.
+A cut that comes out longer than a clip may be is shortened: first the silences it keeps, then an inner line (log line
+`story_over`). What opens it and the lines it ends on stay.
+
+Before anything renders, a critic watches the cut (`media/critic.py`). The passages are put together as a small film (480 pixels wide, with
+their sound), and a model that takes video (`STORY_CRITIC_MODEL`) gets that and the headline, nothing else. It lists the defects it saw and heard and rates hook, sense, payoff,
+pace, ending and picture from 0 to 10 (`story_film`, about 0.4 cents). A short it gives 5 or less, or one without a payoff or an ending, goes back to the editor, twice at the most, with the
+criticism, and the best version is used. A cut that changed after it was watched (a mended join, a foreign last shot taken off) is watched once more before it is compared
+with the others (`story_seen_again`). Held against a careful viewer of 50 finished clips, its marks agree about twice as well
+(rank correlation 0.5 to 0.6) as those of a model that reads the words next to a picture every two seconds (0.25). That one is still the fallback when the film cannot be
+made or the model does not answer (`story_film_failed`), or without `STORY_CRITIC_MODEL`, which is the default; it gives higher marks, so its limit is 6, and marks of the two are never compared
+with each other.
+After a film was refused for lack of credit or rights (401, 402, 403), none is built or sent for ten minutes; the words and pictures have to do.
+
+The shorts of one video know of each other (`media/story_board.py`). They are cut side by side while the first ones
+render. A stretch that one short already tells is not told by another. Shorts are compared by one finer mark (`critic.mark`: the overall
+mark three times, hook, pace and picture once, and 0.6 more for the stricter film critic). A short that is still at 5.5 or lower after
+those tries is left out when at least three better ones remain (at 4.7 or lower, when one does, or when three others are at least better than it), so a video can give fewer clips than were planned. This is
+logged as `story_left_out` with the reason `told` or `weak`; a moment in which the editor finds nothing to tell (`story_nothing`) counts as the weakest of all instead of
+playing uncut. The task still completes, and the skipped position counts as
+done when it is resumed. Workflows and free previews never leave a clip out.
+
+**The finished clip.** The critic sees the wide recording. That the crop shows the top of a head, or that a banner lies over the thing,
+shows only once the clip is drawn. `media/final_look.py` therefore gives the story model the finished picture, one every 0.75 seconds, with
+the words that are heard (`final_look`, `FINAL_LOOK=off` to skip it). Held against a careful viewer of 69 finished clips its marks agree at
+rank correlation 0.68; asked about the wide cut, the same question gives 0.33. 
+
+A weak clip (5 or less) gets another take before anything else is decided, two at the most, and the best one stays (`final_look_retake`).
+Where the crop hid what mattered for a quarter of the clip, a second question names the seconds and the thing ("3 to 9 s: the cards in his
+hands"), and the same cut is drawn again with a wider window aimed at that (`media/reveal.py`, `revealed`). Where the promised result never
+came, the editor cuts anew and is told what played, what a viewer waited for and what was missing; the search for a result elsewhere in the
+recording runs then as well. A cut that comes out the same is not drawn twice.
+
+A clip marked 4 or less waits until the others are done, and
+a spare moment is rendered to take its place: one for every three clips is kept from the ranking (`spare` on the segment), and nothing is
+rendered for it while no clip is poor. At 3 or less a clip is left out when any other was delivered, at 4 when three good ones were or when there are as many clips as
+planned (`final_look_left_out`). The best of a poor lot is always delivered.
+
+After the cut is chosen, three smaller steps look only at its words and its sound. `_landed` asks whether the punchline, the answer or
+the second half of a sentence comes right after the last line, and adds it (at most 4 lines or 10 seconds). Slips of the tongue and
+restarts are cut out, and so are clauses that only say once more what was just said (at most 45 words). `_by_ear` then sets the first and last instants by the sound: a start never lands inside a word, a stretched last word is kept whole, and
+laughter or applause that answers the last line is kept for up to about two seconds. Where speech runs on without any pause, transcripts part two
+words up to 0.3 s early; the cut then goes to the first clear dip behind that time (`word_gap.next_dip`). Before a number, a word that lasts longer than it can is searched for the number's first syllables ("four" of "470" was heard as the end of "there").
+Last words that are said over the next scene go with it, up to the clause before the cut (`story_stray_words`). An ending that stays broken after
+all tries is watched once without its last sentence, and that version is used when it is better (`story_sooner`). The critic also says what a short leaves
+open (`unanswered`): a question without its answer goes back to the editor. And since it sees only the short, it notices a headline that is not
+true of it ("nears a perfect break" over the moment after it) and writes another (`story_headline`).
+A new headline with a number of two or more digits that nobody says in the short is not taken: a model that saw a sale once made up the profit.
+
+**The end of a story is somewhere else.** The editor sees 75 seconds before and 90 after the chosen moment. "I bought this broken console for ninety
+dollars" is in there; that it sold for $153 is said four minutes later. When a short is still weak after those tries (6 or less, 5 from the film
+critic), `media/far.py` reads the whole transcript once and names the few lines, at most 25 seconds in up to two passages, that settle the very same thing. They are added to what
+the editor sees, marked with `>`, and one more cut is made that may jump there: the set-up, then the outcome. It is used only when the critic
+finds it better (`story_far`, `taken=True`). Passages that nobody is sure about (under 7 of 10) are not offered. Of a video that is downloaded in
+sections there is no more than was asked for, so the search happens before the download for every short (`plan_reach`, stored on the segment as `story_far`), and those passages are
+fetched too, with 6 seconds before and 8 after them.
+
+**Shorter.** Viewers mark long shorts down for their pace. A short of 24 seconds or more is offered to the editor once more with the task to leave out
+what it does not need, down to about 65% of its length and never under 16 seconds (`story._tight`, logged as `story_tight`). The shorter
+version is used only when the critic gives it at least the same overall mark (`story_tighter`).
+
+**The first three seconds.** The editor knows the whole video; a viewer does not. `media/opening.py` shows a model only the headline and the
+first words, and asks what a stranger does not understand: who this is, what the thing on the table is, what is at stake. What is missing goes
+into the headline, with as few changed words as possible (`story_opening` in the log, one small text call a clip). The new headline may not tell the ending, may name only people
+and numbers that are in the video, stays in the same script and holds ten words at most. It can also propose to drop a wind-up of up to 35% of the
+short; that happens only when the critic then gives a better hook and at least the same overall mark.
+
+The headline then stands on the video from its first frame. It is left out only when the first words say the same thing (`saidAtOnce` in
+`fleece/src/director/opening.ts`), which is counted, not asked: a model once left it out before "And she's like, do you want to go out on a boat?"
+
+**Joins.** Lines are chosen by their numbers, and a long sentence is several lines. Where a passage stops or begins inside a sentence,
+`story._mended` asks whether anybody could have said what is heard across the join ("aiming for his second" + "his opponent is"), and lets
+the passage finish its sentence, or drops the broken part, by at most 7 more seconds (`story_join`). A join that is called broken but cannot be repaired gets
+0.3 seconds of air when there is that much quiet beside it (`_breath`). A short word that the transcript leaves out or times wrongly ("so", "and") is
+not cut in two: a passage begins in the dip before it (`_lead_in`). A short does not end on a question unless that is its punchline.
+
+**Room at the end.** After the last word there is a moment of quiet, but no new voice: `story._room` looks for the instant where somebody else
+begins to speak and ends before it (`story_room`). Where words run into each other, `word_gap.between` looks for the plain gap first, also up to 0.15 s before the time the transcript gives when a pause of 0.12 s or more is there: the next word has then begun already ("assembly. And"). It only takes the burst
+after a stop ("t", "k") for the end of the word when that burst has no voice in it.
+
+**Misheard names.** Before anything is cut, `media/misheard.py` reads the words of the stretch with the title of the video next to them and
+puts right what the recogniser wrote for a name or a technical term it does not know ("ready out" is Radha Yadav, "try and accept" is
+"try and except"). A name that the title of the video spells out is taken from there ("I Sullivan" is O'Sullivan). A correction counts only when the model is sure and it sounds like what was written; a name is replaced by another name only
+when the two are close. Times stay as they are. It is logged as `misheard fixes=` and costs about 0.05 cents a clip. The headline is written from
+the corrected words.
+
+Before the first clip of a video is cut, one more question goes over every name in its whole transcript and gives each name one spelling
+("Hellibach", "Halibar" and "Hellibuck" for Hellebuyck): `misheard.one_spelling`, logged as `misheard_names`, about 0.05 cents a video.
+
+**The finished words, once more.** When the cut is chosen, the words that will play are read again on their own (`misheard.PROOF_SYSTEM`), sentence by
+sentence: "honey crap" and "at Worlds" written "and world" are found there and not among three minutes of transcript. A correction has to sound nearly the
+same (`PROOF_LIKE`). About 0.03 cents a clip.
+
+**Another scene at the end.** The critic also names the second from which on a short shows something that no longer belongs to
+it, after the last word: the next example of a compilation, an end card. The short then ends at the cut of the picture before it
+(`story_stray` in the log), at the first cut after the last word when there are several. A cut in the time that the transcript gives the last word beyond what it needs counts as after it. A last word that seems to last longer than 1.2
+seconds was not heard to its end; what plays over the rest of it is no reason to keep the other scene. A reaction or a last look at the same thing stays.
+
+**Once more.** When the engine's render fails, for example because the machine is short of memory, it is tried a second time with one browser and half
+the threads (`fleece_render_again`) before the clip falls back to the older look. A timeout is not tried again.
+
+**Last sound.** A clip that stops in the middle of music, a crowd or a machine fades within its last 0.45 seconds, after the last word
+(`fleece_faded_away`). A clip that ends on a word holds its last picture instead.
+
+**Wind.** In a clip in which nobody speaks, the rumble of wind on the microphone is filtered out when it is louder than everything else
+(`fleece_wind_removed`). Music keeps its bass: wind is loudest below 35 Hz. A machine that screeches for a good part of such a clip is turned down in
+the same way (`fleece_screech_removed`); rain and a frying pan are as high, but no single note, and stay. Pieces that are much louder
+or softer than the usual one are brought about two thirds of the way back to it (`_even`, `fleece_jumps_removed`), so a crash stays the loudest moment without making people reach for the volume.
+All of this also holds for clips with up to 20 words a minute.
+
+**No flashes.** Transcripts time words a little early, so a stretch could begin with the last frames of the shot before. Where
+the picture changes within 0.7 s of an edge and nothing is said in between, the stretch begins (or ends) at that change (`story_flash`). When in
+doubt the word stays. Where something is said over the other shot, `media/cut_picture.py` moves the cut of the picture instead: the next shot
+is seen a moment before it is heard, or the one that is on goes on over the next words, as an editor would do it. Where the shot beside the cut
+is too short for that, and at the two ends of the clip, the nearest frame stands still for up to half a second (`cut_picture` in the log). The sound
+and every word keep their time.
+
+**No end screens.** People go on talking over "watch more" and "subscribe", so by its words such a passage can be the best end of a short.
+When a short comes near the last 45 seconds of a video, `media/outro.py` asks once per video where its end screen begins (`outro begins=`,
+about 0.03 cents), and nothing after that second is played.
+
+**Songs and amounts.** When the point of a short is a song, it plays as one unbroken run and its last note rings out (`story_sung`). "$26 million" is
+written without the word "dollars" that is said: an ending on an amount waits for it.
+
+**A performance and the talk about it.** Stretches of 8 seconds or more without a word that are about as loud as the voices (a drummer
+playing, a race) are shown to the editor as P1, P2, ... It can play 4 to 15 seconds of one, the first or the last of it. The last seconds before somebody
+says what they think of it make a good opening. The critic is told what is heard there. When a short uses none of it and stays under 8 (6.5 from the film critic), the
+editor tries once more with a performance in it, and that version is used if it is at least as good. The log has it as `performed=`.
+
+A voice whose loudness varies by more than 7 LU (a preacher, an old film) is levelled slowly before mastering (`fx_voice_levelled`).
+A black-and-white film gets no inserted pictures (`fleece_colourless`): a photo of today looks like a mistake there. Films from a library that carry subtitles are not used.
+
+**Several clips from a video without speech.** The analysis reads a transcript, so a video in which hardly anybody speaks gave one clip, of its busiest
+stretch. With at most 20 words a minute and at least 100 seconds, `silent.moments` now looks through all of it (96 frames, about 0.1 cents) and names the moments that would each
+make a short of their own: another trick, another machine, the finish and what happens after it (`silent_moments` in the log). One clip for every two minutes at the most, within the usual limit; each is cut from its own
+stretch as described below, and they share the board with the others. With up to 60 words a minute (somebody chats while they work, or a narrator says a sentence now and then), the moments in which next to nothing is said are added to the spoken ones, best
+score first. A long moment with a narrator in it counts too when at least a minute and half of it is without words: it is cut from what is seen between the
+sentences (`silent.between_words`), so a dog that is washed goes from matted to clean. Of a YouTube video whose sound is
+downloaded first, all of the picture is fetched when so little is said in it (up to 20 words a minute, or up to 40 in a video of at most 20 minutes).
+
+A video in which nobody speaks is cut by what is seen (`media/silent.py`): the model looks through all of it and picks
+the moments that tell it, usually how it was, the steps and the result. Such a clip gets a headline, and captions only when most of the
+words that play in it belong to sentences that play whole (`silent.captioned`): the last word of a countdown says nothing. Something performed in one go, such as a song or a
+trick, plays as one unbroken passage of 18 to 40 seconds. Otherwise every chosen piece is looked at once more, 0.6 seconds apart (`silent.closer`), so that it
+begins sharp, when something starts to happen, and ends when it has happened. The headline is checked against those pictures.
+
+**What no text may cover.** Faces are found by the engine. Writing in the finished picture, such as a speaker's name for three seconds, counts nearly as much as
+a face, so the captions of the whole clip stand clear of it, or move once when the headline leaves (`ON_WRITING` in `fleece/src/layout/regions.ts`). Where there are none, and below a streamer's camera, the vision model names the one
+thing that has to be seen (the road, the pieces, the hands) in up to 12 pictures of the finished base (`fleece._subjects`, about 0.05 cents a clip).
+It also says whether what is under a camera is read from corner to corner, such as a chess board, a table or code (`read=`). Captions and headline
+then stand on the camera picture, above the line between the two.
+The headline and the captions weigh it like a face, at 0.4 of the price.
+
+When a model call fails, or its answer would make a clip that is too short or too long, the clip keeps the cut it had.
+
+**Hard cuts.** Passages of a story cut are joined by hard cuts with a 30 ms sound fade (`story.cut_hard`). The
+0.15 s dissolve of other clean-ups shows a ghost of two heads.
+
+**Sound across a cut.** Where the backgrounds of two moments differ by 5 dB or more, the louder one goes on under the other (`media/sound_joins.py`):
+a crowd dies away for up to 0.8 seconds, or swells up during the 0.45 seconds before it is seen. It is taken from the source beside the cut, as loud as
+it is on the clip, and only where the transcript has no word, so nobody is heard who was cut out. Under a word that plays it stays 10 dB below it. `fleece_joins` in the log says where.
+
+**Captions the source burned in.** Where a crop would cut them, or ours would stand beside them, they are taken out of the clip letter by letter
+(`media/letter_paint.py`): the letters, their outline and shadow are found in every frame by their hard edges and filled from the picture right beside
+each stroke. Words on a plate go with the plate, and a picture as busy as the letters gets the soft box of `caption_paint.py` instead. A line may cross a
+chin or a forehead that way; across eyes and mouth it stays.
+
+**One song under a montage.** Where nobody speaks in a clip of three pieces or more and music plays under every one of them, one stretch of the
+recording's own sound without a word in it plays under all of its pictures (`sound_joins.one_song`, logged as `fleece_song`).
+
+**A cover and a voice.** A recording that shows one picture from start to end gets the cover as a card and the voice as
+moving bars below the captions, in the cover's strongest colour (`fleece._wave`, the engine's `wave@1`). The bars step
+aside for photos.
+
+**Scripts without spaces.** Chinese, Japanese and Thai have no spaces, so words are counted with
+`word_spacing.split_words`. Counting by spaces once left out every moment of such a video.
+
 ## Fallbacks
 
 Each FX render steps down a ladder and records `fx_level` (`create_optimized_clip`, `editor_fx_render`):
 
+0. **fleece**: only with [animated graphics](#fleece). When only the plan failed (the model gave no answer), the clip keeps its look
+   and gets its title and captions without graphics (`fleece_plan_failed`), and the next render asks again. Any other failure continues with 1.
 1. **full**: the three-process chain. If P1 failed with B-roll, retry once without B-roll. If the audio and video
    lengths disagree with a warp, retry without the warp.
 2. **safe**: no drawing stage, no warp, no picture effects; animated captions are burned with their classic
@@ -669,6 +994,8 @@ ending and transitions).
 | Renders time out | `FX_RENDER_TIMEOUT_SECONDS`, CPU contention (each chain is three processes; `max_jobs` bounds them) |
 | Effects ignore the moments you'd expect | `edit_beats_fallback`: the beat model failed or has no key, so heuristic beats ran |
 | No speed ramps or freezes | Expected: they are never placed automatically. Hand-made ones need `FX_WARP=on` |
+| No Animated graphics switch | `GET /tasks/edit-styles` → `graphics_available`: the `fleece` flag, `FLEECE_RUNTIME`, an image built with `FLEECE=on`, `OPENAI_API_KEY` |
+| Graphics missing on a clip | `fx_render_failed` with `level: "fleece"`: `stage` is `plan` (model or key), `base`, `analyze`, `render` or `check`. Run `fleece doctor` in that container |
 | No bleeps | Approximate timing, intensity Off, or censor set to "Leave as is" |
 | Preview sounds different from the render | Drop-in libraries differ between machines: compare `library_fingerprint` in `fx_render` |
 | A clip shows an old animated style (slam, counter, …) | It was made with an unlisted style; it keeps rendering, but the style can't be picked anew |

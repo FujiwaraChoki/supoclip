@@ -271,7 +271,7 @@ def _literal_emoji(raw: str) -> bool:
 
 # Words that mark a vulnerable or grieving moment. When the clip has one (or the model calls it serious), nothing in
 # it is played for laughs: punchlines become payoffs and comic tones become neutral (the model sometimes jokes anyway).
-_SINCERE_WORDS = frozenset("""
+SINCERE_WORDS = frozenset("""
 cry crying cried cries tears tear sob sobbing grief grieving grieve funeral died dies dying death dead passed cancer
 suicide depressed depression hurt hurting pain trauma abuse abused mourning lost loss sorry miss missed
 """.split())
@@ -279,7 +279,7 @@ _COMIC_TONES = frozenset({"funny", "smug", "awkward"})
 
 
 def _sincere_guard(drafts: list[_Draft], timed: Sequence[_Word], sensitivity: str) -> list[_Draft]:
-    sincere = sensitivity == "serious" or any(normalize_word(w.text) in _SINCERE_WORDS for w in timed)
+    sincere = sensitivity == "serious" or any(normalize_word(w.text) in SINCERE_WORDS for w in timed)
     if not sincere:
         return drafts
     out: list[_Draft] = []
@@ -296,7 +296,7 @@ def _confirmed_swear(timed: Sequence[_Word], first: int, last: int) -> Optional[
     """The model's swear span narrowed to the words the swear list (or the transcript's masking) confirms. Words
     with non-ASCII letters are trusted to the model (languages the list may miss). None: nothing to bleep."""
     span = timed[first: last + 1]
-    hits = _swear_matches(span)
+    hits = [hit for hit in _swear_matches(span) if not (hit[0] == hit[1] and (_called_out(timed, first + hit[0]) or _of_a_dog(timed, first + hit[0])))]
     if hits:
         return first + hits[0][0], first + hits[-1][1]
     foreign = [i for i, w in enumerate(span) if any(ch.isalpha() and ord(ch) > 127 for ch in w.text)]
@@ -474,6 +474,26 @@ def _is_swear_word(text: str, swears: _SwearList) -> bool:
     return norm in swears.exact or any(norm.startswith(stem) for stem in swears.stems)
 
 
+CALLOUTS = frozenset({"retard"})
+
+
+def _called_out(words: Sequence[_Word], index: int) -> bool:
+    """An airliner tells its pilots "Retard. Retard." right before it touches down: a sentence of its own, said again."""
+    if normalize_word(words[index].text) not in CALLOUTS or not words[index].text.strip().endswith((".", "!", ",")):
+        return False
+    return any(0 <= i < len(words) and normalize_word(words[i].text) in CALLOUTS for i in (index - 1, index + 1))
+
+
+KENNEL = frozenset({"dog", "dogs", "puppy", "puppies", "sheepdog", "sheepdogs", "breeder", "breeders", "breeding", "litter", "litters", "kennel", "kennels",
+                    "neutered", "spayed", "whelping"})
+KENNEL_LEAST = 2
+
+
+def _of_a_dog(words: Sequence[_Word], index: int) -> bool:
+    """Breeders and handlers call a female dog what she is called, and speak of dogs all the time."""
+    return normalize_word(words[index].text) in ("bitch", "bitches") and sum(normalize_word(w.text) in KENNEL for w in words) >= KENNEL_LEAST
+
+
 def _swear_matches(words: Sequence[_Word]) -> list[tuple[int, int]]:
     """Word-index spans of list swears, left to right; phrases first at each position."""
     swears = _swear_list()
@@ -491,7 +511,7 @@ def _swear_matches(words: Sequence[_Word]) -> list[tuple[int, int]]:
                 break
         if hit:
             continue
-        if _is_swear_word(words[index].text, swears):
+        if _is_swear_word(words[index].text, swears) and not _called_out(words, index) and not _of_a_dog(words, index):
             matches.append((index, index))
         index += 1
     return matches

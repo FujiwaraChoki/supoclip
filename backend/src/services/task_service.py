@@ -8,6 +8,7 @@ from subprocess import SubprocessError
 from typing import Dict, Any, Optional, Callable
 import math
 import logging
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 import asyncio
@@ -15,6 +16,7 @@ import copy
 import json
 import hashlib
 import shutil
+from functools import partial
 from time import perf_counter
 
 
@@ -58,6 +60,11 @@ from ..clip_cleanup import normalize_clip_cleanup_settings
 from ..clip_duration import clip_duration, validate_clip_length
 from ..ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION, sanitize_hook_title
 from ..clip_source_map import normalize_source_ranges, source_range_bounds
+from ..media.ffmpeg import clip_thumbnail_path
+from ..media import final_look, silent, tighten as tightening
+from ..media.fleece import available as fleece_available
+from ..media.story import OTHERS_KEY, others, plan_reach, tell as tell_story
+from ..media.story_board import Board
 from ..media.timeline import seconds_to_mmss
 from ..workflows.boundaries import cleanup_key
 from ..onboarding.preview import is_locked_preview, locked_moments, mark_preview_used, pick_preview
@@ -67,10 +74,14 @@ from ..media_storage import MediaStorage, media_work
 from ..utils.async_helpers import run_in_thread
 from ..repositories.media_repository import queue_delete, guard_source_creation
 from ..stream_source import cleanup_stream_path, cleanup_stream_task, seed_stream_resolution
+from ..edit_fx.env import final_look_enabled, start_job, story_enabled
 from ..edit_fx.jobs import FxJob, fx_active
-from ..edit_fx.settings import read_edit_style
+from ..edit_fx.pacing import paced_cleanup
+from ..edit_fx.settings import task_edit_style
 
 logger = logging.getLogger(__name__)
+
+FLEECE_SELECTION = "fleece-1"    # part of the cache key: bump it when moments or titles are chosen differently for Fleece
 PROCESSING_CACHE_VERSION = "20260319_grounded_segments_v1"
 # What one rendered output is called in progress messages ("Creating part 2/5...").
 OUTPUT_NOUNS = {"series": "part", "recap": "recap", "trailer": "trailer"}
@@ -111,6 +122,13 @@ class _ProcessingPlanCache:
                 source_type=self.source_type,
                 analysis_json=payload,
             )
+
+
+def _remove_clip_files(clip: Path, folder: Path) -> None:
+    """Deletes a rendered clip nobody gets, with what lies beside it. Nothing outside ``folder``."""
+    if clip.resolve().is_relative_to(folder.resolve()):
+        for path in (clip, clip.with_suffix(".source_map.json"), clip_thumbnail_path(clip)):
+            path.unlink(missing_ok=True)
 
 
 def _render_failure_message(spec: WorkflowSpec, segment: Dict[str, Any]) -> str:
@@ -203,6 +221,9 @@ class TaskService(ClipEditingMixin):
         # and may contain another provider's text. Task checkpoints are versioned separately.
         profile = transcription_profile(config, processing_mode)
         payload = f"{media_key}|{json.dumps(profile, sort_keys=True)}"
+        if story_enabled():
+            # Moments and headlines are chosen differently for clips with Fleece's graphics.
+            payload += f"|{FLEECE_SELECTION}"
         return hashlib.sha256(payload.encode()).hexdigest()
 
     @staticmethod
@@ -584,6 +605,10 @@ class TaskService(ClipEditingMixin):
             task_row = await self.task_repo.get_task_by_id(self.db, task_id) or {}
             task_team_id = task_row.get("team_id")
             spec = workflow_spec_from_task(task_row, clip_length)
+            # Dynamic edits: read from the row (create stores it; resumes and retries keep it).
+            edit_style = task_edit_style(task_row.get("edit_style"))
+            fx_on = fx_active(edit_style, caption_template)
+            start_job(fx_on and edit_style.graphics and fleece_available())
             prior_outputs = bool(await self.clip_repo.get_clips_by_task(self.db, task_id))
             # New tasks already have an atomic acceptance charge. Recover queued
             # legacy jobs with missing durations before doing paid processing.
@@ -753,6 +778,17 @@ class TaskService(ClipEditingMixin):
                     "cleanup_settings": normalized_cleanup_settings,
                 }
 
+            if fx_on and story_enabled():
+                # Which clips a story is cut for is decided when they render; ask the same question before the download.
+                def cut_as_story(segment) -> bool:
+                    pace = paced_cleanup(normalized_cleanup_settings, edit_style, str(segment.get("text") or ""))
+                    return tightening.wanted(segment, edit_style, pace)
+
+                workflow_kwargs["plan_reach"] = lambda path, chosen: plan_reach(
+                    path, chosen, clip_duration(clip_length).maximum, cut_as_story)
+                if final_look_enabled() and spec.workflow == "highlights" and not is_locked_preview(task_row):
+                    workflow_kwargs["spare_clips"] = True
+
             pipeline_start = perf_counter()
             result = await self.video_service.process_video_complete(
                 url=url,
@@ -794,6 +830,10 @@ class TaskService(ClipEditingMixin):
 
             # Render clips incrementally: render, save, notify one at a time
             segments_to_render = result.get("segments_to_render", [])
+            # The last ones may only be there to take the place of poor clips (media/final_look.py).
+            planned_clips = sum(not segment.get("spare") for segment in segments_to_render)
+            if not workflow_kwargs.get("spare_clips"):
+                segments_to_render = segments_to_render[:planned_clips]
             # A free preview renders only its best clip; the others are listed, locked.
             preview_index: Optional[int] = None
             if is_locked_preview(task_row) and segments_to_render:
@@ -844,7 +884,7 @@ class TaskService(ClipEditingMixin):
 
             video_path = Path(result["video_path"])
             time_map = await run_in_thread(load_time_map, video_path)
-            total_clips = 1 if preview_index is not None else len(segments_to_render)
+            total_clips = 1 if preview_index is not None else planned_clips
             clips_output_dir = Path(self.config.temp_dir) / "clips"
             clips_output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -885,9 +925,6 @@ class TaskService(ClipEditingMixin):
             render_start = perf_counter()
             # Read from the task so queued jobs and resumes honour the setting.
             include_broll = bool(task_row.get("include_broll"))
-            # Dynamic edits: read from the row (create stores it; resumes and retries keep it).
-            edit_style = read_edit_style(task_row.get("edit_style"))
-            fx_on = fx_active(edit_style, caption_template)
             if fx_on and user_id:
                 from ..observability import set_user_id
 
@@ -911,15 +948,28 @@ class TaskService(ClipEditingMixin):
                 for i, segment in enumerate(segments_to_render)
                 if (i + 1 not in completed_positions)
                 and (preview_index is None or i == preview_index)
+                and not segment.get("spare")
             ]
+            spare_segments = deque(
+                (i, segment) for i, segment in enumerate(segments_to_render) if segment.get("spare") and i + 1 not in completed_positions
+            )
+            several = len(pending_segments) + len(spare_segments) > 1
             clip_concurrency = max(
                 1, int(getattr(self.config, "clip_render_concurrency", 2))
             )
 
-            async def _render_segment(seg_index: int, seg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            def _as_rendered(seg_index: int, seg: Dict[str, Any]) -> tuple[Dict[str, Any], float]:
+                """The segment on the timeline that renders, and the longest it may play."""
                 # A partial download is a concatenated timeline. Render against
                 # local timestamps, then store the clip against the source.
                 render_segment = localize_segment(seg, time_map) if time_map else seg
+                if fx_on and story_enabled():
+                    taken = segments_to_render[:max(planned_clips, seg_index + 1)]
+                    if time_map:
+                        taken = [localize_segment(s, time_map) for s in taken]
+                    # The title tells how the names in it are spelled (media/misheard.py).
+                    render_segment = {**render_segment, OTHERS_KEY: others(taken, seg_index),
+                                      "source_title": str(task_row.get("source_title") or "")}
                 if logo:
                     render_segment = {**render_segment, "logo": logo}
                 if seg.get("use_source_title"):
@@ -930,29 +980,53 @@ class TaskService(ClipEditingMixin):
                             **render_segment,
                             "hook_title": sanitize_hook_title(title) or seg.get("hook_title"),
                         }
+                if seg.get("hook_type") == "fallback" and task_row.get("source_title"):
+                    # What the video is about, for the cut of one in which nobody speaks (media/silent.py).
+                    render_segment = {**render_segment, "source_title": str(task_row["source_title"])}
                 # A planned output carries its own cap (a 90s recap is not cut at 60s).
                 max_clip_seconds = (
                     float(seg["max_seconds"])
                     if seg.get("max_seconds")
                     else clip_duration(clip_length).maximum
                 )
+                return render_segment, max_clip_seconds
 
-                async def render_once():
+            # Shorts of one video know of each other, and are cut while the first ones render (media/story_board.py).
+            board = Board() if fx_on and story_enabled() and spec.workflow == "highlights" and preview_index is None and several else None
+
+            def _cut_ahead(i: int, segment: Dict[str, Any]) -> None:
+                render_segment, longest = _as_rendered(i, segment)
+                pace = paced_cleanup(normalized_cleanup_settings, edit_style, str(render_segment.get("text") or ""))
+                if tightening.wanted(render_segment, edit_style, pace):
+                    board.start(i, partial(tell_story, video_path, render_segment, pace, longest, board, i))
+                elif edit_style.active and silent.wanted(render_segment):
+                    board.start(i, partial(silent.tell, video_path, render_segment, str(render_segment.get("source_title") or ""), longest, board, i))
+
+            if board is not None:
+                for i, segment in pending_segments:
+                    _cut_ahead(i, segment)
+
+            async def _render_segment(seg_index: int, seg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                render_segment, max_clip_seconds = _as_rendered(seg_index, seg)
+
+                async def render_once(retake: Optional[Dict[str, Any]] = None):
                     # Built per attempt: a retry reads the beats the first attempt checkpointed (no second model call).
                     job = (
                         FxJob(
                             style=edit_style,
                             task_id=task_id,
                             clip_index=seg_index,
-                            cached_beats=(checkpoint.get("edit_beats") or {}).get(str(seg_index)),
-                            on_beats=_merge_beats,
+                            # A second take is another clip: the notes of the first are not for it.
+                            cached_beats=(checkpoint.get("edit_beats") or {}).get(str(seg_index)) if retake is None else None,
+                            on_beats=_merge_beats if retake is None else None,
+                            board=board,
                         )
                         if fx_on
                         else None
                     )
                     return await self.video_service.create_single_clip(
                         video_path,
-                        render_segment,
+                        render_segment if retake is None else {**render_segment, final_look.RETAKE_KEY: retake},
                         seg_index,
                         clips_output_dir,
                         font_family,
@@ -969,7 +1043,13 @@ class TaskService(ClipEditingMixin):
                         **({"fx": job} if job else {}),
                     )
 
-                info = await render_once()
+                async def leave_out(path: Path) -> None:
+                    try:
+                        await run_in_thread(_remove_clip_files, path, clips_output_dir)
+                    except OSError:
+                        logger.warning("Could not remove clip %s", path)
+
+                info = await final_look.best_of(render_once, leave_out)
                 if info is None and seg.get("required"):
                     # A series without part 3 is not a series: try once more, then fail loudly.
                     await check_cancelled()
@@ -988,12 +1068,29 @@ class TaskService(ClipEditingMixin):
                     next_launch += 1
 
             try:
-                for i, segment in pending_segments:
+                # A clip that turned out poor waits until the others are done: only then is it known whether it is needed.
+                waiting: Dict[int, Dict[str, Any]] = {}
+                marks: list[int] = []
+                queue = deque(pending_segments)
+
+                def _call_spare() -> None:
+                    """The next spare moment becomes a clip as well."""
+                    if board is not None and spare_segments:
+                        pending_segments.append(spare_segments.popleft())
+                        queue.append(pending_segments[-1])
+                        _cut_ahead(*pending_segments[-1])
+
+                while queue or waiting:
+                    if queue:
+                        i, segment = queue.popleft()
+                    else:
+                        i = max(waiting, key=lambda position: (waiting[position]["seen"], -position))
+                        segment = segments_to_render[i]
                     # Check cancellation
                     await check_cancelled()
 
                     # Update progress: 70-95% spread across clips
-                    shown_index = 1 if preview_index is not None else i + 1
+                    shown_index = 1 if preview_index is not None else min(i + 1, total_clips)
                     clip_progress = 70 + int(
                         (shown_index / total_clips) * 25
                     ) if total_clips > 0 else 95
@@ -1002,7 +1099,18 @@ class TaskService(ClipEditingMixin):
                         f"Creating {noun} {shown_index}/{total_clips}...",
                     )
 
-                    if len(pending_segments) > 1:
+                    if i in waiting:
+                        clip_info = waiting.pop(i)
+                        if final_look.spare(clip_info["seen"], len(clip_ids_by_order), sum(not final_look.poor(mark) for mark in marks), total_clips):
+                            logger.info("final_look_left_out index=%s seen=%s delivered=%s", i, clip_info["seen"], len(clip_ids_by_order))
+                            spared = Path(clip_info["path"])
+                            try:
+                                await run_in_thread(_remove_clip_files, spared, clips_output_dir)
+                            except OSError:
+                                logger.warning("Could not remove clip %s", spared)
+                            pending_clip_paths.discard(spared)
+                            clip_info = {"left_out": "poor"}
+                    elif several:
                         # Give the first visible output a bounded head start on
                         # wide workers. Never reorder the saved plan or a series.
                         if next_launch == 0 and not prior_outputs and min(clip_concurrency, len(pending_segments)) >= 4:
@@ -1014,6 +1122,26 @@ class TaskService(ClipEditingMixin):
                     else:
                         clip_info = await _render_segment(i, segment)
 
+                    if clip_info and final_look.poor(clip_info.get("seen")) and "waited" not in clip_info and several:
+                        waiting[i] = {**clip_info, "waited": True}
+                        pending_clip_paths.add(Path(clip_info["path"]))
+                        _call_spare()
+                        await check_cancelled()
+                        _fill_render_window()
+                        continue
+                    if clip_info is None and segment.get("spare"):
+                        # Nobody was promised this one.
+                        clip_info = {"left_out": "failed"}
+                    if clip_info and clip_info.get("left_out"):
+                        if clip_info["left_out"] != "poor":  # for a poor one a spare was called when it was seen
+                            _call_spare()
+                        # Another short already tells it, or nobody would watch it: the better ones are enough.
+                        completed_positions.add(i + 1)
+                        async with session_lock:
+                            await save_checkpoint({"completed_positions": sorted(completed_positions)})
+                        if several:
+                            _fill_render_window()
+                        continue
                     if clip_info is None and segment.get("required"):
                         raise WorkflowError(
                             "render_incomplete", _render_failure_message(spec, segment)
@@ -1027,7 +1155,7 @@ class TaskService(ClipEditingMixin):
                         continue
                     # Refill only after validating the result and cancellation.
                     # A single encoder can now overlap the upload safely.
-                    if len(pending_segments) > 1:
+                    if several:
                         _fill_render_window()
                     # Take the email still now (once saved, the clip may move to S3/R2),
                     # skipping extraction when we already have MAX_CLIP_PREVIEWS higher-ranked clips.
@@ -1128,6 +1256,7 @@ class TaskService(ClipEditingMixin):
                     )
                     stage_timings.setdefault("first_saved_seconds", elapsed_seconds(started_at))
                     clip_ids_by_order[clip_order] = clip_id
+                    marks.append(clip_info.get("seen") or final_look.POOR + 1)
                     completed_positions.add(i + 1)
                     if preview:
                         clip_previews.append((clip_info.get("virality_score") or 0, i, preview))
@@ -1141,6 +1270,8 @@ class TaskService(ClipEditingMixin):
                         if clip_record:
                             await clip_ready_callback(shown_index - 1, total_clips, clip_record)
             finally:
+                if board is not None:
+                    board.close()
                 # A single prefetched render can still be writing when the
                 # preceding save fails. Drain it so cleanup gets the file path.
                 if clip_concurrency > 1:
@@ -1249,9 +1380,7 @@ class TaskService(ClipEditingMixin):
             for leftover_path in pending_clip_paths:
                 if leftover_path != video_path:
                     try:
-                        if leftover_path.resolve().is_relative_to(clips_output_dir.resolve()):
-                            leftover_path.unlink(missing_ok=True)
-                            leftover_path.with_suffix(".source_map.json").unlink(missing_ok=True)
+                        _remove_clip_files(leftover_path, clips_output_dir)
                     except OSError:
                         logger.warning("Could not remove unfinished clip %s", leftover_path)
             if str(e) == "Task cancelled":

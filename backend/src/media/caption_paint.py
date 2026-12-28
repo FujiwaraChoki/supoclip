@@ -8,9 +8,11 @@ streaks of an edge interpolation are left, and the patch ends in a soft edge.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import threading
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -28,6 +30,7 @@ TRACK_WIDTH = 736               # a multiple of 32, as the detector needs; small
 TRACK_REACH = 0.07              # of the frame height, looked at above and below the rows that were read
 MIN_LINE_HEIGHT = 0.012         # of the frame height; smaller text is a watermark or picture detail
 LINE_HEIGHT_SPREAD = 2.0        # a caption's lines are within this factor of the clip's usual line height
+FRAMES_REMEMBERED = 2048        # what was found in them, not the frames
 MAX_TILT = 0.12                 # rise over run of a line that still counts as level
 RUN_GAP_SECONDS = 0.7           # a line missed for this long between two sightings is still there
 RUN_SAME_EXTENT = 0.35          # share of its width a line may change by and stay the same painted box
@@ -38,6 +41,17 @@ FILL_WIDTH = 480                # the fill is computed at this frame width: it i
 FILL_SIGMA = 0.8                # of the line height
 FILL_REACH = 2.5                # sigmas of picture around the boxes the fill is made from
 EDGE_SIGMA = 0.14               # of the line height: the patch's soft edge, inside its padding
+PLATE_FLAT = 12.0               # grey levels: the rows of a column of a plate look the same ...
+PLATE_SAME = 16.0               # ... and so do its columns, from one end to the other
+PLATE_WIDER = 0.05              # of the frame width: a plate reaches this much past its words, or they stand on none
+PLATE_TALLEST = 2.2             # of the box around the words
+CARD_FLAT = 0.45                # of what is behind the words has the colour of their card: the rest is letters
+CARD_APART = 40.0               # grey levels between a card and the picture beside it
+CARD_LIKE = 24.0                # ... and between the cards of two captions
+CARD_SHARE = 0.5                # of the moments captions were read at show one on such a card: at the others it was the table that was read
+CARD_LEAST = 0.25               # of a box: less of that colour, and it is no card
+CARD_LOOKS = 24
+PLATE_ROOM = 0.006              # of the frame width: the cap at its end
 
 Rect = Tuple[float, float, float, float]    # (x0, y0, x1, y1), 0-1 fractions of the source frame
 
@@ -53,6 +67,7 @@ class PaintBox:
     x1: float
     y1: float
     line: float         # height of one line of its text
+    whole: bool = False     # a plate, not only words
 
     @property
     def rect(self) -> Rect:
@@ -93,11 +108,25 @@ def detect_text(strip: np.ndarray) -> List[Rect]:
     return found
 
 
+_found_lock = threading.Lock()
+_found: "OrderedDict[tuple, Tuple[Rect, ...]]" = OrderedDict()
+
+
 def detect_text_in_frame(frame: np.ndarray) -> List[Rect]:
-    """``detect_text`` on a whole BGR frame of any size."""
+    """``detect_text`` on a whole BGR frame of any size. Remembered by its pixels: the framing asks about the same frames again and again."""
     height, width = frame.shape[:2]
+    key = (height, width, hashlib.blake2b(np.ascontiguousarray(frame), digest_size=16).digest())
+    with _found_lock:
+        if key in _found:
+            _found.move_to_end(key)
+            return list(_found[key])
     tall = max(32, int(round(height * TRACK_WIDTH / width / 32)) * 32)
-    return detect_text(cv2.resize(frame, (TRACK_WIDTH, tall), interpolation=cv2.INTER_AREA))
+    found = detect_text(cv2.resize(frame, (TRACK_WIDTH, tall), interpolation=cv2.INTER_AREA))
+    with _found_lock:
+        _found[key] = tuple(found)
+        while len(_found) > FRAMES_REMEMBERED:
+            _found.popitem(last=False)
+    return found
 
 
 def join_pieces(rects: Sequence[Rect], aspect: float) -> List[Rect]:
@@ -242,6 +271,97 @@ def track_caption_boxes(
          for index, first in enumerate(first_of)],
         duration, aspect,
     )
+
+
+def plate_of(frame: np.ndarray, rect: Rect) -> Optional[Rect]:
+    """The flat bar the words in ``rect`` stand on, whole: a result, a ticker, a name plate. None for words over the picture."""
+    tall, wide = frame.shape[:2]
+    x0, y0, x1, y1 = int(rect[0] * wide), int(rect[1] * tall), int(np.ceil(rect[2] * wide)), int(np.ceil(rect[3] * tall))
+    high, beside = y1 - y0, max(3, wide // 100)
+    ends = [(max(0, x0 - beside), x0), (x1, min(wide, x1 + beside))]
+    middle = frame[y0 + high // 4:max(y0 + high // 4 + 2, y1 - high // 4)].astype(np.float32)
+    if high < 4 or any(b - a < 2 for a, b in ends):
+        return None
+    sides = [middle[:, a:b].reshape(-1, 3) for a, b in ends]
+    colour = np.median(np.vstack(sides), axis=0)
+    if any(np.abs(np.median(side, axis=0) - colour).max() > PLATE_SAME or np.percentile(np.abs(side - colour).max(axis=1), 80) > PLATE_FLAT for side in sides):
+        return None
+    column = np.abs(np.median(middle, axis=0) - colour).max(axis=1) <= PLATE_SAME
+    left, right = x0, x1
+    while left > 0 and column[left - 1]:
+        left -= 1
+    while right < wide and column[right]:
+        right += 1
+    if (x0 - left) + (right - x1) < PLATE_WIDER * wide:
+        return None
+    # A plate is a strip: the picture begins again close above it and below it, or the frame ends there.
+    beside_words = np.r_[left:x0, x1:right]
+    row = np.abs(np.median(frame[:, beside_words].astype(np.float32), axis=1) - colour).max(axis=1) <= PLATE_SAME
+    top, bottom = (y0 + y1) // 2, (y0 + y1) // 2
+    while top > 0 and row[top - 1]:
+        top -= 1
+    while bottom < tall and row[bottom]:
+        bottom += 1
+    if bottom - top > PLATE_TALLEST * high or top == 0:
+        return None
+    room = PLATE_ROOM * wide
+    return (max(0.0, (left - room) / wide), max(0.0, min(y0, top - room) / tall),
+            min(1.0, (right + room) / wide), min(1.0, max(y1, bottom + room) / tall))
+
+
+def with_plates(boxes: Sequence[PaintBox], frame_at: Callable[[float], Optional[np.ndarray]]) -> List[PaintBox]:
+    """``boxes``, those around words on a flat bar as wide as the bar: without its words, its ends would stay."""
+    out = []
+    for box in boxes:
+        frame = frame_at((box.start + box.end) / 2)
+        plate = plate_of(frame, box.rect) if frame is not None else None
+        out.append(replace(box, x0=min(box.x0, plate[0]), y0=min(box.y0, plate[1]), x1=max(box.x1, plate[2]), y1=max(box.y1, plate[3]), whole=True) if plate else box)
+    return out
+
+
+def card_of(frame: np.ndarray, rect: Rect) -> Optional[np.ndarray]:
+    """The colour of the flat card right behind the words in ``rect``, other than the picture around it. None for words on the picture itself."""
+    tall, wide = frame.shape[:2]
+    x0, x1 = int(rect[0] * wide), int(np.ceil(rect[2] * wide))
+    y0, y1 = int(rect[1] * tall), int(np.ceil(rect[3] * tall))
+    high = y1 - y0
+    if high < 4 or x1 - x0 < 4:
+        return None
+    inside = frame[y0 + high // 4:max(y0 + high // 4 + 2, y1 - high // 4), x0:x1].reshape(-1, 3).astype(np.float32)
+    colour = np.median(inside, axis=0)
+    if float((np.abs(inside - colour).max(axis=1) <= PLATE_SAME).mean()) < CARD_FLAT:
+        return None
+    # Another line of the same caption may stand above it or below it, and the card ends on the other side.
+    around = [frame[a:b, x0:x1].reshape(-1, 3) for a, b in ((max(0, y0 - high // 2 - 2), y0 - 2), (y1 + 2, min(tall, y1 + high // 2 + 2))) if b - a >= 2]
+    return colour if any(np.abs(np.median(side, axis=0) - colour).max() >= CARD_APART for side in around) else None
+
+
+def on_the_same_card(boxes: Sequence[PaintBox], shown: Sequence[float], frame_at: Callable[[float], Optional[np.ndarray]]) -> List[PaintBox]:
+    """``boxes`` without those on another ground, where the captions that were read (at ``shown``) stand on cards of one colour: in the
+    rows of the subtitles, the next shot has the figures of a table."""
+    # One picture at a time: of a 4K video each takes 25 MB, and a clip has hundreds of boxes.
+    read: List[List[Optional[np.ndarray]]] = []
+    for moment in list(shown)[:CARD_LOOKS]:
+        there = [box for box in boxes if box.start <= moment <= box.end]
+        frame = frame_at(moment) if there else None
+        if frame is not None:
+            read.append([card_of(frame, box.rect) for box in there])
+
+    def with_it(one: np.ndarray) -> int:
+        return sum(any(other is not None and np.abs(one - other).max() <= CARD_LIKE for other in looks) for looks in read)
+
+    common = max((colour for looks in read for colour in looks if colour is not None), key=with_it, default=None)
+    if common is None or with_it(common) < max(2, CARD_SHARE * len(read)):
+        return list(boxes)
+
+    def ground(box: PaintBox) -> bool:
+        frame = frame_at((box.start + box.end) / 2)
+        if frame is None:
+            return True
+        tall, wide = frame.shape[:2]
+        inside = frame[int(box.y0 * tall):max(int(box.y0 * tall) + 1, int(np.ceil(box.y1 * tall))), int(box.x0 * wide):max(int(box.x0 * wide) + 1, int(np.ceil(box.x1 * wide)))]
+        return bool((np.abs(inside.reshape(-1, 3).astype(np.float32) - common).max(axis=1) <= CARD_LIKE).mean() >= CARD_LEAST)
+    return [box for box in boxes if ground(box)]
 
 
 def clip_boxes(boxes: Sequence[PaintBox], intervals: Sequence[Tuple[float, float]]) -> List[PaintBox]:

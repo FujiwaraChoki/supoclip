@@ -74,6 +74,22 @@ def test_the_logo_is_burned_with_its_own_colours_and_opacity(tmp_path):
         assert frame.max() < 12
 
 
+def test_a_logo_is_drawn_over_a_finished_clip_in_place(tmp_path):
+    from src.video_utils import _burn_logo
+
+    clip = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=360x640:r=30:d=0.5", "-f", "lavfi", "-i", "sine=d=0.5",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", str(clip)], check=True)
+    logo = LogoOverlay.of(normalize_logo(picture((400, 200))).png, LogoPlacement(id=ID, x=1, y=0, size=0.5))
+    assert _burn_logo(clip, logo)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         check=True, capture_output=True).stdout
+    assert np.frombuffer(raw, np.uint8).reshape(640, 360, 3)[20:60, 200:340, 0].mean() > 150
+    streams = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(clip)],
+                             check=True, capture_output=True, text=True).stdout.split()
+    assert streams == ["video", "audio"] and [path.name for path in tmp_path.iterdir()] == ["clip.mp4"]
+
+
 def test_only_a_client_that_knows_logos_takes_one_out_of_a_draft():
     stored = {"logo": {"id": ID, "x": 0.5, "y": 0.5, "size": 0.2, "opacity": 1, "enabled": True}}
     assert _keep_logo({"volume": 1}, stored) == {"volume": 1, **stored}

@@ -8,6 +8,10 @@
 !backend/transitions/**
 !backend/fx_library/**
 !frontend/src/lib/fx/core/**/*.ts
+!fleece/**
+fleece/node_modules
+fleece/dist
+fleece/tests
 frontend/src/lib/fx/core/**/*.test.ts
 frontend/src/lib/fx/core/**/*.testkit.ts
 frontend/src/lib/fx/core/test-utils

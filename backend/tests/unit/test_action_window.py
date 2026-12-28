@@ -417,3 +417,45 @@ def test_with_sound_alone_the_stretch_is_where_the_sudden_sounds_are(tmp_path):
 def test_with_sound_alone_even_music_keeps_the_opening(tmp_path):
     assert fw.fallback_span(_sound(tmp_path, [("music", 240)]), 240.0, 30.0) is None
     assert fw.fallback_span(tmp_path / "missing.m4a", 240.0, 30.0) is None
+
+
+@pytest.mark.usefixtures("fleece_clip")
+@pytest.mark.asyncio
+async def test_a_wordless_video_gives_a_clip_for_every_moment_that_was_seen(monkeypatch, tmp_path):
+    from src.media import silent
+
+    found = [{"range": [300.0, 340.0], "seen": "the wall falls", "stands": 9}, {"range": [90.0, 130.0], "seen": "one tips", "stands": 7}]
+    monkeypatch.setattr(silent, "sparse", lambda words, duration, most=20: True)
+    monkeypatch.setattr(silent, "moments", lambda path, title, most: found)
+    monkeypatch.setattr(vs_mod, "ffprobe_video_size", lambda path: (1920, 1080))
+    first, second = await VideoService._seen_moments(tmp_path / "v.mp4", {"words": []}, 600.0, 5, 30)
+    assert first["source_ranges"] == [[300.0, 340.0]] and first["hook_type"] == "fallback" and first[silent.MOMENT_KEY] == {"seen": "the wall falls", "others": ["one tips"]}
+    assert first["virality_score"] == 72 and second["start_time"] == "01:30" and not VideoService._fallback_from_opening([first, second])
+    assert await VideoService._seen_moments(tmp_path / "v.mp4", {"words": []}, 600.0, 1, 30) == []
+
+    def no_picture(path):
+        raise RuntimeError("audio only")
+    monkeypatch.setattr(vs_mod, "ffprobe_video_size", no_picture)
+    assert await VideoService._seen_moments(tmp_path / "v.mp4", {"words": []}, 600.0, 5, 30) == []
+    monkeypatch.setattr(vs_mod, "ffprobe_video_size", lambda path: (1920, 1080))
+    monkeypatch.setattr(silent, "moments", lambda path, title, most: found[:1])
+    assert await VideoService._seen_moments(tmp_path / "v.mp4", {"words": []}, 600.0, 5, 30) == [], "one clip is what it always gave"
+
+
+@pytest.mark.asyncio
+async def test_a_half_spoken_video_keeps_its_spoken_clips_and_gets_the_wordless_moments(monkeypatch, tmp_path):
+    from src.media import silent
+
+    words = [{"text": "so", "start": 1000 * t, "end": 1000 * t + 300} for t in range(0, 300)]          # talk in the first half, none in the second
+    found = [{"range": [100.0, 140.0], "seen": "he explains it", "stands": 9}, {"range": [400.0, 440.0], "seen": "the glass is blown", "stands": 8}]
+    monkeypatch.setenv("STORY_CUT", "on")
+    monkeypatch.setattr(silent, "model_key", lambda: "k")
+    monkeypatch.setattr(silent, "moments", lambda path, title, most: found)
+    monkeypatch.setattr(vs_mod, "ffprobe_video_size", lambda path: (1920, 1080))
+    data = {"words": words}
+    seen = await VideoService._seen_moments(tmp_path / "v.mp4", data, 600.0, 5, 30)
+    assert [segment["source_ranges"] for segment in seen] == [[[400.0, 440.0]]]
+    spoken = [{"virality_score": 80, "text": "a"}, {"virality_score": 40, "text": "b"}, {"virality_score": 0, "hook_type": "fallback"}]
+    assert [segment["virality_score"] for segment in VideoService._with_seen(spoken, seen, data, 600.0)] == [80, 64, 40]
+    assert VideoService._with_seen(spoken, seen, {"words": words[:20]}, 600.0) == seen and VideoService._with_seen(spoken, [], data, 600.0) == spoken
+    assert await VideoService._seen_moments(tmp_path / "v.mp4", {"words": words * 3}, 600.0, 5, 30) == []

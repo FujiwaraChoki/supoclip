@@ -45,6 +45,11 @@ GAP_EDGE_INSET_SECONDS = 0.15
 # a minute-long pause in a 4K source never means a minute of decoding.
 GAP_MOTION_MAX_SAMPLE_SECONDS = 8.0
 
+# Of this many windows in a row, so many have to be loud (see _sustained).
+SUSTAINED_SPAN, SUSTAINED_WINDOWS = 5, 3
+# ... and as loud as this below speech: a laugh or a shot is, a room is not.
+SUSTAINED_RELATIVE_DB = 3.0
+
 _AUDIO_RATE = 8000
 
 _AUDIO_WINDOW_SECONDS = 0.05
@@ -294,12 +299,23 @@ def _evaluate_gap_video(
         return [(start, end)]
 
 
-def active_gap_ranges(video_path: Path, gaps: Sequence[Tuple[float, float]], speech: Sequence[Tuple[float, float]]) -> List[List[Tuple[float, float]]]:
+def _sustained(loud: np.ndarray) -> np.ndarray:
+    """Without the single windows that a noisy room or a game's ambience throws up: three of five in a row are a sound."""
+    if len(loud) < SUSTAINED_SPAN:
+        return loud
+    counts = np.convolve(loud.astype(int), np.ones(SUSTAINED_SPAN, int), mode="same")
+    return loud & (counts >= SUSTAINED_WINDOWS)
+
+
+def active_gap_ranges(
+    video_path: Path, gaps: Sequence[Tuple[float, float]], speech: Sequence[Tuple[float, float]], *, sustained: bool = False,
+) -> List[List[Tuple[float, float]]]:
     """Keep action windows, allowing quiet filler on either side to be compressed.
 
     Audio pulses and local motion protect their own time ranges. Uniform camera
     movement alone is not enough to preserve an entire long pause. Decode failures
     preserve the uncertain gap, rather than silently removing possible action.
+    With ``sustained``, for clips that are cut tightly, a sound has to be loud and last to count.
     """
     video_path = Path(video_path)
     if not gaps or not video_path.exists():
@@ -320,10 +336,13 @@ def active_gap_ranges(video_path: Path, gaps: Sequence[Tuple[float, float]], spe
     for start, end in gaps:
         windows: List[Tuple[float, float]] = []
         if speech_db is not None and end - start <= 120:
-            threshold = max(GAP_LOUD_FLOOR_DB, speech_db - GAP_LOUD_RELATIVE_DB)
+            threshold = max(GAP_LOUD_FLOOR_DB, speech_db - (SUSTAINED_RELATIVE_DB if sustained else GAP_LOUD_RELATIVE_DB))
             first, last = max(0, int((start - origin) / _AUDIO_WINDOW_SECONDS)), min(len(levels), int((end - origin) / _AUDIO_WINDOW_SECONDS))
+            loud = np.asarray(levels[first:last]) >= threshold
+            if sustained:
+                loud = _sustained(loud)
             for index in range(first, last):
-                if levels[index] >= threshold:
+                if loud[index - first]:
                     a = origin + index * _AUDIO_WINDOW_SECONDS
                     windows.append((a, a + _AUDIO_WINDOW_SECONDS))
         per_gap_inputs.append((start, end, windows))

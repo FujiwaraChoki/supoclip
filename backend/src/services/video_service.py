@@ -18,6 +18,7 @@ import json
 import subprocess
 import time
 import uuid
+from functools import partial
 
 from ..stream_transfer import run_stream_download
 from ..utils.async_helpers import run_in_thread
@@ -88,12 +89,18 @@ from ..edit_fx.beats_llm import plan_beats
 from ..edit_fx.compat import known_fields, log_dropped
 from ..edit_fx.contracts import EditBeats, EditStyle, FxPlan
 from ..edit_fx.jobs import FxJob, fx_active
+from ..edit_fx.pacing import paced_cleanup
+from ..edit_fx import env as fx_env
+from ..media import final_look, silent, story, tighten as tightening
+from ..media.reveal import HIDDEN
+from ..media.story_board import LeftOut
 from ..edit_fx.reactions import attach_reactions, ensure_reaction_file, reactions_available
 from ..edit_fx.resolver import ResolveInput, resolve
 from ..edit_fx.rng import plan_seed
 from ..edit_fx.settings import read_edit_style
 from ..media.common import hook_title_window
 from ..media.fx_chain import FxRenderInput
+from ..media import quiet
 from ..media.source_music import needs_no_song
 from ..broll import BRollSession, broll_configured, broll_overlays_for, plan_clip_broll
 from ..clip_source_map import (
@@ -282,7 +289,7 @@ def fx_lines_for_ranges(
     return lines
 
 
-def _with_original_source_times(items: List[Dict[str, Any]], time_map) -> List[Dict[str, Any]]:
+def with_original_source_times(items: List[Dict[str, Any]], time_map) -> List[Dict[str, Any]]:
     """``src_start``/``src_end`` moved from a section download's local timeline to the original source.
 
     A partial YouTube download is a concatenation of sections, so its transcript is shifted onto the local file.
@@ -463,6 +470,36 @@ async def _without_second_song(plan: FxPlan, video_path: Path, keep_ranges: List
     return plan.model_copy(update={"music": None}) if found else plan
 
 
+async def _mood_of_silence(video_path: Path, keep_ranges: List[tuple], style: EditStyle, words: List[Dict[str, Any]], headline: str) -> Optional[str]:
+    """The music for a clip in which nobody speaks and nothing is heard (``media.quiet``). None: it stays as it is."""
+    from ..edit_fx import env as fx_env
+    from ..media.fleece import model_key
+
+    key = model_key()
+    if not key or not fx_env.fleece_job() or not (style.active and style.music and style.graphics) or style.music_mood != "auto" or words:
+        return None
+    try:
+        return await run_in_thread(quiet.mood, video_path, keep_ranges, headline, key, fx_env.story_model())
+    except Exception as exc:  # noqa: BLE001 - then it stays silent
+        logger.warning("quiet_mood_failed error=%s", type(exc).__name__)
+        return None
+
+
+async def _seen_finished(clip_path: Path, words: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """What somebody says who sees the finished clip (``media.final_look``). None when nobody looked."""
+    from ..edit_fx import env as fx_env
+    from ..media.fleece import model_key
+
+    key = model_key()
+    if not key or not fx_env.final_look_enabled():
+        return None
+    try:
+        return await run_in_thread(final_look.look, clip_path, words, key, fx_env.story_model())
+    except Exception as exc:  # noqa: BLE001 - then it is delivered like any other
+        logger.warning("final_look_failed error=%s", type(exc).__name__)
+        return None
+
+
 async def plan_clip_fx(
     *,
     video_path: Path,
@@ -489,8 +526,8 @@ async def plan_clip_fx(
     """
     transcript = await run_in_thread(load_cached_transcript_data, video_path)
     time_map = await run_in_thread(load_time_map, video_path)
-    raw_words = _with_original_source_times(fx_words_for_ranges(transcript, keep_ranges, output_offsets), time_map)
-    lines = _with_original_source_times(fx_lines_for_ranges(transcript, keep_ranges, output_offsets), time_map)
+    raw_words = with_original_source_times(fx_words_for_ranges(transcript, keep_ranges, output_offsets), time_map)
+    lines = with_original_source_times(fx_lines_for_ranges(transcript, keep_ranges, output_offsets), time_map)
     words, timing = words_with_timing(raw_words, lines)
     language = (transcript or {}).get("language_code") if isinstance(transcript, dict) else None
     current_hash = _fx_timeline_hash(keep_ranges, output_offsets, words, time_map)
@@ -553,6 +590,9 @@ async def plan_clip_fx(
     else:
         placements = await (broll or no_broll())
 
+    mood = await _mood_of_silence(video_path, keep_ranges, style, words, hook_title or "") if rule == "llm" else None
+    if beats is not None and mood is not None:
+        beats = beats.model_copy(update={"mood": mood, "source": "llm"})
     if beats is not None:
         beats = beats.model_copy(update={"timeline_hash": current_hash})
     if reuse_plan is not None:
@@ -563,6 +603,11 @@ async def plan_clip_fx(
             output_offsets=output_offsets, group_output_starts=group_output_starts, broll_placements=placements,
             hook_title=hook_title, max_clip_seconds=max_clip_seconds,
         )
+    if not words and beats is not None and beats.source == "llm" and reuse_plan is None and plan.music is not None:
+        # A mood without a word is one that ``media.quiet`` chose. The song is all there is to hear: not the murmur that lies
+        # under a voice, and no single whoosh over it.
+        plan = plan.model_copy(update={"music": plan.music.model_copy(update={"gain_db": quiet.GAIN_DB, "duck_db": 0.0}),
+                                       "cues": tuple(cue for cue in plan.cues if cue.kind != "sfx")})
     plan = await _without_second_song(plan, video_path, keep_ranges)
     logger.info(
         "fx_plan clip=%s rule=%s timing=%s beats=%d cues=%d music=%s intensity=%s template=%s",
@@ -934,9 +979,9 @@ class VideoService:
             ranges = local_ranges_for(video_path, planned or [(start, end)])
             decoded_frames = None
             if segment_static_fraction is _DEFAULT_SEGMENT_STATIC_FRACTION:
-                from concurrent.futures import ThreadPoolExecutor
+                from ..context_pool import ContextPool
 
-                with ThreadPoolExecutor(max_workers=2) as sub_pool:
+                with ContextPool(max_workers=2) as sub_pool:
                     static_fut = sub_pool.submit(segment_static_analysis, video_path, ranges)
                     notice_fut = sub_pool.submit(segment_shows_interruption_notice, video_path, ranges)
                     fraction, decoded_frames = static_fut.result()
@@ -993,7 +1038,7 @@ class VideoService:
                 status_out["any_notice"] = False
             return segments
 
-        from concurrent.futures import ThreadPoolExecutor
+        from ..context_pool import ContextPool
 
         parallel = (
             len(segments) > 1
@@ -1003,7 +1048,7 @@ class VideoService:
 
         def _eval_batch(batch: List[Dict[str, Any]]) -> List[tuple[Optional[float], bool, bool]]:
             if parallel and len(batch) > 1:
-                with ThreadPoolExecutor(max_workers=min(max_workers, len(batch))) as pool:
+                with ContextPool(max_workers=min(max_workers, len(batch))) as pool:
                     return list(
                         pool.map(
                             lambda seg: VideoService._check_segment_visual_suitability(video_path, seg),
@@ -1097,10 +1142,10 @@ class VideoService:
                 return None, exc
 
         if len(segments) > 1:
-            from concurrent.futures import ThreadPoolExecutor
+            from ..context_pool import ContextPool
 
             workers = min(8, max(2, os.cpu_count() or 4), len(segments))
-            with ThreadPoolExecutor(max_workers=workers) as pool:
+            with ContextPool(max_workers=workers) as pool:
                 outcomes = list(pool.map(_check, segments))
         else:
             outcomes = [_check(segments[0])]
@@ -1374,6 +1419,55 @@ class VideoService:
         except Exception:
             logger.exception("Action search failed; the fallback clip comes from the opening")
             return None
+
+    @staticmethod
+    async def _seen_moments(
+        video_path: Path, transcript_data: Optional[Dict[str, Any]], duration: Optional[float], most: int, target: float,
+    ) -> List[Dict[str, Any]]:
+        """Clips of a video in which hardly anybody speaks, found by looking through it (media/silent.py). Nothing when it is one that
+        is told by its words, when there is no picture yet, or when no more than one clip can be found."""
+        words = (transcript_data or {}).get("words") or []
+        if not fx_env.story_enabled() or most < 2 or not silent.sparse(words, duration, silent.HALF_SPOKEN):
+            return []
+        only_seen = silent.sparse(words, duration)
+        try:
+            await run_in_thread(ffprobe_video_size, video_path)
+        except Exception:  # noqa: BLE001 - the sound alone: the picture is fetched later
+            return []
+        found = await run_in_thread(silent.moments, video_path, "", most)
+        if not only_seen:
+            # Somebody talks now and then: their sentences have their own clips, and are not cut to pieces here.
+            # What is seen between the sentences of a narrator is worth a short too.
+            found = [moment if silent.wordless(words, *moment["range"]) else {**moment, "between": silent.between_words(words, *moment["range"])}
+                     for moment in found if silent.wordless(words, *moment["range"]) or silent.narrated(words, *moment["range"])]
+        segments = []
+        for number, moment in enumerate(found if len(found) > 1 or not only_seen else []):
+            start, end = moment["range"]
+            segment = VideoService._build_fallback_segment(duration, "", target, action_span=(start, end))
+            stands = max(0, min(10, int(moment["stands"])))
+            segment.update({
+                "source_ranges": [[start, end]], "fallback_kind": "action", "text": get_transcript_text_in_range(transcript_data, start, end) or "" if transcript_data else "",
+                "start_time": seconds_to_mmss(math.floor(start)), "end_time": seconds_to_mmss(math.floor(end)),
+                "reasoning": f"Hardly anybody speaks in this video, so SupoClip looked through it. Here one sees: {moment['seen']}"[:400],
+                "relevance_score": stands / 10, "virality_score": stands * 8,
+                **{score: stands * 2 for score in ("hook_score", "engagement_score", "value_score", "shareability_score")},
+                silent.MOMENT_KEY: {"seen": moment["seen"], "others": [other["seen"] for i, other in enumerate(found) if i != number],
+                                    **({"between": moment["between"]} if moment.get("between") else {})},
+            })
+            segments.append(segment)
+        return segments
+
+    @staticmethod
+    def _with_seen(
+        spoken: List[Dict[str, Any]], seen: List[Dict[str, Any]], transcript_data: Optional[Dict[str, Any]], duration: Optional[float],
+    ) -> List[Dict[str, Any]]:
+        """The clips to choose from when moments were found by looking: those alone where hardly anybody speaks, else both, the best first."""
+        if not seen:
+            return spoken
+        if silent.sparse((transcript_data or {}).get("words") or [], duration):
+            return seen
+        spoken = [segment for segment in spoken if segment.get("hook_type") != "fallback"]
+        return sorted([*spoken, *seen], key=lambda segment: -float(segment.get("virality_score") or 0))
 
     @staticmethod
     def _fallback_from_opening(segments: List[Dict[str, Any]]) -> bool:
@@ -1826,6 +1920,7 @@ class VideoService:
                 segment.pop(key, None)
             if job is None or not fx_active(job.style, caption_template):
                 # Rule 1: off + legacy template is checked first, so FX → legacy never resolves.
+                segment.pop("fleece_plan", None)
                 return segment
             async with gate:
                 try:
@@ -1911,12 +2006,41 @@ class VideoService:
                 return None
 
             clip_path = clip_output_path(output_dir, clip_index, segment)
+            if fx is not None:
+                cleanup_settings = paced_cleanup(cleanup_settings, fx.style, str(segment.get("text") or ""))
             # Sentence edges can run ffmpeg and the local speech recogniser (media.edge_listen), which
             # waits on a lock shared with every other render: on the event loop that froze the whole
             # worker (polling, heartbeats, progress) for minutes.
-            resolved = await run_in_thread(
-                resolve_render_ranges, video_path, segment, cleanup_settings, max_clip_seconds
-            )
+            tight = fx is not None and tightening.wanted(segment, fx.style, cleanup_settings)
+            told, retake = None, segment.get(final_look.RETAKE_KEY)
+            recut = bool(retake) and retake["how"] == final_look.RECUT
+            if tight:
+                board = fx.board
+                cut = partial(story.tell, video_path, segment, cleanup_settings, max_clip_seconds, board, fx.clip_index)
+                try:
+                    told = await run_in_thread(board.result, fx.clip_index, cut) if board and not recut else await run_in_thread(cut)
+                except LeftOut as left:
+                    return {"left_out": left.reason}
+            if told is None and fx is not None and fx.style.active and silent.wanted(segment):
+                look = partial(silent.tell, video_path, segment, str(segment.get("source_title") or ""), max_clip_seconds, fx.board, fx.clip_index)
+                try:
+                    told = await run_in_thread(fx.board.result, fx.clip_index, look) if fx.board and not recut else await run_in_thread(look)
+                except LeftOut as left:
+                    return {"left_out": left.reason}
+                if told is not None and add_subtitles:
+                    add_subtitles = await run_in_thread(silent.captioned, video_path, told[0].keep_ranges)
+            if recut and (told is None or [list(piece) for piece in told[0].keep_ranges] == [list(piece) for piece in retake["ranges"] or ()]):
+                return None         # nothing new
+            if told is not None:
+                resolved, segment = told
+            else:
+                resolved = await run_in_thread(
+                    resolve_render_ranges, video_path, segment, cleanup_settings, max_clip_seconds
+                )
+                if tight:
+                    resolved = await run_in_thread(tightening.tighten, video_path, resolved, burned_hook_title(segment))
+            if (tight or told is not None) and fx_env.aim_enabled():
+                resolved = story.cut_hard(resolved)
             keep_ranges = resolved.keep_ranges
             output_offsets = resolved.output_offsets
             start_seconds, end_seconds = resolved.bounds
@@ -1963,6 +2087,7 @@ class VideoService:
                     )
                 broll_overlays = await broll_overlays_for(broll_placements)
                 render_report: Dict[str, Any] = {}
+                HIDDEN.set(tuple(retake["look"].get("hidden") or ()) if retake and not recut else ())
                 point_labels = point_labels_for(segment.get("workflow_meta"), resolved.group_output_starts)
 
                 try:
@@ -2038,10 +2163,14 @@ class VideoService:
                 + (f" with {cutaways} B-roll cutaways" if cutaways else "")
             )
             # Single clips can come from a manual selection without analysis scores.
-            return rendered_clip_info(
+            info = rendered_clip_info(
                 clip_index, clip_path, {"relevance_score": 0.0, "reasoning": "", **segment},
                 resolved, cleaned_duration, fx_meta,
             )
+            if fx is not None and fx.board is not None and planned_fx is not None:
+                info["look"] = await _seen_finished(clip_path, planned_fx.words)
+                info["seen"] = info["look"] and info["look"]["overall"]
+            return info
         except Exception as e:
             logger.error(f"Error creating clip {clip_index + 1}: {e}")
             return None
@@ -2101,6 +2230,7 @@ class VideoService:
         save_checkpoint: Callable[[Dict[str, Any]], Awaitable[None]],
         instructions: Optional[str] = None,
         max_clips: Optional[int] = None,
+        spare_clips: bool = False,
     ) -> tuple[Any, List[Dict[str, Any]], int, bool]:
         """Pick standalone highlights: (analysis, ranked segments with reserve, clip limit, final plan).
 
@@ -2310,6 +2440,12 @@ class VideoService:
                 )
             segments_json = [fallback]
 
+        if not prepared_segments:
+            segments_json = VideoService._with_seen(segments_json, await VideoService._seen_moments(
+                video_path, transcript_data, file_duration, clip_limit + (final_look.spares(clip_limit) if spare_clips else 0),
+                runtime_config.clip_duration
+            ), transcript_data, file_duration)
+
         return relevant_parts, segments_json, clip_limit, final_plan
 
     @staticmethod
@@ -2365,6 +2501,8 @@ class VideoService:
         outline_cache_key: Optional[str] = None,
         cleanup_settings: Optional[Dict[str, Any]] = None,
         source_range: Optional[SourceRange] = None,
+        plan_reach: Optional[Callable[[Path, List[Dict[str, Any]]], None]] = None,
+        spare_clips: bool = False,
     ) -> Dict[str, Any]:
         """
         Complete video processing pipeline.
@@ -2383,6 +2521,9 @@ class VideoService:
         part's audio is transcribed and analysed (on its own timeline); the
         selected segments are then moved onto the source's timeline, so every
         clip carries original-video seconds. See ``source_range.py``.
+
+        ``plan_reach`` notes on the chosen segments how much of the source around them their
+        clips may play, before only those sections are downloaded (``media.story.plan_reach``).
         """
         video_path: Optional[Path] = None
         audio_first = False
@@ -2836,6 +2977,7 @@ class VideoService:
                     save_checkpoint=save_checkpoint,
                     **({"instructions": instructions} if instructions else {}),
                     **({"max_clips": requested_clips} if requested_clips is not None else {}),
+                    **({"spare_clips": True} if spare_clips else {}),
                 )
             else:
                 if should_cancel and await should_cancel():
@@ -2906,7 +3048,9 @@ class VideoService:
                 source_range.source_duration if source_range is not None else file_duration
             )
 
-            target_clip_limit = max(1, clip_limit)
+            wanted_clips = target_clip_limit = max(1, clip_limit)
+            if spare_clips and workflow == "highlights" and relevant_parts is not None:
+                target_clip_limit += final_look.spares(wanted_clips)
             lazy_reserve_segments: List[Dict[str, Any]] = []
             primary_segments = segments_json
             if (
@@ -2936,6 +3080,8 @@ class VideoService:
                 target_segments: List[Dict[str, Any]],
                 audio_source: Path,
             ) -> Path:
+                if plan_reach is not None:
+                    await run_in_thread(plan_reach, audio_source, target_segments)
                 if source_type in {"twitch", "kick"}:
                     materialized = await run_stream_download(
                         download_stream_sections, url, target_segments, section_duration, task_id,
@@ -2969,8 +3115,12 @@ class VideoService:
                         65, "Downloading selected segments...", "processing"
                     )
                 section_error = None
+                spoken = await run_in_thread(load_cached_transcript_data, audio_path) if workflow == "highlights" and not final_plan and source_range is None and not live_now else None
+                look_through = spoken is not None and silent.worth_all_of_it(spoken.get("words") or [], section_duration)
                 try:
-                    video_path = await _materialize_section_source(primary_segments, audio_path)
+                    # Where hardly anybody speaks, the clips are found by looking: that takes all of the picture.
+                    video_path = await _materialize_section_source(
+                        [{**segments_json[0], "source_ranges": [[0.0, float(section_duration)]]}] if look_through else primary_segments, audio_path)
                     section_materialized = True
                 except DownloadBudgetExceeded as exc:
                     raise Exception(str(exc)) from exc
@@ -3021,6 +3171,12 @@ class VideoService:
                 if should_cancel and await should_cancel():
                     raise Exception("Task cancelled")
                 video_path = await VideoService._prepare_source_for_pipeline(video_path)
+                if look_through:
+                    found = await VideoService._seen_moments(
+                        Path(video_path), spoken, section_duration, target_clip_limit, runtime_config.clip_duration)
+                    if found:
+                        segments_json = primary_segments = VideoService._with_seen(segments_json, found, spoken, section_duration)[:target_clip_limit]
+                        lazy_reserve_segments = []
             elif range_render_source is not None:
                 # Render from the full file, through a private link that carries
                 # the part's word timings on the source's timeline.
@@ -3166,6 +3322,9 @@ class VideoService:
 
                 if not final_plan:
                     segments_json = segments_json[:target_clip_limit]
+                    if target_clip_limit > wanted_clips:
+                        # Rendered only when one of the wanted ones turns out poor (media/final_look.py).
+                        segments_json = segments_json[:wanted_clips] + [{**segment, "spare": True} for segment in segments_json[wanted_clips:]]
                 if not segments_json:
                     raise ValueError("No usable footage remains after excluding interruption notices.")
             elif final_plan:

@@ -138,11 +138,13 @@ def _median_box(boxes: Sequence[Box]) -> Box:
 
 
 def _blur_base(splits: int, *labels: str) -> str:
+    from .common import dimmed_backdrop
+
     sources = "".join(labels)
     return (
         f"[0:v]split={splits}{sources};"
         "[bgsrc]scale=180:320:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=180:320,"
-        "gblur=sigma=6:steps=2,scale=1080:1920:flags=bilinear,setsar=1[bg];"
+        f"gblur=sigma=6:steps=2{dimmed_backdrop()},scale=1080:1920:flags=bilinear,setsar=1[bg];"
     )
 
 

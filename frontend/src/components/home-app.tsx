@@ -78,7 +78,7 @@ import { useAwaitPlanChange } from "@/lib/queries/settings-preferences";
 import { formatMoney, useProratedUpgradePrice } from "@/lib/queries/upgrade-preview";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { DEFAULT_EDIT_STYLE, isFxTemplate, type EditStyle } from "@/lib/fx/core/types";
-import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate } from "@/lib/fx/edit-style-request";
+import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate, withFleeceDefault } from "@/lib/fx/edit-style-request";
 
 const NO_FONTS: FontOption[] = [];
 const NO_TEMPLATES: CaptionTemplate[] = [];
@@ -1017,6 +1017,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const fxTemplateName = fxTemplateSelected && t.has(`animatedCaptions.templates.${shownTemplate}.name`) ? t(`animatedCaptions.templates.${shownTemplate}.name`) : null;
   const captionSummary = addSubtitles ? fxTemplateName || selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
   const editsActive = fxEnabled && editStyle.intensity !== "off";
+  const fleeceOn = editsActive && editStylesInfo?.graphics_available === true && editStyle.graphics === true;
   const customCount = [fontFamily, fontSize, fontColor].filter((value) => value !== null).length;
   const captionDescription = fxTemplateSelected && t.has(`animatedCaptions.templates.${shownTemplate}.description`)
     ? t(`animatedCaptions.templates.${shownTemplate}.description`)
@@ -1042,7 +1043,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
     ...(activeWorkflow === "series" && partCount !== "auto" ? [t("parts.picker", { value: partLabel })] : []),
     ...(addSubtitles && shownTemplate === "default" ? [] : [captionSummary]),
     ...(outputFormat === "vertical" ? [] : [t(`framingOptions.${outputFormat}.label`)]),
-    ...(editsActive ? [`${t("edits.section")}: ${t(`edits.intensity.${editStyle.intensity}.label`)}`] : []),
+    ...(editsActive ? [fleeceOn ? t("edits.fleece.name") : `${t("edits.section")}: ${t(`edits.intensity.${editStyle.intensity}.label`)}`] : []),
     ...(logo?.enabled && !selectedPreset ? [t("logo.title")] : []),
   ].join(" · ");
 
@@ -1081,6 +1082,11 @@ export default function HomeApp({ agentMoved = false, preview }: {
       return [id, schema?.length ? changedSettings(schema, values) : values];
     })));
   }, [settingsLoaded, workflowsInfo]);
+  // Given Fleece, an account starts with it on; a choice made since (also "off") is remembered and stays.
+  const fleeceAvailable = fxEnabled && editStylesInfo?.graphics_available === true;
+  useEffect(() => {
+    if (settingsLoaded && fleeceAvailable && editStyle.graphics === undefined) setEditStyle(withFleeceDefault);
+  }, [settingsLoaded, fleeceAvailable, editStyle.graphics]);
   const savedSettings = useRef<string | null>(null);
   const pendingSettings = useRef<string | null>(null);
   const saveSettings = useRef((body: string, keepalive = false) => {
@@ -1778,7 +1784,7 @@ export default function HomeApp({ agentMoved = false, preview }: {
                         </Disclosure>
                       </div>
                   ) },
-                  ...(fxEnabled && editStylesInfo ? [{ id: "edits", label: t("edits.section"), value: t(`edits.intensity.${editStyle.intensity}.label`), content: (
+                  ...(fxEnabled && editStylesInfo ? [{ id: "edits", label: t("edits.section"), value: fleeceOn ? t("edits.fleece.name") : t(`edits.intensity.${editStyle.intensity}.label`), content: (
                     <EditIntensity value={editStyle} onChange={setEditStyle} info={editStylesInfo} disabled={controlsDisabled}>
                       {brollAvailable && brollRow}
                     </EditIntensity>

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Awaitable, Callable
+from typing import TYPE_CHECKING, Awaitable, Callable
 
 from .contracts import EditStyle, is_fx_template
+
+if TYPE_CHECKING:
+    from ..media.story_board import Board
 
 
 @dataclass(frozen=True)
@@ -15,6 +18,7 @@ class FxJob:
     clip_index: int
     cached_beats: dict | None = None                                  # checkpoint["edit_beats"].get(str(clip_index))
     on_beats: Callable[[int, dict], Awaitable[None]] | None = None    # merges {str(i): beats} into the checkpoint dict
+    board: Board | None = None                                        # what the other shorts of the task show (media/story_board.py)
 
 
 def fx_active(style: EditStyle, template: str | None) -> bool:

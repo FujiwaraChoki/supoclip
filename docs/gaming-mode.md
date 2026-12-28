@@ -195,10 +195,11 @@ the same choice in the studio's layout menu (beside "Auto layout"). Not built.
   and reads as a patch.
 - A keyed-out streamer (no rectangle) is shown as head and shoulders with the game behind them, and only when the
   game draws a HUD. Round cameras are not found.
-- A dark camera beside a dark, slow cutscene has no visible border and no calmer inside: it is still missed
-  in that clip, which keeps the regular layout.
-- A picture that stands still beside a camera is fitted whole under the camera, as a strip, unless what
-  changes in it sits in one part of the frame. Slides with a webcam get the same layout.
+- A dark camera beside a dark game is found by its border in the average of the samples (`find_quiet_facecam`), but only
+  at the edge of the frame, and only when everything around it stands still or moves far more than the camera's own
+  edge. Between the two (a slow cutscene that moves a little) it is still missed, and the clip keeps the regular layout.
+- A page, a menu or slides that stand still beside a camera are fitted whole under it, as a strip, unless what
+  changes in them sits in one part of the frame. A still game scene fills its panel instead (`still_scene`).
 - A logo or avatar the gameplay crop still shows stays where it is, over the game.
 - A cutscene without a HUD in which one character's face stays in one place for 80 % of the clip, 1.4 times the
   size of the streamer's, is still read as a person being filmed and keeps the regular layout.

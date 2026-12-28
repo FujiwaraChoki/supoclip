@@ -1,0 +1,33 @@
+<template-info name="caption-box" version="1" kind="caption" min="0.05s" max="12s" regions="top center bottom"
+  use="Big words with a solid colour box that jumps to the one being said. The most readable style over bright or busy pictures; for tips, lists, tutorials and fast talkers."
+  avoid="Emotional or quiet moments: use caption-clean."></template-info>
+
+<prop name="words" type="list" min="1" max="8" required lands>The words of this moment, in spoken order.
+  <prop name="text" type="text" max="60" required>One word as it should be read.</prop>
+  <prop name="key" type="boolean">An important word: its box has the second colour.</prop>
+  <prop name="emoji" type="emoji">A picture of the word, right behind it.</prop>
+</prop>
+
+<example duration="1.5">{ "props": { "words": [{ "text": "start" }, { "text": "doing" }, { "text": "this", "key": true }] }, "at": { "words.0": 0, "words.1": 0.4, "words.2": 0.8 } }</example>
+
+<style>
+  .line { width: 95%; word-break: keep-all; font-size: min(100px, 70cqh); line-height: 1.24; word-spacing: 0.2em }
+  .word { display: inline-block; position: relative; isolation: isolate }
+  .on { color: var(--on-accent); -webkit-text-stroke: 0; animation: press 0.16s ease-out }
+  .key.on { color: var(--on-accent2) }
+  .on::before {
+    content: ""; position: absolute; z-index: -1; inset: 0.02em -0.15em;
+    background: var(--accent); border-radius: min(var(--radius), 0.2em);
+    animation: arrive 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .key.on::before { background: var(--accent2) }
+  @keyframes settle { from { translate: 0 0.09em; scale: 0.92 } }
+  @keyframes press { 40% { scale: 1.06 } }
+  @keyframes arrive { from { transform: translateX(-6%) skewX(-16deg) scale(0.92, 1.2) } 60% { transform: translateX(1%) skewX(4deg) scale(1.05, 0.96) } }
+  .emoji { display: inline-block; font-size: 0.94em; line-height: 0.9; opacity: 1; margin-left: 0.16em; animation: plop 0.24s cubic-bezier(0.2, 1.6, 0.4, 1) }
+  @keyframes plop { from { scale: 0.3; rotate: -18deg } }
+</style>
+
+<scene>
+  <p class="loud line" dir="auto" in="settle" dur="0.14s" fit="2"><span class="word" each="words" on="@item" off="@next" class-key="item.key">{{item.text}}<span class="emoji" if="item.emoji"> {{item.emoji}}</span></span></p>
+</scene>

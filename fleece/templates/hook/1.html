@@ -1,0 +1,24 @@
+<template-info name="hook" version="1" kind="scene" verbatim min="1s" max="4s" regions="top bottom center"
+  use="The headline of the clip, on screen from its first frame, in 3 to 8 words: the promise, question or claim that makes a stranger stay. It has to make sense to somebody who has heard nothing yet, so say who or what it is about, and it has to be true to the word: who does what, with what, to whom. Start it at 0 seconds."
+  avoid="Anything after the first 3 seconds. The first spoken sentence, unless it is a headline by itself: captions show it anyway. Words that point at something, like this or here. Never the answer or the ending of the clip."></template-info>
+
+<prop name="before" type="text" max="54" required fact>The words that lead up to the key, 1 to 5 of them: "Nobody told me about", "He controls a robot with".</prop>
+<prop name="key" type="text" max="14" required fact lands>The one or two words that make people curious: "the bill", "his eyes". It has the accent colour, and is struck on the word that says it if that is spoken in the first 1.5 seconds, otherwise on the word with the most weight in that time.</prop>
+<prop name="after" type="text" max="30" fact>The rest, if the line goes on after the key: "until too late". 1 to 3 words.</prop>
+<prop name="joined" type="boolean" default="false">True in a script without spaces between words: Japanese, Chinese, Thai.</prop>
+
+<example duration="2.8">{ "props": { "before": "Nobody warned me about", "key": "the bill" }, "at": { "key": 0.8 } }</example>
+
+<style>
+  /* It stands complete on the first frame, which is also the picture people see before they press play. */
+  .title { width: 100%; max-width: 900px; font-size: min(104px, 29cqh); line-height: 1.0; letter-spacing: -0.03em; word-spacing: 0.09em; text-wrap: balance;
+    filter: drop-shadow(0 4px 3px rgb(0 0 0 / 0.55)) drop-shadow(0 0 26px rgb(0 0 0 / 0.55)) }
+  .strip { display: inline }   /* a theme can lay a strip behind the words */
+  .key { display: inline-block; color: var(--accent); white-space: nowrap }
+  .key.on { animation: strike 0.2s cubic-bezier(0.2, 0.7, 0.3, 1) }
+  @keyframes strike { from { scale: 1.06 } }
+</style>
+
+<scene>
+  <p class="loud title" dir="auto" out="fade" sfx="impact" sfx-volume="0.7" at="@key" fit="3"><span class="strip">{{before}}<span if="!joined"> </span><span class="key" on="@key">{{key}}</span><span if="!joined"> </span><span if="after">{{after}}</span></span></p>
+</scene>

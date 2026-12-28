@@ -182,6 +182,8 @@ FINAL_X264_PARAMS = (
 )
 
 INTERMEDIATE_CRF = 16
+# The framed picture under a layer of graphics, which is encoded once more with them.
+LAYER_BASE_CRF = 12
 
 INTERMEDIATE_VIDEO_PRESET = os.getenv("INTERMEDIATE_VIDEO_PRESET", "ultrafast").strip() or "ultrafast"
 
@@ -239,6 +241,15 @@ LAYOUT_SNAP_WINDOW = 0.6
 FIT_VISIBLE_LEVELS = (0.6, 0.7, 0.8, 0.9)
 
 FIT_DETAIL_MARGIN_FRAC = 0.03
+# A bright page, blurred, is a white wall around the picture that nobody can read a white caption on: the backdrop is dimmed.
+BACKDROP_DIM = "lutyuv=y='minval+(val-minval)*0.55'"
+
+
+def dimmed_backdrop(gate: str = "") -> str:
+    """The filter behind the blur of a backdrop, with the comma before it."""
+    from ..edit_fx import env as fx_env
+
+    return f",{BACKDROP_DIM}{gate}" if fx_env.aim_enabled() else ""
 
 FIT_ZOOM_HOLD_SECONDS = 5.0
 

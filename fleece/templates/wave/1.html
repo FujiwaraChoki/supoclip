@@ -1,0 +1,28 @@
+<template-info name="wave" version="1" kind="scene" min="0.05s" max="600s" regions="bottom"
+  use="The voice as moving bars, under the cover of a recording that has no picture of its own. The engine draws it from the sound."
+  avoid="Anything else."></template-info>
+
+<prop name="said" type="color" required>The color of what was already said: "#FFD400".</prop>
+<prop name="begin" type="number" required>Where the strip of bars stands at the start, in pixels.</prop>
+<prop name="finish" type="number" required>Where it stands at the end.</prop>
+<prop name="length" type="number" min="0" required>Seconds from one to the other.</prop>
+
+<example duration="1">{ "props": { "said": "#FFD400", "begin": 0, "finish": -140, "length": 1 } }</example>
+
+<style>
+  .wave { position: relative; width: 100%; height: 100%; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent) }
+  .side { position: absolute; top: 0; bottom: 0; width: 50%; overflow: hidden }
+  .said { left: 0; color: var(--said) }
+  .next { right: 0; color: color-mix(in srgb, var(--said) 34%, transparent) }
+  .strip { position: absolute; top: 0; left: 0; width: 1px; height: 100%; animation: wave-along var(--length) linear both }
+  .next .strip { left: -100% }
+  .strip path { stroke: currentColor; stroke-width: 8; stroke-linecap: round; fill: none }
+  @keyframes wave-along { from { transform: translateX(var(--from)) } to { transform: translateX(var(--to)) } }
+</style>
+
+<scene>
+  <div class="wave" style="--said: {{said}}; --from: {{begin}}px; --to: {{finish}}px; --length: {{length}}s">
+    <div class="side said"><svg class="strip"><path d="M0 0"></path></svg></div>
+    <div class="side next"><svg class="strip"><path d="M0 0"></path></svg></div>
+  </div>
+</scene>

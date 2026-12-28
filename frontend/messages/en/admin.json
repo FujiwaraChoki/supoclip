@@ -109,7 +109,12 @@
     "legacyBadge": "1080p kept",
     "keepHd": "Keep 1080p",
     "removeHd": "Remove 1080p",
-    "hdUpdateFailed": "Failed to update 1080p"
+    "hdUpdateFailed": "Failed to update 1080p",
+    "descriptionFleece": "Accounts with Fleece, latest first. They see the tour on their next visit.",
+    "withFleece": "With Fleece ({count})",
+    "giveFleece": "Give Fleece",
+    "removeFleece": "Remove Fleece",
+    "fleeceUpdateFailed": "Failed to update Fleece"
   },
   "explorer": {
     "title": "User Task Explorer",

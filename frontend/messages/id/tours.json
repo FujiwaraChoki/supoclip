@@ -189,5 +189,50 @@
       "title": "Atau biarkan terus mengklip",
       "body": "Nyalakan “Terus klip setiap 30 mnt” dan batch klip baru datang setiap setengah jam sampai stream selesai. Setiap batch hanya memakai menit barunya, dan kamu bisa menghentikannya kapan saja dari proyek."
     }
+  },
+  "fleece": {
+    "badge": "Akunmu sekarang punya Fleece",
+    "standard": "Standar",
+    "withFleece": "Fleece",
+    "soundOn": "Nyalakan suara",
+    "soundOff": "Matikan suara",
+    "later": "Nanti",
+    "showMe": "Tunjukkan tempatnya 👀",
+    "intro": {
+      "title": "Mesin Clipping Terbaik di Pasaran",
+      "body": "Fleece adalah mesin video buatan kami sendiri. Bukan cuma memotong dan memberi takarir: ia menonton videomu, menemukan ceritanya, lalu mengeditnya seperti seorang editor."
+    },
+    "chapters": {
+      "story": {
+        "title": "Memotong cerita, bukan sekadar bagian",
+        "body": "Fleece melihat apa yang terjadi sebelum dan sesudah sebuah momen, menyimpan kalimat yang penting, dan membuang yang melantur, jadi klipnya tetap jelas bagi yang belum pernah menonton videonya."
+      },
+      "action": {
+        "title": "Mengikuti apa yang terjadi",
+        "body": "Fleece memperhatikan gambar, bukan hanya kata-kata. Bingkainya menuju wajah, permainan, atau benda yang sedang dibahas, bahkan saat tidak ada yang bicara."
+      },
+      "words": {
+        "title": "Semua pas di kata-katanya",
+        "body": "Judul, takarir, foto, potongan, dan suara muncul tepat saat sesuatu diucapkan, dengan tampilan rapi yang cocok untuk jenis videonya."
+      },
+      "critic": {
+        "title": "Memeriksa hasil kerjanya sendiri",
+        "body": "Sebelum kamu melihat sebuah klip, Fleece menontonnya seperti orang asing yang sedang menggulir layar. Yang lemah dipotong ulang atau tidak dipakai."
+      }
+    },
+    "checks": {
+      "hook": "Dibuka dengan hook",
+      "story": "Jelas tanpa konteks",
+      "frame": "Menampilkan yang penting",
+      "ending": "Berakhir tepat di intinya"
+    },
+    "switch": {
+      "title": "Sudah aktif untukmu",
+      "body": "Setiap klip baru dibuat dengan Fleece. Tombol ini mematikannya, dan tingkat di bawahnya mengatur seberapa ramai editannya. Foto berasal dari pustaka bebas; sebagian menampilkan nama fotografernya."
+    },
+    "try": {
+      "title": "Sekarang beri ia video",
+      "body": "Tempel tautan dan tekan panah. Podcast, gim, olahraga, memasak: bawa apa saja. Prosesnya bisa sedikit lebih lama dari biasanya, karena Fleece memeriksa hasil kerjanya."
+    }
   }
 }

@@ -189,5 +189,50 @@
       "title": "Ou deixe cortando",
       "body": "Ative “Continuar cortando a cada 30 min” e um novo lote de clipes chega a cada meia hora até a live acabar. Cada lote usa só os minutos novos, e você pode parar quando quiser pelo projeto."
     }
+  },
+  "fleece": {
+    "badge": "Sua conta agora tem o Fleece",
+    "standard": "Padrão",
+    "withFleece": "Fleece",
+    "soundOn": "Ligar o som",
+    "soundOff": "Desligar o som",
+    "later": "Mais tarde",
+    "showMe": "Mostrar onde fica 👀",
+    "intro": {
+      "title": "O melhor motor de clipes do mercado",
+      "body": "O Fleece é o nosso próprio motor de vídeo. Ele não só corta e legenda o seu vídeo: ele assiste, encontra a história e edita como uma pessoa faria."
+    },
+    "chapters": {
+      "story": {
+        "title": "Corta uma história, não um trecho",
+        "body": "Ele olha o que vem antes e depois de um momento, mantém as frases que importam e tira os desvios, para o clipe fazer sentido para quem nunca viu o vídeo."
+      },
+      "action": {
+        "title": "Acompanha o que acontece",
+        "body": "Ele olha a imagem, não só as palavras. O quadro vai para o rosto, a jogada ou o objeto de que o momento trata, mesmo quando ninguém fala."
+      },
+      "words": {
+        "title": "Tudo cai na palavra",
+        "body": "Títulos, legendas, fotos, cortes e sons chegam exatamente quando algo é dito, com um visual limpo feito para aquele tipo de vídeo."
+      },
+      "critic": {
+        "title": "Confere o próprio trabalho",
+        "body": "Antes de você ver um clipe, o Fleece assiste ao corte como alguém rolando a tela. Se for fraco, volta para ser cortado de novo ou fica de fora."
+      }
+    },
+    "checks": {
+      "hook": "Começa com um gancho",
+      "story": "Faz sentido sozinho",
+      "frame": "Mostra o que importa",
+      "ending": "Termina no ponto certo"
+    },
+    "switch": {
+      "title": "Já está ligado para você",
+      "body": "Todo clipe novo é feito com o Fleece. Este botão desliga, e os níveis abaixo definem o quanto a edição é animada. As fotos vêm de bibliotecas livres; algumas mostram o nome de quem fotografou."
+    },
+    "try": {
+      "title": "Agora dê um vídeo a ele",
+      "body": "Cole um link e aperte a seta. Podcasts, games, esportes, culinária: traga o que tiver. Pode demorar um pouco mais do que antes, porque o Fleece confere o próprio trabalho."
+    }
   }
 }

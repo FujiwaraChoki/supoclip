@@ -26,6 +26,7 @@ import subprocess
 
 import numpy as np
 
+from ..edit_fx import env as fx_env
 from .common import UPSCALE_SHARPEN_FILTER, logger
 from .ffmpeg import clamp_even, round_to_even
 
@@ -49,6 +50,9 @@ SEAM_MIN_RATIO = 3.0        # its column jump over the typical column jump aroun
 SEAM_MIN_LEVEL = 6.0        # ... and at least this many grey levels on average down the column
 SEAM_FRAME_RATIO = 2.2      # one frame counts as showing the seam when its jump there is this much above its own band
 SEAM_MIN_PERSISTENCE = 0.8  # share of the frames that show it, within a column either side
+SEAM_ROW_LEVEL = 3.0        # a row shows the seam when its jump there is this many grey levels ...
+SEAM_ROW_RATIO = 2.5        # ... and this many times the jumps beside it
+SEAM_MIN_HEIGHT = 0.7       # of the rows; measured: two pictures 0.97-1.0, furniture that lines up 0.44-0.61
 SEAM_FACE_TOLERANCE = 0.01  # of the width a face box may reach over the seam and still be on its side
 SEAM_MAX_STRADDLE = 0.05    # share of the face samples allowed to have a face across the seam
 
@@ -56,6 +60,7 @@ SEAM_MAX_STRADDLE = 0.05    # share of the face samples allowed to have a face a
 FACE_SIDE_MAIN = 0.5        # one pane shows a face in at least this share of the samples ...
 FACE_SIDE_OTHER = 0.15      # ... and the other in this share, or else moves
 MOVING_PANE_LEVEL = 1.0     # mean grey-level change between samples inside a pane that counts as a live camera
+TOGETHER_LEAST = 0.3        # of the samples with a face in the pane that shows fewer: both panes have one. Else one person walks from side to side
 CROWDED_SIDE_SHARE = 0.4    # a pane with two faces in this share of the samples is a gallery, not one webcam
 
 # --- Dead borders inside a pane -------------------------------------------------
@@ -272,6 +277,21 @@ def pane_rects(frames: np.ndarray, seam: int, width: int, height: int) -> Tuple[
     return halves[0], halves[1]
 
 
+def seam_height(frames: np.ndarray, seam: int) -> float:
+    """Share of the rows in which the picture jumps at the seam. Two pictures meet from top to bottom; a chair, a
+    picture frame and a sleeve that happen to line up leave rows between them. Rows that are black on both sides
+    say nothing and do not count."""
+    column = seam - 1
+    jumps = np.median(np.abs(np.diff(frames.astype(np.float32), axis=2)), axis=0)     # (h, w - 1)
+    at = jumps[:, max(0, column - 1):column + 2].max(axis=1)
+    beside = np.concatenate([jumps[:, max(0, column - 12):max(0, column - 2)], jumps[:, column + 3:column + 13]], axis=1)
+    lit = frames[:, :, max(0, column - 12):column + 13].max(axis=(0, 2)) > DEAD_BLACK_LEVEL
+    if not lit.any():
+        return 0.0
+    shown = at >= np.maximum(SEAM_ROW_LEVEL, SEAM_ROW_RATIO * np.median(beside, axis=1))
+    return float(shown[lit].mean())
+
+
 def _side_faces(face_samples: Sequence[FaceFrame], seam_x: float, width: int) -> Tuple[List[Box], List[Box], float, float, int, int]:
     """Faces on the left and right of the seam, the share of samples with a face on each, and how many
     samples hold a face across the seam / two faces on one side."""
@@ -338,6 +358,12 @@ def analyze_call_split(
         quiet = (seam, w) if right_share < left_share else (0, seam)
         if _pane_motion(frames, *quiet) < MOVING_PANE_LEVEL:
             return None     # a still picture beside a speaker (slides, a document): not a second camera
+        if fx_env.aim_enabled() and seam_height(frames, seam) < SEAM_MIN_HEIGHT:
+            return None     # nobody on the other side and no seam from top to bottom: one camera, furniture in line
+    elif fx_env.aim_enabled():
+        together = sum(any(f[0] + f[2] / 2 < seam_x for f in there) and any(f[0] + f[2] / 2 >= seam_x for f in there) for _t, there in face_samples)
+        if together < TOGETHER_LEAST * other * len(face_samples):
+            return None     # a presenter in front of a wall of figures: now on the left of a line on it, now on the right
     left_pane, right_pane = pane_rects(frames, seam, width, height)
     return {
         "seam": int(round(seam_x)),

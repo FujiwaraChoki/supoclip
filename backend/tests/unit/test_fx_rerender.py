@@ -357,3 +357,14 @@ async def test_a_new_section_download_of_the_same_clip_reuses_its_plan(monkeypat
         clip_index=0, hook_title=None, max_clip_seconds=None, stored=stored,
     )
     assert again_max[0].rule == "re-resolve" and calls["llm"] == 1
+
+
+def test_a_cockpit_that_calls_retard_twice_is_not_censored():
+    from src.edit_fx.beats import _confirmed_swear, _swear_matches, _timed
+
+    def said(text):
+        return _timed([{"text": word, "start": i * 0.5, "end": i * 0.5 + 0.4} for i, word in enumerate(text.split())])
+
+    assert _swear_matches(said("Priorities left. Retard. Retard. With seconds")) == []
+    assert _swear_matches(said("he is a retard. And so")) == [(3, 3)]
+    assert _confirmed_swear(said("Priorities left. Retard. Retard. With"), 2, 2) is None

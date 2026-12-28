@@ -1,0 +1,14 @@
+/* Sign at night: dark glass, thin lit edges, glow in the colour of the text. */
+:host { --halo: drop-shadow(0 0 0.14em rgb(0 0 0 / 0.8)); --glow: var(--accent); font-weight: 700 }
+.accent2 { --glow: var(--accent2) }
+.good { --glow: var(--good) }
+.bad { --glow: var(--bad) }
+.loud {
+  letter-spacing: -0.02em;
+  -webkit-text-stroke: min(calc(var(--stroke) * 2), 0.08em) var(--ink);
+  filter: drop-shadow(0 0 0.05em var(--glow)) drop-shadow(0 0 0.2em color-mix(in srgb, var(--glow) 65%, transparent));
+}
+.pill, .card {
+  border: 3px solid var(--glow);
+  box-shadow: 0 0 26px color-mix(in srgb, var(--glow) 50%, transparent), inset 0 0 26px color-mix(in srgb, var(--glow) 16%, transparent);
+}

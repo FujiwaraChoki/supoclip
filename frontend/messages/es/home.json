@@ -435,6 +435,10 @@
       "motion": "Movimiento",
       "retention": "Que sigan mirando"
     },
+    "fleece": {
+      "name": "Fleece",
+      "hint": "Corta la historia, encuadra lo importante y pone títulos, subtítulos y gráficos sobre las palabras"
+    },
     "options": {
       "sfx": {
         "label": "Efectos de sonido",

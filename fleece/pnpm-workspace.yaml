@@ -1,0 +1,3 @@
+packages: []
+allowBuilds:
+  onnxruntime-node: false

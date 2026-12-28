@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Sequence
 
 CENSOR_MIN_OVERLAP = 0.03   # a word is censored when a bleep covers at least 30 ms of it (or all of it)
@@ -12,15 +13,18 @@ def censor_text(text: str) -> str:
     """Keep the first letter, replace every later letter with ``*``; digits, punctuation and spaces stay.
 
     Letters are Unicode letters (``str.isalpha``, the same set as JavaScript's ``\\p{L}``), walked by code point:
+    A mark that belongs to a masked letter (a Hindi vowel sign, a combining accent) goes with it.
     ``"fuck!"`` → ``"f***!"``, ``"Scheiße"`` → ``"S******"``, ``"блядь"`` → ``"б****"``.
     """
-    seen_letter = False
+    seen_letter = masked = False
     out = []
     for char in text:
         if char.isalpha():
-            out.append("*" if seen_letter else char)
+            masked = seen_letter
+            out.append("*" if masked else char)
             seen_letter = True
-        else:
+        elif not (masked and unicodedata.category(char).startswith("M")):
+            masked = False
             out.append(char)
     return "".join(out)
 

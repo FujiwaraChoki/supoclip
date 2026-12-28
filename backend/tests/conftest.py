@@ -37,6 +37,16 @@ from src.main import create_app
 from src import feature_flags as feature_flags_module
 
 
+@pytest.fixture
+def fleece_clip():
+    """The code under test runs for a clip with Fleece's graphics (``edit_fx.env.start_job``)."""
+    from src.edit_fx.env import start_job
+
+    start_job(True)
+    yield
+    start_job(False)
+
+
 class _FakeRedisPool:
     async def ping(self):
         return True

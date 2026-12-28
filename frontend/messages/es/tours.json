@@ -189,5 +189,50 @@
       "title": "O deja que siga recortando",
       "body": "Activa “Seguir recortando cada 30 min” y llegará una nueva tanda de clips cada media hora hasta que acabe el directo. Cada tanda usa solo sus minutos nuevos y puedes detenerlo cuando quieras desde el proyecto."
     }
+  },
+  "fleece": {
+    "badge": "Tu cuenta ya tiene Fleece",
+    "standard": "Estándar",
+    "withFleece": "Fleece",
+    "soundOn": "Activar el sonido",
+    "soundOff": "Quitar el sonido",
+    "later": "Más tarde",
+    "showMe": "Enséñame dónde 👀",
+    "intro": {
+      "title": "El mejor motor de clips del mercado",
+      "body": "Fleece es nuestro propio motor de vídeo. No solo corta y subtitula tu vídeo: lo mira, encuentra la historia y la edita como lo haría una persona."
+    },
+    "chapters": {
+      "story": {
+        "title": "Corta una historia, no un trozo",
+        "body": "Mira lo que pasa antes y después de un momento, se queda con las frases que importan y quita los rodeos, para que el clip lo entienda quien nunca vio el vídeo."
+      },
+      "action": {
+        "title": "Sigue lo que pasa",
+        "body": "Se fija en la imagen y no solo en las palabras. El encuadre va a la cara, la jugada o el objeto del que trata el momento, aunque nadie hable."
+      },
+      "words": {
+        "title": "Todo cae en la palabra",
+        "body": "Títulos, subtítulos, fotos, cortes y sonidos llegan justo cuando se dice algo, con un estilo limpio hecho para ese tipo de vídeo."
+      },
+      "critic": {
+        "title": "Revisa su propio trabajo",
+        "body": "Antes de que veas un clip, Fleece mira el corte como alguien que pasa de largo. Si es flojo, se vuelve a cortar o se descarta."
+      }
+    },
+    "checks": {
+      "hook": "Empieza con un gancho",
+      "story": "Se entiende por sí solo",
+      "frame": "Muestra lo importante",
+      "ending": "Termina en el punto clave"
+    },
+    "switch": {
+      "title": "Ya lo tienes activado",
+      "body": "Cada clip nuevo se hace con Fleece. Este interruptor lo desactiva y los niveles de abajo deciden lo animada que es la edición. Las fotos vienen de bibliotecas libres; algunas muestran el nombre de quien las hizo."
+    },
+    "try": {
+      "title": "Ahora dale un vídeo",
+      "body": "Pega un enlace y pulsa la flecha. Pódcast, videojuegos, deporte, cocina: trae lo que tengas. Puede tardar un poco más que antes, porque Fleece revisa su trabajo."
+    }
   }
 }

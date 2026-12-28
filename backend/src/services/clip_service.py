@@ -73,13 +73,19 @@ from ..source_range import (
     release_part_link,
 )
 from ..stream_source import download_stream_sections
-from .video_service import fx_lines_for_ranges, fx_words_for_ranges, resolve_upload_for_edit
+from .video_service import (
+    fx_lines_for_ranges,
+    fx_words_for_ranges,
+    resolve_upload_for_edit,
+    with_original_source_times,
+)
 from ..config import get_config
 from ..repositories.branding_repository import BrandingRepository, Workspace
 from ..repositories.task_repository import KEEP_EDIT_STYLE
 from ..clip_source_map import (
     FX_LEVELS,
     MIN_RANGE_SECONDS,
+    client_fx_level,
     load_clip_edit_fx,
     save_clip_edit_fx,
 )
@@ -88,7 +94,8 @@ from ..edit_fx.contracts import EditBeats, FxPlan
 from ..edit_fx.jobs import FxJob, fx_active
 from ..edit_fx.mapping import BEAT_ID_MAX
 from ..edit_fx.reactions import ensure_reaction_file
-from ..edit_fx.settings import read_edit_style
+from ..edit_fx.env import start_job
+from ..edit_fx.settings import task_edit_style
 from ..edit_fx.shift import (
     _prefixed as _prefixed_id,
     concat_plans,
@@ -99,6 +106,7 @@ from ..edit_fx.shift import (
 )
 from ..edit_fx.warp import Warp, identity_warp, slice_warp, warp_from_json
 from ..emoji_captions import normalize_token
+from ..media.fleece import available as fleece_available, merge_plans
 from ..media.fx_chain import FxRenderInput
 
 logger = logging.getLogger(__name__)
@@ -523,6 +531,7 @@ class _FxClipState:
     face_track: Optional[Dict[str, Any]]
     fx_level: Optional[str]
     warp: Warp
+    fleece_plan: Optional[Dict[str, Any]] = None   # the clip's graphics, in source time: any cut can carry it as it is
 
     def edit_duration(self, out_duration: float) -> float:
         """E length of the clip whose mp4 lasts ``out_duration`` (F)."""
@@ -551,6 +560,7 @@ def _load_fx_state(path: Path) -> Optional[_FxClipState]:
         beats=beats,
         face_track=sidecar["face_track"],
         fx_level=sidecar["fx_level"],
+        fleece_plan=sidecar["fleece_plan"],
         warp=warp_from_json(sidecar["applied_warp"], plan.edit_duration if plan is not None else None),
     )
 
@@ -568,10 +578,12 @@ def _fx_level(state: _FxClipState, clip: Dict[str, Any]) -> str:
 def _fx_meta(plan: FxPlan, level: str) -> Dict[str, Any]:
     """``generated_clips.fx_meta`` for an edited FX clip (the same keys ``save_fx_render`` returns)."""
     return {
-        "fx_level": level,
+        "fx_level": client_fx_level(level),
         "timing": plan.timing,
         "intensity": plan.style.intensity,
         "template": plan.template,
+        # Asked for: whether the clip really has them (the page says when it does not).
+        **({"graphics": level == "fleece"} if plan.style.graphics else {}),
     }
 
 
@@ -584,6 +596,7 @@ def _save_cut_fx(
     face_track: Optional[Dict[str, Any]],
     level: str,
     warp: Warp,
+    fleece_plan: Optional[Dict[str, Any]] = None,
 ) -> None:
     """The FX keys of an mp4 cut from (or concatenated out of) FX clips. A clip whose plan was unreadable keeps no
     FX keys rather than a plan for another timeline."""
@@ -598,6 +611,7 @@ def _save_cut_fx(
         face_track=face_track,
         fx_level=level,
         applied_warp=warp.to_json(),
+        fleece_plan=fleece_plan if fleece_plan is not None else state.fleece_plan,
     )
 
 
@@ -745,10 +759,13 @@ def _local_timeline(video_path: Path, ranges: list, offsets: list[float]) -> tup
 
 
 def _transcript_fx_words(video_path: Path, ranges: list, offsets: list[float]) -> list[dict]:
-    """Caption words for a replayed FX render: the transcript on the clip timeline, with ids."""
+    """Caption words for a replayed FX render: the transcript on the clip timeline, with ids and the times in the
+    original video (graphics follow those, whatever sections were downloaded this time)."""
     transcript = load_cached_transcript_data(video_path)
+    time_map = load_time_map(video_path)
     words, _ = words_with_timing(
-        fx_words_for_ranges(transcript, ranges, offsets), fx_lines_for_ranges(transcript, ranges, offsets)
+        with_original_source_times(fx_words_for_ranges(transcript, ranges, offsets), time_map),
+        with_original_source_times(fx_lines_for_ranges(transcript, ranges, offsets), time_map),
     )
     return words
 
@@ -1047,7 +1064,8 @@ class ClipEditingMixin:
         segments = []
         # Dynamic edits (§13.1): each clip's stored FX keys ride on its segment, and the renderer decides per clip
         # whether to reuse, re-resolve, re-anchor or plan. Legacy clips with a legacy target add nothing.
-        style = read_edit_style(task.get("edit_style"))
+        style = task_edit_style(task.get("edit_style"))
+        start_job(style.active and style.graphics and fleece_available())
         clips_with_fx = 0
         logos = await self._clip_logos(task, clips)
         for clip in clips:
@@ -1717,6 +1735,7 @@ class ClipEditingMixin:
         caption_edit: Optional[Dict[str, Any]] = None,
         caption_override: Optional[Dict[str, Any]] = None,
         workflow_meta: Optional[Dict[str, Any]] = None,
+        fleece_plan: Optional[Dict[str, Any]] = None,
     ) -> _FxRender:
         """Render ``source_ranges`` (S, at ``output_offsets`` on the E timeline) once, with ``plan`` replayed.
 
@@ -1725,6 +1744,7 @@ class ClipEditingMixin:
         edit's placement. Writes the new clip's sidecar (source map, B-roll, FX keys, vertical layout) after the
         720p cap.
         """
+        start_job(plan.style.active and plan.style.graphics and fleece_available(fleece_plan))
         download_quality, output_short_side = await self._media_limits(task.get("user_id"))
         video_path, downloaded = await self._edit_source_video(task, task_id, source_ranges, download_quality)
         output_dir = Path(self.config.temp_dir) / "clips"
@@ -1742,6 +1762,7 @@ class ClipEditingMixin:
             if not bounds:
                 raise ValueError("Clip source timing is unavailable")
             override = caption_override
+            transcript_words: Optional[list[dict]] = None
             add_subtitles = bool(settings.get("add_subtitles", True))
             if caption_edit is not None:
                 words, spoken = await run_in_thread(
@@ -1749,6 +1770,10 @@ class ClipEditingMixin:
                     float(plan.edit_duration), local_offsets,
                 )
                 plan = _drop_stale_accents(plan, words, spoken)
+                if plan.style.graphics:
+                    transcript_words = await run_in_thread(
+                        _transcript_fx_words, video_path, local_ranges, local_offsets
+                    )
                 override = {
                     "words": words,
                     "highlight_words": list(caption_edit.get("highlight_words") or []),
@@ -1779,7 +1804,8 @@ class ClipEditingMixin:
                     broll_overlays=overlays,
                     output_offsets=local_offsets,
                     **({"point_labels": point_labels} if point_labels else {}),
-                    fx=FxRenderInput(plan=plan, words=words, reaction_files=reaction_files, face_track=face_track),
+                    fx=FxRenderInput(plan=plan, words=words, reaction_files=reaction_files, face_track=face_track,
+                                     fleece_plan=fleece_plan, spoken=transcript_words),
                     **({"caption_override": override} if override else {}),
                     **({"logo": logo} if logo else {}),
                 )
@@ -1862,6 +1888,7 @@ class ClipEditingMixin:
                 plan=plan, style=state.style, beats=beats, face_track=None, broll=broll, prefix="trim",
                 caption_override=_stored_caption_override(caption_settings, task),
                 workflow_meta=trimmed_meta if trimmed_meta is not None else meta,
+                fleece_plan=state.fleece_plan,
             )
             output_path, duration, fx_meta = render.path, render.duration, render.fx_meta
             if caption_settings:
@@ -1954,6 +1981,7 @@ class ClipEditingMixin:
                     prefix=f"split_{'ab'[index]}",
                     caption_override=_stored_caption_override(caption_settings, task),
                     workflow_meta=metas[index] if metas[index] is not None else clip.get("workflow_meta"),
+                    fleece_plan=state.fleece_plan,
                 )
                 half.update(path=render.path, duration=render.duration, fx_meta=render.fx_meta)
                 if caption_settings:
@@ -2079,6 +2107,9 @@ class ClipEditingMixin:
         ])
         levels = [_fx_level(part["state"], part["clip"]) for part in parts if part["state"] is not None]
         level = min(levels, key=FX_LEVELS[::-1].index) if levels else "full"
+        fleece_plan = merge_plans([
+            part["state"].fleece_plan if part["state"] is not None else None for part in parts
+        ])
         merged_bounds = source_range_bounds(merged_ranges)
         text = " ".join((c.get("text") or "").strip() for c in ordered if c.get("text"))
         first = ordered[0]
@@ -2091,6 +2122,7 @@ class ClipEditingMixin:
                 task_id, task=task, clip=first, source_ranges=merged_ranges, output_offsets=merged_offsets,
                 plan=plan, style=base_state.style, beats=beats, face_track=None, broll=merged_broll,
                 prefix="merge", workflow_meta=_unplanned_meta(first["workflow_meta"]) if first.get("workflow_meta") else {},
+                fleece_plan=fleece_plan,
             )
             merged_path, duration, fx_meta = render.path, render.duration, render.fx_meta
             start_time = self._seconds_to_mmss(merged_bounds[0])
@@ -2111,7 +2143,7 @@ class ClipEditingMixin:
                     (part["state"].face_track if part["state"] is not None else None, part["edit_duration"])
                     for part in parts
                 ]),
-                level=level, warp=warp,
+                level=level, warp=warp, fleece_plan=fleece_plan,
             )
             duration = await run_in_thread(rendered_clip_duration, merged_path, merged_ranges, merged_offsets)
             fx_meta = _fx_meta(plan, level) if plan is not None else next(
@@ -2160,6 +2192,7 @@ class ClipEditingMixin:
         render = await self._render_fx_from_source(
             task_id, task=task, clip=clip, source_ranges=source_ranges, output_offsets=offsets,
             plan=state.plan, style=state.style, beats=state.beats, face_track=state.face_track,
+            fleece_plan=state.fleece_plan,
             # The clip timeline is unchanged, so its cutaways go back on as they were.
             broll=load_clip_broll(input_path), prefix="caption",
             caption_edit={
@@ -2307,6 +2340,7 @@ class ClipEditingMixin:
             "edit_style": sidecar["style"],
             "face_track": sidecar["face_track"],
             "edit_fx_warp": sidecar["applied_warp"],
+            "fleece_plan": sidecar["fleece_plan"],
         }
 
     @staticmethod

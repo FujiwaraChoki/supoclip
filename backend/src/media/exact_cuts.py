@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from ..edit_fx import env as fx_env
 from .common import logger
 
 # A sample stamped ``t`` shows a frame from t - 1/6 to t + 1/6. The first sample of a new shot is the
@@ -46,6 +47,29 @@ JUMP_MIN_SHIFT = 0.15
 JUMP_MIN_SIZE = 1.8
 JUMP_KNOWN = 0.4
 MAX_JUMPS = 8
+# The tracked face is the largest one. Of two equally large faces it is now the one and now the other, by the noise of the
+# encoder, and nobody moved: a face this close (of the frame width; its own height up and down) and this much alike in area is
+# the same one, seen before as well as after.
+SAME_FACE_SHIFT = 0.03
+SAME_FACE_SIZE = 1.5
+
+# A shot shorter than two samples (a listener's face for half a second) has one cut that is found and one that is not.
+# Nothing but a cut changes the whole picture this much (levels) in a frame or two.
+SURE_CUT = 40.0
+SHORT_SHOT = (0.2, 1.0)        # seconds from the cut that is known
+
+# A cut nothing in the samples gave away: quick editing leaves no calm sample to stand out from, and in dark footage no change
+# is large. At the full frame rate the arrangement of the picture is compared across the cut and on both sides of it. Within a
+# shot it stays alike even when people dance; judder, a flash and falling confetti do not change it for good.
+CLEAR_ACROSS = 0.8             # correlation of the pictures before and after, at most
+CLEAR_MARGIN = 0.22            # ... and so much below that of neighbours in the same shot
+CLEAR_STEP = 3                 # frames between those neighbours
+ALONE_STEP = 30.0             # grey levels: the one change of a picture that is a cut by itself, in whatever turmoil it stands ...
+ALONE_OVER = 4.0              # ... when it is so many times the changes right before and right after it ...
+ALONE_ACROSS = 0.5            # ... and the pictures on its two sides have no more than this in common
+CLEAR_APART = 0.2              # seconds to the next cut
+PROBE_ROWS = 36                # of the pictures ``frame_changes`` reads
+LIVE_ROW = 24                  # levels: a row that never gets brighter is a black bar
 
 Slice = Dict[str, Any]
 HardCut = Tuple[float, float]  # (clip time, picture change across the cut)
@@ -91,12 +115,16 @@ def _with_strength(times: Sequence[float], thumbnails: np.ndarray, hard: Sequenc
     stamps = np.asarray(times[:count], dtype=np.float64)
     pix = thumbnails[:count].astype(np.int16)
     found: List[HardCut] = []
+    places = sorted(int(np.searchsorted(stamps, cut)) for cut in hard) if fx_env.aim_enabled() else []
     for cut in hard:
         after = int(np.searchsorted(stamps, cut))
         if not 0 < after < count:
             continue
         # A transition takes up to three frames: compare the frames either side of it.
         low, high = max(0, after - 2), min(count - 1, after + 1)
+        # A graphic that flickers right before the cut is not the cut: its frames do not count the change of the other.
+        low = max([low, *(place for place in places if place < after)])
+        high = min([high, *(place - 1 for place in places if place > after)])
         found.append((float(cut), float(np.abs(pix[high] - pix[low]).mean())))
     return found
 
@@ -139,9 +167,30 @@ def hard_cuts_near(
     return sorted(hard)
 
 
-def subject_jumps(track: Sequence[Tuple[Any, ...]], cuts: Sequence[float], width: int) -> List[float]:
-    """Sample times, away from the known cuts, at which the tracked face is elsewhere or another size."""
+def _tracked(boxes: Sequence[Sequence[float]], x: float, width: int) -> Optional[Sequence[float]]:
+    """The largest of ``boxes`` whose middle is the tracked ``x``."""
+    here = [box for box in boxes if abs(box[0] + box[2] / 2 - x) <= 0.002 * width]
+    return max(here, key=lambda box: box[2] * box[3], default=None)
+
+
+def _still_there(face: Optional[Sequence[float]], boxes: Sequence[Sequence[float]], width: int) -> bool:
+    if face is None:
+        return False
+    x, y, w, h = face
+    for bx, by, bw, bh in boxes:
+        small, large = sorted((w * h, bw * bh))
+        if (abs(bx + bw / 2 - x - w / 2) <= SAME_FACE_SHIFT * width and abs(by + bh / 2 - y - h / 2) <= h
+                and large <= SAME_FACE_SIZE * small):
+            return True
+    return False
+
+
+def subject_jumps(track: Sequence[Tuple[Any, ...]], cuts: Sequence[float], width: int,
+                  face_samples: Sequence[Tuple[Any, ...]] = ()) -> List[float]:
+    """Sample times, away from the known cuts, at which the tracked face is elsewhere or another size. Where ``face_samples``
+    show that the face it was is still there, or that the face it is now was there already, only the choice between the two changed."""
     found: List[float] = []
+    seen = {float(time): boxes for time, boxes in face_samples}
     for (before_t, before_x, before_area), (time, x, area) in zip(track, track[1:]):
         if before_x is None or x is None or time - before_t > 0.5:
             continue
@@ -149,8 +198,85 @@ def subject_jumps(track: Sequence[Tuple[Any, ...]], cuts: Sequence[float], width
             continue
         small, large = sorted((float(before_area), float(area)))
         if abs(x - before_x) >= JUMP_MIN_SHIFT * width or (small > 0 and large >= JUMP_MIN_SIZE * small):
+            before, now = seen.get(float(before_t), ()), seen.get(float(time), ())
+            if _still_there(_tracked(before, before_x, width), now, width) or _still_there(_tracked(now, x, width), before, width):
+                continue
             found.append(float(time))
     return found if len(found) <= MAX_JUMPS else []
+
+
+def cuts_of_short_shots(cuts: Sequence[float], hard: Sequence[HardCut]) -> List[float]:
+    """The unmistakable ``hard`` cuts close to one of ``cuts`` that no sample gave away."""
+    return [
+        time for time, strength in hard
+        if strength >= SURE_CUT and all(abs(time - cut) >= SHORT_SHOT[0] for cut in cuts) and any(abs(time - cut) <= SHORT_SHOT[1] for cut in cuts)
+    ]
+
+
+def clear_cuts(times: Sequence[float], frames: np.ndarray, hard: Sequence[float]) -> List[float]:
+    """The ``hard`` cuts after which the picture is another one, however dark or lively it is."""
+    count = min(len(times), len(frames))
+    if count < 4 * CLEAR_STEP:
+        return []
+    pictures = frames[:count].reshape(count, PROBE_ROWS, -1)
+    live = pictures.max(axis=(0, 2)) > LIVE_ROW
+    flat = (pictures[:, live] if live.sum() >= PROBE_ROWS // 3 else pictures).reshape(count, -1)
+    stamps = np.asarray(times[:count], dtype=np.float64)
+
+    def shape(i: int) -> np.ndarray:
+        row = flat[i].astype(np.float32)
+        row -= row.mean()
+        return row / max(float(np.sqrt((row ** 2).sum())), 1e-3)
+
+    found: List[float] = []
+    for cut in hard:
+        after = int(np.searchsorted(stamps, cut))
+        low, high = after - 2, after + 1
+        if low < CLEAR_STEP or high + CLEAR_STEP >= count:
+            continue
+        before2, before, behind, behind2 = (shape(i) for i in (low - CLEAR_STEP, low, high, high + CLEAR_STEP))
+        across = max(float(a @ b) for a in (before2, before) for b in (behind, behind2))
+        same = min(float(before2 @ before), float(behind @ behind2))
+        if across < CLEAR_ACROSS and same - across >= CLEAR_MARGIN and (not found or cut - found[-1] >= CLEAR_APART):
+            found.append(float(cut))
+    return found
+
+
+def cuts_alone(times: Sequence[float], frames: np.ndarray) -> List[float]:
+    """Cuts into turmoil: a cook, and from one frame to the next a pan that is tossed. What moves half a second later says
+    nothing against a cut whose neighbours are calm."""
+    count = min(len(times), len(frames))
+    if count < 8:
+        return []
+    flat = frames[:count].reshape(count, -1).astype(np.float32)
+    steps = np.abs(np.diff(flat, axis=0)).mean(axis=1)
+
+    def alike(a: int, b: int) -> float:
+        one, two = flat[a] - flat[a].mean(), flat[b] - flat[b].mean()
+        return float(one @ two) / max(float(np.sqrt((one ** 2).sum() * (two ** 2).sum())), 1e-3)
+
+    return [(float(times[i]) + float(times[i + 1])) / 2 for i in range(2, count - 4)
+            if steps[i] >= ALONE_STEP and steps[i] >= ALONE_OVER * max(steps[i - 1], steps[i + 1], 1.0)
+            and max(alike(i, i + 1), alike(i, i + 3), alike(i - 2, i + 1)) <= ALONE_ACROSS]
+
+
+def every_frame(input_path: Path, *, clip_start: float = 0.0, clip_duration: Optional[float] = None,
+                keep_ranges: Optional[Sequence[Tuple[float, float]]] = None,
+                output_offsets: Optional[Sequence[float]] = None) -> Tuple[List[HardCut], List[float]]:
+    """All hard cuts of the clip with their strength, and those among them that are clear on their own."""
+    from . import interview_layout
+
+    whole: Slice = {}
+    if keep_ranges and len(keep_ranges) >= 2:
+        whole = {"keep_ranges": keep_ranges, **({"output_offsets": output_offsets} if output_offsets is not None else {})}
+    elif clip_duration is not None:
+        whole = {"clip_start": clip_start, "clip_duration": clip_duration}
+    times, frames = interview_layout.frame_changes(input_path, **whole)
+    hard = interview_layout.precise_cuts(times, frames, [])
+    alone = cuts_alone(times, frames)
+    hard = sorted([*hard, *(cut for cut in alone if all(abs(cut - known) > 0.02 for known in hard))])
+    clear = clear_cuts(times, frames, hard)
+    return _with_strength(times, frames, hard), sorted([*clear, *(cut for cut in alone if all(abs(cut - known) >= CLEAR_APART for known in clear))])
 
 
 def on_exact_cuts(
@@ -215,11 +341,20 @@ def exact_scene_cuts(
         return unchanged
     try:
         inside = [c for c in cuts if 0 < c < duration]
-        jumps = [t for t in subject_jumps(track, inside, width) if 0 < t < duration] if width > 0 else []
-        if not inside and not jumps:
+        jumps = [t for t in subject_jumps(track, inside, width, face_samples) if 0 < t < duration] if width > 0 else []
+        clear: List[float] = []
+        if fx_env.aim_enabled():
+            hard, clear = every_frame(input_path, **slice_kwargs)
+        elif not inside and not jumps:
             return unchanged
-        hard = hard_cuts_near(input_path, [*inside, *jumps], duration, **slice_kwargs)
+        else:
+            hard = hard_cuts_near(input_path, [*inside, *jumps], duration, **slice_kwargs)
         result = on_exact_cuts(cuts, hard, track, face_samples, context, jumps)
+        if missed := [cut for cut in clear if 0 < cut < duration and all(abs(cut - known) >= CLEAR_APART for known in result[0])]:
+            logger.info("Cuts that only every frame shows: %s", [round(cut, 2) for cut in missed])
+            result = (sorted([*result[0], *missed]), *result[1:])
+        if fx_env.aim_enabled() and (short := cuts_of_short_shots(result[0], hard)):
+            result = (sorted([*result[0], *short]), *result[1:])
     except Exception as exc:  # noqa: BLE001 - the layout is planned on the sampled cuts
         logger.warning("Frame-accurate cut search failed (%s); switching on sampled cuts", exc)
         return unchanged

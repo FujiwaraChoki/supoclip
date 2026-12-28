@@ -646,6 +646,12 @@ def test_a_fit_too_short_to_read_between_two_crops_fills_the_frame():
     assert stable[1]["x"] == 0.3
 
 
+def test_what_no_crop_held_stays_wide_however_short_it_is():
+    plan = [entry(0, 5, "face", "confident_subject"), {**entry(5, 7.2, "fit", "wide_subject"), "missed": True, "window": (0.62, 300.0)},
+            entry(7.2, 12, "face", "confident_subject")]
+    assert [(p["kind"], p.get("window")) for p in stabilize_layout_plan(plan)] == [("face", None), ("fit", (0.62, 300.0)), ("face", None)]
+
+
 def test_a_fit_long_enough_to_read_between_two_crops_stays():
     plan = [
         entry(0, 5, "face", "confident_subject"),
@@ -818,3 +824,23 @@ def test_a_few_face_shots_among_many_without_are_each_framed_on_their_face():
         left = eval(expression, {"t": t, "pick": lambda c, a, b: a if c else b,  # noqa: S307
                                  "lt": lambda a, b: a < b, "gte": lambda a, b: a >= b})
         assert left + 100 < face < left + 506
+
+
+@pytest.mark.usefixtures("fleece_clip")
+def test_a_chart_on_plain_ground_keeps_its_whole_width():
+    from src.media.scene_context import PLAIN_GROUND, _plain_ground
+
+    chart = [SceneEvidence(t / 2, plain_ground=0.9, detail_left=0.05, detail_right=0.95) for t in range(12)]
+    (shot,) = build_context_layout_plan(chart, [], 6.0, 0.316)
+    assert (shot["kind"], shot["reason"]) == ("fit", "drawn_picture")
+    for film in (replace(chart[0], plain_ground=0.3), replace(chart[0], detail_left=0.4, detail_right=0.6), replace(chart[0], camera_motion=0.02)):
+        (shot,) = build_context_layout_plan([replace(film, time=t / 2) for t in range(12)], [], 6.0, 0.316)
+        assert shot["kind"] == "cover"
+    paper = np.full((360, 640), 250, np.uint8)
+    paper[200:280, 230:560] = 120
+    assert _plain_ground(paper) > PLAIN_GROUND
+    dark = np.full((360, 640), 12, np.uint8)
+    dark[60:300, 250:380] = 150
+    assert _plain_ground(dark) >= 0.85
+    dark[:, 100:500] = 90
+    assert _plain_ground(dark) == 0.0 or _plain_ground(dark) < PLAIN_GROUND + 0.1

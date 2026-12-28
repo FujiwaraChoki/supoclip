@@ -22,6 +22,7 @@ from pydantic import ValidationError
 
 from .compat import known_fields, log_dropped
 from .contracts import EditStyle
+from .env import fleece_everywhere
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,12 @@ def parse_edit_style(raw: object) -> EditStyle:
     except ValidationError as exc:
         problems = sorted({".".join(str(part) for part in error["loc"]) or "edit_style" for error in exc.errors()})
         raise EditStyleError(f"Invalid edit_style setting: {', '.join(problems)}") from None
+
+
+def task_edit_style(raw: object) -> EditStyle:
+    """``read_edit_style`` for a task that renders now: with ``FLEECE_DEFAULT`` its clips get the graphics."""
+    style = read_edit_style(raw)
+    return style.model_copy(update={"graphics": True}) if style.active and fleece_everywhere() else style
 
 
 def read_edit_style(raw: object) -> EditStyle:

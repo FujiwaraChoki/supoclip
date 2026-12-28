@@ -1,0 +1,5 @@
+/* Editorial look: light weight, generous corners, soft light. */
+:host { --halo: drop-shadow(0 0.02em 0.04em rgb(0 0 0 / 0.6)) drop-shadow(0 0 0.2em rgb(0 0 0 / 0.6)); font-weight: 500 }
+.loud { font-weight: 600; letter-spacing: -0.045em; line-height: 1.04; filter: var(--halo) }
+.pill, .card { box-shadow: 0 18px 50px rgb(20 16 10 / 0.24) }
+.pill { font-weight: 550; letter-spacing: -0.015em }

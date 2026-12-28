@@ -352,7 +352,8 @@
     "leaveTitle": "Seu clipe ainda não tem estas edições",
     "leaveDescription": "Suas edições estão guardadas como rascunho, mas o clipe da sua biblioteca ainda é a versão anterior. Salve o clipe para atualizar, ou saia e retome o rascunho depois.",
     "leaveWithDraft": "Sair e manter o rascunho",
-    "saveClipAndLeave": "Salvar clipe e sair"
+    "saveClipAndLeave": "Salvar clipe e sair",
+    "animatedGraphics": "Os gráficos animados ainda não estão no estúdio. Se você salvar este clipe aqui, ele fica com as legendas e o título do estúdio."
   },
   "shortcuts": {
     "cuts": "Corte anterior / próximo",

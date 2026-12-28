@@ -178,6 +178,30 @@ x-backend-environment: &backend-environment
   FX_LIBRARY_DIR: "${FX_LIBRARY_DIR:-/app/fx_library}"
   FX_LOUDNORM: "${FX_LOUDNORM:-static}"
   FX_CHAIN_MODE: "${FX_CHAIN_MODE:-pipe}"
+  # Fleece, our own video engine (docs/dynamic-edits.md), when the image was built with FLEECE=on. FLEECE_RUNTIME=off is the kill switch.
+  FLEECE_RUNTIME: "${FLEECE_RUNTIME:-on}"
+  FLEECE_DEFAULT: "${FLEECE_DEFAULT:-off}"
+  # Two parts of Fleece: a vision model cuts the clip into a story, and frames shots without a close face.
+  # auto = for the clips made with Fleece; on = for every clip; off = never.
+  STORY_CUT: "${STORY_CUT:-auto}"
+  STORY_MODEL: "${STORY_MODEL:-}"
+  STORY_EFFORT: "${STORY_EFFORT:-medium}"
+  STORY_CRITIC_MODEL: "${STORY_CRITIC_MODEL:-}"
+  FINAL_LOOK: "${FINAL_LOOK:-on}"
+  AIM_FRAMING: "${AIM_FRAMING:-auto}"
+  AIM_MODEL: "${AIM_MODEL:-}"
+  AIM_EFFORT: "${AIM_EFFORT:-medium}"
+  FLEECE_PLAN_MODEL: "${FLEECE_PLAN_MODEL:-gpt-6-luna}"
+  FLEECE_PLAN_EFFORT: "${FLEECE_PLAN_EFFORT:-medium}"
+  FLEECE_PLAN_TIMEOUT_SECONDS: "${FLEECE_PLAN_TIMEOUT_SECONDS:-240}"
+  FLEECE_RENDER_TIMEOUT_SECONDS: "${FLEECE_RENDER_TIMEOUT_SECONDS:-420}"
+  FLEECE_CONCURRENCY: "${FLEECE_CONCURRENCY:-2}"
+  FLEECE_THREADS: "${FLEECE_THREADS:-4}"
+  FLEECE_MAX_RENDERS: "${FLEECE_MAX_RENDERS:-2}"
+  FLEECE_PICTURES: "${FLEECE_PICTURES:-}"
+  PICTURES_USER_AGENT: "${PICTURES_USER_AGENT:-}"
+  OPENVERSE_CLIENT_ID: "${OPENVERSE_CLIENT_ID:-}"
+  OPENVERSE_CLIENT_SECRET: "${OPENVERSE_CLIENT_SECRET:-}"
   REACTIONS_PROVIDER: "${REACTIONS_PROVIDER:-off}"
   GIPHY_API_KEY: "${GIPHY_API_KEY:-}"
 
@@ -323,6 +347,8 @@ services:
       dockerfile: backend/Dockerfile
       args:
         BACKEND_CPU_ONLY: ${BACKEND_CPU_ONLY:-false}
+        # on: build Fleece into the image, for animated graphics (docs/dynamic-edits.md). linux/amd64 only.
+        FLEECE: ${FLEECE:-off}
     container_name: supoclip-backend
     # linux/amd64 by default, including on Apple Silicon (emulated). Set
     # BACKEND_PLATFORM=linux/arm64 with BACKEND_CPU_ONLY=true for a native

@@ -401,3 +401,34 @@ async def test_edit_styles_route_is_not_captured_as_a_task_id(client, db_session
     assert web.json()["enabled"] is False and ios.json()["enabled"] is True
     assert web.json()["intensities"] == ["off", "subtle", "bold", "max"]
     assert web.json()["templates"] == ["highlighter_swipe", "emoji_drop", "behind_head"]   # the listed styles
+
+
+@pytest.mark.asyncio
+async def test_an_account_with_fleece_gets_it_on_every_clip_with_edits(client, db_session, dynamic_edits, monkeypatch):
+    """Given one by one in /admin: a create that doesn't mention graphics has them, an explicit no is respected."""
+    monkeypatch.setattr("src.media.fleece.available", lambda *_: True)
+    await dynamic_edits("dynamic_edits", web_enabled=True, ios_enabled=True, admins_bypass=True)
+    await dynamic_edits("fleece", web_enabled=False, ios_enabled=False, admins_bypass=True)
+    chosen, other = str(uuid4()), str(uuid4())
+    for user_id in (chosen, other):
+        await create_user(db_session, user_id=user_id)
+    await db_session.execute(text("UPDATE users SET fleece_enabled_at = now() WHERE id = :u"), {"u": chosen})
+    await db_session.commit()
+
+    bold = {"intensity": "bold"}
+    cases = [
+        (chosen, bold, {**bold, "graphics": True}),
+        (chosen, {**bold, "graphics": False}, bold),
+        (chosen, {}, None),
+        (other, bold, bold),
+    ]
+    for index, (user_id, sent, expected) in enumerate(cases):
+        url = f"https://www.youtube.com/watch?v=fleecetest{index}"
+        response = await create(client, headers_for(user_id), url=url, edit_style=sent)
+        assert response.status_code == 200, response.text
+        assert (await stored(db_session, response.json()["task_id"])).edit_style == expected
+
+    refused = await create(client, headers_for(other), edit_style={**bold, "graphics": True})
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "GRAPHICS_NOT_AVAILABLE")
+    flags = (await client.get("/feature-flags", headers=headers_for(chosen, **IOS))).json()["flags"]
+    assert flags["fleece"] is True

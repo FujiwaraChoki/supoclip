@@ -73,7 +73,7 @@ def test_save_and_load_round_trip_keeping_other_keys(tmp_path):
     clip = legacy_clip(tmp_path)
     save(clip)
     data = payload(clip)
-    assert set(FX_SIDECAR_KEYS) <= set(data)
+    assert set(FX_SIDECAR_KEYS) - {"fleece_plan"} <= set(data)   # graphics only when the clip has them
     assert load_clip_source_ranges(clip) == [(10.0, 16.0)] and load_clip_broll(clip)
     assert data["caption_settings"] == {"font_size": 30}
 

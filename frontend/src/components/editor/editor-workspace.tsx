@@ -54,6 +54,7 @@ import { ExportPanel, readyEditor, type ClipSummary } from "./export-panel";
 import { partTitle } from "@/components/app/clip-wall";
 import { AIPrompt } from "./ai-prompt";
 import {
+  AnimatedGraphicsNotice,
   BrowserBackupsDialog,
   RebuildDialog,
   SourceIncompleteAlert,
@@ -146,7 +147,8 @@ export function EditorWorkspace({
   const endpoint = `/api/tasks/${taskId}/clips/${clip.id}/editor`;
   const editor = useEditor(endpoint),
     doc = editor.document,
-    asset = editor.asset;
+    asset = editor.asset,
+    graphicsNotice = asset?.animatedGraphics === true && asset.appliedRevision == null;
   const [tab, setTab] = useState<InspectorTab>("captions"),
     [segmentIndex, setSegmentIndex] = useState(0),
     [sourceTime, setTime] = useState(0);
@@ -960,8 +962,9 @@ export function EditorWorkspace({
           </Tooltip>
         </div>
       </header>
-      {(editor.error || editor.storageError || asset?.sourceIncomplete) && (
+      {(editor.error || editor.storageError || asset?.sourceIncomplete || graphicsNotice) && (
         <div className="shrink-0 space-y-2 border-b px-3 py-2 sm:px-4">
+          {graphicsNotice && !editor.error && <AnimatedGraphicsNotice />}
           {asset?.sourceIncomplete && !editor.error && (
             <SourceIncompleteAlert
               duration={asset.sourceIncomplete.duration}

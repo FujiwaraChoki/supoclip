@@ -352,7 +352,8 @@
     "leaveTitle": "Your clip doesn't have these edits yet",
     "leaveDescription": "Your edits are kept as a draft, but the clip in your library is still the earlier version. Save the clip to update it, or leave and pick the draft up later.",
     "leaveWithDraft": "Leave, keep draft",
-    "saveClipAndLeave": "Save clip and leave"
+    "saveClipAndLeave": "Save clip and leave",
+    "animatedGraphics": "Animated graphics aren't in the studio yet. If you save this clip here, it gets the studio's captions and title instead."
   },
   "shortcuts": {
     "cuts": "Previous / next cut",

@@ -390,6 +390,87 @@ async def test_two_clips_beats_both_survive_in_the_checkpoint():
     assert patches[-1]["edit_beats"] == {"0": {"clip": 0}, "1": {"clip": 1}}
 
 
+async def test_a_moment_that_gives_no_short_of_its_own_is_done_not_failed():
+    service = _task_service({"status": "queued", "edit_style": {"intensity": "bold"}}, [{"start": 0, "end": 10}, {"start": 8, "end": 18}])
+
+    async def render(*_args, fx=None, **_kwargs):
+        return {"left_out": "told"} if fx.clip_index else {**build_clip_result(), "filename": "clip-0.mp4"}
+
+    service.video_service.create_single_clip = AsyncMock(side_effect=render)
+    await service.process_task(task_id="t", url="upload://source.mp4", source_type="upload",
+                               caption_template="default", clip_length="medium")
+    assert service.clip_repo.create_clip.await_count == 1
+    patches = [call.args[3] for call in service.checkpoint_repo.save.await_args_list if "completed_positions" in call.args[3]]
+    assert patches[-1]["completed_positions"] == [1, 2]
+
+
+@pytest.mark.parametrize("marks, delivered", [
+    ([4, 6, 7, 6], [1, 2, 3]),          # three good ones are enough without it
+    ([4, 6, 7, 3], [1, 2, 0]),          # two are not; the worst one is never needed
+    ([3, 3, 2], [0]),                   # nothing good: the best of what there is
+    ([4, None, 5], [1, 2, 0]),          # nobody looked at the second one
+])
+async def test_a_poor_clip_waits_for_the_others_and_goes_where_it_can(tmp_path, marks, delivered):
+    service = _task_service({"status": "queued", "edit_style": {"intensity": "bold"}},
+                            [{"start": 20 * i, "end": 20 * i + 10} for i in range(len(marks))])
+    folder = Path(service.config.temp_dir) / "clips"
+    folder.mkdir(parents=True, exist_ok=True)
+    files = [folder / f"{tmp_path.name}-{i}.mp4" for i in range(len(marks))]
+
+    async def render(*_args, fx=None, **_kwargs):
+        files[fx.clip_index].write_bytes(b"clip")
+        return {**build_clip_result(), "filename": files[fx.clip_index].name, "path": str(files[fx.clip_index]), "seen": marks[fx.clip_index]}
+
+    service.video_service.create_single_clip = AsyncMock(side_effect=render)
+    try:
+        await service.process_task(task_id="t", url="upload://source.mp4", source_type="upload",
+                                   caption_template="default", clip_length="medium")
+        assert [files.index(Path(call.kwargs["file_path"])) for call in service.clip_repo.create_clip.await_args_list] == delivered
+        assert service.video_service.create_single_clip.await_count == len(marks)
+        assert [i for i, file in enumerate(files) if file.exists()] == sorted(delivered)
+        patches = [call.args[3] for call in service.checkpoint_repo.save.await_args_list if "completed_positions" in call.args[3]]
+        assert patches[-1]["completed_positions"] == list(range(1, len(marks) + 1))
+    finally:
+        for file in files:
+            file.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("marks, spares, delivered, rendered", [
+    ([7, 6, 8], 1, [0, 1], 2),               # nothing poor: the spare one is never made
+    ([7, 3, 8, 6], 1, [0, 2, 3], 4),         # it takes the place of the poor one
+    ([4, 7, 6, 5], 1, [1, 2, 3], 4),
+    ([4, 7, 6, 3], 1, [1, 2, 0], 4),         # it is worse than what it was to replace
+    ([3, 7], 1, [1], 2),                     # one clip was asked for
+    ([7, 3, None], 1, [0], 3),               # it could not be made, which is nobody's loss
+])
+async def test_a_spare_moment_takes_the_place_of_a_poor_clip(tmp_path, monkeypatch, marks, spares, delivered, rendered):
+    monkeypatch.setenv("STORY_CUT", "on")
+    monkeypatch.setattr("src.services.task_service.tightening.wanted", lambda *_args: False)
+    wanted = len(marks) - spares
+    service = _task_service({"status": "queued", "edit_style": {"intensity": "bold"}},
+                            [{"start": 20 * i, "end": 20 * i + 10, **({"spare": True} if i >= wanted else {})} for i in range(len(marks))])
+    folder = Path(service.config.temp_dir) / "clips"
+    folder.mkdir(parents=True, exist_ok=True)
+    files = [folder / f"{tmp_path.name}-{i}.mp4" for i in range(len(marks))]
+
+    async def render(*_args, fx=None, **_kwargs):
+        if marks[fx.clip_index] is None:
+            return None
+        files[fx.clip_index].write_bytes(b"clip")
+        return {**build_clip_result(), "filename": files[fx.clip_index].name, "path": str(files[fx.clip_index]), "seen": marks[fx.clip_index]}
+
+    service.video_service.create_single_clip = AsyncMock(side_effect=render)
+    try:
+        await service.process_task(task_id="t", url="upload://source.mp4", source_type="upload",
+                                   caption_template="default", clip_length="medium")
+        assert service.video_service.process_video_complete.await_args.kwargs["spare_clips"] is True
+        assert [files.index(Path(call.kwargs["file_path"])) for call in service.clip_repo.create_clip.await_args_list] == delivered
+        assert service.video_service.create_single_clip.await_count == rendered
+    finally:
+        for file in files:
+            file.unlink(missing_ok=True)
+
+
 # --------------------------------------------------------------------------- direct renders (fast, small frames)
 
 

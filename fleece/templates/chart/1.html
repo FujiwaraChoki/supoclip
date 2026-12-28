@@ -1,0 +1,92 @@
+<template-info name="chart" version="1" kind="scene" min="2s" max="8s" regions="top center bottom"
+  use="Two to six values of the same thing, as bars or as a line over time, so that the viewer sees the jump, the crash or the winner: sales per month, followers before and after, prices of three phones. Every value must be known."
+  avoid="Only one value is known. The parts of a whole, a ranking without amounts, or things that are not measured in the same unit. A trend that is only described (it went up a lot): never invent the values."></template-info>
+
+<prop name="title" type="text" max="26">What is measured, in one to four words: "followers per month". Leave it out if the labels say it.</prop>
+<prop name="items" type="list" min="2" max="6" required lands>The values in the order they are spoken, for a line from early to late. Drawn to scale from zero.
+  <prop name="label" type="text" max="7" required fact>Whose value it is, very short: "Jan", "2019", "me". Up to 4 characters when there are five or six values.</prop>
+  <prop name="value" type="number" min="0" required fact>The full value as a plain number, all in the same unit: 1500000 for "1.5 million". The height comes from it.</prop>
+  <prop name="shown" type="text" max="7" required fact>The same value as people read it: "$1.5M", "300", "42%".</prop>
+  <prop name="key" type="boolean" default="false">True for the one value the sentence is about; it is coloured.</prop>
+</prop>
+<prop name="style" type="choice" choices="bars line" default="bars">bars for separate things or a before and after, line for one thing changing over three or more moments.</prop>
+<prop name="key_tone" type="choice" choices="neutral good bad" default="neutral">bad when the key value is a crash or a loss, good when it is a win.</prop>
+
+<example duration="4">{ "props": { "title": "views per video", "items": [{ "label": "May", "value": 12000, "shown": "12K" }, { "label": "June", "value": 31000, "shown": "31K" }, { "label": "July", "value": 240000, "shown": "240K", "key": true }] }, "at": { "items.0": 0.5, "items.1": 1.1, "items.2": 1.8 } }</example>
+
+<style>
+  /* 1em is a hundredth of the region's height, also inside .scale, where cqh means something else. */
+  .chart {
+    --high: 100em; --ground: max(13em, 36px); --point: var(--accent); --on-point: var(--on-accent);
+    width: 100%; height: 100%; font-size: 1cqh; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    position: relative; color: #fff; font-family: var(--font-body); --mark: rgb(255 255 255 / 0.55);
+  }
+  /* One dark sheet with light type on it: readable on any footage, and nothing about it asks to be looked at. */
+  .chart::before { content: ""; position: absolute; z-index: -1; inset: -34px -10px -22px; background: rgb(13 13 16 / 0.86); border-radius: min(var(--radius), 36px); box-shadow: 0 18px 60px rgb(0 0 0 / 0.35), inset 0 0 0 2px rgb(255 255 255 / 0.08) }
+  .titled { --high: min(83em, 100em - 46px) }
+  .title { font-size: clamp(28px, 8cqh, 46px); line-height: 1.1; font-weight: 600; opacity: 0.72; letter-spacing: -0.01em; max-width: 92% }
+
+  /* CSS cannot ask for the largest of the values, but a grid row is as high as its tallest entry. So each value puts a
+     post into one row, high by its logarithm, because plain values would differ too much for pixels. .scale fills that
+     row and is a size container: inside it, 100cqh turns back into the largest value. */
+  .area { width: 100%; height: var(--high); display: grid; grid-template: max-content / 100% }
+  .post { grid-area: 1 / 1; width: 1px; visibility: hidden; height: calc((log(max(var(--v), 0.000001), 10) + 7) * 50px) }
+  .scale { grid-area: 1 / 1; position: relative; container-type: size }
+  .plot { --largest: pow(10, tan(atan2(100cqh, 50px)) - 7); position: absolute; inset: 0 0 auto; height: var(--high); display: flex; justify-content: center }
+
+  .col { --share: calc(var(--v) / var(--largest)); position: relative; flex: 1 1 0; container-type: inline-size; display: flex; flex-direction: column; align-items: center; justify-content: flex-end }
+  .win { --point: var(--good); --on-point: var(--on-good) }
+  .crash { --point: var(--bad); --on-point: var(--on-bad) }
+  .key, .chart:not(:has(.key)) .col { --mark: var(--point) }
+  .key { --glow: var(--point) }
+  .col > * { flex: none }
+
+  /* The ground everything stands on, with the labels under it. */
+  .ground { align-self: stretch; height: var(--ground); display: grid; place-items: center; border-top: 2px solid rgb(255 255 255 / 0.18) }
+  .label { font-weight: 600; font-size: max(28px, 8.4em); line-height: 1.2; max-width: 94cqw; filter: none }
+  .key .label { color: var(--mark) }
+  .shown { letter-spacing: -0.03em; font-size: max(28px, 10.5em); line-height: 1.16; max-width: 100cqw; padding: 0 0.05em; font-weight: 800 }
+  .key .shown { font-size: max(32px, 17em); color: var(--mark) }
+
+  .bars .col { --tall: calc(var(--high) - 23em - var(--ground)); max-width: 290px }
+  .bar { width: 76cqw; height: calc(var(--share) * var(--grow) * var(--tall)); min-height: 0.7em; background: var(--mark); border-radius: 12px 12px 0 0 }
+
+  .line { --ground: max(21em, 72px) }
+  .line .col { --tall: calc(var(--high) - 24em - var(--ground)); --at: calc(var(--ground) + var(--share) * var(--tall)) }
+  .line .ground { align-content: center }
+  /* From this point to the next. CSS cannot see a neighbour's value, so each column tries every entry as the next one
+     and shows only the right one. */
+  .step { --rise: calc((var(--next) / var(--largest) - var(--share)) * var(--tall)); position: absolute; left: 50cqw; bottom: 0; width: 100cqw; height: var(--at); opacity: calc(1 - abs(var(--j) - var(--i) - 1)) }
+  .stroke { position: absolute; left: -2em; top: -2em; height: 4em; border-radius: 2em; width: calc(hypot(100cqw, var(--rise)) * var(--drawn) + 4em); rotate: atan2(calc(-1 * var(--rise)), 100cqw); transform-origin: 2em 50%; background: var(--point) }
+  .under { position: absolute; inset: calc(-1 * var(--tall)) 0 var(--ground); background: var(--point); opacity: 0.2; clip-path: polygon(0 var(--tall), calc(100% * var(--drawn)) calc(var(--tall) - var(--rise) * var(--drawn)), calc(100% * var(--drawn)) 100%, 0 100%) }
+  .dot { position: absolute; z-index: 1; left: calc(50cqw - 3.2em); bottom: calc(var(--at) - 3.2em); width: 6.4em; height: 6.4em; border-radius: 50%; background: #fff }
+  .key .dot { scale: 1.35; background: var(--point) }
+  .flag { position: absolute; z-index: 2; bottom: calc(var(--at) + 6em); left: 0; width: 100%; display: flex; justify-content: center }
+  .tag { flex: none; font-weight: 800; letter-spacing: -0.03em; font-size: max(28px, 12em); line-height: 1.1; padding: 0.06em 0.3em; color: var(--point) }
+  .amount { font-size: max(28px, 7em); line-height: 1.2; max-width: 94cqw; opacity: 0.8; filter: none }
+  .key .amount { visibility: hidden }
+</style>
+
+<scene>
+  <div class="chart {{style}}" class-titled="title" class-win="key_tone == 'good'" class-crash="key_tone == 'bad'" out="fade">
+    <div class="title" if="title" in="fade" fit>{{title}}</div>
+    <div class="area" in="rise" sfx="swoosh" sfx-volume="0.4">
+      <i class="post" each="items" style="--v: {{item.value}}"></i>
+      <div class="scale"><div class="plot">
+        <div class="col" each="items" class-key="item.key" style="--v: {{item.value}}; --i: {{index}}" tween="--grow 0 1" at="@item -0.1s" dur="0.7s" ease="back">
+          <div class="step" if="style == 'line'" each="items" style="--next: {{item.value}}; --j: {{index}}" tween="--drawn 0 1" at="@item -0.25s" in="fade" dur="0.3s" ease="inout"><i class="under"></i><i class="stroke"></i></div>
+          <div class="dot" if="style == 'line'" in="pop" at="@item"></div>
+          <div class="flag" if="style == 'line'"><div class="tag" if="item.key" in="pop" at="@item +0.05s">{{item.shown}}</div></div>
+          <div class="shown" if="style == 'bars'" in="pop" at="@item" fit>{{item.shown}}</div>
+          <div class="bar" if="style == 'bars'" in="fade" at="@item -0.1s" dur="0.05s"></div>
+          <div class="ground">
+            <div class="label" in="pop" at="@item" fit>{{item.label}}</div>
+            <div class="amount" if="style == 'line'" in="pop" at="@item" fit>{{item.shown}}</div>
+          </div>
+          <i if="item.key" at="@item +0.05s" sfx="thud" sfx-volume="0.5"></i>
+          <i if="!item.key" at="@item" sfx="tick" sfx-volume="0.5"></i>
+        </div>
+      </div></div>
+    </div>
+  </div>
+</scene>

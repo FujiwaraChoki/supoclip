@@ -916,6 +916,37 @@ def test_describe_vertical_layout_returns_the_gaming_plan(monkeypatch, tmp_path)
     assert report["gaming"] == plan["gaming"]
 
 
+def test_a_bad_stretch_of_a_gaming_layout_shows_the_picture_alone(monkeypatch, tmp_path):
+    from src.media import reframing
+
+    plan = gl.build_gaming_layout(profile_with(Rect(1320, 60, 540, 304), None, [MINIMAP, HEALTH, AMMO]), 20.0)
+    monkeypatch.setattr(reframing, "ffprobe_duration", lambda _path: 20.0)
+    monkeypatch.setattr(gl, "choose_gaming_layout", lambda *_args: plan)
+    monkeypatch.setattr(reframing, "_bad_shots", lambda *args: [(0.0, 6.0)])
+    report = {}
+    video_filter, _, _ = reframing.build_vertical_filter_plan(tmp_path / "c.mp4", SRC_W, SRC_H, report=report)
+    assert report["kind"] == "gaming" and video_filter != plan["video_filter"]
+    assert any((row["start"], row["end"]) == (0.0, 6.0) and row["kind"] != "gaming" for row in report["foregrounds"])
+
+
+def test_a_film_somebody_talks_about_keeps_its_layout_whatever_it_shows(monkeypatch, tmp_path):
+    from src.edit_fx import env as fx_env
+    from src.media import fleece, frame_pack, layout_check, reframing
+
+    monkeypatch.setattr(fx_env, "aim_enabled", lambda: True)
+    monkeypatch.setattr(fleece, "model_key", lambda: "k")
+    monkeypatch.setattr(frame_pack, "get_clip_frame_pack", lambda *_args, **_kw: None)
+    asked = []
+    monkeypatch.setattr(layout_check, "bad_shots", lambda *args, **kw: asked.append(1) or [(0.0, 18.0)])
+    camera = profile_with(Rect(1320, 60, 540, 304), None, [])
+    camera.game, camera.commented = False, True
+    plan = gl.build_gaming_layout(camera, 20.0)
+    assert plan["gaming"]["commented"] is True
+    assert reframing._bad_shots(plan, tmp_path / "c.mp4", [], 20.0, [], SRC_W, SRC_H, {}) == []
+    assert not asked
+    assert "commented" not in gl.build_gaming_layout(profile_with(Rect(1320, 60, 540, 304), None, [MINIMAP]), 20.0)["gaming"]
+
+
 # ---------------------------------------------------------------------------
 # Second production review: maps, keyed-out streamers who leave, stickers beside HUD
 # ---------------------------------------------------------------------------

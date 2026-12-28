@@ -109,7 +109,12 @@
     "legacyBadge": "1080p beibehalten",
     "keepHd": "1080p beibehalten",
     "removeHd": "1080p entfernen",
-    "hdUpdateFailed": "1080p konnte nicht aktualisiert werden"
+    "hdUpdateFailed": "1080p konnte nicht aktualisiert werden",
+    "descriptionFleece": "Konten mit Fleece, neueste zuerst. Sie sehen die Tour beim nächsten Besuch.",
+    "withFleece": "Mit Fleece ({count})",
+    "giveFleece": "Fleece geben",
+    "removeFleece": "Fleece entfernen",
+    "fleeceUpdateFailed": "Fleece konnte nicht aktualisiert werden"
   },
   "explorer": {
     "title": "Aufgaben-Explorer",

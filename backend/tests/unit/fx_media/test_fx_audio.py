@@ -427,3 +427,16 @@ def test_a_drop_in_sfx_is_used_at_mix_time(tmp_path, monkeypatch):
     finally:
         monkeypatch.delenv("FX_LIBRARY_DIR")
         assets.load_library(refresh=True)
+
+
+def test_tones_in_a_clip_full_of_them_are_short_and_quiet_beside_drawn_graphics(tmp_path):
+    def loudest_and_length(count):
+        cues = [BleepCue(id=f"b{i}", start=0.5 + i * 0.6, end=1.0 + i * 0.6) for i in range(count)]
+        plan = _plan(*cues)
+        plan = plan.model_copy(update={"style": plan.style.model_copy(update={"graphics": True})})
+        out = tmp_path / f"{count}.wav"
+        assert fx_audio.build_bus(plan, words_e=[], warp=identity_warp(4), out_duration=4, path=out)
+        first = _read(out)[int(0.4 * SR): int(1.05 * SR), 0]
+        return np.abs(first).max(), np.count_nonzero(np.abs(first) > 1e-4) / SR
+    (few, long), (many, short) = loudest_and_length(2), loudest_and_length(4)
+    assert many < 0.7 * few and long > 0.45 and short < 0.25

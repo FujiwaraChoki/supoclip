@@ -8,6 +8,7 @@ import { auth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { AdminUserToggle } from "@/components/admin/admin-user-toggle";
 import { SuspendUser } from "@/components/admin/suspend-user";
+import { FleeceToggle } from "@/components/admin/fleece-toggle";
 import { LegacyHdToggle } from "@/components/admin/legacy-hd-toggle";
 import { FeatureFlagSwitch } from "@/components/admin/feature-flag-switch";
 import { formatBillingPlanName } from "@/lib/billing-plans";
@@ -81,7 +82,7 @@ function grantTarget(row: GrantRow & { id: string; name: string }) {
 export default async function AdminPage({
   searchParams,
 }: {
-  searchParams: Promise<{ user?: string; q?: string }>;
+  searchParams: Promise<{ user?: string; q?: string; fleece?: string }>;
 }) {
   const t = await getTranslations("admin");
   const dateLocale = intlLocale(await getLocale());
@@ -101,8 +102,9 @@ export default async function AdminPage({
     return <Gate title={t("gate.title")} message={t("gate.notAdmin")} />;
   }
 
-  const { user: selectedUserId, q } = await searchParams;
+  const { user: selectedUserId, q, fleece } = await searchParams;
   const userQuery = q?.trim() || "";
+  const onlyFleece = fleece === "1";
   const adminUserId = session.user.id;
 
   async function loadRuntimeSettings(): Promise<{
@@ -133,6 +135,7 @@ export default async function AdminPage({
     completedTasks,
     activeTasks,
     recentUsers,
+    fleeceUsers,
     processingNow,
     recentGenerations,
     tasksByUser,
@@ -156,9 +159,9 @@ export default async function AdminPage({
               { id: userQuery },
             ],
           }
-        : undefined,
-      orderBy: { createdAt: "desc" },
-      take: 30,
+        : onlyFleece ? { fleece_enabled_at: { not: null } } : undefined,
+      orderBy: onlyFleece && !userQuery ? { fleece_enabled_at: "desc" } : { createdAt: "desc" },
+      take: onlyFleece ? 200 : 30,
       select: {
         id: true,
         email: true,
@@ -168,10 +171,12 @@ export default async function AdminPage({
         subscription_status: true,
         subscription_provider: true,
         legacy_hd: true,
+        fleece_enabled_at: true,
         suspended_at: true,
         createdAt: true,
       },
     }),
+    prisma.user.count({ where: { fleece_enabled_at: { not: null } } }),
     prisma.task.findMany({
       where: { status: { in: ACTIVE_TASK_STATUSES } },
       orderBy: { updated_at: "desc" },
@@ -435,7 +440,7 @@ export default async function AdminPage({
       <div className="grid gap-6 xl:grid-cols-2">
         <Panel
           title={t("users.title")}
-          description={userQuery ? t("users.descriptionSearch", { query: userQuery }) : t("users.description")}
+          description={userQuery ? t("users.descriptionSearch", { query: userQuery }) : onlyFleece ? t("users.descriptionFleece") : t("users.description")}
           action={
             <form action="/admin" className="flex items-center gap-2">
               <input
@@ -446,7 +451,9 @@ export default async function AdminPage({
                 aria-label={t("users.searchLabel")}
                 className="h-8 w-44 rounded-md border bg-background px-2.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
-              {userQuery && <Link href="/admin" className="text-xs font-medium underline-offset-4 hover:underline">{t("users.clearSearch")}</Link>}
+              {userQuery || onlyFleece
+                ? <Link href="/admin" className="text-xs font-medium underline-offset-4 hover:underline">{t("users.clearSearch")}</Link>
+                : <Link href="/admin?fleece=1" className="whitespace-nowrap text-xs font-medium underline-offset-4 hover:underline">{t("users.withFleece", { count: fleeceUsers })}</Link>}
             </form>
           }
         >
@@ -468,6 +475,7 @@ export default async function AdminPage({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge variant="outline">{formatBillingPlanName(user.plan)}</Badge>
                         {user.legacy_hd && <Badge variant="outline">{t("users.legacyBadge")}</Badge>}
+                        {user.fleece_enabled_at && <Badge className="bg-brand/10 text-brand">Fleece</Badge>}
                       </div>
                       {user.plan !== "free" && (
                         <p className="mt-1 text-xs text-muted-foreground">
@@ -488,6 +496,7 @@ export default async function AdminPage({
                           </Link>
                         )}
                         <AdminUserToggle userId={user.id} isAdmin={user.is_admin} isCurrentUser={user.id === session.user.id} />
+                        <FleeceToggle userId={user.id} enabled={user.fleece_enabled_at !== null} />
                         {/* 1080p is only grandfathered on Pro; still allow removing a stale flag. */}
                         {(user.plan === "pro" || user.legacy_hd) && <LegacyHdToggle userId={user.id} legacyHd={user.legacy_hd} />}
                         {!user.is_admin && <SuspendUser userId={user.id} email={user.email} suspended={user.suspended_at !== null} />}

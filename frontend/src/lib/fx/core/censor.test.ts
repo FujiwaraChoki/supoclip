@@ -20,8 +20,9 @@ describe("fx-core censor (mirror of edit_fx/censor.py)", () => {
     expect(censorText("くそ")).toBe("く*");
     expect(censorText("a2b")).toBe("a2*");
     expect(censorText("💩shit")).toBe("💩s***");
-    // A combining mark is not a letter (Python isalpha() is False too): kept as is.
+    // A combining mark is not a letter (Python isalpha() is False too): the first letter keeps its own.
     expect(censorText("ée")).toBe("é*");
+    expect(censorText("भड़वे!")).toBe("भ**!");
   });
 
   it("censors words a span covers by at least 30 ms", () => {

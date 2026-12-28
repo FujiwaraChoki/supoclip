@@ -97,6 +97,16 @@ def test_init_sql_mirrors_the_migration():
     )
 
 
+def test_the_fleece_flag_is_the_same_on_fresh_and_migrated_databases():
+    seed = r"'fleece',\s*'([^']+)',\s*(true|false),\s*(true|false),\s*(true|false)"
+    migration = (BACKEND / "src/migrations/sql/20261223_0001_fleece_graphics.sql").read_text()
+    init_sql = (BACKEND.parent / "init.sql").read_text()
+    fresh, migrated = re.search(seed, init_sql), re.search(seed, migration)
+    assert fresh.groups() == migrated.groups() and fresh.groups()[1:] == ("false", "false", "true")
+    flag = feature_flags.DEFAULT_FLAGS[feature_flags.FLEECE]
+    assert (flag.web_enabled, flag.ios_enabled, flag.admins_bypass) == (False, False, True)
+
+
 def test_default_flag_is_off_with_the_admin_bypass():
     flag = feature_flags.DEFAULT_FLAGS[feature_flags.DYNAMIC_EDITS]
     assert feature_flags.DYNAMIC_EDITS == "dynamic_edits"

@@ -1,0 +1,18 @@
+{
+  "name": "clean",
+  "look": "clean",
+  "fonts": { "display": "Inter", "body": "Inter" },
+  "colors": {
+    "accent": "#FFB27A",
+    "accent2": "#9FD8C2",
+    "text": "#FFFFFF",
+    "ink": "#1B1D22",
+    "surface": "#FBFAF7",
+    "good": "#8FDCA6",
+    "bad": "#FF8E80"
+  },
+  "radius": 40,
+  "stroke": 0,
+  "uppercase": false,
+  "motion": 1.35
+}

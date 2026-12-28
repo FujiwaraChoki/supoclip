@@ -109,7 +109,12 @@
     "legacyBadge": "1080p dipertahankan",
     "keepHd": "Pertahankan 1080p",
     "removeHd": "Hapus 1080p",
-    "hdUpdateFailed": "Gagal memperbarui 1080p"
+    "hdUpdateFailed": "Gagal memperbarui 1080p",
+    "descriptionFleece": "Akun dengan Fleece, terbaru lebih dulu. Mereka melihat tur saat berkunjung berikutnya.",
+    "withFleece": "Dengan Fleece ({count})",
+    "giveFleece": "Beri Fleece",
+    "removeFleece": "Hapus Fleece",
+    "fleeceUpdateFailed": "Gagal memperbarui Fleece"
   },
   "explorer": {
     "title": "Penjelajah tugas pengguna",

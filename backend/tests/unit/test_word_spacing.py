@@ -92,3 +92,15 @@ def test_planned_clip_text_keeps_the_spaces_of_other_scripts(tmp_path):
 
 def test_needs_space_between_plain_words():
     assert needs_space("a", "b") and not needs_space("", "b")
+
+
+def test_a_moment_in_a_script_without_spaces_has_enough_words():
+    """Every clip of a Chinese or Japanese video was once left out as "fewer than three words"."""
+    from src.ai import CompactTranscriptSegment, _parse_transcript_lines, _validate_segments
+    from src.media.story import _found
+
+    lines = _parse_transcript_lines("[00:00 - 00:20] 你现在算有两个故乡嘛对不对\n[00:20 - 00:40] 欢迎回来")
+    chosen = CompactTranscriptSegment(start_time="00:00", end_time="00:40", relevance_score=0.9)
+    assert [segment.text for segment in _validate_segments([chosen], lines, [])] == ["你现在算有两个故乡嘛对不对 欢迎回来"]
+    words = [{"text": text} for text in ("你", "现在", "算", "有", "两", "个", "故", "乡")]
+    assert _found("两个故乡", words, 0, 7) == (4, 7)

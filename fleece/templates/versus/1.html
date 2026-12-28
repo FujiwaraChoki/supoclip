@@ -1,0 +1,39 @@
+<template-info name="versus" version="1" kind="scene" min="1.6s" max="8s" regions="bottom top center"
+  use="Two amounts of the same thing are weighed against each other: two prices, times, scores, before and after. Each side appears on its name; if the speaker says which is better, that side lights up on that word."
+  avoid="Two things without an amount for each: the captions say it. More than two things, or things that follow each other: use steps."></template-info>
+
+<prop name="left" type="text" max="16" required fact lands>The side named first, one or two words.</prop>
+<prop name="right" type="text" max="16" required fact lands>The other side, one or two words.</prop>
+<prop name="left_value" type="text" max="9" required fact lands>What the left side costs, scores or measures, as spoken: "$5", "3 hours".</prop>
+<prop name="right_value" type="text" max="9" required fact lands>The same measure for the right side.</prop>
+<prop name="winner" type="choice" choices="left right" lands>The better side, only when the speaker says so. Lands on the word that decides it.</prop>
+
+<example duration="4.4">{ "props": { "left": "Agency", "right": "Do it yourself", "left_value": "$4,000", "right_value": "$29", "winner": "right" }, "at": { "left": 0.3, "left_value": 0.7, "right": 1.2, "right_value": 1.7, "winner": 2.8 } }</example>
+
+<style>
+  /* One dark sheet with light type on it: readable on any footage, and nothing about it asks to be looked at. */
+  .sheet { background: rgb(13 13 16 / 0.86); color: #fff; border-radius: min(var(--radius), 36px); font-family: var(--font-body); box-shadow: 0 18px 60px rgb(0 0 0 / 0.35), inset 0 0 0 2px rgb(255 255 255 / 0.08) }
+
+  .sheet { display: grid; grid-template-columns: minmax(0, 1fr) 2px minmax(0, 1fr); align-items: center; width: 100%; max-width: 900px; padding: min(38px, 6cqh) 0 min(42px, 7cqh) }
+  .rule { width: 2px; height: 72%; background: rgb(255 255 255 / 0.16) }
+  .side { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 30px; min-width: 0 }
+  .name { max-width: 100%; font-size: clamp(28px, 9cqh, 44px); line-height: 1.08; font-weight: 600; opacity: 0.72; letter-spacing: -0.01em }
+  .value { max-width: 100%; font-size: min(122px, 24cqh); line-height: 1.04; font-weight: 800; letter-spacing: -0.045em }
+  .won.on { color: var(--accent) }
+  .lost.on { opacity: 0.42 }
+  @keyframes come { from { opacity: 0; translate: 0 12px; filter: blur(8px) } }
+</style>
+
+<scene>
+  <div class="sheet" in="fade" dur="0.12s" out="fade">
+    <div class="side" class-won="winner == 'left'" class-lost="winner == 'right'" on="@winner">
+      <div class="name" dir="auto" in="come" at="@left" dur="0.2s" sfx="tick" sfx-volume="0.5" fit="2">{{left}}</div>
+      <div class="value num" in="come" at="@left_value" dur="0.2s" sfx="thud" sfx-volume="0.5" fit>{{left_value}}</div>
+    </div>
+    <div class="rule"></div>
+    <div class="side" class-won="winner == 'right'" class-lost="winner == 'left'" on="@winner">
+      <div class="name" dir="auto" in="come" at="@right" dur="0.2s" sfx="tick" sfx-volume="0.5" fit="2">{{right}}</div>
+      <div class="value num" in="come" at="@right_value" dur="0.2s" sfx="thud" sfx-volume="0.5" fit>{{right_value}}</div>
+    </div>
+  </div>
+</scene>

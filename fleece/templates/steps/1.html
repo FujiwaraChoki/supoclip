@@ -1,0 +1,32 @@
+<template-info name="steps" version="1" kind="scene" min="2s" max="12s" regions="bottom top center"
+  use="The speaker walks through three or four things one after another: steps of a method, reasons, ingredients, stages. Each lands on the word that names it."
+  avoid="A story, a game, a report, commands or directions; pictures with writing or graphics of their own. One or two things; two that are weighed against each other: use versus. Things that are not named one by one."></template-info>
+
+<prop name="items" type="list" min="3" max="4" required lands>The things, in spoken order.
+  <prop name="label" type="text" max="20" required fact>One to three words, like "Cut the dead air".</prop>
+</prop>
+
+<example duration="4.2">{ "props": { "items": [{ "label": "Find the hook" }, { "label": "Cut the silence" }, { "label": "Add sound" }] }, "at": { "items.0": 0.3, "items.1": 1.5, "items.2": 2.7 } }</example>
+
+<style>
+  /* One dark sheet with light type on it: readable on any footage, and nothing about it asks to be looked at. */
+  .sheet { background: rgb(13 13 16 / 0.86); color: #fff; border-radius: min(var(--radius), 36px); font-family: var(--font-body); box-shadow: 0 18px 60px rgb(0 0 0 / 0.35), inset 0 0 0 2px rgb(255 255 255 / 0.08) }
+
+  .sheet { display: flex; flex-direction: column; align-items: stretch; min-width: 560px; max-width: 100%; padding: min(30px, 5cqh) 44px min(34px, 6cqh) 40px; text-align: start }
+  .step { display: flex; align-items: baseline; gap: 26px; padding: min(13px, 2cqh) 0; font-size: clamp(32px, 12.5cqh, 66px); line-height: 1.12; font-weight: 700; letter-spacing: -0.025em }
+  .step + .step { border-top: 2px solid rgb(255 255 255 / 0.1) }
+  .mark { flex: none; width: 1.05em; font-size: max(28px, 0.62em); font-weight: 600; color: var(--accent); letter-spacing: 0 }
+  .label { min-width: 0; flex: 1 }
+  /* What has been said steps back. */
+  .past.on { opacity: 0.5 }
+  @keyframes come { from { opacity: 0; translate: -14px 0; filter: blur(6px) } }
+</style>
+
+<scene>
+  <div class="sheet" in="fade" dur="0.12s" out="fade">
+    <div class="step" each="items" in="come" at="@item" dur="0.2s" sfx="tick" sfx-volume="0.5">
+      <span class="mark num past" on="@next">{{n}}</span>
+      <span class="label past" dir="auto" on="@next" fit>{{item.label}}</span>
+    </div>
+  </div>
+</scene>

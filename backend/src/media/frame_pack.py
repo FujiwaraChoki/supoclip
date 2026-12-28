@@ -292,11 +292,16 @@ def _decode_pack(
             "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ]
     timeout = max(60, int((clip_duration or 60.0) * 3))
-    try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError) as exc:
-        logger.debug("ClipFramePack decode failed (%s)", exc)
-        return None
+    for attempt in range(2):
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("ClipFramePack decode failed (%s)", type(exc).__name__)
+            return None
+        if result.returncode == 0 and result.stdout and len(result.stdout) % frame_bytes == 0:
+            break
+        # Everything that looks at the picture is worse without it, and a busy machine fails now and then.
+        logger.warning("ClipFramePack decode failed (exit %s, %d bytes, attempt %d)", result.returncode, len(result.stdout), attempt + 1)
     if result.returncode != 0 or not result.stdout:
         return None
     count = len(result.stdout) // frame_bytes

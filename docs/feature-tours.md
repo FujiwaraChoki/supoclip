@@ -1,9 +1,10 @@
 # Feature tours
 
-Short cards on the real page. Two kinds:
+Short cards on the real page. Three kinds:
 
 - **Feature tours** introduce a new feature to people who already use SupoClip.
 - **Onboarding** (`audience: "new"`) welcomes new accounts. The `welcome` tour opens on a rendered announcement (`frontend/public/tours/welcome.*`), shows how to make a first clip on the create screen, then goes to each page in turn (Library, Social and Analytics when they're on, Agents & API, Settings) and ends back on the create screen at the link field. Its `releasedAt` is the day it shipped, and only accounts created on or after it see it. It comes first in `FEATURE_TOURS` and its intro badge says "Welcome" instead of "New".
+- **Gifts** (`audience: "granted"`) introduce something an admin gives to chosen accounts, like Fleece. `requiresFlag` says who has it. The account's age doesn't matter, and the tour opens on the first visit after that, on any page of the app, without waiting for the day between two tours. Its opening step points at `app` (the whole shell), and every later step has a `path`. `showcase` replaces the opening card with a dialog of its own: `components/tours/fleece-showcase.tsx` plays the same video made both ways, from the clips in `lib/fleece-showcase.ts`.
 
 ## Adding a tour
 
@@ -20,7 +21,7 @@ Short cards on the real page. Two kinds:
 - **Eight steps at most** for a feature, twelve for onboarding, as few as it allows. A test enforces the limits.
 - **One idea per step**, in a sentence or two.
 - **Work on the real page.** A step can set `workflow` to select it while it talks about it, and everything is put back at the end. The page stays usable behind the spotlight.
-- **Feature tours are for existing users only.** `releasedAt` is the day the feature reached users; newer accounts never see the tour. For a gated feature, set it to the day it opens. New accounts learn the page from the `welcome` tour, which skips steps whose target isn't there (no workflow picker while workflows are gated, no Social link while publishing is off, no Agents link in the mobile tab bar).
+- **Feature tours are for existing users only** (gifts excepted). `releasedAt` is the day the feature reached users; newer accounts never see the tour. For a gated feature, set it to the day it opens. New accounts learn the page from the `welcome` tour, which skips steps whose target isn't there (no workflow picker while workflows are gated, no Social link while publishing is off, no Agents link in the mobile tab bar).
 
 ## Across pages
 

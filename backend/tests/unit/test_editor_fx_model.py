@@ -410,6 +410,10 @@ def test_the_draft_is_seeded_from_the_plan_on_the_clip_timeline():
     assert fx.style.intensity == "bold" and fx.seed == 77 and fx.mood == "funny" and fx.grade == "warm"
     assert fx.progressBar and [c.id for c in fx.cues] == ["b0.accent", "b0.sfx"]   # past the clip: dropped
     assert [b.id for b in fx.beats] == ["b0"]
+    # The studio cannot show animated graphics yet, so what it saves does not promise them.
+    with_graphics = _sidecar()
+    with_graphics["plan"]["style"]["graphics"] = True
+    assert not doc_fx_from_sidecar(with_graphics, 30.0)["style"].get("graphics")
     assert doc_fx_from_sidecar(None, 30) is None and doc_fx_from_sidecar({"plan": None}, 30) is None
     assert doc_fx_from_sidecar({"plan": {"bad": True}}, 30) is None
 

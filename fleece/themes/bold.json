@@ -1,0 +1,21 @@
+{
+  "name": "bold",
+  "look": "bold",
+  "fonts": {
+    "display": "Montserrat",
+    "body": "Poppins"
+  },
+  "colors": {
+    "accent": "#FFD60A",
+    "accent2": "#FF5A1F",
+    "text": "#FFFFFF",
+    "ink": "#0B0B10",
+    "surface": "#FFFFFF",
+    "good": "#2BE06A",
+    "bad": "#FF3B30"
+  },
+  "radius": 28,
+  "stroke": 7,
+  "uppercase": true,
+  "motion": 1
+}

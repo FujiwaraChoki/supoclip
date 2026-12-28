@@ -152,11 +152,11 @@ def follow_people(
 
     A cover entry can span several camera shots; each is placed by itself. ``x`` is the crop's centre (0-1)
     where it is still. Where it moves, ``path`` holds its keyframes and ``x`` their middle. Shots that show
-    nobody keep the place the scene plan gave them.
+    nobody keep the place the scene plan gave them, and so do shots somebody looked at (``media.aim``).
     """
     placed: List[Dict[str, Any]] = []
     for shot in plan:
-        if shot["kind"] != "cover":
+        if shot["kind"] != "cover" or shot.get("aimed"):
             placed.append(dict(shot))
             continue
         bounds = [shot["start"], *sorted(c for c in cuts if shot["start"] < c < shot["end"]), shot["end"]]

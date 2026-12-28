@@ -241,7 +241,7 @@ def test_a_stored_transcript_is_read_with_its_words_joined(tmp_path):
     data = transcription.load_cached_transcript_data(video)
     assert [w["text"] for w in data["words"]] == ["Where's", "the", "money?", "你", "好"]
     assert (data["words"][2]["start"], data["words"][2]["end"], data["words"][2]["speaker"]) == (500, 1880, "1")
-    assert [u["text"].split()[0] for u in data["utterances"]] == ["Where's", "你"]
+    assert [u["text"].split()[0] for u in data["utterances"]] == ["Where's", "你好"]
     assert sidecar.read_bytes() == before
     assert transcription.repair_split_words(data)["words"] == data["words"]
 

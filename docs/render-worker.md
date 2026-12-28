@@ -224,13 +224,16 @@ Settings for a render worker:
 - Put the dynamic-edits variables (`FX_RUNTIME`, `FX_DENO_BIN`, `FX_WARP`,
   `FX_RENDER_TIMEOUT_SECONDS`, `FX_LOUDNORM`, `FX_CHAIN_MODE`, `EDIT_PLAN_LLM`,
   `EDIT_PLAN_TIMEOUT_SECONDS`, `EDIT_PLAN_DAILY_LIMIT`, `REACTIONS_PROVIDER`,
-  `GIPHY_API_KEY`) in the file `WORKER_ENV_FILE` names, with the API's values.
+  `GIPHY_API_KEY`, and the `FLEECE_*` ones) in the file `WORKER_ENV_FILE` names, with the API's values.
   `deploy/render-worker/compose.yml` sets only `FX_LIBRARY_DIR`, so the file
   stays in charge of the rest. See [configuration](configuration.md#dynamic-edits).
 - `WORKER_FX_LIBRARY_PATH` points the read-only `/app/fx_library` mount at this
   machine's copy of the drop-in library (default `./fx_library`, empty is fine).
   Keep it identical to the application host's `backend/fx_library`, for example
   with rsync on deploy.
+- Fleece needs an image built with `FLEECE=on` and `OPENAI_API_KEY` in the same file
+  ([dynamic-edits.md](dynamic-edits.md#fleece)). Check a machine with
+  `docker compose exec worker fleece doctor`. Plan about 1.5 GB more memory per clip being drawn.
 - Each render runs three processes (ffmpeg, deno, ffmpeg); the worker's
   `max_jobs` bounds how many run at once, still within the per-account render
   slots.

@@ -26,6 +26,13 @@ LOCAL_WINDOW_KEY = "local_window"
 # Set next to it: whether that stretch's beginning and its end are cuts the download made (true), or the
 # source's own first and last second (false). A sentence can only be cut in half at a cut.
 LOCAL_WINDOW_CUTS_KEY = "local_window_cuts"
+# Seconds of the source a clip may play from, wider than its labels (``media.story.plan_reach``): fetched, not played.
+STORY_SPAN_KEY = "story_span"
+# Where the source, far from the clip, settles what the clip raises (``media.far``): {"settled": how it ends, "at": [[start, end], ...]}.
+# Fetched with ``FAR_ROOM`` seconds around it, not played unless the editor of the short jumps there. On a segment localized onto a
+# stitched file each pair is followed by the seconds between which that file plays on around it without a jump.
+STORY_FAR_KEY = "story_far"
+FAR_ROOM = (6.0, 8.0)
 # How far outside its labels a reviewed edge can sit. The rules open on the sentence a label falls into (at
 # most 20 s long) and close on a finished sentence and its answer; a review that moves an edge further than
 # that rewrites the label from it.
@@ -74,6 +81,18 @@ def reviewed_edges(segment: Any, start: Any, end: Any) -> Optional[Tuple[float, 
     if pair[0] < start - EDGE_LABEL_REACH_SECONDS or pair[1] > end + EDGE_LABEL_REACH_SECONDS:
         return None
     return pair
+
+
+def far_passages(segment: Any) -> list[tuple[float, ...]]:
+    """The well-formed passages under ``STORY_FAR_KEY``: two seconds each, or four on a localized segment."""
+    noted = segment.get(STORY_FAR_KEY) if isinstance(segment, Mapping) else None
+    found = []
+    for item in (noted.get("at") if isinstance(noted, Mapping) else None) or []:
+        pair = ordered_pair(list(item[:2])) if isinstance(item, (list, tuple)) else None
+        around = ordered_pair(list(item[2:])) if pair is not None and len(item) == 4 else None
+        if pair is not None:
+            found.append((*pair, *(around or ())))
+    return found
 
 
 def local_window(segment: Any) -> Optional[Tuple[float, float]]:

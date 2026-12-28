@@ -513,6 +513,14 @@ describe("task page dynamic edits", () => {
     expect(screen.getByText("Some effects were simplified for this clip.")).toBeInTheDocument();
   });
 
+  it.each([["fleece", true], ["full", false]])("says when a clip came out without the animated graphics it asked for (%s)", async (fx_level, graphics) => {
+    serveFx(task(), [clip(1, { hook_title: "The hook", fx_meta: { fx_level, graphics, timing: "word", intensity: "bold", template: "default" } })]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Preview The hook" }));
+    await screen.findByRole("dialog");
+    expect(screen.queryAllByText("Some effects were simplified for this clip.")).toHaveLength(graphics ? 0 : 1);
+  });
+
   it("offers no edits and no animated templates while the feature is off", async () => {
     serveFx(task(), [clip(1)], { enabled: false });
     renderPage();

@@ -1,6 +1,8 @@
 """Video utils helpers for the video pipeline."""
 
-from dataclasses import dataclass, field
+import os
+import re
+from dataclasses import dataclass, field, replace
 
 from .brand_logo import LogoOverlay
 from .clip_source_map import (
@@ -8,6 +10,7 @@ from .clip_source_map import (
     save_clip_caption_settings,
     save_clip_vertical_layout,
 )
+from .context_pool import ContextPool
 from .media import clip_checks, framing_report
 from .media.common import (
     Any,
@@ -39,6 +42,7 @@ from .media.common import (
 from .media.ffmpeg import (
     NO_CHAPTERS,
     audio_stream_map_args,
+    build_final_video_encode_args,
     burn_ass_subtitles_ffmpeg,
     can_fuse_multi_range,
     clip_thumbnail_path,
@@ -49,6 +53,7 @@ from .media.ffmpeg import (
     rendered_clip_duration,
     rendered_ranges_duration,
     round_to_even,
+    run_ffmpeg_command,
     select_audio_stream_index,
 )
 from .media.source_limits import (
@@ -281,23 +286,52 @@ def create_optimized_clip(
                 expected_duration = 0.0
 
             source_materialized = False
+            picture_joins: Optional[List[float]] = None
+
+            def picture_fills() -> list:
+                nonlocal picture_joins
+                from .edit_fx.env import aim_enabled
+                from .media.ffmpeg import output_offsets_for_ranges
+
+                if fx is None or not aim_enabled():
+                    return []
+                try:
+                    from .media import cut_picture
+
+                    fills, picture_joins = cut_picture.find(Path(video_path), effective_keep_ranges,
+                                                            output_offsets or output_offsets_for_ranges(effective_keep_ranges))
+                    return fills
+                except Exception as exc:  # noqa: BLE001 - the clip renders as cut
+                    logger.warning("cut_picture_failed error=%s", type(exc).__name__)
+                    return []
 
             def ensure_source_clip() -> Path:
-                nonlocal source_materialized
+                nonlocal source_materialized, picture_joins
                 if not source_materialized:
                     ephemeral_kwargs = (
-                        {"ephemeral": True}
+                        {"ephemeral": True, **({"seekable": True} if fx is not None else {})}
                         if render_source_ranges_ffmpeg is _DEFAULT_RENDER_SOURCE_RANGES
                         else {}
                     )
-                    if not render_source_ranges_ffmpeg(
-                        video_path,
-                        effective_keep_ranges,
-                        source_clip_path,
-                        **ephemeral_kwargs,
-                        **offsets_kwargs,
-                    ):
-                        raise RuntimeError("ffmpeg source-range render failed")
+                    fills = picture_fills() if ephemeral_kwargs else []
+
+                    def cut(**shown: Any) -> bool:
+                        return render_source_ranges_ffmpeg(
+                            video_path,
+                            effective_keep_ranges,
+                            source_clip_path,
+                            **ephemeral_kwargs,
+                            **offsets_kwargs,
+                            **shown,
+                        )
+
+                    done = bool(fills) and cut(fills=fills)
+                    if not done:
+                        if fills:
+                            logger.warning("cut_picture_failed error=render")
+                            picture_joins = None
+                        if not cut():
+                            raise RuntimeError("ffmpeg source-range render failed")
                     try:
                         # A shot change a few frames from either end would open or close the clip on another scene.
                         from .media.edge_shots import hold_stray_edge_shots
@@ -383,7 +417,7 @@ def create_optimized_clip(
                 want_captions_direct = bool(add_subtitles)
                 task_count = 1 + int(want_vertical_direct) + int(want_captions_direct)
                 if task_count > 1:
-                    with ThreadPoolExecutor(max_workers=task_count) as pre_pool:
+                    with ContextPool(max_workers=task_count) as pre_pool:
                         edge_fut = pre_pool.submit(_check_edges)
                         vert_fut = pre_pool.submit(_plan_vertical_direct) if want_vertical_direct else None
                         cap_fut = pre_pool.submit(_analyze_captions_direct) if want_captions_direct else None
@@ -407,6 +441,14 @@ def create_optimized_clip(
 
             if not (direct_single_range or direct_multi_range):
                 ensure_source_clip()
+                if (fx is not None and reframe_format == "vertical" and (caption_override or {}).get("words") is None
+                        and _nobody_speaks(video_path, effective_keep_ranges)):
+                    # The film tells its story in writing: our captions say it, and the picture is cut without it.
+                    from .media import written
+
+                    told = written.take(source_clip_path)
+                    if told:
+                        caption_override, add_subtitles = {**(caption_override or {}), "words": told}, True
 
             active_input_path = video_path if (direct_single_range or direct_multi_range) else source_clip_path
             direct_slice_kwargs: Dict[str, Any] = {}
@@ -454,6 +496,8 @@ def create_optimized_clip(
             caption_y = None
             plan_report: Dict[str, Any] = {}
             if reframe_format == "vertical":
+                from .edit_fx.env import aim_enabled
+
                 if precomputed_vertical is not None:
                     video_filter, mode, caption_y = precomputed_vertical
                     vertical_plan = (video_filter, mode)
@@ -472,12 +516,32 @@ def create_optimized_clip(
                             report=plan_report,
                             # FX path: never Ken Burns; fx-core draws an editable push instead (one zoom source).
                             **({"allow_kenburns": False} if fx else {}),
+                            **({"recording": Path(video_path)} if aim_enabled() else {}),
                             **direct_slice_kwargs,
                         )
                         vertical_plan = (video_filter, mode)
                     except Exception as exc:
                         logger.warning("Vertical layout planning failed: %s", exc)
                         caption_y = None
+                if vertical_plan is not None and add_subtitles and aim_enabled() and not plan_report.get("letterbox"):
+                    # Captions of the source's own at the very bottom go with the rows they stand on, and the picture is laid out without them.
+                    try:
+                        from .media.source_captions import caption_strip
+
+                        if precomputed_source_captions is _UNSET:
+                            precomputed_source_captions = _find_source_captions(
+                                video_path, active_input_path, effective_keep_ranges, output_offsets, direct_slice_kwargs)
+                        strip = caption_strip(precomputed_source_captions)
+                        if strip and plan_report.get("kind") != "gaming":
+                            without: Dict[str, Any] = {}
+                            again = build_vertical_filter_plan(
+                                active_input_path, src_w, src_h, speaker_turns, speaker_words, report=without, captions_below=strip, recording=Path(video_path),
+                                **({"allow_kenburns": False} if fx else {}), **direct_slice_kwargs)
+                            if without.get("letterbox"):
+                                (video_filter, mode, caption_y), plan_report = again, without
+                                vertical_plan = (video_filter, mode)
+                    except Exception as exc:  # noqa: BLE001 - they are painted out then
+                        logger.warning("caption_strip_failed error=%s", type(exc).__name__)
             if layout_report is not None and reframe_format == "vertical_fit":
                 from .media.reframing import build_full_frame_filter
                 vertical_plan = (build_full_frame_filter(), "complex")
@@ -669,6 +733,9 @@ def create_optimized_clip(
                     layout_report=layout_report,
                     build_ass=build_ass,
                     max_short_side=max_short_side,
+                    point_labels=bool(point_labels),
+                    recording_path=Path(video_path),
+                    picture_joins=picture_joins,
                     logo=logo,
                 )
                 if not framed_ok:
@@ -957,6 +1024,26 @@ def _av_mismatch(path: Path) -> bool:
 FX_PANEL_LAYOUTS = frozenset({"reaction", "stack", "overlap", "gaming"})
 
 
+def _nobody_speaks(video_path: Path, keep_ranges: List[Tuple[float, float]]) -> bool:
+    """A clip without a word in it: lines in the picture ("After 1 week") are what tells its story, nobody's subtitles."""
+    from .edit_fx.env import aim_enabled
+
+    if not aim_enabled():
+        return False
+    transcript = load_cached_transcript_data(video_path)
+    return transcript is not None and not get_words_for_keep_ranges(transcript, keep_ranges)
+
+
+def _find_source_captions(video_path: Path, clip_path: Path, keep_ranges: List[Tuple[float, float]],
+                          output_offsets: Optional[List[float]], analyze_kwargs: Dict[str, Any]) -> Any:
+    from .media.source_captions import analyze_source_captions
+
+    transcript_data = load_cached_transcript_data(video_path)
+    offsets_kwargs = {"output_offsets": output_offsets} if output_offsets is not None else {}
+    clip_words = get_words_for_keep_ranges(transcript_data, keep_ranges, **offsets_kwargs) if transcript_data else []
+    return analyze_source_captions(clip_path, clip_words, **analyze_kwargs)
+
+
 def _resolve_source_captions(
     video_path: Path,
     source_clip_path: Path,
@@ -981,9 +1068,9 @@ def _resolve_source_captions(
     "avoid" (the returned band, in output coordinates) or "none". ``keep_ours`` (captions the user edited)
     never suppresses.
     """
+    from .edit_fx import env as fx_env
     from .media.reframing import caption_probe_plan
     from .media.source_captions import (
-        analyze_source_captions,
         band_in_output,
         build_mask_caption_filter,
         cropped_intervals,
@@ -992,6 +1079,8 @@ def _resolve_source_captions(
         mask_caption_band,
         painted_caption_row,
         plan_caption_action,
+        spoken_lines,
+        without_cut_rows,
     )
 
     direct_mode = ensure_source_clip is not None
@@ -1007,28 +1096,38 @@ def _resolve_source_captions(
     if precomputed_found is not _UNSET:
         found = precomputed_found
     else:
-        transcript_data = load_cached_transcript_data(video_path)
-        offsets_kwargs = {"output_offsets": output_offsets} if output_offsets is not None else {}
-        clip_words = get_words_for_keep_ranges(transcript_data, keep_ranges, **offsets_kwargs) if transcript_data else []
-        found = (
-            analyze_source_captions(source_clip_path, clip_words, **analyze_kwargs)
-            if analyze_kwargs
-            else analyze_source_captions(source_clip_path, clip_words)
-        )
+        found = _find_source_captions(video_path, source_clip_path, keep_ranges, output_offsets, analyze_kwargs)
+    src_w, src_h = source_size
+    if fx_env.aim_enabled() and plan_report.get("letterbox") and reframe_format == "vertical":
+        top, bottom = plan_report["letterbox"]
+        found = without_cut_rows(found, top / src_h, bottom / src_h)
+    if plan_report.get("words_panel") and reframe_format == "vertical":
+        found = None            # a question on a panel of its own, shown whole: nobody's subtitles
     if found is None:
         return None, "none"
-    src_w, src_h = source_size
     duration = float(clip_duration) if clip_duration is not None else ffprobe_duration(source_clip_path)
     kind = plan_report.get("kind") if reframe_format == "vertical" and vertical_plan is not None else None
-    layout = {"kind": kind, "interview_segments": plan_report.get("interview_segments")}
+    layout = {"kind": kind, "interview_segments": plan_report.get("interview_segments"),
+              **({"foregrounds": plan_report.get("foregrounds")} if fx_env.aim_enabled() else {})}
     cropped = cropped_intervals(
         reframe_format, src_w, src_h, duration, layout if reframe_format == "vertical" else None)
     # A crop that holds the source's lines whole does not cut them (a portrait picture set in a 16:9 frame).
     # Only the scene plan reports its crops; composed layouts (stacked, game, reaction) cut.
     cut = cut_intervals(found, cropped, plan_report.get("crop_windows") if kind is not None else None)
     action = plan_caption_action(found, cropped, duration, cut=cut)
+    if action == "suppress" and any(shot.get("kind") == "slide" for shot in plan_report.get("foregrounds") or []):
+        # A verse that is read out stands in a panel of its own, small. It is no caption track, and no longer where it was.
+        return None, "none"
     if action == "suppress" and keep_ours:
         action = "avoid"
+    if fx_env.aim_enabled() and kind is not None and action in {"avoid", "mask"}:
+        # Lines that say now and then what is being said: ours say it too, all the time, and an aimed shot cuts them wherever it looks.
+        now_and_then = spoken_lines(found)
+        if now_and_then is not None:
+            found = now_and_then if action == "avoid" else found
+            action, cropped = "mask", [(0.0, duration)]
+    if action == "mask" and _nobody_speaks(video_path, keep_ranges):
+        action = "none"
     if action == "mask":
         plan_report["painted_rows"] = [band.band for band in found.paintable]
         # A streamer's or a reactor's camera sits in this same frame: the paint goes around it, never over the face.
@@ -1178,6 +1277,131 @@ INTERVIEW_LOOK_CAPTION_Y = 0.5
 
 def _without_warp(plan: "FxPlan") -> "FxPlan":
     return plan.model_copy(update={"cues": tuple(c for c in plan.cues if c.kind not in ("speed", "freeze"))})
+
+
+def _burn_logo(path: Path, logo: LogoOverlay) -> bool:
+    """Draw ``logo`` over a finished clip, in place. False leaves the clip as it was."""
+    from .brand_logo import overlay_filters
+
+    marked = path.with_name(f"{path.stem}.logo{path.suffix}")
+    with tempfile.TemporaryDirectory(prefix=".logo-", dir=path.parent) as scratch:
+        width, height = ffprobe_video_size(path)
+        done = run_ffmpeg_command([
+            "ffmpeg", "-y", "-i", str(path), "-vf", overlay_filters(None, logo, width, height, Path(scratch), source=path),
+            "-map", "0:v:0", "-map", "0:a?", *build_final_video_encode_args(), "-c:a", "copy", "-movflags", "+faststart", str(marked),
+        ])
+    if done.returncode != 0:
+        marked.unlink(missing_ok=True)
+        return False
+    os.replace(marked, path)
+    return True
+
+
+def _fleece_base_plan(plan: "FxPlan") -> "FxPlan":
+    """The plan under a Fleece layer: the picture's own effects, sound and music. Fleece draws the words and graphics,
+    so accents and stickers go, and so do the sounds that only belonged to them. It also cuts between wider and closer
+    sizes of the picture, so the automatic zooms go with their hits; one the user placed stays. Time stays as it is
+    (no warp): the layer is timed to the words of the clip."""
+    gone = {c.beat for c in plan.cues if c.kind in ("accent", "sticker", "freeze") and c.beat}
+    kept = {c.beat for c in plan.cues if c.beat and c.kind not in ("accent", "sticker", "freeze", "speed", "sfx")}
+    cues = tuple(
+        c for c in _without_warp(plan).cues
+        if c.kind not in ("accent", "sticker") and not (c.kind == "sfx" and c.beat in gone - kept)
+        and not (c.origin == "auto" and (c.kind == "zoom" or re.fullmatch(r"e\d+\.sfx", c.id)))
+    )
+    # A listed animated template only means captions here, and those are Fleece's.
+    return plan.model_copy(update={"cues": cues, "template": "default"})
+
+
+def _shows_a_game(plan_report: Dict[str, Any]) -> bool:
+    """Not every camera beside a screen is a stream: calls and lessons have that layout too."""
+    return (plan_report.get("gaming") or {}).get("game") is not False
+
+
+# Times its own pixels: a small camera that fills the whole frame is a blur beyond that.
+MOST_BLOWN_UP = 9.0
+
+
+def _fleece_panels(plan_report: Dict[str, Any], duration: float) -> List[Dict[str, Any]]:
+    """Where the picture is several pictures in one frame, for Fleece: it leaves those whole, except that a streamer's
+    camera fills the frame when they react. Panels are fractions of the frame."""
+    if plan_report.get("kind") == "gaming":
+        panels = []
+        for shot in plan_report.get("foregrounds") or []:
+            panel: Dict[str, Any] = {"start": float(shot["start"]), "end": min(duration, float(shot["end"]))}
+            if shot.get("facecam_panel"):
+                x, y, w, h = shot["facecam_panel"]
+                panel["face"] = {"x": x / 1080, "y": y / 1920, "w": w / 1080, "h": h / 1920}
+                camera = shot.get("facecam")
+                blown_up = camera and max(1080 / max(1, camera[2]), 1920 / max(1, camera[3])) > MOST_BLOWN_UP
+                if blown_up or not _shows_a_game(plan_report):
+                    panel["still"] = True
+            panels.append(panel)
+        return [panel for panel in panels if panel["end"] > panel["start"]] or [{"start": 0.0, "end": duration}]
+    if plan_report.get("kind") in FX_PANEL_LAYOUTS:
+        return [{"start": 0.0, "end": duration}]
+    return [{"start": float(start), "end": float(end)} for start, end in plan_report.get("panel_windows") or () if end > start]
+
+
+def _fleece_fitted(plan_report: Dict[str, Any], duration: float) -> List[Dict[str, Any]]:
+    """Where the footage is a smaller picture in the middle of a blurred copy of itself: text belongs beside it."""
+    found = []
+    for shot in plan_report.get("foregrounds") or []:
+        height = float(shot.get("foreground_height") or 1920) / 1920
+        start, end = float(shot["start"]), min(duration, float(shot["end"]))
+        if shot.get("kind") == "fit" and 0.05 <= height < 0.9 and end > start:
+            found.append({"start": start, "end": end, "picture": {"x": 0.0, "y": round((1 - height) / 2, 4), "w": 1.0, "h": round(height, 4)}})
+        elif shot.get("kind") == "slide" and end > start:
+            # A drawing and its text, set to fill the frame above the captions: left as it is.
+            _, top, _, tall = shot.get("card") or (0, 0.06 * 1920, 0, 0.6 * 1920)
+            found.append({"start": start, "end": end, "picture": {"x": 0.0, "y": round(top / 1920, 4), "w": 1.0, "h": round(tall / 1920, 4)}})
+    return found
+
+
+def _fleece_wanted(fx: "FxRenderInput", plan: "FxPlan", *, reframe_format: str, point_labels: bool,
+                   words: List[Dict[str, Any]], hook_title: str = "") -> bool:
+    """Whether this clip gets the Fleece layer. What it cannot show yet keeps the ladder below it: a recap's point
+    labels, GIF reactions, clips without exact word times, and formats that are not vertical. A clip in which nobody
+    speaks gets it for its title."""
+    if not (plan.style.active and plan.style.graphics):
+        return False
+    # Where nobody speaks, the words are lines that were written into the film, and their times are known (media/written.py).
+    if not words and not hook_title.strip() or words and plan.timing != "word" and fx.words:
+        return False
+    if reframe_format == "original" or point_labels or any(c.kind == "reaction" for c in plan.cues):
+        return False
+    from .media import fleece
+
+    return fleece.available(fx.fleece_plan)
+
+
+def _is_hushed(recording: Optional[Path], ranges: List[Tuple[float, float]]) -> bool:
+    """Whispers and brushes: no drum hit under the headline."""
+    from .media import silent
+
+    try:
+        return recording is not None and silent.hushed(Path(recording), ranges)
+    except Exception as exc:  # noqa: BLE001 - then it sounds like any other clip
+        logger.warning("hushed_check_failed error=%s", type(exc).__name__)
+        return False
+
+
+def _fleece_recording(path: Optional[Path], used: List[Tuple[float, float]], starts: Optional[List[float]] = None):
+    """The video a clip was cut from, for pictures of what it talks about. A partial YouTube download has its own time."""
+    if path is None or not path.is_file():
+        return None
+    from .media import fleece
+    from .media.ffmpeg import output_offsets_for_ranges
+    from .youtube_source import load_time_map
+
+    time_map = load_time_map(path)
+    if time_map is None:
+        return fleece.Recording(path, list(used), starts=tuple(starts or output_offsets_for_ranges(used)))
+    return fleece.Recording(
+        path, list(used), to_original=time_map.to_original,
+        to_local=lambda seconds: time_map.to_local(seconds) if time_map.contains(seconds) else None,
+        starts=tuple(starts or output_offsets_for_ranges(used)),
+    )
 
 
 def _capture_fx_event(event: str, properties: Dict[str, Any]) -> None:
@@ -1400,10 +1624,15 @@ def _render_fx_ladder(
     layout_report: Optional[Dict[str, Any]],
     build_ass,
     max_short_side: Optional[int] = None,
+    point_labels: bool = False,
+    recording_path: Optional[Path] = None,
+    picture_joins: Optional[List[float]] = None,
     logo: Optional[LogoOverlay] = None,
 ) -> bool:
     """Render one FX clip down the fallback ladder (FINAL §6.6). Returns whether ``final_clip_path`` was written.
 
+    0. fleece (``edit_style.graphics``): the framed picture with its zooms, music and bleeps, and Fleece's captions,
+       headline and animated graphics on top (``media/fleece.py``); anything that goes wrong continues with 1;
     1. full (fx chain with fx-core; skipped when ``FX_RUNTIME=off``), then full without B-roll after a P1
        failure with cutaways, and full with an identity warp when a warped render's A/V disagree;
     2. safe: P1 → P3 with the ASS fallback captions, the original hook title and the audio FX;
@@ -1487,11 +1716,14 @@ def _render_fx_ladder(
             loudness=fx_env.fx_loudnorm_mode(),
         )
 
-    def chain(mode: str, current_plan, overlays, ass: Optional[Path], fonts: Optional[Path]):
-        options: Dict[str, Any] = {"mode": mode}
+    def chain(mode: str, current_plan, overlays, ass: Optional[Path], fonts: Optional[Path], *, layer_base: Optional[Path] = None):
+        options: Dict[str, Any] = {"mode": mode, **({"intermediate": True} if layer_base else {})}
+        fx_request = request(current_plan, overlays)
+        if layer_base is not None:
+            fx_request = replace(fx_request, caption=None, hook=None, hook_window=None)
         ok = render_reframed_clip_ffmpeg(
             source_clip_path,
-            final_clip_path,
+            layer_base or final_clip_path,
             reframe_format,
             subtitle_ass_path=ass,
             fonts_dir=fonts if ass else None,
@@ -1499,10 +1731,11 @@ def _render_fx_ladder(
             speaker_words=speaker_words,
             vertical_plan=vertical_plan,
             broll_overlays=overlays,
-            fx_request=request(current_plan, overlays),
+            fx_request=fx_request,
             fx_report=options,
             **({"max_short_side": max_short_side} if max_short_side else {}),
-            **({"logo": logo} if logo is not None else {}),
+            # Fleece lays pictures and films over its base, so there the logo comes last (``_burn_logo``).
+            **({"logo": logo} if logo is not None and layer_base is None else {}),
         )[0]
         return ok, options.get("result")
 
@@ -1521,8 +1754,88 @@ def _render_fx_ladder(
     overlays = broll_overlays or None
 
     runtime = fx_env.fx_runtime()
+    fleece_meta: Dict[str, Any] = {}
+    # 0. fleece
+    if setup_error is None and runtime == "deno" and _fleece_wanted(
+        fx, plan, reframe_format=reframe_format, point_labels=point_labels, words=words,
+        hook_title="" if plan.hook_title_suppressed else hook_title or "",
+    ):
+        from .media import fleece
+
+        base_result = None
+
+        def base(path: Path) -> bool:
+            nonlocal base_result
+            base_plan = _fleece_base_plan(plan)
+            ok, base_result = chain("full" if base_plan.draws else "safe", base_plan, overlays, None, None, layer_base=path)
+            if not ok and base_plan.draws:
+                # Without the drawing stage it loses its zooms and flashes, not the graphics.
+                downgrade("fleece base", base_result)
+                ok, base_result = chain("safe", base_plan, overlays, None, None, layer_base=path)
+            if not ok:
+                logger.warning("fleece_base_failed error=%s", str(getattr(base_result, "error", None) or "unknown")[-500:])
+            return ok
+
+        try:
+            out_size = (width, height)
+            if max_short_side and min(out_size) > max_short_side:
+                scale = max_short_side / min(out_size)
+                out_size = (round_to_even(width * scale), round_to_even(height * scale))
+            layer = fleece.render_layer(
+                fleece.FleeceJob(
+                    duration=duration,
+                    size=out_size,
+                    words=words,
+                    spoken=list(fx.spoken) if fx.spoken is not None else words,
+                    headline=(hook_title or "").strip() if not plan.hook_title_suppressed else "",
+                    look=fleece.look_for(
+                        caption_template, template, intensity=plan.style.intensity,
+                        serious=plan.sensitivity == "serious", sfx=plan.style.sfx and not _is_hushed(recording_path, effective_keep_ranges), captions=add_subtitles,
+                        font_color=fx_font_color(template, font_color), pinned_y=caption_y if caption_y_pinned else None,
+                        gaming=bool(plan_report.get("game")) or plan_report.get("kind") == "gaming" and _shows_a_game(plan_report),
+                        funny=plan.mood == "funny",
+                    ),
+                    bleeps=bleeps,
+                    text_band=source_caption_band,
+                    highlight_chosen=bool(highlight_words),
+                    stored=fx.fleece_plan,
+                    zooms=plan.style.zooms and not any(c.kind == "zoom" and c.origin != "auto" for c in plan.cues),
+                    jumps=picture_joins if picture_joins is not None else fx_junctions(effective_keep_ranges, output_offsets)[0],
+                    panels=_fleece_panels(plan_report, duration),
+                    fitted=_fleece_fitted(plan_report, duration),
+                    still=any(shot.get("reason") == "cover" for shot in plan_report.get("foregrounds") or []),
+                    covered=fx_broll_windows(overlays),
+                    recording=_fleece_recording(recording_path, effective_keep_ranges, output_offsets),
+                ),
+                footage=source_clip_path,
+                base=base,
+                output=final_clip_path,
+            )
+            if logo is not None and not _burn_logo(final_clip_path, logo):
+                raise fleece.FleeceError("logo", "the logo could not be drawn")
+            if _av_mismatch(final_clip_path):
+                raise fleece.FleeceError("check", "audio and video lengths differ")
+        except Exception as exc:  # noqa: BLE001 - graphics never cost the clip: go on with the ladder as it was
+            final_clip_path.unlink(missing_ok=True)
+            error = str(exc) if isinstance(exc, fleece.FleeceError) else f"unexpected: {type(exc).__name__}: {exc}"
+            logger.warning("fx_render_failed level=fleece error=%s", error[:500])
+            _capture_fx_event("fx_render_failed", {
+                "stage": getattr(exc, "stage", "unexpected"), "level": "fleece", "error": error[:300],
+                "template": caption_template, "intensity": plan.style.intensity,
+            })
+        else:
+            level, result, broll_applied = "fleece", base_result, bool(overlays)
+            # What rendered: time was left alone. The accents stay in the plan for the studio and for other levels.
+            plan = _without_warp(plan)
+            report["fleece_plan"] = layer.plan
+            fleece_meta = {
+                "graphics": layer.scenes, "graphics_pictures": layer.pictures, "graphics_films": layer.films, "graphics_dropped": layer.dropped, "graphics_reused": layer.reused,
+                "graphics_cost_usd": layer.cost_usd, "fleece_plan_ms": layer.timings.get("plan"),
+                "fleece_base_ms": layer.timings.get("base"), "fleece_render_ms": layer.timings.get("render"),
+            }
+
     # 1. full
-    if setup_error is None and runtime == "deno":
+    if level is None and setup_error is None and runtime == "deno":
         try:
             warp = build_warp(plan.cues if fx_env.fx_warp_enabled() else (), duration)
             # A plan that only adds sound needs no drawing stage (P1 → P3 renders all of it), unless the clip has a
@@ -1638,7 +1951,10 @@ def _render_fx_ladder(
     report["broll_applied"] = broll_applied
     report["fx_level"] = level
     report["applied_warp"] = applied_warp if level == "full" else []
-    report["face_track"] = result.face_track if (level == "full" and result is not None) else fx.face_track
+    report["face_track"] = (result.face_track if (level in ("full", "fleece") and result is not None) else None) or fx.face_track
+    if level != "fleece" and fx.fleece_plan:
+        # This render fell back; the graphics are still there for the next one.
+        report["fleece_plan"] = fx.fleece_plan
     report["fx_plan"] = plan
     timings = dict(getattr(result, "timings", None) or {})
     _capture_fx_event("fx_render", {
@@ -1653,6 +1969,7 @@ def _render_fx_ladder(
         "p3_ms": timings.get("p3"),
         "analysis_ms": timings.get("analysis"),
         "library_fingerprint": getattr(result, "library_fingerprint", "") or "",
+        **fleece_meta,
     })
     logger.info("fx_render level=%s cues=%d warp=%s", level, len(plan.cues), bool(report["applied_warp"]))
     return True
@@ -1686,6 +2003,7 @@ def _segment_fx_input(segment: Dict[str, Any]) -> Optional["FxRenderInput"]:
         words=list(segment.get("fx_words") or []),
         reaction_files=files,
         face_track=segment.get("face_track") or None,
+        fleece_plan=segment.get("fleece_plan") or None,
     )
 
 
@@ -1702,7 +2020,7 @@ def save_fx_render(
     The stored plan is the plan as rendered (clamped, with baseline pushes) and ``edit_fx_warp`` the warp the mp4
     actually carries (AI-H4). ``vertical_layout`` is recorded too, so the studio replays the clip's framing.
     """
-    from .clip_source_map import save_clip_edit_fx
+    from .clip_source_map import client_fx_level, save_clip_edit_fx
 
     plan = report.get("fx_plan")
     level = report.get("fx_level") or "none"
@@ -1715,13 +2033,16 @@ def save_fx_render(
         face_track=report.get("face_track"),
         fx_level=level,
         applied_warp=list(report.get("applied_warp") or []),
+        fleece_plan=report.get("fleece_plan"),
     )
     save_clip_vertical_layout(clip_path, report.get("vertical_layout"))
     return {
-        "fx_level": level,
+        "fx_level": client_fx_level(level),
         "timing": plan_json.get("timing") or "none",
         "intensity": (plan_json.get("style") or {}).get("intensity") or "off",
         "template": template,
+        # Asked for: whether the clip really has them (the page says when it does not).
+        **({"graphics": level == "fleece"} if (plan_json.get("style") or {}).get("graphics") else {}),
     }
 
 
@@ -1910,7 +2231,7 @@ def create_clips_from_segments(
         concurrency = 2
     workers = min(len(indexed), concurrency)
     if workers > 1 and create_optimized_clip is _DEFAULT_CREATE_OPTIMIZED_CLIP:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+        with ContextPool(max_workers=workers) as pool:
             rendered = list(pool.map(_render_one, indexed))
     else:
         rendered = [_render_one(item) for item in indexed]

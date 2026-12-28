@@ -1,0 +1,14 @@
+<template-info name="photo" version="1" min="1s" max="8s" regions="top full" use="A person or a place is being talked about and there is a picture of it."></template-info>
+<prop name="photo" type="image" required>The picture.</prop>
+<prop name="side" type="choice" choices="left right" default="left">Where the caption sits.</prop>
+<prop name="name" type="text" max="30">Who or what it is.</prop>
+<example duration="3">{ "props": { "photo": "/pictures/a.png", "name": "Harbour at dawn" } }</example>
+<style>
+  .side-left { align-self: flex-start }
+  .side-right { align-self: flex-end }
+</style>
+<scene>
+  <img src="{{photo}}" alt="{{name}}" in="zoom" out="fade" until="@end -0.2s">
+  <svg viewBox="0 0 100 10" width="600"><defs><linearGradient id="g"><stop offset="0" stop-color="var(--accent)"/></linearGradient></defs><path d="M0 5 H100" fill="none" stroke="url(#g)" stroke-width="4" in="draw" at="0.4s"/></svg>
+  <div class="pill side-{{side}}" if="name">{{name}}</div>
+</scene>

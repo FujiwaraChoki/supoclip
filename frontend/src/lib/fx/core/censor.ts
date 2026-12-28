@@ -1,18 +1,21 @@
 // Caption censoring for bleeped words: mirror of backend/src/edit_fx/censor.py.
 
 const LETTER = /\p{L}/u;          // == Python str.isalpha() per code point (categories Lu, Ll, Lt, Lm, Lo)
+const MARK = /\p{M}/u;
 const MIN_OVERLAP = 0.03;          // a word is censored when a bleep covers ≥ 30 ms of it (or all of it)
 const EPS = 1e-9;
 
-/** First letter kept, every later letter → "*"; digits, punctuation and marks kept. Unicode-aware. */
+/** First letter kept, every later letter → "*"; digits and punctuation kept, and so are the marks of the first letter. Unicode-aware. */
 export function censorText(text: string): string {
-  let seen = false;
+  let seen = false, masked = false;
   let out = "";
   for (const ch of text) {     // iterates code points, like Python
     if (LETTER.test(ch)) {
-      out += seen ? "*" : ch;
+      masked = seen;
+      out += masked ? "*" : ch;
       seen = true;
-    } else {
+    } else if (!(masked && MARK.test(ch))) {
+      masked = false;
       out += ch;
     }
   }

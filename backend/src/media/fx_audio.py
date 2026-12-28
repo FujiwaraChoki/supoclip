@@ -33,7 +33,7 @@ from typing import Iterable, Literal, Sequence
 
 import numpy as np
 
-from ..edit_fx import assets
+from ..edit_fx import assets, env as fx_env
 from ..edit_fx.contracts import BleepCue, FxPlan, SfxCue
 from ..edit_fx.duck import duck_envelope, speech_spans
 from ..edit_fx.resolver import sfx_bus_gain_db
@@ -45,11 +45,16 @@ logger = logging.getLogger(__name__)
 SAMPLE_RATE = 48000
 TARGET_LUFS = -14.0
 STATIC_GAIN_LIMIT_DB = 20.0
+QUIET_GAIN_LIMIT_DB = 26.0           # for Fleece's clips: a quiet recording is as loud as the others
 SILENT_LUFS = -69.0                  # ebur128 reports -70.0 LUFS (the absolute gate) for silence
 
 BLEEP_TONE_HZ = 1000.0
 BLEEP_TONE_DBFS = -12.0
+SOFT_BLEEP_DB = -16.0        # beside drawn graphics: heard, without covering the sentence around it
 BLEEP_TONE_RAMP = 0.005
+BLEEP_TONE_LONGEST = 0.6        # seconds: a word that is drawn out longer stays muted, and nobody has to hear the tone that long
+OFTEN_BLEEPED = 3               # tones in one clip, beside drawn graphics: from here on they are short ticks, or they break the rhythm
+OFTEN_BLEEP_DB, OFTEN_BLEEP_LONGEST = -5.0, 0.22
 TICKER_FADE = 0.030
 BED_SEAM_CROSSFADE = 0.050
 LOOP_CROSSFADE_SECONDS = 0.4         # the bus and voice seam with loop_ending == "crossfade" (§6.5 item 8)
@@ -65,6 +70,10 @@ BUS_INPUT_INDEX = 2
 
 AudioOutput = Literal["source", "silent", "none"]
 
+SPREAD_MOST = 7.0                    # LU between quiet and loud speech; past it a phone in a noisy room loses the quiet lines
+LEVEL_BELOW = 10.0                   # dB under the voice's loudness: what is louder than that is turned down
+
+_SPREAD = re.compile(r"LRA:\s*(\d+(?:\.\d+)?)\s*LU\b")
 _INTEGRATED = re.compile(r"Integrated loudness:\s*I:\s*(-?(?:\d+(?:\.\d+)?|inf)|nan)\s*LUFS")
 
 
@@ -78,10 +87,11 @@ def _num(value: float) -> str:
 
 
 def static_gain_db(voice_lufs: float | None) -> float:
-    """The static loudness gain (§9 ``static``): ``clamp(-14 - I_voice, -20, +20)``; 0 dB when unmeasurable."""
+    """The static loudness gain (§9 ``static``): ``-14 - I_voice``, 20 dB either way at most; 0 dB when unmeasurable."""
     if voice_lufs is None or not math.isfinite(voice_lufs):
         return 0.0
-    return max(-STATIC_GAIN_LIMIT_DB, min(STATIC_GAIN_LIMIT_DB, TARGET_LUFS - voice_lufs))
+    limit = QUIET_GAIN_LIMIT_DB if fx_env.aim_enabled() else STATIC_GAIN_LIMIT_DB
+    return max(-limit, min(limit, TARGET_LUFS - voice_lufs))
 
 
 def audio_output(has_audio: bool, has_bus: bool) -> AudioOutput:
@@ -268,8 +278,27 @@ def audio_graph(*, voice_fragment: str, bleeps_e: list[tuple[float, float]], war
 # ----------------------------------------------------------------------------- loudness measurement
 
 
+def levelled(voice_fragment: str, lufs: float, spread: float | None) -> str:
+    """``voice_fragment`` with whispered and shouted sentences brought closer together. Unchanged for a steady voice.
+
+    It moves over a second, like a hand on a fader: words keep their stress, and pauses do not fill up with noise."""
+    if spread is None or spread <= SPREAD_MOST:
+        return voice_fragment
+    raw = _rename_voice_output(voice_fragment, "fxa_vlevel")
+    threshold = max(-55.0, min(-6.0, lufs - LEVEL_BELOW))
+    return (f"{raw};[fxa_vlevel]acompressor=threshold={_num(threshold)}dB:ratio=2.5:attack=100:release=1200:knee=6:detection=rms"
+            f"[{VOICE_LABEL}]")
+
+
 def measure_voice_lufs(input_path: Path, voice_fragment: str, *, duration: float) -> float | None:
-    """Integrated loudness (LUFS, gated) of the voice over ``[0, duration]`` E seconds: one audio-only ffmpeg pass.
+    """Integrated loudness of the voice alone; see ``measure_voice``."""
+    found = measure_voice(input_path, voice_fragment, duration=duration)
+    return found[0] if found else None
+
+
+def measure_voice(input_path: Path, voice_fragment: str, *, duration: float) -> tuple[float, float | None] | None:
+    """Integrated loudness (LUFS, gated) and loudness range (LU) of the voice over ``[0, duration]`` E seconds: one
+    audio-only ffmpeg pass.
 
     ``voice_fragment`` reads input index 1, as in P3 (use ``measurement_fragment`` to include the bleep mutes).
     None when the voice is silent or cannot be measured; the caller then applies 0 dB.
@@ -301,7 +330,8 @@ def measure_voice_lufs(input_path: Path, voice_fragment: str, *, duration: float
         return None
     if not math.isfinite(value) or value <= SILENT_LUFS:
         return None
-    return value
+    spread = _SPREAD.findall(proc.stderr)
+    return value, float(spread[-1]) if spread else None
 
 
 MIX_GAIN_RANGE = (-12.0, 6.0)
@@ -441,14 +471,17 @@ def _mix_sfx(bus: np.ndarray, plan: FxPlan, warp: Warp, sample_rate: int) -> boo
 
 
 def _mix_bleep_tones(bus: np.ndarray, plan: FxPlan, warp: Warp, sample_rate: int) -> bool:
-    amplitude = _db(BLEEP_TONE_DBFS)
+    amplitude = _db(BLEEP_TONE_DBFS + (SOFT_BLEEP_DB if plan.style.graphics else 0.0))
+    longest = BLEEP_TONE_LONGEST if plan.style.graphics else float("inf")
+    if plan.style.graphics and sum(isinstance(cue, BleepCue) and cue.tone for cue in plan.cues) >= OFTEN_BLEEPED:
+        amplitude, longest = amplitude * _db(OFTEN_BLEEP_DB), OFTEN_BLEEP_LONGEST
     ramp = max(1, int(round(BLEEP_TONE_RAMP * sample_rate)))
     mixed = False
     for cue in plan.cues:
         if not isinstance(cue, BleepCue) or not cue.tone:
             continue
         a = int(round(warp.to_output(cue.start) * sample_rate))
-        b = int(round(warp.to_output(cue.end) * sample_rate))
+        b = int(round(min(warp.to_output(cue.end), warp.to_output(cue.start) + longest) * sample_rate))
         if b <= a:
             continue
         t = np.arange(b - a, dtype=np.float64) / sample_rate

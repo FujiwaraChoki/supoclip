@@ -190,6 +190,7 @@ PostgreSQL 15. Schema in `init.sql`. Mixed naming conventions:
 | `src/live_source.py` | Live streams: live links, the recording a live part is cut from (in-progress VOD / YouTube DVR) |
 | `src/live_sessions.py` | Continuous live clipping: sessions, the `advance_live_sessions` cron step, part tasks |
 | `src/broll.py` | Pexels API B-roll integration |
+| `src/media/fleece.py` | Bridge to the Fleece engine (`fleece/`): plan, faces, render, stored plans on other cuts |
 | `src/edit_fx/` | Dynamic edits: contracts, beats (`beats_llm.py`, `beats.py`), pure resolver, env (`env.py`), assets |
 | `src/media/fx_chain.py`, `fx_audio.py`, `fx_analysis.py` | FX render chain (ffmpeg → deno → ffmpeg), audio mix, face/matte |
 | `src/fx_runtime/` | Deno compositor using the shared TypeScript renderer |
@@ -419,6 +420,9 @@ FX_RENDER_TIMEOUT_SECONDS=           # Default max(900, 6 x clip seconds)
 FX_LIBRARY_DIR=/app/fx_library       # Drop-in sfx/ and music/; same on every render machine
 FX_LOUDNORM=static                   # static | dynamic
 FX_CHAIN_MODE=pipe                   # pipe | file
+FLEECE_RUNTIME=on                    # off = no animated graphics (it needs an image built with FLEECE=on + OPENAI_API_KEY)
+FLEECE_PLAN_MODEL=gpt-6-luna         # OpenAI model that picks the graphics (+ FLEECE_PLAN_EFFORT, FLEECE_PLAN_TIMEOUT_SECONDS)
+FLEECE_RENDER_TIMEOUT_SECONDS=420    # One clip's layer (+ FLEECE_CONCURRENCY=2, FLEECE_THREADS=4)
 REACTIONS_PROVIDER=off               # off | giphy (hosted: off until legal review)
 GIPHY_API_KEY=
 DATABASE_URL=postgresql+asyncpg://...
@@ -448,6 +452,10 @@ switch a feature per platform without a deploy, in the `/admin` "Feature Flags" 
   connect/options/publish/retry return 503 for non-admins, while admins can connect and publish test Reels.
 - **`dynamic_edits`:** seeded off on web and iOS (admins bypass). Off, requests that turn effects on (active
   `edit_style` or an FX caption template) get 403 `DYNAMIC_EDITS_NOT_AVAILABLE` before any charge; stored FX clips keep working.
+- **`fleece`:** our own engine inside dynamic edits, seeded off on web and iOS (admins bypass). It is also on for accounts with
+  `users.fleece_enabled_at`, given one by one in `/admin` ("Give Fleece", `PATCH /api/admin/users/{id}/fleece`): their tasks with edits get
+  `graphics: true` unless they send `false`, and the `fleece` tour opens on their next visit. Off (or no engine in the
+  image), `graphics: true` on create or newly in settings gets 403 `GRAPHICS_NOT_AVAILABLE` before any charge; clips that have them keep working.
 - **`live_clipping`:** seeded off on web and iOS (admins bypass); on for both in production since 2026-12-01, after the YouTube DVR canary. Gates live links
   on `POST /tasks/` (off: refused as before) and the session cron. The plan gate is `can_clip_live` (Creator/Team,
   self-host) in the billing summary. Pricing lists it with `NEXT_PUBLIC_LIVE_CLIPPING=on` (the Docker build default).
@@ -595,7 +603,12 @@ emoji_drop, behind_head are offered, the other 7 are `hidden` and render for sto
   `@napi-rs/canvas` (worker) → ffmpeg P1 → deno P2 → ffmpeg P3 (audio, ASS, encode) → 720p cap last.
 - **Invariant:** intensity off + classic template is byte-identical (prompts, cache keys, job args, renders); pinned by
   `test_dynamic_edits_legacy_pins.py`. Beats never enter `processing_cache` keys; drop-in assets never change the plan.
-- **Fallback ladder** full → safe (no deno) → none (classic); `fx_level` on the clip; PostHog `fx_render`,
+- **Fleece** (`edit_style.graphics`): everything it changes (story cut, framing, titles, loudness) hangs on `edit_fx/env.start_job(graphics)`, a
+  context variable set per task; use `ContextPool` for threads that render. A clip without it is made exactly as before. `media/fleece.py` puts one layer from **Fleece** (`fleece/`, our own
+  engine, own licence: inside SupoClip only) over the framed picture: headline, captions, numbers, quotes. One cheap model call per clip; the
+  plan is kept in source time (`fleece_plan` in the sidecar), so edits re-render without the model. Any failure → the ladder below it.
+  The studio does not show them. Released templates in `fleece/templates` are pinned by `templates.lock.json`: change one by adding a version.
+- **Fallback ladder** (fleece →) full → safe (no deno) → none (classic); `fx_level` on the clip; PostHog `fx_render`,
   `fx_render_failed`, `edit_beats_fallback`.
 - **Jobs:** FX settings re-render and trim/split/merge/caption edits return 202 and run `fx_clip_job` (poll
   `GET /tasks/{id}/clip-jobs/{job}`); studio `edit_fx_plan_job` (AI worker), `editor_fx_analysis` (video worker).

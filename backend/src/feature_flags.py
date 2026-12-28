@@ -4,7 +4,8 @@ Admins switch them in /admin (the frontend writes the table directly), so a
 change reaches every backend process within ``CACHE_TTL_SECONDS``.
 
 A flag is on for a request when its platform column is on, or when the caller
-is an admin and ``admins_bypass`` is set. A flag that has no row, or a table
+is an admin and ``admins_bypass`` is set. ``fleece`` is also on for the accounts
+an admin gave it to (``users.fleece_enabled_at``), on every platform. A flag that has no row, or a table
 that can't be read, falls back to ``DEFAULT_FLAGS`` (off for everyone but
 admins), so a missing migration never opens a feature.
 """
@@ -38,6 +39,7 @@ CREATOR_AGENT = "creator_agent"
 PEBBLE_ONBOARDING = "pebble_onboarding"
 LIVE_CLIPPING = "live_clipping"
 WHOLE_VIDEO_PARTS = "whole_video_parts"
+FLEECE = "fleece"
 CANARY_WORKER = "canary_worker"
 
 
@@ -62,6 +64,7 @@ DEFAULT_FLAGS: dict[str, FeatureFlag] = {
     PEBBLE_ONBOARDING: FeatureFlag(PEBBLE_ONBOARDING),
     LIVE_CLIPPING: FeatureFlag(LIVE_CLIPPING),
     WHOLE_VIDEO_PARTS: FeatureFlag(WHOLE_VIDEO_PARTS),
+    FLEECE: FeatureFlag(FLEECE),
     CANARY_WORKER: FeatureFlag(CANARY_WORKER),
 }
 
@@ -131,13 +134,25 @@ async def _is_admin(db, user_id: Optional[str]) -> bool:
     return bool(row and row.is_admin)
 
 
+async def _has_fleece(db, user_id: Optional[str]) -> bool:
+    """An admin gave this account Fleece in /admin."""
+    if db is None or not user_id:
+        return False
+    row = (
+        await db.execute(text("SELECT fleece_enabled_at FROM users WHERE id = :user_id"), {"user_id": user_id})
+    ).fetchone()
+    return bool(row and row.fleece_enabled_at)
+
+
 async def is_enabled(db, key: str, *, platform: Platform, user_id: Optional[str] = None) -> bool:
     """Is ``key`` on for this user on this platform? Looks up the user only for the admin bypass."""
     flags = await load_flags(db)
     flag = flags.get(key) or DEFAULT_FLAGS.get(key) or FeatureFlag(key)
     if flag.enabled_on(platform):
         return True
-    return flag.admins_bypass and await _is_admin(db, user_id)
+    if flag.admins_bypass and await _is_admin(db, user_id):
+        return True
+    return key == FLEECE and await _has_fleece(db, user_id)
 
 
 async def evaluated_flags(db, *, platform: Platform, user_id: Optional[str]) -> dict[str, bool]:
@@ -151,5 +166,5 @@ async def evaluated_flags(db, *, platform: Platform, user_id: Optional[str]) -> 
             continue
         if flag.admins_bypass and admin is None:
             admin = await _is_admin(db, user_id)
-        result[key] = evaluate(flag, platform, bool(admin))
+        result[key] = evaluate(flag, platform, bool(admin)) or (key == FLEECE and await _has_fleece(db, user_id))
     return result

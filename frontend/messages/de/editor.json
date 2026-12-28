@@ -352,7 +352,8 @@
     "leaveTitle": "Dein Clip enthält diese Änderungen noch nicht",
     "leaveDescription": "Deine Änderungen sind als Entwurf gesichert, aber der Clip in deiner Bibliothek ist noch die frühere Version. Speichere den Clip, um ihn zu aktualisieren, oder geh und mach später mit dem Entwurf weiter.",
     "leaveWithDraft": "Verlassen, Entwurf behalten",
-    "saveClipAndLeave": "Clip speichern und verlassen"
+    "saveClipAndLeave": "Clip speichern und verlassen",
+    "animatedGraphics": "Animierte Grafiken gibt es im Studio noch nicht. Wenn du diesen Clip hier speicherst, bekommt er stattdessen die Untertitel und den Titel des Studios."
   },
   "shortcuts": {
     "cuts": "Vorheriger / nächster Schnitt",

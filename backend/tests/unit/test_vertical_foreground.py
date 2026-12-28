@@ -222,6 +222,18 @@ def test_mixed_gaming_auto_uses_only_the_action_interval(monkeypatch):
     assert metrics["tiny_seconds_by_reason"] == {"page": 3}
 
 
+def test_a_shot_that_was_looked_at_and_shows_no_game_gets_no_camera_panel(monkeypatch):
+    monkeypatch.setenv("GAMING_LAYOUT", "auto")
+    asked = []
+    monkeypatch.setattr(gaming_layout, "gaming_shot", lambda *a, **k: asked.append(a[3:5]))
+    scene = [{"start": 0, "end": 2, "kind": "face", "reason": "confident_subject"},
+             {"start": 2, "end": 5, "kind": "cover", "reason": "no_face", "aimed": "the last shot of a match"},
+             {"start": 5, "end": 8, "kind": "cover", "reason": "no_face", "aimed": "a boss fight", "game": True}]
+    base = {"kind": "compositor", "mode": "vf", "video_filter": "scale=1080:1920", "foregrounds": []}
+    assert mixed_layout.compose_mixed_shots(base, Path("match.mp4"), 640, 360, scene, [2, 5], 8, [], [], []) is base
+    assert asked == [(5, 8)]
+
+
 def test_a_small_face_behind_a_confident_subject_keeps_the_tracked_crop(monkeypatch):
     speaker, poster = (800, 250, 260, 320), (1250, 200, 70, 85)
     faces = [(i / 3, [speaker, poster] if i < 15 else []) for i in range(24)]

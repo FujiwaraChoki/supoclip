@@ -4,11 +4,12 @@ from collections import OrderedDict
 from fractions import Fraction
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Callable, Dict
+from typing import Any, Callable, Dict
 from typing import Iterator
 from typing import List
 from typing import Optional
 from pathlib import Path
+from typing import Sequence
 from typing import Tuple
 from ..clip_source_map import normalize_source_ranges
 from ..config import get_config
@@ -30,6 +31,7 @@ from .common import (
     FINAL_X264_PARAMS,
     INTERMEDIATE_CRF,
     INTERMEDIATE_VIDEO_PRESET,
+    LAYER_BASE_CRF,
     FINAL_AUDIO_FILTER,
     OUTPUT_FPS,
     logger,
@@ -561,6 +563,11 @@ def build_intermediate_video_encode_args(
         "-pix_fmt", "yuv420p",
         *encode_thread_args(),
     ]
+
+
+def build_layer_base_encode_args() -> List[str]:
+    """For the framed picture that lies under a layer of graphics: read several times, a frame here and there, then encoded once more."""
+    return [*NO_CHAPTERS, *build_intermediate_video_encode_args(crf=LAYER_BASE_CRF), "-g", "60"]
 
 
 def short_side_scale_filter(
@@ -1638,6 +1645,8 @@ def render_ranges_crossfade_ffmpeg(
     transition: str = "fade",
     output_offsets: Optional[List[float]] = None,
     ephemeral: bool = False,
+    seekable: bool = False,
+    fills: Sequence[Any] = (),
 ) -> bool:
     """Stitch kept ranges together with short crossfades instead of hard cuts.
 
@@ -1699,6 +1708,7 @@ def render_ranges_crossfade_ffmpeg(
             played_frames += frame_counts[i] - overlap
             cur_v = out
 
+        input_args, cur_v = _with_fills(fills, video_path, input_args, parts, cur_v)
         map_args = ["-map", cur_v]
         if has_audio:
             cur_a = "[a0]"
@@ -1717,6 +1727,7 @@ def render_ranges_crossfade_ffmpeg(
             *map_args,
             *NO_CHAPTERS,
             *build_intermediate_video_encode_args(),
+            *(["-g", str(OUTPUT_FPS)] if seekable else []),
         ]
         if has_audio:
             command += ["-c:a", "aac", "-b:a", "192k"]
@@ -1749,18 +1760,36 @@ def _input_window_for_ranges(
     return args, origin
 
 
+def _with_fills(
+    fills: Sequence[Any], video_path: Path, input_args: List[str], graph: List[str], shown: str,
+) -> Tuple[List[str], str]:
+    """``cut_picture``'s fills over ``shown``: their filters are added to ``graph``, their inputs behind ``input_args``."""
+    if not fills:
+        return input_args, shown
+    from .cut_picture import laid_over
+
+    more, filters, shown = laid_over(fills, video_path, input_args.count("-i"), shown)
+    graph += filters
+    return [*input_args, *more], shown
+
+
 def render_source_ranges_ffmpeg(
     video_path: Path,
     keep_ranges: List[Tuple[float, float]],
     output_path: Path,
     output_offsets: Optional[List[float]] = None,
     ephemeral: bool = False,
+    seekable: bool = False,
+    fills: Sequence[Any] = (),
 ) -> bool:
     """Render source ranges into one intermediate clip using ffmpeg only.
 
     ``output_offsets`` (one per range) set where each range starts on the
     clip timeline: a range starting before the previous one ends crossfades
     into it, anything else is a hard cut. Ranges may play out of source order.
+    ``seekable``: many single frames of it will be read, so a key frame every
+    second instead of every eight.
+    ``fills`` (``cut_picture.Fill``) are shown over the cut picture.
     """
     keep_ranges = normalize_source_ranges(keep_ranges)
     if not keep_ranges:
@@ -1775,18 +1804,21 @@ def render_source_ranges_ffmpeg(
 
     if len(keep_ranges) == 1:
         start, end = keep_ranges[0]
+        graph: List[str] = []
+        input_args, shown = _with_fills(fills, video_path, ["-ss", f"{start:.3f}", "-i", str(video_path)], graph, "[0:v:0]")
+        map_args = audio_stream_map_args(audio_stream)
+        if graph:
+            map_args = ["-filter_complex", ";".join(graph), "-map", shown, *map_args[2:]]
         command = [
             "ffmpeg",
             "-y",
-            "-ss",
-            f"{start:.3f}",
-            "-i",
-            str(video_path),
-            *audio_stream_map_args(audio_stream),
+            *input_args,
+            *map_args,
             *NO_CHAPTERS,
             "-t",
             f"{end - start:.3f}",
             *build_intermediate_video_encode_args(),
+            *(["-g", str(OUTPUT_FPS)] if seekable else []),
             *(["-af", audio_edge_fades(end - start)] if audio_stream is not None else []),
             "-c:a",
             "aac",
@@ -1812,6 +1844,8 @@ def render_source_ranges_ffmpeg(
             audio_stream,
             output_offsets=output_offsets,
             ephemeral=ephemeral,
+            seekable=seekable,
+            fills=fills,
         ):
             return True
         if output_offsets is not None:
@@ -1846,12 +1880,12 @@ def render_source_ranges_ffmpeg(
             )
             total = sum(end - start for start, end in keep_ranges)
             filter_parts.append(f"[joined]{audio_edge_fades(total)}[a]")
-            map_args = ["-map", "[v]", "-map", "[a]"]
         else:
             filter_parts.append(
                 f"{''.join(concat_inputs)}concat=n={len(keep_ranges)}:v=1:a=0[v]"
             )
-            map_args = ["-map", "[v]"]
+        input_args, shown = _with_fills(fills, video_path, input_args, filter_parts, "[v]")
+        map_args = ["-map", shown, *(["-map", "[a]"] if has_audio else [])]
 
         command = [
             "ffmpeg",
@@ -1862,6 +1896,7 @@ def render_source_ranges_ffmpeg(
             *map_args,
             *NO_CHAPTERS,
             *build_intermediate_video_encode_args(),
+            *(["-g", str(OUTPUT_FPS)] if seekable else []),
         ]
         if has_audio:
             command.extend(["-c:a", "aac", "-b:a", "192k"])

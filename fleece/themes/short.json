@@ -1,0 +1,18 @@
+{
+  "name": "short",
+  "look": "short",
+  "fonts": { "display": "Inter", "body": "Inter" },
+  "colors": {
+    "accent": "#FFD60A",
+    "accent2": "#FF5A1F",
+    "text": "#FFFFFF",
+    "ink": "#0B0B10",
+    "surface": "#FFFFFF",
+    "good": "#2BE06A",
+    "bad": "#FF3B30"
+  },
+  "radius": 22,
+  "stroke": 0,
+  "uppercase": false,
+  "motion": 1
+}

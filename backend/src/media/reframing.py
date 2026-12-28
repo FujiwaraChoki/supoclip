@@ -3,6 +3,7 @@
 from typing import Any
 from typing import Dict
 from typing import List
+from typing import Mapping
 from typing import Optional
 from typing import Sequence
 from pathlib import Path
@@ -16,6 +17,8 @@ import math
 import os
 import subprocess
 import tempfile
+from ..edit_fx import env as fx_env
+from .capture import open_video
 from .common import (
     HOOK_TITLE_SECONDS,
     FACE_PRESENCE_MIN_AREA,
@@ -42,11 +45,13 @@ from .common import (
 from .framing_report import foreground, scene_foregrounds
 from .motion_crop import pan_curve, precision_crop, simplify_path
 from .people_path import follow_people
+from .reveal import revealed
 from .face_detection import open_haar_cascade, open_yunet_detector
 from .scene_context import (
     ContextAnalyzer,
     SceneEvidence,
     build_context_layout_plan,
+    stabilize_layout_plan,
     context_scene_cuts,
 )
 from .ffmpeg import (
@@ -55,6 +60,7 @@ from .ffmpeg import (
     build_analysis_range_args,
     build_audio_output_args,
     build_final_video_encode_args,
+    build_layer_base_encode_args,
     build_ranges_stitch_preamble,
     clamp_even,
     ffmpeg_escape_filter_path,
@@ -252,7 +258,7 @@ def detect_faces_in_clip(
         sample_times = [t for t in sample_times if t < end_time]
         logger.info(f"Sampling {len(sample_times)} frames for face detection")
 
-        capture = cv2.VideoCapture(str(video_path))
+        capture = open_video(video_path)
         if not capture.isOpened():
             logger.warning("Unable to open video for face detection: %s", video_path)
             return []
@@ -1510,6 +1516,47 @@ def build_scene_crop_expression(
     return result
 
 
+def range_joins(keep_ranges: Optional[Sequence[Tuple[float, float]]], output_offsets: Optional[Sequence[float]] = None) -> List[float]:
+    """Where one kept passage of a clip meets the next, in seconds of the clip."""
+    if not keep_ranges or len(keep_ranges) < 2:
+        return []
+    from .ffmpeg import output_offsets_for_ranges
+
+    offsets = output_offsets if output_offsets is not None and len(output_offsets) == len(keep_ranges) else output_offsets_for_ranges(list(keep_ranges))
+    return [float(offset) for offset in list(offsets)[1:]]
+
+
+PASSAGE_APART = 2.5          # seconds of the recording between two passages: what is seen after that is another shot
+PASSAGE_LEAST = 1.0          # ... if it lasts this long
+
+
+def new_passages(plan: Sequence[Dict[str, Any]], cuts: Sequence[float], keep_ranges: Optional[Sequence[Tuple[float, float]]],
+                 output_offsets: Optional[Sequence[float]] = None) -> List[float]:
+    """The joins that are aimed at like cuts. A race goes on before the same green field, so nobody finds a cut there, and yet the
+    runners are somewhere else. In a speaker's shot, whose face is followed anyway, a join is only a join."""
+    found: List[float] = []
+    for join, before, after in zip(range_joins(keep_ranges, output_offsets), keep_ranges or (), list(keep_ranges or ())[1:]):
+        shot = next((entry for entry in plan if entry["start"] <= join < entry["end"]), None)
+        edges = [] if shot is None else [shot["start"], shot["end"], *cuts, *found]
+        if shot is not None and shot["kind"] != "face" and not -0.05 <= after[0] - before[1] < PASSAGE_APART and all(abs(join - edge) >= PASSAGE_LEAST for edge in edges):
+            found.append(join)
+    return found
+
+
+JOIN_SHIFT = 0.03             # of the width: a face that moves less than this over a join is followed as before
+
+
+def joins_that_move(track: Sequence[Tuple[float, Optional[float], float]], joins: Sequence[float], cuts: Sequence[float], width: int) -> List[float]:
+    """The joins at which the tracked face is suddenly somewhere else: the crop jumps with it and does not pan after it."""
+    edges, found = sorted({0.0, *joins, *cuts}), []
+    for join in joins:
+        before = [x for t, x, _ in track if x is not None and max(e for e in [0.0, *edges] if e < join) <= t < join]
+        after = [x for t, x, _ in track if x is not None and join <= t < min([e for e in edges if e > join], default=float("inf"))]
+        if before and after and abs(after[0] - before[-1]) > JOIN_SHIFT * width:
+            found.append(join)
+    return found
+
+
 def kenburns_zoom_fragment(duration: float, *, out_w: int = 1080, out_h: int = 1920) -> Optional[str]:
     """Slow linear punch-in fragment producing an ``out_w``x``out_h`` [setsar-ed] stream.
 
@@ -1535,6 +1582,8 @@ FIT_CHAIN = (
 )
 
 
+CANVAS_HEIGHT = 1920
+FIT_BLUR = 40           # behind a fitted picture: colours only. Less, and one reads the ghosts of its words
 FitWindow = Tuple[float, float, Optional[int], Union[int, str]]
 
 
@@ -1795,6 +1844,16 @@ def keep_crops_inside_picture(
 
 
 
+def zoomed_fit_windows(rows: Sequence[Dict[str, Any]], width: int) -> List[Tuple[float, float, float, float]]:
+    """The columns of fitted shots that are zoomed to a part of the frame, like ``crop_windows``: they cut what lies
+    outside, as a crop does. One that moves (its left edge is a filter expression) shows no column all the time."""
+    return [
+        (float(row["start"]), float(row["end"]), row["crop"][0] / width, (row["crop"][0] + row["crop"][2]) / width)
+        for row in rows if row["kind"] == "fit" and row.get("crop") and row["crop"][2] < 0.98 * width
+        and isinstance(row["crop"][0], (int, float))
+    ]
+
+
 def crop_windows(plan: List[Dict[str, Any]], share: float, width: int) -> List[Tuple[float, float, float, float]]:
     """The columns each full-height crop of ``plan`` shows: (start, end, left, right), 0-1 of the source width.
 
@@ -1832,6 +1891,22 @@ def cover_windows(plan: List[Dict[str, Any]], width: int, crop_w: int) -> List[F
     ]
 
 
+def aimed_windows(plan: List[Dict[str, Any]], width: int) -> List[FitWindow]:
+    """The windows of the shots that ``media.aim`` shows smaller, and moves along with what they show."""
+    windows: List[FitWindow] = []
+    for shot in plan:
+        if shot["kind"] != "fit" or not shot.get("window"):
+            continue
+        level, place = shot["window"]
+        crop_w = round_to_even(int(width * level))
+        if crop_w >= width:
+            windows.append((shot["start"], shot["end"], None, 0))
+        else:
+            windows.append((shot["start"], shot["end"], crop_w, build_smooth_pan_expression(place)
+                            if isinstance(place, list) else clamp_even(int(place), 0, width - crop_w)))
+    return windows
+
+
 def build_fit_layers(
     fit_intervals: List[Tuple[float, float]],
     windows: Optional[List[FitWindow]] = None,
@@ -1856,9 +1931,11 @@ def build_fit_layers(
         sharpen = f"{UPSCALE_SHARPEN_FILTER}," if crop_w < 1080 else ""
         if source and any(isinstance(x, str) for _, _, _, x in mine):
             width, height = source
+            tall = min(1920, round_to_even(int(round(1080 * height / crop_w))))
+            tall = 1920 if tall >= 1890 else tall        # a 9:16 crop is a pixel or two off, which is more of a small picture
             layers.append((
                 f"{precision_crop(width, height, crop_w, height, x_expr)},"
-                f"scale=1080:1920:flags=lanczos,{sharpen}setsar=1",
+                f"scale=1080:{tall}:flags=lanczos,{sharpen}setsar=1",
                 intervals,
             ))
             continue
@@ -1887,16 +1964,20 @@ def _fit_overlays(base: str, layers: List[Tuple[str, List[Tuple[float, float]]]]
     return ";".join(parts)
 
 
-def _fit_background_chain(blur_sigma: int, tag: str = "", gate: str = "") -> str:
+def _fit_background_chain(blur_sigma: Optional[int], tag: str = "", gate: str = "") -> str:
+    from .common import dimmed_backdrop
+
+    if blur_sigma is None:
+        blur_sigma = FIT_BLUR if fx_env.aim_enabled() else 14
     enable = f":enable='{gate}'" if gate else ""
     return (
         f"[{tag}bgsrc]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,"
-        f"gblur=sigma={max(1, blur_sigma // 2)}:steps=2{enable},"
+        f"gblur=sigma={max(1, blur_sigma // 2)}:steps=2{enable}{dimmed_backdrop(enable)},"
         f"scale=1080:1920:flags=bilinear,setsar=1[{tag}bg];"
     )
 
 
-def _fit_frame_chain(blur_sigma: int, tag: str = "") -> str:
+def _fit_frame_chain(blur_sigma: Optional[int], tag: str = "") -> str:
     return (
         f"split=2[{tag}bgsrc][{tag}ftsrc];"
         f"{_fit_background_chain(blur_sigma, tag)}"
@@ -1906,7 +1987,7 @@ def _fit_frame_chain(blur_sigma: int, tag: str = "") -> str:
 
 
 def build_full_frame_filter(
-    blur_sigma: int = 14, fit_windows: Optional[List[FitWindow]] = None,
+    blur_sigma: Optional[int] = None, fit_windows: Optional[List[FitWindow]] = None,
     source: Optional[Tuple[int, int]] = None,
 ) -> str:
     """Preserve the complete source on a vertical canvas, without a crop branch.
@@ -1937,7 +2018,7 @@ def build_vertical_compositor_filter(
     crop_chain: str,
     face_intervals: List[Tuple[float, float]],
     fit_intervals: List[Tuple[float, float]],
-    blur_sigma: int = 14,
+    blur_sigma: Optional[int] = None,
     fit_windows: Optional[List[FitWindow]] = None,
     source: Optional[Tuple[int, int]] = None,
 ) -> str:
@@ -2002,6 +2083,8 @@ def build_vertical_filter_plan(
     clip_duration: Optional[float] = None,
     keep_ranges: Optional[List[Tuple[float, float]]] = None,
     output_offsets: Optional[List[float]] = None,
+    captions_below: float = 0.0,
+    recording: Optional[Path] = None,
 ) -> Tuple[str, str, Optional[float]]:
     """Build the 9:16 reframing filter for the default vertical mode.
 
@@ -2025,6 +2108,10 @@ def build_vertical_filter_plan(
     elif clip_duration is not None:
         extra["clip_start"] = clip_start
         extra["clip_duration"] = clip_duration
+    if captions_below:
+        extra["captions_below"] = captions_below
+    if recording is not None:
+        extra["recording"] = recording
     described = describe_vertical_layout(
         input_path, width, height, speaker_turns, speaker_words,
         **extra,
@@ -2044,6 +2131,10 @@ def build_vertical_filter_plan(
             report["interview_segments"] = described["interview_segments"]
         if described.get("gaming"):
             report["gaming"] = described["gaming"]
+        if described.get("game"):
+            report["game"] = True
+        if described.get("words_panel"):
+            report["words_panel"] = True
         if described.get("letterbox"):
             report["letterbox"] = described["letterbox"]
         if described.get("crop_windows"):
@@ -2066,6 +2157,8 @@ def describe_vertical_layout(
     clip_duration: Optional[float] = None,
     keep_ranges: Optional[List[Tuple[float, float]]] = None,
     output_offsets: Optional[List[float]] = None,
+    captions_below: float = 0.0,
+    recording: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """The clip's 9:16 plan (``_describe_vertical_layout``), made on the picture without its black bars.
 
@@ -2104,16 +2197,18 @@ def describe_vertical_layout(
     extra.update(slice_only)
 
     try:
-        bars = (
-            detect_letterbox(input_path, width, height, **lb_kwargs)
-            if lb_kwargs
-            else detect_letterbox(input_path, width, height)
-        )
+        bars = detect_letterbox(input_path, width, height, **lb_kwargs, **({"captions_below": captions_below} if captions_below else {}),
+                                **({"recording": recording} if recording is not None else {}))
     except Exception as exc:  # noqa: BLE001 - the clip is planned with its bars
         logger.warning("Letterbox check failed (%s); planning the whole frame", exc)
         bars = None
+    slides: List[Any] = []
+    if not bars and (beside := _words_beside_a_film(input_path, width, height, lb_kwargs)):
+        return beside
     if not bars:
-        return _describe_vertical_layout(input_path, width, height, speaker_turns, speaker_words, **extra)
+        described = _describe_vertical_layout(input_path, width, height, speaker_turns, speaker_words, slides_out=slides, **extra)
+        described = revealed(described, input_path, width, height, lb_kwargs.get("clip_duration"), speaker_words or (), slice_only)
+        return _with_slides(_without_leftovers(described, input_path, width, height, lb_kwargs, said=bool(speaker_words)), slides)
     top, bottom = bars
     picture_h = height - top - bottom
     with tempfile.TemporaryDirectory(prefix="supoclip_letterbox_") as scratch:
@@ -2122,7 +2217,9 @@ def describe_vertical_layout(
             return _describe_vertical_layout(input_path, width, height, speaker_turns, speaker_words, **extra)
         # ``picture`` already holds only the clip's kept slice(s), so plan on it from t=0.
         pic_extra = {} if allow_kenburns else {"allow_kenburns": False}
-        described = dict(_describe_vertical_layout(picture, width, picture_h, speaker_turns, speaker_words, **pic_extra))
+        described = _describe_vertical_layout(picture, width, picture_h, speaker_turns, speaker_words, slides_out=slides, **pic_extra)
+        described = revealed(described, picture, width, picture_h, None, speaker_words or (), {})
+        described = dict(_with_slides(_without_leftovers(described, picture, width, picture_h, {}, said=bool(speaker_words)), slides))
     if described.get("kind") == "gaming":
         # A game's own subtitles can sit in a bar, and the gameplay layout leaves captions off for the
         # lines they carry. Cutting the bar would leave those lines with neither.
@@ -2139,6 +2236,321 @@ def describe_vertical_layout(
     return described
 
 
+def _words_beside_a_film(input_path: Path, width: int, height: int, slice_kwargs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The layout of ``media/side_panel.py`` where the clip shows a film beside a panel with words on it, else None."""
+    from . import side_panel
+
+    if not fx_env.aim_enabled():
+        return None
+    try:
+        found = side_panel.choose(input_path, width, height, **slice_kwargs)
+        if found is None:
+            return None
+        duration = float(slice_kwargs["clip_duration"]) if slice_kwargs.get("clip_duration") is not None else ffprobe_duration(input_path)
+    except Exception as exc:  # noqa: BLE001 - then the clip is framed like any other
+        logger.warning("side_panel_failed error=%s", type(exc).__name__)
+        return None
+    result = _described("stack", found["video_filter"], "complex", found["caption_y"])
+    result["foregrounds"] = [dict(foreground(0, duration, "stack", "words_beside_film", 1920), panels=found["crops"])]
+    result["words_panel"] = True
+    return result
+
+
+def _slides(plan: List[Dict[str, Any]], input_path: Path, cuts: List[float], width: int, height: int,
+            slice_kwargs: Dict[str, Any]) -> List[Any]:
+    """The slides and drawings among the fitted shots, taken apart and set large, or the cover that a recording shows
+    all the time (``media.slides``)."""
+    from .frame_pack import get_clip_frame_pack
+    from .slides import cover_of, slides_of
+
+    if not fx_env.aim_enabled() or not plan:
+        return []
+    try:
+        pack = get_clip_frame_pack(input_path, **slice_kwargs)
+        if pack is None or not pack.count:
+            return []
+        cover = cover_of(pack.frames, plan[-1]["end"], width, height) if plan[0]["start"] < 0.05 else None
+        if cover:
+            logger.info("One picture from start to end, set as a card: %s", cover.blocks)
+            return [cover]
+        if not any(shot["kind"] == "fit" for shot in plan):
+            return []
+        times = [(index + 0.5) / pack.fps for index in range(pack.count)]
+        found = slides_of(plan, cuts, pack.frames, times, width, height)
+    except Exception as exc:  # noqa: BLE001 - they stay fitted
+        logger.warning("slides_failed error=%s", type(exc).__name__, exc_info=True)
+        return []
+    if found:
+        logger.info("Slides set anew: %s", [(round(slide.start, 1), round(slide.end, 1), slide.blocks) for slide in found])
+    return found
+
+
+def _with_slides(described: Dict[str, Any], slides: Sequence[Any]) -> Dict[str, Any]:
+    from .slides import with_slides
+
+    if not slides or described.get("kind") in ("gaming", "reaction", "stack", "overlap"):
+        return described
+    graph, mode = with_slides(described["video_filter"], described["mode"], slides)
+    rows: List[Dict[str, Any]] = []
+    for row in described.get("foregrounds") or []:
+        pieces = [(row["start"], row["end"])]
+        for slide in slides:
+            pieces = [part for a, b in pieces for part in ((a, min(b, slide.start)), (max(a, slide.end), b)) if part[1] - part[0] > 0.01]
+        rows += [{**row, "start": a, "end": b} for a, b in pieces]
+    rows += [{**foreground(slide.start, slide.end, "slide", "cover" if slide.cover else "slide", CANVAS_HEIGHT),
+              **({"card": list(slide.blocks[0][1])} if slide.cover else {})} for slide in slides]
+    return {**described, "video_filter": graph, "mode": mode, "foregrounds": sorted(rows, key=lambda row: row["start"])}
+
+
+def _centred(plan: List[Dict[str, Any]], input_path: Path, width: int, height: int, crop_w: int, slice_kwargs: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The plan without a small speaker at the edge of a crop (``media.near``), and with crops that go along when the camera swings (``media.swing``)."""
+    from .source_captions import _clip_moment_to_source_time
+
+    if not fx_env.aim_enabled() or crop_w >= width:
+        return plan
+    try:
+        from .near import centred
+        from .swing import with_swings
+
+        where = {key: slice_kwargs[key] for key in ("clip_start", "keep_ranges", "output_offsets") if slice_kwargs.get(key)}
+
+        def to_source(t: float) -> float:
+            return _clip_moment_to_source_time(t, **where)
+
+        return with_swings(input_path, centred(input_path, plan, width, height, crop_w, to_source), width, crop_w, to_source)
+    except Exception as exc:  # noqa: BLE001 - the plan stands as it is
+        logger.warning("near_centred_failed error=%s", type(exc).__name__, exc_info=True)
+        return plan
+
+
+def _nearer(described: Dict[str, Any], plan: Sequence[Dict[str, Any]], input_path: Path, width: int, height: int, crop_w: int,
+            slice_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """The layout with a closer crop where somebody stands small and alone in a wide shot (``media.near``)."""
+    from .source_captions import _clip_moment_to_source_time
+
+    if not fx_env.aim_enabled() or crop_w >= width or described.get("kind") not in ("crop", "compositor"):
+        return described
+    try:
+        from .near import find, with_near
+
+        where = {key: slice_kwargs[key] for key in ("clip_start", "keep_ranges", "output_offsets") if slice_kwargs.get(key)}
+        shots = find(input_path, plan, width, height, crop_w, lambda t: _clip_moment_to_source_time(t, **where))
+        graph, mode = with_near(described["video_filter"], described["mode"], shots)
+        return {**described, "video_filter": graph, "mode": mode}
+    except Exception as exc:  # noqa: BLE001 - the wider crop stands
+        logger.warning("near_failed error=%s", type(exc).__name__, exc_info=True)
+        return described
+
+
+def _without_leftovers(described: Dict[str, Any], input_path: Path, width: int, height: int, slice_kwargs: Dict[str, Any],
+                       said: bool = True) -> Dict[str, Any]:
+    """The layout with a closer crop where it cut through a name plate or a banner of the wide video (``media.leftovers``).
+    ``said``: somebody speaks, so lines of text are subtitles, which are dealt with when the captions are made."""
+    from .fleece import model_key
+    from .frame_pack import get_clip_frame_pack
+
+    if not fx_env.aim_enabled() or not model_key() or width * 16 <= height * 9:
+        return described
+    try:
+        from .face_detection import open_yunet_detector
+        from .gaming_layout import picture_cuts
+        from .layout_check import drawn
+        from .leftovers import filled, find, with_over
+        from .near import with_near
+
+        detector, pack = open_yunet_detector(), get_clip_frame_pack(input_path, **slice_kwargs)
+        if detector is None or pack is None or not pack.count:
+            return described
+        duration = pack.count / pack.fps
+        shots = filled(described, picture_cuts(input_path, duration, slice_kwargs), duration)
+        phone = drawn(described["video_filter"], described["mode"], pack.frames, pack.fps, width, height) if shots else None
+        if phone is None:
+            return described
+        closer, over = find(phone, pack.fps, shots, height, detector.detect, key=model_key(), model=fx_env.aim_model(), said=said)
+        graph, mode = with_over(*with_near(described["video_filter"], described["mode"], closer, "lo"), over)
+        return {**described, "video_filter": graph, "mode": mode}
+    except Exception as exc:  # noqa: BLE001 - the rest of the plate stays
+        logger.warning("leftovers_failed error=%s", type(exc).__name__, exc_info=True)
+        return described
+
+
+def _swings(input_path: Path, slice_kwargs: Dict[str, Any]) -> Any:
+    """How the camera turned (``media.handheld``), measured when a shot asks for it, once."""
+    from functools import lru_cache
+
+    from . import handheld
+    from .frame_pack import get_clip_frame_pack
+
+    @lru_cache(maxsize=1)
+    def measured() -> Any:
+        try:
+            pack = get_clip_frame_pack(input_path, sample_fps=handheld.SWING_FPS, proc_width=handheld.SWING_WIDTH, **slice_kwargs)
+            return handheld.swings(pack.frames, pack.fps) if pack is not None and pack.count else handheld.STILL
+        except Exception as exc:  # noqa: BLE001 - then it is held to stand still
+            logger.warning("swings_failed error=%s", type(exc).__name__)
+            return handheld.STILL
+
+    return measured
+
+
+def _aimed(plan: List[Dict[str, Any]], input_path: Path, cuts: List[float], width: int, crop_w: int,
+           faces: List[Tuple[float, Any]], words: List[Dict[str, Any]], slice_kwargs: Dict[str, Any],
+           away: Optional[List[Tuple[float, float]]] = None, why: str = "") -> List[Dict[str, Any]]:
+    """The plan with its faceless crops placed on what each shot is about (``media.aim``), or as it is. ``away`` receives
+    where a speaker is while their face is not found."""
+    from .fleece import model_key
+    from .frame_pack import get_clip_frame_pack
+
+    if crop_w >= width or not fx_env.aim_enabled() or not model_key() or not plan:
+        return plan
+    try:
+        from .aim import aim
+
+        pack = get_clip_frame_pack(input_path, **slice_kwargs)
+        if pack is None or not pack.count:
+            return plan
+        times = [(index + 0.5) / pack.fps for index in range(pack.count)]
+        cuts = sorted([*cuts, *new_passages(plan, cuts, slice_kwargs.get("keep_ranges"), slice_kwargs.get("output_offsets"))])
+        aimed = aim(plan, cuts, pack.frames, times, width, crop_w, faces=faces, words=words,
+                    key=model_key(), model=fx_env.aim_model(), effort=fx_env.aim_effort(), found_away=away,
+                    joins=range_joins(slice_kwargs.get("keep_ranges"), slice_kwargs.get("output_offsets")),
+                    swung=_swings(input_path, slice_kwargs), **({"why": why} if why else {}))
+        return stabilize_layout_plan(aimed, cuts)
+    except Exception as exc:  # noqa: BLE001 - the plan stands as it is
+        logger.warning("aim_failed error=%s", type(exc).__name__, exc_info=True)
+        return plan
+
+
+LAYOUT_BAD = 0.4             # of the clip: a layout in panels that shows the wrong thing for so long is not taken
+
+LAYOUT_LOST = 0.8            # the same where the wrong shots can be shown as the scene plan has them
+
+
+def _bad_shots(described: Dict[str, Any], input_path: Path, cuts: Sequence[float], duration: float, words: Sequence[Dict[str, Any]],
+               width: int, height: int, slice_kwargs: Dict[str, Any], plan: Sequence[Dict[str, Any]] = ()) -> List[Tuple[float, float]]:
+    """Where a layout in panels shows the wrong thing (``media.layout_check``), or less than the crops of the scene ``plan`` do.
+    Empty when nobody can look."""
+    from .fleece import model_key
+    from .frame_pack import get_clip_frame_pack
+
+    if not fx_env.aim_enabled() or not model_key():
+        return []
+    if (described.get("gaming") or {}).get("commented"):
+        return []           # whatever the film shows at the moment: every other layout cuts through who talks about it
+    try:
+        from .layout_check import CALL_NOTE, bad_shots, silent_panels
+
+        pack = get_clip_frame_pack(input_path, **slice_kwargs)
+        if pack is None or not pack.count:
+            return []
+        other = _plan_graph(_plan_pieces([(0.0, duration)], plan), width, height, round_to_even(height * 9 / 16))[0] if plan else None
+        silent = silent_panels(described, cuts, duration, words) if plan else []
+        bad = bad_shots(described, cuts, pack.frames, pack.fps, duration, words, width, height, key=model_key(), model=fx_env.aim_model(), other=other,
+                        note=CALL_NOTE if _is_call(described) else "")
+        return sorted({*bad, *silent})
+    except Exception as exc:  # noqa: BLE001 - the layout stands
+        logger.warning("layout_check_failed error=%s", type(exc).__name__, exc_info=True)
+        return []
+
+
+def _labelled(words: Optional[Sequence[Mapping[str, Any]]]) -> List[Any]:
+    """The words when anybody knows who says them, for the layouts that follow the voices."""
+    return list(words or ()) if any(word.get("speaker") for word in words or ()) else []
+
+
+def _is_call(described: Dict[str, Any]) -> bool:
+    """Whether a panel layout is that of a video call with several callers (``gaming_layout._callers``)."""
+    return bool((described.get("gaming") or {}).get("call"))
+
+
+def _holds(described: Dict[str, Any], bad: Sequence[Tuple[float, float]], duration: float, most: float = LAYOUT_BAD) -> bool:
+    share = sum(b - a for a, b in bad) / max(duration, 0.1)
+    if share > most:
+        logger.info("Layout not taken: %s shows the wrong thing for %.0f%% of the clip", described.get("kind"), 100 * share)
+    return share <= most
+
+
+def _plan_pieces(spans: Sequence[Tuple[float, float]], plan: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The shots of the scene plan within ``spans``, each as a crop or a window that stands on its own."""
+    pieces: List[Dict[str, Any]] = []
+    for low, high in spans:
+        for shot in plan:
+            start, end = max(low, float(shot["start"])), min(high, float(shot["end"]))
+            if end - start > 0.01:
+                piece = {**shot, "start": start, "end": end}
+                if shot["kind"] == "face":
+                    piece = {"start": start, "end": end, "kind": "cover", "reason": "confident_subject", "x": shot.get("x", shot.get("fill_x", 0.5))}
+                pieces.append(piece)
+    return pieces
+
+
+def _plan_graph(pieces: Sequence[Dict[str, Any]], width: int, height: int, crop_w: int) -> Tuple[str, List[FitWindow]]:
+    windows = sorted([(p["start"], p["end"], None, 0) for p in pieces if p["kind"] == "fit" and not p.get("window")]
+                     + cover_windows(list(pieces), width, crop_w) + aimed_windows(list(pieces), width), key=lambda window: window[0])
+    return build_full_frame_filter(fit_windows=windows, source=(width, height)), windows
+
+
+def _mended(described: Dict[str, Any], bad: Sequence[Tuple[float, float]], plan: Sequence[Dict[str, Any]], duration: float,
+            width: int, height: int, crop_w: int) -> Dict[str, Any]:
+    """A layout whose ``bad`` shots show the scene plan's crops instead."""
+    from .layout_check import without
+    from .mixed_layout import _add_layer
+
+    pieces = _plan_pieces(bad, plan)
+    if not pieces:
+        return described
+    graph, windows = _plan_graph(pieces, width, height, crop_w)
+    base = described["video_filter"] if described["mode"] != "vf" else f"[0:v]{described['video_filter']}[vout]"
+    head, _, tail = base.rpartition("[vout]")
+    layered = _add_layer(f"{head}[shotmended_base]{tail}", {"video_filter": graph}, "mended", [(p["start"], p["end"]) for p in pieces], False, duration)
+    fits = [{"start": p["start"], "end": p["end"], "kind": "fit" if p["kind"] == "fit" else "single", "reason": p.get("reason", "cover")} for p in pieces]
+    spans = [(p["start"], p["end"]) for p in pieces]
+    rows = scene_foregrounds(pieces, windows, width, height)
+    out = {**described, "video_filter": layered, "mode": "complex"}
+    out["foregrounds"] = sorted(without(described.get("foregrounds") or [], spans) + rows, key=lambda row: row["start"])
+    if described.get("interview_segments"):
+        out["interview_segments"] = sorted(without(described["interview_segments"], spans) + fits, key=lambda row: row["start"])
+    if described.get("panel_windows"):
+        left = without([{"start": a, "end": b} for a, b in described["panel_windows"]], spans)
+        out["panel_windows"] = [(row["start"], row["end"]) for row in left]
+        if not left:
+            del out["panel_windows"]
+    return out
+
+
+_GAMING_ALTERNATE = re.compile(r"\[gm_fit\][^;\[\]]*\[gm_alt\]")
+
+
+def _aimed_spans(spans: Sequence[Tuple[float, float]], input_path: Path, width: int, height: int, duration: float,
+                 words: List[Dict[str, Any]], slice_kwargs: Dict[str, Any], why: str = "") -> List[Dict[str, Any]]:
+    """A scene plan for ``spans`` alone, aimed at what matters in them; the middle where nobody can look."""
+    plan = [{"start": a, "end": b, "kind": "cover", "reason": "camera_absent", "x": 0.5, "fill_x": 0.5} for a, b in spans]
+    try:
+        from .gaming_layout import picture_cuts
+
+        cuts = picture_cuts(input_path, duration, slice_kwargs)
+    except Exception as exc:  # noqa: BLE001 - whole stretches are looked at instead
+        logger.debug("No cuts for the stretches without a camera (%s)", exc)
+        cuts = []
+    return _aimed(plan, input_path, cuts, width, round_to_even(height * 9 / 16), [], words, slice_kwargs, why=why)
+
+
+def _aimed_alternate(gaming: Dict[str, Any], input_path: Path, width: int, height: int, duration: float,
+                     words: List[Dict[str, Any]], slice_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """The seconds of a screen recording without its camera (a chart, a full-screen shot) placed like any other shot,
+    instead of cut out of the middle. ``gaming`` as it was when nothing says better."""
+    spans = [(a, b) for a, b in (gaming.get("gaming") or {}).get("fallback_ranges") or () if b - a > 0.2]
+    if not spans or not _GAMING_ALTERNATE.search(gaming["video_filter"]):
+        return gaming
+    aimed = _aimed_spans(spans, input_path, width, height, duration, words, slice_kwargs)
+    if not any(entry.get("aimed") for entry in aimed):
+        return gaming
+    windows = sorted(cover_windows(aimed, width, round_to_even(height * 9 / 16)) + aimed_windows(aimed, width))
+    graph = build_full_frame_filter(fit_windows=windows, source=(width, height))
+    graph = graph.replace("[0:v]", "[gm_fit]").replace("[vout]", "[gm_alt]")
+    return {**gaming, "video_filter": _GAMING_ALTERNATE.sub(lambda _: graph, gaming["video_filter"], count=1)}
+
+
 def _describe_vertical_layout(
     input_path: Path,
     width: int,
@@ -2151,8 +2563,10 @@ def _describe_vertical_layout(
     clip_duration: Optional[float] = None,
     keep_ranges: Optional[List[Tuple[float, float]]] = None,
     output_offsets: Optional[List[float]] = None,
+    slides_out: Optional[List[Any]] = None,
 ) -> Dict[str, Any]:
-    """Same plan as ``build_vertical_filter_plan``, plus a layout ``kind``.
+    """Same plan as ``build_vertical_filter_plan``, plus a layout ``kind``. ``slides_out`` receives the shots that
+    ``media.slides`` sets anew; ``_with_slides`` lays them over the plan.
 
     With ``allow_kenburns=False`` the two Ken Burns sites keep the plain chain
     and the result gains ``kenburns_eligible`` (True where the punch-in would
@@ -2228,14 +2642,16 @@ def _describe_vertical_layout(
         return _described("crop", f"crop={sw}:{sh}:{sx}:{sy},{tail}", "vf", None)
 
     # --- Gaming mode (GAMING_LAYOUT=auto; off by default): media/gaming_layout.py, docs/gaming-mode.md ---
-    from .gaming_layout import choose_gaming_layout
+    from .gaming_layout import choose_gaming_layout, not_a_game
 
+    in_a_call = False
     gaming = (
         choose_gaming_layout(input_path, width, height, duration, **slice_kwargs)
         if slice_kwargs
         else choose_gaming_layout(input_path, width, height, duration)
     )
     if gaming:
+        gaming = _aimed_alternate(gaming, input_path, width, height, duration, list(speaker_words or ()), slice_kwargs)
         result = described("gaming", gaming["video_filter"], "complex", gaming["caption_y"])
         if gaming.get("hook_center_y") is not None:
             result["hook_center_y"] = gaming["hook_center_y"]
@@ -2244,7 +2660,13 @@ def _describe_vertical_layout(
             result["foregrounds"] = gaming["foregrounds"]
         if gaming.get("camera_boxes"):
             result["camera_boxes"] = gaming["camera_boxes"]
-        return result
+        bad = _bad_shots(result, input_path, [], duration, speaker_words or [], width, height, slice_kwargs)
+        if _holds(result, bad, duration):
+            if not bad:
+                return result
+            aimed = _aimed_spans(bad, input_path, width, height, duration, list(speaker_words or ()), slice_kwargs)
+            return _mended(result, bad, aimed, duration, width, height, round_to_even(height * 9 / 16))
+        in_a_call = _is_call(result)
     # --- end gaming mode ---
 
     # One fast decode pass yields the face track, face boxes, scene cuts, and 1fps small frames.
@@ -2291,11 +2713,24 @@ def _describe_vertical_layout(
         build_context_layout_plan(context, scene_cuts, duration, crop_w / width, reader)
         if context else build_layout_plan(track, scene_cuts, duration)
     )
+    turned: Dict[float, float] = {}         # how wide a head is that turned away, so that all of it stays in the crop
+    if context:
+        away: List[Tuple[float, float]] = []
+        plan = _aimed(plan, input_path, scene_cuts, width, crop_w, face_samples, speaker_words or [], slice_kwargs, away)
+        if away and track:
+            from .aim import along
+
+            before, track = track, along(track, away, scene_cuts, width)
+            heads = [max(boxes, key=lambda box: box[2] * box[3])[2] for _, boxes in face_samples if boxes]
+            turned = {t: float(np.median(heads)) for (t, was, _), (_, now, _) in zip(before, track) if was is None and now is not None and heads}
+    if slides_out is not None and context and crop_w < width:
+        slides_out += _slides(plan, input_path, scene_cuts, width, height, slice_kwargs)
     if crop_w < width and face_samples:
         try:
             plan = follow_people(plan, face_samples, scene_cuts, width, crop_w)
         except Exception as exc:  # noqa: BLE001 - the plan stands as it is
             logger.warning("Following the people of wide shots failed (%s); keeping still crops", exc)
+    plan = _centred(plan, input_path, width, height, crop_w, slice_kwargs)
     if context and crop_w < width and any(shot["kind"] in ("cover", "face") for shot in plan):
         try:
             small_frames = (
@@ -2308,15 +2743,15 @@ def _describe_vertical_layout(
             logger.debug("Inner picture not looked for (%s)", exc)
     logger.info("Vertical scene layout: %s", [{k: v for k, v in shot.items() if k != "path"} for shot in plan])
     try:
-        fit_windows = plan_fit_windows(plan, context, width, height) if context else []
+        fit_windows = plan_fit_windows([s for s in plan if not s.get("window")], context, width, height) if context else []
     except Exception as exc:
         logger.warning("Readable fit planning failed (%s); keeping the plain fit", exc)
         fit_windows = []
-    covers = cover_windows(plan, width, crop_w)
+    covers = cover_windows(plan, width, crop_w) + aimed_windows(plan, width)
     if covers:
         # Live footage fills the frame: a full-height crop, drawn by the same fit layers as a readable zoom.
         fit_windows = sorted((fit_windows or [
-            (s["start"], s["end"], None, 0) for s in plan if s["kind"] == "fit"
+            (s["start"], s["end"], None, 0) for s in plan if s["kind"] == "fit" and not s.get("window")
         ]) + covers)
     if fit_windows:
         logger.info("Readable fit windows (start, end, crop_w, x): %s", fit_windows)
@@ -2326,7 +2761,7 @@ def _describe_vertical_layout(
         from .mixed_layout import compose_mixed_shots
         try:
             return compose_mixed_shots(result, input_path, width, height, plan, scene_cuts, duration,
-                                       face_samples, speaker_turns, speaker_words, **slice_kwargs)
+                                       face_samples, speaker_turns, _labelled(speaker_words), **slice_kwargs)
         except Exception as exc:
             logger.warning("Shot-local layout unavailable (%s); using the scene plan", exc)
             return result
@@ -2342,12 +2777,16 @@ def _describe_vertical_layout(
                 {"start": float(s["start"]), "end": float(s["end"]), "kind": "fit" if s["kind"] == "fit" else "single"}
                 for s in plan
             ]
+        if sum(s["end"] - s["start"] for s in plan if s.get("game")) > duration / 2 and not not_a_game(input_path, slice_kwargs):
+            result["game"] = True
         result["foregrounds"] = scene_foregrounds(plan, fit_windows, width, height)
         for row in result["foregrounds"]:
             if row["kind"] == "face" and face_crop is not None:
                 row["crop"] = face_crop
         result["crop_windows"] = crop_windows(plan, crop_w / width, width)
-        return mixed(result)
+        if fx_env.aim_enabled():
+            result["crop_windows"] += zoomed_fit_windows(result["foregrounds"], width)
+        return mixed(_nearer(result, plan, input_path, width, height, crop_w, slice_kwargs))
     # Two people who cannot share a 9:16 crop are not slide or sports content.
     # Call/stage layouts and speaker framing still apply; if both decline, that
     # shot keeps the full frame instead of a dominant-face crop.
@@ -2383,10 +2822,11 @@ def _describe_vertical_layout(
         except Exception as exc:
             logger.debug("Reaction detail analysis unavailable: %s", exc)
     reaction_slice_kw = {k: v for k, v in slice_kwargs.items() if k != "clip_duration"}
-    reaction = choose_reaction_layout(
+    # The tiles of a call are no video that somebody in a corner reacts to.
+    reaction = None if in_a_call else choose_reaction_layout(
         input_path, width, height, duration, face_samples, scene_cuts,
         # Only what the scene plan read as content keeps the whole source frame in the source panel.
-        content=[(s["start"], s["end"]) for s in plan if s["kind"] == "fit"],
+        content=[(s["start"], s["end"]) for s in plan if s["kind"] == "fit" and s.get("reason") not in ("wide_subject", "titled_speaker")],
         **reaction_slice_kw,
     )
     if reaction:
@@ -2396,7 +2836,8 @@ def _describe_vertical_layout(
             result["foregrounds"] = reaction["foregrounds"]
         if reaction.get("camera_boxes"):
             result["camera_boxes"] = reaction["camera_boxes"]
-        return result
+        if _holds(result, _bad_shots(result, input_path, scene_cuts, duration, speaker_words or [], width, height, slice_kwargs), duration):
+            return result
 
     # Two webcams side by side with a seam down the middle (a call, a chat-with-strangers stream): one
     # stacked layout for the whole clip, each pane trimmed to its picture. Read from the seam, not the faces,
@@ -2410,7 +2851,10 @@ def _describe_vertical_layout(
         result = described("stack", call["video_filter"], "complex", call["caption_y"])
         result["foregrounds"] = [dict(foreground(0, duration, "stack", "call_seam", 1920),
                                       panels=call.get("crops", []))]
-        return result
+        # The seam is found in most of the clip. A shot of one of them alone, cut in between, is not laid out in two panes.
+        bad = _bad_shots(result, input_path, scene_cuts, duration, speaker_words or [], width, height, slice_kwargs)
+        if _holds(result, bad, duration):
+            return _mended(result, bad, plan, duration, width, height, crop_w) if bad else result
 
     # A sit-down interview (a two-shot, usually cut with close-ups) is composed
     # shot by shot: both people stacked, one person cropped tight, graphics
@@ -2420,7 +2864,7 @@ def _describe_vertical_layout(
     try:
         interview = plan_interview_layout(
             width, height, duration, scene_cuts, face_samples, context, input_path=input_path,
-            read_words=reader, **slice_kwargs)
+            read_words=reader, titled=[(s["start"], s["end"]) for s in plan if s.get("reason") == "titled_speaker"], **slice_kwargs)
     except Exception as exc:
         logger.warning("Interview layout failed (%s); using the generic layout", exc)
         interview = None
@@ -2437,7 +2881,9 @@ def _describe_vertical_layout(
         if interview.get("segments"):
             result["interview_segments"] = [dict(s) for s in interview["segments"]]
         result["foregrounds"] = interview.get("foregrounds", [])
-        return mixed(result)
+        bad = _bad_shots(result, input_path, scene_cuts, duration, speaker_words or [], width, height, slice_kwargs, plan)
+        if _holds(result, bad, duration, LAYOUT_LOST):
+            return mixed(_mended(result, bad, plan, duration, width, height, crop_w) if bad else result)
 
     # A single camera can push in from a presenter beside a board to
     # the same person alone. Keep the slide only while both are visible.
@@ -2468,7 +2914,7 @@ def _describe_vertical_layout(
                 cw_val = next(iter(cover_widths))
                 ordered = sorted(fit_windows, key=lambda item: item[0])
                 if (len(ordered) == 1 and not scene_cuts and not plan[0].get("inner_picture")
-                        and not plan[0].get("path")):
+                        and not plan[0].get("path") and not plan[0].get("aimed")):
                     pan = _action_pan(context, width, cw_val)
                     if pan:
                         crop = precision_crop(width, height, cw_val, crop_h, pan)
@@ -2503,7 +2949,7 @@ def _describe_vertical_layout(
         )
         if not content_fits else None
     )
-    if not content_fits and speaker_words and (not talking or talking["kind"] == "stack"):
+    if not content_fits and _labelled(speaker_words) and (not talking or talking["kind"] == "stack"):
         # Diarized speakers: cut to whoever is talking on multi-person wide
         # shots, including a pair that does not fit in one 9:16 crop. Slides
         # and other content shots keep the compositor below.
@@ -2550,7 +2996,7 @@ def _describe_vertical_layout(
     if all(s["kind"] == "fit" for s in plan):
         return with_shots(described("fit", build_full_frame_filter(fit_windows=fit_windows), "complex", 0.80))
 
-    face_widths = {t: max(boxes, key=lambda box: box[2] * box[3])[2] for t, boxes in face_samples if boxes}
+    face_widths = {**turned, **{t: max(boxes, key=lambda box: box[2] * box[3])[2] for t, boxes in face_samples if boxes}}
     keys = build_crop_trajectory(track, width, crop_w, face_widths=face_widths) if track else []
     # A cut by itself is not camera motion. Ken Burns stays available unless
     # the face trajectory actually pans. Real pans still reset at each cut.
@@ -2559,9 +3005,12 @@ def _describe_vertical_layout(
     # Faces in a few shots of many: the clip as a whole has no trajectory, but each of those shots has a face.
     sparse = bool(not keys and scene_cuts and any(x is not None for _, x, _ in track))
     if moving or sparse:
+        resets = list(scene_cuts)
+        if fx_env.aim_enabled():
+            resets = sorted({*scene_cuts, *joins_that_move(track, range_joins(keep_ranges, output_offsets), scene_cuts, width)})
         x_expr = (
-            build_scene_crop_expression(track, scene_cuts, duration, width, crop_w, face_widths)
-            if scene_cuts else build_smooth_pan_expression(keys)
+            build_scene_crop_expression(track, resets, duration, width, crop_w, face_widths)
+            if resets else build_smooth_pan_expression(keys)
         )
         moving = True
         crop_chain = precision_crop(width, height, crop_w, crop_h, x_expr) + "," + VERTICAL_SCALE_CHAIN
@@ -3185,6 +3634,10 @@ def _render_fx_chain(
     from .fx_chain import run_fx_chain
 
     options = fx_report if fx_report is not None else {}
+    if options.get("intermediate") and "libx264" in encode_args:
+        # Another layer is drawn over this render and encoded again, and until then it is read several times. Without the entropy coding
+        # and the filters of the finished file it takes half the time to write and to read, and at this CRF it is closer to the source.
+        encode_args = build_layer_base_encode_args()
     result = run_fx_chain(
         input_path=input_path,
         output_path=output_path,
