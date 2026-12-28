@@ -37,6 +37,7 @@ from .recording_parts import (
 from .live_source import (
     LiveSourceError, LiveStream, measure_recording_edge, resolve_live_stream, resolve_recording_length,
 )
+from .repositories.minute_usage_repository import credit_short_recording
 from .utils.async_helpers import run_in_thread
 
 logger = logging.getLogger(__name__)
@@ -218,8 +219,8 @@ async def start_recording_session(
 async def _insert_part(db, session_id: str, number: int, task_id: Optional[str], start: float, end: float) -> None:
     await db.execute(
         text(
-            "INSERT INTO live_session_parts (session_id, part_number, task_id, start_seconds, end_seconds) "
-            "VALUES (:session_id, :number, :task_id, :start, :end) ON CONFLICT (session_id, part_number) DO NOTHING"
+            "INSERT INTO live_session_parts (session_id, part_number, task_id, billed_task_id, start_seconds, end_seconds) "
+            "VALUES (:session_id, :number, :task_id, :task_id, :start, :end) ON CONFLICT (session_id, part_number) DO NOTHING"
         ),
         {"session_id": session_id, "number": number, "task_id": task_id, "start": float(start), "end": float(end)},
     )
@@ -324,6 +325,8 @@ async def stop_session(db: AsyncSession, session_id: str, reason: str, *, status
         ),
         {"id": session_id, "status": status, "reason": reason, "error": error},
     )
+    # A whole video's parts may all have completed before its session ended.
+    await credit_short_recording(db, session_id)
     await db.commit()
 
 
