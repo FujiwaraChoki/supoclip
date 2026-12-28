@@ -55,7 +55,7 @@ import { taskPathFromCreate } from "@/lib/task-create";
 import { formatSupportMessage, parseApiError, type ApiErrorInfo } from "@/lib/api-error";
 import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE, savedCaptionDefaults, STOCK_FONT_DEFAULTS } from "@/lib/font-options";
 import type { GenerationSummary } from "@/lib/generations";
-import { createOptionKeys, fetchBrollConfigured, fetchFonts } from "@/lib/queries/create-options";
+import { createOptionKeys, fetchBrollProvider, fetchFonts } from "@/lib/queries/create-options";
 import { useGenerations } from "@/lib/queries/generations";
 import { useFeatureFlag } from "@/lib/queries/feature-flags";
 import { CLIP_LENGTHS, isClipLength, type ClipLength } from "@/lib/clip-duration";
@@ -586,9 +586,9 @@ export default function HomeApp({ agentMoved = false, preview }: {
   }, [templatesQuery.error]);
 
   // B-roll is only offered when the server has a stock footage provider.
-  const { data: brollAvailable = false } = useQuery({
+  const { data: brollProvider } = useQuery({
     queryKey: createOptionKeys.brollStatus,
-    queryFn: fetchBrollConfigured,
+    queryFn: fetchBrollProvider,
   });
 
   const attachFile = (next: File | null) => {
@@ -963,11 +963,12 @@ export default function HomeApp({ agentMoved = false, preview }: {
   const cleanupTuned = (pauseThresholdMs !== "1200" ? 1 : 0) + (filteredWords.trim() ? 1 : 0);
   // B-roll sits with the edits when they are offered, and keeps its own section otherwise.
   const brollInEdits = fxEnabled && editStylesInfo !== null;
+  const brollAvailable = Boolean(brollProvider);
   const brollRow = (
     <div className="flex items-center justify-between gap-4">
       <div>
         <label htmlFor="include-broll" className="text-sm font-medium">{t("broll")}</label>
-        <p className="text-xs text-muted-foreground">{t("brollHint")}</p>
+        <p className="text-xs text-muted-foreground">{t("brollHint", { provider: brollProvider ?? "" })}</p>
       </div>
       <Switch id="include-broll" checked={includeBroll} onCheckedChange={setIncludeBroll} disabled={controlsDisabled} />
     </div>

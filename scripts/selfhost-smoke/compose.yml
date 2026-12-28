@@ -1,0 +1,18 @@
+# Paths are relative to the repository's docker-compose.yml.
+services:
+  # All three services use the same Dockerfile and build arguments.
+  backend:
+    image: supoclip-smoke-backend
+    build:
+      args:
+        EDGE_LISTEN_MODEL: ""
+  ai-worker:
+    image: supoclip-smoke-backend
+  worker:
+    image: supoclip-smoke-backend
+    volumes:
+      - ./scripts/selfhost-smoke/providers.py:/app/smoke_providers.py:ro
+    command: [".venv/bin/python", "-m", "arq", "smoke_providers.WorkerSettings"]
+    environment:
+      CLIP_EDGE_LISTEN: "off"
+      CLIP_EDGE_REVIEW: "false"

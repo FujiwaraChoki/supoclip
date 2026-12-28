@@ -197,7 +197,7 @@ Important backend modules:
 - `caption_templates.py`
   - Available subtitle template definitions
 - `broll.py`
-  - Optional Pexels integration
+  - Optional stock footage from Pexels or, on self-hosted installations, Pixabay
 - `font_registry.py`
   - Font discovery and registration
 - `observability.py`
