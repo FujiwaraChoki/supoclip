@@ -220,11 +220,14 @@ impl Updater {
         let new = around.join(format!("{NEW}{}", random()));
         let done = (|| match home {
             Home::Bundle(app) => {
-                let disk = self.folder.join("disk");
+                // A new place every time: the system sometimes holds on to the last one.
+                let disk = self.folder.join(format!("disk-{}", random()));
                 fs::create_dir_all(&disk)?;
                 run(Command::new("/usr/bin/hdiutil").args(["attach", "-quiet", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"]).arg(&disk).arg(&file))?;
                 let copied = run(Command::new("/usr/bin/ditto").arg(disk.join("SupoClip.app")).arg(&new));
                 _ = run(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(&disk));
+                // Only the empty folder, never what is still in it.
+                _ = fs::remove_dir(&disk);
                 copied?;
                 run(Command::new("/usr/bin/codesign").args(["--verify", "--strict"]).arg(&new))?;
                 swap(&new, app)
@@ -256,7 +259,6 @@ impl Updater {
         for name in [LIST, SIGNATURE, FAILED, self.file, "open"] {
             remove(&self.folder.join(name));
         }
-        _ = fs::remove_dir(self.folder.join("disk"));
     }
     /// Versions that were still running when another one took their place.
     fn sweep(&self) {

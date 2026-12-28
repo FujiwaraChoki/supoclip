@@ -10,15 +10,17 @@ use supoclip_desktop::{api::random, update::{Found, Home, Updater, Version, publ
 
 const FILE: &str = "SupoClip-test";
 
+/// Paths and what is there.
+type Files = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 /// Releases, as GitHub has them.
 struct Releases {
     f: Fake,
     key: Ed25519KeyPair,
-    files: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+    files: Files,
 }
 impl Releases {
     fn new() -> Releases {
-        let files: Arc<Mutex<Vec<(String, Vec<u8>)>>> = Arc::default();
+        let files: Files = Arc::default();
         let kept = files.clone();
         let f = Fake::new(move |a, own| {
             let files = kept.lock().unwrap();
