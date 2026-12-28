@@ -79,7 +79,7 @@ def _video(video_id, duration=10, width=1080, height=1920, files=None):
 
 @pytest.fixture
 def pexels_config(monkeypatch, tmp_path):
-    config = SimpleNamespace(pexels_api_key="test-key", temp_dir=str(tmp_path))
+    config = SimpleNamespace(broll_provider="pexels", pexels_api_key="test-key", temp_dir=str(tmp_path))
     monkeypatch.setattr(broll, "get_config", lambda: config)
     monkeypatch.setattr(broll, "_search_cache", {})
     monkeypatch.setattr(broll, "_rate_limited_until", 0.0)

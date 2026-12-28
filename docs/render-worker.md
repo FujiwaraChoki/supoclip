@@ -26,6 +26,9 @@ combine or a social publish.
   `MEDIA_FAILOVER_ENABLED`, `MEDIA_PREFERRED_STORE`) and the same provider credentials the worker on the
   application host uses. The queue also carries social publishing, so include
   those credentials too.
+- **Optional B-roll.** Match the API's `BROLL_PROVIDER` in each worker's environment file.
+  If you use environment keys, include `PEXELS_API_KEY` or `PIXABAY_API_KEY` there too.
+  Keep the previous provider key available for saved projects.
 - **Free local disk** for scratch. Allow for the largest source video, its
   1080p copy and the clips of the jobs that run at once.
 

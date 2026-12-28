@@ -15,14 +15,15 @@ export async function fetchFonts(): Promise<FontOption[]> {
   return data.fonts || [];
 }
 
-/** True only when the server has a stock footage provider; false on any failure. */
-export async function fetchBrollConfigured(): Promise<boolean> {
+/** Older servers only reported whether Pexels was configured. */
+export async function fetchBrollProvider(): Promise<"Pixabay" | "Pexels" | null> {
   try {
     const response = await fetch("/api/broll/status");
-    if (!response.ok) return false;
-    const data = (await response.json()) as { configured?: boolean } | null;
-    return data?.configured === true;
+    if (!response.ok) return null;
+    const data = (await response.json()) as { configured?: boolean; provider?: string } | null;
+    if (data?.configured !== true) return null;
+    return data.provider === "pixabay" ? "Pixabay" : "Pexels";
   } catch {
-    return false;
+    return null;
   }
 }

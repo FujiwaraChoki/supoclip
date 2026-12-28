@@ -81,9 +81,9 @@ export interface Effects {
   blur: number;
   hue: number;
 }
-/** A Pexels video rendition; the server only downloads from Pexels' CDN. */
+/** The server validates the rendition against the provider's video CDN. */
 export interface BRollFootage {
-  provider: "pexels";
+  provider: "pexels" | "pixabay";
   id: number;
   width: number;
   height: number;
@@ -795,9 +795,10 @@ export const brollFadeDuration = (clip: BRollClip) =>
   clip.fadeDuration ?? Math.min(BROLL_FADE_SECONDS, (clip.end - clip.start) / 3);
 export const brollOf = (doc: EditDocument) => doc.broll ?? [];
 export const footageKey = (footage: BRollFootage) =>
-  `${footage.id}/${footage.width}x${footage.height}`;
+  `${footage.provider}/${footage.id}/${footage.width}x${footage.height}`;
 export const footageUrl = (endpoint: string, footage: BRollFootage) =>
-  `${endpoint}/broll/footage/${footage.id}/${footage.width}x${footage.height}.mp4`;
+  `${endpoint}/broll/footage/${footage.id}/${footage.width}x${footage.height}.mp4` +
+  (footage.provider === "pixabay" ? "?provider=pixabay" : "");
 
 /** The B-roll clip on screen at a source time, if any. */
 export function brollAt(doc: EditDocument, sourceTime: number) {

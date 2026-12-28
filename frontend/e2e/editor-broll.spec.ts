@@ -19,6 +19,10 @@ const footage: BRollFootage = {
   thumbnail: "",
   credit: "Some Filmmaker",
 };
+const pixabayFootage: BRollFootage = {
+  ...footage, provider: "pixabay", fileUrl: "https://cdn.pixabay.com/video/42.mp4",
+  pageUrl: "https://pixabay.com/videos/id-42/", credit: "Demo studio",
+};
 const generated: BRollClip = { id: "gen", start: 1, end: 2, offset: 0, query: "mountain summit", footage };
 
 test.beforeAll(() => {
@@ -53,7 +57,7 @@ function serve(route: Route, file: string) {
   });
 }
 
-async function setup(page: Page, options: { document?: EditDocument; legacyCache?: boolean } = {}) {
+async function setup(page: Page, options: { document?: EditDocument; legacyCache?: boolean; provider?: BRollFootage["provider"] } = {}) {
   const initial = options.document ?? {
     ...structuredClone(draft), framing: { ...draft.framing, aspect: "original" as const }, broll: [generated],
   };
@@ -77,7 +81,7 @@ async function setup(page: Page, options: { document?: EditDocument; legacyCache
       },
     }),
   );
-  await page.route("**/api/broll/status", (r) => r.fulfill({ json: { configured: true, provider: "pexels" } }));
+  await page.route("**/api/broll/status", (r) => r.fulfill({ json: { configured: true, provider: options.provider ?? "pexels" } }));
   await page.route("**/api/tasks/one", (r) =>
     r.fulfill({ json: { id: "one", user_id: "user", source_title: "Talk", status: "completed", source_type: "upload", clips_count: 1 } }),
   );
@@ -106,6 +110,7 @@ async function setup(page: Page, options: { document?: EditDocument; legacyCache
   await page.route("**/editor/media/clean.mp4", (r) => serve(r, cleanPath));
   await page.route("**/editor/media/thumbnails.jpg", (r) => r.fulfill({ status: 404 }));
   await page.route("**/editor/broll/footage/42/360x640.mp4", (r) => serve(r, footagePath));
+  await page.route("**/editor/broll/footage/42/360x640.mp4?provider=pixabay", (route) => serve(route, footagePath));
   await page.goto("/tasks/one/edit?clip=clip1");
   await expect(page.getByLabel("Word 1", { exact: true })).toBeVisible();
   return { saved: () => saved };
@@ -158,6 +163,45 @@ test("live playback paints the source, B-roll and source again as the clock adva
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   expect(await source.evaluate((v: HTMLVideoElement) => v.getVideoPlaybackQuality().totalVideoFrames)).toBeGreaterThan(40);
   expect(await source.evaluate((v: HTMLVideoElement) => v.error?.message ?? null)).toBeNull();
+});
+
+test("Pixabay search and preview coexist with saved Pexels footage with the same ID", async ({ page }) => {
+  const { saved } = await setup(page, { provider: "pixabay" });
+  await page.route("**/editor/broll/search**", (route) =>
+    route.fulfill({ json: { results: [pixabayFootage], provider: "pixabay" } }));
+  await seekTo(page, 2.2);
+  await page.getByRole("tab", { name: "B-roll" }).click();
+  await expect(page.getByRole("link", { name: "Pixabay" })).toHaveAttribute("href", "https://pixabay.com");
+  await page.getByLabel("Search stock footage").fill("coffee pour");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const preview = page.waitForResponse((response) =>
+    response.url().endsWith("/42/360x640.mp4?provider=pixabay") && response.ok());
+  await page.getByRole("listitem", { name: /Add footage by Demo studio/ }).click();
+  await preview;
+  await expect.poll(() => saved().document.broll?.map((b) => b.footage.provider)).toEqual(["pexels", "pixabay"]);
+  await expect(page.locator('a[href="https://pixabay.com/videos/id-42/"]')).toHaveText("Pixabay");
+  await seekTo(page, 2.6);
+  await expect.poll(async () => (await canvasColor(page)).blue).toBeGreaterThan(150);
+});
+
+test("Show more survives a filtered Pixabay page and hides after the last result", async ({ page }) => {
+  await setup(page, { provider: "pixabay" });
+  await page.route("**/editor/broll/search**", (route) => {
+    const first = new URL(route.request().url()).searchParams.get("page") === "1";
+    const results = first
+      ? Array.from({ length: 17 }, (_, i) => ({ ...pixabayFootage, id: i + 1 }))
+      : [pixabayFootage];
+    return route.fulfill({ json: { results, provider: "pixabay", has_more: first } });
+  });
+  await page.getByRole("tab", { name: "B-roll" }).click();
+  await page.getByLabel("Search stock footage").fill("coffee");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const results = page.getByRole("listitem", { name: /Add footage by Demo studio/ });
+  const more = page.getByRole("button", { name: "Show more" });
+  await expect(results).toHaveCount(17);
+  await more.click();
+  await expect(results).toHaveCount(18);
+  await expect(more).toHaveCount(0);
 });
 
 test("footage is searched, added at the playhead, replaced and removed", async ({ page }) => {
@@ -296,6 +340,7 @@ for (const reordered of [false, true]) test(`B-roll drag crosses ${reordered ? "
 
 const exportCases: { name: string; broll: BRollClip[]; at: number[]; segments?: EditDocument["segments"]; blue?: [number, number] }[] = [
   { name: "generated", broll: [generated], at: [1.5] },
+  { name: "Pixabay", broll: [{ ...generated, footage: pixabayFootage }], at: [1.5] },
   { name: "minimum-length", broll: [{ ...generated, end: 1.2 }], at: [1.0834] },
   { name: "combined continuation", broll: [
     { ...generated, end: 1.5, fadeOut: false, fadeDuration: 0.25 },

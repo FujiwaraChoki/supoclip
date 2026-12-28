@@ -95,21 +95,30 @@ class Effects(Model):
 
 
 class BRollFootage(Model):
-    """A stock video rendition. Only Pexels' video CDN is ever downloaded."""
+    """A stock video rendition. Each provider is restricted to its own video CDN."""
 
-    provider: Literal["pexels"] = "pexels"
+    provider: Literal["pexels", "pixabay"] = "pexels"
     id: int = Field(gt=0)
     width: int = Field(gt=0, le=8192)
     height: int = Field(gt=0, le=8192)
     duration: float = Field(gt=0, le=3600)
-    fileUrl: str = Field(pattern=r"^https://videos\.pexels\.com/[^\s]{1,500}$")
+    fileUrl: str = Field(pattern=r"^https://\S+$", max_length=526)
     pageUrl: str = Field(default="", max_length=500)
     thumbnail: str = Field(default="", max_length=500)
     credit: str = Field(default="", max_length=200)
 
+    @model_validator(mode="after")
+    def validate_provider_url(self):
+        from .broll import valid_footage_url
+
+        if not valid_footage_url(self.provider, self.fileUrl):
+            raise ValueError("Invalid stock footage URL for provider")
+        return self
+
     @property
     def key(self) -> str:
-        return f"{self.id}/{self.width}x{self.height}"
+        prefix = "pixabay/" if self.provider == "pixabay" else ""
+        return f"{prefix}{self.id}/{self.width}x{self.height}"
 
 
 class BRollClip(Model):

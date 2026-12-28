@@ -32,7 +32,7 @@ Set `LLM` to the model you want and supply the corresponding key for hosted mode
 
 ### Optional credentials
 
-- `PEXELS_API_KEY` for AI B-roll sourcing
+- `PEXELS_API_KEY` for B-roll, or set `BROLL_PROVIDER=pixabay` and `PIXABAY_API_KEY` for self-hosted [Pixabay](https://pixabay.com/api/docs/)
 - `NEXT_PUBLIC_DATAFAST_WEBSITE_ID` and `NEXT_PUBLIC_DATAFAST_DOMAIN` for DataFast analytics
 - `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `SES_FROM_EMAIL` for hosted billing emails
 - Stripe keys if you are running with monetization enabled
