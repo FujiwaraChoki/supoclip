@@ -105,6 +105,9 @@ struct Hidden {
     updater: Option<Updater>,
     /// When it was last asked for a newer version.
     looked: Option<SystemTime>,
+    looking: bool,
+    /// Somebody is waiting for the answer.
+    asked: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -230,31 +233,37 @@ impl Store {
     pub fn updates(self) -> bool {
         self.hidden(|h| h.updater.is_some())
     }
-    /// Every six hours, or because somebody `asked`. What is found is downloaded right away.
+    /// Every six hours, or because somebody `asked`. What is found is downloaded right away. Never twice at the same time, and not
+    /// while a version waits for the restart: both would write to the same folder.
     pub fn look_for_update(self, asked: bool) {
-        let now = self.update.peek();
-        if matches!(now, Update::Looking | Update::Installing(_)) {
+        if matches!(self.update.peek(), Update::Ready(_) | Update::Installing(_)) {
             return;
         }
-        let Some(u) = self.hidden(|h| {
+        let Some((u, start)) = self.hidden(|h| {
             let due = asked || h.looked.is_none_or(|t| t.elapsed().map_or(true, |e| e > Duration::from_secs(6 * 3600)));
-            if due && h.updater.is_some() { h.looked = Some(SystemTime::now()) }
-            h.updater.clone().filter(|_| due)
+            let u = h.updater.clone().filter(|_| due)?;
+            h.looked = Some(SystemTime::now());
+            h.asked |= asked;
+            Some((u, !std::mem::replace(&mut h.looking, true)))
         }) else { return };
         if asked {
             self.update.set(Update::Looking);
         }
+        if !start {
+            return;
+        }
         background(move || u.look(), move |r| {
-            if matches!(self.update.peek(), Update::Installing(_)) {
-                return;
-            }
+            let asked = self.hidden(|h| {
+                h.looking = false;
+                std::mem::take(&mut h.asked)
+            });
             self.update.set(match r {
                 Ok(Found::Nothing) => Update::Newest,
                 Ok(Found::Ready(v)) => Update::Ready(v),
                 Ok(Found::ByHand(v)) => Update::ByHand(v),
                 Err(e) if asked => Update::Failed(match e { Error::Offline => "GitHub can’t be reached. Check your connection.".into(), e => e.to_string() }),
                 // Nobody asked, so nobody has to hear about it.
-                Err(_) => now,
+                Err(_) => return,
             });
         });
     }

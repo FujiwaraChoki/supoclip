@@ -419,9 +419,13 @@ fn a_new_version_is_offered() {
     t.s.update.set(Update::Unknown);
     t.s.update_with(u);
     t.s.place.set(Place::Settings);
-    t.wait("an answer", |t| !t.f.asked("GET", "/none").is_empty());
-    t.app.wait_background();
+    // Pressed while the app is looking by itself: one look is enough for both, and now somebody wants to hear about it.
+    t.s.look_for_update(true);
+    assert_eq!(t.s.update.peek(), Update::Looking);
+    t.wait("the reason", |t| matches!(t.s.update.peek(), Update::Failed(_)));
+    assert_eq!(t.f.asked("GET", "/none").len(), 1);
     t.press("Check now");
+    t.wait("the second look", |t| t.f.asked("GET", "/none").len() == 2);
     t.wait("the reason", |t| matches!(t.s.update.peek(), Update::Failed(_)));
     t.s.update.set(Update::Ready(v));
     t.app.settle();
