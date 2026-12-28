@@ -43,6 +43,7 @@ export function SiteFooter() {
         "/sign-up",
         "/#pricing",
         "/examples",
+        "/downloads",
         "/faq",
         "/affiliate",
         "/changelog",

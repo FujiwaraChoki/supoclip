@@ -1,0 +1,59 @@
+{
+  "meta": {
+    "title": "下载 SupoClip：支持 Mac、Windows 和 Linux",
+    "description": "下载适用于 Mac、Windows 或 Linux 的 SupoClip 桌面应用。粘贴链接或拖入视频，然后保存短片或拖进其他应用。"
+  },
+  "badge": "Alpha {version}",
+  "title": "在电脑上使用 SupoClip",
+  "body": "粘贴链接，或把视频拖进窗口。播放短片，全部保存，或把其中一个直接拖进其他应用。",
+  "signUp": "免费试用",
+  "downloadFor": "下载 {system} 版",
+  "download": "下载",
+  "onComputer": "请在电脑上打开此页面下载应用，或在下方选择文件。",
+  "filesTitle": "全部下载",
+  "pictureAlt": "SupoClip 桌面应用，显示六个完成的短片，其中一个已选中",
+  "systems": {
+    "mac": {
+      "name": "Mac",
+      "needs": "macOS 14 或更高版本，支持 Apple 芯片和 Intel"
+    },
+    "windows": {
+      "name": "Windows",
+      "needs": "Windows 10 或更高版本，64 位"
+    },
+    "linux": {
+      "name": "Linux",
+      "needs": "64 位 Intel 或 AMD，Ubuntu 22.04 或同类及更新的系统"
+    }
+  },
+  "phone": {
+    "body": "在手机上生成和查看短片。",
+    "cta": "在 App Store 下载"
+  },
+  "firstStart": {
+    "title": "首次打开",
+    "body": "Alpha 版尚未在 Apple 或 Microsoft 注册，因此电脑会提醒你一次。",
+    "mac": {
+      "1": "打开文件，把 SupoClip 拖进“应用程序”。",
+      "2": "打开 SupoClip。当 macOS 提示无法检查此应用时，关闭该提示。",
+      "3": "前往“系统设置”→“隐私与安全性”，向下滚动并选择“仍要打开”。"
+    },
+    "windows": {
+      "1": "打开文件。",
+      "2": "Windows 显示蓝色警告时，选择“更多信息”。",
+      "3": "选择“仍要运行”。无需安装。"
+    },
+    "linux": {
+      "1": "在下载所在的文件夹中打开终端。",
+      "2": "运行：",
+      "3": "从应用列表中启动 SupoClip。"
+    }
+  },
+  "alpha": {
+    "title": "关于 Alpha 版",
+    "web": "Clip Studio、发布和日历会在浏览器中打开。",
+    "updates": "应用暂时不会自动更新，新版本会发布在此页面。",
+    "server": "可以使用你在这里的账号，也可以连接你自己的 SupoClip 服务器。登录在浏览器中完成。",
+    "source": "应用的源代码<link>在 GitHub 上</link>。"
+  }
+}

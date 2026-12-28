@@ -4,6 +4,7 @@ import posthog from "posthog-js";
 
 import type { UpgradeReason } from "@/components/billing/upgrade-prompt";
 import type { ClipExportSurface } from "@/lib/clip-export-tracking";
+import type { DesktopSystem } from "@/lib/desktop-app";
 import { isPostHogEnabled } from "@/lib/posthog-config";
 import type { SupportedVideoSource } from "@/lib/video-upload";
 import type { LandingVariant } from "@/lib/landing-experiment";
@@ -21,6 +22,8 @@ import type { Workflow } from "@/lib/workflows";
 export type SourceKind = SupportedVideoSource | "upload";
 
 export type ProductEvents = {
+  /** A download button on /downloads (docs/observability.md). */
+  desktop_download_clicked: { system: DesktopSystem; app_version: string };
   /** A signed-out visitor saw the landing page while its A/B test runs (docs/landing-experiment.md). */
   landing_viewed: { variant: LandingVariant; "$feature/landing-page": LandingVariant };
   first_clip_can_play: { workflow: Workflow; seconds_since_creation: number; seconds_since_visible: number };

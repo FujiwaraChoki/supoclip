@@ -75,7 +75,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       "@type": "SoftwareApplication",
       name: "SupoClip",
       applicationCategory: "MultimediaApplication",
-      operatingSystem: "Web, Docker",
+      operatingSystem: "Web, macOS, Windows, Linux, iOS, Docker",
       url: siteUrl,
       description: t("metadata.structured.software"),
       featureList: [

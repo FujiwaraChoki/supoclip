@@ -256,6 +256,9 @@
     },
     "examples": {
       "label": "Beispiel-Clips"
+    },
+    "downloads": {
+      "label": "Desktop-App"
     }
   },
   "nav": {
@@ -836,5 +839,13 @@
       "title": "Dein erster Clip ist kostenlos. Füge ein Video ein.",
       "selfHost": "Oder kostenlos selbst hosten"
     }
+  },
+  "desktop": {
+    "badge": "Alpha",
+    "title": "Auch als App auf deinem Computer",
+    "body": "Füge einen Link ein oder zieh ein Video ins Fenster. Sind deine Clips fertig, speicherst du alle auf einmal oder ziehst einen direkt in eine andere App.",
+    "cta": "App herunterladen",
+    "systems": "Für Mac, Windows und Linux",
+    "pictureAlt": "Die SupoClip-Desktop-App mit sechs fertigen Clips, einer davon ausgewählt"
   }
 }

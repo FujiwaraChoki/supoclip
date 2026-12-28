@@ -41,7 +41,7 @@ SupoClip is an open-source, AI-powered video clipping tool. Give it a long video
 |---|---|
 | **Hosted web app** | [www.supoclip.com](https://www.supoclip.com) — no infrastructure to run |
 | **iOS app** | [SupoClip on the App Store](https://apps.apple.com/us/app/supoclip/id6784760040) — the same hosted pipeline, from your iPhone |
-| **Desktop app (alpha)** | [`desktop/`](desktop/) — a native app for Mac, Windows and Linux that works with the hosted service or your own server. [Build it from source](desktop/README.md#build) for now |
+| **Desktop app (alpha)** | [`desktop/`](desktop/) — a native app for Mac, Windows and Linux that works with the hosted service or your own server. [Download it](https://www.supoclip.com/downloads) or [build it from source](desktop/README.md#build) |
 | **Self-host** | Docker Compose setup below, or the step-by-step [self-hosting tutorial](https://www.supoclip.com/blog/self-host-supoclip-docker) — free for noncommercial use and for individual creators on their own hardware |
 | **MCP server** | [`mcp/`](mcp/) — use SupoClip from Claude, Cursor, and other MCP clients |
 | **REST API** | API keys from `/settings/api-keys` authenticate the backend directly — see the [API reference](docs/api-reference.md) |

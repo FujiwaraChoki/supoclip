@@ -256,6 +256,9 @@
     },
     "examples": {
       "label": "Contoh klip"
+    },
+    "downloads": {
+      "label": "Aplikasi desktop"
     }
   },
   "nav": {
@@ -836,5 +839,13 @@
       "title": "Klip pertama Anda gratis. Tempel satu video.",
       "selfHost": "Atau host sendiri gratis"
     }
+  },
+  "desktop": {
+    "badge": "Alfa",
+    "title": "Tersedia juga sebagai aplikasi di komputer",
+    "body": "Tempel tautan atau seret video ke jendela. Setelah klip siap, simpan semuanya atau seret satu klip langsung ke aplikasi lain.",
+    "cta": "Unduh aplikasi",
+    "systems": "Untuk Mac, Windows, dan Linux",
+    "pictureAlt": "Aplikasi desktop SupoClip dengan enam klip jadi dan satu klip terpilih"
   }
 }

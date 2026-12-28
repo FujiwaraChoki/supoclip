@@ -99,6 +99,7 @@ Names and properties are typed in one place per side:
 
 | Event | Fired | Properties |
 |-------|-------|------------|
+| `desktop_download_clicked` | A download button on `/downloads`. The file itself comes from GitHub, so a finished download is not known | `system` (`mac`, `windows`, `linux`), `app_version` |
 | `landing_viewed` | A signed-out visitor saw the landing page while its A/B test runs; once per page load ([landing-experiment.md](landing-experiment.md)) | `variant` (`control`, `combined`), `$feature/landing-page` |
 | `signup_completed` | Email sign-up succeeded (`components/auth/sign-up.tsx`) | `method` |
 | `source_entered` | A supported link is in the create composer, or a video file was picked; once per distinct source | `source_kind` (`youtube`, `twitch`, `kick`, `upload`) |
@@ -170,7 +171,7 @@ is `desktop` for requests with the app's own token; every such event also has `d
 who uses it.
 
 - **Active people:** unique users of `desktop_app_opened`.
-- **Did it lead to clips:** `desktop_signed_in` → `task_created` with `client = desktop` → `clip_exported` with `client = desktop`.
+- **Did it lead to clips:** `desktop_download_clicked` → `desktop_signed_in` → `task_created` with `client = desktop` → `clip_exported` with `client = desktop`.
 - Playing a clip in the app is not an export. Saving counts once with `clip_count`; dragging out counts when the drag starts
   (`surface = drag`), because the app can't see whether it was dropped.
 

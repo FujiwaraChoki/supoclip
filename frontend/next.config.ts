@@ -60,10 +60,14 @@ const nextConfig: NextConfig = {
       "/billing/:path*",
       "/brand/:path*",
       "/blog/:path*",
+      "/desktop/:path*",
     ].map((source) => ({
       source,
       headers: [{ key: "Cache-Control", value: STATIC_MEDIA_CACHE_CONTROL }],
     }));
+  },
+  async redirects() {
+    return [{ source: "/download", destination: "/downloads", permanent: false }];
   },
   async rewrites() {
     return [

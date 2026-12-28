@@ -256,6 +256,9 @@
     },
     "examples": {
       "label": "Example clips"
+    },
+    "downloads": {
+      "label": "Desktop app"
     }
   },
   "nav": {
@@ -836,5 +839,13 @@
       "title": "Your first clip is free. Paste a video.",
       "selfHost": "Or self-host free"
     }
+  },
+  "desktop": {
+    "badge": "Alpha",
+    "title": "Also an app on your computer",
+    "body": "Paste a link or drop in a video. When your clips are ready, save them all or drag one straight into another app.",
+    "cta": "Download the app",
+    "systems": "For Mac, Windows, and Linux",
+    "pictureAlt": "The SupoClip desktop app with six finished clips and one selected"
   }
 }

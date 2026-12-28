@@ -1,0 +1,59 @@
+{
+  "meta": {
+    "title": "Baixe o SupoClip para Mac, Windows e Linux",
+    "description": "Baixe o app do SupoClip para Mac, Windows ou Linux. Cole um link ou arraste um vídeo e salve seus clipes ou leve-os para outro app."
+  },
+  "badge": "Alfa {version}",
+  "title": "SupoClip no seu computador",
+  "body": "Cole um link ou arraste um vídeo. Assista aos seus clipes, salve todos ou arraste um direto para outro app.",
+  "signUp": "Testar grátis",
+  "downloadFor": "Baixar para {system}",
+  "download": "Baixar",
+  "onComputer": "Abra esta página no computador para baixar o app ou escolha um arquivo abaixo.",
+  "filesTitle": "Todos os downloads",
+  "pictureAlt": "O app do SupoClip para computador com seis clipes prontos e um selecionado",
+  "systems": {
+    "mac": {
+      "name": "Mac",
+      "needs": "macOS 14 ou mais recente, com chip da Apple ou Intel"
+    },
+    "windows": {
+      "name": "Windows",
+      "needs": "Windows 10 ou mais recente, 64 bits"
+    },
+    "linux": {
+      "name": "Linux",
+      "needs": "Intel ou AMD de 64 bits, Ubuntu 22.04 ou similar e mais recentes"
+    }
+  },
+  "phone": {
+    "body": "Crie e revise clipes no celular.",
+    "cta": "Baixar na App Store"
+  },
+  "firstStart": {
+    "title": "Ao abrir pela primeira vez",
+    "body": "A versão alfa ainda não está registrada na Apple nem na Microsoft, por isso o computador avisa uma vez.",
+    "mac": {
+      "1": "Abra o arquivo e arraste o SupoClip para Aplicativos.",
+      "2": "Abra o SupoClip. Quando o macOS disser que não consegue verificar o app, feche a mensagem.",
+      "3": "Vá em Ajustes do Sistema → Privacidade e Segurança, role para baixo e escolha “Abrir Mesmo Assim”."
+    },
+    "windows": {
+      "1": "Abra o arquivo.",
+      "2": "Quando o Windows mostrar um aviso azul, escolha “Mais informações”.",
+      "3": "Escolha “Executar assim mesmo”. Não é preciso instalar nada."
+    },
+    "linux": {
+      "1": "Abra um terminal na pasta do download.",
+      "2": "Execute:",
+      "3": "Abra o SupoClip pelos seus aplicativos."
+    }
+  },
+  "alpha": {
+    "title": "O que saber sobre a versão alfa",
+    "web": "O Clip Studio, a publicação e o calendário abrem no navegador.",
+    "updates": "O app ainda não se atualiza sozinho. As novas versões aparecem nesta página.",
+    "server": "Ele funciona com a sua conta daqui ou com o seu próprio servidor SupoClip. Você entra pelo navegador.",
+    "source": "O código-fonte do app está <link>no GitHub</link>."
+  }
+}

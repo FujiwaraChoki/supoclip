@@ -172,7 +172,8 @@ The app includes feedback submission plumbing via frontend API routes and backen
 
 ### Desktop app (alpha)
 
-The [desktop app](../desktop/README.md) covers the everyday loop outside the browser:
+The [desktop app](../desktop/README.md) covers the everyday loop outside the browser. `/downloads` offers it for the visitor's
+system first, and both landing pages link there:
 
 - **New project:** paste a link or drop in a video, then choose the kind of clips, their length, format and caption style
 - **Library:** every project in the account, with its status
