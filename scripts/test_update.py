@@ -21,15 +21,18 @@ case "$*" in
     "up --help") echo --wait-timeout ;;
     config) echo "SELF_HOST: $SELF_HOST" ;;
     ps*) printf '%s\\n' postgres redis backend frontend worker ai-worker ;;
-    *"SELECT CASE"*) echo "$ACTIVE" ;;
-    *"redis sh"*) [ "$FAIL" != redis ] ;;
+    *"SELECT CASE"*)
+        if [ "$FAIL" = late_task ] && grep -q "^pause " "$CALLS"; then echo t; else echo "$ACTIVE"; fi ;;
+    *"redis sh"*)
+        [ "$FAIL" != redis ]
+        if [ "$FAIL" = late_job ] && grep -q "^pause " "$CALLS"; then exit 1; fi ;;
     *pg_dump*) if [ "$FAIL" = hang ]; then touch "$CALLS.dumping"; sleep 2; fi; git rev-parse HEAD; [ "$FAIL" != dump ] ;;
     *pg_restore*) grep -q . ;;
     build) [ "$FAIL" != build ] ;;
     run*) [ "$FAIL" != migration ] ;;
     *"psql -Xq"*) grep -q '^-- updated schema' && [ "$FAIL" != repair ] || exit 1 ;;
     "up -d"*) [ "$FAIL" != health ] ;;
-    version|stop*|start*) ;;
+    version|stop*|start*|pause*|unpause*) ;;
     *) echo "Unexpected Compose call: $*" >&2; exit 1 ;;
 esac
 """
@@ -195,6 +198,18 @@ class UpdateTest(unittest.TestCase):
             with self.subTest(env=env):
                 self.update(success=False, **env)
                 self.assertNotIn("stop ", self.calls.read_text())
+                self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.old)
+
+    def test_new_work_at_shutdown_resumes_workers_without_stopping_them(self):
+        for failure in ("late_task", "late_job"):
+            with self.subTest(failure=failure):
+                self.update(success=False, FAIL=failure)
+                calls = self.calls.read_text()
+                self.assertIn("pause worker ai-worker", calls)
+                self.assertIn("unpause worker ai-worker", calls)
+                self.assertIn("start frontend backend", calls)
+                self.assertNotIn("stop worker", calls)
+                self.assertNotIn("pg_dump", calls)
                 self.assertEqual(self.git(self.clone, "rev-parse", "HEAD"), self.old)
 
     def test_failed_backup_restarts_original_containers(self):

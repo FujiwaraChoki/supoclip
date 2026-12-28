@@ -23,34 +23,38 @@ compose() { "${compose_cmd[@]}" "$@"; }
 
 check_idle() {
   local active
+  # ARQ retains a finished cron job's claim for 60 seconds after deleting its
+  # payload. Checking the claim alone would block every update on a busy timer.
+  compose exec -T redis sh -efc '
+    if [ -n "${REDIS_PASSWORD:-}" ]; then export REDISCLI_AUTH="$REDIS_PASSWORD"; fi
+    remaining=$1
+    while :; do
+      busy=false
+      claims=$(redis-cli -e --scan --pattern "arq:in-progress:*")
+      for key in $claims; do
+        case "$key" in
+          arq:in-progress:cron:*)
+            exists=$(redis-cli -e exists "arq:job:${key#arq:in-progress:}")
+            if [ "$exists" != 0 ]; then busy=true; fi ;;
+          *) exit 1 ;;
+        esac
+      done
+      # Timers can enqueue videos or social posts as they finish.
+      [ "$(redis-cli -e zcard supoclip_tasks)" = 0 ]
+      [ "$(redis-cli -e zcard supoclip_ai)" = 0 ]
+      if [ "$busy" = false ]; then break; fi
+      [ "$remaining" -gt 0 ]
+      remaining=$((remaining - 1))
+      sleep 1
+    done
+  ' sh "${1:-15}" || die "Worker jobs are pending or Redis could not be checked. Try again when idle."
+
   active=$(compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 -U supoclip -d supoclip \
     -c "SELECT CASE WHEN to_regclass('stripe_webhook_events') IS NULL THEN 'legacy'
                     WHEN EXISTS (SELECT FROM tasks WHERE status IN ('queued', 'processing')) THEN 't'
                     ELSE 'f' END")
   [[ "$active" != legacy ]] || die "This database predates the March 2026 schema. See docs/setup.md."
   [[ "$active" == f ]] || die "Let queued and processing clips finish, then try again."
-
-  # ARQ retains a finished cron job's claim for 60 seconds after deleting its
-  # payload. Checking the claim alone would block every update on a busy timer.
-  compose exec -T redis sh -efc '
-    if [ -n "${REDIS_PASSWORD:-}" ]; then export REDISCLI_AUTH="$REDIS_PASSWORD"; fi
-    [ "$(redis-cli -e zcard supoclip_tasks)" = 0 ]
-    [ "$(redis-cli -e zcard supoclip_ai)" = 0 ]
-    claims=$(redis-cli -e --scan --pattern "arq:in-progress:*")
-    for key in $claims; do
-      case "$key" in
-        # Timers fire several times a minute, so give a running one time to end.
-        arq:in-progress:cron:*)
-          tries=0
-          while [ "$(redis-cli -e exists "arq:job:${key#arq:in-progress:}")" != 0 ]; do
-            tries=$((tries + 1))
-            [ "$tries" -le 15 ]
-            sleep 1
-          done ;;
-        *) exit 1 ;;
-      esac
-    done
-  ' || die "Worker jobs are pending or Redis could not be checked. Try again when idle."
 }
 
 check_config() {
@@ -69,6 +73,9 @@ cleanup() {
   local status=$?
   # A second Ctrl-C must not interrupt restarting the app.
   trap '' INT TERM HUP
+  if [[ ${#paused[@]} -gt 0 ]]; then
+    compose unpause "${paused[@]}" || echo "Check for paused workers with Compose." >&2
+  fi
   if [[ -n "$partial" ]]; then rm -f "$partial"; fi
   if [[ "$status" != 0 && "${#stopped[@]}" -gt 0 ]]; then
     echo "Restarting the previous containers." >&2
@@ -98,6 +105,7 @@ main() {
   pending=$(git rev-parse --git-path supoclip-update.pending)
   mkdir "$lock" || die "Another update may be running. See docs/setup.md."
   stopped=()
+  paused=()
   partial=
   trap cleanup EXIT
   # Without these, Bash can report status 0 to the EXIT trap after a signal
@@ -153,15 +161,22 @@ main() {
   done
   if [[ ${#stopped[@]} -gt 0 ]]; then
     compose stop "${stopped[@]}"
-    # A request could have arrived between the first check and shutdown.
-    check_idle
   fi
   for service in worker ai-worker cron-worker; do
     if grep -qx "$service" <<< "$running"; then workers+=("$service"); fi
   done
   if [[ ${#workers[@]} -gt 0 ]]; then
+    # Freeze both the embedded scheduler and any separate cron worker.
+    # Nothing can enqueue between the final idle check and shutdown.
+    paused=("${workers[@]}")
+    compose pause "${paused[@]}"
+    check_idle 0
     stopped+=("${workers[@]}")
+    # Docker delivers the stop signal as it unpauses each container.
     compose stop "${workers[@]}"
+    paused=()
+  else
+    check_idle
   fi
 
   mkdir -p -m 700 .supoclip-backups

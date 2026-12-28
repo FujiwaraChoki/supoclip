@@ -159,8 +159,9 @@ code yourself, run `./update.sh --rebuild` to apply the current checkout.
 
 ### What the update does
 
-1. Checks for queued or processing clips and active worker jobs. Busy instances
-   can try again after the jobs finish.
+1. Checks for queued or processing clips and active worker jobs. After closing
+   the API, it briefly pauses the workers and checks again. If new work arrived,
+   it resumes the workers and restarts the app so the jobs can finish.
 2. Stops app services and saves a private PostgreSQL dump in
    `.supoclip-backups/`. The filename includes the UTC time and current Git
    revision. Keep a separate backup of `.env`, uploaded media and rendered clips.
