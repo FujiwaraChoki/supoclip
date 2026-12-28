@@ -67,8 +67,8 @@ def test_provider_requires_explicit_selection_and_matching_key(monkeypatch, stoc
 
 async def test_orientation_is_ranked_locally_and_search_cached_across_formats(stock):
     _, request = stock
-    vertical = await broll.search_footage(" coffee  pour ", "portrait", 1080, 2)
-    wide = await broll.search_footage("coffee pour", "landscape", 1080, 2)
+    vertical, _ = await broll.search_footage(" Coffee  pour ", "portrait", 1080, 2)
+    wide, _ = await broll.search_footage("coffee pour", "landscape", 1080, 2)
     assert [v["id"] for v in vertical] == [42, 7]
     assert [v["id"] for v in wide] == [7, 42]
     assert vertical[0]["credit"] == "Demo studio"
@@ -110,7 +110,7 @@ async def test_generation_and_editor_preserve_the_provider_after_switching(stock
 
 
 async def test_mismatched_cdn_is_rejected(stock):
-    footage = (await broll.search_footage("coffee"))[0]
+    (footage, *_), _ = await broll.search_footage("coffee")
     for override in ({"provider": "pexels"}, {"fileUrl": "https://cdn.pixabay.com.example.com/video/42.mp4"}):
         with pytest.raises(ValidationError):
             BRollFootage.model_validate({**footage, **override})
@@ -129,3 +129,107 @@ async def test_status_only_advertises_the_selected_configured_provider(stock):
         assert (await client.get("/broll/status")).json() == {"configured": True, "provider": "pixabay"}
         config.pixabay_api_key = None
         assert (await client.get("/broll/status")).json() == {"configured": False, "provider": None}
+
+
+@pytest.mark.parametrize("mixed,expected", [(False, 7), (True, 42)])
+async def test_vertical_generation_and_ai_edits_prefer_portrait_then_crop(stock, mixed, expected):
+    from src.editor_document import EditDocument
+    from src.services.ai_edit_service import EditPlan, apply_plan
+
+    _, request = stock
+    hits = [hit(7, 1920, 1080)]
+    if mixed:
+        hits.append(hit())
+    request.return_value = (200, 0, {"hits": hits})
+    cue = {"query": "coffee", "start": 3, "duration": 2}
+    placement = await broll._source_cue(cue, "portrait", 1080, broll.BRollSession())
+    assert placement["pixabay_id"] == expected
+
+    draft = EditDocument.model_validate({"segments": [{"id": "s", "start": 0, "end": 10}]})
+    plan = EditPlan.model_validate({
+        "summary": "Add a cutaway",
+        "operations": [{"type": "add_broll", "query": "coffee", "start": 3, "end": 5}],
+    })
+    edited, notes = await apply_plan(draft, plan, 10)
+    assert not notes
+    assert edited.broll[0].footage.id == expected
+    request.assert_awaited_once()
+
+
+def test_crop_fallback_still_respects_relevance_dedupe_and_provider():
+    wide = pixabay._normalize(hit(7, 1920, 1080))
+    assert not broll.choose_video([wide], 3, "portrait", query="airplane")
+    assert not broll.choose_video([wide], 3, "portrait", used_ids={7})
+    assert not broll.choose_video([{**wide, "provider": "pexels"}], 3, "portrait")
+
+
+@pytest.mark.parametrize("raw,hosted,provider,warning", [
+    ("pixbay", False, "pixbay", "set BROLL_PROVIDER"),
+    ("", False, "pexels", None),
+    (" PiXaBaY ", False, "pixabay", None),
+    ("pixabay", True, "pixabay", "requires SELF_HOST=true"),
+])
+def test_unusable_config_warns_once(monkeypatch, caplog, raw, hosted, provider, warning):
+    from src.config import _check_broll_provider
+
+    _check_broll_provider.cache_clear()
+    monkeypatch.setenv("BROLL_PROVIDER", raw)
+    monkeypatch.setenv("SELF_HOST", "false" if hosted else "true")
+    monkeypatch.setenv("PIXABAY_API_KEY", "demo-key")
+    monkeypatch.setenv("PEXELS_API_KEY", "other-key")
+    for _ in range(2):
+        config = Config()
+        assert config.broll_provider == provider
+        monkeypatch.setattr(broll, "get_config", lambda: config)
+        assert broll.broll_configured() is (warning is None)
+    messages = [r.message for r in caplog.records if "B-roll disabled" in r.message]
+    if warning:
+        assert len(messages) == 1 and warning in messages[0]
+    else:
+        assert not messages
+
+
+async def test_pagination_counts_raw_results_before_filtering_and_survives_cache(stock):
+    _, request = stock
+    hits = [hit(i) for i in range(1, 18)] + [{"videos": {}}]
+    request.return_value = (200, 0, {"hits": hits, "totalHits": 19})
+    for _ in range(2):
+        videos, more = await broll.search_footage("coffee")
+        assert len(videos) == 17 and more
+    request.assert_awaited_once()
+    request.return_value = (200, 0, {"hits": [hit(19)], "totalHits": 19})
+    videos, more = await broll.search_footage("coffee", page=2)
+    assert len(videos) == 1 and not more
+
+
+async def test_cache_write_failure_keeps_results(stock, monkeypatch):
+    pool = await pixabay.JobQueue.get_pool()
+    monkeypatch.setattr(pool, "setex", AsyncMock(side_effect=pixabay.RedisError()))
+    assert await broll.search_videos("coffee")
+
+
+async def test_http_client_handles_quota_and_does_not_follow_redirects(monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    seen = []
+
+    async def handle(request):
+        seen.append(request.query["q"])
+        if request.query["q"] == "redirect":
+            raise web.HTTPFound("/videos/?q=redirected")
+        if request.query["q"] == "limit":
+            return web.Response(status=429, headers={"X-RateLimit-Reset": "17"})
+        if request.query["q"] == "error":
+            return web.Response(status=503, text="Unavailable")
+        return web.json_response({"hits": [hit()]})
+
+    app = web.Application()
+    app.router.add_get("/videos/", handle)
+    async with TestServer(app) as server:
+        monkeypatch.setattr(pixabay, "API_URL", str(server.make_url("/videos/")))
+        assert await pixabay._request({"q": "coffee"}) == (200, 0, {"hits": [hit()]})
+        assert await pixabay._request({"q": "limit"}) == (429, 17, {})
+        assert await pixabay._request({"q": "error"}) == (503, 0, {})
+        assert await pixabay._request({"q": "redirect"}) == (302, 0, {})
+    assert seen == ["coffee", "limit", "error", "redirect"]

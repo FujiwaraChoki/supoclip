@@ -121,24 +121,20 @@ def broll_cache_dir() -> Path:
 # --------------------------------------------------------------------------
 
 
-async def search_videos(
-    query: str, orientation: str = "portrait", *, page: int | None = None
-) -> list[dict]:
-    """Search the selected provider. A page number requests an editor page."""
+async def _search_pixabay(query: str, per_page: int, page: int = 1) -> tuple[list[dict], bool]:
     config = get_config()
-    if config.broll_provider == "pexels":
-        if page is None:
-            return await search_pexels_videos(query, orientation)
-        return await search_pexels_videos(query, orientation, per_page=18, page=page)
     query = " ".join(query.split())[:80]
     if not query or config.broll_provider != "pixabay" or not config.self_host:
-        return []
-    # Pixabay has no video orientation filter. Rank matching frames first in
-    # the editor and give automatic selection a wider pool for portrait clips.
-    videos = await pixabay.videos(
-        config.pixabay_api_key, q=query, per_page=18 if page else 50, page=page or 1,
-    )
-    return sorted(videos, key=lambda v: not _matches_orientation(v["width"], v["height"], orientation))
+        return [], False
+    return await pixabay.fetch_page(config.pixabay_api_key, q=query, per_page=per_page, page=page)
+
+
+async def search_videos(query: str, orientation: str = "portrait") -> list[dict]:
+    """Automatic selection needs a wider pool because Pixabay mixes orientations."""
+    if broll_provider() == "pexels":
+        return await search_pexels_videos(query, orientation)
+    videos, _ = await _search_pixabay(query, per_page=50)
+    return videos
 
 
 async def search_pexels_videos(
@@ -256,6 +252,7 @@ def choose_video(
     """
     used = set(used_ids)
     best, best_score = None, -1
+    crop_candidates = []
     for video in videos:
         if video.get("id") in used:
             continue
@@ -267,6 +264,8 @@ def choose_video(
         if duration < min_duration:
             continue
         if width and height and not _matches_orientation(width, height, orientation):
+            if video.get("provider") == "pixabay":
+                crop_candidates.append(video)
             continue
         if not query:
             return video
@@ -282,6 +281,10 @@ def choose_video(
             continue
         if score > best_score:
             best, best_score = video, score
+    if best is None and crop_candidates:
+        # Use the renderer's fill crop only after exhausting native matches.
+        # Reuse the same results and apply the same relevance and tone checks.
+        return choose_video(crop_candidates, min_duration, "any", used, query, context)
     return best
 
 
@@ -834,14 +837,20 @@ def footage_from_video(video: Dict[str, Any], target_short_side: int, orientatio
 
 async def search_footage(
     query: str, orientation: str = "portrait", target_short_side: int = 1080, page: int = 1
-) -> List[Dict[str, Any]]:
-    videos = await search_videos(query, orientation, page=page)
+) -> tuple[list[dict], bool]:
+    per_page = 18
+    if broll_provider() == "pexels":
+        videos = await search_pexels_videos(query, orientation, per_page=per_page, page=page)
+        has_more = len(videos) == per_page
+    else:
+        videos, has_more = await _search_pixabay(query, per_page, page)
+        videos.sort(key=lambda v: not _matches_orientation(v["width"], v["height"], orientation))
     results = []
     for video in videos:
         footage = footage_from_video(video, target_short_side, orientation)
         if footage:
             results.append(footage)
-    return results
+    return results, has_more and page < 20
 
 
 async def fetch_pexels_video(video_id: int) -> Optional[Dict[str, Any]]:
@@ -887,7 +896,7 @@ async def ensure_footage_file(footage: Dict[str, Any]) -> Optional[Path]:
         config = get_config()
         if not config.self_host:
             return None
-        videos = await pixabay.videos(config.pixabay_api_key, id=video_id)
+        videos, _ = await pixabay.fetch_page(config.pixabay_api_key, id=video_id)
         video = next((v for v in videos if v["id"] == video_id), None)
     else:
         video = await fetch_pexels_video(video_id)

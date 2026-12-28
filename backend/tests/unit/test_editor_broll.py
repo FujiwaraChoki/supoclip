@@ -328,7 +328,7 @@ async def test_search_sizes_footage_for_the_frame(client, monkeypatch):
 
     async def fake_search(query, orientation, short_side, page):
         calls.append((query, orientation, short_side, page))
-        return [FOOTAGE]
+        return [FOOTAGE], True
 
     monkeypatch.setattr("src.broll.search_footage", fake_search)
 
@@ -338,6 +338,7 @@ async def test_search_sizes_footage_for_the_frame(client, monkeypatch):
     )
 
     assert vertical.status_code == 200 and vertical.json()["results"][0]["id"] == 42
+    assert vertical.json()["has_more"] is True
     assert calls == [("coffee shop", "portrait", 1080, 1), ("coffee", "landscape", 1080, 2)]
     assert (await http.get("/tasks/task/clips/clip/editor/broll/search", params={"q": ""})).status_code == 400
 
@@ -387,6 +388,12 @@ async def test_footage_is_streamed_for_the_owner_only(client, monkeypatch):
     response = await http.get("/tasks/task/clips/clip/editor/broll/footage/42/1080x1920.mp4")
     assert response.status_code == 200 and response.content == b"footage"
     assert requested[0]["id"] == 42 and (requested[0]["width"], requested[0]["height"]) == (1080, 1920)
+    assert requested[0]["provider"] == "pexels"
+    url = "/tasks/task/clips/clip/editor/broll/footage/42/1080x1920.mp4"
+    response = await http.get(url, params={"provider": "pixabay"})
+    assert response.status_code == 200 and response.content == b"footage"
+    assert requested[1] == {**requested[0], "provider": "pixabay"}
+    assert (await http.get(url, params={"provider": "unknown"})).status_code == 422
     assert (await http.get("/tasks/task/clips/clip/editor/broll/footage/42/../../etc.mp4")).status_code == 404
     monkeypatch.setattr("src.api.routes.tasks._get_user_id_from_headers", AsyncMock(return_value="outsider"))
     assert (await http.get("/tasks/task/clips/clip/editor/broll/footage/42/1080x1920.mp4")).status_code == 403

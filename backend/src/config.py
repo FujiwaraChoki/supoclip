@@ -1,4 +1,6 @@
 from dotenv import load_dotenv
+from functools import lru_cache
+import logging
 import math
 import os
 
@@ -9,6 +11,16 @@ load_dotenv()
 _config_override = None
 LOCAL_OLLAMA_BASE_URL = "http://localhost:11434/v1"
 DOCKER_OLLAMA_BASE_URL = "http://host.docker.internal:11434/v1"
+
+
+@lru_cache(maxsize=4)
+def _check_broll_provider(provider: str, self_host: bool) -> None:
+    """Config is rebuilt on each request. Warn once per process for the same settings."""
+    logger = logging.getLogger(__name__)
+    if provider not in ("pexels", "pixabay"):
+        logger.warning("B-roll disabled: set BROLL_PROVIDER to pexels or pixabay.")
+    elif provider == "pixabay" and not self_host:
+        logger.warning("B-roll disabled: BROLL_PROVIDER=pixabay requires SELF_HOST=true.")
 
 
 class Config:
@@ -295,6 +307,7 @@ class Config:
         )
 
         self.self_host = self._get_bool_env("SELF_HOST", True)
+        _check_broll_provider(self.broll_provider, self.self_host)
         self.monetization_enabled = not self.self_host
         self.backend_auth_secret = self._get_optional_env("BACKEND_AUTH_SECRET")
         # Shared with the MCP server; enables its OAuth endpoints (/internal/mcp-oauth).

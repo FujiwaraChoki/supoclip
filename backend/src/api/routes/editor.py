@@ -713,8 +713,8 @@ async def broll_search(
         raise HTTPException(400, "Invalid search")
     _, session = await context(request, db, task_id, clip_id)
     orientation, short_side = _broll_target(aspect, await session.state())
-    results = await search_footage(query, orientation, short_side, page)
-    return {"results": results, "provider": broll_provider()}
+    results, has_more = await search_footage(query, orientation, short_side, page)
+    return {"results": results, "provider": broll_provider(), "has_more": has_more}
 
 
 @router.post("/{task_id}/clips/{clip_id}/editor/broll/suggest")

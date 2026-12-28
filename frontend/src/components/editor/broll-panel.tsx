@@ -48,6 +48,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
   const [results, setResults] = useState<BRollFootage[]>([]);
   const [searched, setSearched] = useState("");
   const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
   const [searching, setSearching] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [replacing, setReplacing] = useState(false);
@@ -79,7 +80,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
     setSearching(true);
     try {
       const params = new URLSearchParams({ q, page: String(next), aspect: doc.framing.aspect });
-      const data = await editorRequest<{ results: BRollFootage[] }>(
+      const data = await editorRequest<{ results: BRollFootage[]; has_more?: boolean }>(
         `${endpoint}/broll/search?${params}`,
         "GET",
         undefined,
@@ -89,6 +90,7 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
       setResults((current) => (next === 1 ? data.results : [...current, ...data.results]));
       setSearched(q);
       setPage(next);
+      setHasMore(data.has_more ?? (data.results.length === 18 && next < 20));
     } catch (e) {
       if (!control.signal.aborted) {
         toast.error(e instanceof Error ? editorMessage(t, e.message) : t("broll.searchFailed"));
@@ -376,12 +378,12 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
             ))}
           </div>
         )}
-        {results.length > 0 && results.length % 18 === 0 && (
+        {hasMore && (
           <Button size="sm" variant="ghost" className="w-full" disabled={searching} onClick={() => void search(page + 1, searched)}>
             {t("broll.more")}
           </Button>
         )}
-        {searched && !searching && results.length === 0 && (
+        {searched && !searching && !hasMore && results.length === 0 && (
           <p className="text-xs text-muted-foreground">{t("broll.noResults", { query: searched })}</p>
         )}
         {provider && (

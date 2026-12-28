@@ -288,10 +288,10 @@ B-roll uses Pexels by default. Self-hosted installations can set `BROLL_PROVIDER
 With B-roll on, each rendered clip gets its own plan (`backend/src/broll.py`):
 
 1. The LLM reads the clip's word-timed transcript and picks up to one cutaway per ~12 seconds, only where the speaker names something filmable. It never covers the first 3 seconds, the last second, or a moment where the speaker points at the screen ("like this").
-2. Each cue is snapped to the spoken word, then sourced from Pexels (portrait for vertical clips) at the smallest rendition that covers the clip's resolution, without reusing footage within a task.
+2. SupoClip aligns each cutaway with the spoken word and looks for unused footage from the selected provider. It prefers the clip's orientation and picks the smallest size that covers the frame. If Pixabay has no suitable portrait match, SupoClip can crop a landscape video to fill the vertical frame.
 3. The renderer dissolves the footage over the framed picture in the same ffmpeg pass that burns captions, so captions and the hook title stay on top (`media/broll_overlay.py`).
 
-Placements are stored on the clip's `.source_map.json` sidecar (`broll`, in clip seconds). Caption edits and "apply settings" regenerations re-use them; trims, splits and merges shift them. Recomputed pause/filler cleanup re-plans. Clips exported from the clip studio are rebuilt from the source and do not include B-roll yet; the generated clip keeps it. Footage is cached under `{TEMP_DIR}/broll_cache` (unused for 24 hours or over 2 GB is pruned, and is re-downloaded on demand). If planning, Pexels or a download fails, the clip renders without B-roll.
+Placements are stored on the clip's `.source_map.json` sidecar (`broll`, in clip seconds). Caption edits and "apply settings" regenerations re-use them; trims, splits and merges shift them. Recomputed pause/filler cleanup re-plans. Footage is cached under `{TEMP_DIR}/broll_cache` (unused for 24 hours or over 2 GB is pruned, and is re-downloaded on demand). If planning, a provider search or a download fails, the clip renders without B-roll.
 
 ### Clip studio
 
@@ -301,7 +301,7 @@ underneath with Video, B-roll, Captions and Audio tracks. Drag a clip's edges on
 generated clips are never overwritten.
 
 - **B-roll** has its own track in the timeline (drag to move, drag an edge to resize) and a tab with AI auto-fill and
-  Pexels search. It follows cuts like captions and is included in both browser and server exports.
+  stock footage search. It follows cuts like captions and is included in both browser and server exports.
 - **AI editing:** Pro includes 10 AI edits per month and Creator includes 100, shared across clips. The editor shows how many remain and when they reset. Failed requests restore the allowance; completed requests count even if nothing changes. To edit, type a request in the "AI edit" field under the preview (or press ⌘J), e.g. "remove the filler words", "make it under
   30 seconds", "bigger yellow captions", "add B-roll where he talks about biking". The AI worker asks Claude Sonnet 5.5
   for edit operations, applies them to the draft, and the change arrives as one step you can undo. Requests it can't

@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-28
 
+- **Fixed:** Docker Compose now passes the Pexels key from the root .env file to the API and workers. Select “Prefer saved” in Admin to keep using a saved key. ([#771](https://github.com/FujiwaraChoki/supoclip/pull/771))
 - **New:** Self-hosted installations can choose Pixabay or Pexels for automatic B-roll and editor searches. ([#771](https://github.com/FujiwaraChoki/supoclip/pull/771))
 - **Improved:** Self-hosted installs now use the production frontend by default. The startup script waits for services to be healthy before showing the app link. ([#770](https://github.com/FujiwaraChoki/supoclip/pull/770))
 - **Fixed:** Sign-in works on self-hosted ARM64 installations using the production frontend image. ([#549](https://github.com/FujiwaraChoki/supoclip/pull/549))

@@ -66,32 +66,44 @@ async def _request(params: dict) -> tuple[int, int, dict]:
             return response.status, 0, await response.json() if response.status == 200 else {}
 
 
-async def videos(api_key: str | None, **params: Any) -> list[dict]:
+async def fetch_page(api_key: str | None, **params: Any) -> tuple[list[dict], bool]:
     """Share the required 24-hour cache and quota cooldown across API and workers."""
     if not api_key:
-        return []
+        return [], False
     scope = hashlib.sha256(api_key.encode()).hexdigest()[:24]
     prefix = f"supoclip:pixabay:{scope}:"
-    key = prefix + hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+    if "q" in params:
+        params["q"] = params["q"].lower()
+    key = prefix + "page:" + hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
     try:
         pool = await JobQueue.get_pool()
         cached, paused = await pool.mget(key, prefix + "paused")
         if cached:
-            return json.loads(cached)
+            results, has_more = json.loads(cached)
+            return results, has_more
         if paused:
-            return []
+            return [], False
         status, reset, data = await _request({"key": api_key, "safesearch": "true", **params})
         if status == 429:
             await pool.setex(prefix + "paused", max(1, reset), "1")
         if status != 200:
             logger.warning("Pixabay returned HTTP %s", status)
-            return []
+            return [], False
         hits = data.get("hits") if isinstance(data, dict) else None
         if not isinstance(hits, list):
-            return []
+            return [], False
         results = [video for hit in hits if isinstance(hit, dict) and (video := _normalize(hit))]
-        await pool.setex(key, CACHE_SECONDS, json.dumps(results))
-        return results
+        # Pagination tracks raw hits, including videos without usable renditions.
+        per_page = params.get("per_page", 0)
+        total = data.get("totalHits")
+        has_more = bool(per_page and len(hits) == per_page)
+        if per_page and isinstance(total, int):
+            has_more = params.get("page", 1) * per_page < total
+        try:
+            await pool.setex(key, CACHE_SECONDS, json.dumps([results, has_more]))
+        except (RedisError, OSError) as exc:
+            logger.warning("Could not cache Pixabay results (%s)", type(exc).__name__)
+        return results, has_more
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError, RedisError, ValueError) as exc:
         logger.warning("Pixabay unavailable (%s)", type(exc).__name__)
-        return []
+        return [], False

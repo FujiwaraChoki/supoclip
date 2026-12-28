@@ -329,7 +329,8 @@ If B-roll is unavailable:
 
 - confirm the API and workers use the same `BROLL_PROVIDER` and have the selected key (`PEXELS_API_KEY` by default, or `PIXABAY_API_KEY` for self-hosted Pixabay)
 - check `GET /broll/status`
-- confirm the provider account has not been rate-limited or disabled (worker logs say `Pexels rate limit reached`; searches pause until the quota resets)
+- look for a `B-roll disabled` warning if the provider name is invalid or Pixabay is selected with `SELF_HOST=false`
+- check the worker logs for `Pexels rate limit reached` or `Pixabay returned HTTP 429`. Searches pause until the quota resets.
 - a clip with no concrete, filmable subject legitimately gets no cutaways; the worker logs `No B-roll moments in this clip`
 
 ## Billing or Subscription Flow Is Broken

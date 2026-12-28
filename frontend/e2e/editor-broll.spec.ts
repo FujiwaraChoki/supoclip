@@ -184,6 +184,26 @@ test("Pixabay search and preview coexist with saved Pexels footage with the same
   await expect.poll(async () => (await canvasColor(page)).blue).toBeGreaterThan(150);
 });
 
+test("Show more survives a filtered Pixabay page and hides after the last result", async ({ page }) => {
+  await setup(page, { provider: "pixabay" });
+  await page.route("**/editor/broll/search**", (route) => {
+    const first = new URL(route.request().url()).searchParams.get("page") === "1";
+    const results = first
+      ? Array.from({ length: 17 }, (_, i) => ({ ...pixabayFootage, id: i + 1 }))
+      : [pixabayFootage];
+    return route.fulfill({ json: { results, provider: "pixabay", has_more: first } });
+  });
+  await page.getByRole("tab", { name: "B-roll" }).click();
+  await page.getByLabel("Search stock footage").fill("coffee");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const results = page.getByRole("listitem", { name: /Add footage by Demo studio/ });
+  const more = page.getByRole("button", { name: "Show more" });
+  await expect(results).toHaveCount(17);
+  await more.click();
+  await expect(results).toHaveCount(18);
+  await expect(more).toHaveCount(0);
+});
+
 test("footage is searched, added at the playhead, replaced and removed", async ({ page }) => {
   const { saved } = await setup(page);
   const searches: string[] = [];
