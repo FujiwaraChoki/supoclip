@@ -42,6 +42,7 @@ impl World {
             match (a.method.as_str(), path) {
                 ("GET", "/tasks/") => data(json!({ "tasks": w["tasks"], "next_offset": null })),
                 ("GET", "/tasks/billing/summary") => data(json!({ "plan": "scale", "monetization_enabled": true, "minute_limit": 1500, "usage_minutes": 412, "remaining_minutes": 1088, "can_create_task": true, "upgrade_required": false })),
+                ("GET", "/tasks/workflows") if w["plain"] == true => data(json!({ "enabled": false, "workflows": [{ "id": "highlights", "available": true, "customizable": false }, { "id": "topic", "available": false, "customizable": false }] })),
                 ("GET", "/tasks/workflows") => data(json!({ "workflows": [{ "id": "highlights", "available": true }, { "id": "topic", "available": true }, { "id": "recap", "available": true }, { "id": "series", "available": true }, { "id": "trailer", "available": true }] })),
                 ("GET", "/caption-templates") => data(json!({ "templates": [
                     { "id": "default", "name": "Default", "font_color": "#FFFFFF", "highlight_color": "#FFE000", "font_family": "THEBOLDFONT" },
@@ -179,6 +180,25 @@ fn a_link_becomes_a_project() {
     assert_eq!((b["source"]["url"].as_str(), b["workflow"].as_str(), b["output_format"].as_str()), (Some("https://youtu.be/abcdefghijk"), Some("highlights"), Some("vertical")));
     assert!(a.header("idempotency-key").is_some());
     t.shot("working");
+}
+
+/// The server refuses instructions from accounts that may only make plain highlights.
+#[test]
+fn instructions_are_only_offered_where_they_are_taken() {
+    let mut t = open(&World::new(), true, false);
+    t.app.get("Anything specific?");
+    drop(t);
+    let w = World::new();
+    w.set(|v| v["plain"] = json!(true));
+    t = open(&w, true, false);
+    t.wait("the kinds", |t| !t.f.asked("GET", "/tasks/workflows").is_empty());
+    assert!(t.app.find("Anything specific?").is_none());
+    t.app.type_text("https://youtu.be/abcdefghijk");
+    t.wait_for("Uses 42 of your 1088 minutes left");
+    t.press("Get clips");
+    t.wait("the project", |t| !t.f.asked("POST", "/tasks/").is_empty());
+    assert_eq!(t.f.asked("POST", "/tasks/")[0].json()["workflow"], "highlights");
+    assert!(t.f.asked("POST", "/tasks/")[0].json()["instructions"].as_str().unwrap_or_default().is_empty());
 }
 
 #[test]

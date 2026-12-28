@@ -184,6 +184,14 @@ pub struct Template {
     pub highlight_color: String,
 }
 
+/// A kind of project the account can make.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Workflow {
+    pub id: String,
+    /// Whether it takes instructions. Highlights can always be made, but not everybody may say how.
+    pub customizable: bool,
+}
+
 /// What is known about a link before anything is charged.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -369,10 +377,10 @@ impl Api {
         self.get::<All>("/caption-templates").map(|a| a.templates)
     }
     /// The kinds of project this account can make.
-    pub fn workflows(&self) -> Result<Vec<String>> {
+    pub fn workflows(&self) -> Result<Vec<Workflow>> {
         let v: Value = self.get("/tasks/workflows")?;
         let all = v["workflows"].as_array().into_iter().flatten();
-        Ok(all.filter(|w| w["available"] == true).filter_map(|w| w["id"].as_str().map(str::to_string)).collect())
+        Ok(all.filter(|w| w["available"] == true).filter_map(|w| Some(Workflow { id: w["id"].as_str()?.into(), customizable: w["customizable"] != false })).collect())
     }
     pub fn check(&self, link: &str) -> Result<Checked> {
         self.post("/tasks/source-check", &json!({ "url": link }), None)

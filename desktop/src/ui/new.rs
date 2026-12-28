@@ -62,6 +62,8 @@ pub fn page(s: Store, c: Choices) -> El {
     });
     let long = memo(move || look.with(|l| matches!(l, Found::Known(k) if !k.fits) && file.with(|f| f.is_none())));
     let topic = memo(move || c.workflow.with(|w| w == "topic"));
+    // The server refuses instructions from those who may not give any.
+    let free = memo(move || s.workflows.with(|all| all.iter().any(|w| w.customizable && c.workflow.with(|c| *c == w.id))));
     // Only one part of a long video can be made into highlights so far.
     effect(move || if long.get() { c.workflow.set("highlights".into()) });
     let sends = move || s.sending.get() != Sending::No;
@@ -98,7 +100,7 @@ pub fn page(s: Store, c: Choices) -> El {
             }
         }
         s.make(from, Order {
-            source, workflow: c.workflow.peek(), workflow_options: if topic.peek() { json!({ "topic": c.topic.peek().trim() }) } else { Value::Null }, instructions: c.wishes.peek().trim().chars().take(500).collect(),
+            source, workflow: c.workflow.peek(), workflow_options: if topic.peek() { json!({ "topic": c.topic.peek().trim() }) } else { Value::Null }, instructions: if free.peek() { c.wishes.peek().trim().chars().take(500).collect() } else { String::new() },
             clip_length: c.length.peek(), caption_template: c.template.peek(), add_subtitles: c.captions.peek(), output_format: c.format.peek(),
         });
     };
@@ -133,7 +135,7 @@ pub fn page(s: Store, c: Choices) -> El {
 
     let column = |inside: Vec<El>| col().align(Align::Stretch).gap(22.0).w(Len::Part(1.0)).max_w(620.0).children(inside);
     col().children([
-        col().scroll().grow().align(Align::Center).pad_each(32.0, 12.0, 32.0, 28.0).child(column(vec![col().gap(4.0).children([title("Which video do you want to clip?"), body("Get back short clips with captions, ready to post.").themed(|e, t| _ = e.color(t.dim))]), source, about, part, options(s, c, long, topic)])),
+        col().scroll().grow().align(Align::Center).pad_each(32.0, 12.0, 32.0, 28.0).child(column(vec![col().gap(4.0).children([title("Which video do you want to clip?"), body("Get back short clips with captions, ready to post.").themed(|e, t| _ = e.color(t.dim))]), source, about, part, options(s, c, long, topic, free)])),
         // Always in sight, however small the window is.
         divider(), col().align(Align::Center).pad(32.0, 14.0).child(column(vec![begin, way])),
     ])
@@ -231,8 +233,8 @@ fn sketch(id: &str, on: Signal<bool>) -> El {
         _ => row.children([screen(16.0, 26.0).bg(weak), screen(22.0, 36.0).bg(strong), screen(16.0, 26.0).bg(weak)]),
     }
 }
-fn options(s: Store, c: Choices, long: Signal<bool>, topic: Signal<bool>) -> El {
-    let kinds = memo(move || s.workflows.with(|w| KINDS.iter().copied().filter(|k| w.iter().any(|w| w == k.0)).collect::<Vec<Kinds>>()));
+fn options(s: Store, c: Choices, long: Signal<bool>, topic: Signal<bool>, free: Signal<bool>) -> El {
+    let kinds = memo(move || s.workflows.with(|w| KINDS.iter().copied().filter(|k| w.iter().any(|w| w.id == k.0)).collect::<Vec<Kinds>>()));
     // One that is no longer offered cannot stay chosen.
     effect(move || if !kinds.with(|k| k.iter().any(|k| c.workflow.with(|w| w == k.0))) { c.workflow.set("highlights".into()) });
     let kind = col().child_if(move || kinds.with(|k| k.len() > 1) && !long.get(), move || col().swap(kinds, move |k: Vec<Kinds>| {
@@ -247,7 +249,7 @@ fn options(s: Store, c: Choices, long: Signal<bool>, topic: Signal<bool>) -> El 
     let some = memo(move || c.captions.get() && s.templates.with(|t| !t.is_empty()));
     let styles = col().child_if(some, move || styles(s, c.template)).visible(some);
     let more = signal(c.wishes.with(|w| !w.is_empty()));
-    let wishes = disclosure("Anything specific?", more, text_area(c.wishes).hint("e.g. focus on the money advice, skip the intro").label("Instructions").h(84.0));
+    let wishes = disclosure("Anything specific?", more, text_area(c.wishes).hint("e.g. focus on the money advice, skip the intro").label("Instructions").h(84.0)).visible(free);
     let split = || divider().visible(move || c.workflow.with(|w| w == "highlights" || w == "topic"));
     col().gap(14.0).children([kind, about, card([col().gap(12.0).children([length, split(), format, divider(), captions, styles])]), wishes])
 }

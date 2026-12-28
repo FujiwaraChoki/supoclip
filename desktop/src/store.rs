@@ -104,7 +104,7 @@ pub struct Store {
     pub clip: Signal<Option<String>>,
     pub billing: Signal<Option<Billing>>,
     pub templates: Signal<Rc<Vec<Template>>>,
-    pub workflows: Signal<Rc<Vec<String>>>,
+    pub workflows: Signal<Rc<Vec<Workflow>>>,
     pub local: Signal<HashMap<String, Local>>,
     pub sending: Signal<Sending>,
     /// The last request did not reach the server.
@@ -122,7 +122,7 @@ impl Store {
         let s = Store {
             session: signal(Session::Starting), trouble: signal(None), nearby: signal(None), place: signal(Place::New), projects: signal(Rc::default()), listed: signal(Loaded::Not),
             more: signal(None), project: signal(None), opened: signal(Loaded::Not), clip: signal(None), billing: signal(None), templates: signal(Rc::default()),
-            workflows: signal(Rc::new(vec!["highlights".into()])), local: signal(HashMap::new()), sending: signal(Sending::No), offline: signal(false), from: signal(None),
+            workflows: signal(Rc::new(vec![Workflow { id: "highlights".into(), customizable: false }])), local: signal(HashMap::new()), sending: signal(Sending::No), offline: signal(false), from: signal(None),
             folder: signal(folder), hidden: signal(Rc::default()),
         };
         let mail = mailbox(move |n| match n {
