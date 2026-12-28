@@ -58,15 +58,15 @@ SupoClip gives you the same core pipeline without the leash:
 
 ## Features
 
-- **YouTube, Twitch, Kick & uploads** — paste a YouTube video, a Twitch VOD or clip, or a Kick VOD or clip, or upload your own file. Streams that are still live can be clipped too (Creator and Team on the hosted app; self-hosters turn on the `live_clipping` feature flag, see [docs/live-clipping.md](docs/live-clipping.md)). Twitch and Kick download providers and the optional Apify fallbacks are set in [docs/configuration.md](docs/configuration.md#twitch-and-kick-imports)
-
-- **AI clip selection** — an LLM (Gemini, GPT, Claude, or a local Ollama model) picks the 3–7 most clip-worthy segments from the transcript
+- **Video sources** — upload a file or paste a YouTube, [Twitch or Kick](docs/configuration.md#twitch-and-kick-imports) link. [Live clipping](docs/live-clipping.md) requires the `live_clipping` flag and, on the hosted app, a Creator or Team plan.
+- **AI highlights** — a local or hosted model picks highlights from the transcript. The limit scales with video length, up to `MAX_CLIPS` (default 10).
+- **[Optional workflows](docs/workflows.md)** — create a numbered series, recap, trailer or clips on a specific topic.
 - **Virality scoring** — every clip gets hook, engagement, value, and shareability scores
-- **Smart vertical cropping** — face detection keeps the speaker centered in the 9:16 frame
+- **[Automatic framing](docs/automatic-framing.md)** — follow speakers in a vertical crop or fit the full frame to keep slides visible
 - **Word-synced subtitles** — word-level timestamps from AssemblyAI, Soniox or Whisper, custom fonts, caption templates with animation styles
 - **Hook titles** — an AI-written headline burned into the top of each clip's opening seconds
-- **B-roll & transitions** — optional Pexels or self-hosted Pixabay stock footage overlays and transition effects
-- **Built-in editor** — trim, split, and merge clips, then export with platform presets (TikTok, Reels, Shorts)
+- **Optional effects** — add transitions, [dynamic edits](docs/dynamic-edits.md) or B-roll from Pexels. Self-hosted installs can also use Pixabay.
+- **[Clip studio](docs/editor.md)** — trim, split and merge clips, edit captions on the timeline, then export for TikTok, Reels or Shorts
 - **Direct publishing** — connect your own YouTube, TikTok and Instagram accounts, then post or schedule clips from the task page
 - **Performance loop** — views, likes, comments and shares flow back from each platform and steer future clip selection toward what works for your audience
 - **Real-time progress** — live pipeline updates streamed to the browser while your video processes
@@ -130,10 +130,12 @@ Join the [SupoClip Discord](https://discord.gg/Sz9ZD5REXg) to share your clips, 
 
 ## Development & Testing
 
-The stack runs locally without Docker too — see [development](docs/development.md) for the backend (`uv` + FastAPI + ARQ worker) and frontend (Next.js + pnpm) commands. The test suite spans pytest, Vitest, and Playwright, all reachable from the repo root:
+Run from the repository root after [local setup](docs/development.md). Integration and browser tests need Redis and a dedicated PostgreSQL database (`TEST_DATABASE_URL`).
 
-```bash
-make test
+```sh
+make check      # Frontend lint and type checks
+make test       # Backend and frontend tests
+make test-e2e   # Playwright browser tests
 ```
 
 ## License
