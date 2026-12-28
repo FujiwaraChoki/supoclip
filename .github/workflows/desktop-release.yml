@@ -1,0 +1,79 @@
+name: Desktop release
+
+# A tag such as desktop-v0.1.0 builds the desktop app for Windows and Linux and puts the files in a draft
+# release. The Mac file is signed, so it is made on the Mac with the certificate (desktop/package-mac.sh). Nobody sees a draft: look at it, then publish it. A pull request that changes the packaging only builds.
+on:
+  push:
+    tags: ["desktop-v*"]
+  pull_request:
+    paths:
+      - .github/workflows/desktop-release.yml
+
+permissions:
+  contents: read
+
+env:
+  HAYAI: --git https://github.com/yvescomputer/hayai --rev 2c809a7 hayai-cli
+
+jobs:
+  draft:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag has to say the app's version
+        run: grep -qx "version = \"${TAG#desktop-v}\"" desktop/Cargo.toml
+      - name: Start a draft
+        # A pre-release never becomes the repository's "latest" release.
+        run: gh release view "$TAG" || gh release create "$TAG" --draft --prerelease --verify-tag --title "SupoClip for desktop ${TAG#desktop-v} (alpha)" --notes "Which file to pick and how to open it the first time - https://www.supoclip.com/downloads"
+
+  build:
+    needs: draft
+    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, file: SupoClip-windows.exe }
+          # The oldest Ubuntu there is a machine for, so the app also starts on older systems.
+          - { os: ubuntu-22.04, file: SupoClip-linux.tar.gz }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev fontconfig libxkbcommon0
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo install --locked $HAYAI
+      - name: Build for Windows
+        if: runner.os == 'Windows'
+        env:
+          # Without this the app needs Microsoft's C++ runtime, which a new computer does not have.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: hayai build && mv target/dist/SupoClip.exe target/dist/SupoClip-windows.exe
+      - name: Build for Linux
+        if: runner.os == 'Linux'
+        run: hayai build && mv target/dist/supoclip-desktop-*-linux-x86_64.tar.gz target/dist/SupoClip-linux.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: desktop/target/dist/${{ matrix.file }}
+          if-no-files-found: error
+      - name: Add it to the draft
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" "target/dist/${{ matrix.file }}" --clobber

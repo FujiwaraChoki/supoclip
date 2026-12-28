@@ -1,0 +1,47 @@
+name: Desktop
+
+# Apart from the other tests: production waits for every check of a commit, and a Mac to run on can take very long
+# to come. The app's tests bring their own server, so only a change to the app itself can break them.
+on:
+  push:
+    branches: [main]
+    paths:
+      - desktop/**
+      - "!desktop/**.md"
+      - "!desktop/package-mac.sh"
+  pull_request:
+    paths:
+      - desktop/**
+      - "!desktop/**.md"
+      - "!desktop/package-mac.sh"
+      - .github/workflows/desktop.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev fontconfig fonts-dejavu-core libxkbcommon0
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          cache-on-failure: true
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --no-fail-fast

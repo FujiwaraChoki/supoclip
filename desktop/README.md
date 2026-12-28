@@ -48,10 +48,22 @@ cargo install --git https://github.com/yvescomputer/hayai --rev 2c809a7 hayai-cl
 hayai build
 ```
 
-It is not signed or notarised.
+The packages it makes are not signed.
 
-`SUPOCLIP_API_URL` and `SUPOCLIP_APP_URL` choose the server during development. `cargo test -- --ignored` also
-checks the keychain of whoever runs it.
+## Release
+
+1. Set the new `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge.
+2. Push the tag `desktop-v<version>` on that commit. The `Desktop release` workflow builds for Windows and Linux into a draft release.
+3. On a Mac with the certificate, make the signed file for both kinds of Mac and add it to the draft:
+
+   ```bash
+   SIGN_IDENTITY="Developer ID Application" NOTARY_PROFILE=supoclip ./package-mac.sh
+   gh release upload desktop-v<version> target/dist/SupoClip-mac.dmg
+   ```
+
+   `NOTARY_PROFILE` is the name given to `xcrun notarytool store-credentials` once. Without it Apple does not check the app, and
+   macOS warns whoever opens it.
+4. Try the files, then publish the draft. Keep it a pre-release.
 
 ## The pictures on the sign-in screen
 

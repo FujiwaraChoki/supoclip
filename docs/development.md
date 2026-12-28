@@ -289,7 +289,7 @@ BETTER_AUTH_SECRET=supoclip_better_auth_test_secret
 
 - Backend coverage thresholds are enforced during `pytest`.
 - Frontend coverage thresholds are enforced during `pnpm run test:coverage`.
-- GitHub Actions runs separate `backend`, `frontend`, and `e2e` jobs with Postgres and Redis service containers, and a `desktop` job on Mac, Windows and Linux.
+- GitHub Actions runs separate `backend`, `frontend`, and `e2e` jobs with Postgres and Redis service containers, and the app in `desktop/` on Mac, Windows and Linux when it changes.
 - Playwright failures retain traces, screenshots, and videos for debugging.
 
 ### Recommended Manual Smoke Test
