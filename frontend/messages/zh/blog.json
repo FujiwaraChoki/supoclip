@@ -453,10 +453,8 @@
     },
     "upgrade": {
       "heading": "升级与备份",
-      "intro": "<code>init.sql</code> 只在 Postgres 卷第一次初始化时创建表结构。之后没有任何东西会自动更新表结构。如果新版本在 <code>frontend/prisma/migrations</code> 或 <code>backend/migrations</code> 下加了文件，重启应用前要自己应用它们。新代码对着旧表结构跑，会因为缺列和缺表而失败。先备份，并停掉应用服务，避免它们过早用上新代码。开发模式的前端会热重载挂载的源码。",
-      "apply": "读每一个列出的文件，然后在单个事务里应用。Prisma 迁移按时间戳顺序，后端迁移按编号顺序：",
-      "prisma": "由 <code>init.sql</code> 创建的数据库没有 Prisma 迁移历史。不要对它运行 <code>prisma migrate deploy</code>：Prisma 会从第一条迁移重放，并在已经存在的表上失败。如果想从现在起让 Prisma 管理迁移，先用下面的命令做基线",
-      "prismaAfter": "，但只针对改动已经在你表结构里的迁移。你标成已应用的迁移，Prisma 会永久跳过，即使它的改动其实并不在。",
+      "intro": "等所有任务完成后，在 SupoClip 目录下运行以下命令。更新期间应用会暂时离线。脚本会备份 PostgreSQL、拉取最新代码、重新构建镜像并更新数据库，同时保留你的 <code>.env</code> 文件，等待各项服务通过健康检查。",
+      "details": "运行 <code>./update.sh --check</code> 可预览即将拉取的提交。数据库备份保存在 <code>.supoclip-backups/</code> 中。如果你克隆的版本还没有此脚本，或更新失败，请参阅<guide>更新与恢复指南</guide>。",
       "volumes": "如果要保留渲染好的视频，也备份 <code>clips</code> 和 <code>uploads</code> 卷。千万不要在你在意的实例上运行 <code>docker compose down -v</code>：它会删掉每一个卷，包括数据库。",
       "customize": "想定制输出？把 <code>.ttf</code> 字体放进 <code>backend/fonts/</code>，把 <code>.mp4</code> 转场放进 <code>backend/transitions/</code>。它们会自动出现在应用里。要做自动化，在设置里创建 API 密钥，然后用 <api>REST API</api> 或附带的 MCP 服务器。"
     }

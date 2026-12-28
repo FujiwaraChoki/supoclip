@@ -1,14 +1,16 @@
 # Paths are relative to the repository's docker-compose.yml.
 services:
-  # All three services use the same Dockerfile and build arguments.
+  # Only the backend should build the shared image, including during updates.
   backend:
     image: supoclip-smoke-backend
     build:
       args:
         EDGE_LISTEN_MODEL: ""
   ai-worker:
+    build: !reset null
     image: supoclip-smoke-backend
   worker:
+    build: !reset null
     image: supoclip-smoke-backend
     volumes:
       - ./scripts/selfhost-smoke/providers.py:/app/smoke_providers.py:ro

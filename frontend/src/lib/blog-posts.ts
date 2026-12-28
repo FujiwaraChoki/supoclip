@@ -204,7 +204,7 @@ export const blogPosts: BlogPost[] = [
     eyebrow: "Self-Hosting Guide",
     category: "Guide",
     publishedAt: "2026-10-05",
-    updatedAt: "2026-10-05",
+    updatedAt: "2026-12-28",
     readingTime: "9 min read",
     author: "SupoClip",
     keywords: [

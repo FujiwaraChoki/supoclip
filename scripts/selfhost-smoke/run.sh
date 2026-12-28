@@ -15,6 +15,10 @@ request "$base/api/auth/sign-up/email" --header 'Content-Type: application/json'
   --data "{\"name\":\"Demo\",\"email\":\"demo@example.com\",\"password\":\"$(openssl rand -hex 24)\"}" >/dev/null
 request "$base/api/tasks" >/dev/null
 
+echo "Update the checkout and verify the existing session still works"
+./update.sh --rebuild
+request "$base/api/tasks" >/dev/null
+
 echo "Upload a synthetic recording"
 docker compose exec -T backend ffmpeg -loglevel error \
   -f lavfi -i testsrc2=size=360x640:rate=15 -f lavfi -i sine=frequency=440 \

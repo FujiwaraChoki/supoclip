@@ -453,10 +453,8 @@
     },
     "upgrade": {
       "heading": "Atualizações e backups",
-      "intro": "<code>init.sql</code> cria o esquema só quando o volume do Postgres é inicializado pela primeira vez. Depois disso, nada atualiza o esquema automaticamente. Se uma versão nova adicionar arquivos em <code>frontend/prisma/migrations</code> ou <code>backend/migrations</code>, aplique-os você mesmo antes de reiniciar o app. Código novo contra o esquema antigo falha por colunas e tabelas faltando. Faça backup primeiro e pare os serviços do app para que não peguem o código novo cedo demais. O frontend de desenvolvimento recarrega a quente o código montado.",
-      "apply": "Leia cada arquivo listado e aplique-o numa única transação. Aplique migrações do Prisma em ordem de timestamp e as do backend em ordem numérica:",
-      "prisma": "Um banco criado por <code>init.sql</code> não tem histórico de migrações do Prisma. Não rode <code>prisma migrate deploy</code> nele: o Prisma repetiria cada migração desde a primeira e falharia em tabelas que já existem. Se você quer que o Prisma gerencie as migrações daqui para frente, primeiro faça o baseline com",
-      "prismaAfter": ", mas só para migrações cujas mudanças já estão no seu esquema. O Prisma pula de forma permanente qualquer migração que você marcar como aplicada, mesmo se as mudanças estiverem faltando.",
+      "intro": "Espere as tarefas em andamento terminarem e execute este comando na pasta do SupoClip. O aplicativo fica offline enquanto o script faz o backup do PostgreSQL, baixa o código mais recente, recompila as imagens e atualiza o banco de dados. Ele preserva o arquivo <code>.env</code> e aguarda até que os serviços estejam prontos.",
+      "details": "Confira as mudanças com <code>./update.sh --check</code>. Os backups do banco ficam em <code>.supoclip-backups/</code>. Se o seu clone ainda não inclui o script ou se a atualização falhar, consulte o <guide>guia de atualização e recuperação</guide>.",
       "volumes": "Faça backup também dos volumes <code>clips</code> e <code>uploads</code> se precisar guardar os vídeos renderizados. Nunca rode <code>docker compose down -v</code> numa instância que importa: isso apaga cada volume, inclusive o banco.",
       "customize": "Quer personalizar a saída? Coloque fontes <code>.ttf</code> em <code>backend/fonts/</code> e transições <code>.mp4</code> em <code>backend/transitions/</code>. Elas aparecem no app automaticamente. Para automação, crie uma chave de API em Configurações e use a <api>API REST</api> ou o servidor MCP incluído."
     }
