@@ -450,7 +450,8 @@ impl Api {
     }
 }
 
-fn keep(mut from: impl Read, size: Option<u64>, to: &Path, progress: &mut dyn FnMut(Option<f32>) -> bool) -> Result<()> {
+/// Into a file that is either whole or not there. `progress` returns false to give up.
+pub(crate) fn keep(mut from: impl Read, size: Option<u64>, to: &Path, progress: &mut dyn FnMut(Option<f32>) -> bool) -> Result<()> {
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }

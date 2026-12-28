@@ -6,7 +6,7 @@ use common::*;
 use hayai::{El, Memory, Request, Role, kit::set_look, testing::TestApp};
 use serde_json::{Value, json};
 use std::{cell::Cell, fs, rc::Rc, sync::{Arc, Mutex}, time::{Duration, Instant}};
-use supoclip_desktop::{store::{Local, Place, Session, Store}, ui};
+use supoclip_desktop::{store::{Local, Place, Sending, Session, Store, Update}, ui, update::{Updater, Version}};
 
 /// What the server says about its projects, changed while a test runs.
 #[derive(Clone)]
@@ -391,4 +391,43 @@ fn a_clip_is_dragged_to_another_app() {
     // Let go inside the window: it does not become a new project.
     t.s.take(files);
     assert!(t.s.from.peek().is_none());
+}
+
+/// An upload is not cut off by a restart, and nobody is asked to press a button that cannot work.
+#[test]
+fn a_new_version_is_offered() {
+    let mut t = open(&World::new(), true, false);
+    let v = Version::read("0.1.7").unwrap();
+    assert!(t.app.find("Restart").is_none());
+    t.s.update.set(Update::Ready(v));
+    t.app.settle();
+    t.app.get("Version 0.1.7 is ready");
+    t.shot("update");
+    t.s.sending.set(Sending::Uploading(0.4));
+    t.app.settle();
+    assert!(t.app.find("Restart").is_none());
+    t.s.sending.set(Sending::No);
+    t.s.update.set(Update::ByHand(v));
+    t.app.settle();
+    t.press("Download");
+    assert!(t.app.requests.iter().any(|r| matches!(r, Request::OpenUrl(a) if a == "https://www.supoclip.com/downloads")));
+
+    // A server that has no releases to offer.
+    let u = Updater {
+        tags: format!("{}/none", t.f.at), files: t.f.at.clone(), key: vec![], own: v, home: None, folder: home().join("no-update"), file: "none",
+    };
+    t.s.update.set(Update::Unknown);
+    t.s.update_with(u);
+    t.s.place.set(Place::Settings);
+    // Pressed while the app is looking by itself: one look is enough for both, and now somebody wants to hear about it.
+    t.s.look_for_update(true);
+    assert_eq!(t.s.update.peek(), Update::Looking);
+    t.wait("the reason", |t| matches!(t.s.update.peek(), Update::Failed(_)));
+    assert_eq!(t.f.asked("GET", "/none").len(), 1);
+    t.press("Check now");
+    t.wait("the second look", |t| t.f.asked("GET", "/none").len() == 2);
+    t.wait("the reason", |t| matches!(t.s.update.peek(), Update::Failed(_)));
+    t.s.update.set(Update::Ready(v));
+    t.app.settle();
+    t.shot("settings-update");
 }

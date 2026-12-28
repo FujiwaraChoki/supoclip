@@ -178,9 +178,9 @@ system first, and both landing pages link there:
 - **New project:** paste a link or drop in a video, then choose the kind of clips, their length, format and caption style
 - **Library:** every project in the account, with its status
 - **Project:** progress, then the clips to play, save or drag into another app
-- **Settings:** the account and server, light or dark, and sign-out
+- **Settings:** the account and server, light or dark, sign-out, and the app's version
 
-The clip studio, publishing, the calendar and billing open on the web.
+The clip studio, publishing, the calendar and billing open on the web. The app [updates itself](../desktop/README.md#updates).
 
 Every computer signed in to the app is listed under **Agents & API** (`/settings/api-keys`), where it can be signed out. Resetting the
 password or changing the sign-in email signs them all out.

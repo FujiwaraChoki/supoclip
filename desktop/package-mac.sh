@@ -3,7 +3,7 @@
 #
 # Without settings it is signed for nobody, and macOS asks before it opens it. For a release without that question:
 #   SIGN_IDENTITY   the name of a "Developer ID Application" certificate in the keychain
-#   NOTARY_PROFILE  what `xcrun notarytool store-credentials` saved
+#   NOTARY_PROFILE  what `xcrun notarytool store-credentials` saved, in NOTARY_KEYCHAIN if it is not the usual keychain
 set -eu
 cd "$(dirname "$0")"
 dist=target/dist
@@ -39,7 +39,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
     codesign --timestamp --sign "$SIGN_IDENTITY" "$dist/SupoClip-mac.dmg"
 fi
 if [ -n "${NOTARY_PROFILE:-}" ]; then
-    xcrun notarytool submit "$dist/SupoClip-mac.dmg" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun notarytool submit "$dist/SupoClip-mac.dmg" --keychain-profile "$NOTARY_PROFILE" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} --wait
     xcrun stapler staple "$dist/SupoClip-mac.dmg"
 fi
 echo "$dist/SupoClip-mac.dmg"

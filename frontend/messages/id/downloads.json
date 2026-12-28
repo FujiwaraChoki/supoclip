@@ -52,7 +52,7 @@
   "alpha": {
     "title": "Yang perlu diketahui tentang versi alfa",
     "web": "Clip Studio, publikasi, dan kalender terbuka di browser.",
-    "updates": "Aplikasi belum memperbarui diri sendiri. Jika ada perubahan, versi baru muncul di sini keesokan harinya.",
+    "updates": "Aplikasi memperbarui diri sendiri. Mulai ulang saat versi baru sudah siap.",
     "server": "Aplikasi ini berfungsi dengan akun Anda di sini atau dengan server SupoClip Anda sendiri. Anda masuk lewat browser.",
     "source": "Kode sumber aplikasi ada <link>di GitHub</link>."
   }

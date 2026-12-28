@@ -52,7 +52,7 @@
   "alpha": {
     "title": "Lo que debes saber de la versión alfa",
     "web": "Clip Studio, la publicación y el calendario se abren en el navegador.",
-    "updates": "La app aún no se actualiza sola. Cuando algo cambia, al día siguiente hay una nueva versión aquí.",
+    "updates": "La app se actualiza sola. Reiníciala cuando haya una nueva versión lista.",
     "server": "Funciona con tu cuenta de aquí o con tu propio servidor de SupoClip. Inicias sesión en el navegador.",
     "source": "El código fuente de la app está <link>en GitHub</link>."
   }

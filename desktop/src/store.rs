@@ -3,6 +3,7 @@
 use crate::{
     api::*,
     auth, cache, desktop,
+    update::{self, Found, Updater, Version},
     upload::{is_video, upload},
     words,
 };
@@ -59,6 +60,21 @@ pub enum Sending {
     Starting,
 }
 
+/// Whether there is a newer version of the app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Update {
+    /// This app was not made by us, or did not ask yet.
+    Unknown,
+    /// Somebody wants to know.
+    Looking,
+    Newest,
+    Ready(Version),
+    Installing(Version),
+    /// The app cannot replace itself.
+    ByHand(Version),
+    Failed(String),
+}
+
 /// What a new project is made from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum From {
@@ -86,6 +102,12 @@ struct Hidden {
     opening: bool,
     /// When the server last heard that the app is in use.
     seen: Option<SystemTime>,
+    updater: Option<Updater>,
+    /// When it was last asked for a newer version.
+    looked: Option<SystemTime>,
+    looking: bool,
+    /// Somebody is waiting for the answer.
+    asked: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +136,7 @@ pub struct Store {
     /// A file that was dropped on the window or picked, for the page that makes projects.
     pub from: Signal<Option<From>>,
     pub folder: Signal<PathBuf>,
+    pub update: Signal<Update>,
     hidden: Signal<Rc<RefCell<Hidden>>>,
 }
 
@@ -125,7 +148,7 @@ impl Store {
             session: signal(Session::Starting), trouble: signal(None), nearby: signal(None), place: signal(Place::New), projects: signal(Rc::default()), listed: signal(Loaded::Not),
             more: signal(None), project: signal(None), opened: signal(Loaded::Not), clip: signal(None), billing: signal(None), templates: signal(Rc::default()),
             workflows: signal(Rc::new(vec![Workflow { id: "highlights".into(), customizable: false }])), local: signal(HashMap::new()), sending: signal(Sending::No), offline: signal(false), from: signal(None),
-            folder: signal(folder), hidden: signal(Rc::default()),
+            folder: signal(folder), update: signal(Update::Unknown), hidden: signal(Rc::default()),
         };
         let mail = mailbox(move |n| match n {
             News::Part(clip, part) => s.local.update(|l| if let Some(Local::Coming(p)) = l.get_mut(&clip) { *p = part }),
@@ -169,6 +192,7 @@ impl Store {
             untrack(|| {
                 s.load();
                 s.in_use();
+                s.look_for_update(false);
             })
         });
     }
@@ -193,6 +217,67 @@ impl Store {
             }
         });
         background(cache::tidy, drop);
+        if let Some(u) = Updater::ours() {
+            self.update_with(u);
+        }
+    }
+
+    // ---- Newer versions of the app ----
+
+    pub fn update_with(self, updater: Updater) {
+        self.hidden(|h| h.updater = Some(updater));
+        self.look_for_update(false);
+        // Somebody may leave the app open for days.
+        _ = every(Duration::from_secs(3600), move || self.look_for_update(false));
+    }
+    pub fn updates(self) -> bool {
+        self.hidden(|h| h.updater.is_some())
+    }
+    /// Every six hours, or because somebody `asked`. What is found is downloaded right away. Never twice at the same time, and not
+    /// while a version waits for the restart: both would write to the same folder.
+    pub fn look_for_update(self, asked: bool) {
+        if matches!(self.update.peek(), Update::Ready(_) | Update::Installing(_)) {
+            return;
+        }
+        let Some((u, start)) = self.hidden(|h| {
+            let due = asked || h.looked.is_none_or(|t| t.elapsed().map_or(true, |e| e > Duration::from_secs(6 * 3600)));
+            let u = h.updater.clone().filter(|_| due)?;
+            h.looked = Some(SystemTime::now());
+            h.asked |= asked;
+            Some((u, !std::mem::replace(&mut h.looking, true)))
+        }) else { return };
+        if asked {
+            self.update.set(Update::Looking);
+        }
+        if !start {
+            return;
+        }
+        background(move || u.look(), move |r| {
+            let asked = self.hidden(|h| {
+                h.looking = false;
+                std::mem::take(&mut h.asked)
+            });
+            self.update.set(match r {
+                Ok(Found::Nothing) => Update::Newest,
+                Ok(Found::Ready(v)) => Update::Ready(v),
+                Ok(Found::ByHand(v)) => Update::ByHand(v),
+                Err(e) if asked => Update::Failed(match e { Error::Offline => "GitHub can’t be reached. Check your connection.".into(), e => e.to_string() }),
+                // Nobody asked, so nobody has to hear about it.
+                Err(_) => return,
+            });
+        });
+    }
+    /// Puts the new version in the place of this one and starts it.
+    pub fn restart(self) {
+        let (Update::Ready(v), Some(u)) = (self.update.peek(), self.hidden(|h| h.updater.clone())) else { return };
+        self.update.set(Update::Installing(v));
+        background(move || (u.install(), u.home), move |(r, home)| match r {
+            Ok(()) => update::restart(home),
+            Err(e) => {
+                self.update.set(Update::ByHand(v));
+                complain(&e);
+            }
+        });
     }
     /// Whoever hosts SupoClip on this computer should not have to type anything.
     fn look_around(self) {

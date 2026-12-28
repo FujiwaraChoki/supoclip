@@ -26,6 +26,19 @@ The app tells the server it is signed in to when it is opened and when clips are
 computer. It talks to no analytics service itself. The hosted service counts this in PostHog
 ([observability](../docs/observability.md#desktop-app)); a self-hosted server without `POSTHOG_PROJECT_TOKEN` keeps nothing.
 
+## Updates
+
+The app updates itself. It asks GitHub for a newer version when it starts and every six hours, downloads it in the background and shows
+**Restart** at the bottom left. Without a press on it, the new version is installed the next time the app starts. Settings → About says
+which version you have and can look right away.
+
+- **What it trusts:** every release has a list of its files and their SHA-256 sums, `update.json`, signed with our key. The app has the
+  public half built in (`update-key.pem`). It installs nothing that the list does not name, and never an older version.
+- **Where it cannot replace itself,** such as in a folder that belongs to an administrator, it shows **Download** instead.
+- **Apps you build yourself** don't look for updates. Only the release workflow turns that on, with `SUPOCLIP_UPDATES=1`.
+
+0.1.0 came before this and has to be replaced by hand once.
+
 ## Build
 
 Needs a current Rust toolchain. On Debian and Ubuntu also:
@@ -63,7 +76,11 @@ newest release within 15 minutes. If one system fails, nothing is published and 
   publishes nothing.
 - **Secrets:** they belong to the environment `desktop-release`, which only `main` can use. `MAC_CERTIFICATE` is a "Developer ID
   Application" certificate with its key (a `.p12` in base64), `MAC_CERTIFICATE_PASSWORD` opens it. `NOTARY_KEY`, `NOTARY_KEY_ID` and
-  `NOTARY_ISSUER` are an App Store Connect API key with the role Developer.
+  `NOTARY_ISSUER` are an App Store Connect API key with the role Developer. `UPDATE_KEY` signs the list of files for the updates
+  (Ed25519, PEM). Keep a copy: without it, installed apps can never be updated again.
+- **The Mac:** releases are built on a Mac of our own (label `supoclip-mac`), because GitHub's are often all taken. It also tests `main` and pull
+  requests that the owner of the repository opens from a branch here. A script on it refuses every other job, and code from outside
+  runs on GitHub's machines after an approval.
 - **By hand:** `./package-mac.sh` makes the Mac file. `SIGN_IDENTITY` and `NOTARY_PROFILE`, explained in the script, have it signed and
   notarised.
 

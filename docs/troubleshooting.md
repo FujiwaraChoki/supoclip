@@ -291,6 +291,14 @@ The UI opens, but parts of it fail to load or authenticated actions do not work.
 - Verify users/session tables exist in PostgreSQL
 - Verify app URL and auth URL match your active hostname
 
+## Desktop App Does Not Update
+
+- 0.1.0 cannot update itself. Download the newest version from `/downloads` once
+- It shows **Download** instead of **Restart** where it may not replace itself: move it out of the disk image, or to a folder that is
+  yours, and open it from there
+- It asks `api.github.com` and downloads from `github.com`, so a firewall has to allow both
+- An app you built yourself does not look for updates
+
 ## Desktop App Cannot Connect
 
 ### "No SupoClip answers there"

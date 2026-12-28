@@ -26,6 +26,8 @@ concurrency:
   group: desktop-release-${{ github.event.pull_request.number || 'main' }}
 
 env:
+  # The app only looks for newer versions if it comes from here.
+  SUPOCLIP_UPDATES: "1"
   HAYAI: --git https://github.com/yvescomputer/hayai --rev 2c809a7 hayai-cli
 
 jobs:
@@ -49,7 +51,8 @@ jobs:
     needs: plan
     # A pull request does not get the certificate.
     if: needs.plan.outputs.version != '' && github.event_name != 'pull_request'
-    runs-on: macos-latest
+    # Our own Mac. GitHub's are often all taken, and it gives up after 15 minutes.
+    runs-on: supoclip-mac
     environment: desktop-release
     timeout-minutes: 60
     defaults:
@@ -69,6 +72,8 @@ jobs:
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: |
           keychain=$RUNNER_TEMP/release.keychain-db
+          echo "NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          trap 'rm "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"' EXIT
           password=$(openssl rand -hex 24)
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 7200 "$keychain"
@@ -79,8 +84,7 @@ jobs:
           security default-keychain -s "$keychain"
           security list-keychains -d user -s "$keychain"
           printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
-          xcrun notarytool store-credentials supoclip --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
-          rm "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials supoclip --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --keychain "$keychain"
       - name: Build, sign and have Apple check it
         env:
           SIGN_IDENTITY: Developer ID Application
@@ -93,6 +97,10 @@ jobs:
           name: SupoClip-mac.dmg
           path: desktop/target/dist/SupoClip-mac.dmg
           if-no-files-found: error
+      # This Mac is still there after the job.
+      - name: Take the certificate away
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
 
   build:
     needs: plan
@@ -137,8 +145,9 @@ jobs:
 
   publish:
     needs: [plan, mac, build]
-    if: github.event_name != 'pull_request' && !inputs.try && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    environment: desktop-release
     permissions:
       contents: write
     env:
@@ -146,13 +155,28 @@ jobs:
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: code
       - uses: actions/download-artifact@v4
         with:
           path: files
           merge-multiple: true
+      # Apps that are installed already take nothing else (desktop/src/update.rs).
+      - name: Sign the list of files
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        working-directory: files
+        run: |
+          sha256sum SupoClip-mac.dmg SupoClip-windows.exe SupoClip-linux.tar.gz |
+            jq -Rn --arg version "$VERSION" '{version: $version, files: [inputs | split("  ") | {(.[1]): .[0]}] | add}' > update.json
+          cat update.json
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$UPDATE_KEY") -in update.json -out update.json.sig
+          openssl pkeyutl -verify -rawin -pubin -inkey ../code/desktop/update-key.pem -in update.json -sigfile update.json.sig
       # It only becomes public with all files in place. A pre-release never is the repository's "latest" release.
-      - run: >
+      - if: ${{ !inputs.try }}
+        run: >
           gh release create "desktop-v$VERSION" --target "$GITHUB_SHA" --prerelease
           --title "SupoClip for desktop $VERSION (alpha)"
           --notes "Which file to pick and how to open it the first time: https://www.supoclip.com/downloads"
-          files/SupoClip-mac.dmg files/SupoClip-windows.exe files/SupoClip-linux.tar.gz
+          files/SupoClip-mac.dmg files/SupoClip-windows.exe files/SupoClip-linux.tar.gz files/update.json files/update.json.sig

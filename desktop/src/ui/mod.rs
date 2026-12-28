@@ -9,7 +9,7 @@ mod signin;
 
 use crate::{
     api::{Project, Status},
-    store::{Place, Sending, Session, Store, name_of},
+    store::{Place, Sending, Session, Store, Update, name_of},
     words,
 };
 use hayai::{kit::*, *};
@@ -27,6 +27,7 @@ const COMPUTER: &str = line!("M5.500 5h13A1.500 1.500 0 0 1 20 6.500v8a1.500 1.5
 const SERVER: &str = line!("M5.500 4.500h13a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM5.500 13.500h13a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM8 7.500h.01M8 16.500h.01");
 /// SupoClip's scissors.
 const LOGO: &[u8] = include_bytes!("../../assets/logo.png");
+const DOWNLOADS: &str = "https://www.supoclip.com/downloads";
 const PROBLEMS: &str = "https://github.com/FujiwaraChoki/supoclip/issues";
 
 /// The scissors are black, so they lie on white in the dark as well.
@@ -156,6 +157,7 @@ fn side(s: Store) -> El {
         ]).label("Places").grow(),
         note("No connection. Trying again.").pad(16.0, 8.0).live(Say::Polite).visible(s.offline),
         sending(s),
+        newer(s),
         minutes(s),
     ])
 }
@@ -174,6 +176,20 @@ fn sending(s: Store) -> El {
     let part = move || match s.sending.get() { Sending::Uploading(p) => Some(p), _ => None };
     col().pad(16.0, 10.0).gap(6.0).children([note(move || part().map_or("Starting your project".into(), |p| format!("Uploading, {:.0}%", p * 100.0))).tabular(), progress(part).label("Upload")])
         .visible(move || s.sending.get() != Sending::No && s.place.get() != Place::New)
+}
+/// There is a newer version of the app. Waits for an upload, which a restart would end.
+fn newer(s: Store) -> El {
+    let words = move || match s.update.get() {
+        Update::Ready(v) => format!("Version {v} is ready"),
+        Update::Installing(v) => format!("Installing version {v}"),
+        Update::ByHand(v) => format!("Version {v} is out"),
+        _ => String::new(),
+    };
+    row().align(Align::Center).gap(8.0).pad_each(16.0, 6.0, 12.0, 6.0).children([
+        note(words).tabular().live(Say::Polite).grow(),
+        button("Restart", move || s.restart()).small().tooltip("Installs it and opens SupoClip again").visible(move || matches!(s.update.get(), Update::Ready(_))),
+        button("Download", open_url(DOWNLOADS)).small().visible(move || matches!(s.update.get(), Update::ByHand(_))),
+    ]).visible(move || matches!(s.update.get(), Update::Ready(_) | Update::Installing(_) | Update::ByHand(_)) && s.sending.get() == Sending::No)
 }
 /// How much of the month is used.
 fn minutes(s: Store) -> El {

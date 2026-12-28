@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-28
 
+- **New:** The desktop app updates itself. It downloads a new version in the background, and **Restart** at the bottom left installs it. If you have 0.1.0, download the app once more from [/downloads](https://www.supoclip.com/downloads). ([#783](https://github.com/FujiwaraChoki/supoclip/pull/783))
 - **New:** AI assistants can read SupoClip's public pages as plain text. Add `.md` to a page's address, or start at [/llms.txt](https://www.supoclip.com/llms.txt). ([#784](https://github.com/FujiwaraChoki/supoclip/pull/784))
 - **Improved:** The guide to open-source OpusClip alternatives now compares SupoClip with AutoClip, OpenShorts, Clipsmith, FunClip and Clips AI, including what each license allows. ([#784](https://github.com/FujiwaraChoki/supoclip/pull/784))
 - **Fixed:** Addresses that don't exist now show "Page not found" to search engines too. ([#784](https://github.com/FujiwaraChoki/supoclip/pull/784))

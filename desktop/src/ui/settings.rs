@@ -26,8 +26,26 @@ pub fn page(s: Store, prefs: Prefs) -> El {
         col().grow().gap(2.0).children([row().align(Align::Center).gap(8.0).children([body(version()), alpha()]), note("This is an early version. Some things are missing, and some may not work yet.")]),
         button("Report a problem", open_url(PROBLEMS)),
     ]);
+    let looking = move || matches!(s.update.get(), Update::Looking | Update::Installing(_));
+    let ready = move || matches!(s.update.get(), Update::Ready(_));
+    let by_hand = move || matches!(s.update.get(), Update::ByHand(_));
+    let updates = row().align(Align::Center).gap(12.0).children([
+        col().grow().gap(2.0).children([body("Updates"), note(move || match s.update.get() {
+            Update::Unknown => "SupoClip looks for new versions by itself.".into(),
+            Update::Looking => "Looking for a new version".into(),
+            Update::Newest => "You have the newest version.".into(),
+            Update::Ready(v) => format!("Version {v} is ready. It’s installed when you restart."),
+            Update::Installing(v) => format!("Installing version {v}"),
+            Update::ByHand(v) => format!("Version {v} is out. SupoClip can’t replace itself here, so download it."),
+            Update::Failed(why) => why,
+        }).live(Say::Polite).max_lines(3)]),
+        button("Check now", move || s.look_for_update(true)).disabled(looking).visible(move || !ready() && !by_hand()),
+        button("Restart", move || s.restart()).disabled(move || s.sending.get() != Sending::No).visible(ready),
+        button("Download", open_url(DOWNLOADS)).visible(by_hand),
+    ]);
+    let about = if s.updates() { vec![about, divider(), updates] } else { vec![about] };
     let group = |name: &'static str, inside: Vec<El>| col().gap(8.0).children([note(name).themed(|e, t| _ = e.font(t.text.note.size + 1.0, 600.0)), card(inside)]);
     col().scroll().align(Align::Center).pad_each(32.0, 6.0, 32.0, 28.0).child(col().align(Align::Stretch).gap(22.0).w(Len::Part(1.0)).max_w(620.0).children([
-        title("Settings"), group("Plan", vec![plan]), group("This computer", vec![place, divider(), look]), group("Account", vec![out]), group("About", vec![about]),
+        title("Settings"), group("Plan", vec![plan]), group("This computer", vec![place, divider(), look]), group("Account", vec![out]), group("About", about),
     ]))
 }

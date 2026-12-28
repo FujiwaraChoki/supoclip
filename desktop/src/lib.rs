@@ -7,6 +7,7 @@ pub mod desktop;
 pub mod player;
 pub mod store;
 pub mod ui;
+pub mod update;
 pub mod upload;
 pub mod words;
 
