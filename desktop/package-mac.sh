@@ -10,11 +10,18 @@ dist=target/dist
 app=$dist/SupoClip.app
 program=$app/Contents/MacOS/supoclip-desktop
 
+# Messages about a crash name source files. Without this they would show the folders of whoever built the app.
+export RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$(cd .. && pwd)=/supoclip"
+
 for arch in aarch64 x86_64; do
     hayai build --target "$arch-apple-darwin"
     cp "$program" "$dist/program-$arch"
 done
 lipo -create "$dist/program-aarch64" "$dist/program-x86_64" -output "$program"
+if grep -aqF "$HOME/" "$program"; then
+    echo "The app contains paths from $HOME" >&2
+    exit 1
+fi
 
 if [ -n "${SIGN_IDENTITY:-}" ]; then
     codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$app"
