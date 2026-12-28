@@ -139,7 +139,6 @@
   },
   "clipOf": "Clip {current} de {total}",
   "leavePage": "Puedes salir de esta página — tus clips te esperarán en tu biblioteca.",
-  "highlightCredit": "Recuperaste {credit} min de tu saldo. Este proyecto usó {used} min.",
   "sourceLength": "{duration} de video original",
   "percentComplete": "{progress}% completo",
   "transcript": {

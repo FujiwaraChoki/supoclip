@@ -620,7 +620,7 @@
       },
       "minutes": {
         "question": "Wie werden die monatlichen Stunden gezählt? Zahle ich pro Clip?",
-        "answer": "Nein. Tarife zählen Minuten des Quellvideos, nie die Anzahl erzeugter Clips. Pro enthält {proHours} Stunden pro Monat und Creator {creatorHours} Stunden, mit monatlichem Reset auch im Jahrestarif. Ein 30-Minuten-Video verbraucht 30 Minuten, egal ob 3 oder 15 Clips entstehen. Einzelne Videos dürfen in Pro bis zu {proMinutes} Minuten und in Creator bis zu {creatorMinutes} Minuten lang sein. Bei Highlights aus einer Aufnahme oder einem Ausschnitt über einer Stunde schreiben wir automatisch Minuten gut, wenn die ursprünglichen Clips zusammen weniger als 10 % der verarbeiteten Zeit ausmachen. Zum Start brauchst du das volle Kontingent für das Video. Am Ende zählen 75 % der verarbeiteten Zeit, auf volle Minuten aufgerundet."
+        "answer": "Nein. Tarife zählen Minuten des Quellvideos, nie die Anzahl erzeugter Clips. Pro enthält {proHours} Stunden pro Monat und Creator {creatorHours} Stunden, mit monatlichem Reset auch im Jahrestarif. Ein 30-Minuten-Video verbraucht 30 Minuten, egal ob 3 oder 15 Clips entstehen. Einzelne Videos dürfen in Pro bis zu {proMinutes} Minuten und in Creator bis zu {creatorMinutes} Minuten lang sein."
       },
       "publishing": {
         "question": "Kann SupoClip direkt auf YouTube, TikTok und Instagram posten?",

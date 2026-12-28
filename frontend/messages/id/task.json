@@ -139,7 +139,6 @@
   },
   "clipOf": "Clip {current} dari {total}",
   "leavePage": "Kamu boleh meninggalkan halaman ini — clip-mu akan menunggu di pustaka.",
-  "highlightCredit": "{credit} menit dikembalikan ke kuota. Proyek ini menggunakan {used} menit.",
   "sourceLength": "Video sumber {duration}",
   "percentComplete": "{progress}% selesai",
   "transcript": {

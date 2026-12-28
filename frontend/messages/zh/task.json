@@ -139,7 +139,6 @@
   },
   "clipOf": "第 {current} / {total} 个片段",
   "leavePage": "可以离开此页面——片段完成后会保存在你的素材库中。",
-  "highlightCredit": "已返还 {credit} 分钟额度。此项目实际使用了 {used} 分钟。",
   "sourceLength": "源视频 {duration}",
   "percentComplete": "已完成 {progress}%",
   "transcript": {

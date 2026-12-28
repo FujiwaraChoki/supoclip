@@ -620,7 +620,7 @@
       },
       "minutes": {
         "question": "Bagaimana hitungan jam bulanan? Apakah dihitung per klip?",
-        "answer": "Tidak. Paket menghitung durasi video sumber, bukan jumlah klip yang keluar. Pro memberi {proHours} jam per bulan dan Creator {creatorHours} jam, direset tiap bulan termasuk untuk paket tahunan. Video 30 menit memakai 30 menit meski menghasilkan 3 atau 15 klip. Durasi maksimal per video adalah {proMinutes} menit di Pro dan {creatorMinutes} menit di Creator. Untuk sorotan dari rekaman atau bagian yang lebih panjang dari satu jam, menit dikembalikan otomatis jika total durasi klip asli kurang dari 10% durasi yang diproses. Kuota harus cukup untuk seluruh durasi yang dipilih saat memulai. Pada akhirnya hanya 75% durasi yang diproses yang dihitung, dibulatkan ke atas ke menit penuh."
+        "answer": "Tidak. Paket menghitung durasi video sumber, bukan jumlah klip yang keluar. Pro memberi {proHours} jam per bulan dan Creator {creatorHours} jam, direset tiap bulan termasuk untuk paket tahunan. Video 30 menit memakai 30 menit meski menghasilkan 3 atau 15 klip. Durasi maksimal per video adalah {proMinutes} menit di Pro dan {creatorMinutes} menit di Creator."
       },
       "publishing": {
         "question": "Bisakah SupoClip langsung posting ke YouTube, TikTok, dan Instagram?",

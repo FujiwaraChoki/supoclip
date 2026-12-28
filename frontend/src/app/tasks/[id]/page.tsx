@@ -207,7 +207,6 @@ interface TaskDetails extends WorkflowTaskFields {
   progress_message?: string;
   clips_count: number;
   source_duration_seconds?: number | null;
-  credited_minutes?: number;
   /** Set when only part of the video was clipped; seconds into the original. Clip times are already on the original's timeline. */
   source_start_seconds?: number | null;
   source_end_seconds?: number | null;
@@ -424,10 +423,12 @@ export default function TaskPage() {
   const [fontToDelete, setFontToDelete] = useState<FontOption | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [billingSummary] = useBillingSummary(Boolean(session?.user?.id));
-  const creditedMinutes = task?.credited_minutes ?? 0;
+  const refreshAllowance = task?.status === "completed" && task.workflow === "highlights"
+    && !task.live && (task.source_duration_seconds ?? 0) > 3600;
   useEffect(() => {
-    if (creditedMinutes > 0) void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
-  }, [creditedMinutes, queryClient, task?.id]);
+    if (refreshAllowance) void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
+  }, [queryClient, refreshAllowance, taskId]);
+
   const [upgradeReason, setUpgradeReason] = useState<UpgradeReason | null>(null);
   // A free preview (onboarding): its best clip is here, the rest are listed until a plan unlocks them.
   const preview = previewOf(task);
@@ -1198,14 +1199,6 @@ export default function TaskPage() {
               )}
               {readOnly && <span>{t("readOnly")}</span>}
             </div>
-            {creditedMinutes > 0 && task.source_duration_seconds && !readOnly ? (
-              <p role="status" className="mt-2 text-sm text-foreground" data-testid="highlight-credit">
-                {t("highlightCredit", {
-                  credit: creditedMinutes,
-                  used: Math.ceil(task.source_duration_seconds / 60) - creditedMinutes,
-                })}
-              </p>
-            ) : null}
             {planNotes.length > 0 && (
               <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
                 {planNotes.map((note) => <li key={note.code}>{note.text}</li>)}

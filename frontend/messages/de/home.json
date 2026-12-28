@@ -499,7 +499,6 @@
     "toggle": "Nur einen Teil dieses Videos clippen",
     "hint": "Nur der gewählte Teil zählt für deine Minuten."
   },
-  "highlightEstimate": "Verbraucht {minutes} Min. Du erhältst {credit} Min. zurück, wenn die erstellten Clips zusammen kürzer als 10 % des verarbeiteten Videos sind.",
   "sourceRange": {
     "start": "Anfang",
     "end": "Ende",

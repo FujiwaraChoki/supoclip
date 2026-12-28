@@ -620,7 +620,7 @@
       },
       "minutes": {
         "question": "Como funcionam as horas mensais? Vocês cobram por clipe?",
-        "answer": "Não. Os planos contam minutos do vídeo original, nunca a quantidade de clipes gerados. O Pro inclui {proHours} horas por mês e o Creator inclui {creatorHours} horas, renovando todo mês mesmo nos planos anuais. Um vídeo de 30 minutos usa 30 minutos gerando 3 ou 15 clipes. Vídeos individuais podem ter até {proMinutes} minutos no Pro e {creatorMinutes} minutos no Creator. Se você gerar destaques de uma gravação ou trecho com mais de uma hora e os clipes originais somarem menos de 10% do tempo processado, devolvemos minutos automaticamente. Para começar, você precisa ter saldo para toda a duração escolhida. No fim, só contam 75% do tempo processado, arredondados para cima em minutos inteiros."
+        "answer": "Não. Os planos contam minutos do vídeo original, nunca a quantidade de clipes gerados. O Pro inclui {proHours} horas por mês e o Creator inclui {creatorHours} horas, renovando todo mês mesmo nos planos anuais. Um vídeo de 30 minutos usa 30 minutos gerando 3 ou 15 clipes. Vídeos individuais podem ter até {proMinutes} minutos no Pro e {creatorMinutes} minutos no Creator."
       },
       "publishing": {
         "question": "O SupoClip publica direto no YouTube, TikTok e Instagram?",

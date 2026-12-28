@@ -499,7 +499,6 @@
     "toggle": "Clip only part of this video",
     "hint": "Only the part you pick counts toward your minutes."
   },
-  "highlightEstimate": "Uses {minutes} min. You get {credit} min back if the generated clips total less than 10% of the video you process.",
   "sourceRange": {
     "start": "Start",
     "end": "End",

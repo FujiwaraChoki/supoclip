@@ -499,7 +499,6 @@
     "toggle": "Cortar só uma parte deste vídeo",
     "hint": "Só a parte que você escolher conta nos seus minutos."
   },
-  "highlightEstimate": "Usa {minutes} min. Você recebe {credit} min de volta se os clipes gerados somarem menos de 10% da duração do vídeo processado.",
   "sourceRange": {
     "start": "Início",
     "end": "Fim",

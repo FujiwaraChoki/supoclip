@@ -499,7 +499,6 @@
     "toggle": "Potong sebagian video ini saja",
     "hint": "Hanya bagian yang kamu pilih yang dihitung ke menitmu."
   },
-  "highlightEstimate": "Menggunakan {minutes} menit. Kamu mendapat kembali {credit} menit jika total durasi klip kurang dari 10% durasi video yang diproses.",
   "sourceRange": {
     "start": "Mulai",
     "end": "Selesai",

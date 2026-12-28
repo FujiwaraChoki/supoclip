@@ -499,7 +499,6 @@
     "toggle": "只剪辑这个视频的一部分",
     "hint": "只有你选择的片段计入你的分钟数。"
   },
-  "highlightEstimate": "将使用 {minutes} 分钟。如果生成的片段总时长不足所处理视频时长的 10%，将返还 {credit} 分钟。",
   "sourceRange": {
     "start": "开始",
     "end": "结束",

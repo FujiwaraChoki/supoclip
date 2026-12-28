@@ -6,12 +6,22 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from src.repositories.minute_usage_repository import credited_minutes
 from src.repositories.task_repository import TaskRepository
 from src.services.billing_service import BillingService
 from tests.fixtures.factories import create_source, create_user
 from tests.integration.test_processing_cancellation import setup_worker
 from tests.integration.test_teams_integration import _seed_team
+
+
+async def credited_minutes(db, task_id: str) -> int:
+    result = await db.execute(
+        text("""
+            SELECT credited_minutes FROM minute_usage_events
+            WHERE task_id = :task_id AND refunded_at IS NULL
+        """),
+        {"task_id": task_id},
+    )
+    return result.scalar_one_or_none() or 0
 
 
 async def charged_task(db, seconds, workflow="highlights", metadata=None, *, team=False):
@@ -69,7 +79,8 @@ async def test_original_output_survives_edits_and_deletion(db_session, tmp_path,
         await db.commit()
 
     await worker.process_task(task, "upload://input.mp4", "upload", clip_ready_callback=edit_before_completion)
-    assert (await worker.get_task_with_clips(task))["credited_minutes"] == 30
+    assert await credited_minutes(db, task) == 30
+    assert "credited_minutes" not in await worker.get_task_with_clips(task)
     await db.execute(text("DELETE FROM tasks WHERE id = :id"), {"id": task})
     await db.commit()
     assert await billing._count_usage(user, *window, team_id=team_id) == (1, 90)
