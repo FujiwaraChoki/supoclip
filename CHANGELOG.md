@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-28
+
+- **New:** Plan podcast Shorts, organize work for five clients, automate weekly submissions and measure editing time per approved clip. ([#766](https://github.com/FujiwaraChoki/supoclip/pull/766))
+
 ## 2026-12-27
 
 - **Fixed:** The Creator Program application form now appears for eligible creators even when their device clock is slow. ([#765](https://github.com/FujiwaraChoki/supoclip/pull/765))
