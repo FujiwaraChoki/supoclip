@@ -24,6 +24,7 @@ export interface GuideSection {
   bullets?: string[];
   table?: { caption: string; headers: string[]; rows: string[][] };
   links?: Array<{ href: string; label: string }>;
+  code?: { label: string; body: string };
   example?: "editor";
 }
 
