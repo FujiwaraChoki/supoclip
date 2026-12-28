@@ -327,7 +327,7 @@ If templates are missing:
 
 If B-roll is unavailable:
 
-- confirm `PEXELS_API_KEY` is set
+- confirm the API and workers use the same `BROLL_PROVIDER` and have the selected key (`PEXELS_API_KEY` by default, or `PIXABAY_API_KEY` for self-hosted Pixabay)
 - check `GET /broll/status`
 - confirm the provider account has not been rate-limited or disabled (worker logs say `Pexels rate limit reached`; searches pause until the quota resets)
 - a clip with no concrete, filmable subject legitimately gets no cutaways; the worker logs `No B-roll moments in this clip`

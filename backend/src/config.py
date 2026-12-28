@@ -61,6 +61,8 @@ class Config:
         self.soniox_request_timeout_seconds = max(5, min(300, int(
             os.getenv("SONIOX_REQUEST_TIMEOUT_SECONDS", "60")
         )))
+        self.broll_provider = (self._get_optional_env("BROLL_PROVIDER") or "pexels").lower()
+        self.pixabay_api_key = self._get_runtime_setting("PIXABAY_API_KEY")
         self.pexels_api_key = self._get_runtime_setting("PEXELS_API_KEY")
         self.apify_api_token = self._get_runtime_setting("APIFY_API_TOKEN")
         self.rapidapi_youtube_api_key = self._get_optional_env("RAPIDAPI_YOUTUBE_API_KEY")
@@ -582,6 +584,7 @@ class Config:
             "YOUTUBE_DATA_API_KEY": self.youtube_data_api_key,
             "APIFY_API_TOKEN": self.apify_api_token,
             "PEXELS_API_KEY": self.pexels_api_key,
+            "PIXABAY_API_KEY": self.pixabay_api_key,
         }
 
     @staticmethod

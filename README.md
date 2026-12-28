@@ -65,7 +65,7 @@ SupoClip gives you the same core pipeline without the leash:
 - **Smart vertical cropping** — face detection keeps the speaker centered in the 9:16 frame
 - **Word-synced subtitles** — word-level timestamps from AssemblyAI, Soniox or Whisper, custom fonts, caption templates with animation styles
 - **Hook titles** — an AI-written headline burned into the top of each clip's opening seconds
-- **B-roll & transitions** — optional Pexels stock footage overlays and transition effects
+- **B-roll & transitions** — optional Pexels or self-hosted Pixabay stock footage overlays and transition effects
 - **Built-in editor** — trim, split, and merge clips, then export with platform presets (TikTok, Reels, Shorts)
 - **Direct publishing** — connect your own YouTube, TikTok and Instagram accounts, then post or schedule clips from the task page
 - **Performance loop** — views, likes, comments and shares flow back from each platform and steer future clip selection toward what works for your audience

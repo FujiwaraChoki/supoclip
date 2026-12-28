@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
@@ -674,7 +675,7 @@ async def combine(task_id: str, request: Request, db: AsyncSession = Depends(get
 
 
 def _broll_target(aspect: str, state: dict) -> tuple[str, int]:
-    """Pexels orientation and minimum short side for the draft's output frame."""
+    """Stock orientation and minimum short side for the draft's output frame."""
     if aspect == "square":
         return "square", 1080
     if aspect == "original":
@@ -701,8 +702,8 @@ async def broll_search(
     aspect: str = "vertical",
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
-    """Pexels footage for the B-roll panel, sized for the draft's frame."""
-    from ...broll import search_footage
+    """Stock footage for the B-roll panel, sized for the draft's frame."""
+    from ...broll import broll_provider, search_footage
 
     _require_broll()
     query = " ".join(q.split())[:80]
@@ -713,7 +714,7 @@ async def broll_search(
     _, session = await context(request, db, task_id, clip_id)
     orientation, short_side = _broll_target(aspect, await session.state())
     results = await search_footage(query, orientation, short_side, page)
-    return {"results": results, "provider": "pexels"}
+    return {"results": results, "provider": broll_provider()}
 
 
 @router.post("/{task_id}/clips/{clip_id}/editor/broll/suggest")
@@ -721,7 +722,7 @@ async def broll_suggest(
     task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
 ):
     """AI-picked cutaways for the draft's spoken words, avoiding existing B-roll."""
-    from ...broll import BRollSession, placement_to_editor_clip, plan_clip_broll
+    from ...broll import BRollSession, broll_provider, placement_to_editor_clip, plan_clip_broll
 
     _require_broll()
     payload = await _read_json_object(request)
@@ -742,7 +743,8 @@ async def broll_suggest(
     if not words:
         return {"broll": []}
     broll_session = BRollSession()
-    broll_session.used_ids.update(b.footage.id for b in document.broll)
+    provider = broll_provider()
+    broll_session.used_ids.update(b.footage.id for b in document.broll if b.footage.provider == provider)
     orientation, short_side = _broll_target(document.framing.aspect, state)
     placements = await plan_clip_broll(words, state["duration"], orientation, short_side, broll_session)
     suggestions = []
@@ -766,9 +768,10 @@ async def broll_footage(
     video_id: int,
     size: str,
     request: Request,
+    provider: Literal["pexels", "pixabay"] = "pexels",
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
-    """Stream a cached Pexels rendition so the preview can draw it on its canvas."""
+    """Stream a cached stock rendition so the preview can draw it on its canvas."""
     from ...broll import ensure_footage_file
 
     match = re.fullmatch(r"(\d{2,5})x(\d{2,5})\.mp4", size)
@@ -781,7 +784,7 @@ async def broll_footage(
         raise HTTPException(404, "Clip not found")
     await db.close()
     path = await ensure_footage_file(
-        {"id": video_id, "width": int(match[1]), "height": int(match[2]), "fileUrl": None}
+        {"provider": provider, "id": video_id, "width": int(match[1]), "height": int(match[2]), "fileUrl": None}
     )
     if path is None:
         raise HTTPException(404, "Footage not found")

@@ -283,7 +283,7 @@ is" to keep them. Details, budgets and operator settings:
 
 ### B-roll
 
-B-roll is optional and depends on `PEXELS_API_KEY`. The composer only shows the **B-roll** toggle when `GET /broll/status` reports it as configured.
+B-roll uses Pexels by default. Self-hosted installations can set `BROLL_PROVIDER=pixabay` and `PIXABAY_API_KEY` instead. Keep the previous key available for older projects. The composer only shows the **B-roll** toggle when `GET /broll/status` reports it as configured.
 
 With B-roll on, each rendered clip gets its own plan (`backend/src/broll.py`):
 

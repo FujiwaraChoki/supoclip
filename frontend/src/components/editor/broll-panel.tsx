@@ -18,6 +18,7 @@ import {
   type EditDocument,
   type EditorState,
 } from "@/lib/editor/document";
+import { fetchBrollProvider } from "@/lib/queries/create-options";
 import { cn } from "@/lib/utils";
 import { editorMessage, Field, Range, Section } from "./studio-ui";
 import { editorRequest } from "./use-editor";
@@ -34,11 +35,15 @@ interface Props {
   select: (id: string | null) => void;
 }
 
+const stockName = (footage: BRollFootage) => footage.provider === "pixabay" ? "Pixabay" : "Pexels";
+const stockSite = (name: string) => name === "Pixabay" ? "https://pixabay.com" : "https://www.pexels.com";
+
 const sortByStart = (clips: BRollClip[]) => [...clips].sort((a, b) => a.start - b.start);
 
 export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected, select }: Props) {
   const t = useTranslations("editor");
-  const [available, setAvailable] = useState<boolean | null>(null);
+  const [provider, setProvider] = useState<Awaited<ReturnType<typeof fetchBrollProvider>>>();
+  const available = provider === undefined ? null : Boolean(provider);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<BRollFootage[]>([]);
   const [searched, setSearched] = useState("");
@@ -51,10 +56,9 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/broll/status")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => !cancelled && setAvailable(data?.configured === true))
-      .catch(() => !cancelled && setAvailable(false));
+    void fetchBrollProvider().then((name) => {
+      if (!cancelled) setProvider(name);
+    });
     return () => {
       cancelled = true;
     };
@@ -237,11 +241,12 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
               <p className="truncate font-medium">{clip.query || t("broll.untitled")}</p>
               <p className="text-muted-foreground">
                 {t.rich("broll.credit", {
-                  name: clip.footage.credit || t("broll.creditUnknown"),
+                  provider: stockName(clip.footage),
+                  name: clip.footage.credit || t("broll.creditUnknown", { provider: stockName(clip.footage) }),
                   link: (chunks) => (
                     <a
                       className="underline underline-offset-2 hover:text-foreground"
-                      href={clip.footage.pageUrl || "https://www.pexels.com"}
+                      href={clip.footage.pageUrl || stockSite(stockName(clip.footage))}
                       target="_blank"
                       rel="noreferrer"
                     >
@@ -354,12 +359,12 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
           <div className="grid grid-cols-3 gap-1.5" role="list" aria-label={t("broll.resultsLabel")}>
             {results.map((footage) => (
               <button
-                key={`${footage.id}-${footage.width}`}
+                key={`${footage.provider}-${footage.id}-${footage.width}`}
                 type="button"
                 role="listitem"
                 onClick={() => pick(footage)}
                 aria-label={t(replacing ? "broll.useResult" : "broll.addResult", {
-                  credit: footage.credit || t("broll.creditUnknown"),
+                  credit: footage.credit || t("broll.creditUnknown", { provider: stockName(footage) }),
                 })}
                 className="group relative aspect-[9/16] overflow-hidden rounded-md bg-muted bg-cover bg-center ring-offset-background outline-none hover:ring-2 hover:ring-primary focus-visible:ring-2 focus-visible:ring-ring"
                 style={footage.thumbnail ? { backgroundImage: `url(${footage.thumbnail})` } : undefined}
@@ -379,15 +384,18 @@ export function BRollPanel({ doc, asset, endpoint, time, seek, update, selected,
         {searched && !searching && results.length === 0 && (
           <p className="text-xs text-muted-foreground">{t("broll.noResults", { query: searched })}</p>
         )}
-        <p className="text-[11px] text-muted-foreground">
-          {t.rich("broll.attribution", {
-            link: (chunks) => (
-              <a className="underline underline-offset-2" href="https://www.pexels.com" target="_blank" rel="noreferrer">
-                {chunks}
-              </a>
-            ),
-          })}
-        </p>
+        {provider && (
+          <p className="text-[11px] text-muted-foreground">
+            {t.rich("broll.attribution", {
+              provider,
+              link: (chunks) => (
+                <a className="underline underline-offset-2" href={stockSite(provider)} target="_blank" rel="noreferrer">
+                  {chunks}
+                </a>
+              ),
+            })}
+          </p>
+        )}
       </Section>
     </div>
   );

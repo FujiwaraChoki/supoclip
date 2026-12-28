@@ -1,9 +1,9 @@
 """
-B-roll for generated clips: plan stock-footage cutaways and source them from Pexels.
+B-roll for generated clips: plan stock-footage cutaways and source stock video.
 
 Each clip gets its own plan. The model reads the clip's word-timed transcript
 and picks the moments where the speaker names something filmable; the cutaways
-are then placed on those words, sourced from Pexels at the clip's resolution,
+are then placed on those words, sourced at the clip's resolution,
 and composited under the captions by the renderer (``media/broll_overlay.py``).
 
 Placements are stored on the clip's source-map sidecar in clip seconds, so a
@@ -26,6 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 import httpx
 
+from . import pixabay
 from .config import get_config
 
 logger = logging.getLogger(__name__)
@@ -94,8 +95,21 @@ async def _http_client(*, follow_redirects: bool = False):
     yield client
 
 
+def broll_provider() -> str:
+    return get_config().broll_provider
+
+
 def broll_configured() -> bool:
-    return bool(get_config().pexels_api_key)
+    config = get_config()
+    if config.broll_provider == "pixabay":
+        return config.self_host and bool(config.pixabay_api_key)
+    return config.broll_provider == "pexels" and bool(config.pexels_api_key)
+
+
+def valid_footage_url(provider: str, url: str) -> bool:
+    if provider == "pixabay":
+        return url.startswith(pixabay.VIDEO_PREFIX)
+    return provider == "pexels" and url.startswith("https://videos.pexels.com/")
 
 
 def broll_cache_dir() -> Path:
@@ -103,8 +117,28 @@ def broll_cache_dir() -> Path:
 
 
 # --------------------------------------------------------------------------
-# Pexels search and file choice
+# Stock video search and file choice
 # --------------------------------------------------------------------------
+
+
+async def search_videos(
+    query: str, orientation: str = "portrait", *, page: int | None = None
+) -> list[dict]:
+    """Search the selected provider. A page number requests an editor page."""
+    config = get_config()
+    if config.broll_provider == "pexels":
+        if page is None:
+            return await search_pexels_videos(query, orientation)
+        return await search_pexels_videos(query, orientation, per_page=18, page=page)
+    query = " ".join(query.split())[:80]
+    if not query or config.broll_provider != "pixabay" or not config.self_host:
+        return []
+    # Pixabay has no video orientation filter. Rank matching frames first in
+    # the editor and give automatic selection a wider pool for portrait clips.
+    videos = await pixabay.videos(
+        config.pixabay_api_key, q=query, per_page=18 if page else 50, page=page or 1,
+    )
+    return sorted(videos, key=lambda v: not _matches_orientation(v["width"], v["height"], orientation))
 
 
 async def search_pexels_videos(
@@ -391,9 +425,11 @@ def footage_mismatch(video: Dict[str, Any], query: str, context: str = "") -> Op
 
 
 def broll_file_path(entry: Dict[str, Any]) -> Path:
-    return broll_cache_dir() / (
-        f"pexels_{int(entry['pexels_id'])}_{int(entry['width'])}x{int(entry['height'])}.mp4"
-    )
+    provider = entry.get("provider", "pexels")
+    if provider not in ("pexels", "pixabay"):
+        raise ValueError("Unknown stock provider")
+    video_id = int(entry[f"{provider}_id"])
+    return broll_cache_dir() / f"{provider}_{video_id}_{int(entry['width'])}x{int(entry['height'])}.mp4"
 
 
 def prune_broll_cache(
@@ -410,7 +446,9 @@ def prune_broll_cache(
         return
     cutoff = time.time() - max_age_seconds
     kept = []
-    for path in directory.glob("pexels_*.mp4"):
+    for path in directory.glob("*.mp4"):
+        if not path.name.startswith(("pexels_", "pixabay_")):
+            continue
         try:
             stat = path.stat()
             if stat.st_mtime < cutoff:
@@ -433,7 +471,7 @@ async def _download(url: str, destination: Path) -> bool:
     partial = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.part")
     received = 0
     try:
-        async with _http_client(follow_redirects=True) as client:
+        async with _http_client(follow_redirects=not url.startswith(pixabay.VIDEO_PREFIX)) as client:
             async with client.stream("GET", url) as response:
                 if response.status_code != 200:
                     logger.warning("B-roll download returned HTTP %s", response.status_code)
@@ -458,6 +496,11 @@ async def _download(url: str, destination: Path) -> bool:
 
 async def ensure_broll_file(entry: Dict[str, Any]) -> Optional[Path]:
     """Local copy of a placement's footage, downloading it when not cached."""
+    if entry.get("provider") == "pixabay":
+        if not get_config().self_host:
+            return None
+        if entry.get("file_url") and not valid_footage_url("pixabay", entry["file_url"]):
+            return None
     try:
         path = broll_file_path(entry)
     except (KeyError, TypeError, ValueError):
@@ -472,7 +515,7 @@ async def ensure_broll_file(entry: Dict[str, Any]) -> Optional[Path]:
         # A 200 can still be an error page or a truncated file, and one bad
         # input would fail the whole clip render.
         if not await asyncio.to_thread(_is_playable_video, path):
-            logger.warning("B-roll download for %s is not a playable video", entry.get("pexels_id"))
+            logger.warning("B-roll download for %s is not a playable video", path.name)
             path.unlink(missing_ok=True)
             return None
         return path
@@ -610,7 +653,7 @@ async def _source_cue(
     session: BRollSession,
 ) -> Optional[Dict[str, Any]]:
     for query in dict.fromkeys(q for q in (cue["query"], cue.get("fallback_query")) if q):
-        videos = await search_pexels_videos(query, orientation)
+        videos = await search_videos(query, orientation)
         video = choose_video(
             videos,
             cue["duration"] + 0.5,
@@ -624,15 +667,16 @@ async def _source_cue(
         chosen = pick_video_file(video, target_short_side, orientation)
         if not chosen:
             continue
+        provider = video.get("provider", "pexels")
         session.used_ids.add(video["id"])
         user = video.get("user") or {}
         return {
             "start": cue["start"],
             "duration": cue["duration"],
             "query": query,
-            "provider": "pexels",
-            "pexels_id": int(video["id"]),
-            "pexels_url": video.get("url"),
+            "provider": provider,
+            f"{provider}_id": int(video["id"]),
+            f"{provider}_url": video.get("url"),
             "file_url": chosen["link"],
             "width": chosen["width"],
             "height": chosen["height"],
@@ -684,12 +728,12 @@ async def plan_clip_broll(
     if not session._pruned:
         session._pruned = True
         await asyncio.to_thread(prune_broll_cache)
-    # Pre-fetch primary Pexels queries concurrently to warm the search cache,
+    # Pre-fetch primary stock queries concurrently to warm the search cache,
     # then select in cue order under session lock so dedupe stays deterministic.
     primary_queries = list(dict.fromkeys(cue["query"] for cue in cues if cue.get("query")))
     if len(primary_queries) > 1:
         await asyncio.gather(
-            *(search_pexels_videos(q, orientation) for q in primary_queries),
+            *(search_videos(q, orientation) for q in primary_queries),
             return_exceptions=True,
         )
     sourced = []
@@ -720,7 +764,7 @@ async def broll_overlays_for(placements: Iterable[Dict[str, Any]]) -> List[Dict[
     overlays = []
     for placement, path in zip(items, paths):
         if path is None:
-            logger.warning("B-roll footage %s unavailable; skipping it", placement.get("pexels_id"))
+            logger.warning("B-roll footage unavailable; skipping it")
             continue
         overlays.append(
             {
@@ -763,9 +807,10 @@ def shift_broll_placements(
 
 
 def footage_from_video(video: Dict[str, Any], target_short_side: int, orientation: str) -> Optional[Dict[str, Any]]:
-    """Editor footage (``BRollFootage`` fields) for a Pexels video, or None."""
+    """Editor footage (``BRollFootage`` fields) for a stock video, or None."""
+    provider = video.get("provider", "pexels")
     chosen = pick_video_file(video, target_short_side, orientation)
-    if not chosen or not str(chosen["link"]).startswith("https://videos.pexels.com/"):
+    if not chosen or not valid_footage_url(provider, str(chosen["link"])):
         return None
     try:
         duration = float(video.get("duration") or 0)
@@ -775,7 +820,7 @@ def footage_from_video(video: Dict[str, Any], target_short_side: int, orientatio
         return None
     user = video.get("user") or {}
     return {
-        "provider": "pexels",
+        "provider": provider,
         "id": int(video["id"]),
         "width": chosen["width"],
         "height": chosen["height"],
@@ -790,7 +835,7 @@ def footage_from_video(video: Dict[str, Any], target_short_side: int, orientatio
 async def search_footage(
     query: str, orientation: str = "portrait", target_short_side: int = 1080, page: int = 1
 ) -> List[Dict[str, Any]]:
-    videos = await search_pexels_videos(query, orientation, per_page=18, page=page)
+    videos = await search_videos(query, orientation, page=page)
     results = []
     for video in videos:
         footage = footage_from_video(video, target_short_side, orientation)
@@ -822,8 +867,14 @@ async def fetch_pexels_video(video_id: int) -> Optional[Dict[str, Any]]:
 
 async def ensure_footage_file(footage: Dict[str, Any]) -> Optional[Path]:
     """Local copy of editor footage; re-resolves the link if the stored one fails."""
+    provider = footage.get("provider", "pexels")
+    if provider not in ("pexels", "pixabay"):
+        return None
+    if footage.get("fileUrl") and not valid_footage_url(provider, footage["fileUrl"]):
+        return None
     entry = {
-        "pexels_id": footage["id"],
+        "provider": provider,
+        f"{provider}_id": footage["id"],
         "width": footage["width"],
         "height": footage["height"],
         "file_url": footage.get("fileUrl"),
@@ -831,13 +882,21 @@ async def ensure_footage_file(footage: Dict[str, Any]) -> Optional[Path]:
     path = await ensure_broll_file(entry)
     if path is not None:
         return path
-    video = await fetch_pexels_video(int(footage["id"]))
+    video_id = int(footage["id"])
+    if provider == "pixabay":
+        config = get_config()
+        if not config.self_host:
+            return None
+        videos = await pixabay.videos(config.pixabay_api_key, id=video_id)
+        video = next((v for v in videos if v["id"] == video_id), None)
+    else:
+        video = await fetch_pexels_video(video_id)
     for item in (video or {}).get("video_files") or []:
         link = str(item.get("link") or "")
         if (
             item.get("width") == footage["width"]
             and item.get("height") == footage["height"]
-            and link.startswith("https://videos.pexels.com/")
+            and valid_footage_url(provider, link)
         ):
             return await ensure_broll_file({**entry, "file_url": link})
     return None
@@ -855,15 +914,17 @@ def placement_to_editor_clip(placement: Dict[str, Any], index: int, clip_duratio
         start = max(0.0, float(placement["start"]))
         end = min(clip_duration, start + float(placement["duration"]))
         offset = float(placement.get("footage_offset") or 0.0)
+        provider = placement.get("provider", "pexels")
         file_url = str(placement.get("file_url") or "")
         duration = float(placement.get("footage_duration") or 0) or offset + end - start
         fade_in = placement.get("fade_in", True) is not False
         fade_out = placement.get("fade_out", True) is not False
         minimum = BROLL_MIN_SECONDS if fade_in and fade_out else BROLL_CONTINUATION_MIN_SECONDS
-        if end - start < minimum - TIME_EPSILON or not file_url.startswith("https://videos.pexels.com/"):
+        if end - start < minimum - TIME_EPSILON or not valid_footage_url(provider, file_url):
             return None
+        video_id = int(placement[f"{provider}_id"])
         return {
-            "id": f"broll-{index}-{int(placement['pexels_id'])}",
+            "id": f"broll-{index}-{video_id}",
             "start": round(start, 3),
             "end": round(end, 3),
             "offset": round(offset, 3),
@@ -872,13 +933,13 @@ def placement_to_editor_clip(placement: Dict[str, Any], index: int, clip_duratio
             "fadeOut": fade_out,
             "fadeDuration": placement.get("fade_duration"),
             "footage": {
-                "provider": "pexels",
-                "id": int(placement["pexels_id"]),
+                "provider": provider,
+                "id": video_id,
                 "width": int(placement["width"]),
                 "height": int(placement["height"]),
                 "duration": round(duration, 3),
                 "fileUrl": file_url,
-                "pageUrl": str(placement.get("pexels_url") or "")[:500],
+                "pageUrl": str(placement.get(f"{provider}_url") or "")[:500],
                 "thumbnail": str(placement.get("thumbnail") or "")[:500],
                 "credit": str(placement.get("credit") or "")[:200],
             },
@@ -891,14 +952,15 @@ def editor_piece_to_placement(piece: Dict[str, Any]) -> Dict[str, Any]:
     """A clip placement (sidecar format) for a rendered editor B-roll piece."""
     footage = piece["footage"]
     footage = footage.model_dump() if hasattr(footage, "model_dump") else footage
+    provider = footage.get("provider", "pexels")
     return {
         "start": round(piece["start"], 3),
         "duration": round(piece["duration"], 3),
         "footage_offset": round(piece.get("offset") or 0.0, 3),
         "query": piece.get("query") or "",
-        "provider": "pexels",
-        "pexels_id": footage["id"],
-        "pexels_url": footage.get("pageUrl"),
+        "provider": provider,
+        f"{provider}_id": footage["id"],
+        f"{provider}_url": footage.get("pageUrl"),
         "file_url": footage["fileUrl"],
         "width": footage["width"],
         "height": footage["height"],

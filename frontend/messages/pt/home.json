@@ -74,7 +74,7 @@
   "captions": "Legendas",
   "noCaptions": "Sem legendas",
   "broll": "B-roll",
-  "brollHint": "Adiciona imagens de banco do Pexels quando quem fala cita algo que dá para mostrar",
+  "brollHint": "Adiciona imagens de banco do {provider} quando quem fala cita algo que dá para mostrar",
   "cleanup": "Limpeza",
   "composerSettings": {
     "chip": "Configurações",

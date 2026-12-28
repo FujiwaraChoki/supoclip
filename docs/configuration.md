@@ -246,7 +246,9 @@ Current code and defaults emphasize a `fast` mode. If you expose additional mode
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PEXELS_API_KEY` | unset | Enables AI B-roll sourcing from Pexels |
+| `BROLL_PROVIDER` | `pexels` | Stock video source for generation and editor search. Set to `pixabay` on self-hosted installations. Use the same value on the API and workers. |
+| `PEXELS_API_KEY` | unset | Enables B-roll when Pexels is selected |
+| `PIXABAY_API_KEY` | unset | [Pixabay key](https://pixabay.com/api/docs/) for `BROLL_PROVIDER=pixabay`. Searches and lookups are cached in Redis for 24 hours. Follow Pixabay’s limits on automated queries and bulk downloads. |
 
 Fonts and transitions are configured by mounted files rather than environment variables:
 
