@@ -7,6 +7,7 @@ import hashlib
 import json
 from types import SimpleNamespace
 
+import lens_logs
 import pytest
 from pydantic_ai import NativeOutput
 from pydantic_ai.messages import ModelResponse, SystemPromptPart, ToolCallPart, UserPromptPart
@@ -286,8 +287,8 @@ async def test_posthog_failure_never_breaks_planning(monkeypatch):
 
 async def test_fallback_event_uses_the_bound_user(monkeypatch, env):
     monkeypatch.setattr(beats_llm, "get_config", lambda: _config())
-    monkeypatch.setattr(beats_llm, "get_user_id", lambda: "user-123")
-    await beats_llm.plan_beats(make_words(), 15.0, timing="word")
+    with lens_logs.bind(user_id="user-123"):
+        await beats_llm.plan_beats(make_words(), 15.0, timing="word")
     event, distinct_id, props = env.events[0]
     assert distinct_id == "user-123" and "$process_person_profile" not in props
     assert set(props) <= {"reason", "provider", "words", "beats_version", "trace_id"}   # no transcript content

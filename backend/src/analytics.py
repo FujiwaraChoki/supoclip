@@ -15,7 +15,9 @@ import logging
 from datetime import datetime
 from typing import Any, Literal, Mapping, Optional
 
-from .observability import get_posthog_client, get_trace_id
+import lens_logs
+
+from .observability import get_posthog_client
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +53,8 @@ def capture_event(
         if client is None:
             return
         payload = {key: value for key, value in (properties or {}).items() if value is not None}
-        trace_id = get_trace_id()
-        if trace_id and trace_id != "-":
+        trace_id = lens_logs.context().get("trace_id")
+        if trace_id:
             payload.setdefault("trace_id", trace_id)
         if set_properties:
             payload["$set"] = dict(set_properties)

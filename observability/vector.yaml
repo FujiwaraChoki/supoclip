@@ -1,13 +1,12 @@
-# Ships SupoClip container logs (and the host nginx's SupoClip access/error
-# logs) to Axiom. Started by docker-compose's "axiom" profile; see
-# docs/observability.md.
+# Ships the logs of what cannot use the Lens SDK: PostgreSQL, Redis, bgutil and
+# the host nginx. The backend, workers, frontend and MCP server send their own,
+# so listing them here would store every line twice. Started by docker-compose's
+# "lens" profile; see docs/observability.md.
 
 sources:
   containers:
     type: docker_logs
-    # Prefix match: only this stack's containers, not other projects on the host.
-    include_containers: ["supoclip-"]
-    exclude_containers: ["supoclip-vector"]
+    include_containers: ["supoclip-postgres", "supoclip-redis", "supoclip-bgutil"]
 
   nginx:
     type: file
@@ -16,7 +15,7 @@ sources:
       - /var/log/nginx/supoclip.error.log
 
 transforms:
-  containers_parsed:
+  containers_named:
     type: remap
     inputs: [containers]
     source: |
@@ -25,20 +24,6 @@ transforms:
       del(.container_id)
       del(.container_created_at)
       del(.source_type)
-
-      # The backend and worker log one JSON object per line (observability.py).
-      parsed, err = parse_json(.message)
-      if err == null && is_object(parsed) {
-        . = merge!(., parsed)
-        .timestamp = parse_timestamp(.timestamp, "%+") ?? now()
-      }
-
-  containers_filtered:
-    type: filter
-    inputs: [containers_parsed]
-    # Health checks hit every 30s and say nothing.
-    condition: |
-      !match(string(.message) ?? "", r'(?:Incoming|Completed) request GET /health\b')
 
   nginx_parsed:
     type: remap
@@ -53,8 +38,16 @@ transforms:
       }
 
 sinks:
-  axiom:
-    type: axiom
-    inputs: [containers_filtered, nginx_parsed]
-    dataset: "${AXIOM_DATASET:-supoclip-prod}"
-    token: "${AXIOM_TOKEN}"
+  lens:
+    type: http
+    inputs: [containers_named, nginx_parsed]
+    uri: "${LENS_URL}/v1/ingest/${LENS_DATASET}"
+    method: post
+    compression: gzip
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited
+    auth:
+      strategy: bearer
+      token: "${LENS_TOKEN}"

@@ -191,6 +191,7 @@ All configuration is via environment variables:
 | `SUPOCLIP_MCP_PUBLIC_URL` | `http://HOST:PORT` | Public base URL (including any mount path), shown in setup help and errors. |
 | `SUPOCLIP_MCP_REQUIRE_BEARER_AUTH` | `false` | Require each client's own API key as a Bearer token. |
 | `SUPOCLIP_MCP_MOUNT_PATH` | `/` | Serve every route under this prefix (OAuth discovery assumes `/`). |
+| `LENS_TOKEN` / `LENS_DATASET` / `LENS_URL` | – | `http` only: send the server's logs to [Lens](https://lens.yves.computer). |
 | `MCP_OAUTH_SECRET` | – | Shared with the backend. With bearer auth on, turns on OAuth sign-in for connectors. |
 
 ### Self-hosting auth

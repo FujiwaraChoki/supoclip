@@ -119,7 +119,7 @@ otherwise, and a few KB on Twitch and Kick.
 So continuous clipping pays for itself: it is metered like any video, a session stops at
 the account's minutes, and the only open-ended cost (Kick through the proxy) is bounded
 by the same minutes. Watch `stream_provider` / `stream_bytes` and
-`youtube_download_kind=live_audio|live_section` in Axiom during the canary.
+`youtube_download_kind=live_audio|live_section` in Lens during the canary.
 
 ## Rollout
 
@@ -127,12 +127,12 @@ by the same minutes. Watch `stream_provider` / `stream_bytes` and
 2. Canary as an admin (the flag bypasses for admins):
    - a Twitch channel and a Kick channel that are live: last 30 minutes, then keep clipping
      for at least an hour (two parts and their clips);
-   - a YouTube live: last 15 minutes. Check Axiom for `youtube_download_kind=live_audio`
+   - a YouTube live: last 15 minutes. Check Lens for `youtube_download_kind=live_audio`
      then `live_section` with `outcome=success`, and that captions line up with speech.
      The YouTube DVR path is covered by tests against a loopback server only; this is its
      first contact with YouTube;
    - stop a session from the task page; let one run until the stream ends.
-3. Check Axiom for which provider served live Twitch/Kick media (direct or proxy) and the
+3. Check Lens for which provider served live Twitch/Kick media (direct or proxy) and the
    bytes per part.
 4. Turn `live_clipping` on for web in /admin. Pricing lists it with `NEXT_PUBLIC_LIVE_CLIPPING=on`
    (the Docker build default; set `off` in the build env to hide it), move the `live-clipping` tour's `releasedAt` to that day, and update the copy

@@ -17,13 +17,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import lens_logs
 from arq.constants import in_progress_key_prefix, job_key_prefix
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..clip_editor import ExportCancelled, export_with_preset
 from ..config import get_config
 from ..media_storage import STORAGE_ERRORS, MediaStorage, is_s3, media_work
-from ..observability import set_trace_id, set_user_id
 from ..repositories.clip_export_repository import ClipExportRepository
 from ..repositories.clip_repository import ClipRepository
 from ..repositories.media_repository import queue_delete
@@ -412,12 +412,12 @@ async def export_clip_preset(ctx, export_id: str) -> dict:
     """ARQ job: re-encode one clip with a platform preset and store the file."""
     from ..database import AsyncSessionLocal
 
-    set_trace_id(f"clip-export-{export_id}")
+    lens_logs.bind(trace_id=f"clip-export-{export_id}")
     async with AsyncSessionLocal() as db:
         row = await ClipExportRepository.get(db, export_id)
     if not row or row["status"] in {"succeeded", "failed"}:
         return {"export_id": export_id, "status": None if not row else row["status"]}
-    set_user_id(row["user_id"])
+    lens_logs.bind(user_id=row["user_id"])
     logger.info("Worker exporting clip %s as %s", row["clip_id"], row["preset"])
 
     async with AsyncSessionLocal() as db:

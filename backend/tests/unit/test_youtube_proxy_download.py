@@ -6,10 +6,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from lens_logs import JsonFormatter
 import pytest
 
 from src.config import Config, set_config_override
-from src.observability import JsonLogFormatter
 from src.youtube_proxy import (
     ByteBudget,
     DownloadBudgetExceeded,
@@ -339,7 +339,7 @@ def test_byte_budget_is_shared_and_attempt_logs_are_structured(caplog):
     assert record.youtube_provider == "yt_dlp_proxy"
     assert record.youtube_bytes == 1200
     assert record.youtube_outcome == "success"
-    payload = json.loads(JsonLogFormatter().format(record))
+    payload = json.loads(JsonFormatter().format(record))
     assert payload["youtube_provider"] == "yt_dlp_proxy"
     assert payload["youtube_bytes"] == 1200
     assert payload["youtube_download_kind"] == "audio"

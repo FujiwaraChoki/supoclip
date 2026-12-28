@@ -19,6 +19,8 @@ if str(ROOT) not in sys.path:
 
 # A developer machine may have the speech model on disk; tests never listen to audio unless they say so.
 os.environ["CLIP_EDGE_LISTEN"] = "off"
+# A developer's .env may hold a real token; test logs stay on this machine.
+os.environ["LENS_TOKEN"] = ""
 # A developer's .env may name a real bucket, with its keys, and a media directory that is in use (it is read
 # when src.config is imported, below, and never replaces what is set here). Tests store nothing outside
 # this machine, know no bucket, and keep their scratch in a directory of their own; a test of bucket storage

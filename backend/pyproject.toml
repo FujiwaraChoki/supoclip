@@ -32,6 +32,7 @@ dependencies = [
     "requests>=2.32.0",
     "cryptography>=50.0.0",
     "posthog>=7.73.2",
+    "lens-logs @ https://github.com/yvescomputer/lens/releases/download/v0.1.0/lens_logs-0.1.0-py3-none-any.whl",
 ]
 
 [project.optional-dependencies]

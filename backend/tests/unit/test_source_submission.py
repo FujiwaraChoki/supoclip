@@ -4,13 +4,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from lens_logs import JsonFormatter
 import pytest
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
 from starlette.requests import Request
 
 from src.api.routes import tasks
-from src.observability import JsonLogFormatter
 from src.source_submission import (
     client_label,
     log_task_create_validation_error,
@@ -214,7 +214,7 @@ async def test_rejected_submission_is_logged_and_persisted(monkeypatch, caplog):
     assert record.source_type == "unsupported"
     assert record.source_domain == "tiktok.com"
     assert record.source_user_id == "user-1"
-    payload = json.loads(JsonLogFormatter().format(record))
+    payload = json.loads(JsonFormatter().format(record))
     assert payload["source_url"] == "https://www.tiktok.com/@creator/video/123"
     assert payload["source_reason"].startswith("422: Only YouTube")
     assert SECRET not in caplog.text
@@ -421,11 +421,10 @@ async def test_task_validation_handler_does_not_log_the_raw_body(monkeypatch, ca
     )
     previous = config_module._config_override
     app = create_app(config=Config())
+    request = _starlette_request("/tasks")
+    request.state.trace_id = "trace-1"
     try:
-        response = await app.exception_handlers[RequestValidationError](
-            _starlette_request("/tasks"),
-            exc,
-        )
+        response = await app.exception_handlers[RequestValidationError](request, exc)
     finally:
         set_config_override(previous)
 

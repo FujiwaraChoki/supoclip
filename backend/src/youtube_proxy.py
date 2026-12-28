@@ -388,7 +388,7 @@ def log_youtube_attempt(
     error: Optional[str] = None,
     fallback: Optional[str] = None,
 ) -> None:
-    """One structured line per attempt so Axiom can sum bytes and cost.
+    """One structured line per attempt so Lens can sum bytes and cost.
 
     ``fallback`` is set only when that retry produced the file (``hls_audio``
     or ``section``). Failure lines stay free of proxy credentials and media URLs.
