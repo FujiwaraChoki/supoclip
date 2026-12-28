@@ -1257,7 +1257,7 @@ async def _create_whole_video(
         "duration_minutes": int(math.ceil(duration / 60.0)),
         "parts": len(planned),
         "plan": summary.get("plan"),
-        "client": request_client(request),
+        **client_properties(request),
     })
     return {**response, "parts": _whole_video_parts_info(session_id, planned, part_seconds, duration)}
 
