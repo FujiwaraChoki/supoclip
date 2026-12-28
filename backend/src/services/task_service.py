@@ -24,7 +24,7 @@ from ..broll import BRollSession
 from ..workers.job_queue import JobQueue
 from ..repositories.task_repository import TaskRepository
 from ..repositories.task_idempotency_repository import TaskIdempotencyReplay
-from ..repositories.minute_usage_repository import charged_duration
+from ..repositories.minute_usage_repository import charged_duration, credited_minutes
 from ..repositories.source_repository import SourceRepository
 from ..repositories.clip_repository import ClipRepository
 from ..repositories.cache_repository import CacheRepository
@@ -1563,6 +1563,17 @@ class TaskService(ClipEditingMixin):
         task.update(public_range_fields(settings))
         settings.pop("source_range", None)
         task.update(settings)
+
+        # Only the finished project page needs the credit. Leave polling,
+        # authorization and worker lookups on the normal task query.
+        if (
+            self.db is not None and task.get("status") == "completed"
+            and task.get("workflow") == "highlights" and not task.get("live")
+            and (task.get("source_duration_seconds") or 0) > 3600
+        ):
+            credit = await credited_minutes(self.db, task_id)
+            if credit:
+                task["credited_minutes"] = credit
 
         return task
 

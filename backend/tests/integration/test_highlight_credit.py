@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
+from src.repositories.minute_usage_repository import credited_minutes
 from src.repositories.task_repository import TaskRepository
 from src.services.billing_service import BillingService
 from tests.fixtures.factories import create_source, create_user
@@ -48,7 +49,7 @@ async def test_highlight_credit_boundaries(db_session, duration, output, workflo
     task, _, _ = await charged_task(db_session, duration, workflow, metadata)
     assert await complete(db_session, task, output)
     assert not await complete(db_session, task, 10)
-    assert (await TaskRepository.get_task_by_id(db_session, task))["credited_minutes"] == credit
+    assert await credited_minutes(db_session, task) == credit
 
 
 @pytest.mark.parametrize("team", [False, True])
@@ -99,7 +100,7 @@ async def test_retry_counts_each_original_clip_once(db_session, tmp_path, first_
     worker.video_service.create_single_clip.side_effect = [{**info, "duration": first_seconds}, None]
     with pytest.raises(ValueError, match="completed clips are saved"):
         await worker.process_task(task, "upload://input.mp4", "upload")
-    assert (await TaskRepository.get_task_by_id(db_session, task))["credited_minutes"] == 0
+    assert await credited_minutes(db_session, task) == 0
 
     # Trimming a clip before resuming cannot move the total below the threshold.
     await db_session.execute(text("UPDATE generated_clips SET duration = 1 WHERE task_id = :id"), {"id": task})
@@ -108,4 +109,4 @@ async def test_retry_counts_each_original_clip_once(db_session, tmp_path, first_
     retry.video_service.process_video_complete.return_value["segments_to_render"] = [{}, {}]
     await retry.process_task(task, "upload://input.mp4", "upload")
     retry.video_service.create_single_clip.assert_awaited_once()
-    assert (await TaskRepository.get_task_by_id(db_session, task))["credited_minutes"] == expected
+    assert await credited_minutes(db_session, task) == expected

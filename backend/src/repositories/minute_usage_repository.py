@@ -49,6 +49,17 @@ async def record_minute_usage(
     )
 
 
+async def credited_minutes(db, task_id: str) -> int:
+    result = await db.execute(
+        text("""
+            SELECT credited_minutes FROM minute_usage_events
+            WHERE task_id = :task_id AND refunded_at IS NULL
+        """),
+        {"task_id": task_id},
+    )
+    return result.scalar_one_or_none() or 0
+
+
 async def credit_short_highlights(db, task_id: str, generated_seconds: float) -> None:
     """Apply the credit in the transaction that wins the completion transition.
 

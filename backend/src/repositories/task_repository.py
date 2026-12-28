@@ -464,11 +464,9 @@ class TaskRepository:
             async with db.begin_nested():
                 result = await db.execute(
                     text("""
-                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
-                               e.credited_minutes
+                        SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url
                         FROM tasks t
                         LEFT JOIN sources s ON t.source_id = s.id
-                        LEFT JOIN minute_usage_events e ON e.task_id = t.id AND e.refunded_at IS NULL
                         WHERE t.id = :task_id
                     """),
                     {"task_id": task_id},
@@ -517,7 +515,6 @@ class TaskRepository:
             ),
             "source_url": getattr(row, "source_url", None),
             "source_duration_seconds": getattr(row, "source_duration_seconds", None),
-            "credited_minutes": getattr(row, "credited_minutes", None) or 0,
             "share_enabled": getattr(row, "share_enabled", None),
             "workflow": getattr(row, "workflow", None) or "highlights",
             "workflow_options": getattr(row, "workflow_options", None) or {},
