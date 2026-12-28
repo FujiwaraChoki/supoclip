@@ -536,6 +536,7 @@ def _ydl_options(provider, output, *, audio=False, ranges=None, session=None, so
     if socket_timeout is None:
         socket_timeout = _MEDIA_SOCKET_TIMEOUT if media else _METADATA_SOCKET_TIMEOUT
     opts = {
+        "cookiefile": "/app/cookies.txt",
         "outtmpl": str(output), "noplaylist": True, "quiet": True, "no_warnings": True,
         # Metadata stays on one try so a 10s preflight read cannot stack.
         # Media retries cover one stalled HLS segment without failing the VOD.

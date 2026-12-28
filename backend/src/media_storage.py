@@ -118,6 +118,7 @@ class MediaStorage:
     def client(self):
         if self._client is None:
             options = {
+                "cookiefile": "/app/cookies.txt",
                 "region_name": self.config.media_s3_region,
                 # Pin the regional endpoint: some SDK versions presign against
                 # s3.amazonaws.com, whose regional redirect invalidates SigV4.
