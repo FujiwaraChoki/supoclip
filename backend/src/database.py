@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from sqlalchemy.ext.asyncio import (
 
 # Load environment variables
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgresql+asyncpg://localhost:5432/supoclip"
@@ -52,7 +55,7 @@ def _build_engine(database_url: str) -> AsyncEngine:
     server_settings = {"idle_in_transaction_session_timeout": "300000"}
     if idle_session_timeout:
         server_settings["idle_session_timeout"] = str(idle_session_timeout * 1000)
-    return create_async_engine(
+    engine = create_async_engine(
         database_url,
         echo=False,
         pool_size=pool_size,
@@ -68,6 +71,29 @@ def _build_engine(database_url: str) -> AsyncEngine:
         # own engine (session_lock_connection, sync_db) without these settings.
         connect_args={"server_settings": server_settings},
     )
+    _replace_unanswered_connections(engine)
+    return engine
+
+
+def _replace_unanswered_connections(engine: AsyncEngine) -> None:
+    """Let every failed pre-ping replace its connection.
+
+    SQLAlchemy only does so when asyncpg already knows the connection is closed. PostgreSQL's goodbye to an idle
+    session comes first and the end of the connection a moment later: a ping in between fails the caller. Work that
+    repeats exactly as often as the idle timeout hits that moment every other time. A database that is really gone
+    still raises, from the new connection.
+    """
+    dialect = engine.sync_engine.dialect
+    ping = dialect.do_ping
+
+    def do_ping(connection) -> bool:
+        try:
+            return ping(connection)
+        except Exception as error:  # noqa: BLE001 - whatever went wrong, this connection is not usable
+            logger.info("Replacing a pooled database connection that did not answer: %s", type(error).__name__)
+            return False
+
+    dialect.do_ping = do_ping
 
 
 def get_database_url() -> str:
