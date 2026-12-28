@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-28
 
+- **New:** The desktop app updates itself. It downloads a new version in the background, and **Restart** at the bottom left installs it. If you have 0.1.0, download the app once more from [/downloads](https://www.supoclip.com/downloads). ([#783](https://github.com/FujiwaraChoki/supoclip/pull/783))
 - **New:** Download the desktop app for Mac, Windows or Linux at [/downloads](https://www.supoclip.com/downloads). It is still an early alpha. When the app changes, a new version is there the next day. ([#781](https://github.com/FujiwaraChoki/supoclip/pull/781))
 - **Fixed:** Dynamic edits no longer put a song over a video that already has music or an audience laughing and clapping. They also add none when nothing in the clip says what mood it is in, so a quiet scene no longer gets an upbeat track. You can still pick a mood yourself. ([#779](https://github.com/FujiwaraChoki/supoclip/pull/779))
 - **New:** SupoClip has a desktop app for Mac, Windows and Linux, as an early alpha. Paste a link or drop in a video, then play your clips, save them or drag them into another app. You sign in through your browser, and Agents & API lists every signed-in computer so you can sign it out. It works with your own server too. For now you [build it from source](https://github.com/FujiwaraChoki/supoclip/blob/main/desktop/README.md). ([#775](https://github.com/FujiwaraChoki/supoclip/pull/775))
