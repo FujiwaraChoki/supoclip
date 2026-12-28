@@ -51,7 +51,8 @@ jobs:
     needs: plan
     # A pull request does not get the certificate.
     if: needs.plan.outputs.version != '' && github.event_name != 'pull_request'
-    runs-on: macos-latest
+    # Builds for both kinds of Mac. The others are often all taken, and GitHub gives up after 15 minutes.
+    runs-on: macos-26-intel
     environment: desktop-release
     timeout-minutes: 60
     defaults:
