@@ -424,7 +424,7 @@ export default function TaskPage() {
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [billingSummary] = useBillingSummary(Boolean(session?.user?.id));
   const refreshAllowance = task?.status === "completed" && task.workflow === "highlights"
-    && !task.live && (task.source_duration_seconds ?? 0) > 3600;
+    && !task.live && ((task.source_duration_seconds ?? 0) > 3600 || task.live_session?.kind === "recording");
   useEffect(() => {
     if (refreshAllowance) void queryClient.invalidateQueries({ queryKey: billingSummaryKey });
   }, [queryClient, refreshAllowance, taskId]);

@@ -474,6 +474,7 @@ model MinuteUsageEvent {
   task_id                 String?  @unique
   minutes                 Int
   credited_minutes        Int      @default(0)
+  generated_seconds       Float?
   source_duration_seconds Int
   created_at              DateTime @default(now()) @db.Timestamptz
   refunded_at             DateTime? @db.Timestamptz

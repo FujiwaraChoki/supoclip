@@ -31,31 +31,64 @@ def checkpoint_input_key(url: str, source_type: str, processing_mode: str,
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
+# Changing transcription settings invalidates the transcript and plan. Preserve
+# the duration of clips already rendered, including an explicit null when older
+# checkpoints recorded positions without durations.
+_CARRIED_OUTPUT = """
+    CASE WHEN checkpoint.payload->'generated_seconds' IS NOT NULL
+         THEN jsonb_build_object('generated_seconds', checkpoint.payload->'generated_seconds')
+         WHEN COALESCE(checkpoint.payload->'completed_positions', '[]'::jsonb) <> '[]'::jsonb
+         THEN '{"generated_seconds": null}'::jsonb
+         ELSE '{}'::jsonb END
+"""
+
+
 class TaskCheckpointRepository:
     @staticmethod
     async def get(db: AsyncSession, task_id: str, input_key: str) -> dict[str, Any]:
-        result = await db.execute(text("""
-            SELECT payload FROM task_processing_checkpoints
-            WHERE task_id = :task_id AND input_key = :input_key
+        result = await db.execute(text(f"""
+            SELECT CASE WHEN input_key = :input_key THEN payload ELSE {_CARRIED_OUTPUT} END
+            FROM task_processing_checkpoints checkpoint WHERE task_id = :task_id
         """), {"task_id": task_id, "input_key": input_key})
         return result.scalar_one_or_none() or {}
 
     @staticmethod
     async def save(db: AsyncSession, task_id: str, input_key: str,
                    patch: dict[str, Any]) -> None:
-        result = await db.execute(text("""
-            INSERT INTO task_processing_checkpoints (task_id, input_key, payload)
+        result = await db.execute(text(f"""
+            INSERT INTO task_processing_checkpoints AS checkpoint (task_id, input_key, payload)
             SELECT id, :input_key, CAST(:payload AS jsonb) FROM tasks WHERE id = :task_id
             ON CONFLICT (task_id) DO UPDATE SET
                 input_key = EXCLUDED.input_key,
-                payload = CASE WHEN task_processing_checkpoints.input_key = EXCLUDED.input_key
-                    THEN task_processing_checkpoints.payload || EXCLUDED.payload
-                    ELSE EXCLUDED.payload END,
+                payload = CASE WHEN checkpoint.input_key = EXCLUDED.input_key
+                    THEN checkpoint.payload ELSE {_CARRIED_OUTPUT} END || EXCLUDED.payload,
                 updated_at = CURRENT_TIMESTAMP
             RETURNING task_id
         """), {"task_id": task_id, "input_key": input_key, "payload": json.dumps(patch)})
         if result.scalar_one_or_none() is None:
             raise TaskCancelled()
+        await commit_unless_editing(db)
+
+    @staticmethod
+    async def seed_preview_output(db: AsyncSession, task_id: str) -> None:
+        """Give an older free preview the total its checkpoint lacks, from the clip it kept.
+
+        Call it while the preview is still locked. A plan already allows edits then,
+        so only the one clip saved with that checkpoint, never changed since, counts.
+        """
+        await db.execute(text("""
+            UPDATE task_processing_checkpoints checkpoint
+            SET payload = payload || jsonb_build_object('generated_seconds', clip.duration)
+            FROM (
+                SELECT MAX(duration) AS duration, MAX(created_at) AS created_at
+                FROM generated_clips WHERE task_id = :task_id
+                HAVING COUNT(*) = 1 AND MAX(duration) > 0 AND MAX(updated_at) = MAX(created_at)
+            ) clip
+            WHERE checkpoint.task_id = :task_id
+              AND checkpoint.payload->'generated_seconds' IS NULL
+              AND jsonb_array_length(checkpoint.payload->'completed_positions') = 1
+              AND clip.created_at <= checkpoint.updated_at
+        """), {"task_id": task_id})
         await commit_unless_editing(db)
 
     @staticmethod

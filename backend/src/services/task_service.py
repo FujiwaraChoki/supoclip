@@ -859,6 +859,7 @@ class TaskService(ClipEditingMixin):
                     await self.clip_repo.delete_clips_by_task(self.db, task_id)
                     await self.checkpoint_repo.forget_completed_positions(self.db, task_id)
                     checkpoint.pop("completed_positions", None)
+                    checkpoint.pop("generated_seconds", None)
                     existing_clips = []
                     prior_outputs = False
                 clip_ids_by_order = {clip["clip_order"]: clip["id"] for clip in existing_clips}
@@ -866,9 +867,10 @@ class TaskService(ClipEditingMixin):
                 # clips. Track completed plan positions separately and commit
                 # them atomically with each newly created clip.
                 completed_positions = set(checkpoint.get("completed_positions", clip_ids_by_order))
-                # Keep the original render total even if clips are edited or deleted
-                # during a retry. Older incomplete checkpoints have no reliable total.
-                generated_seconds = checkpoint.get("generated_seconds") if completed_positions else 0.0
+                # Keep the original render total even if clips are edited or deleted, or
+                # transcription settings change, before a retry. None: clips were made
+                # before totals were kept, so the total is unknown.
+                generated_seconds = checkpoint.get("generated_seconds", None if completed_positions else 0.0)
                 await save_checkpoint({"completed_positions": sorted(completed_positions)})
                 await self.task_repo.update_task_clips(
                     self.db, task_id, [clip_ids_by_order[order] for order in sorted(clip_ids_by_order)]
