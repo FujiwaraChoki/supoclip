@@ -4,7 +4,9 @@ Task repository - handles all database operations for tasks.
 
 from ..api.clip_thumbnails import clip_thumbnail_url
 from .edit_transaction import commit_unless_editing
-from .minute_usage_repository import charged_duration, record_minute_usage, refund_failed_minute_usage
+from .minute_usage_repository import (
+    charged_duration, credit_short_highlights, record_minute_usage, refund_failed_minute_usage,
+)
 from .task_idempotency_repository import TaskIdempotencyReplay, claim_key
 from sqlalchemy.exc import DBAPIError
 
@@ -721,6 +723,7 @@ class TaskRepository:
         *,
         error_code: Optional[str] = None,
         expected_activity: Optional[tuple[datetime, Optional[str]]] = None,
+        generated_seconds: Optional[float] = None,
     ) -> bool:
         """Optionally require the last update time and job ID observed before checking Redis."""
         params = {
@@ -762,8 +765,9 @@ class TaskRepository:
             changed = result.rowcount != 0
             if changed and status in {"error", "failed", "cancelled", "canceled"}:
                 await refund_failed_minute_usage(db, task_id)
-            # Publish the terminal state and its refund together. A failed or
-            # stale status update must never refund another attempt's charge.
+            if changed and status == "completed" and generated_seconds is not None:
+                await credit_short_highlights(db, task_id, generated_seconds)
+            # Publish the terminal state and its allowance adjustment together.
             await commit_unless_editing(db)
         except Exception:
             await db.rollback()

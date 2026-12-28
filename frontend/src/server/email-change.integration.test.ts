@@ -39,7 +39,7 @@ describe("email change (real Postgres)", () => {
     // Exercise both migration runners before using the tables for real requests.
     await db.exec("DROP TABLE email_change_log; DROP TABLE email_change_events; DROP TABLE email_change_requests; DROP TABLE desktop_sessions;");
     await db.exec(read("../../prisma/migrations/20261228120000_desktop_sessions/migration.sql"));
-    await db.exec(read("../../../backend/src/migrations/sql/20261228_0001_desktop_sessions.sql"));
+    await db.exec(read("../../../backend/src/migrations/sql/20261228_0003_desktop_sessions.sql"));
     await db.exec(read("../../prisma/migrations/20261119120000_email_change_requests/migration.sql"));
     await db.exec(read("../../../backend/src/migrations/sql/20261119_0001_email_change_requests.sql"));
   });

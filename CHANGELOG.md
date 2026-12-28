@@ -7,6 +7,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 ## 2026-12-28
 
 - **New:** SupoClip has a desktop app for Mac, Windows and Linux, as an early alpha. Paste a link or drop in a video, then play your clips, save them or drag them into another app. You sign in through your browser, and Agents & API lists every signed-in computer so you can sign it out. It works with your own server too. For now you [build it from source](https://github.com/FujiwaraChoki/supoclip/blob/main/desktop/README.md). ([#775](https://github.com/FujiwaraChoki/supoclip/pull/775))
+- **Improved:** When you generate Highlights from more than an hour of recorded video and the clips total less than 10% of the time processed, only 75% of that time counts toward your allowance, rounded up to the minute. ([#772](https://github.com/FujiwaraChoki/supoclip/pull/772))
 - **Fixed:** Docker Compose now passes the Pexels key from the root .env file to the API and workers. Select “Prefer saved” in Admin to keep using a saved key. ([#771](https://github.com/FujiwaraChoki/supoclip/pull/771))
 - **New:** Self-hosted installations can choose Pixabay or Pexels for automatic B-roll and editor searches. ([#771](https://github.com/FujiwaraChoki/supoclip/pull/771))
 - **Improved:** Self-hosted installs now use the production frontend by default. The startup script waits for services to be healthy before showing the app link. ([#770](https://github.com/FujiwaraChoki/supoclip/pull/770))

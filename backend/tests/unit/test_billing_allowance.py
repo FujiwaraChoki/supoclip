@@ -55,6 +55,7 @@ def allowance_db():
         for statement in migration.split(";")[:2]:
             connection.execute(text(statement.replace("::bigint", "")))
         connection.execute(text("ALTER TABLE minute_usage_events ADD COLUMN team_id TEXT"))
+        connection.execute(text("ALTER TABLE minute_usage_events ADD COLUMN credited_minutes INTEGER DEFAULT 0"))
         yield connection
     engine.dispose()
 

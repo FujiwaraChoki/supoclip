@@ -777,7 +777,9 @@ async def test_process_task_keeps_successful_output_when_one_render_fails(tmp_pa
         )
     service.clip_repo.create_clip.assert_awaited_once()
     assert service.task_repo.update_task_status.await_args.args[2] == "error"
-    assert service.checkpoint_repo.save.await_args.args[-1] == {"completed_positions": [2]}
+    assert service.checkpoint_repo.save.await_args.args[-1] == {
+        "completed_positions": [2], "generated_seconds": build_clip_result()["duration"],
+    }
 
 
 @pytest.mark.asyncio
