@@ -10,6 +10,7 @@ export const MARKDOWN_STATIC_PATHS = [
   "/open-source-video-clipper",
   "/youtube-shorts-clipper",
   "/blog",
+  "/downloads",
   "/faq",
   "/changelog",
   "/affiliate",

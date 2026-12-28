@@ -1,51 +1,110 @@
 name: Desktop release
 
-# A tag such as desktop-v0.1.0 builds the desktop app for Windows and Linux and puts the files in a draft
-# release. The Mac file is signed, so it is made on the Mac with the certificate (desktop/package-mac.sh). Nobody sees a draft: look at it, then publish it. A pull request that changes the packaging only builds.
+# Every night, if the desktop app changed since its last release: builds it for Mac, Windows and Linux, has Apple check
+# the Mac app and publishes everything as one release. /downloads offers the newest by itself. If one system fails,
+# nothing is published and the next run tries again.
 on:
-  push:
-    tags: ["desktop-v*"]
+  schedule:
+    - cron: "23 1 * * *"
+    # The same once more, for nights without a free Mac. Does nothing after a release.
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+    inputs:
+      try:
+        description: Build and sign even if nothing changed, and publish nothing
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/desktop-release.yml
+      - desktop/*.sh
 
 permissions:
   contents: read
+
+concurrency:
+  group: desktop-release-${{ github.event.pull_request.number || 'main' }}
 
 env:
   HAYAI: --git https://github.com/yvescomputer/hayai --rev 2c809a7 hayai-cli
 
 jobs:
-  draft:
-    if: github.event_name == 'push'
+  plan:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
+    outputs:
+      version: ${{ steps.next.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: The tag has to say the app's version
-        run: grep -qx "version = \"${TAG#desktop-v}\"" desktop/Cargo.toml
-      - name: Start a draft
-        # A pre-release never becomes the repository's "latest" release.
-        run: gh release view "$TAG" || gh release create "$TAG" --draft --prerelease --verify-tag --title "SupoClip for desktop ${TAG#desktop-v} (alpha)" --notes "Which file to pick and how to open it the first time - https://www.supoclip.com/downloads"
+        with:
+          fetch-depth: 0
+      - id: next
+        env:
+          FORCE: ${{ (github.event_name == 'pull_request' || inputs.try) && 'force' || '' }}
+        run: |
+          version=$(desktop/next-version.sh $FORCE)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "${version:-The app did not change: nothing to build}" >> "$GITHUB_STEP_SUMMARY"
+
+  mac:
+    needs: plan
+    # A pull request does not get the certificate.
+    if: needs.plan.outputs.version != '' && github.event_name != 'pull_request'
+    runs-on: macos-latest
+    environment: desktop-release
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo install --locked $HAYAI
+      - run: ./set-version.sh ${{ needs.plan.outputs.version }}
+      - name: Open the certificate
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          keychain=$RUNNER_TEMP/release.keychain-db
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf %s "$MAC_CERTIFICATE" | base64 -D > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security default-keychain -s "$keychain"
+          security list-keychains -d user -s "$keychain"
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials supoclip --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
+          rm "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
+      - name: Build, sign and have Apple check it
+        env:
+          SIGN_IDENTITY: Developer ID Application
+          NOTARY_PROFILE: supoclip
+        run: ./package-mac.sh
+      - name: Would a Mac open it?
+        run: xcrun stapler validate target/dist/SupoClip-mac.dmg && spctl -a -vv -t open --context context:primary-signature target/dist/SupoClip-mac.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SupoClip-mac.dmg
+          path: desktop/target/dist/SupoClip-mac.dmg
+          if-no-files-found: error
 
   build:
-    needs: draft
-    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
+    needs: plan
+    if: needs.plan.outputs.version != ''
     strategy:
-      fail-fast: false
       matrix:
         include:
           - { os: windows-latest, file: SupoClip-windows.exe }
           # The oldest Ubuntu there is a machine for, so the app also starts on older systems.
           - { os: ubuntu-22.04, file: SupoClip-linux.tar.gz }
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -54,15 +113,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Linux libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev fontconfig libxkbcommon0
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev fontconfig fonts-dejavu-core libxkbcommon0
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo install --locked $HAYAI
+      - run: ./set-version.sh ${{ needs.plan.outputs.version }}
       - name: Build for Windows
         if: runner.os == 'Windows'
         env:
           # Without this the app needs Microsoft's C++ runtime, which a new computer does not have.
           RUSTFLAGS: -C target-feature=+crt-static
         run: hayai build && mv target/dist/SupoClip.exe target/dist/SupoClip-windows.exe
+      - name: Test it
+        if: runner.os == 'Linux'
+        run: cargo test --locked --no-fail-fast
       - name: Build for Linux
         if: runner.os == 'Linux'
         run: hayai build && mv target/dist/supoclip-desktop-*-linux-x86_64.tar.gz target/dist/SupoClip-linux.tar.gz
@@ -71,9 +134,25 @@ jobs:
           name: ${{ matrix.file }}
           path: desktop/target/dist/${{ matrix.file }}
           if-no-files-found: error
-      - name: Add it to the draft
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" "target/dist/${{ matrix.file }}" --clobber
+
+  publish:
+    needs: [plan, mac, build]
+    if: github.event_name != 'pull_request' && !inputs.try && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      # It only becomes public with all files in place. A pre-release never is the repository's "latest" release.
+      - run: >
+          gh release create "desktop-v$VERSION" --target "$GITHUB_SHA" --prerelease
+          --title "SupoClip for desktop $VERSION (alpha)"
+          --notes "Which file to pick and how to open it the first time: https://www.supoclip.com/downloads"
+          files/SupoClip-mac.dmg files/SupoClip-windows.exe files/SupoClip-linux.tar.gz

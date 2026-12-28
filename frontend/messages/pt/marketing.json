@@ -256,6 +256,9 @@
     },
     "examples": {
       "label": "Clipes de exemplo"
+    },
+    "downloads": {
+      "label": "App para computador"
     }
   },
   "nav": {
@@ -836,5 +839,13 @@
       "title": "Seu primeiro clipe é grátis. Cole um vídeo.",
       "selfHost": "Ou auto-hospede grátis"
     }
+  },
+  "desktop": {
+    "badge": "Alfa",
+    "title": "Também como app no seu computador",
+    "body": "Cole um link ou arraste um vídeo. Quando seus clipes ficarem prontos, salve todos ou arraste um direto para outro app.",
+    "cta": "Baixar o app",
+    "systems": "Para Mac, Windows e Linux",
+    "pictureAlt": "O app do SupoClip para computador com seis clipes prontos e um selecionado"
   }
 }

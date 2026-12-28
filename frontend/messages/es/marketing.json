@@ -256,6 +256,9 @@
     },
     "examples": {
       "label": "Clips de ejemplo"
+    },
+    "downloads": {
+      "label": "App de escritorio"
     }
   },
   "nav": {
@@ -836,5 +839,13 @@
       "title": "Tu primer clip es gratis. Pega un video.",
       "selfHost": "O autoalójalo gratis"
     }
+  },
+  "desktop": {
+    "badge": "Alfa",
+    "title": "También como app en tu ordenador",
+    "body": "Pega un enlace o arrastra un video. Cuando tus clips estén listos, guárdalos todos o arrastra uno directamente a otra app.",
+    "cta": "Descargar la app",
+    "systems": "Para Mac, Windows y Linux",
+    "pictureAlt": "La app de escritorio de SupoClip con seis clips terminados y uno seleccionado"
   }
 }

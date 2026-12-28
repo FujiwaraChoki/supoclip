@@ -256,6 +256,9 @@
     },
     "examples": {
       "label": "示例片段"
+    },
+    "downloads": {
+      "label": "桌面应用"
     }
   },
   "nav": {
@@ -836,5 +839,13 @@
       "title": "你的第一条短片免费。粘贴视频试试。",
       "selfHost": "或免费自托管"
     }
+  },
+  "desktop": {
+    "badge": "Alpha 版",
+    "title": "电脑上也有应用",
+    "body": "粘贴链接，或把视频拖进窗口。短片完成后，可以全部保存，也可以把其中一个直接拖进其他应用。",
+    "cta": "下载应用",
+    "systems": "支持 Mac、Windows 和 Linux",
+    "pictureAlt": "SupoClip 桌面应用，显示六个完成的短片，其中一个已选中"
   }
 }

@@ -28,7 +28,7 @@ Every page below is Markdown. Add \`.md\` to a public page's URL, or send \`Acce
 
 - **What it does:** transcribes a video, picks and scores the strongest moments, reframes them to 9:16 around faces, adds word-synced captions and a hook title, then opens each clip in a browser editor.
 - **Inputs:** YouTube, Twitch and Kick links, and uploaded files.
-- **Ways to run it:** hosted web app, iOS app, self-hosted with Docker Compose, REST API, MCP server.
+- **Ways to run it:** hosted web app, iOS app, desktop app for Mac, Windows and Linux (alpha), self-hosted with Docker Compose, REST API, MCP server.
 - **Self-hosting:** no watermark, no plan limits. Runs without cloud AI using local Whisper and Ollama, or with OpenAI, Google, Anthropic, OpenRouter, AssemblyAI or Soniox keys.
 - **License:** SupoClip Noncommercial Source License 1.1. The source is public, and self-hosting is free for noncommercial use and for individual creators, including on their own monetized channels. Companies, agencies, client work and paid hosting need written permission. It is not an OSI-approved license; releases before November 18, 2026 keep the license they came with.
 - **Hosted price:** ${getPublicBillingPlans().map((plan) => `${plan.name} $${plan.priceMonthly}/month (${plan.minuteLimit} minutes of source video, ${plan.resolution})`).join("; ")}; ${team.name} from $${team.priceMonthly}/month for ${team.includedSeats} seats. No watermark. There is no free hosted plan, but a new account's first clip is free, without a card.
@@ -40,6 +40,7 @@ ${page("/", "SupoClip", "What the product does, features, pricing and common que
 ${seoPages.map((entry) => page(`/${entry.slug}`, entry.heading, entry.metaDescription)).join("\n")}
 ${page("/demo", "Demo", "Real clips generated from a long interview, with source timestamps.")}
 ${page("/examples", "Examples", "More real clips from podcasts, gaming and vlogs.")}
+${page("/downloads", "Desktop app", "Alpha app for Mac, Windows and Linux. Works with the hosted service or your own server.")}
 ${page("/faq", "FAQ", "Supported languages, processing and general questions.")}
 ${page("/changelog", "Changelog", "What changed, newest first.")}
 

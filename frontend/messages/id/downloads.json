@@ -1,0 +1,59 @@
+{
+  "meta": {
+    "title": "Unduh SupoClip untuk Mac, Windows, dan Linux",
+    "description": "Unduh aplikasi desktop SupoClip untuk Mac, Windows, atau Linux. Tempel tautan atau seret video, lalu simpan klip atau seret ke aplikasi lain."
+  },
+  "badge": "Alfa {version}",
+  "title": "SupoClip di komputer Anda",
+  "body": "Tempel tautan atau seret video ke jendela. Putar klip Anda, simpan semuanya, atau seret satu klip langsung ke aplikasi lain.",
+  "signUp": "Coba gratis",
+  "downloadFor": "Unduh untuk {system}",
+  "download": "Unduh",
+  "onComputer": "Buka halaman ini di komputer untuk mengunduh aplikasi, atau pilih berkas di bawah.",
+  "filesTitle": "Semua unduhan",
+  "pictureAlt": "Aplikasi desktop SupoClip dengan enam klip jadi dan satu klip terpilih",
+  "systems": {
+    "mac": {
+      "name": "Mac",
+      "needs": "macOS 14 atau lebih baru, chip Apple dan Intel"
+    },
+    "windows": {
+      "name": "Windows",
+      "needs": "Windows 10 atau lebih baru, 64-bit"
+    },
+    "linux": {
+      "name": "Linux",
+      "needs": "Intel atau AMD 64-bit, Ubuntu 22.04 atau setara dan lebih baru"
+    }
+  },
+  "phone": {
+    "body": "Buat dan periksa klip di ponsel.",
+    "cta": "Dapatkan di App Store"
+  },
+  "firstStart": {
+    "title": "Saat pertama kali dibuka",
+    "body": "Windows belum mengenal versi alfa ini dan akan memberi peringatan satu kali.",
+    "mac": {
+      "1": "Buka berkas, lalu seret SupoClip ke folder Aplikasi.",
+      "2": "Buka SupoClip dan konfirmasi dengan “Buka”.",
+      "3": "Klik “Sign in”. Selebihnya berlangsung di browser."
+    },
+    "windows": {
+      "1": "Buka berkas.",
+      "2": "Saat Windows menampilkan peringatan biru, pilih “Info selengkapnya”.",
+      "3": "Pilih “Tetap jalankan”. Tidak ada yang perlu dipasang."
+    },
+    "linux": {
+      "1": "Buka terminal di folder unduhan.",
+      "2": "Jalankan:",
+      "3": "Buka SupoClip dari daftar aplikasi."
+    }
+  },
+  "alpha": {
+    "title": "Yang perlu diketahui tentang versi alfa",
+    "web": "Clip Studio, publikasi, dan kalender terbuka di browser.",
+    "updates": "Aplikasi belum memperbarui diri sendiri. Jika ada perubahan, versi baru muncul di sini keesokan harinya.",
+    "server": "Aplikasi ini berfungsi dengan akun Anda di sini atau dengan server SupoClip Anda sendiri. Anda masuk lewat browser.",
+    "source": "Kode sumber aplikasi ada <link>di GitHub</link>."
+  }
+}

@@ -63,10 +63,14 @@ const nextConfig: NextConfig = {
       "/brand/:path*",
       // Only the pictures: articles depend on the reader's language.
       "/blog/:file.webp",
+      "/desktop/:path*",
     ].map((source) => ({
       source,
       headers: [{ key: "Cache-Control", value: STATIC_MEDIA_CACHE_CONTROL }],
     }));
+  },
+  async redirects() {
+    return [{ source: "/download", destination: "/downloads", permanent: false }];
   },
   async rewrites() {
     const afterFiles = [
