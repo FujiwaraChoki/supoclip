@@ -109,7 +109,7 @@ export const idGuideBundle: TranslatedGuideBundle = {
       lead: "Ada dua cara menghasilkan uang dari klip GTA 6, dan cara kerjanya sangat berbeda.",
       li1Label: "Kampanye clipping.",
       li1BeforeLink: " Streamer atau brand menyediakan anggaran di marketplace seperti ",
-      li1LinkText: "Whop Content Rewards",
+      li1LinkText: "Content Rewards",
       li1AfterLink:
         ", menetapkan tarif per 1.000 tayangan, serta aturan penggunaan rekaman. Kamu memposting klip di akunmu sendiri, mengirimkan tautannya, lalu dibayar untuk tayangan yang lolos peninjauan. Whop menyebut rata-ratanya sekitar $1 per 1.000 tayangan; tiap kampanye GTA menetapkan tarif masing-masing, sering kali dengan batas maksimal per klip, dan berhenti membayar saat anggaran habis.",
       li2Label: "Channel milikmu sendiri.",

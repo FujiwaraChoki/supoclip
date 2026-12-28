@@ -109,7 +109,7 @@ export const ptGuideBundle: TranslatedGuideBundle = {
       lead: "Existem duas formas de transformar cortes de GTA 6 em dinheiro, e elas funcionam de jeitos bem diferentes.",
       li1Label: "Campanhas de cortes.",
       li1BeforeLink: " Um streamer ou marca coloca um orçamento em um marketplace como o ",
-      li1LinkText: "Whop Content Rewards",
+      li1LinkText: "Content Rewards",
       li1AfterLink:
         ", define um valor por 1.000 visualizações e publica as regras de uso do conteúdo. Você posta os cortes nas suas contas, envia os links e recebe pelas visualizações aprovadas na revisão. A Whop aponta uma média em torno de US$ 1 a cada 1.000 visualizações; cada campanha de GTA define seu próprio valor, muitas vezes com um teto por corte, e para de pagar quando o orçamento acaba.",
       li2Label: "Seu próprio canal.",

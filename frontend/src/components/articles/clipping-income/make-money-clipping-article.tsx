@@ -26,7 +26,7 @@ const FAQS: ArticleFaq[] = [
   {
     question: "Can you actually make money with Whop clipping?",
     answer:
-      "Yes, some clippers make consistent side income on Whop / Content Rewards, and a smaller group turns it into a full-time freelance or agency business. Expect piece-rate economics, not passive income: most open CPM campaigns pay around $1.00–$1.50 per 1,000 approved views minus a 10% platform fee, individual clips often hit payout caps, and beginners commonly earn $50–$400 a month while learning hooks and distribution.",
+      "Yes, some clippers make consistent side income on Content Rewards, and a smaller group turns it into a full-time freelance or agency business. Expect piece-rate economics, not passive income: most open CPM campaigns pay around $1.00–$1.50 per 1,000 approved views minus a 10% platform fee, individual clips often hit payout caps, and beginners commonly earn $50–$400 a month while learning hooks and distribution.",
   },
   {
     question: "What is the difference between Whop and Content Rewards?",
@@ -36,7 +36,7 @@ const FAQS: ArticleFaq[] = [
   {
     question: "Do I need followers to start clipping on Whop?",
     answer:
-      "Most open CPM clipping campaigns on Whop / Content Rewards do not require an existing follower count—you are paid on verified views per clip. You do need to be 18+ for payouts, link your social accounts (Instagram typically requires a Creator or Business account), and warm up fresh accounts like a normal user so TikTok or Reels does not throttle new uploads at zero views.",
+      "Most open CPM clipping campaigns on Content Rewards do not require an existing follower count—you are paid on verified views per clip. You do need to be 18+ for payouts, link your social accounts (Instagram typically requires a Creator or Business account), and warm up fresh accounts like a normal user so TikTok or Reels does not throttle new uploads at zero views.",
   },
   {
     question: "Why don't raw podcast or streamer clips qualify for YouTube Shorts or TikTok Creator Rewards?",
@@ -101,7 +101,7 @@ export function MakeMoneyClippingArticle({ post }: { post: BlogPost }) {
         Here is the honest version. <strong>Making money with clipping is real</strong>—brands, streamers, and podcasters
         spend millions every year turning long-form recordings into TikToks, Instagram Reels, and YouTube Shorts. What the
         hype leaves out is that clipping is piece-rate editing and distribution work, not passive income. The clippers who
-        actually get paid treat it like a craft, understand how Whop Content Rewards and platform policies work, and
+        actually get paid treat it like a craft, understand how Content Rewards and platform policies work, and
         eventually graduate from volatile per-view bounties into predictable client retainers.
       </p>
 
@@ -114,7 +114,7 @@ export function MakeMoneyClippingArticle({ post }: { post: BlogPost }) {
         </p>
         <MonetizationComparisonVisual />
         <p>
-          Notice the big split right away: <strong>Whop / Content Rewards</strong> lets you start with zero followers
+          Notice the big split right away: <strong>Content Rewards</strong> lets you start with zero followers
           because a brand is paying you directly for distribution, whereas <strong>TikTok Creator Rewards</strong> and{" "}
           <strong>YouTube Shorts ad sharing</strong> require large audience thresholds and enforce strict originality
           rules that routinely disqualify third-party reposts. Meanwhile, <strong>direct client retainers</strong> pay
@@ -128,7 +128,7 @@ export function MakeMoneyClippingArticle({ post }: { post: BlogPost }) {
         <p>
           If you searched how to make money clipping recently, you ran straight into &ldquo;the Whop stuff.&rdquo;
           Specifically, you saw{" "}
-          <a href={CLIPPING_INCOME_SOURCES.whopContentRewards}>Whop Content Rewards</a>, which started as an app inside
+          <a href={CLIPPING_INCOME_SOURCES.whopContentRewards}>Content Rewards</a>, which started as an app inside
           Whop and expanded into its own dedicated marketplace at{" "}
           <a href={CLIPPING_INCOME_SOURCES.contentRewards}>contentrewards.com</a> while still using Whop wallets and
           payment rails for creator payouts. Across its marketplace, Content Rewards reports more than $14 million paid
@@ -210,7 +210,7 @@ export function MakeMoneyClippingArticle({ post }: { post: BlogPost }) {
           breakout clips carries the month—until they bump into the per-clip cap.
         </p>
         <p>
-          Switch between <strong>Whop / Content Rewards</strong> and <strong>Client Retainers</strong> below to compare
+          Switch between <strong>Content Rewards</strong> and <strong>Client Retainers</strong> below to compare
           what the math looks like after the 10% Content Rewards fee, per-clip caps, and your clipping tool cost:
         </p>
 
@@ -328,7 +328,7 @@ export function MakeMoneyClippingArticle({ post }: { post: BlogPost }) {
         </p>
         <ul>
           <li>
-            <strong>Solo clippers on Whop / Content Rewards:</strong> Participating as an individual creator in an
+            <strong>Solo clippers on Content Rewards:</strong> Participating as an individual creator in an
             Authorized Clipping Campaign and posting to your own channels is explicitly permitted on a free{" "}
             <Link href="/blog/self-host-supoclip-docker">self-hosted SupoClip install</Link> (you only pay for your own
             compute and any cloud transcription/LLM keys, or run local Whisper + Ollama). If you prefer zero setup,
@@ -345,7 +345,7 @@ export function MakeMoneyClippingArticle({ post }: { post: BlogPost }) {
       <section aria-labelledby="scaling-up" className="space-y-5">
         <h2 id="scaling-up">Moving from Whop bounties to $1,500+/month retainers</h2>
         <p>
-          The smartest clippers treat Whop / Content Rewards as a paid training ground rather than the final destination.
+          The smartest clippers treat Content Rewards as a paid training ground rather than the final destination.
           Open campaigns pay you to learn pacing, hooks, captions, and platform analytics while building a verifiable
           track record. Once you can consistently turn a one-hour recording into clips that hold viewers past the
           three-second mark, you hold a skill that podcasters, B2B founders, coaches, and streamers gladly pay monthly
