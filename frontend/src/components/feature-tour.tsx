@@ -115,6 +115,13 @@ function record(id: string, event: "shown" | "completed" | "dismissed", step?: n
 
 const richText = { b: (chunks: ReactNode) => <strong className="font-semibold text-foreground">{chunks}</strong> };
 
+/** Whether they are writing something: a dialog on top of it would take their keys. */
+function isWriting(): boolean {
+  const field = document.activeElement;
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return field.value !== "";
+  return field instanceof HTMLElement && field.isContentEditable;
+}
+
 /** Ways the page can bring a hidden target on screen (a closed settings menu, another inspector tab). */
 type Openers = {
   onSettingsSection?: (id: string) => void;
@@ -365,7 +372,8 @@ export function FeatureTourHost({ enabled, pathname, navigate, canStart = false,
       const recent = Date.now() - Number(readLocal(TOUR_LAST_SHOWN_KEY) ?? 0) < TOUR_COOLDOWN_MS;
       // A gated feature's tour waits until the feature is on for this account.
       const due = dueTours(account.createdAt, [...account.seen, ...seenOnDevice()]).filter((tour) => (!tour.requiresFlag || flags[tour.requiresFlag] === true) && !skip?.includes(tour.id));
-      const gifts = canGreet ? due.filter((tour) => tour.audience === "granted") : [];
+      // A gift opens over any page, so it waits for the next one while they are writing.
+      const gifts = canGreet && !isWriting() ? due.filter((tour) => tour.audience === "granted") : [];
       const others = canStart && !recent ? due.filter((tour) => tour.audience !== "granted") : [];
       const candidates = preview ? [preview] : [...gifts, ...others];
       // A tour with nothing to show waits: its feature may not be open to this account yet.

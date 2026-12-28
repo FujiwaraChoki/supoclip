@@ -575,7 +575,8 @@ def test_only_the_standing_picture_is_encoded_again(tmp_path, encoder):
     before = _pictures(base)
     assert fleece._hold(base, [{"end": 2.95}], 3.0) == pytest.approx(0.4)
     after = _pictures(base)
-    assert len(before) == 90 and len(after) == 102 and (after[:90] == before).all()
+    # Behind a file with B-frames, FFmpeg 6.1 shows the standing picture two frames longer than 7.1.
+    assert len(before) == 90 and len(after) in (102, 104) and (after[:90] == before).all()
     assert abs(after[90:] - before[-1]).mean(axis=(1, 2)).max() < 2.5
 
 
