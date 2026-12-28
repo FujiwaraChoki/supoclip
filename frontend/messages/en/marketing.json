@@ -179,9 +179,27 @@
     "changelog": {
       "label": "Changelog"
     },
+    "blog_manage_short_form_content_for_five_clients": {
+      "eyebrow": "Agency workflow",
+      "title": "Manage short-form content for five clients",
+      "label": "Manage five clients",
+      "description": "Budget source minutes and organize a weekly review and delivery calendar for five shows."
+    },
+    "blog_automate_weekly_podcast_workflow": {
+      "eyebrow": "Automation workflow",
+      "title": "Automate a weekly podcast workflow",
+      "label": "Automate podcast workflow",
+      "description": "Queue highlights through the API or an assistant and review clips before scheduling."
+    },
+    "blog_how_much_time_does_ai_clipping_actually_save": {
+      "eyebrow": "Time breakdown",
+      "title": "How much time does AI clipping actually save?",
+      "label": "AI clipping time saved",
+      "description": "Separate unattended processing time from active editing minutes with a timed interview test and stage-by-stage breakdown."
+    },
     "blog_podcast_to_shorts": {
       "eyebrow": "Podcast clips",
-      "title": "Turn a video podcast into Shorts and Reels",
+      "title": "How to turn a podcast into 10 Shorts",
       "label": "Podcast to Shorts",
       "description": "Choose complete ideas, correct captions, and follow real clips back to the source."
     },

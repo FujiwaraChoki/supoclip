@@ -41,6 +41,15 @@ export function getArticleClip(id: string) {
 }
 
 export const articleClipGalleries: Record<string, ArticleClipGallery> = {
+  "how-much-time-does-ai-clipping-actually-save": {
+    afterSection: "editing",
+    heading: "Review two earlier edits of the same interview",
+    intro: "Use the source links to compare the finished cuts with the original.",
+    examples: [
+      { clipId: "ton-1", note: "Check whether the opening gives enough context for a new viewer." },
+      { clipId: "ton-2", note: "Listen for the opening idea and compare the caption spellings with the audio." },
+    ],
+  },
   "podcast-to-shorts": {
     afterSection: "example",
     heading: "From a recorded conversation to a complete answer",
