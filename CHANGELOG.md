@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-12-28
 
+- **Fixed:** Sign-in works on self-hosted ARM64 installations using the production frontend image. ([#549](https://github.com/FujiwaraChoki/supoclip/pull/549))
 - **New:** Plan podcast Shorts, organize work for five clients, automate weekly submissions and measure editing time per approved clip. ([#766](https://github.com/FujiwaraChoki/supoclip/pull/766))
 - **Improved:** Compare SupoClip and OpusClip with a single interview, two example clips and a checklist for recording edits and processing time. ([#767](https://github.com/FujiwaraChoki/supoclip/pull/767))
 
