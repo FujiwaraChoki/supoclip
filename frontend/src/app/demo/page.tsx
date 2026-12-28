@@ -13,6 +13,7 @@ import { intlLocale } from "@/i18n/config";
 import { DEMO_CLIPS, DEMO_PUBLISHED_AT, DEMO_SOURCE, getDemoSourceMomentUrl } from "@/lib/demo";
 import { SELF_HOSTING_GUIDE_HREF } from "@/lib/marketing-links";
 import { GITHUB_URL, getSiteUrl } from "@/lib/site";
+import { pageAlternates } from "@/lib/seo";
 
 const pipelineIcons = [Type, Sparkles, Captions, ScanFace];
 
@@ -25,7 +26,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { absolute: title },
     description,
-    alternates: { canonical: url },
+    alternates: pageAlternates("/demo"),
     openGraph: {
       title,
       description,
