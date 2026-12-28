@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -84,6 +84,8 @@ struct Hidden {
     sent: Option<(PathBuf, u64, String)>,
     listing: bool,
     opening: bool,
+    /// When the server last heard that the app is in use.
+    seen: Option<SystemTime>,
 }
 
 #[derive(Clone, Copy)]
@@ -163,7 +165,12 @@ impl Store {
         // Back from another app or from sleep: something may have changed.
         let state = window_state(this_window());
         let active = memo(move || state.get().active);
-        effect(move || if active.get() { untrack(|| s.load()) });
+        effect(move || if active.get() {
+            untrack(|| {
+                s.load();
+                s.in_use();
+            })
+        });
     }
 
     // ---- The account ----
@@ -196,6 +203,7 @@ impl Store {
         self.session.set(Session::In(api));
         self.load();
         self.load_billing();
+        self.in_use();
         self.ask(|a| a.templates(), move |r| if let Ok(t) = r { self.templates.set(Rc::new(t)) });
         self.ask(|a| a.workflows(), move |r| if let Ok(w) = r { self.workflows.set(Rc::new(w)) });
     }
@@ -281,7 +289,7 @@ impl Store {
         self.sending.set(Sending::No);
         self.offline.set(false);
         self.from.set(None);
-        self.hidden(|h| (h.order, h.sent, h.listing, h.opening) = (None, None, false, false));
+        self.hidden(|h| (h.order, h.sent, h.listing, h.opening, h.seen) = (None, None, false, false, None));
         self.look_around();
     }
 
@@ -314,6 +322,22 @@ impl Store {
             }
             done(r)
         });
+    }
+    /// The app was opened, or looked at again after half an hour.
+    fn in_use(self) {
+        if self.api().is_some() && self.hidden(|h| {
+            let new = h.seen.is_none_or(|t| t.elapsed().is_ok_and(|e| e > Duration::from_secs(1800)));
+            if new { h.seen = Some(SystemTime::now()) }
+            new
+        }) {
+            self.used("opened", None, 1);
+        }
+    }
+    /// Counted by the server, see `Api::used`. Whether that works makes no difference here.
+    pub fn used(self, action: &'static str, project: Option<String>, clips: usize) {
+        if let Some(api) = self.api() {
+            background(move || _ = api.used(action, project.as_deref(), clips), drop);
+        }
     }
     /// For what somebody asked for: they learn when it did not work.
     fn act<T: Send + 'static>(self, work: impl FnOnce(&Api) -> Result<T> + Send + 'static, done: impl FnOnce(T) + 'static) {
@@ -579,6 +603,7 @@ impl Store {
     fn save_next(self, project: String, mut left: std::collections::VecDeque<Clip>, mut done: Vec<PathBuf>, folder: PathBuf) {
         let Some(clip) = left.pop_front() else {
             let Some(first) = done.first().cloned() else { return };
+            self.used("saved", Some(project), done.len());
             let words = if done.len() == 1 { format!("Saved “{}”", first.file_stem().unwrap_or_default().to_string_lossy()) } else { format!("Saved {}", words::count(done.len(), "clip")) };
             toast(words).mood(Mood::Good).action(desktop::SHOW, move || desktop::show(&first)).show();
             return;

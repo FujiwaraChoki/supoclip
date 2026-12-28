@@ -99,6 +99,9 @@ fn open(w: &World, inside: bool, dark: bool) -> Test {
     });
     app.settle();
     let mut t = Test { app, s: kept.get().unwrap(), f };
+    if inside {
+        t.wait("the visit to be counted", |t| !t.f.asked("POST", "/desktop/usage").is_empty());
+    }
     t.wait("the first answers", |t| !inside || t.app.find("412 of 1500 minutes used").is_some() && t.s.projects.with(|p| !p.is_empty()));
     t
 }
@@ -289,6 +292,12 @@ fn clips_are_shown_saved_and_deleted() {
     t.wait_for("Saved 6 clips");
     let all: Vec<_> = fs::read_dir(home().join("Downloads")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     assert!(all.contains(&"One rule for better sound.mp4".to_string()), "{all:?}");
+    // Counted once with all of them. Looking at clips is not a download.
+    t.wait("the count", |t| t.f.asked("POST", "/desktop/usage").len() == 2);
+    let told: Vec<_> = t.f.asked("POST", "/desktop/usage").iter().map(|a| a.json()).collect();
+    assert_eq!(told[0], json!({ "action": "opened", "task_id": null, "clip_count": 1 }));
+    assert_eq!(told[1], json!({ "action": "saved", "task_id": "p1", "clip_count": 6 }));
+    assert!(t.f.log.lock().unwrap().iter().all(|a| !a.path.contains("download=true")));
     t.press("Export for");
     let to = t.app.get("TikTok");
     t.app.click(to);
@@ -378,6 +387,7 @@ fn a_clip_is_dragged_to_another_app() {
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].file_name().unwrap(), "Why cheap lights look expensive.mp4");
     assert!(files[0].is_file());
+    t.wait("the count", |t| t.f.asked("POST", "/desktop/usage").iter().any(|a| a.json()["action"] == "dragged"));
     // Let go inside the window: it does not become a new project.
     t.s.take(files);
     assert!(t.s.from.peek().is_none());

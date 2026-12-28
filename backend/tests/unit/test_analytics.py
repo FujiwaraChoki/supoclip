@@ -90,10 +90,30 @@ def test_capture_never_raises(monkeypatch):
         ({"authorization": "Bearer sk_test", "user-agent": "supoclip-mcp/0.1.0"}, "mcp"),
         # Only API-key traffic can be MCP; a forged user agent alone is web.
         ({"user-agent": "supoclip-mcp/0.1.0"}, "web"),
+        # The same goes for the desktop app, which always has its own token.
+        ({"user-agent": "supoclip-desktop/0.1.0 (Mac)"}, "web"),
     ],
 )
 def test_request_client(headers, expected):
     assert analytics.request_client(FakeRequest(headers)) == expected
+
+
+@pytest.mark.parametrize(
+    ("user_agent", "expected"),
+    [
+        ("supoclip-desktop/0.1.0 (Mac)", {"app_version": "0.1.0", "device": "Mac"}),
+        ("supoclip-desktop/0.1.0", {"app_version": "0.1.0"}),
+        ("supoclip-desktop/0.1.0 (somebody@example.com)", {}),
+        ("curl/8", {}),
+    ],
+)
+def test_desktop_requests_say_which_version_and_system(user_agent, expected):
+    request = FakeRequest({"authorization": "Bearer sda_test", "user-agent": user_agent})
+    assert analytics.client_properties(request) == {"client": "desktop", **expected}
+
+
+def test_other_clients_have_no_version():
+    assert analytics.client_properties(FakeRequest({"user-agent": "supoclip-desktop/0.1.0 (Mac)"})) == {"client": "web"}
 
 
 @pytest.mark.parametrize(

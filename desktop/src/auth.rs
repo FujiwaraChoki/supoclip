@@ -29,9 +29,8 @@ pub fn sign_in(server: &Server, open: impl FnOnce(String), stop: &AtomicBool) ->
     let back = format!("http://127.0.0.1:{}/callback", port.local_addr()?.port());
     let (verifier, state) = (random(), random());
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(&verifier));
-    let device = if cfg!(target_os = "macos") { "Mac" } else if cfg!(windows) { "Windows" } else { "Linux" };
     let address = Url::parse_with_params(&format!("{}/oauth/authorize", server.api), [
-        ("response_type", "code"), ("client_id", CLIENT), ("redirect_uri", &back), ("state", &state), ("code_challenge", &challenge), ("code_challenge_method", "S256"), ("device", device),
+        ("response_type", "code"), ("client_id", CLIENT), ("redirect_uri", &back), ("state", &state), ("code_challenge", &challenge), ("code_challenge_method", "S256"), ("device", crate::api::DEVICE),
     ]).map_err(|_| Error::Offline)?;
     open(address.into());
     let code = wait_for_code(&port, &state, stop, WAIT)?;

@@ -20,6 +20,12 @@ Agents & API. A password
 reset or a new email address signs all of them out. A self-hosted server needs a version with `GET /oauth/desktop`, and `BACKEND_AUTH_SECRET` set as in `.env.example`.
 Plain `http` is only accepted for this computer and private networks.
 
+## What it reports
+
+The app tells the server it is signed in to when it is opened and when clips are saved or dragged out, with its version and the kind of
+computer. It talks to no analytics service itself. The hosted service counts this in PostHog
+([observability](../docs/observability.md#desktop-app)); a self-hosted server without `POSTHOG_PROJECT_TOKEN` keeps nothing.
+
 ## Build
 
 Needs a current Rust toolchain. On Debian and Ubuntu also:

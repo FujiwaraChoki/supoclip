@@ -24,6 +24,8 @@ fn the_token_stays_with_the_server() {
     assert_eq!((fs::read(&to).unwrap().len(), last), (5000, Some(1.0)));
     assert_eq!(f.asked("GET", "/tasks/p1/clips/c1/file")[0].header("authorization"), Some("Bearer sda_test"));
     assert_eq!(store.asked("GET", "/signed")[0].header("authorization"), None);
+    let agent = format!("supoclip-desktop/{} ({DEVICE})", env!("CARGO_PKG_VERSION"));
+    assert_eq!(f.asked("GET", "/tasks/p1/clips/c1/file")[0].header("user-agent"), Some(agent.as_str()));
     assert!(f.api().clip("../x", "c1", &to, |_| true).is_err());
 }
 
