@@ -9,15 +9,26 @@ This guide covers the recommended Docker setup, local development mode, and the 
 - Docker Desktop or a Docker Engine installation with Compose support
 - Git
 
-### Required credentials
+### Choose a transcription provider
 
-- `ASSEMBLY_AI_API_KEY`
-- One LLM provider configuration:
-  - `OPENAI_API_KEY` with `LLM=openai:...`
-  - `GOOGLE_API_KEY` with `LLM=google-gla:...`
-  - `ANTHROPIC_API_KEY` with `LLM=anthropic:...`
-  - `OPENROUTER_API_KEY` with `LLM=openrouter:<vendor>/<model>`
-  - `LLM=ollama:...` with an available Ollama server, optionally `OLLAMA_BASE_URL`
+Set `TRANSCRIPTION_PROVIDER` in the root `.env`.
+
+| Value | Requirements |
+|---|---|
+| `assemblyai` (default) | Set `ASSEMBLY_AI_API_KEY`. |
+| `soniox` | Set `SONIOX_API_KEY`. |
+| `whisper` | Runs locally without a key. Allow time for the model download and CPU processing. |
+| `youtube_captions` | Requires a YouTube video with available captions. No API key, word timings or upload support. |
+
+### Choose a clip selection model
+
+Set `LLM` to the model you want and supply the corresponding key for hosted models.
+
+- `openai:...` uses `OPENAI_API_KEY`.
+- `google-gla:...` uses `GOOGLE_API_KEY`.
+- `anthropic:...` uses `ANTHROPIC_API_KEY`.
+- `openrouter:<vendor>/<model>` uses `OPENROUTER_API_KEY`.
+- `ollama:...` needs a running Ollama server with that model installed. Leave `OLLAMA_BASE_URL` empty for the Docker host default. Inside a container, `localhost` refers to that container.
 
 ### Optional credentials
 
@@ -34,7 +45,7 @@ Docker is the intended path for running SupoClip because it starts the frontend,
 ### 1. Clone the repository
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/FujiwaraChoki/supoclip.git
 cd supoclip
 ```
 
@@ -44,20 +55,24 @@ cd supoclip
 cp .env.example .env
 ```
 
-Then edit `.env` and set at least:
+On a fresh install, generate three different random values with `openssl rand -hex 32` and replace the placeholders in `.env`.
 
-```env
-ASSEMBLY_AI_API_KEY=your_assemblyai_key
+- `BETTER_AUTH_SECRET` protects sign-in sessions.
+- `BACKEND_AUTH_SECRET` signs frontend requests to the API, including in self-hosted mode. Compose shares this value between the services.
+- `APP_SETTINGS_ENCRYPTION_KEY` protects saved provider settings.
+
+Keep these values private and stable. For an existing installation, preserve the original secrets and port. Never overwrite an existing `.env` with the template.
+
+For example, to use Soniox and Gemini, **edit these lines in the copied file** and provide both keys.
+
+```dotenv
+TRANSCRIPTION_PROVIDER=soniox
+SONIOX_API_KEY=your_soniox_key
 LLM=google-gla:gemini-3-flash-preview
 GOOGLE_API_KEY=your_google_key
-BETTER_AUTH_SECRET=replace_this_for_real_use
-BACKEND_AUTH_SECRET=replace_this_if_using_hosted_mode
-
-# Optional: DataFast analytics
-NEXT_PUBLIC_DATAFAST_WEBSITE_ID=dfid_xxxxx
-NEXT_PUBLIC_DATAFAST_DOMAIN=your-domain.com
-NEXT_PUBLIC_DATAFAST_ALLOW_LOCALHOST=false
 ```
+
+For a local setup, [use Whisper and Ollama](../README.md#quick-start).
 
 ### 3. Start the stack
 
@@ -70,7 +85,7 @@ Fastest option:
 Manual equivalent:
 
 ```bash
-docker-compose up -d --build
+docker compose up -d --build --wait
 ```
 
 ### 4. Wait for services to become healthy
@@ -85,6 +100,8 @@ You should see these services:
 - `supoclip-frontend`
 - `supoclip-backend`
 - `supoclip-worker`
+- `supoclip-ai-worker`
+- `supoclip-mcp`
 - `supoclip-postgres`
 - `supoclip-redis`
 

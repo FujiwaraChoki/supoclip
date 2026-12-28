@@ -730,17 +730,9 @@ docker-compose down
 docker-compose up -d
 ```
 
-## Recommended Minimal `.env`
+## Self-hosted configuration
 
-For basic self-hosted use:
-
-```env
-ASSEMBLY_AI_API_KEY=your_key
-LLM=google-gla:gemini-3-flash-preview
-GOOGLE_API_KEY=your_key
-BETTER_AUTH_SECRET=replace_me
-SELF_HOST=true
-```
+Start with [the complete template and setup instructions](setup.md#2-create-a-local-environment-file). Keep `SELF_HOST=true`, configure both authentication secrets and the settings encryption key, then choose your transcription provider and model. The template keeps `FRONTEND_PORT`, `NEXT_PUBLIC_APP_URL` and `BETTER_AUTH_URL` aligned.
 
 To enable DataFast on a deployed frontend, add:
 

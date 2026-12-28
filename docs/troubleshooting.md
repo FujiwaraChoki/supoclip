@@ -182,7 +182,7 @@ docker-compose logs -f worker
 
 Verify:
 
-- `ASSEMBLY_AI_API_KEY` (or `SONIOX_API_KEY` when `TRANSCRIPTION_PROVIDER=soniox`) is set
+- AssemblyAI uses `ASSEMBLY_AI_API_KEY` and Soniox uses `SONIOX_API_KEY`. Whisper and YouTube captions need no transcription key.
 - `LLM` matches the provider key you supplied
 - The provider account is active and has quota
 

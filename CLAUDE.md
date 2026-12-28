@@ -351,11 +351,13 @@ When a change gives existing users something new to find, add a tour: an entry i
 Required in `.env` (root) or `backend/.env`:
 
 ```bash
-ASSEMBLY_AI_API_KEY=...              # Required: video transcription
+TRANSCRIPTION_PROVIDER=assemblyai     # assemblyai | soniox | whisper | youtube_captions
+ASSEMBLY_AI_API_KEY=...              # Only for assemblyai
+SONIOX_API_KEY=...                   # Only for soniox
 TRANSCRIPTION_LANGUAGE=              # Optional: empty = auto-detect; e.g. es, de, en_us forces it
 LLM=google-gla:gemini-3-flash-preview # Format: provider:model-name
 GOOGLE_API_KEY=...                   # Or OPENAI_API_KEY / ANTHROPIC_API_KEY
-OLLAMA_BASE_URL=http://localhost:11434/v1  # Optional for ollama:* models
+OLLAMA_BASE_URL=  # Optional for ollama:* models
 OLLAMA_API_KEY=...                   # Optional; required for Ollama Cloud
 RERANK_LLM=                          # Optional; model for the long-video candidate rerank (default: LLM)
 YOUTUBE_DOWNLOAD_PROVIDER=yt_dlp     # yt_dlp | apify
