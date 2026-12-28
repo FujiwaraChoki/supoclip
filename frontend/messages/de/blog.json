@@ -394,7 +394,7 @@
     "requirements": {
       "heading": "Voraussetzungen",
       "li1": "<strong>Docker</strong> mit Compose v2 (<code>docker compose</code>) oder dem eigenständigen <code>docker-compose</code>, plus Git.",
-      "li2": "<strong>Eine Transkriptionsquelle</strong>, gesetzt mit <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (Standard, braucht <code>ASSEMBLY_AI_API_KEY</code>), <code>whisper</code> (lokal, kein Schlüssel) oder <code>youtube_captions</code> (nur YouTube-Links).",
+      "li2": "<strong>Eine Transkriptionsquelle</strong>, gesetzt mit <code>TRANSCRIPTION_PROVIDER</code>: <code>assemblyai</code> (Standard, braucht <code>ASSEMBLY_AI_API_KEY</code>), <code>soniox</code> (<code>SONIOX_API_KEY</code>), <code>whisper</code> (lokal, kein Schlüssel) oder <code>youtube_captions</code> (nur YouTube-Links).",
       "li3": "<strong>Ein LLM für die Clip-Auswahl</strong>, gesetzt mit <code>LLM=provider:model</code>: OpenAI, Google, Anthropic, OpenRouter (jeder braucht seinen API-Schlüssel) oder ein lokales <code>ollama:</code>-Modell.",
       "li4": "<strong>Optional:</strong> <code>PEXELS_API_KEY</code> für B-Roll-Einblendungen.",
       "note": "Der erste Image-Build lädt Python- und Node-Abhängigkeiten. Der <quickstart>Schnellstart</quickstart> schätzt 5–10 Minuten; es hängt von Verbindung und CPU ab."
@@ -436,7 +436,7 @@
     "production": {
       "heading": "Produktions-Checkliste",
       "intro": "Die Compose-Datei ist auf den Einstieg ausgelegt. Bevor du sie auf eine öffentliche Domain stellst:",
-      "li1": "<strong>Bau das Produktions-Frontend.</strong> Compose nimmt standardmäßig das Hot-Reload-Target <code>development</code> und mountet <code>frontend/src</code> in den Container. Setze <code>FRONTEND_BUILD_TARGET=runner</code> und <code>NODE_ENV=production</code> in <code>.env</code> und entferne die Quell-Mounts mit dem Override unten.",
+      "li1": "<strong>Bau das Produktions-Frontend.</strong> Compose baut standardmäßig das Image <code>runner</code>. Entferne die Quellcode-Mounts mit dem folgenden Override. Verwende <code>FRONTEND_BUILD_TARGET=development</code> nur für Hot Reload.",
       "li2": "<strong>Beende HTTPS an einem Reverse-Proxy</strong> (Caddy, nginx, Traefik) vor dem Frontend-Port.",
       "li3": "<strong>Gib das Backend für Uploads frei.</strong> Wenn <code>BACKEND_AUTH_SECRET</code> gesetzt ist, laden Browser Videodateien direkt zu <code>NEXT_PUBLIC_API_URL</code> hoch. Zeig das auf eine öffentliche HTTPS-URL des Backends und nimm den Frontend-Origin in <code>CORS_ORIGINS</code> auf.",
       "li4": "<strong>Setze deinen öffentlichen Origin überall:</strong> <code>NEXT_PUBLIC_APP_URL</code>, <code>BETTER_AUTH_URL</code> und <code>CORS_ORIGINS</code>. Werte von <code>NEXT_PUBLIC_*</code> werden beim Build eingebacken, also bau das Frontend nach einer Änderung neu.",

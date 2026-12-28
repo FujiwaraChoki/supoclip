@@ -11,8 +11,7 @@ Build fresh images before a maintenance window:
 docker compose build --pull
 ```
 
-For a production frontend, set `FRONTEND_BUILD_TARGET=runner` as documented in
-the setup guide. Both frontend stages use the same patched Node version.
+Compose builds the production frontend (`runner`) by default. Both frontend stages use the same patched Node version.
 Review and test base-image version changes together with dependency updates.
 
 The **Image security** workflow builds the frontend production image, CPU backend

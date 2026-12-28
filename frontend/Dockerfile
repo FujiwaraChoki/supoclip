@@ -27,6 +27,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 # Development stage
 FROM base AS development
 WORKDIR /app
+ENV NODE_ENV=development
 
 # Install OpenSSL (required for Prisma) and curl for healthchecks
 RUN apt-get update && apt-get install -y openssl curl && rm -rf /var/lib/apt/lists/*
